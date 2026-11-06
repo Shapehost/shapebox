@@ -79,7 +79,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/heartbeat" {
+	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" {
 		h.machineRequest(w, r)
 		return
 	}

@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. These packages are a foundation, not an authenticated control-plane API, node enrollment or runtime reconciler.
 
-Current branch: `feat/m1-node-enrollment`. Browser bootstrap/local authentication merged in PR #10 after real-database tests and actual TLS browser/restart verification. The next runnable slice is pool-scoped one-use tickets, agent-generated key/CSR with pinned CA, certificate issuance, authenticated inventory heartbeats and revocation. Nodes remain `Validating` until mandatory smoke qualification; rotation is a subsequent acceptance step if absent from this increment. No installer or scheduler is claimed.
+Current branch: `codex/node-certificate-rotation`. Enrollment/inventory/revocation merged in PR #11 after exact review of `5b1ad7c`, squash commit `870ea47`. The next increment adds certificate rotation with a bounded five-minute overlap, persisted pending agent key/CSR, exact replay and new-certificate acknowledgement retiring the old certificate. A lost response beyond the overlap fails closed for operator recovery. Actual-process rotation/outage/revocation and focused tests passed; final-source review/PR remains pending and broader M1 gates remain open.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Parent preservation checks retained8 baseline containers,55 services and normalized firewall rules.
 
@@ -27,7 +27,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — active | Node enrollment/inventory | Actual one-use ticket, certificate, pinned-CA mTLS heartbeat, revocation/restart and negative tests; Validating until smoke |
+| 1 — active | Node certificate rotation | Persisted pending key/CSR, exact retry certificate, bounded overlap/expiry races, new-cert acknowledgement retiring old, restart/lost-response and revocation tests; actual TLS process evidence |
 | 2 | M1 configuration and control-plane service boundary | Validated configuration, owned migration invocation, bounded lifecycle/shutdown, durable operation API semantics; no unauthenticated project scope |
 | 3 | M1 authentication/bootstrap and enrollment | Single-use bootstrap/recovery, project authorization, one-use pool enrollment, pinned CA, outbound mTLS, rotation/revocation and constrained helper peer checks |
 | 4 | M1 host inventory/reconciliation and installer | Durable restart/rediscovery, actual enroll/revoke/restart tests, preflight/plan/apply journal and repeatability; preserve unrelated host configuration |
@@ -67,6 +67,10 @@ Authenticated artifact manifests, remote transfer/fencing, long-duration growth/
 
 ## Current increment handoff
 
-PR #10 merged as `1a98829` after exact review of `f5724e4437f500843fc16039c0ea764fe4959bfa`; the [auth report](reports/m1-browser-bootstrap-auth-2026-11-06.md) records actual tests/browser flow and cleanup. Enrollment actual-process smoke passed as recorded below; final-source review/PR remain pending. Guest worker owns store/tests, VMM worker owns PKI/migration 4, root owns HTTP/config/node agent/lab, coordinator owns documentation. Original M0 hardware/Android checkpoint-cycle and broader OIDC/recovery/rotation/installer gates remain open.
+PR #10 merged as `1a98829` after exact review of `f5724e4437f500843fc16039c0ea764fe4959bfa`; the [auth report](reports/m1-browser-bootstrap-auth-2026-11-06.md) records actual tests/browser flow and cleanup. Enrollment actual-process smoke passed and PR #11 merged; rotation is now active. Guest worker owns store/tests, VMM worker owns PKI/migration 4, root owns HTTP/config/node agent/lab, coordinator owns documentation. Original M0 hardware/Android checkpoint-cycle and broader OIDC/recovery/rotation/installer gates remain open.
 
 Enrollment live smoke `node-enrollment-794d126f39a4` passed: exact CSR/certificate replay, no-cert denial, persisted agent identity/sequence across server restart, revocation rejection and unchanged revoked inventory; cleanup verified. [Report and setup](reports/m1-node-enrollment-2026-11-06.md). Focused race/integration and full vet passed after SQLSTATE42P08 correction. Nodes remain Validating; rotation/Ready/installer/scheduler remain open. Documentation frozen for final-source review/PR.
+
+PR #11 merged `870ea47` after review of `5b1ad7c`. Rotation ownership: root nodeclient/HTTP/lab, guest worker store/tests, VMM worker migration 5 and issuer-parent-directory fsync. Agree rotation identity/receipt/ack transaction before integration; preserve one pending private identity on retry and never treat overlap expiry as permission to silently re-enroll. Full M1 and original M0 gates remain open.
+
+Rotation run `node-rotation-42fafe7a98c0` passed in 1.967409 seconds with cleanup: changed key/cert, same node/sequence, acknowledged old-cert denial, daemon bounded retry and recovery to sequence 5, then revocation denial without inventory update. [Report](reports/m1-node-certificate-rotation-2026-11-06.md). Response-body retry finding resolved; a fresh post-rotation read-only parent check retained all eight containers, 55 services and normalized firewall rules. Documentation frozen for PR #12 final review/commit.

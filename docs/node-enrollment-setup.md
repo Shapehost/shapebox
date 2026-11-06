@@ -47,4 +47,10 @@ The agent creates its own key/CSR, verifies pinned trust, and persists identity/
 
 Administrators read `GET /v1/nodes` and revoke with `POST /v1/nodes/{id}/revoke` under the same Origin/CSRF boundary. Heartbeats require mTLS and current database certificate identity; revocation rejects subsequent updates. Capabilities are bounded untrusted observations and cannot self-promote Ready. Inventory currently fails beyond 1,000 records pending pagination.
 
-Certificates last one hour and rotation is not implemented in this increment. Do not use this as an unattended production enrollment installation. Installer, smoke-qualified Ready, rotation/recovery, ticket cancellation, audit and node-command execution remain next work; no change to existing applications or infrastructure is authorized by these examples.
+Certificates last one hour; rotation is available in the subsequent increment described below. Do not use this as an unattended production enrollment installation. Installer, smoke-qualified Ready, broader recovery, ticket cancellation, audit and node-command execution remain next work; no change to existing applications or infrastructure is authorized by these examples.
+
+## Certificate rotation
+
+Use `node-agent rotate --config /ABSOLUTE/PRIVATE/node.json` for an immediate rotation. The continuous `run` mode rotates within 15 minutes of expiry and retries transport failures, HTTP 429 and server errors with a backoff capped at 30 seconds. It persists a pending key/CSR before requesting rotation, installs the returned certificate durably and acknowledges with that new identity. Old identity overlap is at most five minutes and never beyond its own expiry. Exact retry returns the same issued certificate; an unacknowledged rotation prevents a second rotation. Acknowledgement retires the old identity.
+
+Interrupted responses preserve retryable state; an agent outside the valid recovery overlap/expiry fails closed and requires explicit operator recovery. Do not delete its state directory or reuse enrollment as an automatic recovery shortcut. [Current test progress](reports/m1-node-certificate-rotation-2026-11-06.md); actual-process rotation, old-certificate retirement, daemon outage/reconnect and revocation passed in the linked report. The earlier enrollment report remains bound to its original non-rotation revision.

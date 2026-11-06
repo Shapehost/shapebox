@@ -50,6 +50,15 @@ func nodeCA(args []string, out io.Writer) error {
 	if err != nil {
 		return errors.New("issuer directory sync failed")
 	}
+	parent, err := os.Open(filepath.Dir(*dir))
+	if err != nil {
+		return errors.New("issuer parent directory open failed")
+	}
+	err = parent.Sync()
+	closeErr := parent.Close()
+	if err != nil || closeErr != nil {
+		return errors.New("issuer parent directory sync failed")
+	}
 	_, err = fmt.Fprintln(out, "Node issuer created; distribute only ca.pem through a trusted channel.")
 	return err
 }
