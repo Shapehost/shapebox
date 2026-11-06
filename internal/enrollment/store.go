@@ -178,7 +178,7 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 		if err != nil {
 			return Identity{}, err
 		}
-		err = tx.QueryRowContext(ctx, "SELECT cert_not_after FROM nodes WHERE id=$1 AND state='Validating' AND revoked_at IS NULL AND cert_not_before<=clock_timestamp() AND cert_not_after>clock_timestamp()", nodeID.String).Scan(&expiry)
+		err = tx.QueryRowContext(ctx, `SELECT c.not_after FROM nodes n JOIN node_certificates c ON c.node_id=n.id JOIN enrollment_tickets t ON t.node_id=n.id WHERE t.id=$2 AND n.id=$1 AND n.state='Validating' AND n.revoked_at IS NULL AND c.certificate_pem=t.certificate_pem AND c.not_before<=clock_timestamp() AND c.not_after>clock_timestamp() AND (c.status='active' OR (c.status='overlap' AND c.overlap_until>clock_timestamp()))`, nodeID.String, id).Scan(&expiry)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Identity{}, ErrUnavailable
 		}
@@ -226,6 +226,10 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if err != nil {
 		return Identity{}, err
 	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, fingerprint[:], newID, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter)
+	if err != nil {
+		return Identity{}, err
+	}
 	var consumedID string
 	err = tx.QueryRowContext(ctx, `UPDATE enrollment_tickets SET consumed_at=clock_timestamp(),node_id=$2,csr_sha256=$3,certificate_pem=$4,ca_pem=$5,certificate_der=$6 WHERE id=$1 AND expires_at>clock_timestamp() AND consumed_at IS NULL RETURNING id`, id, newID, csrHash[:], certPEM, caPEM, leaf.Raw).Scan(&consumedID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -247,33 +251,18 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	if json.Unmarshal(capabilities, &object) != nil || object == nil {
 		return Node{}, ErrInvalid
 	}
-	// Reparse DER so a caller cannot alter serial metadata independently of Raw.
-	parsed, err := x509.ParseCertificate(leaf.Raw)
-	if err != nil {
-		return Node{}, ErrUnauthorized
-	}
-	fingerprint := sha256.Sum256(parsed.Raw)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err
 	}
 	defer tx.Rollback()
-	var id string
-	err = tx.QueryRowContext(ctx, "SELECT id FROM nodes WHERE cert_fingerprint=$1 AND cert_serial=$2 FOR UPDATE", fingerprint[:], parsed.SerialNumber.String()).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Node{}, ErrUnauthorized
-	}
+	id, _, _, _, err := lockIdentity(ctx, tx, leaf)
 	if err != nil {
 		return Node{}, err
 	}
-	var active bool
 	var previous int64
-	err = tx.QueryRowContext(ctx, "SELECT state='Validating' AND revoked_at IS NULL AND cert_not_before<=clock_timestamp() AND cert_not_after>clock_timestamp(),last_sequence FROM nodes WHERE id=$1", id).Scan(&active, &previous)
-	if err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT last_sequence FROM nodes WHERE id=$1", id).Scan(&previous); err != nil {
 		return Node{}, err
-	}
-	if !active {
-		return Node{}, ErrUnauthorized
 	}
 	if seq <= previous {
 		return Node{}, ErrStaleSequence

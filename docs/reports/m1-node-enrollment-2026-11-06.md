@@ -1,6 +1,6 @@
 # Node enrollment and inventory — 6 November 2026
 
-The [real-process receipt](evidence/m1-node-enrollment/node-enrollment-794d126f39a4.json) records passing run `node-enrollment-794d126f39a4` in 0.708127 seconds with cleanup verified. Actual control-plane and node-agent processes ran inside the same isolated lab VM. The receipt binds source, three binary hashes and harness SHA-256 `8084adeb52ec0d993841788dd1328beec0d58154f5be56b02afb33c4cacb0572`. Final committed-source review and PR remain pending.
+The [real-process receipt](evidence/m1-node-enrollment/node-enrollment-794d126f39a4.json) records passing run `node-enrollment-794d126f39a4` in 0.708127 seconds with cleanup verified. Actual control-plane and node-agent processes ran inside the same isolated lab VM. The receipt binds source, three binary hashes and harness SHA-256 `8084adeb52ec0d993841788dd1328beec0d58154f5be56b02afb33c4cacb0572`. Exact source `5b1ad7c` passed review with no blocking findings and hash verification; [PR #11](https://github.com/ccycv/agents-cloud/pull/11) merged as `870ea47`.
 
 Ticket issuance replay returned metadata without recovering raw credentials. Matching CSR redemption replay returned the exact certificate and existing node identity. A request without a client certificate was denied with HTTP 401. The enrolled node reported sequence 1 in `Validating`, with capabilities explicitly marked `reported_only`.
 

@@ -255,7 +255,7 @@ func TestRedeemRollbackAndExpiredCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, "UPDATE nodes SET cert_not_before=clock_timestamp()-interval '2 hours',cert_not_after=clock_timestamp()-interval '1 hour'"); err != nil {
+	if _, err = db.ExecContext(ctx, "UPDATE node_certificates SET not_before=clock_timestamp()-interval '2 hours',not_after=clock_timestamp()-interval '1 hour'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Heartbeat(ctx, leaf(t, identity), 1, []byte(`{}`)); !errors.Is(err, ErrUnauthorized) {

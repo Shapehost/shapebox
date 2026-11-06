@@ -19,8 +19,8 @@ func main() {
 	}
 }
 func run(args []string) error {
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run") {
-		return errors.New("use enroll, heartbeat or run --config FILE")
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate") {
+		return errors.New("use enroll, heartbeat, rotate or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
@@ -48,20 +48,49 @@ func run(args []string) error {
 		fmt.Println("Node enrolled; validation remains required")
 		return nil
 	}
+	if args[0] == "rotate" {
+		return client.Rotate(ctx)
+	}
+	backoff := time.Second
 	for {
-		if err = client.Heartbeat(ctx); err != nil {
+		if args[0] == "run" {
+			var due bool
+			due, err = client.RotationDue()
+			if err == nil && due {
+				err = client.Rotate(ctx)
+			}
+		}
+		if err == nil {
+			err = client.Heartbeat(ctx)
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil && (args[0] != "run" || !nodeclient.Retryable(err)) {
 			return err
 		}
-		fmt.Println("Heartbeat accepted; node remains Validating")
+		wait := 30 * time.Second
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Control plane unavailable; retrying with bounded backoff")
+			wait = backoff
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		} else {
+			fmt.Println("Heartbeat accepted; node remains Validating")
+			backoff = time.Second
+		}
 		if args[0] == "heartbeat" {
 			return nil
 		}
-		timer := time.NewTimer(30 * time.Second)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return nil
 		case <-timer.C:
 		}
+		err = nil
 	}
 }

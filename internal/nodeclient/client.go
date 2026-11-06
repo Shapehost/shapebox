@@ -37,14 +37,15 @@ type Config struct {
 	StateDirectory string `json:"state_directory"`
 }
 type state struct {
-	KeyPEM         []byte `json:"key_pem"`
-	CSRPEM         []byte `json:"csr_pem"`
-	CertificatePEM []byte `json:"certificate_pem"`
-	NodeID         string `json:"node_id"`
-	Sequence       int64  `json:"sequence"`
-	ServerURL      string `json:"server_url"`
-	ServerCAHash   string `json:"server_ca_sha256"`
-	NodeCAHash     string `json:"node_ca_sha256"`
+	Pending        *pendingRotation `json:"pending_rotation,omitempty"`
+	KeyPEM         []byte           `json:"key_pem"`
+	CSRPEM         []byte           `json:"csr_pem"`
+	CertificatePEM []byte           `json:"certificate_pem"`
+	NodeID         string           `json:"node_id"`
+	Sequence       int64            `json:"sequence"`
+	ServerURL      string           `json:"server_url"`
+	ServerCAHash   string           `json:"server_ca_sha256"`
+	NodeCAHash     string           `json:"node_ca_sha256"`
 }
 type Client struct {
 	mu              sync.Mutex
@@ -177,6 +178,9 @@ func Open(c Config) (*Client, error) {
 	if err != nil || !bytes.Equal(publicKey, csr.RawSubjectPublicKeyInfo) {
 		return nil, errors.New("persisted CSR key mismatch")
 	}
+	if err = client.validatePending(); err != nil {
+		return nil, err
+	}
 	success = true
 	return client, nil
 }
@@ -268,15 +272,18 @@ func (c *Client) post(ctx context.Context, path string, input, output any, ident
 	req.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(req)
 	if err != nil {
-		return errors.New("control-plane transport failed")
+		return &RequestError{Retryable: true}
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 65537))
-	if err != nil || len(body) > 65536 {
+	if err != nil {
+		return &RequestError{Retryable: true}
+	}
+	if len(body) > 65536 {
 		return errors.New("response exceeds bound")
 	}
 	if response.StatusCode != 200 {
-		return errors.New("control-plane request rejected")
+		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
 	}
 	if err = json.Unmarshal(body, output); err != nil {
 		return errors.New("invalid control-plane response")

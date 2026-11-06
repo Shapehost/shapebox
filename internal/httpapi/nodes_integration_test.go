@@ -120,12 +120,56 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	if status != 409 {
 		t.Fatal("replayed heartbeat accepted")
 	}
+	newKey, newCSR, err := nodepki.GenerateKeyCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotation := map[string]string{"rotation_key": "0123456789abcdef0123456789abcdef", "csr_pem": string(newCSR)}
+	status, _ = request(client, "/v1/nodes/rotate", rotation, false)
+	if status != 401 {
+		t.Fatal("rotation without mTLS accepted")
+	}
+	status, rotated := request(nodeClient, "/v1/nodes/rotate", rotation, false)
+	if status != 200 || rotated["node_id"] != identity["node_id"] {
+		t.Fatalf("rotation: %d %v", status, rotated)
+	}
+	status, replayed := request(nodeClient, "/v1/nodes/rotate", rotation, false)
+	if status != 200 || replayed["certificate_pem"] != rotated["certificate_pem"] {
+		t.Fatal("rotation replay changed identity")
+	}
+	newPair, err := tls.X509KeyPair([]byte(rotated["certificate_pem"].(string)), newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTransport := transport.Clone()
+	newTransport.TLSClientConfig = transport.TLSClientConfig.Clone()
+	newTransport.TLSClientConfig.Certificates = []tls.Certificate{newPair}
+	defer newTransport.CloseIdleConnections()
+	newClient := &http.Client{Transport: newTransport, Timeout: 10 * time.Second}
+	ack := map[string]string{"rotation_key": rotation["rotation_key"]}
+	status, _ = request(nodeClient, "/v1/nodes/rotate/ack", ack, false)
+	if status != 403 {
+		t.Fatalf("old identity acknowledged rotation: %d", status)
+	}
+	status, _ = request(newClient, "/v1/nodes/rotate/ack", ack, false)
+	if status != 200 {
+		t.Fatalf("ack failed: %d", status)
+	}
+	heartbeat["sequence"] = 2
+	status, _ = request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 403 {
+		t.Fatal("retired identity accepted")
+	}
+	status, node = request(newClient, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 200 || node["state"] != "Validating" {
+		t.Fatal("rotated heartbeat rejected or Ready")
+	}
 	status, _ = request(client, "/v1/nodes/"+identity["node_id"].(string)+"/revoke", map[string]any{}, true)
 	if status != 204 {
 		t.Fatal("revoke failed")
 	}
-	heartbeat["sequence"] = 2
-	status, _ = request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
+	heartbeat["sequence"] = 3
+	status, _ = request(newClient, "/v1/nodes/heartbeat", heartbeat, false)
 	if status != 403 {
 		t.Fatal("revoked identity accepted on existing connection")
 	}

@@ -1,0 +1,177 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+)
+
+func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
+	ca, key, err := nodepki.GenerateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := nodepki.LoadIssuer(ca, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const node = "0123456789abcdef0123456789abcdef"
+	var mu sync.Mutex
+	var oldCert, newCert, seenCSR []byte
+	var rotationKey string
+	rotationRequests, ackRequests := 0, 0
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var input map[string]string
+		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		issue := func(csrBytes []byte) []byte {
+			csr, e := nodepki.ParseCSR(csrBytes)
+			if e != nil {
+				t.Error(e)
+				http.Error(w, "bad", 400)
+				return nil
+			}
+			cert, _, e := issuer.Issue(csr, node, "lab")
+			if e != nil {
+				t.Error(e)
+			}
+			return cert
+		}
+		reply := func(cert []byte) {
+			json.NewEncoder(w).Encode(map[string]string{"node_id": node, "certificate_pem": string(cert), "ca_pem": string(ca)})
+		}
+		drop := func() {
+			conn, _, e := w.(http.Hijacker).Hijack()
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			conn.Close()
+		}
+		switch r.URL.Path {
+		case "/v1/node-enrollments/redeem":
+			oldCert = issue([]byte(input["csr_pem"]))
+			reply(oldCert)
+		case "/v1/nodes/rotate":
+			if len(r.TLS.VerifiedChains) == 0 {
+				http.Error(w, "unauthorized", 401)
+				return
+			}
+			rotationRequests++
+			if rotationRequests == 1 {
+				seenCSR = []byte(input["csr_pem"])
+				rotationKey = input["rotation_key"]
+				newCert = issue(seenCSR)
+				drop()
+				return
+			}
+			if rotationKey != input["rotation_key"] || !bytes.Equal(seenCSR, []byte(input["csr_pem"])) {
+				t.Error("retry changed CSR or key")
+				http.Error(w, "conflict", 409)
+				return
+			}
+			reply(newCert)
+		case "/v1/nodes/rotate/ack":
+			ackRequests++
+			b, _ := pem.Decode(newCert)
+			if len(r.TLS.VerifiedChains) == 0 || !bytes.Equal(r.TLS.PeerCertificates[0].Raw, b.Bytes) {
+				t.Error("ack not authenticated by new identity")
+				http.Error(w, "unauthorized", 403)
+				return
+			}
+			if ackRequests == 1 {
+				conn, buffer, e := w.(http.Hijacker).Hijack()
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				fmt.Fprint(buffer, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nContent-Type: application/json\r\n\r\n{\"ack")
+				buffer.Flush()
+				conn.Close()
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]bool{"acknowledged": true})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	server := httptest.NewUnstartedServer(handler)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ca)
+	server.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots, MinVersion: tls.VersionTLS13}
+	server.StartTLS()
+	defer server.Close()
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		p := filepath.Join(dir, name)
+		if e := os.WriteFile(p, data, 0600); e != nil {
+			t.Fatal(e)
+		}
+		return p
+	}
+	cfg := Config{ServerURL: server.URL, ServerCAFile: write("server.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})), NodeCAFile: write("node.pem", ca), TicketFile: write("ticket", []byte("test-ticket")), StateDirectory: filepath.Join(dir, "state")}
+	open := func() *Client {
+		c, e := Open(cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c
+	}
+	c := open()
+	defer func() { c.Close() }()
+	if err = c.Enroll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte(nil), c.state.KeyPEM...)
+	c.state.Sequence = 12
+	if err = c.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Rotate(context.Background()); !Retryable(err) {
+		t.Fatalf("want retryable lost rotation response: %v", err)
+	}
+	if c.state.Pending == nil || c.state.Pending.Installed {
+		t.Fatal("pending request not retained")
+	}
+	staged := append([]byte(nil), c.state.Pending.KeyPEM...)
+	c.Close()
+	c = open()
+	if !bytes.Equal(c.state.Pending.KeyPEM, staged) {
+		t.Fatal("staged key changed after restart")
+	}
+	if err = c.Rotate(context.Background()); !Retryable(err) {
+		t.Fatalf("want retryable lost ack: %v", err)
+	}
+	if !c.state.Pending.Installed || bytes.Equal(c.state.KeyPEM, original) {
+		t.Fatal("new identity not installed before acknowledgement")
+	}
+	c.Close()
+	c = open()
+	if err = c.Rotate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.state.Pending != nil || c.state.Sequence != 12 || c.state.NodeID != node || !bytes.Equal(c.state.KeyPEM, staged) {
+		t.Fatal("rotation lost durable identity state")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if rotationRequests != 2 || ackRequests != 2 {
+		t.Fatalf("unexpected retries %d %d", rotationRequests, ackRequests)
+	}
+}

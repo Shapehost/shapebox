@@ -55,6 +55,34 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		failure(w, 401, "node_identity_required")
 		return
 	}
+	if r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" {
+		var input struct {
+			Key string `json:"rotation_key"`
+			CSR string `json:"csr_pem"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if r.URL.Path == "/v1/nodes/rotate/ack" {
+			if input.CSR != "" {
+				failure(w, 400, "invalid_request")
+				return
+			}
+			if err := h.enrollment.AcknowledgeRotation(r.Context(), r.TLS.PeerCertificates[0], input.Key); err != nil {
+				nodeError(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]bool{"acknowledged": true})
+			return
+		}
+		identity, err := h.enrollment.Rotate(r.Context(), r.TLS.PeerCertificates[0], input.Key, []byte(input.CSR))
+		if err != nil {
+			nodeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"node_id": identity.NodeID, "pool": identity.Pool, "certificate_pem": string(identity.CertificatePEM), "ca_pem": string(identity.CAPEM), "expires_at": identity.ExpiresAt})
+		return
+	}
 	var input struct {
 		Sequence     int64           `json:"sequence"`
 		Capabilities json.RawMessage `json:"capabilities"`
