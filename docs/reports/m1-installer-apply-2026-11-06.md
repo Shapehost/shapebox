@@ -1,6 +1,6 @@
 # Inventory-agent installer apply — 6 November 2026
 
-Actual run [`installer-apply-715655bcc353`](evidence/m1-installer-apply/installer-apply-715655bcc353.json) passed in 2.360598 seconds with cleanup verified. It installed only the inventory agent in the isolated VM using a concrete version-2 plan and durable journal. The receipt binds source/binary, plan, unit and harness hashes. Final-source review/PR remains pending.
+Actual run [`installer-apply-715655bcc353`](evidence/m1-installer-apply/installer-apply-715655bcc353.json) passed in 2.360598 seconds with cleanup verified. It installed only the inventory agent in the isolated VM using a concrete version-2 plan and durable journal. The receipt binds source/binary, plan, unit and harness hashes. Exact commit `203e84a720d7a5a60eddc4f5721245e8cfacf257` passed review with no blockers and source/module/harness hash verification; [PR #14](https://github.com/ccycv/agents-cloud/pull/14) merged as `34b176a`.
 
 Repeated apply retained service PID 148217 instead of restarting it. `enable_service=false` left boot enablement disabled. After restarting the control plane (PID 148144→148289) and installed service (PID 148217→148301), the same key/certificate/node identity remained and sequence advanced 1→2. Revocation returned HTTP 403 and inventory remained Revoked at sequence 2, without an update from the rejected request.
 

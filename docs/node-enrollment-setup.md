@@ -54,3 +54,13 @@ Certificates last one hour; rotation is available in the subsequent increment de
 Use `node-agent rotate --config /ABSOLUTE/PRIVATE/node.json` for an immediate rotation. The continuous `run` mode rotates within 15 minutes of expiry and retries transport failures, HTTP 429 and server errors with a backoff capped at 30 seconds. It persists a pending key/CSR before requesting rotation, installs the returned certificate durably and acknowledges with that new identity. Old identity overlap is at most five minutes and never beyond its own expiry. Exact retry returns the same issued certificate; an unacknowledged rotation prevents a second rotation. Acknowledgement retires the old identity.
 
 Interrupted responses preserve retryable state; an agent outside the valid recovery overlap/expiry fails closed and requires explicit operator recovery. Do not delete its state directory or reuse enrollment as an automatic recovery shortcut. [Current test progress](reports/m1-node-certificate-rotation-2026-11-06.md); actual-process rotation, old-certificate retirement, daemon outage/reconnect and revocation passed in the linked report. The earlier enrollment report remains bound to its original non-rotation revision.
+
+## Administrator browser overview
+
+The authenticated administrator dashboard now lists node inventory and offers manual refresh, ticket issuance and revocation. Capabilities are labelled as reported observations; Validating nodes remain unschedulable. A non-administrator has no host controls, and server APIs enforce current administrator status independently of what the browser displays.
+
+A newly issued raw ticket appears only transiently. Transfer it securely to the intended node's protected ticket file, then dismiss it. Reload/dismiss clears the display; it is not saved to browser storage or URL parameters. Replaying issuance returns metadata without recovering the token. Do not capture a screenshot or log while a raw ticket is visible.
+
+Revocation requires confirmation. Canceling sends no request; confirmation revokes the node identity and subsequent heartbeats fail. Use manual refresh for current inventory. If administrator permission is removed, the next denied request clears host/ticket data. The overview handles inventory text as text, not executable markup. [Actual browser/security evidence and revision boundary](reports/m1-node-overview-2026-11-06.md).
+
+These controls do not make a host Ready or provide lifecycle execution; runtime helper, smoke qualification and scheduling remain separate gates.
