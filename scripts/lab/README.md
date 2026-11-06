@@ -1,0 +1,21 @@
+# M0 jailed Linux boot smoke harness
+
+Run only as root **inside `agents-cloud-m0-01`**, never on the parent or a production host. Python 3.11+ required. This deliberately small Python lab driver does not change the Go backend decision.
+
+Prerequisites: the prepared XFS mount at `/var/lib/agents-cloud`, matching Firecracker/jailer 1.16.0 under `/opt/agents-cloud-lab/release-v1.16.0-x86_64`, pinned static `/usr/bin/busybox`, `mkfs.ext4`, `debugfs`, `ip`, cgroups v2 and nested KVM. Digests are checked before creating a runtime. Go is not needed by this smoke harness.
+
+Place `boot_smoke.py` and `artifacts.json` together in `/opt/agents-cloud-lab/harness/`. Download the exact `kernel.url` from `artifacts.json` into `/var/lib/agents-cloud/artifacts/` under its recorded filename; verify its SHA-256 against the manifest before use. Upstream CI provenance is recorded; this is not a signed production image or a compatibility guarantee.
+
+Execute:
+
+```sh
+python3 /opt/agents-cloud-lab/harness/boot_smoke.py
+```
+
+The harness takes an exclusive lock, refuses low storage headroom, creates fresh run IDs and builds a minimal BusyBox ext4 root disk plus a separate data disk without mounting either on the host. It boots one 256 MiB/one-vCPU microVM through jailer under UID/GID 61000 with a 768 MiB process memory limit, one CPU quota and 64-process limit. A new network namespace has no guest network device or TAP. Existing firewall rules are not changed. A 45-second readiness deadline and subprocess deadlines bound normal execution.
+
+Guest init mounts the data volume, writes and syncs a known marker, then emits readiness. The driver verifies jail-root inode identity, unprivileged identity, seccomp on all VMM threads, network namespace separation and cgroup membership/settings. It terminates the VMM and reads the data marker with `debugfs`. This tests flushed writes, not graceful guest shutdown or crash durability. Root-image filesystem metadata may differ between builds; source inputs and harness are pinned, not bit-for-bit filesystem output.
+
+Serial output and `result.json` remain in `/var/lib/agents-cloud/reports/<run-id>/`. Disposable disks/jail directories, the namespace and child cgroup are removed after success or ordinary failure. The empty project cgroup parent and lock file are intentionally retained. SIGTERM/KeyboardInterrupt unwind through cleanup; SIGKILL/host failure cannot, so inspect the recorded run ID before removing any leftover resources. Never use global process or network cleanup. Reports are retained for this bounded first-boot exercise; set a retention policy before repeated/100-cycle runs.
+
+This is an administrator-operated lab tool, not an API for untrusted paths/artifacts. Do not run Python with optimization; the driver refuses it because it disables assertions. The BusyBox kernel probe is not a production template, guest agent, vsock test, DNS/egress test, memory snapshot or Android test.

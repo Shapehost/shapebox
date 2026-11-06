@@ -1,0 +1,21 @@
+{
+  "id": "m0-4f915119d78b4cfd",
+  "passed": true,
+  "kernel": {
+    "filename": "vmlinux-6.1.155",
+    "url": "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155",
+    "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+    "provenance": "Upstream CI artifact downloaded over HTTPS; digest captured on acquisition, not an independent signature. v1.16 artifact prefix was empty."
+  },
+  "harness_sha256": "7bed3f23f1a2dc7cd34184892df75f99cea834e0de415f872cc44c2fef1fb76b",
+  "host_kernel": "6.8.0-147-generic",
+  "process_status": {
+    "Uid": "61000\t61000\t61000\t61000",
+    "Gid": "61000\t61000\t61000\t61000",
+    "Seccomp": "2"
+  },
+  "seccomp_threads": 4,
+  "jail_and_limits_verified": true,
+  "data_disk_write_verified": true,
+  "cleanup_verified": true
+}

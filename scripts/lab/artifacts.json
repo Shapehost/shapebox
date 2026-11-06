@@ -1,0 +1,8 @@
+{
+  "kernel": {
+    "filename": "vmlinux-6.1.155",
+    "url": "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155",
+    "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+    "provenance": "Upstream CI artifact downloaded over HTTPS; digest captured on acquisition, not an independent signature. v1.16 artifact prefix was empty."
+  }
+}
