@@ -1,0 +1,24 @@
+# Agents Cloud
+
+Planning workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
+
+**Current stage:** documentation prepared; implementation has not started. No host, runtime combination, performance target or recovery behavior has been qualified by this repository. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
+
+## Start here
+
+1. Read the [implementation plan](firecracker-orchestrator-implementation-plan.md), copied unchanged from the supplied document dated 6 November 2026.
+2. Complete the **Start Milestone 0** checklist in [prerequisites](docs/prerequisites.md). Later milestone prerequisites are listed separately.
+3. Work through [the implementation tracker](docs/implementation-tracker.md), recording owners, blockers, commits and evidence as work proceeds.
+4. Record exact version pins and measurements using the [lab qualification report template](docs/lab-qualification-report-template.md). Copy it for each qualification run; an empty template is not evidence.
+
+The first engineering deliverable is a reproducible two-host Linux KVM lab and a measured compatibility report. Android support, suspend/resume correctness and storage behavior must be demonstrated before the product relies on them. A macOS checkout can support editing and applicable unit/contract checks; runtime qualification takes place on dedicated supported Linux KVM hosts.
+
+## Working rules
+
+- Keep the supplied plan intact as the planning baseline. Record accepted deviations and their rationale in the tracker and link a decision document when necessary.
+- Use a dedicated feature/fix branch, focused local validation, a descriptive commit and a GitHub pull request for completed changes. Never commit directly to `main`.
+- Review the latest revision and satisfy relevant tests, required checks and required approvals before merging. Do not introduce hosted CI workflows without an explicit decision.
+- Do not store credentials, enrollment tickets, private keys, access-bearing URLs, tenant disks or memory checkpoints in Git. Keep sensitive test artifacts in restricted storage; track sanitized reports and non-secret artifact identifiers here.
+- Provisioning, device erasure and production deployment require their own authorized scope. These planning documents do not provision or authorize changes to a host.
+
+The tracker is the execution record, the prerequisites document is the readiness checklist, and the source plan is the architectural baseline. Milestone estimates are planning ranges from the source, not committed dates.

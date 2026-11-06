@@ -1,0 +1,130 @@
+# Build and qualification prerequisites
+
+Created: 6 November 2026. Baseline: [source plan](../firecracker-orchestrator-implementation-plan.md). Execution: [tracker](implementation-tracker.md).
+
+**Readiness: not yet verified.** This document is a checklist for preparing implementation, not a report of installed services. The repository contains planning documents only. No remote target has been selected or inspected; no provisioning or deployment is authorized by this checklist. All prerequisite owners are currently unassigned.
+
+The source's recommended defaults are sufficient to begin M0 once the lab start gate is met. Do not require the finished dashboard, production authentication, full release packaging or multi-tenant hardening before the first Linux boot experiment. Conversely, do not begin product work that assumes Android/checkpoint correctness before M0 resolves those risks.
+
+## 1. Start Milestone 0
+
+Mark each item complete only with a named owner and evidence in the [qualification report](lab-qualification-report-template.md). `Pending` means not verified, not necessarily unavailable. Refer to the user's existing SSH configuration and infrastructure inventory to discover potential hosts; possession of credentials does not authorize changes or establish that a target is disposable.
+
+| ID | Prerequisite | Completion evidence | Status |
+|---|---|---|---|
+| P0-01 | Named lab/engineering owner, approved test scope and selected first host | Owner, SSH alias, environment, allowed changes/reboots and cleanup expectations recorded; second-host plan documented | Pending |
+| P0-02 | Dedicated x86_64 Ubuntu Server 24.04 LTS test host with VT-x/AMD-V, candidate KVM access and cgroups v2 | Read-only inventory, KVM device/permissions and exact OS/kernel/CPU/microcode recorded; actual jailed boot is verified in M0-04 | Pending |
+| P0-03 | Sufficient measured RAM, CPU and local SSD/NVMe capacity for selected guest sizes and full checkpoints | Capacity worksheet covers host reserve, guest RAM, VMM overhead, raw disk growth, staging and checkpoint working space | Pending |
+| P0-04 | Explicit safe storage location and device ownership | Existing suitable mount or separately authorized device preparation; stable device ID, filesystem, free space and XFS reflink candidate recorded | Pending |
+| P0-05 | Isolated lab network and host-change/recovery plan | Non-overlapping guest ranges, management routes, dedicated nftables ownership, IPv6 policy, DNS/NTP/TLS egress and recovery access documented | Pending |
+| P0-06 | Candidate host/runtime and Linux guest artifacts | Matching Firecracker/jailer release with provenance/checksums; candidate guest kernel/config and root/data images identified; exact versions may still fail qualification | Pending |
+| P0-07 | Development/build tools and execution location | Go candidate version, Git/build tools, guest kernel/image builder and applicable dependencies pinned for the first run; Linux runtime host distinct from macOS editor | Pending |
+| P0-08 | Reproducible experiment and evidence plan | Test sequence, assertions, protected artifact location, sanitized report path and cleanup plan agreed; no secrets or RAM/disk images in Git | Pending |
+
+**Start decision:** P0-01–P0-08 must be evidenced before host experiments. Read-only discovery, assigning owners and writing the harness can proceed while those inputs are collected. Storage formatting, host firewall changes, package installation and reboots need the specific authorized target and scope first.
+
+The source specifies no universal minimum RAM/CPU/disk size; select sizes from the intended workload and measure. The 128 GiB example is planning arithmetic, not a supported density claim. Avoid inventing a minimum that excludes legitimate small experiments or implies production capacity.
+
+## 2. Required during M0, before its exit gate
+
+| ID | Prerequisite | Completion evidence | Status |
+|---|---|---|---|
+| P0-09 | Second dedicated test host | Same inventory as first host, isolated access and authorized tests; CPU/runtime differences explicitly recorded, no assumed cross-host RAM compatibility | Pending |
+| P0-10 | Android qualification inputs | Android 14 x86_64 ReDroid image by digest; kernel source/config with Binder/binderfs and image-specific memory-sharing/DMA requirements; container runtime, software renderer, ADB, scrcpy and sample APK sources pinned | Pending |
+| P0-11 | Isolated S3-compatible test storage | Non-production bucket/namespace, restricted credentials outside Git, TLS and capacity/retention policy; usable for subsequent artifact experiments, contract qualification tracked before M4 | Pending |
+| P0-12 | Complete reproducibility/measurement record | Two-host run instructions, exact dependency matrix, at least 100 Linux and 100 Android lifecycle cycles, failure analysis, latency/resource measurements and reviewer disposition | Pending |
+
+An initial local-only experiment can start before object storage is available and must say it lacks off-host recovery. A two-host lab does not imply cross-host checkpoint support: unchanged-stack same-host restore comes first; qualified homogeneous pools and fencing are required before enabling cross-host RAM recovery.
+
+## 3. Read-only Linux inventory worksheet
+
+Run these only against the selected Linux lab host using its verified SSH alias. Resolve host/user/port/identity through existing SSH configuration and deployment documentation. Keep SSH host-key verification enabled. Do not copy private keys into the repository. Commands below inspect prerequisites; they do not install or qualify the platform. Missing commands should be recorded as missing rather than triggering an automatic package installation.
+
+```sh
+cat /etc/os-release
+uname -r
+uname -m
+lscpu
+ls -l /dev/kvm
+stat -fc %T /sys/fs/cgroup
+free -h
+lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,SERIAL
+findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS
+df -hT
+ip -brief address
+ip route
+ip -6 route
+timedatectl status
+```
+
+If installed and authorized, inspect the intended existing XFS mount with `xfs_info /actual/lab/mount` and inspect firewall rules with `sudo nft list ruleset`. Replace the mount placeholder with the verified target; do not run filesystem creation commands as a discovery step. Sanitize topology/serial details before publishing reports.
+
+Record CPU virtualization flags, effective KVM permissions, cgroup-v2 support, XFS `reflink` status, disk mount ownership, clock sync and free resources. A `/dev/kvm` device or `reflink=1` alone is insufficient: an actual jailed guest boot and measured clone/growth tests establish behavior. DNS/TLS/NTP reachability tests must use the chosen endpoints; there are no assumed production endpoints.
+
+## 4. Compatibility and toolchain pinning
+
+Use the [report template](lab-qualification-report-template.md) as the run-level matrix. Each entry needs an exact version or digest, source/provenance, configuration and result. Separate **candidate**, **tested**, **qualified** and **rejected** states. Never promote a floating tag or a version inferred from a different host.
+
+| Layer | Required record | First needed |
+|---|---|---|
+| Host | OS point release, kernel/package, architecture, CPU vendor/model/features, microcode, cgroup configuration | M0 |
+| Storage/network | Device/filesystem/mount options, reflink status, capacity model, nftables/tools and IPv6 policy | M0 |
+| VMM | Firecracker release/digest, matching jailer, API/snapshot format and seccomp/jail configuration | M0 |
+| Go/adapter | Go toolchain, Go SDK revision or typed-client choice, operation coverage against pinned API | M0 |
+| Linux guest | Kernel source/commit/config/digest, root/data image digests, packages and guest-agent protocol revision | M0 |
+| Android guest | ReDroid digest/version/architecture, guest kernel requirements, container runtime, graphics/ADB/scrcpy, writable mount list | M0 |
+| Artifact backend | S3 implementation/version, SDK, TLS, checksums, multipart, publication, deletion and restore contract | M0 setup; M4 qualification |
+| Metadata/API | PostgreSQL, pgx, sqlc, protobuf/gRPC and OpenAPI tool versions | M1 |
+| Frontend | Node/package manager, React/TypeScript/Vite, xterm.js and noVNC versions/licenses | M1 foundation; M3 access |
+| Release tooling | Reproducible builder, signatures, SBOM/scan tools and source/notice publication | M1 packaging; M7 complete release |
+
+Do not choose exact release numbers from this checklist. Resolve candidates from their official release/API documentation when implementation starts, record immutable identifiers, and qualify the tested combination. The source plan's upstream links describe research inputs, not a frozen compatibility contract.
+
+## 5. Capacity, storage and artifact safety
+
+Before allocating any guest, fill in:
+
+- Host physical RAM, OS/agent/cache reserve and measured per-VM overhead.
+- Guest vCPU/RAM sizes and concurrency; no memory overcommit for the first release.
+- Writable root/data disk logical sizes, current physical allocation and expected copy-on-write growth.
+- Space for full RAM/device snapshots, all disk clones, staging, upload/retry scratch and cleanup/journal headroom.
+- Object-store space, upload bandwidth/concurrency, retention and temporary multipart usage.
+- Thresholds that reject new operations before local writes fail; a paused-in-memory guest still reserves RAM.
+
+Existing mounted suitable storage is preferable to implicit device preparation. Any new data-device formatting is a separate explicit operation using a stable device identifier and authorization to erase its contents. Do not infer that an unmounted disk is empty.
+
+Keep raw Firecracker block images separate from immutable template/checkpoint copies. Same-filesystem reflinks need qualification; full-copy development mode needs its own capacity accounting. All writable guest storage, including Android user data and container layers, must be identified for coordinated capture. Reflink alone does not establish snapshot consistency.
+
+Memory checkpoints and tenant disks can contain secrets. Store them in restricted artifact storage, authenticate them, encrypt in transit/at rest according to the chosen trust model, and document retention/deletion. Reports may contain sanitized artifact IDs and hashes; credentials, signed access URLs and raw checkpoint contents do not belong in Git.
+
+## 6. Stage-specific product prerequisites
+
+These items do not block the first M0 Linux experiment. They block the corresponding implementation/release gate until resolved.
+
+| ID | Needed before | Required input or decision | Completion evidence | Status |
+|---|---|---|---|---|
+| P1-01 | M1 foundation | Product/module/CLI naming and original-code license decision | Recorded decision; upstream licenses remain separate | Pending |
+| P1-02 | M1 control plane | PostgreSQL dev/test endpoint, migrations/backup ownership, configuration and local development topology | Protected secret references and documented repeatable setup; no credentials in docs | Pending |
+| P1-03 | M1 enrollment/auth | Bootstrap/local recovery/OIDC behavior, RBAC model, enrollment CA pinning, certificate issuance/rotation/revocation | Threat-boundary decision and reproducible auth tests | Pending |
+| P1-04 | M1 packaging | Signing identity custody, release provenance, systemd/container installer behavior and uninstall/rollback scope | Signed test package and reviewed non-destructive install plan | Pending |
+| P1-05 | M1/M2 contracts | Desired/observed state, operations/outbox, idempotency, generations, reservations, typed VMM/storage/network/guest interfaces | Reviewed schemas/protocols and failure semantics | Pending |
+| P2-01 | M2 scheduling | Pools, guest addressing, quotas, UID/GID allocation, disk/RAM reserve and source artifact policy | Explicit allocation/isolation policy tested on two hosts | Pending |
+| P3-01 | M3 browser access | Dashboard TLS, separate registrable preview domain, wildcard DNS/TLS strategy, origin/CSRF rules | Controlled domains and routing/session test plan | Pending |
+| P3-02 | M3 sessions | PTY ownership/reconnect semantics, single-use tickets, permission modes, data/control connection limits | Reviewed session protocol and revocation assertions | Pending |
+| P4-01 | M4 durability | Tested object-store contract, per-node/project scoped access, checksums, sparse reconstruction and manifest publication | Multipart/interruption/delete/restore tests against selected backend | Pending |
+| P4-02 | M4 forks/retention | Encryption/key custody, immutable references, retention/GC grace, identity reset and copied-credential disclosures | Documented policies with corruption/restore/GC race tests | Pending |
+| P5-01 | M5 restore | Compatibility fingerprint, same-class pool qualification, exclusive single-use execution and fencing procedure | Named fencing authority/evidence and restore test results | Pending |
+| P5-02 | M5 operations | Auto-suspend/keepalive policy, capacity-on-resume, incompatible-upgrade handling and explicit cold-boot recovery | Reviewed behavior and failure/cancellation tests | Pending |
+| P6-01 | M6 Android | Rights to use/distribute test APKs/images, supported app matrix, ADB permissions and viewer performance targets | Provenance and measured supported/unsupported app results | Pending |
+| P7-01 | M7 recovery | Metadata/object/key backups, restore installation, RPO/RTO targets per durability class, operator runbooks | Completed restore and power-loss/partition drills | Pending |
+| P7-02 | M7 release | Threat-model reviewer, findings policy, soak scope, support/security disclosure and source/SBOM distribution | Review record, resolved blockers, soak/release evidence | Pending |
+
+## 7. First build sequence
+
+1. Assign an M0 owner and record P0-01–P0-08; select targets through current inventory and verified access configuration.
+2. Implement a small lab harness on a dedicated branch. Pin candidates and boot one Linux guest through jailer with explicit cleanup and resource assertions.
+3. Qualify storage, full checkpoint/restore, guest reconnect/clock behavior and original-runtime termination; record failures before expanding scope.
+4. Add the second host and Android image/display path; complete P0-09–P0-12, cycle gates and measurements.
+5. Review M0 evidence, record accepted/rejected profiles, re-estimate and resolve M1 prerequisites before product foundations depend on the results.
+
+The build starts with a lab harness, not an assertion that the orchestrator already exists. Production deployment, new infrastructure purchases and device erasure remain separate decisions.
