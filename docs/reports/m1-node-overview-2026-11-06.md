@@ -1,6 +1,6 @@
 # Administrator node overview — 6 November 2026
 
-Actual TLS browser verification passed for administrator host inventory, manual refresh, one-time enrollment-ticket handling and revocation. The [sanitized receipt](evidence/m1-node-overview/browser-verification.json) binds source/module/binary hashes, five visually reviewed screenshots, revision boundaries and cleanup. Final committed-source review/PR remains pending.
+Actual TLS browser verification passed for administrator host inventory, manual refresh, one-time enrollment-ticket handling and revocation. The [sanitized receipt](evidence/m1-node-overview/browser-verification.json) binds source/module/binary hashes, five visually reviewed screenshots, revision boundaries and cleanup. Exact commit `7b172e1ea641dfd3bab4cf4ff77a78946a38d988` passed review with no blockers and source/module/image hash verification; [PR #15](https://github.com/ccycv/agents-cloud/pull/15) merged as `854bbc6`.
 
 The browser issued a ticket and an actual node enrolled. Issuance replay returned metadata only; dismiss/reload cleared the raw ticket, with no browser storage or query-string secret. Hostile script-like inventory text rendered as text. Reported capabilities and unschedulable status were labelled explicitly; desktop and 390×844 mobile views had no horizontal overflow.
 

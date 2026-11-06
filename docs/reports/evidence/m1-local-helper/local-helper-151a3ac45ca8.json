@@ -1,0 +1,74 @@
+{
+  "id": "local-helper-151a3ac45ca8",
+  "passed": false,
+  "scope": "Unix peer authentication and fixed read-only observation; no runtime helper operations or Ready qualification",
+  "binary_sha256": "cd805b4d64a215905b75f5dbcc8dc00fa2d0260a76f5e7765671da7a7e2dfb59",
+  "harness_sha256": "209e34d3852e19b3dc926ed1d2cd72f5c963cc86659098c0e68761460337f55d",
+  "existing_path_preserved": true,
+  "allowed_uid": 65534,
+  "observation": {
+    "version": 1,
+    "scope": "observation_only",
+    "ready": false,
+    "snapshot": {
+      "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+      "os_id": "ubuntu",
+      "os_version": "24.04",
+      "architecture": "amd64",
+      "kernel": "6.8.0-147-generic",
+      "data_dir": "/var/lib/agents-cloud",
+      "filesystem": "xfs",
+      "mount_id": "54",
+      "data_device": 64784,
+      "data_inode": 128,
+      "memory_available_bytes": 15827255296,
+      "disk_available_bytes": 45995126784,
+      "cpu_virtualization": true,
+      "kvm_accessible": true,
+      "cgroup_controllers": [
+        "cpu",
+        "cpuset",
+        "hugetlb",
+        "io",
+        "memory",
+        "misc",
+        "pids",
+        "rdma"
+      ],
+      "systemd": true,
+      "clock_synchronized": true,
+      "reboot_required": false,
+      "artifacts": [
+        {
+          "kind": "node-agent",
+          "path": "/opt/local-helper-151a3ac45ca8/node-agent",
+          "sha256": "cd805b4d64a215905b75f5dbcc8dc00fa2d0260a76f5e7765671da7a7e2dfb59",
+          "size_bytes": 11701874
+        }
+      ],
+      "findings": [
+        {
+          "code": "storage.reflink_unverified",
+          "status": "Observed",
+          "detail": "Read-only inspection does not prove reflink or full-copy behavior"
+        },
+        {
+          "code": "qualification.pending",
+          "status": "Observed",
+          "detail": "No VM boot, isolation, network, installation or Ready-state qualification performed"
+        }
+      ],
+      "status": "PreflightPassed",
+      "observed_at": "2026-11-06T20:28:35.202786867Z"
+    }
+  },
+  "other_uid_denied": 65533,
+  "unconfigured_root_denied": true,
+  "error": "Caller path parameter accepted",
+  "cleanup_verified": true,
+  "total_seconds": 0.14657,
+  "local_reproduction": {
+    "old_harness_hash_matched": true,
+    "probe_compile_error": "EOL while scanning string literal"
+  }
+}
