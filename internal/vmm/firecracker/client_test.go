@@ -1,0 +1,215 @@
+package firecracker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func testClient(t *testing.T, handler http.HandlerFunc, timeout time.Duration) *Client {
+	t.Helper()
+	// Keep paths below sockaddr_un's limit even on macOS's long test-temp paths.
+	dir, err := os.MkdirTemp("/tmp", "fc-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "api.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: handler}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close() })
+	client, err := New(socket, timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
+}
+
+func TestTypedLifecycleWireContract(t *testing.T) {
+	ctx := context.Background()
+	type expected struct {
+		method, path string
+		body         map[string]any
+	}
+	cases := []expected{
+		{"PUT", "/machine-config", map[string]any{"vcpu_count": float64(2), "mem_size_mib": float64(256), "smt": false}},
+		{"PUT", "/boot-source", map[string]any{"kernel_image_path": "/vmlinux", "boot_args": "console=ttyS0"}},
+		{"PUT", "/drives/root", map[string]any{"drive_id": "root", "path_on_host": "/root.ext4", "is_root_device": true, "is_read_only": false}},
+		{"PUT", "/vsock", map[string]any{"guest_cid": float64(3), "uds_path": "/vsock.sock"}},
+		{"PUT", "/actions", map[string]any{"action_type": "InstanceStart"}},
+		{"PATCH", "/vm", map[string]any{"state": "Paused"}},
+		{"PUT", "/snapshot/create", map[string]any{"mem_file_path": "/memory", "snapshot_path": "/state", "snapshot_type": "Full"}},
+		{"PUT", "/snapshot/load", map[string]any{"mem_backend": map[string]any{"backend_type": "File", "backend_path": "/memory"}, "snapshot_path": "/state", "resume_vm": false, "clock_realtime": true, "vsock_override": map[string]any{"uds_path": "/new-vsock"}}},
+		{"PATCH", "/vm", map[string]any{"state": "Resumed"}},
+	}
+	var index atomic.Int32
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		n := int(index.Add(1)) - 1
+		if n >= len(cases) {
+			t.Error("extra request")
+			w.WriteHeader(500)
+			return
+		}
+		want := cases[n]
+		if r.Method != want.method || r.URL.Path != want.path {
+			t.Errorf("request %s %s; want %s %s", r.Method, r.URL.Path, want.method, want.path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		got, _ := json.Marshal(body)
+		expected, _ := json.Marshal(want.body)
+		if string(got) != string(expected) {
+			t.Errorf("body %s; want %s", got, expected)
+		}
+		w.WriteHeader(204)
+	}, time.Second)
+	calls := []func() error{
+		func() error { return client.ConfigureMachine(ctx, MachineConfig{VCPUCount: 2, MemSizeMiB: 256}) },
+		func() error {
+			return client.ConfigureBoot(ctx, BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0"})
+		},
+		func() error {
+			return client.ConfigureDrive(ctx, Drive{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true})
+		},
+		func() error { return client.ConfigureVsock(ctx, Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}) },
+		func() error { return client.Start(ctx) }, func() error { return client.Pause(ctx) },
+		func() error {
+			return client.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory", StatePath: "/state"})
+		},
+		func() error {
+			return client.LoadSnapshot(ctx, LoadSnapshot{MemoryPath: "/memory", StatePath: "/state", ClockRealtime: true, VsockPath: "/new-vsock"})
+		},
+		func() error { return client.Resume(ctx) },
+	}
+	for _, call := range calls {
+		if err := call(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if int(index.Load()) != len(cases) {
+		t.Fatal("missing requests")
+	}
+}
+
+func TestInspectAndInvalidReplies(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		valid      bool
+	}{
+		{"valid", `{"app_name":"Firecracker","id":"one","state":"Running","vmm_version":"1.16.0"}`, true},
+		{"missing", `{"id":"one"}`, false}, {"malformed", `{`, false},
+		{"trailing", `{"id":"one"} {}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }, time.Second)
+			info, err := c.Inspect(context.Background())
+			if (err == nil) != tc.valid {
+				t.Fatalf("info=%+v err=%v", info, err)
+			}
+		})
+	}
+}
+
+func TestErrorsBoundedAndNoRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		large  bool
+	}{
+		{"fault", 400, `{"fault_message":"private/path rejected"}`, false},
+		{"wrong_success_status", 200, `{}`, false},
+		{"redirect", 307, ``, false},
+		{"large", 500, strings.Repeat("x", MaxResponseBytes+1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Location", "http://example.invalid/secret")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}, time.Second)
+			err := c.Start(context.Background())
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if tc.large {
+				if !errors.Is(err, ErrResponseTooLarge) {
+					t.Fatal(err)
+				}
+			} else {
+				var api *APIError
+				if !errors.As(err, &api) || api.StatusCode != tc.status {
+					t.Fatal(err)
+				}
+				if strings.Contains(err.Error(), "private/path") {
+					t.Fatal("fault leaked in error string")
+				}
+			}
+			if calls.Load() != 1 {
+				t.Fatal("mutation was retried or redirected")
+			}
+		})
+	}
+}
+
+func TestDeadlineIncludesBody(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}, 80*time.Millisecond)
+	started := time.Now()
+	_, err := c.Inspect(context.Background())
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("expected timeout; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("body deadline not enforced")
+	}
+}
+
+func TestContextCancellationAndValidation(t *testing.T) {
+	var calls atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(204) }, time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	ctx = context.Background()
+	checks := []error{
+		c.ConfigureDrive(ctx, Drive{DriveID: "../vm", PathOnHost: "/data"}),
+		c.ConfigureBoot(ctx, BootSource{KernelImagePath: "/a/../kernel"}),
+		c.ConfigureVsock(ctx, Vsock{GuestCID: 2, UDSPath: "/sock"}),
+		c.ConfigureMachine(ctx, MachineConfig{VCPUCount: 3, MemSizeMiB: 256}),
+		c.LoadSnapshot(ctx, LoadSnapshot{MemoryPath: "/same", StatePath: "/same"}),
+		c.ConfigureBoot(ctx, BootSource{KernelImagePath: "/kernel", BootArgs: strings.Repeat("x", maxRequestBytes)}),
+	}
+	for _, err := range checks {
+		if err == nil {
+			t.Fatal("invalid config accepted")
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("invalid input reached server")
+	}
+}

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Bounded, networkless jailed boot test. Run only inside agents-cloud-m0-01."""
+import argparse
+import base64
 import fcntl
 import hashlib
 import json
@@ -9,6 +11,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import struct
 import time
 import uuid
 
@@ -30,7 +33,37 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def guest_request(path, request):
+    """Firecracker host-initiated vsock connection plus bounded protocol frame."""
+    def receive(stream, size):
+        data = b''
+        while len(data) < size:
+            part = stream.recv(size - len(data))
+            if not part:
+                raise RuntimeError('Guest closed an incomplete frame')
+            data += part
+        return data
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(10)
+        stream.connect(path)
+        stream.sendall(b'CONNECT 1024\n')
+        handshake = b''
+        while not handshake.endswith(b'\n') and len(handshake) < 64:
+            handshake += receive(stream, 1)
+        if not handshake.startswith(b'OK '):
+            raise RuntimeError('Vsock connection rejected: ' + repr(handshake))
+        payload = json.dumps(request).encode()
+        stream.sendall(struct.pack('!I', len(payload)) + payload)
+        size = struct.unpack('!I', receive(stream, 4))[0]
+        if not 0 < size <= 65536:
+            raise RuntimeError('Guest frame exceeds limit')
+        return json.loads(receive(stream, size))
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--guest-agent', type=Path, help='Optional static Linux guest-agent binary')
+    options = parser.parse_args()
     if not __debug__:
         raise RuntimeError('Optimized Python disables assertions; refusing run')
     def interrupted(signum, frame):
@@ -85,6 +118,12 @@ sync
 echo M0_GUEST_READY
 sleep 300
 ''')
+        if options.guest_agent:
+            shutil.copyfile(options.guest_agent, root / 'bin/guest-agent')
+            (root / 'bin/guest-agent').chmod(0o755)
+            init = (root / 'init').read_text().replace('echo M0_GUEST_READY', '/bin/guest-agent --port=1024 &\necho M0_GUEST_READY')
+            (root / 'init').write_text(init)
+            result['guest_agent_sha256'] = digest(options.guest_agent)
         (root / 'init').chmod(0o755)
         shutil.copyfile(kernel, jail / 'vmlinux')
         for name, size in [('root.ext4', 64), ('data.ext4', 32)]:
@@ -99,6 +138,8 @@ sleep 300
                   'machine-config': {'vcpu_count': 1, 'mem_size_mib': 256},
                   'drives': [{'drive_id': 'root', 'path_on_host': '/root.ext4', 'is_root_device': True, 'is_read_only': False},
                              {'drive_id': 'data', 'path_on_host': '/data.ext4', 'is_root_device': False, 'is_read_only': False}]}
+        if options.guest_agent:
+            config['vsock'] = {'guest_cid': 3, 'uds_path': '/vsock.sock'}
         (jail / 'config.json').write_text(json.dumps(config))
         for p in jail.iterdir():
             os.chown(p, 61000, 61000)
@@ -114,13 +155,42 @@ sleep 300
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=serial, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
-                if b'M0_GUEST_READY' in (report_dir / 'serial.log').read_bytes():
+                serial_path = report_dir / 'serial.log'
+                if serial_path.stat().st_size > 2 * 1024**2:
+                    raise RuntimeError('Serial log exceeded 2 MiB admission limit')
+                with open(serial_path, 'rb') as reader:
+                    reader.seek(max(0, serial_path.stat().st_size - 65536))
+                    serial_tail = reader.read(65536)
+                if b'M0_GUEST_READY' in serial_tail:
                     break
                 if proc.poll() is not None:
                     raise RuntimeError('VMM exited before readiness')
                 time.sleep(.1)
             else:
                 raise TimeoutError('Guest readiness deadline exceeded')
+            if options.guest_agent:
+                vsock = f'/proc/{proc.pid}/root/vsock.sock'
+                ready_deadline = time.monotonic() + 10
+                while True:
+                    try:
+                        ready = guest_request(vsock, {'version': 1, 'id': 'ready', 'op': 'ready'})
+                        break
+                    except (OSError, RuntimeError):
+                        if time.monotonic() >= ready_deadline:
+                            raise
+                        time.sleep(.1)
+                assert ready.get('version') == 1 and ready.get('id') == 'ready' and not ready.get('error')
+                assert 'exec-v1' in ready.get('capabilities', [])
+                result['guest_ready_response'] = ready
+                execution = guest_request(vsock, {'version': 1, 'id': 'exec', 'op': 'exec', 'exec': {
+                    'argv': ['/bin/cat', '/data/probe'], 'uid': 0, 'gid': 0, 'cwd': '/',
+                    'env': [], 'timeout_ms': 2000, 'max_output_bytes': 4096}})
+                result['guest_exec_response'] = execution
+                assert execution.get('version') == 1 and execution.get('id') == 'exec' and not execution.get('error')
+                ex = execution['exec']
+                assert ex['exit_code'] == 0 and not ex['timed_out'] and not ex['truncated']
+                assert base64.b64decode(ex['stdout']) == b'agents-cloud-block-ok\n'
+                result['vsock_roundtrip_verified'] = True
             status = Path(f'/proc/{proc.pid}/status').read_text()
             result['process_status'] = {line.split(':')[0]: line.split(':', 1)[1].strip()
                                         for line in status.splitlines() if line.startswith(('Uid:', 'Gid:', 'Seccomp:'))}
@@ -146,23 +216,37 @@ sleep 300
         result['error'] = repr(exc)
         raise
     finally:
+        cleanup_errors = []
         if proc is not None and proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=10)
-        try:
+            try:
+                proc.kill()
+                proc.wait(timeout=10)
+            except Exception as exc:
+                cleanup_errors.append('runtime termination: ' + repr(exc))
+        runtime_gone = (proc is None or proc.poll() is not None)
+        if cg.exists() and (cg / 'cgroup.procs').read_text().strip():
+            runtime_gone = False
+            cleanup_errors.append('cgroup still has processes; retaining runtime files')
+        if runtime_gone:
+            actions = []
             if net_created:
-                run('ip', 'netns', 'del', ident)
+                actions.append(('network namespace', lambda: run('ip', 'netns', 'del', ident)))
             if cg.exists():
-                cg.rmdir()
-            shutil.rmtree(work)
-            result['cleanup_verified'] = not work.exists() and not cg.exists() and not Path('/run/netns', ident).exists()
-        except BaseException as exc:
+                actions.append(('cgroup', cg.rmdir))
+            actions.append(('run files', lambda: shutil.rmtree(work)))
+            for name, action in actions:
+                try:
+                    action()
+                except Exception as exc:
+                    cleanup_errors.append(name + ': ' + repr(exc))
+        result['cleanup_verified'] = runtime_gone and not work.exists() and not cg.exists() and not Path('/run/netns', ident).exists()
+        if cleanup_errors or not result['cleanup_verified']:
             result['passed'] = False
-            result['cleanup_error'] = repr(exc)
-            raise
-        finally:
-            (report_dir / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
-            print(json.dumps(result, indent=2), flush=True)
+            result['cleanup_errors'] = cleanup_errors
+        (report_dir / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+        print(json.dumps(result, indent=2), flush=True)
+        if cleanup_errors or not result['cleanup_verified']:
+            raise RuntimeError('Scoped cleanup incomplete; see retained receipt')
 
 
 if __name__ == '__main__':

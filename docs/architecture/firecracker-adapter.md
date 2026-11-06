@@ -1,0 +1,13 @@
+# Firecracker adapter contract
+
+Decision, 6 November 2026: use a small standard-library Go HTTP client bound to one Unix socket. The source plan permits this option. The [SDK README](https://github.com/firecracker-microvm/firecracker-go-sdk) currently acknowledges missing features and requires Go 1.23+, while the lab has Go 1.22.2. Its process/CNI lifecycle is broader than this adapter needs; we do not infer specific missing operations without testing a pinned SDK revision. We have not adopted or benchmarked the SDK.
+
+The implementation targets the [Firecracker v1.16.0 API schema](https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/src/firecracker/swagger/firecracker.yaml). It covers machine/boot/raw-drive/vsock configuration, start, instance inspection, pause/resume, full snapshot creation and file-backed restore. Other device types, network configuration, differential snapshots, UFFD, process launch/termination and resource cleanup are intentionally absent from this first increment.
+
+`New(socketPath, timeout)` requires an absolute Unix path and a positive total request timeout. Every operation accepts a context. Requests are confined to that socket with no proxy or redirects, bounded JSON bodies, bounded headers and explicit expected status codes. The client does not retry operations: a timeout can leave the runtime outcome unknown and must be reconciled. `APIError` exposes HTTP status and a bounded upstream fault for restricted diagnostics; its printable error excludes that potentially sensitive fault.
+
+Configuration uses typed fields and clean absolute jailed paths. This validation is not a host-path authorization mechanism: the caller/helper must validate ownership, generations, symlinks and allowed resources. `Close` releases idle connections; it does not stop a VM.
+
+Snapshots always request Full. `LoadSnapshot` uses `mem_backend` with type File and explicitly sets `resume_vm=false`; it cannot request differential state or transparent execution. Clock correction and vsock path override are explicit inputs. The controller must serialize operations, verify source termination/fencing, enforce compatibility and single-use semantics, retain immutable memory mappings, prepare matching disk generations, and call Resume only after exclusive ownership is established. The adapter alone provides none of those guarantees.
+
+Validation: Unix-socket HTTP tests verify wire payloads, errors, cancellation, total-body deadlines, response/request bounds and redirect refusal. Hardware snapshot correctness requires the M0 lifecycle and fault-injection gates; passing these contract tests does not qualify RAM restore.
