@@ -1,0 +1,20 @@
+{
+  "run": "android-27e65b204143",
+  "visual_reviewed": true,
+  "reviewer": "root implementing agent",
+  "scope": "Rendered Settings before HOME, launcher after HOME, and launcher after same-container restart; no VM/RAM restoration claim",
+  "images": [
+    {
+      "file": "android-27e65b204143-input-settings.png",
+      "sha256": "291afcb932a775fca5801374b5a59243f16fcdd04fc6a8eb68500056f60bff58"
+    },
+    {
+      "file": "android-27e65b204143-input-home.png",
+      "sha256": "edbc7197129a2a53689e00cfd1a121f5fe79ec7b3d03b5ca52be576ef6f83c80"
+    },
+    {
+      "file": "android-27e65b204143-persistence-restart.png",
+      "sha256": "7d104bed37db02b1a3f6a7cbe036901c8b83033e4e18a66dc2c95afd14ad069a"
+    }
+  ]
+}

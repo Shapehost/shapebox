@@ -141,7 +141,7 @@ class AndroidRuntime(Runtime):
         response = self.request({'version': 1, 'id': 'exec', 'op': 'exec', 'exec': {
             'argv': list(argv), 'uid': 0, 'gid': 0, 'cwd': '/', 'env': ['PATH=/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root', 'USER=root', 'LOGNAME=root'],
             'timeout_ms': 8000, 'max_output_bytes': 8192}})['exec']
-        diagnostic = {'exit_code': response.get('exit_code'), 'timed_out': response.get('timed_out'),
+        diagnostic = {'argv': list(argv), 'exit_code': response.get('exit_code'), 'timed_out': response.get('timed_out'),
                       'canceled': response.get('canceled'), 'truncated': response.get('truncated'),
                       'stderr': base64.b64decode(response.get('stderr', '')).decode(errors='replace')[-2048:]}
         require(not response.get('canceled') and not response.get('truncated') and
@@ -223,11 +223,11 @@ def validate_screen_png(data):
             'color_type': header[3], 'png_bytes': len(data)}
 
 
-def start_adb_server(runtime, result):
+def start_adb_server(runtime, result, lifetime=600):
     # A dedicated guest service owns the ADB daemon, so command process-group
     # cleanup cannot kill it between requests. It listens only on guest loopback.
     runtime.command('/usr/bin/systemd-run', '--unit=acm0-adb-server',
-                    '--property=RuntimeMaxSec=600', '--property=KillMode=control-group',
+                    '--property=RuntimeMaxSec=' + str(lifetime), '--property=KillMode=control-group',
                     '--setenv=HOME=/root', '/usr/bin/adb', '-L', 'tcp:5037', 'server', 'nodaemon')
     deadline = time.monotonic() + 5
     while True:
@@ -248,30 +248,131 @@ def start_adb_server(runtime, result):
     result['adb_server_ready'] = True
 
 
-def adb_screen_probe(runtime, report):
-    runtime.job('acm0-adb-connect',
-                '(set -e; /usr/bin/adb connect 127.0.0.1:5555; '
-                '/usr/bin/adb -s 127.0.0.1:5555 wait-for-device)', 30)
+def adb_screen_probe(runtime, report, capture="android-screen", connect=True):
+    require(re.fullmatch(r'[a-z][a-z0-9-]{0,40}', capture) is not None, "Invalid capture name")
+    if connect:
+        runtime.job('acm0-connect-' + capture,
+                    '(set -e; /usr/bin/adb connect 127.0.0.1:5555; '
+                    '/usr/bin/adb -s 127.0.0.1:5555 wait-for-device)', 30)
     boot = runtime.command('/usr/bin/adb', '-s', '127.0.0.1:5555', 'shell', 'getprop', 'sys.boot_completed')
     require(boot['stdout'].strip() == '1', 'ADB boot handshake failed')
-    runtime.job('acm0-screen',
-                '(/usr/bin/adb -s 127.0.0.1:5555 exec-out screencap -p > /run/screen.png)', 30)
-    size = int(runtime.command('/usr/bin/stat', '-c', '%s', '/run/screen.png')['stdout'])
+    guest_path = '/run/' + capture + '.png'
+    runtime.job('acm0-screen-' + capture,
+                '(/usr/bin/adb -s 127.0.0.1:5555 exec-out screencap -p > ' + guest_path + ')', 30)
+    size = int(runtime.command('/usr/bin/stat', '-c', '%s', guest_path)['stdout'])
     require(0 < size <= 8 * 1024**2, 'Screenshot exceeds transfer bound')
     deadline, data = time.monotonic() + 90, bytearray()
     for index in range((size + 4095) // 4096):
         require(time.monotonic() < deadline, 'Screenshot transfer deadline exceeded')
         encoded = runtime.command('/bin/sh', '-c',
-            '/usr/bin/dd if=/run/screen.png bs=4096 skip=' + str(index) +
+            '/usr/bin/dd if=' + guest_path + ' bs=4096 skip=' + str(index) +
             ' count=1 status=none | /usr/bin/base64 -w0')['stdout']
         chunk = base64.b64decode(encoded, validate=True)
         require(len(chunk) == min(4096, size - len(data)), 'Screenshot chunk size mismatch')
         data.extend(chunk)
     metadata = validate_screen_png(data)
-    artifact = report / 'android-screen.png'
+    artifact = report / (capture + '.png')
     artifact.write_bytes(data)
     metadata.update({'path': str(artifact), 'sha256': digest(artifact), 'visual_reviewed': False})
     return {'adb_boot_response': boot, 'screenshot': metadata}
+
+
+def input_persistence_probe(runtime, report, ident, result):
+    evidence = result['input_persistence'] = {'passed': False, 'scope': 'same container cold restart; not VM or RAM restore'}
+    adb = ['/usr/bin/adb', '-s', '127.0.0.1:5555', 'shell']
+    def shell(*argv):
+        return runtime.command(*(adb + list(argv)))
+    # Keep both authoritative focus sources bounded and retain every observation.
+    def focused_activity():
+        return runtime.command('/bin/sh', '-c',
+            "printf 'ACTIVITY\\n'; /usr/bin/adb -s 127.0.0.1:5555 shell dumpsys activity activities | "
+            "/usr/bin/grep -E 'mResumedActivity|topResumedActivity' | /usr/bin/head -c 2048; "
+            "printf '\\nWINDOW\\n'; /usr/bin/adb -s 127.0.0.1:5555 shell dumpsys window windows | "
+            "/usr/bin/grep -E 'mCurrentFocus|mFocusedApp' | /usr/bin/head -c 2048",
+            allow_failure=True)
+    def wait_focus(package, phase):
+        deadline = time.monotonic() + 20
+        attempts = evidence.setdefault('focus_attempts', {}).setdefault(phase, [])
+        while True:
+            response = focused_activity()
+            attempts.append(response)
+            # A resumed activity or current focused window is direct focus proof.
+            # mFocusedApp is diagnostic only: it may lag a different active window.
+            matching = [line for line in response['stdout'].splitlines()
+                        if re.search(r'(?:mResumedActivity|topResumedActivity|mCurrentFocus)\s*[=:]', line)
+                        and re.search(r'(?<![A-Za-z0-9_.])' + re.escape(package) + r'/[A-Za-z0-9_.$]+', line)]
+            if response['exit_code'] == 0 and matching:
+                return '\n'.join(matching)
+            require(time.monotonic() < deadline, 'Focused activity did not become ' + package)
+            time.sleep(.5)
+    # Keep the disposable guest awake during the bounded interaction experiment.
+    marker = 'agents-cloud-' + ident
+    evidence['setting_original'] = shell('settings', 'get', 'system', 'screen_off_timeout')['stdout'].strip()
+    setting = '600123' if evidence['setting_original'] != '600123' else '600124'
+    evidence['setting_expected'] = setting
+    shell('settings', 'put', 'system', 'screen_off_timeout', setting)
+    evidence['animation_scales'] = {}
+    for animation in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+        original = shell('settings', 'get', 'global', animation)['stdout'].strip()
+        shell('settings', 'put', 'global', animation, '0')
+        observed = shell('settings', 'get', 'global', animation)['stdout'].strip()
+        require(observed in ('0', '0.0'), 'Animation scale did not disable')
+        evidence['animation_scales'][animation] = {'original': original, 'observed': observed}
+    shell('input', 'keyevent', 'KEYCODE_WAKEUP')
+    runtime.job('acm0-open-settings',
+        '/usr/bin/adb -s 127.0.0.1:5555 shell am start -W -a android.settings.SETTINGS', 30)
+    evidence['focus_before_input'] = wait_focus('com.android.settings', 'settings')
+    evidence['settings_render_settle_seconds'] = 2
+    time.sleep(2)
+    evidence['focus_before_capture'] = wait_focus('com.android.settings', 'settings_capture')
+    evidence['before_input'] = adb_screen_probe(runtime, report, 'input-settings', connect=False)
+    evidence['input'] = shell('input', 'keyevent', 'KEYCODE_HOME')
+    evidence['focus_after_input'] = wait_focus('com.android.launcher3', 'home')
+    require(evidence['focus_before_input'] != evidence['focus_after_input'], 'Input did not change focused activity')
+    evidence['home_render_settle_seconds'] = 2
+    time.sleep(2)
+    evidence['focus_after_settle'] = wait_focus('com.android.launcher3', 'home_capture')
+    evidence['after_input'] = adb_screen_probe(runtime, report, 'input-home', connect=False)
+    require(evidence['before_input']['screenshot']['sha256'] != evidence['after_input']['screenshot']['sha256'],
+            'Settings and home screenshots were identical')
+    marker_path = '/data/local/tmp/agents-cloud-m0-marker'
+    runtime.job('acm0-persist-write',
+        "/usr/bin/adb -s 127.0.0.1:5555 shell 'echo " + marker + ' > ' + marker_path +
+        ' && chmod 600 ' + marker_path + " && sync'", 30)
+    evidence['marker_before'] = shell('cat', marker_path)['stdout']
+    evidence['setting_before'] = shell('settings', 'get', 'system', 'screen_off_timeout')['stdout'].strip()
+    require(evidence['marker_before'] == marker + '\n' and evidence['setting_before'] == setting, 'Initial persistent values not recorded')
+    inspect_args = ['/usr/bin/docker', 'inspect', '--format', '{{json .State}}', 'acm0-redroid']
+    evidence['container_before'] = json.loads(runtime.command(*inspect_args)['stdout'])
+    evidence['stop'] = runtime.job('acm0-persist-stop', '/usr/bin/docker stop --time 30 acm0-redroid', 45)
+    stopped = json.loads(runtime.command(*inspect_args)['stdout'])
+    require(not stopped['Running'] and stopped['Pid'] == 0, 'Container did not stop')
+    evidence['container_stopped'] = stopped
+    evidence['start'] = runtime.job('acm0-persist-start', '/usr/bin/docker start acm0-redroid', 30)
+    deadline = time.monotonic() + 180
+    evidence['restart_readiness_attempts'] = []
+    while True:
+        ready = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/getprop',
+                                'sys.boot_completed', allow_failure=True, allow_timeout=True)
+        evidence['restart_readiness_attempts'].append(ready)
+        if not ready['timed_out'] and ready['exit_code'] == 0 and ready['stdout'].strip() == '1':
+            break
+        require(time.monotonic() < deadline, 'Restart Android readiness exceeded deadline')
+        time.sleep(2)
+    evidence['container_after'] = json.loads(runtime.command(*inspect_args)['stdout'])
+    require(evidence['container_after']['Running'] and evidence['container_after']['Pid'] > 0 and
+            evidence['container_after']['StartedAt'] != evidence['container_before']['StartedAt'],
+            'Container restart identity not observed')
+    runtime.command('/usr/bin/adb', 'disconnect', '127.0.0.1:5555', allow_failure=True)
+    evidence['after_restart'] = adb_screen_probe(runtime, report, 'persistence-restart', connect=True)
+    evidence['marker_after'] = shell('cat', marker_path)['stdout']
+    evidence['setting_after'] = shell('settings', 'get', 'system', 'screen_off_timeout')['stdout'].strip()
+    require(evidence['marker_after'] == marker + '\n' and evidence['setting_after'] == setting, 'Android persistence mismatch after restart')
+    evidence['lmkd_status'] = shell('getprop', 'init.svc.lmkd')['stdout'].strip()
+    evidence['lmkd_pid'] = shell('pidof', 'lmkd')['stdout'].strip()
+    require(evidence['lmkd_status'] == 'running' and
+            re.fullmatch(r'[0-9]+(?: [0-9]+)*', evidence['lmkd_pid']), 'LMKD unhealthy after restart')
+    evidence['passed'] = True
 
 
 def main():
@@ -280,7 +381,10 @@ def main():
     parser.add_argument('--android', action='store_true', help='Also launch and probe ReDroid')
     parser.add_argument('--prepare-cache', action='store_true', help='Publish clean offline imported disks after verified import')
     parser.add_argument('--cached-import', action='store_true', help='Require prepared cache and skip archive import')
+    parser.add_argument('--input-persistence', action='store_true', help='Verify HOME input and Android data across container restart')
     args = parser.parse_args()
+    if args.input_persistence and not args.android:
+        parser.error('--input-persistence requires --android')
     if args.prepare_cache and (args.android or args.cached_import):
         parser.error('--prepare-cache cannot be combined with --android or --cached-import')
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
@@ -304,7 +408,8 @@ def main():
     result = {'id': ident, 'passed': False, 'android_requested': args.android, 'images': images,
               'kernel_sha256': KERNEL_SHA, 'docker_image_id': IMAGE_ID, 'harness_sha256': digest(__file__),
               'scope': 'networkless disposable candidate, no Android snapshot qualification',
-              'prepare_cache': args.prepare_cache, 'cached_import': args.cached_import}
+              'prepare_cache': args.prepare_cache, 'cached_import': args.cached_import,
+              'input_persistence_requested': args.input_persistence}
     if cache_metadata is not None:
         result['cache_metadata'] = cache_metadata
     runtime = None
@@ -379,7 +484,7 @@ def main():
             result['memory_pressure'] = runtime.command('/usr/bin/cat', '/proc/pressure/memory')
             require('some ' in result['memory_pressure']['stdout'] and 'full ' in result['memory_pressure']['stdout'],
                     'Memory PSI is not available')
-            start_adb_server(runtime, result)
+            start_adb_server(runtime, result, 1200 if args.input_persistence else 600)
             # Guest-only filter: even a wildcard adbd listener cannot accept non-loopback traffic.
             for firewall in ('iptables', 'ip6tables'):
                 runtime.command('/usr/sbin/' + firewall, '-I', 'INPUT', '1', '!', '-i', 'lo', '-p', 'tcp', '--dport', '5555', '-j', 'DROP')
@@ -397,17 +502,27 @@ def main():
                     break
                 require(time.monotonic() < deadline, 'Android boot completion exceeded 180 seconds')
                 time.sleep(2)
-            result['lmkd_status'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid',
-                '/system/bin/getprop', 'init.svc.lmkd')
-            require(result['lmkd_status']['stdout'].strip() == 'running', 'Android lmkd is not running')
-            result['lmkd_pid'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid',
-                '/system/bin/pidof', 'lmkd')
-            require(bool(re.fullmatch(r'[0-9]+(?: [0-9]+)*', result['lmkd_pid']['stdout'].strip())),
-                    'Android lmkd has no live PID')
-            result['android_properties'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/getprop', 'ro.build.version.release')
-            result['binder'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/sh', '-c', 'test -c /dev/binder && test -c /dev/hwbinder && test -c /dev/vndbinder && echo binder-devices-ok')
-            result['display'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/wm', 'size')
-            require('720x1280' in result['display']['stdout'], 'Unexpected Android display geometry')
+            health_deadline = time.monotonic() + 60
+            result['postboot_health_attempts'] = []
+            probes = [
+                ('lmkd_status', ['/system/bin/getprop', 'init.svc.lmkd'], lambda text: text.strip() == 'running'),
+                ('lmkd_pid', ['/system/bin/pidof', 'lmkd'], lambda text: bool(re.fullmatch(r'[0-9]+(?: [0-9]+)*', text.strip()))),
+                ('android_properties', ['/system/bin/getprop', 'ro.build.version.release'], lambda text: text.strip() == '14'),
+                ('binder', ['/system/bin/sh', '-c', 'test -c /dev/binder && test -c /dev/hwbinder && test -c /dev/vndbinder && echo binder-devices-ok'], lambda text: text.strip() == 'binder-devices-ok'),
+                ('display', ['/system/bin/wm', 'size'], lambda text: '720x1280' in text),
+            ]
+            for phase, command, accepted in probes:
+                while True:
+                    require(time.monotonic() < health_deadline, 'Postboot health deadline exceeded at ' + phase)
+                    argv = ['/usr/bin/docker', 'exec', 'acm0-redroid'] + command
+                    attempt = {'phase': phase, 'argv': argv}
+                    result['postboot_health_attempts'].append(attempt)
+                    response = runtime.command(*argv, allow_failure=True, allow_timeout=True)
+                    attempt['response'] = response
+                    if not response['timed_out'] and response['exit_code'] == 0 and accepted(response['stdout']):
+                        result[phase] = response
+                        break
+                    time.sleep(.5)
             result['adb_firewall'] = {}
             for firewall in ('iptables', 'ip6tables'):
                 result['adb_firewall'][firewall] = runtime.command('/usr/sbin/' + firewall, '-C', 'INPUT', '!', '-i', 'lo', '-p', 'tcp', '--dport', '5555', '-j', 'DROP')
@@ -416,6 +531,8 @@ def main():
             result.update(adb_screen_probe(runtime, report))
             result['display_rendering_verified'] = True
             result['adb_handshake_verified'] = True
+            if args.input_persistence:
+                input_persistence_probe(runtime, report, ident, result)
         result['passed'] = True
     except BaseException as exc:
         result['error'] = repr(exc)

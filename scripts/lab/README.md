@@ -23,3 +23,15 @@ This is an administrator-operated lab tool, not an API for untrusted paths/artif
 ## Optional Go guest protocol
 
 Build `cmd/guest-agent` statically inside the isolated Linux builder, then pass `--guest-agent /opt/agents-cloud-lab/guest-agent` to the harness. It injects the binary into the trusted root image, configures vsock CID3/port1024, verifies readiness and a bounded exec against the data marker, and records the binary digest. See [protocol](../../internal/guestprotocol/README.md). This does not add guest TCP networking.
+
+## Android interaction and container persistence
+
+The separate [Android candidate pipeline](../../docs/architecture/android-kernel-candidate.md) prepares verified kernel/rootfs/image-cache inputs. With the reviewed imported cache inside `agents-cloud-m0-01`, run:
+
+```sh
+sudo python3 scripts/lab/android_smoke.py \
+  --image-dir /var/lib/agents-cloud/android-images/candidate-importedbbad07fcc4a9 \
+  --cached-import --android --input-persistence
+```
+
+The mode verifies Settings focus, sends HOME and requires launcher focus, records decoded before/after screenshots, writes and syncs a known marker and changed setting, stops/starts the same container, then reconnects ADB and verifies retained values. It records stop exit status and restarted process identity. This is container restart inside the same microVM, not full VM cold boot or RAM restoration. The final visually accepted run used a forced container stop after its deadline (exit 137), so it must not be described as graceful shutdown. [Results and preserved failed attempt](../../docs/reports/m0-android-input-persistence-2026-11-06.md).

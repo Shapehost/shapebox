@@ -1,6 +1,6 @@
 # M1 durable operation transitions — 6 November 2026
 
-Current increment: `feat/m1-operation-transitions`, building on merged admission/outbox/migration foundation [PR7](https://github.com/ccycv/agents-cloud/pull/7), squash commit `ab9b2ea`. Root reviewed the intended contract below. Implementation and combined unit/real-database/race/vet validation passed after gofmt. Exact committed-source review and PR/merge remain pending; no merge result is claimed yet.
+Completed focused increment: `feat/m1-operation-transitions`, building on merged admission/outbox/migration foundation [PR7](https://github.com/ccycv/agents-cloud/pull/7), squash commit `ab9b2ea`. Root reviewed the intended contract below. Implementation and combined unit/real-database/race/vet validation passed after gofmt. Exact commit `3117d285d329bae7b035a95d8abebd689b266ad6` was reviewed with no blocking findings; [PR8](https://github.com/ccycv/agents-cloud/pull/8) merged as `0d56292`.
 
 ## Contract and scope
 
@@ -42,4 +42,4 @@ go vet -tags integration ./...
 
 The combined race run covered the operation package in4.587seconds and migrations in2.915seconds, plus the existing guest/VMM/CLI suites. New operation integration tests cover replay after later advancement and Store reconstruction, concurrent CAS/same-key races, event-insert rollback and terminal/cancellation boundaries. New migration tests cover version1 upgrade preserving existing rows/leases and rollback of only new changes when upgrade fails. Invalid transition inputs are also rejected before database access. The formatted tested source was fetched back to the working tree.
 
-Exact reviewed commit and PR are pending root's commit/review workflow. The database DSN remains protected outside repository evidence. Database restart/transport-fault and real remote-runtime execution guarantees are not inferred from Store reconstruction or package tests.
+Exact reviewed commit is `3117d285d329bae7b035a95d8abebd689b266ad6`; PR8 merged as `0d56292` after no-blocker review and passing checks. The database DSN remains protected outside repository evidence. Database restart/transport-fault and real remote-runtime execution guarantees are not inferred from Store reconstruction or package tests.
