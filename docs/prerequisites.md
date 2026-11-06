@@ -2,7 +2,7 @@
 
 Created: 6 November 2026. Baseline: [source plan](../firecracker-orchestrator-implementation-plan.md). Execution: [tracker](implementation-tracker.md).
 
-**Readiness: partially assessed; execution gate remains open.** The user nominated `root@192.168.50.141`, and a [read-only host assessment](reports/m0-host-assessment-2026-11-06.md) records observed hardware, KVM access and remaining gaps. [Nested/cloud lab options](m0-lab-options.md) describe testing before dedicated qualification. No lab has been provisioned; named engineering owners remain unassigned. This checklist does not itself authorize host changes.
+**Readiness: partially assessed; execution gate remains open.** The user nominated `root@192.168.50.141`, and a [read-only host assessment](reports/m0-host-assessment-2026-11-06.md) records observed hardware, KVM access and remaining gaps. [Nested/cloud lab options](m0-lab-options.md) describe testing before dedicated qualification. One authorized nested Ubuntu 24.04 lab VM has now been prepared by Codex; see the [setup report](reports/m0-lab-provisioned-2026-11-06.md). Dedicated qualification remains open. This checklist does not itself authorize host changes.
 
 The source's recommended defaults are sufficient to begin M0 once the lab start gate is met. Do not require the finished dashboard, production authentication, full release packaging or multi-tenant hardening before the first Linux boot experiment. Conversely, do not begin product work that assumes Android/checkpoint correctness before M0 resolves those risks.
 

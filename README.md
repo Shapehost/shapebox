@@ -15,7 +15,7 @@ The first engineering deliverable is a reproducible two-host Linux KVM lab and a
 
 ## Lab assessment
 
-The nominated LAN host has working KVM access but runs Ubuntu 26.04 on ext4 with other active labs. Read the [live host assessment](docs/reports/m0-host-assessment-2026-11-06.md) and [VM-first lab options](docs/m0-lab-options.md) before setup. Nested development can precede dedicated qualification; no lab resources have been provisioned.
+The nominated LAN host has working KVM access but runs Ubuntu 26.04 on ext4 with other active labs. Read the [live host assessment](docs/reports/m0-host-assessment-2026-11-06.md) and [VM-first lab options](docs/m0-lab-options.md) before setup. Nested development can precede dedicated qualification; [one nested lab VM is now prepared](docs/reports/m0-lab-provisioned-2026-11-06.md), with inner guest qualification pending.
 
 ## Working rules
 

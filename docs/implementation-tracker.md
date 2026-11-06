@@ -4,9 +4,9 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 inventory/prerequisite assessment in progress; implementation and runtime qualification not started**.
+Status: **M0 inventory/prerequisite assessment in progress; nested environment prepared; product implementation and runtime qualification pending**.
 
-Latest evidence: [6 November host assessment](reports/m0-host-assessment-2026-11-06.md) and [nested/cloud lab options](m0-lab-options.md). The user nominated the LAN host and requested VM-first options. No cloud resources or lab VMs have been created.
+Latest evidence: [6 November host assessment](reports/m0-host-assessment-2026-11-06.md) and [nested/cloud lab options](m0-lab-options.md). The user nominated the LAN host and requested VM-first options. The user subsequently authorized local setup: [nested VM preparation report](reports/m0-lab-provisioned-2026-11-06.md). One outer VM is running; no cloud resources were created.
 
 Read [prerequisites](prerequisites.md) before beginning. Use the [qualification report template](lab-qualification-report-template.md) for M0 evidence. No infrastructure, compatibility, security or performance result is implied by a checkbox or an estimate.
 
@@ -199,6 +199,10 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 |---|---|---|---|---|---|---|
 | 2026-11-06 | Planning documentation | Documentation preparation | Prepared | See documentation PR | Source plan, tracker, prerequisites and report template created; runtime untested | Assign M0 owner and satisfy start gate |
 | 2026-11-06 | M0-01 / P0-01–P0-12 assessment | Codex assessment; engineering owner unassigned | IN_PROGRESS | See assessment PR | Live LAN/staging/Colima inspection and official provider documentation; no VM boot or host mutation | Choose nested-local/cloud setup, pin artifacts and implement bounded harness |
+
+## Latest setup progress
+
+2026-11-06: Codex prepared `agents-cloud-m0-01` on the authorized LAN host. Nested KVM creation, XFS reflink and matching Firecracker/jailer integrity checks passed; existing container IDs/services/firewall rules preserved. [Setup evidence and remaining prerequisites](reports/m0-lab-provisioned-2026-11-06.md). M0-02/04 remain TODO until harness and jailed guest boot are implemented; M0-01 remains in progress because a second host is unresolved.
 
 ## Milestone sign-off template
 
