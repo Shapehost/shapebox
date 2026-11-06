@@ -19,6 +19,9 @@ import (
 )
 
 func run(args []string, out io.Writer) error {
+	if len(args) >= 2 && args[0] == "node" && args[1] == "install" {
+		return nodeInstall(args[2:], out)
+	}
 	if len(args) > 0 && args[0] == "node-ca-init" {
 		return nodeCA(args[1:], out)
 	}
