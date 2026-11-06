@@ -1,0 +1,124 @@
+{
+  "id": "android-e595de93e475",
+  "passed": false,
+  "android_requested": true,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+  },
+  "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "e9982544d9a610210e4ddba8000a82c699b78293154353c9ac19dc03a2c31768",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "prepare_cache": false,
+  "cached_import": true,
+  "cache_metadata": {
+    "version": 1,
+    "image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+    "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+    "source_directory": "/var/lib/agents-cloud/android-images/candidate-S9a2cuv2",
+    "source_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+      "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+    },
+    "cache_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+    },
+    "source_receipt": "/var/lib/agents-cloud/reports/android-1a581a4278cd/result.json",
+    "harness_sha256": "21213437b3c9ef16fec38b1dcbd87d6d47772ad8fe7e9772474eeb28c4f3808b"
+  },
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 7.839302,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "import_skipped_verified_cache": true,
+  "import_seconds": 1e-06,
+  "offline_import_verified": true,
+  "memory_pressure": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+    "stderr": ""
+  },
+  "adb_server_listen_failure": {
+    "listening": "",
+    "active": {
+      "exit_code": 3,
+      "timed_out": false,
+      "stdout": "failed\n",
+      "stderr": ""
+    }
+  },
+  "adb_server_journal": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "Nov 06 15:12:40 agents-cloud-android systemd[1]: Started acm0-adb-server.service - /usr/bin/adb -L tcp:127.0.0.1:5037 server nodaemon.\nNov 06 15:12:40 agents-cloud-android adb[938]: 11-06 15:12:40.832   938   938 F adb     : main.cpp:165 could not install *smartsocket* listener: listening on specified hostname currently unsupported\nNov 06 15:12:40 agents-cloud-android systemd[1]: acm0-adb-server.service: Main process exited, code=killed, status=6/ABRT\nNov 06 15:12:40 agents-cloud-android systemd[1]: acm0-adb-server.service: Failed with result 'signal'.\n",
+    "stderr": ""
+  },
+  "error": "RuntimeError('Service-owned ADB daemon did not listen on loopback')",
+  "guest_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "  UNIT                    LOAD   ACTIVE SUB    DESCRIPTION\n\u25cf acm0-adb-server.service loaded failed failed /usr/bin/adb -L tcp:127.0.0.1:5037 server nodaemon\n\nLegend: LOAD   \u2192 Reflects whether the unit definition was properly loaded.\n        ACTIVE \u2192 The high-level unit activation state, i.e. generalization of SUB.\n        SUB    \u2192 The low-level unit activation state, values depend on unit type.\n\n1 loaded units listed.\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.662521341Z\" level=info msg=\"OTEL tracing is not configured, using no-op tracer provider\"\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.663877859Z\" level=info msg=\"CDI directory does not exist, skipping\" dir=/etc/cdi\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.663908957Z\" level=info msg=\"CDI directory does not exist, skipping\" dir=/var/run/cdi\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.784078371Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.namesgenerator.legacy.v1 origin=builtin providers=\"[org.mobyproject.extension.containernamegenerator.v0 org.mobyproject.extension.servicenamegenerator.v0]\"\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.784317409Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.storage.bbolt.v0 origin=builtin providers=\"[org.mobyproject.extension.storage.kv.v0]\"\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.784361020Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.daemon.config.v0 origin=builtin providers=\"[org.mobyproject.extension.daemon.config.v0]\"\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.791876071Z\" level=info msg=\"Creating a containerd client\" address=/run/containerd/containerd.sock timeout=1m0s\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.802370053Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/plugins/storage\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.941265641Z\" level=info msg=\"Loading containers: start.\"\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.951822341Z\" level=info msg=\"NRI is disabled\"\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.951970748Z\" level=info msg=\"[graphdriver] trying configured driver: overlay2\"\nNov 06 15:12:38 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-check\\x2doverlayfs\\x2dsupport2067958864-merged.mount: Deactivated successfully.\nNov 06 15:12:38 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-metacopy\\x2dcheck3095238721-merged.mount: Deactivated successfully.\nNov 06 15:12:38 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:38.990942331Z\" level=info msg=\"Restoring containers: start.\"\nNov 06 15:12:39 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:39.021225607Z\" level=info msg=\"Deleting nftables IPv4 rules\" error=\"running nft: /dev/stdin:1:17-30: Error: Could not process rule: No such file or directory\\ndelete table ip docker-bridges\\n                ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 15:12:39 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:39.037106088Z\" level=info msg=\"Deleting nftables IPv6 rules\" error=\"running nft: /dev/stdin:1:18-31: Error: Could not process rule: No such file or directory\\ndelete table ip6 docker-bridges\\n                 ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 15:12:39 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:39.983826677Z\" level=info msg=\"Loading containers: done.\"\nNov 06 15:12:39 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-opaque\\x2dbug\\x2dcheck765620786-merged.mount: Deactivated successfully.\nNov 06 15:12:39 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:39.995473597Z\" level=info msg=\"Docker daemon\" commit=70efc0e containerd-snapshotter=false storage-driver=overlay2 version=29.9.3\nNov 06 15:12:39 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:39.995664323Z\" level=info msg=\"Initializing buildkit\"\nNov 06 15:12:39 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:39.995929629Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/buildkit/content\nNov 06 15:12:40 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:40.066047542Z\" level=info msg=\"Completed buildkit initialization\"\nNov 06 15:12:40 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:40.123920519Z\" level=info msg=\"Daemon has completed initialization\"\nNov 06 15:12:40 agents-cloud-android dockerd[657]: time=\"2026-11-06T15:12:40.124005278Z\" level=info msg=\"API listen on /run/docker.sock\"\nNov 06 15:12:40 agents-cloud-android systemd[1]: Started docker.service - Docker Application Container Engine.\nNov 06 15:12:40 agents-cloud-android systemd[1]: Reached target multi-user.target - Multi-User System.\nNov 06 15:12:40 agents-cloud-android systemd[1]: Reached target graphical.target - Graphical Interface.\nNov 06 15:12:40 agents-cloud-android systemd[1]: Starting systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP...\nNov 06 15:12:40 agents-cloud-android systemd[1]: systemd-update-utmp-runlevel.service: Deactivated successfully.\nNov 06 15:12:40 agents-cloud-android systemd[1]: Finished systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP.\nNov 06 15:12:40 agents-cloud-android systemd[1]: Startup finished in 2.526s (kernel) + 9.587s (userspace) = 12.113s.\nNov 06 15:12:40 agents-cloud-android systemd[1]: Started acm0-adb-server.service - /usr/bin/adb -L tcp:127.0.0.1:5037 server nodaemon.\nNov 06 15:12:40 agents-cloud-android adb[938]: 11-06 15:12:40.832   938   938 F adb     : main.cpp:165 could not install *smartsocket* listener: listening on specified hostname currently unsupported\nNov 06 15:12:40 agents-cloud-android systemd[1]: acm0-adb-server.service: Main process exited, code=killed, status=6/ABRT\nNov 06 15:12:40 agents-cloud-android systemd[1]: acm0-adb-server.service: Failed with result 'signal'.\n",
+    "stderr": ""
+  },
+  "container_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "\nError response from daemon: No such container: acm0-redroid\n",
+    "stderr": "error: no such object: acm0-redroid\n"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 19.181034
+}

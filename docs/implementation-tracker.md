@@ -4,15 +4,15 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 inventory/prerequisite assessment in progress; nested environment prepared; product implementation and runtime qualification pending**.
+Status: **M0 runtime qualification IN_PROGRESS in the isolated nested lab; bounded M1 operations/migration preparation IN_PROGRESS on separate unmerged work. The full product and M0 exit gate are not complete.**.
 
-Latest evidence: [6 November host assessment](reports/m0-host-assessment-2026-11-06.md) and [nested/cloud lab options](m0-lab-options.md). The user nominated the LAN host and requested VM-first options. The user subsequently authorized local setup: [nested VM preparation report](reports/m0-lab-provisioned-2026-11-06.md). One outer VM is running; no cloud resources were created.
+Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
 Read [prerequisites](prerequisites.md) before beginning. Use the [qualification report template](lab-qualification-report-template.md) for M0 evidence. No infrastructure, compatibility, security or performance result is implied by a checkbox or an estimate.
 
 ## Tracking rules
 
-Task states: `TODO`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`, `DEFERRED`. Tasks start `TODO`; current statuses are recorded below. Named engineering owners remain unassigned. Assign a named owner when starting a task. For a blocked item, record the missing dependency, next action and responsible person. A deferred task needs an accepted scope decision; deferral does not satisfy an exit gate.
+Task states: `TODO`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`, `DEFERRED`. Tasks start `TODO`; current statuses are recorded below. Active M0 work is owned by the root integrator and assigned swarm workers; the progress coordinator tracks gates. Future milestone ownership is assigned when work starts. For a blocked item, record the missing dependency, next action and responsible person. A deferred task needs an accepted scope decision; deferral does not satisfy an exit gate.
 
 Mark a task `DONE` only when its acceptance criteria have been demonstrated and linked below. Milestone completion requires every required task, the exit gate and review of the evidence. Record the exact tested/reviewed commit and runtime fingerprint. Documentation preparation is not runtime qualification. Changed code after review needs another review and affected checks. Do not turn illustrative commands from the plan into claimed working commands.
 
@@ -29,8 +29,8 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
-| M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | Inventory in progress | Unassigned | Host assessment; runtime pending |
-| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | Not started | Unassigned | Pending |
+| M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; next-branch work remains unmerged and separate from M0 PR6 |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
@@ -48,16 +48,18 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 |---|---|---|
 | M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS |
 | M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | IN_PROGRESS |
-| M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | IN_PROGRESS |
+| M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | DONE |
 | M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS |
 | M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | IN_PROGRESS |
-| M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | IN_PROGRESS |
+| M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | DONE |
 | M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | IN_PROGRESS |
 | M0-08 | Exercise vsock reset, guest clock correction, host-agent reconnect, session recovery and immutable memory backing-file retention. | IN_PROGRESS |
 | M0-09 | Complete at least 100 Linux lifecycle cycles with persistent data/process assertions and no unexplained state loss; record every failure and rerun evidence after fixes. | IN_PROGRESS |
 | M0-10 | Complete at least 100 Android lifecycle cycles including display, ADB, Binder, app state and clock assertions; investigate every unexplained failure. | TODO |
 | M0-11 | Publish measured cold/cached boot, checkpoint/restore, CPU/RAM, disk growth and interactive-display baselines; record SDK decision and exact compatibility matrix. No inferred capacity/SLO promises. | IN_PROGRESS |
 | M0-12 | Review the two-host lab report, limitations and open findings; decide proceed/revise for Linux, Android, storage and checkpoints independently; re-estimate delivery. | TODO |
+
+M0-03 decision evidence: matching Firecracker/jailer1.16 pins, [typed API/SDK choice and omitted operations](architecture/firecracker-adapter.md), contract tests and live runtime evidence were delivered in [PR5](https://github.com/ccycv/agents-cloud/pull/5), merged at `fd1d648`. This closes the adapter-selection task; it does not claim a pinned-SDK benchmark or close runtime/snapshot qualification.
 
 **Exit gate:** reproducible two-host lab, exact dependency matrix and benchmark report; at least 100 Linux and 100 Android cycles on representative hardware without unexplained state loss. Same-host resume is the initial requirement. Merely owning two hosts does not qualify cross-host RAM restore. Failed Android rendering/restore requires revising that profile before product implementation relies on it. This gate is regression evidence, not production reliability proof.
 
@@ -67,7 +69,7 @@ Source: §§3–5, 14–16.
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M1-01 | Establish Go modules/component boundaries, configuration validation, PostgreSQL migrations, durable operations and transactional outbox; distinguish desired/observed state. | TODO |
+| M1-01 | Establish Go modules/component boundaries, configuration validation, PostgreSQL migrations, durable operations and transactional outbox; distinguish desired/observed state. | IN_PROGRESS |
 | M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | TODO |
 | M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | TODO |
 | M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | TODO |
@@ -237,3 +239,9 @@ No milestone is signed off as of this document's creation.
 2026-11-06: Post-restore guest clock correction passed in `ck-eb46ecbc9451` (−3601.346s to−0.381s at integer-second observation granularity), cleanup passed; [updated clock report](reports/m0-storage-clock-2026-11-06.md). The prior100-cycle suite retains its original binary identity. Rootfs candidate and pinned archive acquisition completed; systemd/Docker/import smoke is running and has no completion result yet.
 
 2026-11-06: Revised nftables-capable kernel passed a separate Linux smoke; adb-enabled rootfs built. Android default phase verified Docker/data/runtime paths but image import reached its180-second limit; failure retained. [Current candidate evidence and next bounded attempt](architecture/android-kernel-candidate.md). Full Android boot/ADB/render result remains pending; M0-06 is not complete.
+
+2026-11-06: Offline Android image cache preparation passed with exact image ID and Docker/data-path checks (`android-1a581a4278cd`,383.625s import,402.067s total,cleanup true). [Receipt](reports/evidence/m0-android/android-1a581a4278cd.json). The run did not request Android boot; the subsequent bounded cached runtime attempt is pending. M0-06 remains in progress.
+
+2026-11-06: Cached Android reached boot_completed1, Binder and720×1280 display geometry, then failed the service-owned loopback ADB listener (`android-40a2d3535221`,cleanup passed). [Receipt](reports/evidence/m0-android/android-40a2d3535221.json). A PSI-enabled guest attempt with pressure/LMKD checks is underway; full ADB/render/input and snapshot/cycle acceptance remain open. M0-06 remains in progress.
+
+2026-11-06: First full Android14 candidate passed boot_completed1, Binder/pressure/LMKD, loopback ADB and decoded720×1280 software screenshot in `android-7411828a221f` (141.431707s,cleanup true). [Receipt, rendered image and separate visual review](architecture/android-kernel-candidate.md). M0-06 first-profile acceptance is DONE; input interaction, persistent app state, Android checkpoint/100cycles and original dedicated-host milestone gates remain open.

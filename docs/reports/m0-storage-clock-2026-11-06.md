@@ -9,3 +9,5 @@ Root reports `go test ./...`, relevant guest/VMM/CLI race tests and `go vet ./..
 ## Post-restore guest clock correction
 
 Root subsequently reported [checkpoint run `ck-eb46ecbc9451`](evidence/m0-clock/ck-eb46ecbc9451.json) passed with the clock-enabled agent: measured guest skew after restore was−3601.346seconds and correction reduced it to−0.381seconds at integer-second observation granularity. Cleanup passed. This establishes clock correction in one actual same-host restore, superseding the earlier cold-boot-only coverage limit. It does not repeat the100-cycle suite with the new binary or qualify all timer/session/Android behavior.
+
+The final timing revision also passed live in [run `ck-379e7994ac4b`](evidence/m0-clock/ck-379e7994ac4b.json), harness SHA-256 `78745228158151e364901fd89123cb39d597a9b0d57f2029ae321a208828f8ce`. Guest skew corrected from−3601.724seconds to−0.754seconds at the same integer-second observation granularity; the preserved process counter advanced3→5→7, all eight corruption negatives passed and cleanup was verified. This is the latest clock/checkpoint revision evidence; the earlier100-cycle suite retains its own pinned inputs.

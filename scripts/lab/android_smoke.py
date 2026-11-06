@@ -17,7 +17,7 @@ import time
 import uuid
 
 from boot_smoke import BASE, RUNTIME, PINS, digest, run
-from checkpoint_smoke import Runtime, FC, UID, require, clone
+from checkpoint_smoke import Runtime, FC, UID, require, clone, fsync_path
 
 KERNEL = BASE / 'artifacts/vmlinux-6.1.167-android-nft-candidate'
 KERNEL_SHA = '19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f'
@@ -46,6 +46,70 @@ def validate_images(path):
     require((path / 'root.ext4').stat().st_size == 4 * 1024**3 and
             (path / 'data.ext4').stat().st_size == 8 * 1024**3, 'Unexpected image geometry')
     return rows
+
+
+def validate_cache(path, images):
+    metadata_path = path / 'cached-import.json'
+    require(metadata_path.is_file() and not metadata_path.is_symlink() and
+            metadata_path.stat().st_size <= 16384, 'Missing/invalid imported cache metadata')
+    value = json.loads(metadata_path.read_text())
+    require(set(value) == {'version', 'image_id', 'kernel_sha256', 'source_directory',
+            'source_sha256', 'cache_sha256', 'source_receipt', 'harness_sha256'}, 'Unexpected cache metadata fields')
+    require(value['version'] == 1 and value['image_id'] == IMAGE_ID and
+            value['kernel_sha256'] == KERNEL_SHA and value['cache_sha256'] == images,
+            'Cache identity/checksums mismatch')
+    require(isinstance(value['source_sha256'], dict) and set(value['source_sha256']) == FILES and
+            all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)
+                for v in value['source_sha256'].values()), 'Invalid cache source hashes')
+    require(isinstance(value['source_directory'], str) and
+            re.fullmatch(str(IMAGE_BASE) + r'/candidate-[A-Za-z0-9]+', value['source_directory']),
+            'Invalid cache source generation')
+    require(isinstance(value['source_receipt'], str) and
+            re.fullmatch(str(BASE) + r'/reports/android-[a-f0-9]{12}/result.json', value['source_receipt']),
+            'Invalid source receipt')
+    require(isinstance(value['harness_sha256'], str) and
+            re.fullmatch(r'[0-9a-f]{64}', value['harness_sha256']), 'Invalid cache harness digest')
+    for candidate in [path, metadata_path, path / 'SHA256SUMS'] + [path / name for name in FILES]:
+        state = candidate.stat()
+        require(state.st_uid == 0 and state.st_mode & 0o222 == 0, 'Cache must be root-owned read-only')
+    return value
+
+
+def publish_cache(runtime, source, images, report):
+    # Called only after clean daemon shutdown, guest sync and verified VMM exit.
+    require(runtime.proc is not None and runtime.proc.poll() is not None, 'Source VMM must exit before cache copy')
+    require(not runtime.cg.exists() or not (runtime.cg / 'cgroup.procs').read_text().strip(), 'Source cgroup populated')
+    final = IMAGE_BASE / ('candidate-imported' + uuid.uuid4().hex[:12])
+    stage = IMAGE_BASE / ('.' + final.name + '.partial')
+    stage.mkdir(mode=0o700)
+    try:
+        for name in sorted(FILES):
+            if name in ('root.ext4', 'data.ext4'):
+                run('cp', '--reflink=always', str(runtime.jail / name), str(stage / name))
+            else:
+                shutil.copyfile(source / name, stage / name)
+                require(digest(stage / name) == images[name], 'Source metadata changed during cache preparation')
+            os.chown(stage / name, 0, 0)
+            (stage / name).chmod(0o400)
+            fsync_path(stage / name)
+        hashes = {name: digest(stage / name) for name in sorted(FILES)}
+        (stage / 'SHA256SUMS').write_text(''.join(checksum + '  ' + name + '\n' for name, checksum in hashes.items()))
+        metadata = {'version': 1, 'image_id': IMAGE_ID, 'kernel_sha256': KERNEL_SHA,
+                    'source_directory': str(source), 'source_sha256': images, 'cache_sha256': hashes,
+                    'source_receipt': str(report / 'result.json'), 'harness_sha256': digest(__file__)}
+        (stage / 'cached-import.json').write_text(json.dumps(metadata, indent=2) + '\n')
+        for name in ('SHA256SUMS', 'cached-import.json'):
+            (stage / name).chmod(0o400)
+            fsync_path(stage / name)
+        stage.chmod(0o500)
+        fsync_path(stage)
+        os.rename(stage, final)
+        fsync_path(IMAGE_BASE)
+        return {'directory': str(final), 'metadata': metadata}
+    finally:
+        if stage.exists():
+            stage.chmod(0o700)
+            shutil.rmtree(stage)
 
 
 class AndroidRuntime(Runtime):
@@ -159,12 +223,32 @@ def validate_screen_png(data):
             'color_type': header[3], 'png_bytes': len(data)}
 
 
-def adb_screen_probe(runtime, report):
+def start_adb_server(runtime, result):
     # A dedicated guest service owns the ADB daemon, so command process-group
     # cleanup cannot kill it between requests. It listens only on guest loopback.
     runtime.command('/usr/bin/systemd-run', '--unit=acm0-adb-server',
                     '--property=RuntimeMaxSec=600', '--property=KillMode=control-group',
-                    '--setenv=HOME=/root', '/usr/bin/adb', '-L', 'tcp:127.0.0.1:5037', 'server', 'nodaemon')
+                    '--setenv=HOME=/root', '/usr/bin/adb', '-L', 'tcp:5037', 'server', 'nodaemon')
+    deadline = time.monotonic() + 5
+    while True:
+        listening = runtime.command('/usr/bin/ss', '-H', '-ltn', 'sport = :5037')['stdout']
+        active = runtime.command('/usr/bin/systemctl', 'is-active', 'acm0-adb-server', allow_failure=True)
+        if '127.0.0.1:5037' in listening and active['exit_code'] == 0:
+            break
+        if time.monotonic() >= deadline:
+            result['adb_server_listen_failure'] = {'listening': listening, 'active': active}
+            try:
+                result['adb_server_journal'] = runtime.command('/bin/sh', '-c',
+                    '/usr/bin/journalctl -u acm0-adb-server.service --no-pager -n 40 | /usr/bin/tail -c 4096',
+                    allow_failure=True)
+            except BaseException as exc:
+                result['adb_server_journal_error'] = repr(exc)
+            raise RuntimeError('Service-owned ADB daemon did not listen on loopback')
+        time.sleep(.1)
+    result['adb_server_ready'] = True
+
+
+def adb_screen_probe(runtime, report):
     runtime.job('acm0-adb-connect',
                 '(set -e; /usr/bin/adb connect 127.0.0.1:5555; '
                 '/usr/bin/adb -s 127.0.0.1:5555 wait-for-device)', 30)
@@ -194,7 +278,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image-dir', type=Path, required=True)
     parser.add_argument('--android', action='store_true', help='Also launch and probe ReDroid')
+    parser.add_argument('--prepare-cache', action='store_true', help='Publish clean offline imported disks after verified import')
+    parser.add_argument('--cached-import', action='store_true', help='Require prepared cache and skip archive import')
     args = parser.parse_args()
+    if args.prepare_cache and (args.android or args.cached_import):
+        parser.error('--prepare-cache cannot be combined with --android or --cached-import')
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
     require(run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() == 'xfs', 'XFS required')
     available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
@@ -208,24 +296,30 @@ def main():
         require(digest(RUNTIME / name) == expected, 'Runtime checksum mismatch')
     require(digest(KERNEL) == KERNEL_SHA, 'Kernel checksum mismatch')
     images = validate_images(args.image_dir)
+    cache_metadata = validate_cache(args.image_dir, images) if args.cached_import else None
     ident = 'android-' + uuid.uuid4().hex[:12]
     work, report = BASE / 'runs' / ident, BASE / 'reports' / ident
     work.mkdir(mode=0o700)
     report.mkdir(mode=0o700)
     result = {'id': ident, 'passed': False, 'android_requested': args.android, 'images': images,
               'kernel_sha256': KERNEL_SHA, 'docker_image_id': IMAGE_ID, 'harness_sha256': digest(__file__),
-              'scope': 'networkless disposable candidate, no Android snapshot qualification'}
+              'scope': 'networkless disposable candidate, no Android snapshot qualification',
+              'prepare_cache': args.prepare_cache, 'cached_import': args.cached_import}
+    if cache_metadata is not None:
+        result['cache_metadata'] = cache_metadata
     runtime = None
     started = time.monotonic()
     def interrupted(signum, frame):
         raise RuntimeError('Android smoke interrupted')
     signal.signal(signal.SIGTERM, interrupted)
     try:
+        for name in ('android_smoke.py', 'checkpoint_smoke.py', 'boot_smoke.py', 'network.py'):
+            shutil.copyfile(Path(__file__).with_name(name), report / name)
         runtime = AndroidRuntime(ident, work, report)
         for name in ('root.ext4', 'data.ext4'):
             clone(args.image_dir / name, runtime.jail / name, writable=True)
         shutil.copyfile(KERNEL, runtime.jail / 'vmlinux')
-        config = {'boot-source': {'kernel_image_path': '/vmlinux', 'boot_args': 'console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/init'},
+        config = {'boot-source': {'kernel_image_path': '/vmlinux', 'boot_args': 'console=ttyS0 reboot=k panic=1 pci=off psi=1 root=/dev/vda rw init=/sbin/init'},
                   'machine-config': {'vcpu_count': 2, 'mem_size_mib': 4096},
                   'drives': [{'drive_id': 'root', 'path_on_host': '/root.ext4', 'is_root_device': True, 'is_read_only': False},
                              {'drive_id': 'data', 'path_on_host': '/data.ext4', 'is_root_device': False, 'is_read_only': False}],
@@ -259,29 +353,57 @@ def main():
         require(result['docker_info'].get('DockerRootDir') == '/var/lib/docker' or
                 result['docker_info'].get('DockerRootDir') == '/data/runtime/docker', 'Unexpected Docker data root')
         begin = time.monotonic()
-        result['import_progress'] = []
-        result['import'] = runtime.job('acm0-import', '/usr/bin/docker load -i /data/import/redroid.tar', 600,
-                                       progress=result['import_progress'])
+        if not args.cached_import:
+            result['import_progress'] = []
+            result['import'] = runtime.job('acm0-import', '/usr/bin/docker load -i /data/import/redroid.tar', 600,
+                                           progress=result['import_progress'])
+        else:
+            result['import_skipped_verified_cache'] = True
         result['import_seconds'] = round(time.monotonic() - begin, 6)
         imported = runtime.command('/usr/bin/docker', 'image', 'inspect', '--format', '{{.Id}}', IMAGE_ID)['stdout'].strip()
         require(imported == IMAGE_ID, 'Imported image identity mismatch')
         result['offline_import_verified'] = True
+        if args.prepare_cache:
+            result['daemon_shutdown'] = runtime.job('acm0-cache-stop',
+                '/usr/bin/systemctl stop docker.service docker.socket containerd.service', 60)
+            result['daemon_states'] = {}
+            for service in ('docker.service', 'docker.socket', 'containerd.service'):
+                state = runtime.command('/usr/bin/systemctl', 'is-active', service, allow_failure=True)
+                require(state['stdout'].strip() == 'inactive', 'Daemon still active before offline cache')
+                result['daemon_states'][service] = state
+            runtime.command('/usr/bin/rm', '-f', '/data/import/redroid.tar')
+            runtime.command('/usr/bin/sync')
+            runtime.stop()
+            result['prepared_cache'] = publish_cache(runtime, args.image_dir, images, report)
         if args.android:
+            result['memory_pressure'] = runtime.command('/usr/bin/cat', '/proc/pressure/memory')
+            require('some ' in result['memory_pressure']['stdout'] and 'full ' in result['memory_pressure']['stdout'],
+                    'Memory PSI is not available')
+            start_adb_server(runtime, result)
             # Guest-only filter: even a wildcard adbd listener cannot accept non-loopback traffic.
             for firewall in ('iptables', 'ip6tables'):
                 runtime.command('/usr/sbin/' + firewall, '-I', 'INPUT', '1', '!', '-i', 'lo', '-p', 'tcp', '--dport', '5555', '-j', 'DROP')
             result['android_launch'] = runtime.job('acm0-android-start',
                 '/usr/bin/docker run -d --name acm0-redroid --pull never --privileged --network host '
-                '--log-driver local --log-opt max-size=8m --log-opt max-file=1 '
+                '--log-driver local --log-opt max-size=8m --log-opt max-file=2 '
                 '-v /data/android:/data ' + IMAGE_ID + ' androidboot.use_memfd=true '
                 'androidboot.redroid_gpu_mode=guest androidboot.redroid_width=720 androidboot.redroid_height=1280', 60)
             deadline = time.monotonic() + 180
+            result['android_readiness_attempts'] = []
             while True:
-                ready = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/getprop', 'sys.boot_completed', allow_failure=True)
+                ready = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/getprop', 'sys.boot_completed', allow_failure=True, allow_timeout=True)
+                result['android_readiness_attempts'].append(ready)
                 if ready['exit_code'] == 0 and ready['stdout'].strip() == '1':
                     break
                 require(time.monotonic() < deadline, 'Android boot completion exceeded 180 seconds')
                 time.sleep(2)
+            result['lmkd_status'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid',
+                '/system/bin/getprop', 'init.svc.lmkd')
+            require(result['lmkd_status']['stdout'].strip() == 'running', 'Android lmkd is not running')
+            result['lmkd_pid'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid',
+                '/system/bin/pidof', 'lmkd')
+            require(bool(re.fullmatch(r'[0-9]+(?: [0-9]+)*', result['lmkd_pid']['stdout'].strip())),
+                    'Android lmkd has no live PID')
             result['android_properties'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/getprop', 'ro.build.version.release')
             result['binder'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/sh', '-c', 'test -c /dev/binder && test -c /dev/hwbinder && test -c /dev/vndbinder && echo binder-devices-ok')
             result['display'] = runtime.command('/usr/bin/docker', 'exec', 'acm0-redroid', '/system/bin/wm', 'size')
