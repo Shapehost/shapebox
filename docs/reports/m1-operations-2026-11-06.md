@@ -1,6 +1,6 @@
 # M1 durable operation admission and outbox — 6 November 2026
 
-This increment prepares durable operation admission and leased outbox delivery in `internal/operations` with schema `migrations/0001_operations.sql`. It is separate from the M0 checkpoint/network/Android-candidate PR and does not close M0 or M1. Root reported four integration tests passing against a real isolated PostgreSQL16.15 instance; the real-database race test subsequently passed in3.534seconds and vet passed. The final combined checks below passed after module tidy and gofmt; exact reviewed source revision and PR disposition remain to be recorded.
+This increment prepares durable operation admission and leased outbox delivery in `internal/operations` with schema `migrations/0001_operations.sql`. It is separate from the M0 checkpoint/network/Android-candidate PR and does not close M0 or M1. Root reported four integration tests passing against a real isolated PostgreSQL16.15 instance; the real-database race test subsequently passed in3.534seconds and vet passed. The final combined checks below passed after module tidy and gofmt; exact revision `e572318a155ea50e07d702ae8c21eb6e1378a3b8` was reviewed with no blocking findings and [PR7](https://github.com/ccycv/agents-cloud/pull/7) squash-merged as `ab9b2ea`.
 
 ## Implemented behavior
 
@@ -27,17 +27,17 @@ The four tests are:
 - `TestSkipLockedAndLeaseFencing`: row-lock exclusion, lease expiry/reclaim and stale acknowledgement rejection.
 - `TestAckRejectsLeaseExpiredWhileWaitingOnRowLock`: expiry is checked after obtaining the row lock, closing the delayed-ack race.
 
-M0 PR6 merged separately at `f16f4b437f4394e11e895a782c2e63662211d2b9`. This foundation is now being integrated on `feat/m1-durable-operations`, with local Go1.27.3 and pgxv5.11.0 pins. Dependency tidy and gofmt completed, pgxv5.11.0 is a direct dependency and go.sum is fixed. The combined checks below passed in the isolated lab; final-source review remains pending.
+M0 PR6 merged separately at `f16f4b437f4394e11e895a782c2e63662211d2b9`. This foundation was integrated on `feat/m1-durable-operations` with Go1.27.3 and pgxv5.11.0 pins, then merged in PR7. Dependency tidy and gofmt completed, pgxv5.11.0 is a direct dependency and go.sum is fixed. The combined checks below passed in the isolated lab; final-source review passed on `e572318a155ea50e07d702ae8c21eb6e1378a3b8`; PR7 merged as `ab9b2ea`.
 
 ## Remaining gates
 
-There is no API/auth boundary, scheduler, host enrollment, durable operation transition/reconciliation loop or remote-effect fencing in this increment. Migration-runner preparation and its separate tests are recorded below. Lease renewal, retry/backoff/dead-letter policy, pruning and authorization for dispatch remain future work. Next acceptance is pinned module/toolchain and confirmation of these passing checks on the final reviewed source, latest-revision code review, then a focused PR. The existing M0 Android and dedicated-host qualification gates remain independently open.
+There is no API/auth boundary, scheduler, host enrollment, durable operation transition/reconciliation loop or remote-effect fencing in this increment. Migration-runner preparation and its separate tests are recorded below. Lease renewal, retry/backoff/dead-letter policy, pruning and authorization for dispatch remain future work. This focused increment passed final-source checks/review and merged in PR7. Next work is durable operation-state transitions and their coordinated migration, followed by the remaining control-plane boundaries. The existing M0 Android and dedicated-host qualification gates remain independently open.
 
 ## Migration runner preparation
 
 Root additionally reports six real-PostgreSQL migration tests passed under the race detector in1.667seconds, with vet passing. The new `migrations/migrate.go` increment covers serialized apply/replay, checksum drift/unknown future rejection, transactional rollback on SQL failure, cancellation while waiting for the migration lock, rejection of temporary selected schemas and protection against a temporary ledger shadowing the selected schema. Test names are `TestConcurrentApplyAndReplay`, `TestChecksumDriftAndUnknownFuture`, `TestAllOrNothingOnSQLFailure`, `TestCancellationWhileWaitingForMigrationLock`, `TestTemporaryLedgerCannotShadowSelectedSchema` and `TestTemporarySelectedSchemaRejected`.
 
-This supersedes the initial absence of a migration runner within the prepared next-branch scope; reviewed source identity and PR disposition remain to be recorded; dependency tidy and combined checks have now passed. It does not create the remaining control-plane/auth/enrollment/runtime-reconciliation product. All M1 files and this report remain separate from the M0 PR6 scope.
+This supersedes the initial absence of a migration runner within the prepared next-branch scope; reviewed source identity and PR7 merge are recorded above; dependency tidy and combined checks passed. It does not create the remaining control-plane/auth/enrollment/runtime-reconciliation product. All M1 files and this report remain separate from the M0 PR6 scope.
 
 ## Combined final-source validation
 
@@ -49,4 +49,4 @@ go test -p 2 -race -tags integration -count=1 ./...
 go vet -tags integration ./...
 ```
 
-The combined race run included every package plus real-database operation tests (3.340seconds) and migration tests (1.737seconds), along with guest protocol, VMM and CLI tests. The DSN stayed in its protected lab file/environment and was not exported into repository evidence. This replaces the earlier pending-final-check status; root still must record the exact reviewed commit and PR. These checks do not establish production readiness, host-agent enrollment or the complete M1 exit gate.
+The combined race run included every package plus real-database operation tests (3.340seconds) and migration tests (1.737seconds), along with guest protocol, VMM and CLI tests. The DSN stayed in its protected lab file/environment and was not exported into repository evidence. This replaces the earlier pending-final-check status; review of exact commit `e572318a155ea50e07d702ae8c21eb6e1378a3b8` found no blocking issues and PR7 merged as `ab9b2ea`. These checks do not establish production readiness, host-agent enrollment or the complete M1 exit gate.

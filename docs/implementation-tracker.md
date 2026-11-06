@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 runtime qualification IN_PROGRESS in the isolated nested lab; bounded M1 operations/migration preparation IN_PROGRESS on separate unmerged work. The full product and M0 exit gate are not complete.**.
+Status: **M0 runtime qualification IN_PROGRESS in the isolated nested lab; M1 admission/outbox/migrations merged, with operation-transition foundation IN_PROGRESS on its next branch. The full product and M0 exit gate are not complete.**.
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -30,7 +30,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
-| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; current `feat/m1-durable-operations` work remains unmerged; M0 PR6 merged separately |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; admission/outbox/migrations merged in PR7; operation transitions are active on the next branch |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
@@ -247,3 +247,7 @@ No milestone is signed off as of this document's creation.
 2026-11-06: First full Android14 candidate passed boot_completed1, Binder/pressure/LMKD, loopback ADB and decoded720×1280 software screenshot in `android-7411828a221f` (141.431707s,cleanup true). [Receipt, rendered image and separate visual review](architecture/android-kernel-candidate.md). M0-06 first-profile acceptance is DONE; input interaction, persistent app state, Android checkpoint/100cycles and original dedicated-host milestone gates remain open.
 
 2026-11-06: [PR6](https://github.com/ccycv/agents-cloud/pull/6) merged at `f16f4b437f4394e11e895a782c2e63662211d2b9` after review of final head `ffb87a4`. Current branch `feat/m1-durable-operations` pins Go1.27.3/pgx5.11.0 and integrates tested operation/outbox/migration foundation; [M1 report](reports/m1-operations-2026-11-06.md). Module tidy/gofmt and full Go1.27.3 unit/realPG/race/vet checks passed; final-source review and PR are pending. This bounded preparation does not close M0 or constitute a release.
+
+2026-11-06: [PR7](https://github.com/ccycv/agents-cloud/pull/7) merged at `ab9b2ea` after final-source review and combined realPG/race/vet checks. M1-01 remains in progress: current `feat/m1-operation-transitions` adds durable state CAS/idempotency/atomic events and migration2; configuration/control-plane/auth/enrollment acceptance is not yet complete. [Current execution queue](build-execution.md).
+
+2026-11-06: Operation transition CAS/idempotent immutable replay/atomic-event semantics and migration2 passed combined `go test -p 2 ./...`, `go test -p 2 -race -tags integration -count=1 ./...` and `go vet -tags integration ./...` on Go1.27.3/PG16.15; [report](reports/m1-operation-transitions-2026-11-06.md). Exact committed-source review and PR are pending. M1-01 remains in progress; no runtime fencing/API/enrollment completion is implied.

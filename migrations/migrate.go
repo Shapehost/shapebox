@@ -16,8 +16,12 @@ import (
 //go:embed 0001_operations.sql
 var operationsSQL string
 
-const Version int64 = 1
-const SHA256 = "7aaa1513278740939d01b72d152eaacb5d74d9e152498529126cd7d8a38f9ec1"
+//go:embed 0002_operation_transitions.sql
+var transitionsSQL string
+
+const Version int64 = 2
+const SHA256 = "2d14128cdd449323319d035d612086bf49131bb78596b48d41008ac94627eece"
+const Version1SHA256 = "7aaa1513278740939d01b72d152eaacb5d74d9e152498529126cd7d8a38f9ec1"
 const advisoryKey int64 = 4703805602101185876
 const maxApplyDuration = 30 * time.Second
 
@@ -33,7 +37,7 @@ type migration struct {
 // calls serialize, and a successful replay verifies all stored identities.
 // The caller's earlier deadline wins; all operations have a 30-second ceiling.
 func Apply(ctx context.Context, db *sql.DB) error {
-	return apply(ctx, db, []migration{{Version, "operations", SHA256, operationsSQL}})
+	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", SHA256, transitionsSQL}})
 }
 
 func apply(ctx context.Context, db *sql.DB, plan []migration) error {
