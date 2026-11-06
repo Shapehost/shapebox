@@ -1,0 +1,486 @@
+{
+  "id": "android-1a581a4278cd",
+  "passed": true,
+  "android_requested": false,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+    "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+  },
+  "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "21213437b3c9ef16fec38b1dcbd87d6d47772ad8fe7e9772474eeb28c4f3808b",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "prepare_cache": true,
+  "cached_import": false,
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 6.097286,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "import_progress": [
+    {
+      "elapsed_seconds": 0.0,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2083700736 5820325888  27% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=21764000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 16.108,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2154176512 5749850112  28% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=15192616000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 32.023,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2226839552 5677187072  29% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=30053168000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 48.581,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2330783744 5573242880  30% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=43529873000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 64.155,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2429161472 5474865152  31% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=57588086000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 79.68,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2505232384 5398794240  32% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=70754894000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 95.413,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2572279808 5331746816  33% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=84106422000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 112.192,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2638757888 5265268736  34% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=99503574000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 128.377,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2697682944 5206343680  35% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=114380381000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 145.193,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2764546048 5139480576  35% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=128526316000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 161.587,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2851205120 5052821504  37% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=144753705000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 179.199,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2898292736 5005733888  37% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=159691573000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 195.77,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2990739456 4913287168  38% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=173585359000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 212.095,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3132661760 4771364864  40% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=188519728000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 228.382,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3175358464 4728668160  41% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=202773532000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 245.107,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3273895936 4630130688  42% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=217271962000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 261.017,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3331616768 4572409856  43% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=230756972000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 276.804,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3453313024 4450713600  44% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=245036367000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 292.884,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3509075968 4394950656  45% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=259177892000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 309.912,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3605942272 4298084352  46% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=273847893000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 326.623,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3653869568 4250157056  47% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=288081059000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 342.308,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3743780864 4160245760  48% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=302567889000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 358.369,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3823878144 4080148480  49% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=316426597000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 374.442,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 4446568448 3457458176  57% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=326622311000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    }
+  ],
+  "import": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "Loaded image: redroid-m0:14-pinned\n",
+    "stderr": ""
+  },
+  "import_seconds": 383.625024,
+  "offline_import_verified": true,
+  "daemon_shutdown": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "",
+    "stderr": ""
+  },
+  "daemon_states": {
+    "docker.service": {
+      "exit_code": 3,
+      "timed_out": false,
+      "stdout": "inactive\n",
+      "stderr": ""
+    },
+    "docker.socket": {
+      "exit_code": 3,
+      "timed_out": false,
+      "stdout": "inactive\n",
+      "stderr": ""
+    },
+    "containerd.service": {
+      "exit_code": 3,
+      "timed_out": false,
+      "stdout": "inactive\n",
+      "stderr": ""
+    }
+  },
+  "prepared_cache": {
+    "directory": "/var/lib/agents-cloud/android-images/candidate-importedbbad07fcc4a9",
+    "metadata": {
+      "version": 1,
+      "image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+      "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+      "source_directory": "/var/lib/agents-cloud/android-images/candidate-S9a2cuv2",
+      "source_sha256": {
+        "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+        "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+        "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+        "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+        "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+        "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+        "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+      },
+      "cache_sha256": {
+        "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+        "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+        "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+        "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+        "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+        "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+        "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+      },
+      "source_receipt": "/var/lib/agents-cloud/reports/android-1a581a4278cd/result.json",
+      "harness_sha256": "21213437b3c9ef16fec38b1dcbd87d6d47772ad8fe7e9772474eeb28c4f3808b"
+    }
+  },
+  "cleanup_verified": true,
+  "total_seconds": 402.067228
+}

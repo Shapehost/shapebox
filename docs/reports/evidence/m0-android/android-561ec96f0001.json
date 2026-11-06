@@ -1,0 +1,472 @@
+{
+  "id": "android-561ec96f0001",
+  "passed": false,
+  "android_requested": true,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+    "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+  },
+  "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "25145bc26f077a83cfc0833efc5341c9d4daf17decb32978d8d4547b42e382f0",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 7.767638,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "import_progress": [
+    {
+      "elapsed_seconds": 0.0,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2083700736 5820325888  27% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=74966000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 15.696,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2154946560 5749080064  28% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=14629375000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 31.7,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2219098112 5684928512  29% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=29504091000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 48.223,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2279329792 5624696832  29% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=44093560000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 65.009,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2336710656 5567315968  30% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=58618909000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 80.681,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2425368576 5478658048  31% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=73263760000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 97.211,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2501099520 5402927104  32% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=87333087000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 113.348,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2576564224 5327462400  33% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=101755849000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 129.251,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2683248640 5220777984  34% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=115757071000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 144.717,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2778755072 5125271552  36% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=130197343000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 160.727,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2865963008 5038063616  37% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=144000061000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 177.272,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 2950131712 4953894912  38% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=158274607000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 193.308,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3038916608 4865110016  39% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=172233645000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 209.686,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3112275968 4791750656  40% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=186097440000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 224.849,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3199098880 4704927744  41% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=199179210000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 241.352,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3274207232 4629819392  42% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=212975351000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 256.907,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3355799552 4548227072  43% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=227197322000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 274.246,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3426480128 4477546496  44% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=242104788000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 290.839,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3481317376 4422709248  45% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=256363569000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 307.451,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3548422144 4355604480  45% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=270733684000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 323.784,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3635867648 4268158976  47% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=285268946000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 340.301,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3694653440 4209373184  47% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=300565319000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 357.909,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3743477760 4160548864  48% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=315557461000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 374.206,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3796463616 4107563008  49% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=330050098000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 390.578,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3854110720 4049915904  49% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=343521396000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "elapsed_seconds": 407.243,
+      "disk": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Filesystem      1B-blocks       Used  Available Use% Mounted on\n/dev/vdb       8350298112 3991072768 3912953856  51% /data\n",
+        "stderr": ""
+      },
+      "unit": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "CPUUsageNSec=358214089000\nActiveState=active\nSubState=running\n",
+        "stderr": ""
+      }
+    }
+  ],
+  "import": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "Loaded image: redroid-m0:14-pinned\n",
+    "stderr": ""
+  },
+  "import_seconds": 418.414534,
+  "offline_import_verified": true,
+  "error": "RuntimeError('Guest job failed: {\\'exit_code\\': 0, \\'timed_out\\': False, \\'stdout\\': \"13a33d925e8ecc571d9118c4ee41974f12cc235812e8527eeacd05d2e18322b5\\\\ndocker: Error response from daemon: failed to create task for container: failed to initialize logging driver: compression cannot be enabled when max file count is 1\\\\n\\\\nRun \\'docker run --help\\' for more information\\\\n\", \\'stderr\\': \\'\\'}')",
+  "guest_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "  UNIT                       LOAD   ACTIVE SUB    DESCRIPTION\n\u25cf acm0-android-start.service loaded failed failed /bin/sh -c \"/usr/bin/docker run -d --name acm0-redroid --pull never --privileged --network host --log-driver local --log-opt max-size=8m --log-opt max-file=1 -v /data/android:/data sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392 androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=720 androidboot.redroid_height=1280 >/run/acm0-android-start.log 2>&1; rc=\\$?; echo \\\"\\$rc\\\" >/run/acm0-android-start.exit; exit \\\"\\$rc\\\"\"\n\nLegend: LOAD   \u2192 Reflects whether the unit definition was properly loaded.\n        ACTIVE \u2192 The high-level unit activation state, i.e. generalization of SUB.\n        SUB    \u2192 The low-level unit activation state, values depend on unit type.\n\n1 loaded units listed.\nerd[663]: time=\"2026-11-06T14:43:59.608763248Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.daemon.config.v0 origin=builtin providers=\"[org.mobyproject.extension.daemon.config.v0]\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.615483733Z\" level=info msg=\"Creating a containerd client\" address=/run/containerd/containerd.sock timeout=1m0s\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.620186548Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/plugins/storage\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.632789435Z\" level=info msg=\"Loading containers: start.\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.638121713Z\" level=info msg=\"NRI is disabled\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.638239864Z\" level=info msg=\"[graphdriver] trying configured driver: overlay2\"\nNov 06 14:43:59 agents-cloud-android systemd[1]: data-runtime-docker-metacopy\\x2dcheck1823814406-merged.mount: Deactivated successfully.\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.684488268Z\" level=info msg=\"Restoring containers: start.\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.717883396Z\" level=info msg=\"Deleting nftables IPv4 rules\" error=\"running nft: /dev/stdin:1:17-30: Error: Could not process rule: No such file or directory\\ndelete table ip docker-bridges\\n                ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.749258075Z\" level=info msg=\"Deleting nftables IPv6 rules\" error=\"running nft: /dev/stdin:1:18-31: Error: Could not process rule: No such file or directory\\ndelete table ip6 docker-bridges\\n                 ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.944474985Z\" level=info msg=\"Loading containers: done.\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.965799239Z\" level=info msg=\"Docker daemon\" commit=70efc0e containerd-snapshotter=false storage-driver=overlay2 version=29.9.3\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.965992961Z\" level=info msg=\"Initializing buildkit\"\nNov 06 14:43:59 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:43:59.966293143Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/buildkit/content\nNov 06 14:44:00 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:44:00.010380646Z\" level=info msg=\"Completed buildkit initialization\"\nNov 06 14:44:00 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:44:00.035157993Z\" level=info msg=\"Daemon has completed initialization\"\nNov 06 14:44:00 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:44:00.035247880Z\" level=info msg=\"API listen on /run/docker.sock\"\nNov 06 14:44:00 agents-cloud-android systemd[1]: Started docker.service - Docker Application Container Engine.\nNov 06 14:44:00 agents-cloud-android systemd[1]: Reached target multi-user.target - Multi-User System.\nNov 06 14:44:00 agents-cloud-android systemd[1]: Reached target graphical.target - Graphical Interface.\nNov 06 14:44:00 agents-cloud-android systemd[1]: Starting systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP...\nNov 06 14:44:00 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-opaque\\x2dbug\\x2dcheck3567648049-merged.mount: Deactivated successfully.\nNov 06 14:44:00 agents-cloud-android systemd[1]: systemd-update-utmp-runlevel.service: Deactivated successfully.\nNov 06 14:44:00 agents-cloud-android systemd[1]: Finished systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP.\nNov 06 14:44:00 agents-cloud-android systemd[1]: Startup finished in 2.636s (kernel) + 6.915s (userspace) = 9.551s.\nNov 06 14:44:00 agents-cloud-android systemd[1]: Started acm0-import.service - /bin/sh -c \"/usr/bin/docker load -i /data/import/redroid.tar >/run/acm0-import.log 2>&1; rc=\\$?; echo \\\"\\$rc\\\" >/run/acm0-import.exit; exit \\\"\\$rc\\\"\".\nNov 06 14:50:58 agents-cloud-android systemd[1]: acm0-import.service: Deactivated successfully.\nNov 06 14:50:58 agents-cloud-android systemd[1]: acm0-import.service: Consumed 5min 58.609s CPU time, 1.7G memory peak.\nNov 06 14:50:59 agents-cloud-android systemd[1]: Started acm0-android-start.service - /bin/sh -c \"/usr/bin/docker run -d --name acm0-redroid --pull never --privileged --network host --log-driver local --log-opt max-size=8m --log-opt max-file=1 -v /data/android:/data sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392 androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=720 androidboot.redroid_height=1280 >/run/acm0-android-start.log 2>&1; rc=\\$?; echo \\\"\\$rc\\\" >/run/acm0-android-start.exit; exit \\\"\\$rc\\\"\".\nNov 06 14:51:00 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-7a2b2eb6c103598fb7966a7806514411ed0b68b0216c38cd274a6c86bfd2d202\\x2dinit-merged.mount: Deactivated successfully.\nNov 06 14:51:00 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:51:00.303331404Z\" level=error msg=\"Handler for POST /containers/{name:.*}/start returned error\" error-response=\"failed to create task for container: failed to initialize logging driver: compression cannot be enabled when max file count is 1\" method=POST module=api request-url=/v1.56/containers/13a33d925e8ecc571d9118c4ee41974f12cc235812e8527eeacd05d2e18322b5/start status=500 vars=\"map[name:13a33d925e8ecc571d9118c4ee41974f12cc235812e8527eeacd05d2e18322b5 version:1.56]\"\nNov 06 14:51:00 agents-cloud-android systemd[1]: acm0-android-start.service: Main process exited, code=exited, status=125/n/a\nNov 06 14:51:00 agents-cloud-android systemd[1]: acm0-android-start.service: Failed with result 'exit-code'.\n",
+    "stderr": ""
+  },
+  "container_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "{\"Status\":\"created\",\"Running\":false,\"Paused\":false,\"Restarting\":false,\"OOMKilled\":false,\"Dead\":false,\"Pid\":0,\"ExitCode\":128,\"Error\":\"failed to create task for container: failed to initialize logging driver: compression cannot be enabled when max file count is 1\",\"StartedAt\":\"0001-01-01T00:00:00Z\",\"FinishedAt\":\"0001-01-01T00:00:00Z\"}\nError response from daemon: compression cannot be enabled when max file count is 1\n",
+    "stderr": ""
+  },
+  "cleanup_verified": true,
+  "total_seconds": 432.632975
+}

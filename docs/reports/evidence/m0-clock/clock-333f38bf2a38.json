@@ -1,0 +1,59 @@
+{
+  "id": "clock-333f38bf2a38",
+  "passed": true,
+  "kernel": {
+    "filename": "vmlinux-6.1.155",
+    "url": "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155",
+    "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+    "provenance": "Upstream CI artifact downloaded over HTTPS; digest captured on acquisition, not an independent signature. v1.16 artifact prefix was empty."
+  },
+  "input_sha256": {
+    "/opt/agents-cloud-lab/source/scripts/lab/clock_smoke.py": "835cf5740f1b6e6c6b3f555f5eb2952945dc7aca5b1b477424d12847215ebebd",
+    "/opt/agents-cloud-lab/source/scripts/lab/checkpoint_smoke.py": "fd02f53423bd89bdf251b6106b4f82f908017010b109c7273a8bdad7b430eaf3",
+    "/opt/agents-cloud-lab/source/scripts/lab/boot_smoke.py": "6e065a162fc8ea54c1561295da8ec7bc5ed573fcf1bda9f774d451ef0da183b6",
+    "/opt/agents-cloud-lab/guest-agent-clock": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b"
+  },
+  "scope": "guest CLOCK_REALTIME only; cold boot skew/correction, no checkpoint claim",
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "intentional_skew": {
+    "response": {
+      "version": 1,
+      "id": "intentional_skew",
+      "clock": {
+        "unix_seconds": 1793971469,
+        "nanoseconds": 780119764
+      }
+    },
+    "guest_unix_seconds": 1793971469,
+    "host_before": 1793975069.7917225,
+    "host_after": 1793975069.8045862,
+    "offset_seconds": -3600,
+    "measured_skew_seconds": -3600.7981543540955
+  },
+  "correction": {
+    "response": {
+      "version": 1,
+      "id": "correction",
+      "clock": {
+        "unix_seconds": 1793975069,
+        "nanoseconds": 804601102
+      }
+    },
+    "guest_unix_seconds": 1793975069,
+    "host_before": 1793975069.8157115,
+    "host_after": 1793975069.8283784,
+    "offset_seconds": 0,
+    "measured_skew_seconds": -0.822044849395752
+  },
+  "outer_clock_step_seconds": 2.1645519154844806e-07,
+  "cleanup_verified": true,
+  "total_seconds": 1.657791
+}

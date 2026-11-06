@@ -1,0 +1,40 @@
+{
+  "id": "storage-5071ad22c15f",
+  "passed": true,
+  "harness_sha256": "957a98cef5423a31e4d8e0e2cf3281775c95a7d5570af318edb55205b5bd9dde",
+  "headroom_before_bytes": 64980865024,
+  "timings_seconds": {
+    "mkfs": 0.023935,
+    "reflink": 0.002345,
+    "full_copy": 0.00655,
+    "clone_write": 0.017695,
+    "fsync_all_images": 0.000119
+  },
+  "semantics": "offline disk generations only; no RAM or device-state checkpoint",
+  "seed": {
+    "bytes": 33554432,
+    "allocated_bytes": 4321280,
+    "sha256": "652b009be4f413246fbdd96ccdf652db36305558209aa9d53eff840814896d0d"
+  },
+  "clone_before": {
+    "bytes": 33554432,
+    "allocated_bytes": 65536,
+    "sha256": "652b009be4f413246fbdd96ccdf652db36305558209aa9d53eff840814896d0d"
+  },
+  "full_copy": {
+    "bytes": 33554432,
+    "allocated_bytes": 33554432,
+    "sha256": "652b009be4f413246fbdd96ccdf652db36305558209aa9d53eff840814896d0d"
+  },
+  "payload_sha256": "2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e",
+  "extracted_payload_sha256": "2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e",
+  "clone_after": {
+    "bytes": 33554432,
+    "allocated_bytes": 4624384,
+    "sha256": "2e03f37c0290f44d15c094cc0410eb07dafd77536ad5736b602f752cd452bfdf"
+  },
+  "headroom_after_write_bytes": 64929935360,
+  "cleanup_verified": true,
+  "total_seconds": 0.225266,
+  "headroom_after_cleanup_bytes": 64929935360
+}

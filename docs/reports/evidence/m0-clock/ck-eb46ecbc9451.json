@@ -1,0 +1,183 @@
+{
+  "id": "ck-eb46ecbc9451",
+  "passed": true,
+  "harness_sha256": "ba506cac0668a4ec611cf3e376aef1d413b782cea3bfaa914d96ddeab5f77d71",
+  "boot_helpers_sha256": "6e065a162fc8ea54c1561295da8ec7bc5ed573fcf1bda9f774d451ef0da183b6",
+  "guest_agent_sha256": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+  "driver_sha256": "80d254592b36b1a43f36f4b20bf3428e7283d4995cb6bad0185ddb69c15d5638",
+  "host_kernel": "6.8.0-147-generic",
+  "kernel": {
+    "filename": "vmlinux-6.1.155",
+    "url": "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155",
+    "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+    "provenance": "Upstream CI artifact downloaded over HTTPS; digest captured on acquisition, not an independent signature. v1.16 artifact prefix was empty."
+  },
+  "steps": [
+    "source_build_boot_and_ready",
+    "guest_sync_disk_idle_tmpfs_counter_running",
+    "pause_acknowledged",
+    "full_memory_device_snapshot_while_paused",
+    "all_disks_cloned_and_local_manifest_fsynced",
+    "eight_corrupt_artifact_copies_rejected_before_load",
+    "source_terminated_reaped_and_cgroup_empty",
+    "restore_prepare_launch_and_load_paused",
+    "restored_guest_clock_corrected_within_three_seconds",
+    "restore_resume_and_ready",
+    "same_running_counter_process_preserved_and_advanced",
+    "same_boot_id_root_data_and_new_vsock_connections_verified",
+    "restored_runtime_exited_before_memory_release"
+  ],
+  "phase_timings_seconds": {
+    "source_build_boot_and_ready": 1.987321,
+    "guest_sync_disk_idle_tmpfs_counter_running": 0.084428,
+    "pause_acknowledged": 0.003445,
+    "full_memory_device_snapshot_while_paused": 0.435954,
+    "all_disks_cloned_and_local_manifest_fsynced": 0.2929,
+    "eight_corrupt_artifact_copies_rejected_before_load": 0.273494,
+    "source_terminated_reaped_and_cgroup_empty": 0.031923,
+    "restore_prepare_launch_and_load_paused": 0.231176,
+    "restored_guest_clock_corrected_within_three_seconds": 0.088627,
+    "restore_resume_and_ready": 7e-06,
+    "same_running_counter_process_preserved_and_advanced": 0.203561,
+    "same_boot_id_root_data_and_new_vsock_connections_verified": 0.115302,
+    "restored_runtime_exited_before_memory_release": 0.01706
+  },
+  "clock_source_skew": {
+    "response": {
+      "version": 1,
+      "id": "clock",
+      "clock": {
+        "unix_seconds": 1793971672,
+        "nanoseconds": 921212351
+      }
+    },
+    "observation": {
+      "guest_unix_seconds": 1793971672,
+      "host_before": 1793975272.9326496,
+      "host_after": 1793975272.9454725,
+      "skew_seconds": -3600.939061164856
+    }
+  },
+  "counter_before": {
+    "pid": "270",
+    "starttime": "95",
+    "value": 3
+  },
+  "pause": {
+    "action": "pause",
+    "acknowledged": true,
+    "instance": {
+      "app_name": "Firecracker",
+      "id": "ck-eb46ecbc9451-src",
+      "state": "Paused",
+      "vmm_version": "1.16.0"
+    }
+  },
+  "snapshot": {
+    "action": "snapshot",
+    "acknowledged": true,
+    "instance": {
+      "app_name": "Firecracker",
+      "id": "ck-eb46ecbc9451-src",
+      "state": "Paused",
+      "vmm_version": "1.16.0"
+    }
+  },
+  "corruption_negatives": [
+    {
+      "artifact": "memory.bin",
+      "mutation": "bit_flip",
+      "rejected": true
+    },
+    {
+      "artifact": "memory.bin",
+      "mutation": "truncate",
+      "rejected": true
+    },
+    {
+      "artifact": "state.bin",
+      "mutation": "bit_flip",
+      "rejected": true
+    },
+    {
+      "artifact": "state.bin",
+      "mutation": "truncate",
+      "rejected": true
+    },
+    {
+      "artifact": "root.ext4",
+      "mutation": "bit_flip",
+      "rejected": true
+    },
+    {
+      "artifact": "root.ext4",
+      "mutation": "truncate",
+      "rejected": true
+    },
+    {
+      "artifact": "data.ext4",
+      "mutation": "bit_flip",
+      "rejected": true
+    },
+    {
+      "artifact": "data.ext4",
+      "mutation": "truncate",
+      "rejected": true
+    }
+  ],
+  "load": {
+    "action": "load",
+    "acknowledged": true,
+    "instance": {
+      "app_name": "Firecracker",
+      "id": "ck-eb46ecbc9451-dst",
+      "state": "Paused",
+      "vmm_version": "1.16.0"
+    }
+  },
+  "resume": {
+    "action": "resume",
+    "acknowledged": true,
+    "instance": {
+      "app_name": "Firecracker",
+      "id": "ck-eb46ecbc9451-dst",
+      "state": "Running",
+      "vmm_version": "1.16.0"
+    }
+  },
+  "clock_before_correction": {
+    "guest_unix_seconds": 1793971673,
+    "host_before": 1793975274.3333216,
+    "host_after": 1793975274.3589768,
+    "skew_seconds": -3601.3461492061615
+  },
+  "clock_after_correction": {
+    "response": {
+      "version": 1,
+      "id": "clock",
+      "clock": {
+        "unix_seconds": 1793975274,
+        "nanoseconds": 358984775
+      }
+    },
+    "observation": {
+      "guest_unix_seconds": 1793975274,
+      "host_before": 1793975274.3744285,
+      "host_after": 1793975274.387425,
+      "skew_seconds": -0.38092660903930664
+    }
+  },
+  "counter_after_restore": {
+    "pid": "270",
+    "starttime": "95",
+    "value": 5
+  },
+  "counter_continued": {
+    "pid": "270",
+    "starttime": "95",
+    "value": 7
+  },
+  "boot_id": "6e11ad2f-db11-4c78-a3ae-596841a50617",
+  "cleanup_verified": true,
+  "total_seconds": 3.774252
+}

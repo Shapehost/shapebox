@@ -1,0 +1,9 @@
+{
+  "receipt": "android-7411828a221f.json",
+  "image": "android-7411828a221f.png",
+  "sha256": "46852e222a267bf2dd452e0fb8830cc06f83801c1c12c13f53bbd7ff274bf11a",
+  "reviewer": "root implementing agent",
+  "visual_reviewed": true,
+  "observed": "Rendered launcher with wallpaper, readable status bar, search widget, application icons and navigation buttons; not a blank frame.",
+  "limitations": "No input interaction or checkpoint/restore assertion in this observation."
+}

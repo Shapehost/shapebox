@@ -1,0 +1,43 @@
+{
+  "id": "m0-dbb0002b3ef74b93",
+  "passed": true,
+  "kernel": {
+    "filename": "vmlinux-6.1.167-android-nft-candidate",
+    "sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+    "source_commit": "b0247852c90459c6b671d5f8305e091a01896677",
+    "provenance": "Locally built Android IPv6 nftables candidate"
+  },
+  "harness_sha256": "6e065a162fc8ea54c1561295da8ec7bc5ed573fcf1bda9f774d451ef0da183b6",
+  "host_kernel": "6.8.0-147-generic",
+  "guest_agent_sha256": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+  "guest_ready_response": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "guest_exec_response": {
+    "version": 1,
+    "id": "exec",
+    "exec": {
+      "stdout": "YWdlbnRzLWNsb3VkLWJsb2NrLW9rCg==",
+      "exit_code": 0,
+      "timed_out": false,
+      "canceled": false,
+      "truncated": false
+    }
+  },
+  "vsock_roundtrip_verified": true,
+  "process_status": {
+    "Uid": "61000\t61000\t61000\t61000",
+    "Gid": "61000\t61000\t61000\t61000",
+    "Seccomp": "2"
+  },
+  "seccomp_threads": 4,
+  "jail_and_limits_verified": true,
+  "data_disk_write_verified": true,
+  "cleanup_verified": true
+}

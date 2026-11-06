@@ -1,0 +1,116 @@
+{
+  "id": "android-366a43a0ac02",
+  "passed": false,
+  "android_requested": true,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+  },
+  "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "b58f909d6f58eb07fe361e7c0c3b06f91e0d408ac2de74df5f4978ad3b362281",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "prepare_cache": false,
+  "cached_import": true,
+  "cache_metadata": {
+    "version": 1,
+    "image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+    "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+    "source_directory": "/var/lib/agents-cloud/android-images/candidate-S9a2cuv2",
+    "source_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+      "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+    },
+    "cache_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+    },
+    "source_receipt": "/var/lib/agents-cloud/reports/android-1a581a4278cd/result.json",
+    "harness_sha256": "21213437b3c9ef16fec38b1dcbd87d6d47772ad8fe7e9772474eeb28c4f3808b"
+  },
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 7.133888,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "import_skipped_verified_cache": true,
+  "import_seconds": 1e-06,
+  "offline_import_verified": true,
+  "memory_pressure": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+    "stderr": ""
+  },
+  "adb_server_ready": true,
+  "android_launch": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "a32ac8bf15cf63d3dfbc53197e7038c80b3631888fa459d07c4b55b2d2c7315a\n",
+    "stderr": ""
+  },
+  "error": "RuntimeError(\"Guest command exceeded bounds: {'exit_code': -1, 'timed_out': True, 'canceled': False, 'truncated': False, 'stderr': ''}\")",
+  "guest_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "  UNIT LOAD ACTIVE SUB DESCRIPTION\n\n0 loaded units listed.\nNov 06 15:14:30 agents-cloud-android init: ... started service 'zygote' has pid 132\nNov 06 15:14:30 agents-cloud-android init: starting service 'cameraserver'...\nNov 06 15:14:30 agents-cloud-android init: failed to set task profiles\nNov 06 15:14:31 agents-cloud-android init: failed to set task profiles\nNov 06 15:14:31 agents-cloud-android init: failed to set task profiles\nNov 06 15:14:31 agents-cloud-android init: ... started service 'cameraserver' has pid 134\nNov 06 15:14:31 agents-cloud-android init: starting service 'idmap2d'...\nNov 06 15:14:31 agents-cloud-android init: ... started service 'idmap2d' has pid 136\nNov 06 15:14:31 agents-cloud-android init: starting service 'incidentd'...\nNov 06 15:14:31 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:14:31 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:14:31 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:14:31 agents-cloud-android init: ... started service 'incidentd' has pid 140\nNov 06 15:14:32 agents-cloud-android init: starting service 'installd'...\nNov 06 15:14:32 agents-cloud-android init: ... started service 'installd' has pid 147\nNov 06 15:14:32 agents-cloud-android init: starting service 'mediaextractor'...\nNov 06 15:14:33 agents-cloud-android init: failed to set task profiles\nNov 06 15:14:33 agents-cloud-android init: ... started service 'mediaextractor' has pid 151\nNov 06 15:14:33 agents-cloud-android init: starting service 'mediametrics'...\nNov 06 15:14:34 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:14:34 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:14:34 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:14:35 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:14:35 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:14:35 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:14:35 agents-cloud-android init: failed to set task profiles\nNov 06 15:14:35 agents-cloud-android init: ... started service 'mediametrics' has pid 154\nNov 06 15:14:35 agents-cloud-android init: starting service 'media'...\nNov 06 15:14:36 agents-cloud-android init: failed to set task profiles\nNov 06 15:14:36 agents-cloud-android init: ... started service 'media' has pid 162\nNov 06 15:14:36 agents-cloud-android init: starting service 'netd'...\nNov 06 15:14:36 agents-cloud-android init: Created socket '/dev/socket/dnsproxyd', mode 660, user 0, group 3003\nNov 06 15:14:36 agents-cloud-android init: Created socket '/dev/socket/mdns', mode 660, user 0, group 1000\nNov 06 15:14:36 agents-cloud-android init: Created socket '/dev/socket/fwmarkd', mode 660, user 0, group 3003\nNov 06 15:14:36 agents-cloud-android init: ... started service 'netd' has pid 163\n",
+    "stderr": ""
+  },
+  "container_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "{\"Status\":\"running\",\"Running\":true,\"Paused\":false,\"Restarting\":false,\"OOMKilled\":false,\"Dead\":false,\"Pid\":1003,\"ExitCode\":0,\"Error\":\"\",\"StartedAt\":\"2026-11-06T15:14:16.491944733Z\",\"FinishedAt\":\"0001-01-01T00:00:00Z\"}\n",
+    "stderr": ""
+  },
+  "cleanup_verified": true,
+  "total_seconds": 37.086601
+}

@@ -1,0 +1,41 @@
+{
+  "id": "android-d32d853858f2",
+  "passed": false,
+  "android_requested": false,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "91d457263555f5aa83f0ca512c33be73af03d67ca733faebf1558d97741938fb",
+    "build-script.sh": "0e0400b48411fb298e434d01e14fec02762de2fbddbe9beae4d3d8f682f8f2c9",
+    "root.ext4": "e491d0644119357f70b560514c25cfab5e5a8ab440aa4556f57c21c6aeab295f",
+    "data.ext4": "6b71d074ac526a3ecddf79d1b51643cd0f979944aeb2131fcab52423b4fa5fe5"
+  },
+  "kernel_sha256": "f585d4bf80d5e70d3edc060ba1888d4c42e8893ab9f5d5b02b73d3fb826231e0",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "67cf4e5ed554027943d9775838b91ab112176ecbd423fc71fd7efcc993c0dba2",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 9.002436,
+  "systemd": {
+    "exit_code": 0,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "error": "RuntimeError('Guest command exceeded bounds')",
+  "guest_diagnostics": {
+    "exit_code": 0,
+    "stdout": "  UNIT LOAD ACTIVE SUB DESCRIPTION\n\n0 loaded units listed.\n06T14:32:08.978145193Z\" level=info msg=\"Starting up\"\nNov 06 14:32:08 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:08.983863883Z\" level=info msg=\"OTEL tracing is not configured, using no-op tracer provider\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.003619132Z\" level=info msg=\"CDI directory does not exist, skipping\" dir=/etc/cdi\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.003645391Z\" level=info msg=\"CDI directory does not exist, skipping\" dir=/var/run/cdi\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.077139290Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.namesgenerator.legacy.v1 origin=builtin providers=\"[org.mobyproject.extension.containernamegenerator.v0 org.mobyproject.extension.servicenamegenerator.v0]\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.077251731Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.storage.bbolt.v0 origin=builtin providers=\"[org.mobyproject.extension.storage.kv.v0]\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.077290814Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.daemon.config.v0 origin=builtin providers=\"[org.mobyproject.extension.daemon.config.v0]\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.088908609Z\" level=info msg=\"Creating a containerd client\" address=/run/containerd/containerd.sock timeout=1m0s\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.220608905Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/plugins/storage\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.327682669Z\" level=info msg=\"Loading containers: start.\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.347528193Z\" level=info msg=\"NRI is disabled\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.348536283Z\" level=info msg=\"[graphdriver] trying configured driver: overlay2\"\nNov 06 14:32:09 agents-cloud-android systemd[1]: data-runtime-docker-check\\x2doverlayfs\\x2dsupport2064201806-merged.mount: Deactivated successfully.\nNov 06 14:32:09 agents-cloud-android systemd[1]: data-runtime-docker-metacopy\\x2dcheck706982335-merged.mount: Deactivated successfully.\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.793982864Z\" level=info msg=\"Restoring containers: start.\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.839108138Z\" level=info msg=\"Deleting nftables IPv4 rules\" error=\"running nft: /dev/stdin:1:17-30: Error: Could not process rule: No such file or directory\\ndelete table ip docker-bridges\\n                ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 14:32:09 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:09.870312849Z\" level=info msg=\"Deleting nftables IPv6 rules\" error=\"running nft: /dev/stdin:1:18-31: Error: Could not process rule: No such file or directory\\ndelete table ip6 docker-bridges\\n                 ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.002166302Z\" level=warning msg=\"ip6tables is enabled, but cannot set up ip6tables chains\" error=\"failed to create NAT chain DOCKER: iptables failed: ip6tables --wait -t nat -N DOCKER: ip6tables v1.8.10 (nf_tables):  TABLE_ADD failed (Operation not supported): table nat\\n (exit status 4)\"\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.030096868Z\" level=warning msg=\"configuring DOCKER-USER\" error=\"failed to create DOCKER-USER ipv6 chain: iptables failed: ip6tables --wait -t filter -N DOCKER-USER: ip6tables v1.8.10 (nf_tables):  TABLE_ADD failed (Operation not supported): table filter\\n (exit status 4)\"\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.420004081Z\" level=info msg=\"Loading containers: done.\"\nNov 06 14:32:10 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-opaque\\x2dbug\\x2dcheck28085481-merged.mount: Deactivated successfully.\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.431002508Z\" level=info msg=\"Docker daemon\" commit=70efc0e containerd-snapshotter=false storage-driver=overlay2 version=29.9.3\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.431208142Z\" level=info msg=\"Initializing buildkit\"\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.431530886Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/buildkit/content\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.510719118Z\" level=info msg=\"Completed buildkit initialization\"\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.522850578Z\" level=info msg=\"Daemon has completed initialization\"\nNov 06 14:32:10 agents-cloud-android dockerd[663]: time=\"2026-11-06T14:32:10.522978377Z\" level=info msg=\"API listen on /run/docker.sock\"\nNov 06 14:32:10 agents-cloud-android systemd[1]: Started docker.service - Docker Application Container Engine.\nNov 06 14:32:10 agents-cloud-android systemd[1]: Reached target multi-user.target - Multi-User System.\nNov 06 14:32:10 agents-cloud-android systemd[1]: Reached target graphical.target - Graphical Interface.\nNov 06 14:32:10 agents-cloud-android systemd[1]: Starting systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP...\nNov 06 14:32:10 agents-cloud-android systemd[1]: systemd-update-utmp-runlevel.service: Deactivated successfully.\nNov 06 14:32:10 agents-cloud-android systemd[1]: Finished systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP.\nNov 06 14:32:10 agents-cloud-android systemd[1]: Startup finished in 2.203s (kernel) + 10.172s (userspace) = 12.376s.\n",
+    "stderr": ""
+  },
+  "cleanup_verified": true,
+  "total_seconds": 13.190712
+}

@@ -1,0 +1,61 @@
+11-06 15:06:57.684    24    24 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:06:57.684    24    24 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:06:41.347     0     0 E PCI     : Fatal: No config space access function found
+11-06 15:06:54.747     0     0 I init    : Parsing file /system/etc/init/lmkd.rc...
+11-06 15:07:01.852     0     0 I init    : starting service 'lmkd'...
+11-06 15:07:01.852     0     0 I init    : Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000
+11-06 15:07:01.909     0     0 I init    : ... started service 'lmkd' has pid 111
+11-06 15:07:02.368   111   111 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:07:02.368   111   111 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:07:02.570     0     0 I init    : Service 'lmkd' (pid 111) exited with status 0
+11-06 15:07:02.570     0     0 I init    : Sending signal 9 to service 'lmkd' (pid 111) process group...
+11-06 15:07:06.991     0     0 I init    : starting service 'lmkd'...
+11-06 15:07:07.021     0     0 I init    : Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000
+11-06 15:07:07.677     0     0 I init    : ... started service 'lmkd' has pid 129
+11-06 15:07:07.511   129   129 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:07:07.511   129   129 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:07:07.987     0     0 I init    : Service 'lmkd' (pid 129) exited with status 0
+11-06 15:07:07.987     0     0 I init    : Sending signal 9 to service 'lmkd' (pid 129) process group...
+11-06 15:07:08.117   126   141 I perfetto: _activity_trigger.cc:71 mm_events ftrace instance not found. Triggering of traces on memory pressure will not be available on this device.
+11-06 15:07:11.589   112   112 I SurfaceFlinger: Enabling backpressure for GPU composition
+11-06 15:07:15.493     0     0 I init    : starting service 'lmkd'...
+11-06 15:07:15.493     0     0 I init    : Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000
+11-06 15:07:15.625     0     0 I init    : ... started service 'lmkd' has pid 207
+11-06 15:07:16.069   207   207 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:07:16.069   207   207 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:07:16.309     0     0 I init    : Service 'lmkd' (pid 207) exited with status 0
+11-06 15:07:16.309     0     0 I init    : Sending signal 9 to service 'lmkd' (pid 207) process group...
+11-06 15:07:20.517     0     0 I init    : starting service 'lmkd'...
+11-06 15:07:20.517     0     0 I init    : Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000
+11-06 15:07:20.574     0     0 I init    : ... started service 'lmkd' has pid 329
+11-06 15:07:20.735   329   329 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:07:20.735   329   329 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:07:20.912     0     0 I init    : Service 'lmkd' (pid 329) exited with status 0
+11-06 15:07:20.912     0     0 I init    : Sending signal 9 to service 'lmkd' (pid 329) process group...
+11-06 15:07:20.912     0     0 E init    : critical process 'lmkd' exited 4 times before boot completed
+11-06 15:07:23.465   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:24.467   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:25.560     0     0 I init    : starting service 'lmkd'...
+11-06 15:07:25.560     0     0 I init    : Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000
+11-06 15:07:25.580     0     0 I init    : ... started service 'lmkd' has pid 347
+11-06 15:07:25.410   347   347 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:07:25.410   347   347 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:07:25.587     0     0 I init    : Service 'lmkd' (pid 347) exited with status 0
+11-06 15:07:25.587     0     0 I init    : Sending signal 9 to service 'lmkd' (pid 347) process group...
+11-06 15:07:25.587     0     0 E init    : critical process 'lmkd' exited 4 times before boot completed
+11-06 15:07:25.471   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:26.475   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:27.506   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:28.507   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:28.518   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:29.511   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:29.517   266   307 I ActivityManager: Failed to connect to lmkd, retry after 1000 ms
+11-06 15:07:30.562     0     0 I init    : starting service 'lmkd'...
+11-06 15:07:30.562     0     0 I init    : Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000
+11-06 15:07:30.581     0     0 I init    : ... started service 'lmkd' has pid 384
+11-06 15:07:30.424   384   384 I lowmemorykiller: No kernel memory.pressure_level support (errno=2)
+11-06 15:07:30.424   384   384 E lowmemorykiller: Kernel does not support memory pressure events or in-kernel low memory killer
+11-06 15:07:30.601     0     0 I init    : Service 'lmkd' (pid 384) exited with status 0
+11-06 15:07:30.601     0     0 I init    : Sending signal 9 to service 'lmkd' (pid 384) process group...
+11-06 15:07:30.602     0     0 E init    : critical process 'lmkd' exited 4 times before boot completed
+

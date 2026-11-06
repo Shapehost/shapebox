@@ -1,0 +1,22 @@
+{
+  "id": "android-b1f16475787e",
+  "passed": false,
+  "android_requested": false,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "1b71c16afad270e77e1812a2f2819becc0efa98373624f0860b33c82225a8a5f",
+    "build-script.sh": "b140a1d15f848cb38420d86e2caf71aa7f5ed545baec38a737ca93ecb26c98e1",
+    "root.ext4": "190665c41449bf89f09b9e783f6a34750b4c6c3f59a27aed23d0cf4bd6465424",
+    "data.ext4": "574065e33f88ed1305ae985b0d8039df7b9c4dfa7652bed14768f6afa461b6ca"
+  },
+  "kernel_sha256": "f585d4bf80d5e70d3edc060ba1888d4c42e8893ab9f5d5b02b73d3fb826231e0",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "3ba4f0622cc0dd727e7e49804903709782cc13cc9751b3cb9b6cc3d49c736f0a",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "error": "TimeoutError('Android candidate guest readiness exceeded 120 seconds')",
+  "diagnostic_error": "RuntimeError('Guest closed an incomplete frame')",
+  "cleanup_verified": true,
+  "total_seconds": 120.231765
+}

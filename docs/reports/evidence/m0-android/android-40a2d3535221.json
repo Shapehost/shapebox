@@ -1,0 +1,143 @@
+{
+  "id": "android-40a2d3535221",
+  "passed": false,
+  "android_requested": true,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+  },
+  "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "f6c8204eebd97500c1345a7e7514bb75c7f197bbefae39832fab535e3fb7d441",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "prepare_cache": false,
+  "cached_import": true,
+  "cache_metadata": {
+    "version": 1,
+    "image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+    "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+    "source_directory": "/var/lib/agents-cloud/android-images/candidate-S9a2cuv2",
+    "source_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+      "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+    },
+    "cache_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+    },
+    "source_receipt": "/var/lib/agents-cloud/reports/android-1a581a4278cd/result.json",
+    "harness_sha256": "21213437b3c9ef16fec38b1dcbd87d6d47772ad8fe7e9772474eeb28c4f3808b"
+  },
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 5.147502,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "import_skipped_verified_cache": true,
+  "import_seconds": 1e-06,
+  "offline_import_verified": true,
+  "android_launch": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "1ba92fde50fe74160b68638b344c9f32af8452433866a450662e9cd2a172a86d\n",
+    "stderr": ""
+  },
+  "android_properties": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "14\n",
+    "stderr": ""
+  },
+  "binder": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "binder-devices-ok\n",
+    "stderr": ""
+  },
+  "display": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "Physical size: 720x1280\n",
+    "stderr": ""
+  },
+  "adb_firewall": {
+    "iptables": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ip6tables": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "android_boot_verified": true,
+  "display_geometry_verified": true,
+  "error": "RuntimeError('Service-owned ADB daemon did not listen on loopback')",
+  "guest_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "  UNIT                    LOAD   ACTIVE SUB    DESCRIPTION\n\u25cf acm0-adb-server.service loaded failed failed /usr/bin/adb -L tcp:127.0.0.1:5037 server nodaemon\n\nLegend: LOAD   \u2192 Reflects whether the unit definition was properly loaded.\n        ACTIVE \u2192 The high-level unit activation state, i.e. generalization of SUB.\n        SUB    \u2192 The low-level unit activation state, values depend on unit type.\n\n1 loaded units listed.\nNov 06 15:09:27 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:27 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:27 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:27 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:27 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:27 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:27 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:27 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:28 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:28 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:28 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:28 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:28 agents-cloud-android kernel: binder: 1383:1383 cannot find target node\nNov 06 15:09:28 agents-cloud-android kernel: binder: 1383:1383 transaction async to 0:0 failed 26212/29189/-22, size 92-0 line 3045\nNov 06 15:09:28 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:28 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux: SELinux: Loaded service context from:\nNov 06 15:09:28 agents-cloud-android SELinux:                 /system/etc/selinux/plat_service_contexts\nNov 06 15:09:28 agents-cloud-android SELinux:                 /vendor/etc/selinux/vendor_service_contexts\nNov 06 15:09:30 agents-cloud-android init: starting service 'lmkd'...\nNov 06 15:09:30 agents-cloud-android init: Created socket '/dev/socket/lmkd', mode 660, user 1000, group 1000\nNov 06 15:09:30 agents-cloud-android init: failed to set task profiles\nNov 06 15:09:30 agents-cloud-android init: ... started service 'lmkd' has pid 1614\nNov 06 15:09:30 agents-cloud-android init: Service 'lmkd' (pid 1614) exited with status 0\nNov 06 15:09:30 agents-cloud-android init: Sending signal 9 to service 'lmkd' (pid 1614) process group...\nNov 06 15:09:30 agents-cloud-android init: critical process 'lmkd' exited 4 times in 4 minutes\n",
+    "stderr": ""
+  },
+  "container_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "{\"Status\":\"running\",\"Running\":true,\"Paused\":false,\"Restarting\":false,\"OOMKilled\":false,\"Dead\":false,\"Pid\":984,\"ExitCode\":0,\"Error\":\"\",\"StartedAt\":\"2026-11-06T15:06:50.773912267Z\",\"FinishedAt\":\"0001-01-01T00:00:00Z\"}\n",
+    "stderr": ""
+  },
+  "cleanup_verified": true,
+  "total_seconds": 172.507665
+}

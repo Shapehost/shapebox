@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded, networkless jailed boot test. Run only inside agents-cloud-m0-01."""
+"""Bounded jailed boot test with optional restricted networking. Run only inside agents-cloud-m0-01."""
 import argparse
 import base64
 import fcntl
@@ -14,6 +14,8 @@ import subprocess
 import struct
 import time
 import uuid
+
+from network import RestrictedNetwork
 
 BASE = Path('/var/lib/agents-cloud')
 RUNTIME = Path('/opt/agents-cloud-lab/release-v1.16.0-x86_64')
@@ -60,10 +62,39 @@ def guest_request(path, request):
         return json.loads(receive(stream, size))
 
 
+
+def probe_network(vsock, network, result):
+    probes = result['network_probes'] = []
+    def execute(name, argv, counter=None):
+        before = network.counters()
+        response = guest_request(vsock, {'version': 1, 'id': name, 'op': 'exec', 'exec': {
+            'argv': ['/bin/busybox'] + argv, 'uid': 0, 'gid': 0, 'cwd': '/',
+            'env': [], 'timeout_ms': 5000, 'max_output_bytes': 4096}})
+        after = network.counters()
+        probes.append({'name': name, 'response': response, 'counters_before': before, 'counters_after': after})
+        assert response.get('version') == 1 and response.get('id') == name and not response.get('error')
+        execution = response['exec']
+        assert not execution.get('canceled') and not execution['truncated']
+        if counter:
+            assert execution['exit_code'] != 0 or execution['timed_out']
+            assert after[counter] > before[counter], 'Expected firewall counter increment: ' + name
+        else:
+            assert execution['exit_code'] == 0 and not execution['timed_out'], name
+    execute('dns-allow', ['nslookup', 'example.com', '1.1.1.1'])
+    execute('http-allow', ['wget', '-T', '3', '-q', '-O', '/dev/null', 'http://example.com'])
+    execute('private-deny', ['nc', '-w', '1', '192.168.50.141', '443'], 'private_drops')
+    execute('metadata-deny', ['nc', '-w', '1', '169.254.169.254', '80'], 'private_drops')
+    execute('gateway-deny', ['nc', '-w', '1', network.gateway, '22'], 'host_drops')
+    result['restricted_network_verified'] = True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--guest-agent', type=Path, help='Optional static Linux guest-agent binary')
+    parser.add_argument('--network', action='store_true', help='Restricted IPv4 egress with live allow/deny probes')
     options = parser.parse_args()
+    if options.network and not options.guest_agent:
+        parser.error('--network requires --guest-agent')
     if not __debug__:
         raise RuntimeError('Optimized Python disables assertions; refusing run')
     def interrupted(signum, frame):
@@ -97,11 +128,13 @@ def main():
     cg = Path('/sys/fs/cgroup/agents-cloud-m0') / ident
     proc = None
     net_created = False
+    network = RestrictedNetwork(ident, lock) if options.network else None
+    namespace_path = network.namespace_path if network else "/run/netns/" + ident
     result = {'id': ident, 'passed': False, 'kernel': manifest['kernel'],
               'harness_sha256': digest(__file__), 'host_kernel': os.uname().release}
     try:
         root = work / 'root-tree'
-        for d in ['bin', 'dev', 'proc', 'sys', 'data']:
+        for d in ['bin', 'dev', 'proc', 'sys', 'data', 'etc']:
             (root / d).mkdir(parents=True)
         shutil.copyfile('/usr/bin/busybox', root / 'bin/busybox')
         (root / 'bin/busybox').chmod(0o755)
@@ -118,6 +151,13 @@ sync
 echo M0_GUEST_READY
 sleep 300
 ''')
+        if network:
+            network_init = f"""/bin/busybox ip link set eth0 up
+/bin/busybox ip addr add {network.guest_ip}/{network.prefix} dev eth0
+/bin/busybox ip route add default via {network.gateway}
+echo nameserver 1.1.1.1 > /etc/resolv.conf
+"""
+            (root / 'init').write_text((root / 'init').read_text().replace('echo M0_GUEST_READY', network_init + 'echo M0_GUEST_READY'))
         if options.guest_agent:
             shutil.copyfile(options.guest_agent, root / 'bin/guest-agent')
             (root / 'bin/guest-agent').chmod(0o755)
@@ -140,14 +180,20 @@ sleep 300
                              {'drive_id': 'data', 'path_on_host': '/data.ext4', 'is_root_device': False, 'is_read_only': False}]}
         if options.guest_agent:
             config['vsock'] = {'guest_cid': 3, 'uds_path': '/vsock.sock'}
+        if network:
+            config['network-interfaces'] = [{'iface_id': 'eth0', 'guest_mac': '06:00:0a:fa:00:02', 'host_dev_name': network.tap_name}]
         (jail / 'config.json').write_text(json.dumps(config))
         for p in jail.iterdir():
             os.chown(p, 61000, 61000)
-        run('ip', 'netns', 'add', ident)
-        net_created = True
+        if network:
+            network.setup()
+            result['network_helper_sha256'] = digest(Path(__file__).with_name('network.py'))
+        else:
+            run('ip', 'netns', 'add', ident)
+            net_created = True
         cmd = [str(RUNTIME / 'jailer-v1.16.0-x86_64'), '--id', ident,
                '--exec-file', str(fc), '--uid', '61000', '--gid', '61000',
-               '--chroot-base-dir', str(work), '--netns', '/run/netns/' + ident,
+               '--chroot-base-dir', str(work), '--netns', namespace_path,
                '--cgroup-version', '2', '--parent-cgroup', 'agents-cloud-m0',
                '--cgroup', 'memory.max=805306368', '--cgroup', 'cpu.max=100000 100000',
                '--cgroup', 'pids.max=64', '--', '--config-file', '/config.json', '--api-sock', '/api.socket']
@@ -191,6 +237,8 @@ sleep 300
                 assert ex['exit_code'] == 0 and not ex['timed_out'] and not ex['truncated']
                 assert base64.b64decode(ex['stdout']) == b'agents-cloud-block-ok\n'
                 result['vsock_roundtrip_verified'] = True
+                if network:
+                    probe_network(vsock, network, result)
             status = Path(f'/proc/{proc.pid}/status').read_text()
             result['process_status'] = {line.split(':')[0]: line.split(':', 1)[1].strip()
                                         for line in status.splitlines() if line.startswith(('Uid:', 'Gid:', 'Seccomp:'))}
@@ -229,6 +277,8 @@ sleep 300
             cleanup_errors.append('cgroup still has processes; retaining runtime files')
         if runtime_gone:
             actions = []
+            if network:
+                actions.append(('restricted network', network.cleanup))
             if net_created:
                 actions.append(('network namespace', lambda: run('ip', 'netns', 'del', ident)))
             if cg.exists():
@@ -239,7 +289,7 @@ sleep 300
                     action()
                 except Exception as exc:
                     cleanup_errors.append(name + ': ' + repr(exc))
-        result['cleanup_verified'] = runtime_gone and not work.exists() and not cg.exists() and not Path('/run/netns', ident).exists()
+        result['cleanup_verified'] = runtime_gone and not work.exists() and not cg.exists() and not Path(namespace_path).exists() and (network is None or not (network.created_link or network.created_table))
         if cleanup_errors or not result['cleanup_verified']:
             result['passed'] = False
             result['cleanup_errors'] = cleanup_errors
