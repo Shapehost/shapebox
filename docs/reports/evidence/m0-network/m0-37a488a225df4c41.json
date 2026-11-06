@@ -1,0 +1,165 @@
+{
+  "id": "m0-37a488a225df4c41",
+  "passed": true,
+  "kernel": {
+    "filename": "vmlinux-6.1.155",
+    "url": "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155",
+    "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+    "provenance": "Upstream CI artifact downloaded over HTTPS; digest captured on acquisition, not an independent signature. v1.16 artifact prefix was empty."
+  },
+  "harness_sha256": "6e065a162fc8ea54c1561295da8ec7bc5ed573fcf1bda9f774d451ef0da183b6",
+  "host_kernel": "6.8.0-147-generic",
+  "guest_agent_sha256": "bb81156a85ec4600f949c19d379db65a530f2376f033013b1ec49599592759ff",
+  "network_helper_sha256": "d8edc706d2cfa5e5405b370aa7034c42893817ebd916bba79a8b29a7ca94e551",
+  "guest_ready_response": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1"
+    ]
+  },
+  "guest_exec_response": {
+    "version": 1,
+    "id": "exec",
+    "exec": {
+      "stdout": "YWdlbnRzLWNsb3VkLWJsb2NrLW9rCg==",
+      "exit_code": 0,
+      "timed_out": false,
+      "canceled": false,
+      "truncated": false
+    }
+  },
+  "vsock_roundtrip_verified": true,
+  "network_probes": [
+    {
+      "name": "dns-allow",
+      "response": {
+        "version": 1,
+        "id": "dns-allow",
+        "exec": {
+          "stdout": "U2VydmVyOgkJMS4xLjEuMQpBZGRyZXNzOgkxLjEuMS4xOjUzCgpOb24tYXV0aG9yaXRhdGl2ZSBhbnN3ZXI6Ck5hbWU6CWV4YW1wbGUuY29tCkFkZHJlc3M6IDE3Mi42Ni4xNDcuMjQzCk5hbWU6CWV4YW1wbGUuY29tCkFkZHJlc3M6IDEwNC4yMC4yMy4xNTQKCk5vbi1hdXRob3JpdGF0aXZlIGFuc3dlcjoKTmFtZToJZXhhbXBsZS5jb20KQWRkcmVzczogMjYwNjo0NzAwOjEwOjphYzQyOjkzZjMKTmFtZToJZXhhbXBsZS5jb20KQWRkcmVzczogMjYwNjo0NzAwOjEwOjo2ODE0OjE3OWEKCg==",
+          "exit_code": 0,
+          "timed_out": false,
+          "canceled": false,
+          "truncated": false
+        }
+      },
+      "counters_before": {
+        "private_drops": 0,
+        "host_drops": 0,
+        "other_drops": 0
+      },
+      "counters_after": {
+        "private_drops": 0,
+        "host_drops": 0,
+        "other_drops": 0
+      }
+    },
+    {
+      "name": "http-allow",
+      "response": {
+        "version": 1,
+        "id": "http-allow",
+        "exec": {
+          "exit_code": 0,
+          "timed_out": false,
+          "canceled": false,
+          "truncated": false
+        }
+      },
+      "counters_before": {
+        "private_drops": 0,
+        "host_drops": 0,
+        "other_drops": 0
+      },
+      "counters_after": {
+        "private_drops": 0,
+        "host_drops": 0,
+        "other_drops": 0
+      }
+    },
+    {
+      "name": "private-deny",
+      "response": {
+        "version": 1,
+        "id": "private-deny",
+        "exec": {
+          "stderr": "bmM6IHRpbWVkIG91dAo=",
+          "exit_code": 1,
+          "timed_out": false,
+          "canceled": false,
+          "truncated": false
+        }
+      },
+      "counters_before": {
+        "private_drops": 0,
+        "host_drops": 0,
+        "other_drops": 0
+      },
+      "counters_after": {
+        "private_drops": 1,
+        "host_drops": 0,
+        "other_drops": 0
+      }
+    },
+    {
+      "name": "metadata-deny",
+      "response": {
+        "version": 1,
+        "id": "metadata-deny",
+        "exec": {
+          "stderr": "bmM6IHRpbWVkIG91dAo=",
+          "exit_code": 1,
+          "timed_out": false,
+          "canceled": false,
+          "truncated": false
+        }
+      },
+      "counters_before": {
+        "private_drops": 1,
+        "host_drops": 0,
+        "other_drops": 0
+      },
+      "counters_after": {
+        "private_drops": 2,
+        "host_drops": 0,
+        "other_drops": 0
+      }
+    },
+    {
+      "name": "gateway-deny",
+      "response": {
+        "version": 1,
+        "id": "gateway-deny",
+        "exec": {
+          "stderr": "bmM6IHRpbWVkIG91dAo=",
+          "exit_code": 1,
+          "timed_out": false,
+          "canceled": false,
+          "truncated": false
+        }
+      },
+      "counters_before": {
+        "private_drops": 2,
+        "host_drops": 0,
+        "other_drops": 0
+      },
+      "counters_after": {
+        "private_drops": 2,
+        "host_drops": 1,
+        "other_drops": 0
+      }
+    }
+  ],
+  "restricted_network_verified": true,
+  "process_status": {
+    "Uid": "61000\t61000\t61000\t61000",
+    "Gid": "61000\t61000\t61000\t61000",
+    "Seccomp": "2"
+  },
+  "seccomp_threads": 4,
+  "jail_and_limits_verified": true,
+  "data_disk_write_verified": true,
+  "cleanup_verified": true
+}

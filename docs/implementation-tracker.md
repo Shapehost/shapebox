@@ -50,13 +50,13 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 | M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | IN_PROGRESS |
 | M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | IN_PROGRESS |
 | M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS |
-| M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | TODO |
-| M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | TODO |
-| M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | TODO |
-| M0-08 | Exercise vsock reset, guest clock correction, host-agent reconnect, session recovery and immutable memory backing-file retention. | TODO |
-| M0-09 | Complete at least 100 Linux lifecycle cycles with persistent data/process assertions and no unexplained state loss; record every failure and rerun evidence after fixes. | TODO |
+| M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | IN_PROGRESS |
+| M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | IN_PROGRESS |
+| M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | IN_PROGRESS |
+| M0-08 | Exercise vsock reset, guest clock correction, host-agent reconnect, session recovery and immutable memory backing-file retention. | IN_PROGRESS |
+| M0-09 | Complete at least 100 Linux lifecycle cycles with persistent data/process assertions and no unexplained state loss; record every failure and rerun evidence after fixes. | IN_PROGRESS |
 | M0-10 | Complete at least 100 Android lifecycle cycles including display, ADB, Binder, app state and clock assertions; investigate every unexplained failure. | TODO |
-| M0-11 | Publish measured cold/cached boot, checkpoint/restore, CPU/RAM, disk growth and interactive-display baselines; record SDK decision and exact compatibility matrix. No inferred capacity/SLO promises. | TODO |
+| M0-11 | Publish measured cold/cached boot, checkpoint/restore, CPU/RAM, disk growth and interactive-display baselines; record SDK decision and exact compatibility matrix. No inferred capacity/SLO promises. | IN_PROGRESS |
 | M0-12 | Review the two-host lab report, limitations and open findings; decide proceed/revise for Linux, Android, storage and checkpoints independently; re-estimate delivery. | TODO |
 
 **Exit gate:** reproducible two-host lab, exact dependency matrix and benchmark report; at least 100 Linux and 100 Android cycles on representative hardware without unexplained state loss. Same-host resume is the initial requirement. Merely owning two hosts does not qualify cross-host RAM restore. Failed Android rendering/restore requires revising that profile before product implementation relies on it. This gate is regression evidence, not production reliability proof.
@@ -223,3 +223,17 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 - Next authorized scope and re-estimate:
 
 No milestone is signed off as of this document's creation.
+
+2026-11-06: First idle same-host Linux full checkpoint/restore passed in run `ck-9644b80b300d`: same boot UUID and both disk markers after source exit, fresh vsock connections and successful cleanup. [Scoped report](reports/m0-idle-checkpoint-2026-11-06.md). M0-05/07/08 move to in progress; active I/O/process state, faults/corruption, clock/session recovery, counted cycles and complete qualification remain open.
+
+2026-11-06: Pinned Android-capable kernel candidate compiled and passed a separate Linux jailed boot/vsock/block smoke (`m0-f5d6208e55f44bcc`); [receipt](reports/evidence/m0-android/kernel-linux-smoke.json). M0-06 is in progress; ReDroid boot/Binder/display remain untested. Extended checkpoint process counter and eight corruption negatives passed in `ck-9f44a7b389a1`, without closing checkpoint qualification.
+
+2026-11-06: Restricted guest networking passed public DNS/HTTP and counter-backed private/metadata/gateway denial tests in `m0-37a488a225df4c41`, after a preserved failed route-order attempt and fix. [Network report](reports/m0-restricted-network-2026-11-06.md). An explicit isolated-VM forwarding baseline preserves unrelated IPv4 defaults; no parent network change was authorized. The hundred-checkpoint-cycle run has started but has no completion result yet.
+
+2026-11-06: Nested Linux checkpoint run `cycles-3757170da2f6` passed100/100cycles in280.657642seconds with no owned namespaces/cgroups/run directories remaining. [Measured phase percentiles and scope](reports/m0-idle-checkpoint-2026-11-06.md). M0-09/11 are in progress: initial nested cycle/baseline evidence is complete, while dedicated-host, broad workload/fault and Android/compatibility gates remain open.
+
+2026-11-06: Offline reflink/full-copy independence and cold-boot guest clock skew/correction passed; [storage/clock report and receipts](reports/m0-storage-clock-2026-11-06.md). Relevant Go unit/race/vet checks passed. Post-restore clock/session behavior and broader storage growth/reclamation qualification remain open; M0-05/08 remain in progress.
+
+2026-11-06: Post-restore guest clock correction passed in `ck-eb46ecbc9451` (−3601.346s to−0.381s at integer-second observation granularity), cleanup passed; [updated clock report](reports/m0-storage-clock-2026-11-06.md). The prior100-cycle suite retains its original binary identity. Rootfs candidate and pinned archive acquisition completed; systemd/Docker/import smoke is running and has no completion result yet.
+
+2026-11-06: Revised nftables-capable kernel passed a separate Linux smoke; adb-enabled rootfs built. Android default phase verified Docker/data/runtime paths but image import reached its180-second limit; failure retained. [Current candidate evidence and next bounded attempt](architecture/android-kernel-candidate.md). Full Android boot/ADB/render result remains pending; M0-06 is not complete.

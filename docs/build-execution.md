@@ -44,10 +44,10 @@ Keep runtime mutations inside `agents-cloud-m0-01`; parent access is for scoped 
 
 ## Immediate unresolved gates
 
-- Guest-agent readiness/exec passed an initial live run; shutdown fix changes the binary and requires fresh evidence. Reset/fault coverage remains open.
-- DNS/egress and denial tests have not run; the existing smoke intentionally has no network device.
-- No RAM/device/disk checkpoint transaction has been tested.
-- No Android profile or cycle result exists.
+- Final shutdown-corrected guest readiness/exec passed; complete reset/fault/session coverage remains open.
+- DNS/HTTP egress and private/metadata/gateway denial tests passed; explicit IPv6/spoofing/restored-network tests remain open.
+- Full RAM/device plus root/data checkpoint experiments passed, including a running counter and corruption copies; crash-boundary/general active-I/O qualification remains open.
+- Android kernel candidate compiled and passed Linux-only boot/vsock/block; no ReDroid profile or Android cycle result exists.
 - No second independent host or off-host artifact store is qualified.
 - Current kernel digest is acquisition-pinned, not a signed production image pipeline.
 - Named agent ownership is execution responsibility, not a human sign-off or production authorization.
@@ -78,7 +78,7 @@ Root has reported applying the first harness review: termination errors feed the
 
 ### First swarm integration evidence
 
-Root reported `go test ./...` passed inside the isolated VM with Go 1.22.2. A statically built Go guest agent then booted through jailer and completed real vsock readiness plus bounded exec in run `m0-65806678b5ab40a4`, with cleanup recorded true. Treat this as parent-reported until linked exported receipts and exact commit are recorded in the tracker. Cross-review is pending before the incremental PR. Next priority is coordinated full checkpoint/restore with disk-generation ownership and memory backing retention, not a claim that all M0-04 acceptance is complete.
+Root reported `go test ./...` passed inside the isolated VM with Go 1.22.2. A statically built Go guest agent then booted through jailer and completed real vsock readiness plus bounded exec in run `m0-65806678b5ab40a4`, with cleanup recorded true. Treat this as parent-reported until linked exported receipts and exact commit are recorded in the tracker. This initial result was superseded by shutdown-corrected live evidence and merged PR #5; subsequent checkpoint/network progress is recorded below. Complete M0-04 acceptance remains open.
 
 ### Android kernel source provenance strategy
 
@@ -93,3 +93,29 @@ Next source-only commands for the designated builder are `git init` in a new pro
 ### Current coordinator handoff
 
 Guest worker fixed SIGTERM handling so shutdown cancels active command groups and waits for workers; root must bind final test/live receipts to the rebuilt binary, superseding run `m0-65806678b5ab40a4` for the latest revision. Android source preparation now selects matching pinned Amazon Linux 6.1.167 plus Firecracker1.16 config rather than the upstream6.1.155 alternative. The bounded [candidate build](architecture/android-kernel-candidate.md) is prepared with two jobs, cgroup CPU/RAM/pid caps, timeouts and disk admission. Only `bash -n` has run; root review and isolated execution remain next.
+
+Root reports PR #5 merged at `fd1d648`, with final guest shutdown fix passing unit/race/vet and jailed vsock in `m0-8492edea963246d3`; exported receipt supersedes the initial agent integration run. Next branch is `feat/m0-checkpoint-network`. Root is preparing isolated guest dependencies and the bounded Android candidate build (2 CPU, 8GiB, no swap, one-hour service cap); build completion is not yet reported. Coordinator researched a 4GiB Ubuntu Base + package-managed Docker inner rootfs and daemonless Skopeo offline archive route; details and remaining verification are in the Android candidate document. No coordinator remote mutation or image acquisition occurred.
+
+Root reported the first idle full checkpoint/restore passed (`ck-9644b80b300d`), with source reaped, preserved boot identity/both disk markers and cleanup. [Scoped report](reports/m0-idle-checkpoint-2026-11-06.md). Kernel candidate is still compiling. Networking requires an explicit isolated-VM IPv4-forwarding baseline with all affected conf scalars preserved; no parent forwarding change is authorized. Next checkpoint acceptance: exported hash-bound receipt, corruption negatives, then active process/data and counted-cycle evidence.
+
+Android kernel build exited0 in5m58s. Root then observed Linux boot/vsock/block and isolation pass in `m0-f5d6208e55f44bcc`, candidate kernel SHA-256 `f585d4bf80d5e70d3edc060ba1888d4c42e8893ab9f5d5b02b73d3fb826231e0`; [receipt](reports/evidence/m0-android/kernel-linux-smoke.json). This qualifies only that Linux smoke, not ReDroid. Extended checkpoint `ck-9f44a7b389a1` preserved a running process counter and rejected eight corrupt copies. Next work: bounded rootfs build, first inner Docker startup/offline import, then Android readiness/display.
+
+Network final run `m0-37a488a225df4c41` passed DNS/HTTP and counter-backed private/metadata/gateway denials; the earlier route-order failure is retained. [Report](reports/m0-restricted-network-2026-11-06.md). Root started100checkpoint cycles; do not start other disk/network mutations until that run completes. Rootfs and daemonless image helpers are prepared for subsequent reviewed execution; no coordinator remote operation occurred.
+
+Counted Linux checkpoint experiment completed100/100 in280.657642s, `cycles-3757170da2f6`; [export and measured percentiles](reports/m0-idle-checkpoint-2026-11-06.md). Cleanup inventories remained empty. Root may now proceed with the prepared acquisition/rootfs builders after review and current resource admission. M0-09 remains in progress for original hardware and broader workload qualification; do not mark the entire milestone complete.
+
+Storage and cold-boot guest clock experiments passed with exported [scoped report](reports/m0-storage-clock-2026-11-06.md); relevant Go unit/race/vet checks passed. The100-cycle receipts bind the earlier binary, while the new clock capability has separate cold-boot evidence. Next guest gate: invoke clock correction after actual restore and check guest session/process behavior; do not infer it from cold boot.
+
+Rootfs candidate `candidate-FcK1wftP` built in53s with Ubuntu checksum signature verified; daemonless archive `redroid14-xdD3tSBc` passed manifest/config validation. Root started a bounded600s inner-guest systemd/Docker/import smoke; Android readiness is not yet reported. Post-restore clock correction passed once in `ck-eb46ecbc9451`; [clock report](reports/m0-storage-clock-2026-11-06.md) supersedes the cold-only limitation while retaining100-cycle binary distinction.
+
+First Android rootfs guest startup stalled on systemd device units; root diagnosed missing udev from the minimal package set. Coordinator added explicit `udev` to the builder and passed shell syntax validation. Root retains the failed attempt and will rebuild a separate candidate. A successful filesystem build still does not establish guest startup.
+
+Root rebuilt with udev (`candidate-asdNVE5k`) and is testing systemd/Docker/import. A future builder revision now includes explicit `adb`; root will materialize it only after the current prerequisite phase passes. Do not claim ADB/rendering evidence from the Docker-only phase. Kernel remains Linux-smoke-qualified, Android runtime qualification still pending.
+
+Root found missing nftables IPv6/inet families in the first Android kernel candidate. The builder now explicitly enables/asserts `NF_TABLES`, `NF_TABLES_IPV6`, `NF_TABLES_INET`; root will build a new candidate while preparing the adb-enabled rootfs. Existing artifact hashes/evidence remain unchanged. No firewall acceptance is weakened.
+
+Root reports new nftables-complete kernel build `candidate-2MYjkvxR` and adb-enabled rootfs `candidate-S9a2cuv2` are running. The udev issue is resolved; Docker service now starts, but two default-phase attempts hit bounded `docker info` probing rather than completing acceptance. The adapter worker is adding response diagnostics/minimal-field queries and bounded retries. Preserve failed receipts and distinguish output truncation, command timeout and daemon readiness before crediting Docker/import. Android readiness remains open.
+
+Peer source review now documents [pinned checkpoint I/O behavior](architecture/checkpoint-io-drain.md): pausing vCPUs alone is not a complete I/O boundary; snapshot preparation attempts drain/flush but can log failures without propagating them. Existing idle/sync/counter evidence therefore remains scoped. Before active-writer qualification, explicitly select the intended block cache mode, quiesce the workload, freeze all writable guest filesystems, check host fsync outcomes and capture every disk generation. Failure injection and crash recovery remain required.
+
+Latest nftables-complete kernel `candidate-2MYjkvxR` built and passed Linux smoke `m0-dbb0002b3ef74b93`, SHA-256 `19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f`. ADB rootfs `candidate-S9a2cuv2` built in37.948s. Default Android phase `android-52f3dcf509cd` passed Docker/data/state paths but timed out at180s during image import; root started a new full attempt with600s bounded import progress and no concurrent builds. [Candidate evidence](architecture/android-kernel-candidate.md). Documentation is frozen for root incremental draft PR review until the next result arrives. Android readiness and original M0 hardware gates remain open.

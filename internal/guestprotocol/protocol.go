@@ -16,11 +16,17 @@ const MaxFrame = 64 * 1024
 const MaxOutput = 16 * 1024
 
 type Request struct {
-	Version int          `json:"version"`
-	ID      string       `json:"id"`
-	Op      string       `json:"op"`
-	Exec    *ExecRequest `json:"exec,omitempty"`
+	Version int           `json:"version"`
+	ID      string        `json:"id"`
+	Op      string        `json:"op"`
+	Exec    *ExecRequest  `json:"exec,omitempty"`
+	Clock   *ClockRequest `json:"clock,omitempty"`
 }
+type ClockRequest struct {
+	UnixSeconds int64 `json:"unix_seconds"`
+	Nanoseconds int32 `json:"nanoseconds"`
+}
+
 type ExecRequest struct {
 	Argv           []string `json:"argv"`
 	UID            *uint32  `json:"uid"`
@@ -31,11 +37,12 @@ type ExecRequest struct {
 	MaxOutputBytes int      `json:"max_output_bytes"`
 }
 type Response struct {
-	Version      int         `json:"version"`
-	ID           string      `json:"id,omitempty"`
-	Error        string      `json:"error,omitempty"`
-	Capabilities []string    `json:"capabilities,omitempty"`
-	Exec         *ExecResult `json:"exec,omitempty"`
+	Version      int           `json:"version"`
+	ID           string        `json:"id,omitempty"`
+	Error        string        `json:"error,omitempty"`
+	Capabilities []string      `json:"capabilities,omitempty"`
+	Exec         *ExecResult   `json:"exec,omitempty"`
+	Clock        *ClockRequest `json:"clock,omitempty"`
 }
 type ExecResult struct {
 	Stdout    []byte `json:"stdout,omitempty"`

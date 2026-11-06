@@ -1,0 +1,66 @@
+{
+  "id": "android-52f3dcf509cd",
+  "passed": false,
+  "android_requested": false,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+    "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+  },
+  "kernel_sha256": "f585d4bf80d5e70d3edc060ba1888d4c42e8893ab9f5d5b02b73d3fb826231e0",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "e9aceca5bbd146448e3d1a26e1bca2ddd9b19c04b86c1f87015302703b5469c6",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 6.650464,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "error": "TimeoutError('Guest systemd job exceeded deadline: acm0-import')",
+  "guest_diagnostics": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "  UNIT                LOAD   ACTIVE SUB    DESCRIPTION\n\u25cf acm0-import.service loaded failed failed /bin/sh -c \"/usr/bin/docker load -i /data/import/redroid.tar >/run/acm0-import.log 2>&1; rc=\\$?; echo \\\"\\$rc\\\" >/run/acm0-import.exit; exit \\\"\\$rc\\\"\"\n\nLegend: LOAD   \u2192 Reflects whether the unit definition was properly loaded.\n        ACTIVE \u2192 The high-level unit activation state, i.e. generalization of SUB.\n        SUB    \u2192 The low-level unit activation state, values depend on unit type.\n\n1 loaded units listed.\ng.mobyproject.extension.servicenamegenerator.v0]\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.175190534Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.storage.bbolt.v0 origin=builtin providers=\"[org.mobyproject.extension.storage.kv.v0]\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.175232874Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.daemon.config.v0 origin=builtin providers=\"[org.mobyproject.extension.daemon.config.v0]\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.287806567Z\" level=info msg=\"Creating a containerd client\" address=/run/containerd/containerd.sock timeout=1m0s\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.303241577Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/plugins/storage\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.334967309Z\" level=info msg=\"Loading containers: start.\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.335579054Z\" level=info msg=\"NRI is disabled\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.335854770Z\" level=info msg=\"[graphdriver] trying configured driver: overlay2\"\nNov 06 14:37:31 agents-cloud-android systemd[1]: data-runtime-docker-check\\x2doverlayfs\\x2dsupport4074735814-merged.mount: Deactivated successfully.\nNov 06 14:37:31 agents-cloud-android systemd[1]: data-runtime-docker-metacopy\\x2dcheck3687161291-merged.mount: Deactivated successfully.\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.352099062Z\" level=info msg=\"Restoring containers: start.\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.385590970Z\" level=info msg=\"Deleting nftables IPv4 rules\" error=\"running nft: /dev/stdin:1:17-30: Error: Could not process rule: No such file or directory\\ndelete table ip docker-bridges\\n                ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.404815488Z\" level=info msg=\"Deleting nftables IPv6 rules\" error=\"running nft: /dev/stdin:1:18-31: Error: Could not process rule: No such file or directory\\ndelete table ip6 docker-bridges\\n                 ^^^^^^^^^^^^^^\\n exit status 1\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.540808245Z\" level=warning msg=\"ip6tables is enabled, but cannot set up ip6tables chains\" error=\"failed to create NAT chain DOCKER: iptables failed: ip6tables --wait -t nat -N DOCKER: ip6tables v1.8.10 (nf_tables):  TABLE_ADD failed (Operation not supported): table nat\\n (exit status 4)\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.564907843Z\" level=warning msg=\"configuring DOCKER-USER\" error=\"failed to create DOCKER-USER ipv6 chain: iptables failed: ip6tables --wait -t filter -N DOCKER-USER: ip6tables v1.8.10 (nf_tables):  TABLE_ADD failed (Operation not supported): table filter\\n (exit status 4)\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.620386256Z\" level=info msg=\"Loading containers: done.\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.656401787Z\" level=info msg=\"Docker daemon\" commit=70efc0e containerd-snapshotter=false storage-driver=overlay2 version=29.9.3\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.656642688Z\" level=info msg=\"Initializing buildkit\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.656965562Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/data/runtime/docker/buildkit/content\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.909032101Z\" level=info msg=\"Completed buildkit initialization\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.928682154Z\" level=info msg=\"Daemon has completed initialization\"\nNov 06 14:37:31 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:37:31.928715697Z\" level=info msg=\"API listen on /run/docker.sock\"\nNov 06 14:37:31 agents-cloud-android systemd[1]: Started docker.service - Docker Application Container Engine.\nNov 06 14:37:31 agents-cloud-android systemd[1]: Reached target multi-user.target - Multi-User System.\nNov 06 14:37:31 agents-cloud-android systemd[1]: Reached target graphical.target - Graphical Interface.\nNov 06 14:37:31 agents-cloud-android systemd[1]: Starting systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP...\nNov 06 14:37:31 agents-cloud-android systemd[1]: systemd-update-utmp-runlevel.service: Deactivated successfully.\nNov 06 14:37:31 agents-cloud-android systemd[1]: Finished systemd-update-utmp-runlevel.service - Record Runlevel Change in UTMP.\nNov 06 14:37:31 agents-cloud-android systemd[1]: Startup finished in 2.297s (kernel) + 8.695s (userspace) = 10.992s.\nNov 06 14:37:32 agents-cloud-android systemd[1]: Started acm0-import.service - /bin/sh -c \"/usr/bin/docker load -i /data/import/redroid.tar >/run/acm0-import.log 2>&1; rc=\\$?; echo \\\"\\$rc\\\" >/run/acm0-import.exit; exit \\\"\\$rc\\\"\".\nNov 06 14:37:32 agents-cloud-android systemd[1]: data-runtime-docker-overlay2-opaque\\x2dbug\\x2dcheck3660964377-merged.mount: Deactivated successfully.\nNov 06 14:38:54 agents-cloud-android dockerd[661]: time=\"2026-11-06T14:38:54.677979340Z\" level=info msg=\"request cancelled by client\" error=\"context canceled\" method=GET module=api request-url=/v1.56/version status=499 vars=\"map[version:1.56]\"\nNov 06 14:40:32 agents-cloud-android systemd[1]: acm0-import.service: Service reached runtime time limit. Stopping.\nNov 06 14:40:32 agents-cloud-android systemd[1]: acm0-import.service: Failed with result 'timeout'.\nNov 06 14:40:32 agents-cloud-android systemd[1]: acm0-import.service: Consumed 2min 40.525s CPU time.\n",
+    "stderr": ""
+  },
+  "cleanup_verified": true,
+  "total_seconds": 198.614971
+}

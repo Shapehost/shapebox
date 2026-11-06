@@ -29,6 +29,9 @@ func ServeConnContext(ctx context.Context, conn net.Conn) {
 }
 func Handle(req Request) Response { return HandleContext(context.Background(), req) }
 func HandleContext(ctx context.Context, req Request) Response {
+	return handleWithClock(ctx, req, setRealtime)
+}
+func handleWithClock(ctx context.Context, req Request, setter func(ClockRequest) error) Response {
 	out := Response{Version: Version, ID: req.ID}
 	if req.Version != Version || len(req.ID) == 0 || len(req.ID) > 128 {
 		out.Error = "invalid_request"
@@ -37,12 +40,16 @@ func HandleContext(ctx context.Context, req Request) Response {
 	}
 	switch req.Op {
 	case "ready":
-		if req.Exec != nil {
+		if req.Exec != nil || req.Clock != nil {
 			out.Error = "invalid_request"
 			return out
 		}
-		out.Capabilities = []string{"ready", "exec-v1"}
+		out.Capabilities = []string{"ready", "exec-v1", "clock-sync-v1"}
 	case "exec":
+		if req.Clock != nil {
+			out.Error = "invalid_request"
+			return out
+		}
 		if err := validateExec(req.Exec); err != nil {
 			out.Error = "invalid_exec"
 			return out
@@ -53,6 +60,25 @@ func HandleContext(ctx context.Context, req Request) Response {
 			return out
 		}
 		out.Exec = &result
+	case "clock_sync":
+		if req.Exec != nil {
+			out.Error = "invalid_request"
+			return out
+		}
+		if req.Clock == nil || req.Clock.UnixSeconds < 1577836800 || req.Clock.UnixSeconds >= 4102444800 || req.Clock.Nanoseconds < 0 || req.Clock.Nanoseconds >= 1000000000 {
+			out.Error = "invalid_clock"
+			return out
+		}
+		if ctx.Err() != nil {
+			out.Error = "request_canceled"
+			return out
+		}
+		if err := setter(*req.Clock); err != nil {
+			out.Error = "clock_set_failed"
+			return out
+		}
+		applied := *req.Clock
+		out.Clock = &applied
 	default:
 		out.Error = "unsupported_operation"
 	}

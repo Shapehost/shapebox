@@ -1,0 +1,42 @@
+{
+  "id": "m0-f5d6208e55f44bcc",
+  "passed": true,
+  "kernel": {
+    "filename": "vmlinux-6.1.167-android-candidate",
+    "sha256": "f585d4bf80d5e70d3edc060ba1888d4c42e8893ab9f5d5b02b73d3fb826231e0",
+    "source_commit": "b0247852c90459c6b671d5f8305e091a01896677",
+    "provenance": "Locally built candidate, qualification pending"
+  },
+  "harness_sha256": "5fe9be5f639929dfc09dc412b2467463ba0097df94f07ef3465bb1cf3c7b65a1",
+  "host_kernel": "6.8.0-147-generic",
+  "guest_agent_sha256": "bb81156a85ec4600f949c19d379db65a530f2376f033013b1ec49599592759ff",
+  "guest_ready_response": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1"
+    ]
+  },
+  "guest_exec_response": {
+    "version": 1,
+    "id": "exec",
+    "exec": {
+      "stdout": "YWdlbnRzLWNsb3VkLWJsb2NrLW9rCg==",
+      "exit_code": 0,
+      "timed_out": false,
+      "canceled": false,
+      "truncated": false
+    }
+  },
+  "vsock_roundtrip_verified": true,
+  "process_status": {
+    "Uid": "61000\t61000\t61000\t61000",
+    "Gid": "61000\t61000\t61000\t61000",
+    "Seccomp": "2"
+  },
+  "seccomp_threads": 4,
+  "jail_and_limits_verified": true,
+  "data_disk_write_verified": true,
+  "cleanup_verified": true
+}

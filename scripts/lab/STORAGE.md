@@ -1,0 +1,11 @@
+# Offline raw-image storage smoke
+
+Run `python3 /opt/agents-cloud-lab/harness/storage_smoke.py` only as root inside `agents-cloud-m0-01`, after checkpoint qualification has finished. The script refuses overlap using both cycle and boot locks, requires XFS plus 1 GiB free space, and accepts no user-supplied image paths. Dependencies are Python 3.11+, GNU coreutils, e2fsprogs and the sibling `boot_smoke.py` helper.
+
+The bounded experiment creates a fresh 32 MiB raw ext4 seed, writes an initial disk generation marker through offline `debugfs`, then creates one mandatory reflink clone and one explicitly non-reflink, non-sparse full copy. All three hashes must initially match. It writes a deterministic 4 MiB payload and a new marker only to the writable clone, extracts the payload to verify its SHA256, and proves seed/full-copy hashes remain unchanged. It checks clone allocated-byte growth, full-copy allocation, and read-only filesystem consistency with `e2fsck -fn`. No image is mounted and no VMM is launched.
+
+The JSON receipt includes logical sizes, allocated bytes (`st_blocks * 512`), SHA256 digests, free-space observations and monotonic timings for mkfs, reflink, full copy, clone payload write and final image fsync. Copy timings include buffered writes; fsync is reported separately. Allocated bytes count shared reflink extents for each inode, so adding inode allocation figures does **not** measure unique physical disk consumption. Filesystem free-space observations also include unrelated kernel/background activity. These are small-image operational observations, not production throughput benchmarks or space-reservation guarantees.
+
+All generated image/payload files are removed in `finally`, including failures and handled SIGTERM. The receipt remains under `/var/lib/agents-cloud/reports/storage-<id>/`. A forced kill or host failure can leave the owned run directory for manual reconciliation; no broad cleanup is attempted.
+
+Disk generations here are offline filesystem copies. They do not preserve guest RAM, running processes, device state or external effects, and do not validate online application consistency. This is evidence for the lab storage primitive; it does not close snapshot recovery or capacity/GC gates.

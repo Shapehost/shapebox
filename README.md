@@ -1,8 +1,8 @@
 # Agents Cloud
 
-Planning workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
+Implementation workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
 
-**Current stage:** prerequisites and host assessment in progress; implementation has not started. No host, runtime combination, performance target or recovery behavior has been qualified by this repository. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
+**Current stage:** M0 implementation and nested-lab qualification in progress. A bounded Go guest agent, Firecracker API adapter, jailed Linux boot, restricted networking and same-host checkpoint experiments are implemented. See the tracker for measured results and remaining gates; the complete product and dedicated-host qualification are not ready. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
 
 ## Start here
 

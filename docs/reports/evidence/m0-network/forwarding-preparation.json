@@ -1,0 +1,21 @@
+{
+  "intentional_changes": {
+    "/proc/sys/net/ipv4/conf/all/forwarding": {
+      "before": "0",
+      "after": "1"
+    },
+    "/proc/sys/net/ipv4/conf/default/forwarding": {
+      "before": "0",
+      "after": "1"
+    },
+    "/proc/sys/net/ipv4/conf/enp1s0/forwarding": {
+      "before": "0",
+      "after": "1"
+    },
+    "/proc/sys/net/ipv4/conf/lo/forwarding": {
+      "before": "0",
+      "after": "1"
+    }
+  },
+  "post_network_drift": {}
+}
