@@ -1,0 +1,151 @@
+package hostruntime
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	protected "github.com/ccycv/agents-cloud/internal/config"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"syscall"
+)
+
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func decode(b []byte, out any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if e := d.Decode(out); e != nil {
+		return e
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		return errors.New("trailing JSON")
+	}
+	return nil
+}
+func trusted(path string, dir bool) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("absolute clean path required")
+	}
+	for p := path; ; p = filepath.Dir(p) {
+		s, e := os.Lstat(p)
+		if e != nil {
+			return e
+		}
+		st, ok := s.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 || s.Mode()&os.ModeSymlink != 0 || s.Mode().Perm()&0022 != 0 {
+			return errors.New("root-owned protected namespace required")
+		}
+		if p != path || dir {
+			if !s.IsDir() {
+				return errors.New("directory required")
+			}
+		} else if !s.Mode().IsRegular() {
+			return errors.New("regular file required")
+		}
+		if p == "/" {
+			break
+		}
+	}
+	return nil
+}
+func LoadProfile(path string) (Profile, error) {
+	var p Profile
+	if e := trusted(path, false); e != nil {
+		return p, e
+	}
+	b, e := protected.ReadSecret(path)
+	if e != nil {
+		return p, e
+	}
+	if e = decode(b, &p); e != nil {
+		return p, e
+	}
+	return p, validateProfile(context.Background(), p)
+}
+func validateProfile(ctx context.Context, p Profile) error {
+	if p.Version != 1 || p.UID == 0 || p.GID == 0 {
+		return errors.New("version1 and reserved nonzero UID/GID required")
+	}
+	if e := trusted(p.Workspace, true); e != nil {
+		return e
+	}
+	s, e := os.Stat(p.Workspace)
+	if e != nil {
+		return e
+	}
+	if s.Mode().Perm() != 0700 {
+		return errors.New("workspace must have mode0700")
+	}
+	seen := map[string]bool{}
+	for _, a := range []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+		if !digestPattern.MatchString(a.SHA256) || seen[a.Path] {
+			return errors.New("distinct pinned artifact paths required")
+		}
+		seen[a.Path] = true
+		if e := trusted(a.Path, false); e != nil {
+			return e
+		}
+		if e := verifyArtifact(ctx, a); e != nil {
+			return e
+		}
+	}
+	// Pin the exact release exercised by the lab, not an arbitrary executable claiming a version.
+	if p.Firecracker.SHA256 != "" && (p.Firecracker.SHA256 != firecrackerSHA || p.Jailer.SHA256 != jailerSHA) {
+		return errors.New("Firecracker/jailer v1.16.0 pins required")
+	}
+	return nil
+}
+
+const firecrackerSHA = "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+const jailerSHA = "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+
+func verifyArtifact(ctx context.Context, a Artifact) error {
+	fd, e := syscall.Open(a.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	f := os.NewFile(uintptr(fd), a.Path)
+	defer f.Close()
+	s, e := f.Stat()
+	if e != nil {
+		return e
+	}
+	if !s.Mode().IsRegular() || s.Size() < 1 || s.Size() > 512<<20 {
+		return errors.New("artifact size outside bounds")
+	}
+	h := sha256.New()
+	buf := make([]byte, 128<<10)
+	var total int64
+	for {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		n, e := f.Read(buf)
+		total += int64(n)
+		if total > 512<<20 {
+			return errors.New("artifact exceeds bound")
+		}
+		h.Write(buf[:n])
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return e
+		}
+	}
+	if hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
+		return errors.New("artifact digest mismatch")
+	}
+	return nil
+}
+func profileHash(p Profile) string {
+	b, _ := json.Marshal(p)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}

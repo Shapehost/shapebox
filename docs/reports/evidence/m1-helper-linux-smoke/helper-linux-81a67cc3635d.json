@@ -1,0 +1,66 @@
+{
+  "id": "helper-linux-81a67cc3635d",
+  "passed": true,
+  "ready": false,
+  "harness_sha256": "953a4d27cc9c0d06291349afbdc288c0524afdd69e2aee42260b5691b1ff1103",
+  "binary_sha256": "fe0b35800008bd3a4ee403ce670dd14202460facd41bad0383b12b32c01153b8",
+  "guest_agent_sha256": "58c2b290475f9fbdb9c346b53d2f7f1cab3280b5a41de214d399e30dc15fd967",
+  "first_exit": 0,
+  "first": {
+    "version": 1,
+    "scope": "linux_smoke_only",
+    "ready": false,
+    "receipt": {
+      "version": 1,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "operation_id": "50c32c4d680280e2b879392fcf58373d",
+      "profile_sha256": "e0edca79759c4a87d00ccb4b0f8a5e872f630541f958d56fded879c3f800f863",
+      "started_at": "2026-11-06T20:40:09.324154461Z",
+      "completed_at": "2026-11-06T20:40:11.109029104Z",
+      "success": true,
+      "evidence": {
+        "guest_ready": true,
+        "block_probe_verified": true,
+        "cleanup_verified": true,
+        "vm_state": "Running",
+        "guest_boot_id": "8d358a53-0e74-45c6-ac5d-49f2e035bfde",
+        "runtime_uid": 61001,
+        "seccomp_mode": 2,
+        "cgroup_verified": true,
+        "network_namespace_verified": true,
+        "chroot_verified": true
+      }
+    }
+  },
+  "exact_receipt_replay": true,
+  "unfinished_intent_blocks_launch": true,
+  "profile": {
+    "version": 1,
+    "workspace": "/var/lib/agents-cloud/runs/helper-linux-81a67cc3635d/runtime",
+    "uid": 61001,
+    "gid": 61001,
+    "firecracker": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-81a67cc3635d/firecracker-v1.16.0-x86_64",
+      "sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+    },
+    "jailer": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-81a67cc3635d/jailer-v1.16.0-x86_64",
+      "sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+    },
+    "kernel": {
+      "path": "/var/lib/agents-cloud/artifacts/vmlinux-6.1.155",
+      "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+    },
+    "rootfs": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-81a67cc3635d/root.ext4",
+      "sha256": "120b8de9004d0d82e8a1c5b8655dca5b4dc28910e3c6df68f61686e23cedd70d"
+    },
+    "data_disk": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-81a67cc3635d/data.ext4",
+      "sha256": "57ade7e22acdbfd78e0d604eddabd4bf31aff6379e15675c33a72862798d05c3"
+    }
+  },
+  "cleanup_verified": true,
+  "elapsed_seconds": 2.26678
+}

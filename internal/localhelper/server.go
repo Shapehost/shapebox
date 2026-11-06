@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
 	"net"
 	"net/http"
@@ -43,9 +44,22 @@ func Serve(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
-	return serve(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) })
+	var smoke smokeOperation
+	if c.SmokeProfileFile != "" {
+		profile, err := hostruntime.LoadProfile(c.SmokeProfileFile)
+		if err != nil {
+			return err
+		}
+		smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
+			return hostruntime.Run(ctx, profile, id)
+		}
+	}
+	return serveWithSmoke(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke)
 }
 func serve(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error)) error {
+	return serveWithSmoke(ctx, c, observe, nil)
+}
+func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -75,9 +89,35 @@ func serve(ctx context.Context, c Config, observe func(context.Context) (install
 	if err = os.Chmod(c.SocketPath, 0660); err != nil {
 		return err
 	}
+	serveCtx, cancelHandlers := context.WithCancel(ctx)
+	defer cancelHandlers()
+	var admission sync.Mutex
+	var handlers sync.WaitGroup
+	shuttingDown := false
 	slots := make(chan struct{}, 4)
+	smokeSlots := make(chan struct{}, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		admission.Lock()
+		if shuttingDown {
+			admission.Unlock()
+			http.Error(w, "helper shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		handlers.Add(1)
+		admission.Unlock()
+		defer handlers.Done()
 		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/v1/linux-smoke" {
+			select {
+			case smokeSlots <- struct{}{}:
+				defer func() { <-smokeSlots }()
+			default:
+				http.Error(w, "smoke busy", http.StatusServiceUnavailable)
+				return
+			}
+			serveSmoke(w, r, smoke)
+			return
+		}
 		if r.Method != "GET" || r.URL.Path != "/v1/probe" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 			http.Error(w, "invalid probe request", http.StatusBadRequest)
 			return
@@ -99,26 +139,37 @@ func serve(ctx context.Context, c Config, observe func(context.Context) (install
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(ProbeResponse{Version: ProtocolVersion, Scope: ProbeScope, Ready: false, Snapshot: snapshot})
 	})
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return ctx }}
-	// Closing connections on cancellation also cancels every observation context.
-	var wg sync.WaitGroup
-	wg.Add(1)
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 130 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return serveCtx }}
+	// Close admission before waiting: no handler can Add after shutdown begins.
+	stopAdmission := func() { admission.Lock(); shuttingDown = true; admission.Unlock() }
+	var watcher sync.WaitGroup
+	watcher.Add(1)
 	done := make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer watcher.Done()
 		select {
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if server.Shutdown(shutdownCtx) != nil {
-				server.Close()
-			}
+			stopAdmission()
+			cancelHandlers()
+			server.Close()
 		case <-done:
 		}
 	}()
 	err = server.Serve(credentialListener{listener, *c.AllowedUID})
+	stopAdmission()
+	cancelHandlers()
+	server.Close()
 	close(done)
-	wg.Wait()
+	watcher.Wait()
+	cleaned := make(chan struct{})
+	go func() { handlers.Wait(); close(cleaned) }()
+	timer := time.NewTimer(25 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-cleaned:
+	case <-timer.C:
+		return errors.New("helper handler cleanup exceeded shutdown deadline; inspect owned runtime journal")
+	}
 	if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
 		return nil
 	}

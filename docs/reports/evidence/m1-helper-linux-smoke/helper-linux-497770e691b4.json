@@ -1,0 +1,11 @@
+{
+  "id": "helper-linux-497770e691b4",
+  "passed": false,
+  "ready": false,
+  "harness_sha256": "fde1bd07229ed001f75734f4a85a4d9807d17e2e106a85f37a4e3d3390a341e7",
+  "binary_sha256": "409ff15c923e84c9ab00c9186c4597d8c5ad764fa327ec2317670f2d6616b5c7",
+  "guest_agent_sha256": "58c2b290475f9fbdb9c346b53d2f7f1cab3280b5a41de214d399e30dc15fd967",
+  "error": "Helper startup failed",
+  "cleanup_verified": true,
+  "elapsed_seconds": 0.214406
+}

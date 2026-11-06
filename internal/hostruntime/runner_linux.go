@@ -1,0 +1,242 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"golang.org/x/sys/unix"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const cgroupParent = "/sys/fs/cgroup/agents-cloud-helper-smoke"
+
+type LinuxRunner struct{}
+
+func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence Evidence, runErr error) {
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	if os.Geteuid() != 0 || len(id) != 32 {
+		return evidence, errors.New("invalid privileged runtime request")
+	}
+	if b, e := hex.DecodeString(id); e != nil || len(b) != 16 || strings.ToLower(id) != id {
+		return evidence, errors.New("invalid operation id")
+	}
+	controllers, err := os.ReadFile(cgroupParent + "/cgroup.subtree_control")
+	if err != nil {
+		return evidence, errors.New("reserved delegated cgroup parent required")
+	}
+	for _, name := range []string{"cpu", "memory", "pids"} {
+		if !containsWord(string(controllers), name) {
+			return evidence, errors.New("cgroup controller not delegated")
+		}
+	}
+	cg := filepath.Join(cgroupParent, id)
+	namespace := "ac-smoke-" + id
+	nsPath := "/run/netns/" + namespace
+	runs := filepath.Join(p.Workspace, "runs")
+	if err = os.Mkdir(runs, 0700); err != nil && !os.IsExist(err) {
+		return evidence, err
+	}
+	info, err := os.Lstat(runs)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !ownedByCurrentUser(info) {
+		return evidence, errors.New("invalid runs directory")
+	}
+	work := filepath.Join(runs, id)
+	for _, path := range []string{work, cg, nsPath} {
+		if err = absent(path); err != nil {
+			return evidence, err
+		}
+	}
+	if err = os.Mkdir(work, 0700); err != nil {
+		return evidence, err
+	}
+	var command *exec.Cmd
+	pidfd := -1
+	netCreated := false
+	processStarted := false
+	serial := &serialBound{}
+	defer func() {
+		clean := true
+		if processStarted {
+			if pidfd >= 0 {
+				_ = unix.PidfdSendSignal(pidfd, unix.SIGTERM, nil, 0)
+			} else {
+				_ = command.Process.Signal(unix.SIGTERM)
+			}
+			done := make(chan error, 1)
+			go func() { done <- command.Wait() }()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				if pidfd >= 0 {
+					_ = unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
+				} else {
+					_ = command.Process.Kill()
+				}
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					clean = false
+				}
+			}
+		}
+		if pidfd >= 0 {
+			unix.Close(pidfd)
+		}
+		if !netCreated {
+			if _, e := os.Lstat(nsPath); e == nil || !os.IsNotExist(e) {
+				clean = false
+			}
+		}
+		if data, e := os.ReadFile(cg + "/cgroup.procs"); e == nil && strings.TrimSpace(string(data)) != "" {
+			clean = false
+		} else if e != nil && !os.IsNotExist(e) {
+			clean = false
+		}
+		if clean {
+			cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+			defer stop()
+			if netCreated {
+				if e := fixedCommand(cleanupCtx, "netns", "delete", namespace); e != nil {
+					clean = false
+				}
+			}
+			if e := os.Remove(cg); e != nil && !os.IsNotExist(e) {
+				clean = false
+			}
+			if clean {
+				if e := os.RemoveAll(work); e != nil {
+					clean = false
+				}
+			}
+		}
+		evidence.CleanupVerified = clean
+		if !clean {
+			runErr = errors.Join(runErr, errors.New("runtime cleanup incomplete; resources retained"))
+		}
+	}()
+	fc := filepath.Join(work, "firecracker")
+	jailer := filepath.Join(work, "jailer")
+	for _, item := range []struct {
+		a    Artifact
+		path string
+	}{{p.Firecracker, fc}, {p.Jailer, jailer}} {
+		if err = copyPinned(ctx, item.a, item.path, 0555, 0, 0); err != nil {
+			return evidence, err
+		}
+	}
+	jailBase := filepath.Join(work, "jails")
+	jail := filepath.Join(jailBase, "firecracker", id, "root")
+	if err = os.MkdirAll(jail, 0700); err != nil {
+		return evidence, err
+	}
+	for _, item := range []struct {
+		a    Artifact
+		name string
+	}{{p.Kernel, "vmlinux"}, {p.RootFS, "root.ext4"}, {p.DataDisk, "data.ext4"}} {
+		if err = copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID); err != nil {
+			return evidence, err
+		}
+	}
+	if err = fixedCommand(ctx, "netns", "add", namespace); err != nil {
+		return evidence, err
+	}
+	netCreated = true
+	command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", jailBase, "--netns", nsPath, "--cgroup-version", "2", "--parent-cgroup", "agents-cloud-helper-smoke", "--cgroup", "memory.max=805306368", "--cgroup", "cpu.max=100000 100000", "--cgroup", "pids.max=64", "--", "--api-sock", "/api.socket")
+	command.Stdout = serial
+	command.Stderr = serial
+	command.Env = []string{}
+	command.WaitDelay = time.Second
+	if err = command.Start(); err != nil {
+		return evidence, err
+	}
+	processStarted = true
+	pidfd, err = unix.PidfdOpen(command.Process.Pid, 0)
+	if err != nil {
+		return evidence, errors.New("pidfd unavailable")
+	}
+	proc := "/proc/" + strconv.Itoa(command.Process.Pid)
+	apiPath := proc + "/root/api.socket"
+	vsock := proc + "/root/vsock.sock"
+	client, err := firecracker.New(apiPath, 2*time.Second)
+	if err != nil {
+		return evidence, err
+	}
+	defer client.Close()
+	startCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	for {
+		if _, err = client.Inspect(startCtx); err == nil {
+			break
+		}
+		if serial.over() {
+			return evidence, errors.New("serial limit exceeded")
+		}
+		if err = waitTick(startCtx); err != nil {
+			return evidence, errors.New("VMM API readiness deadline")
+		}
+	}
+	if err = client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: 1, MemSizeMiB: 256}); err != nil {
+		return evidence, err
+	}
+	if err = client.ConfigureBoot(ctx, firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}); err != nil {
+		return evidence, err
+	}
+	for _, drive := range []firecracker.Drive{{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true}, {DriveID: "data", PathOnHost: "/data.ext4"}} {
+		if err = client.ConfigureDrive(ctx, drive); err != nil {
+			return evidence, err
+		}
+	}
+	if err = client.ConfigureVsock(ctx, firecracker.Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}); err != nil {
+		return evidence, err
+	}
+	if err = client.Start(ctx); err != nil {
+		return evidence, err
+	}
+	readyCtx, readyStop := context.WithTimeout(ctx, 45*time.Second)
+	defer readyStop()
+	for {
+		response, e := guestRequest(readyCtx, vsock, guestprotocol.Request{Version: 1, ID: "ready", Op: "ready"})
+		if e == nil && containsWord(strings.Join(response.Capabilities, " "), "exec-v1") {
+			break
+		}
+		if serial.over() {
+			return evidence, errors.New("serial limit exceeded")
+		}
+		if err = waitTick(readyCtx); err != nil {
+			return evidence, errors.New("guest readiness deadline")
+		}
+	}
+	evidence.GuestReady = true
+	boot, err := guestExec(ctx, vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})
+	if err != nil {
+		return evidence, err
+	}
+	evidence.GuestBootID = strings.TrimSpace(string(boot))
+	out, err := guestExec(ctx, vsock, "block-probe", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {found=1} END {exit !found}' /proc/mounts; printf '%s\n' "$1" > /data/helper-probe; /bin/busybox sync; /bin/busybox cat /data/helper-probe`, "probe", id})
+	if err != nil || string(out) != id+"\n" {
+		return evidence, errors.New("guest block probe failed")
+	}
+	evidence.BlockProbeVerified = true
+	instance, err := client.Inspect(ctx)
+	if err != nil || instance.State != "Running" || instance.VMMVersion != "1.16.0" {
+		return evidence, errors.New("unexpected VMM identity or state")
+	}
+	evidence.VMState = instance.State
+	if err = verifyRuntime(proc, jail, cg, nsPath, p, &evidence); err != nil {
+		return evidence, err
+	}
+	if serial.over() {
+		return evidence, errors.New("serial limit exceeded")
+	}
+	return evidence, nil
+}

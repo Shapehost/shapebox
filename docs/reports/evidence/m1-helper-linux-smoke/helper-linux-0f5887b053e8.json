@@ -1,0 +1,91 @@
+{
+  "id": "helper-linux-0f5887b053e8",
+  "passed": true,
+  "ready": false,
+  "harness_sha256": "9a1fe626dc2d21b22f1b8ddad7e7024701a3372344235c2c633015346abe83ac",
+  "binary_sha256": "1f2fcad907a8f2023cec346bfa710a7e394b852fc8356256da56f0371be1c9b0",
+  "guest_agent_sha256": "58c2b290475f9fbdb9c346b53d2f7f1cab3280b5a41de214d399e30dc15fd967",
+  "first_exit": 0,
+  "first": {
+    "version": 1,
+    "scope": "linux_smoke_only",
+    "ready": false,
+    "receipt": {
+      "version": 1,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "operation_id": "7d78f57e95482e0dbcd84d12435a49f2",
+      "profile_sha256": "4ed5fd03b8f440255d5602cd01afd212f3d1865071f6a9ccb1298204eec71300",
+      "started_at": "2026-11-06T20:41:38.93842944Z",
+      "completed_at": "2026-11-06T20:41:40.731262751Z",
+      "success": true,
+      "evidence": {
+        "guest_ready": true,
+        "block_probe_verified": true,
+        "cleanup_verified": true,
+        "vm_state": "Running",
+        "guest_boot_id": "033d9c51-6449-425d-8100-e73064f8067b",
+        "runtime_uid": 61001,
+        "seccomp_mode": 2,
+        "cgroup_verified": true,
+        "network_namespace_verified": true,
+        "chroot_verified": true
+      }
+    }
+  },
+  "exact_receipt_replay": true,
+  "active_shutdown_cleanup_verified": true,
+  "clean_failed_receipt_replay": {
+    "version": 1,
+    "scope": "linux_smoke_only",
+    "ready": false,
+    "operation_id": "85b510eea08694c106ea979f0192914a",
+    "profile_sha256": "4ed5fd03b8f440255d5602cd01afd212f3d1865071f6a9ccb1298204eec71300",
+    "started_at": "2026-11-06T20:41:40.890291585Z",
+    "completed_at": "2026-11-06T20:41:41.070752512Z",
+    "success": false,
+    "evidence": {
+      "guest_ready": false,
+      "block_probe_verified": false,
+      "cleanup_verified": true,
+      "vm_state": "",
+      "guest_boot_id": "",
+      "runtime_uid": 0,
+      "seccomp_mode": 0,
+      "cgroup_verified": false,
+      "network_namespace_verified": false,
+      "chroot_verified": false
+    },
+    "error_code": "smoke_failed"
+  },
+  "helper_restarted_before_recovery_check": true,
+  "unfinished_intent_blocks_launch": true,
+  "profile": {
+    "version": 1,
+    "workspace": "/var/lib/agents-cloud/runs/helper-linux-0f5887b053e8/runtime",
+    "uid": 61001,
+    "gid": 61001,
+    "firecracker": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-0f5887b053e8/firecracker-v1.16.0-x86_64",
+      "sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+    },
+    "jailer": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-0f5887b053e8/jailer-v1.16.0-x86_64",
+      "sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+    },
+    "kernel": {
+      "path": "/var/lib/agents-cloud/artifacts/vmlinux-6.1.155",
+      "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+    },
+    "rootfs": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-0f5887b053e8/root.ext4",
+      "sha256": "a5d8b77d5ddcae14c7096946d2c2a811410c24002158a5d88c1d95689b57a245"
+    },
+    "data_disk": {
+      "path": "/var/lib/agents-cloud/runs/helper-linux-0f5887b053e8/data.ext4",
+      "sha256": "5d62f5a26640093729c826fa39b234efbb2b1fe8c71cf000e950dbf4c1fee587"
+    }
+  },
+  "cleanup_verified": true,
+  "elapsed_seconds": 2.829733
+}

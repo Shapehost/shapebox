@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 runtime qualification IN_PROGRESS in the isolated nested lab; M1 admission/outbox/transitions/migrations merged; Android input/container-persistence qualification is the active runtime increment. The full product and M0 exit gate are not complete.**.
+Status: **M0 qualification and M1 foundations remain IN_PROGRESS. Authenticated browser setup, enrollment/rotation, inventory installation, host UI and the helper transport are merged. The helper-owned Linux smoke passed final runtime verification and awaits review/merge; unprivileged service integration is next. The full product and M0 exit gate remain incomplete.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -30,7 +30,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
-| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; admission/outbox/migrations merged in PR7; transitions/migration2 merged in PR8; full M1 exit remains open |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm workers | PRs #7–16 deliver operations, browser auth, enrollment/rotation, preflight/apply, host UI and helper transport; [helper Linux smoke](reports/m1-helper-linux-smoke-2026-11-06.md) passed final lab verification, review pending. Unprivileged integration, complete Ready/packaging and full M1 exit remain open |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
@@ -293,3 +293,9 @@ Enrollment increment: focused race/integration checks for enrollment/HTTP/node c
 2026-11-06: [PR15](https://github.com/ccycv/agents-cloud/pull/15) merged `854bbc6`, reviewed `7b172e1ea641dfd3bab4cf4ff77a78946a38d988` with no blockers/source/module/image verification. Current `codex/local-helper-boundary` adds protected Unix socket/peer identity and fixed read-only preflight probe with actual UID negatives planned. No VM operation/Ready claim; existing root inventory service unchanged and unprivileged service integration remains future work.
 
 2026-11-06: Local helper actual UID verification passed `local-helper-ce666929106d` in 0.154661 seconds with cleanup. [Report](reports/m1-local-helper-2026-11-06.md) retains two harness failures and binds final source/binary/harness hashes. Exact UID enforcement, root-server verification before HTTP, fixed request and socket cleanup passed; focused race/vet passed. M1-05 remains IN_PROGRESS: helper service integration, privileged runtime operations and Ready qualification remain open. PR #16 review pending.
+
+2026-11-06: [PR #16](https://github.com/ccycv/agents-cloud/pull/16) merged `6a2ae8d`, exact reviewed `165690b180299424b58b2eb5c791221ab91ecb29`, no blockers; 92 source hashes, two module hashes and harness verified. Current `codex/helper-linux-smoke` adds optional trusted-profile no-NIC Linux smoke, durable intent/completed replay and bounded owned runtime cleanup. Actual test evidence pending; no Ready or M0 gate closure.
+
+2026-11-06: First helper Linux smoke `helper-linux-81a67cc3635d` reported a real jailed boot/block/isolation pass and exact receipt replay in 2.266780 seconds with cleanup. [Provisional report](reports/m1-helper-linux-smoke-2026-11-06.md) retains the prelaunch artifact-ownership failure and explicitly separates pending shutdown-fix/restart validation. M1 remains IN_PROGRESS; no Ready, networking or full runtime qualification claim.
+
+2026-11-06: Final helper Linux smoke `helper-linux-0f5887b053e8` passed in 2.829733 seconds with verified cleanup, actual guest/block/isolation checks, exact replay, active shutdown cancellation with durable failed receipt, failed replay after restart and unfinished-intent blocking after restart. [Report and three receipts](reports/m1-helper-linux-smoke-2026-11-06.md). Focused race/vet passed after shutdown review fix. Review/merge pending; M1 remains partial, no Ready/networking/full M0 qualification.

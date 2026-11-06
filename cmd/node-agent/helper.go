@@ -35,6 +35,31 @@ func helperCommand(args []string, out io.Writer) error {
 		defer stop()
 		return localhelper.Serve(ctx, cfg)
 	}
+	if args[0] == "smoke" {
+		socket := flags.String("helper-socket", "", "protected local helper socket")
+		id := flags.String("operation-id", "", "canonical smoke operation identity")
+		if err := flags.Parse(args[1:]); err != nil {
+			return errors.New("invalid smoke flags")
+		}
+		if *socket == "" || *id == "" || flags.NArg() != 0 {
+			return errors.New("smoke requires --helper-socket PATH --operation-id ID")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		result, err := localhelper.Smoke(ctx, *socket, *id)
+		if err != nil {
+			return err
+		}
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		if err = encoder.Encode(result); err != nil {
+			return err
+		}
+		if !result.Receipt.Success || !result.Receipt.Evidence.CleanupVerified {
+			return errors.New("Linux smoke failed; inspect receipt and owned journal")
+		}
+		return nil
+	}
 	if args[0] != "doctor" {
 		return errors.New("unsupported helper mode")
 	}
