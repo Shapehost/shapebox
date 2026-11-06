@@ -72,7 +72,7 @@ Source: §§3–5, 14–16.
 | M1-01 | Establish Go modules/component boundaries, configuration validation, PostgreSQL migrations, durable operations and transactional outbox; distinguish desired/observed state. | IN_PROGRESS |
 | M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | IN_PROGRESS |
 | M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | TODO |
-| M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | TODO |
+| M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | IN_PROGRESS |
 | M1-05 | Implement pool-scoped one-use enrollment, pinned CA trust, outbound mTLS, certificate rotation/revocation and constrained agent/helper socket with peer checks. | IN_PROGRESS |
 | M1-06 | Implement node state/inventory, heartbeats, capabilities, journal rediscovery, host overview UI and isolated readiness smoke tests. | IN_PROGRESS |
 
@@ -277,3 +277,7 @@ Enrollment increment: focused race/integration checks for enrollment/HTTP/node c
 2026-11-06: [PR11](https://github.com/ccycv/agents-cloud/pull/11) merged as `870ea47` after exact review of `5b1ad7c` and source/hash verification. Current `codex/node-certificate-rotation` adds persisted pending identity, exact rotation replay, five-minute overlap and new-certificate acknowledgement retiring old identity. Runtime/tests pending; lost response beyond overlap fails closed for operator recovery. M1-05/06 and broader gates remain open.
 
 2026-11-06: Node rotation actual-process run `node-rotation-42fafe7a98c0` passed in 1.967409 seconds, cleanup true: changed identity keys/certificate with stable node, old-cert denial after acknowledgement, daemon outage/reconnect to sequence 5 and revoke403 without inventory update. [Tests, corrected response-body finding and receipt](reports/m1-node-certificate-rotation-2026-11-06.md). Final review/PR12 next; M1-05/06 broader installer/Ready/recovery gates remain open.
+
+2026-11-06: [PR12](https://github.com/ccycv/agents-cloud/pull/12) merged `f1315c6`, reviewed `77507443d8bccb9fb458810a08bec4552765a382` with no blockers/hash verification. Current `codex/node-installer-preflight` adds generic Ubuntu24.04 read-only observations, config and durable plan; M1-04 IN_PROGRESS. No apply or Ready claim; actual read-only lab evidence pending and apply follows separately.
+
+2026-11-06: Actual installer-preflight run `installer-preflight-74223663279f` passed in0.931391seconds with cleanup, protected plan/no-overwrite and specific artifact-digest negative; scoped host state preserved. [Report/setup](reports/m1-installer-preflight-2026-11-06.md). Focused race/vet and read-only-XFS rejection fix passed. No apply/reflink/Ready claim; M1-04 remains in progress, final review/PR13 next.

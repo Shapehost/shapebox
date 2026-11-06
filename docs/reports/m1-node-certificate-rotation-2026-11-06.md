@@ -1,6 +1,6 @@
 # Node certificate rotation — 6 November 2026
 
-Current increment `codex/node-certificate-rotation` adds durable rotation receipts, a certificate identity table/backfill in migration 5, persisted pending agent key/CSR, bounded old-certificate overlap and new-certificate acknowledgement. Unit/real-PostgreSQL/race/vet progress is recorded below; actual process smoke subsequently passed as recorded below. Final-source review/PR remains pending.
+Current increment `codex/node-certificate-rotation` adds durable rotation receipts, a certificate identity table/backfill in migration 5, persisted pending agent key/CSR, bounded old-certificate overlap and new-certificate acknowledgement. Unit/real-PostgreSQL/race/vet progress is recorded below; actual process smoke subsequently passed as recorded below. Exact commit `77507443d8bccb9fb458810a08bec4552765a382` passed review with no blockers and source/harness hash verification; [PR #12](https://github.com/ccycv/agents-cloud/pull/12) merged as `f1315c6`.
 
 ## Contract
 
@@ -23,7 +23,7 @@ go vet -tags integration ./...
 python3 -m py_compile scripts/lab/node_rotation_smoke.py
 ```
 
-Migration 5 backfills existing certificate identities and issuer-directory creation now fsyncs its parent; root reports their tests passed. `scripts/lab/node_rotation_smoke.py` exercised actual processes. Its passing result and hash-bound receipt are recorded below; final committed revision/PR disposition remain pending.
+Migration 5 backfills existing certificate identities and issuer-directory creation now fsyncs its parent; root reports their tests passed. `scripts/lab/node_rotation_smoke.py` exercised actual processes. Its passing result and hash-bound receipt are recorded below; final reviewed commit `77507443d8bccb9fb458810a08bec4552765a382` and PR #12 merge `f1315c6` are recorded.
 
 ## Remaining gates
 
@@ -35,4 +35,4 @@ Run [`node-rotation-42fafe7a98c0`](evidence/m1-node-rotation/node-rotation-42faf
 
 The server restarted from PID 146208 to 146230 and the agent retained identity/sequence. Rotation then replaced the private key and certificate while preserving node identity and sequence continuity. After acknowledgement, the old certificate received HTTP 403. A new-certificate CLI heartbeat succeeded. Root started the daemon while the control plane was unavailable, observed bounded retry, restored the server and verified recovery to sequence 5. Revocation caused HTTP 403 and inventory remained Revoked at sequence 5, without an update from the rejected heartbeat.
 
-This actual-process smoke ran within the same isolated VM; its short duration is not a reliability/latency SLO. The response-body finding was resolved and review reported no blockers; final committed-source review/PR remains next. Root subsequently completed a read-only post-rotation parent preservation check: all eight baseline containers and all 55 baseline services were running, and normalized nftables rules were unchanged. Runtime cleanup is recorded by this run's receipt.
+This actual-process smoke ran within the same isolated VM; its short duration is not a reliability/latency SLO. The response-body finding was resolved and review reported no blockers; final committed-source review passed and PR #12 merged as recorded above. Root subsequently completed a read-only post-rotation parent preservation check: all eight baseline containers and all 55 baseline services were running, and normalized nftables rules were unchanged. Runtime cleanup is recorded by this run's receipt.
