@@ -22,6 +22,8 @@ type Config struct {
 	TLSCertFile     string `json:"tls_cert_file"`
 	TLSKeyFile      string `json:"tls_key_file"`
 	DevLoopback     bool   `json:"dev_loopback"`
+	NodeCACertFile  string `json:"node_ca_cert_file"`
+	NodeCAKeyFile   string `json:"node_ca_key_file"`
 }
 
 func Load(path string) (Config, error) {
@@ -50,6 +52,11 @@ func Load(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if c.NodeCACertFile != "" || c.NodeCAKeyFile != "" {
+		if c.DevLoopback || !filepath.IsAbs(c.NodeCACertFile) || !filepath.IsAbs(c.NodeCAKeyFile) {
+			return errors.New("node enrollment requires TLS and both absolute issuer paths")
+		}
+	}
 	host, port, err := net.SplitHostPort(c.Listen)
 	if err != nil || port == "" {
 		return errors.New("listen must be host:port")

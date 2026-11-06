@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"flag"
@@ -19,7 +20,9 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/httpapi"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -60,11 +63,41 @@ func run() error {
 	if err != nil {
 		return errors.New("database initialization failed")
 	}
-	handler, err := httpapi.New(auth.NewService(db), cfg)
+	var nodeStore *enrollment.Store
+	var nodeRoots *x509.CertPool
+	if cfg.NodeCACertFile != "" {
+		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
+		if readErr != nil || len(caPEM) > 16384 {
+			return errors.New("invalid node CA certificate")
+		}
+		keyPEM, readErr := config.ReadSecret(cfg.NodeCAKeyFile)
+		if readErr != nil {
+			return errors.New("invalid protected node CA key")
+		}
+		issuer, loadErr := nodepki.LoadIssuer(caPEM, keyPEM)
+		if loadErr != nil {
+			return errors.New("invalid node issuer")
+		}
+		nodeStore = enrollment.NewStore(db, issuer)
+		nodeRoots = x509.NewCertPool()
+		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
+			return errors.New("invalid node trust root")
+		}
+	}
+	var handler http.Handler
+	if nodeStore != nil {
+		handler, err = httpapi.New(auth.NewService(db), cfg, nodeStore)
+	} else {
+		handler, err = httpapi.New(auth.NewService(db), cfg)
+	}
 	if err != nil {
 		return errors.New("invalid HTTP configuration")
 	}
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
+	if nodeRoots != nil {
+		server.TLSConfig.ClientCAs = nodeRoots
+		server.TLSConfig.ClientAuth = tls.VerifyClientCertIfGiven
+	}
 	// Load certificates before opening a listener; never downgrade TLS on error.
 	if !cfg.DevLoopback {
 		key, err := config.ReadSecret(cfg.TLSKeyFile)

@@ -1,0 +1,55 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+func nodeCA(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("node-ca-init", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	dir := flags.String("directory", "", "new private issuer directory")
+	if err := flags.Parse(args); err != nil {
+		return errors.New("invalid issuer flags")
+	}
+	if flags.NArg() != 0 || !filepath.IsAbs(*dir) {
+		return errors.New("absolute new issuer directory required")
+	}
+	cert, key, err := nodepki.GenerateCA()
+	if err != nil {
+		return errors.New("issuer generation failed")
+	}
+	if err = os.Mkdir(*dir, 0700); err != nil {
+		return errors.New("issuer directory must not already exist")
+	}
+	for name, data := range map[string][]byte{"ca.pem": cert, "ca-key.pem": key} {
+		f, err := os.OpenFile(filepath.Join(*dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return errors.New("issuer creation incomplete; inspect owned directory")
+		}
+		_, err = f.Write(data)
+		if err == nil {
+			err = f.Sync()
+		}
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			return errors.New("issuer durability failed; inspect owned directory")
+		}
+	}
+	f, err := os.Open(*dir)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	f.Close()
+	if err != nil {
+		return errors.New("issuer directory sync failed")
+	}
+	_, err = fmt.Fprintln(out, "Node issuer created; distribute only ca.pem through a trusted channel.")
+	return err
+}

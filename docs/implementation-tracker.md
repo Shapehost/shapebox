@@ -73,8 +73,8 @@ Source: §§3–5, 14–16.
 | M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | IN_PROGRESS |
 | M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | TODO |
 | M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | TODO |
-| M1-05 | Implement pool-scoped one-use enrollment, pinned CA trust, outbound mTLS, certificate rotation/revocation and constrained agent/helper socket with peer checks. | TODO |
-| M1-06 | Implement node state/inventory, heartbeats, capabilities, journal rediscovery, host overview UI and isolated readiness smoke tests. | TODO |
+| M1-05 | Implement pool-scoped one-use enrollment, pinned CA trust, outbound mTLS, certificate rotation/revocation and constrained agent/helper socket with peer checks. | IN_PROGRESS |
+| M1-06 | Implement node state/inventory, heartbeats, capabilities, journal rediscovery, host overview UI and isolated readiness smoke tests. | IN_PROGRESS |
 
 **Exit gate:** enroll a clean supported host without manual follow-up; rerun the installer without damage; revoke a node; restart both sides and recover accurate inventory. Never format implicitly. Node readiness requires all mandatory smoke tests.
 
@@ -267,3 +267,9 @@ No milestone is signed off as of this document's creation.
 2026-11-06: Integrated local-auth/bootstrap source passed Go 1.27.3/PG16.15 unit, full race/integration and vet after tidy/gofmt; [report](reports/m1-browser-bootstrap-auth-2026-11-06.md). Actual browser flow is pending against an isolated TLS lab service via local tunnel. M1-02 remains in progress; no full M1 or production claim.
 
 2026-11-06: Actual TLS Chrome bootstrap/login/logout/session reload/project-list flow passed; existing session/project survived service PID restart, secure cookie assertions and 390×844 no-overflow check passed. [Sanitized hash-bound evidence and cleanup](reports/m1-browser-bootstrap-auth-2026-11-06.md). Temporary service/schema/credentials/tunnel removed. Subsequent favicon fix passed targeted HTTP race/vet. Final-source review/PR next; M1-02 broader OIDC/recovery/enrollment gates remain open.
+
+2026-11-06: PR10 merged as `1a98829` after review of `f5724e4437f500843fc16039c0ea764fe4959bfa`. Current `feat/m1-node-enrollment` implements ticket/certificate/mTLS inventory/revocation foundation; no runtime result yet. M1-05/06 are in progress; nodes remain Validating until mandatory smoke, and rotation/installer/scheduler acceptance is not inferred. Ticket issuance exposes raw token only once; same-CSR redemption returns its exact certificate/node.
+
+Enrollment increment: focused race/integration checks for enrollment/HTTP/node client/PKI/vmctl and full vet passed after a SQL correction. The real-process smoke harness passed syntax validation; actual lab enrollment/restart/revocation is pending. M1-05/06 remain in progress and no Ready/installer/scheduler claim is made.
+
+2026-11-06: Real-process enrollment run `node-enrollment-794d126f39a4` passed in 0.708127 seconds with cleanup: exact CSR/cert replay, no-cert401, restart/persistedidentity sequence1→2, revoke403 and inventoryRevoked/unchangedsequence. [Report/setup](reports/m1-node-enrollment-2026-11-06.md). Focused race/integration+vet passed after preserved SQL42P08 failure. Final-source review/PR pending; M1-05/06 remain partial, no Ready/rotation/installer claim.
