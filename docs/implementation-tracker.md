@@ -1,0 +1,208 @@
+# Implementation tracker
+
+Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.md), 6 November 2026.
+
+Tracker created: 6 November 2026.
+
+Status: **planning documents prepared; all engineering milestones not started**.
+
+Read [prerequisites](prerequisites.md) before beginning. Use the [qualification report template](lab-qualification-report-template.md) for M0 evidence. No infrastructure, compatibility, security or performance result is implied by a checkbox or an estimate.
+
+## Tracking rules
+
+Task states: `TODO`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`, `DEFERRED`. All tasks below start `TODO`; owners are unassigned. Assign a named owner when starting a task. For a blocked item, record the missing dependency, next action and responsible person. A deferred task needs an accepted scope decision; deferral does not satisfy an exit gate.
+
+Mark a task `DONE` only when its acceptance criteria have been demonstrated and linked below. Milestone completion requires every required task, the exit gate and review of the evidence. Record the exact tested/reviewed commit and runtime fingerprint. Documentation preparation is not runtime qualification. Changed code after review needs another review and affected checks. Do not turn illustrative commands from the plan into claimed working commands.
+
+| Delivery group | Required milestones | Release meaning |
+|---|---|---|
+| Risk qualification | M0 | Evidence to proceed or revise the architecture |
+| Useful Linux MVP | M1–M3, after M0 | Installable Linux management and browser access; no durable suspend claim |
+| Internal alpha | M4–M6, after earlier gates | Durable disk recovery, qualified suspend/resume and Android product support |
+| Multi-tenant beta | M7, after earlier gates | Reviewed isolation and recovery, measured capacity; public production still depends on findings |
+
+## Milestone dashboard
+
+Estimates assume two experienced backend/infrastructure engineers, part-time frontend support, two dedicated test hosts and an isolated object store. They are not deadlines and should be re-estimated after M0.
+
+| Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
+|---|---|---|---|---|---|
+| M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | Not started | Unassigned | Pending |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | Not started | Unassigned | Pending |
+| M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
+| M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
+| M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
+| M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | Not started | Unassigned | Pending |
+| M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | Not started | Unassigned | Pending |
+| M7: multi-tenant beta | 4–6 weeks | M1–M6 | Not started | Unassigned | Pending |
+
+Conservative dependencies above define gate order. Bounded preparation can overlap once contracts are agreed; it must not bypass an earlier gate. Source estimates with overlap: Linux MVP 6–9 weeks, internal alpha 14–20 weeks, beta 24–32 weeks. No calendar commitment is set.
+
+## M0 — Prove the risky primitives
+
+Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P0-12 to complete.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | TODO |
+| M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | TODO |
+| M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | TODO |
+| M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | TODO |
+| M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | TODO |
+| M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | TODO |
+| M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | TODO |
+| M0-08 | Exercise vsock reset, guest clock correction, host-agent reconnect, session recovery and immutable memory backing-file retention. | TODO |
+| M0-09 | Complete at least 100 Linux lifecycle cycles with persistent data/process assertions and no unexplained state loss; record every failure and rerun evidence after fixes. | TODO |
+| M0-10 | Complete at least 100 Android lifecycle cycles including display, ADB, Binder, app state and clock assertions; investigate every unexplained failure. | TODO |
+| M0-11 | Publish measured cold/cached boot, checkpoint/restore, CPU/RAM, disk growth and interactive-display baselines; record SDK decision and exact compatibility matrix. No inferred capacity/SLO promises. | TODO |
+| M0-12 | Review the two-host lab report, limitations and open findings; decide proceed/revise for Linux, Android, storage and checkpoints independently; re-estimate delivery. | TODO |
+
+**Exit gate:** reproducible two-host lab, exact dependency matrix and benchmark report; at least 100 Linux and 100 Android cycles on representative hardware without unexplained state loss. Same-host resume is the initial requirement. Merely owning two hosts does not qualify cross-host RAM restore. Failed Android rendering/restore requires revising that profile before product implementation relies on it. This gate is regression evidence, not production reliability proof.
+
+## M1 — Installable control plane and host enrollment
+
+Source: §§3–5, 14–16.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M1-01 | Establish Go modules/component boundaries, configuration validation, PostgreSQL migrations, durable operations and transactional outbox; distinguish desired/observed state. | TODO |
+| M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | TODO |
+| M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | TODO |
+| M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | TODO |
+| M1-05 | Implement pool-scoped one-use enrollment, pinned CA trust, outbound mTLS, certificate rotation/revocation and constrained agent/helper socket with peer checks. | TODO |
+| M1-06 | Implement node state/inventory, heartbeats, capabilities, journal rediscovery, host overview UI and isolated readiness smoke tests. | TODO |
+
+**Exit gate:** enroll a clean supported host without manual follow-up; rerun the installer without damage; revoke a node; restart both sides and recover accurate inventory. Never format implicitly. Node readiness requires all mandatory smoke tests.
+
+## M2 — Linux VM management
+
+Source: §§5–8, 12, 15–17.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | TODO |
+| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | TODO |
+| M2-03 | Implement create/start/stop/delete with idempotency, generation/assignment/command checks, durable operations, bounded cancellation and serial diagnostics. | TODO |
+| M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | TODO |
+| M2-05 | Deliver machines UI, CLI, API errors and durable SSE operation events; validate restart/replay, concurrent capacity claims, crash cleanup and two-host scheduling. | TODO |
+
+**Exit gate:** manage VMs on two hosts, enforce capacity and project isolation, safely retry interrupted creates, and remove runtime/network/storage resources without leaks.
+
+## M3 — Browser access and persistent storage
+
+Source: §§6, 8–9, 12, 14.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M3-01 | Implement xterm.js and guest-owned persistent PTYs with resize, reconnect, exit status, bounded output/backpressure and connection limits. | TODO |
+| M3-02 | Implement guest-mediated bounded file streaming and persistent /data including documented container-layer placement; avoid host mounts of tenant disks. | TODO |
+| M3-03 | Deliver Linux desktop/noVNC with gateway-enforced view-only mode and separate control/data transport resource pools. | TODO |
+| M3-04 | Implement one-use generation-bound session tickets, attach-time authorization, origin/CSRF checks and active revocation; private previews on a separate registrable domain. | TODO |
+| M3-05 | Implement offline coordinated root/data disk snapshots and visible consistency/durability; prove software/files survive disconnect/reconnect and stop/start. | TODO |
+
+**Exit gate:** a user creates a machine, installs software, uses a desktop, reconnects and retains expected files after stop/start. Another project's user cannot attach or reuse a session ticket. No live disk consistency claims yet.
+
+## M4 — Durable snapshots and forks
+
+Source: §§8–9, 13–14.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M4-01 | Implement immutable manifests and bounded sparse-aware/compressed uploads, integrity verification and manifest-last publication; mark durable only after every artifact verifies. | TODO |
+| M4-02 | Restore disk snapshots onto a second host with source unavailable; reject corruption/missing artifacts and recover interrupted uploads without publishing incomplete snapshots. | TODO |
+| M4-03 | Implement disk-only cold-boot forks and first-boot platform identity reset; preserve documented app data and disclose copied credentials/Android identifiers; default same project. | TODO |
+| M4-04 | Implement quotas, tombstones, grace periods, active runtime/transfer references and safe garbage collection; test concurrent delete/restore and multipart cleanup. | TODO |
+| M4-05 | Expose consistency/durability, retention and recovery actions in UI/CLI. Keep live snapshots gated on verified I/O drain, multi-disk consistency and cancellation/thaw recovery tests. | TODO |
+
+**Exit gate:** recover a verified disk snapshot on a second host without the source; detect corruption; survive interrupted upload and concurrent delete/restore. Fork semantics and credential copying are accurately documented. Live snapshots remain disabled unless separately qualified.
+
+## M5 — Suspend/resume
+
+Source: §§6, 9–10, 13, 17.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M5-01 | Implement serialized full-checkpoint transaction, local journal/fsync/atomic commit and matching disk-generation capture; verify original runtime exit before releasing RAM. | TODO |
+| M5-02 | Implement exclusive, single-use restore with authenticated artifacts, compatible placement, writable disk clones and immutable memory references pinned for the runtime lifetime. | TODO |
+| M5-03 | Implement guest recovery, clock/vsock/session reconnection, readiness stages and explicit incompatible/corrupt restore handling; cold-boot recovery is a separate action. | TODO |
+| M5-04 | Implement idle policies, keepalive leases, maximum runtime, wake coalescing and capacity errors; explicitly user-suspended machines require explicit resume. | TODO |
+| M5-05 | Inject failure before/after every checkpoint/restore step under disk/network activity; prove no state-generation mixing, duplicate runtimes or premature memory-file collection. | TODO |
+| M5-06 | Demonstrate remote-durable suspend and fenced recovery on a qualified compatible second host; enforce incompatible-upgrade and suspended-resize restrictions. | TODO |
+
+**Exit gate:** all M5 invariants pass, including sustained-I/O cycles, clear incompatible restore handling and fenced same-class host recovery. Ambiguous runtime ownership blocks recovery; database epochs alone are not fencing.
+
+## M6 — Android product support
+
+Source: §§8–12, 14, 17.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M6-01 | Integrate pinned Android template capabilities and staged Linux/container/Android/ADB/display readiness into scheduling and UI. | TODO |
+| M6-02 | Deliver scrcpy-in-desktop phone viewing, permissioned APK install/uninstall/launch, tap/swipe/type, screenshot, orientation and bounded logcat/ADB operations. | TODO |
+| M6-03 | Verify snapshot/fork captures /data/android and every writable mount; disclose copied identifiers and app credentials separately from platform identity reset. | TODO |
+| M6-04 | Validate representative Java/Kotlin and x86_64 native APK install, UI, persistence, fork and repeated resume; profile software graphics and concurrent sessions. | TODO |
+| M6-05 | Verify no public ADB exposure, stronger permission for raw ADB, and clear ARM-only/Google-service limitations; promote only validated template versions. | TODO |
+
+**Exit gate:** supported sample apps pass the full workflow; unsupported scenarios have clear limitations; no ADB endpoint is publicly reachable. Container privilege remains inside the tenant microVM.
+
+## M7 — Multi-tenant beta hardening
+
+Source: §§13–17.
+
+| ID | Task and required acceptance evidence | Status |
+|---|---|---|
+| M7-01 | Restore metadata, artifacts and required encryption/identity keys into a separate installation; state and measure distinct recovery objectives. | TODO |
+| M7-02 | Test host power loss, network partition, DB/object-store outage, cert/key rotation, drain and upgrade with suspended checkpoints; require verified fencing for ambiguous runtimes. | TODO |
+| M7-03 | Review threat model; adversarially test object/stream authorization, replay/revocation, paths, resource exhaustion and hostile-guest IPv4/IPv6 isolation. | TODO |
+| M7-04 | Deliver bounded metrics/logs/traces, redacted diagnostics, capacity/latency reports and a multi-day load/soak with storage pressure and snapshot concurrency. | TODO |
+| M7-05 | Complete release signatures/digests/SBOMs, upstream notices/source publication, supported-version policy, vulnerability channel and install/upgrade/recovery/operator documentation. | TODO |
+| M7-06 | Review all security/reliability findings and gate beta release on resolution of blockers; decide separately whether optional direct SSH gateway is needed. | TODO |
+
+**Exit gate:** multi-day soak without unexplained leaks/state loss, repeatable disaster recovery, documented supported capacity and reviewed threat model. Public production readiness requires an additional assessment of findings; beta completion alone is not authorization to deploy.
+
+## Cross-cutting validation coverage
+
+| Source test family (§17) | Primary tasks/gates | Evidence required |
+|---|---|---|
+| State machine | M1-01, M2-03/05, M5-01/02/05 | Replay/generation/cancellation/concurrency results |
+| Runtime | M0-04/07/08, M1-06, M2-05 | Boot, restart, rediscovery and cleanup assertions |
+| Storage | M0-05, M3-05, M4-01–05 | Full disk, consistency, corruption, upload and GC race results |
+| Checkpoint | M0-07–10, M5-01–06 | Failure-boundary results, reboot, fencing, compatibility and mapped-file lifetime |
+| Networking/security | M2-04, M3-04, M7-03 | Hostile guest and cross-project negative tests |
+| Android | M0-06/10, M6-01–05 | Readiness, APK/display/Binder/clock and persistence evidence |
+| Operations | M1-04–06, M7-01/02 | Backup restore, outage, rotation and upgrade drill results |
+
+Local unit/contract checks should be focused. KVM/kernel/fault tests run on dedicated Linux hosts. Do not substitute mocks for runtime evidence or add hosted workflows by default. For every verification run, record command, environment, commit, expected result, actual result and sanitized evidence location.
+
+## Decisions and blockers
+
+The twelve defaults in source §18 remain the working baseline, including Go/React, Firecracker+jailer, PostgreSQL/S3, Ubuntu x86_64 qualification, XFS raw disks, Linux/ReDroid, vsock/mTLS, xterm.js/noVNC/scrcpy, separate disks/checkpoints, qualified restore, fencing and self-hostable open-source core. Proposed defaults are not proof that a particular version works.
+
+| ID | Decision or missing input | Needed by | State / impact |
+|---|---|---|---|
+| D-01 | Confirm lab owners, two hosts, access, test isolation and authorized changes | M0 start/completion | Open; no targets selected |
+| D-02 | Exact host/runtime/image/toolchain pins and Go SDK adapter choice | M0 exit | Open; derive from qualification |
+| D-03 | Product name, Go module path, final CLI name and Apache-2.0 decision | M1 foundation/release | Open; `agents-cloud` is repository name, `vmctl` illustrative |
+| D-04 | Authentication/RBAC, CA/key custody, TLS/DNS and preview domain choices | M1–M3 | Open; stage-specific prerequisites |
+| D-05 | Supported object-store contract, encryption, retention and recovery objectives | M4/M7 | Open; qualify chosen provider |
+| D-06 | Capacity limits, SLOs, compatible restore pools and delivery re-estimate | M0 exit; refine M5/M7 | Open; measurements required |
+
+## Work and evidence log
+
+Append a row when a task starts or changes state. Keep task-table status synchronized. Never record access-bearing artifact URLs or secrets.
+
+| Date | Task / gate | Owner | State | Commit / PR | Validation and evidence | Blocker / next action |
+|---|---|---|---|---|---|---|
+| 2026-11-06 | Planning documentation | Documentation preparation | Prepared | See documentation PR | Source plan, tracker, prerequisites and report template created; runtime untested | Assign M0 owner and satisfy start gate |
+
+## Milestone sign-off template
+
+- Milestone and named reviewer:
+- Exact commit(s), report and compatibility fingerprint:
+- Required tasks and exit assertions verified:
+- Commands/run IDs and observed results:
+- Open findings, severity, owner and disposition:
+- Decision: pass / fail / revise scope (with rationale):
+- Next authorized scope and re-estimate:
+
+No milestone is signed off as of this document's creation.
