@@ -19,6 +19,7 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Config struct {
+	EnableService  bool       `json:"enable_service,omitempty"`
 	DataDir        string     `json:"data_dir"`
 	Artifacts      []Artifact `json:"artifacts"`
 	MinMemoryBytes uint64     `json:"min_memory_bytes"`
