@@ -13,7 +13,7 @@ Mark each item complete only with a named owner and evidence in the [qualificati
 | ID | Prerequisite | Completion evidence | Status |
 |---|---|---|---|
 | P0-01 | Named lab/engineering owner, approved test scope and selected first host | Owner, SSH alias, environment, allowed changes/reboots and cleanup expectations recorded; second-host plan documented | Pending |
-| P0-02 | Dedicated x86_64 Ubuntu Server 24.04 LTS test host with VT-x/AMD-V, functional KVM and cgroups v2 | Read-only inventory plus subsequent authorized KVM smoke test; exact OS/kernel/CPU/microcode recorded | Pending |
+| P0-02 | Dedicated x86_64 Ubuntu Server 24.04 LTS test host with VT-x/AMD-V, candidate KVM access and cgroups v2 | Read-only inventory, KVM device/permissions and exact OS/kernel/CPU/microcode recorded; actual jailed boot is verified in M0-04 | Pending |
 | P0-03 | Sufficient measured RAM, CPU and local SSD/NVMe capacity for selected guest sizes and full checkpoints | Capacity worksheet covers host reserve, guest RAM, VMM overhead, raw disk growth, staging and checkpoint working space | Pending |
 | P0-04 | Explicit safe storage location and device ownership | Existing suitable mount or separately authorized device preparation; stable device ID, filesystem, free space and XFS reflink candidate recorded | Pending |
 | P0-05 | Isolated lab network and host-change/recovery plan | Non-overlapping guest ranges, management routes, dedicated nftables ownership, IPv6 policy, DNS/NTP/TLS egress and recovery access documented | Pending |
