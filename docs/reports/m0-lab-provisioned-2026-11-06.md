@@ -41,7 +41,7 @@ From the parent, use `virsh dominfo agents-cloud-m0-01`, `virsh domifaddr agents
 
 Graceful stop: `virsh shutdown agents-cloud-m0-01`; verify it is shut off. Start: `virsh start agents-cloud-m0-01`. No parent reboot is needed. Do not run global libvirt, Docker or firewall cleanup. Destructive removal of the domain/disks is separate from stopping and requires checking retained artifacts first.
 
-Parent evidence in the project directory includes `containers-before.txt`, `services-before.txt`, `firewall-before.json`, `domain.xml`, cloud-init seed sources and checksum manifest. Keep these restricted; do not publish raw environment inventory. The saved XML predates quota adjustment; use `virsh dumpxml` for current settings.
+Parent evidence in the project directory includes `containers-before.txt`, `services-before.txt`, `firewall-before.json`, `domain.xml`, cloud-init seed sources and checksum manifest. Keep these restricted; do not publish raw environment inventory. Use `virsh dumpxml` to recheck current settings before subsequent changes.
 
 ## Tracker disposition and next work
 
