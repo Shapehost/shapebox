@@ -24,10 +24,11 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
+	ensure := flags.Bool("ensure-enrolled", false, "enroll a new identity before running")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *path == "" || flags.NArg() != 0 {
+	if *path == "" || flags.NArg() != 0 || (*ensure && args[0] != "run") {
 		return errors.New("configuration required")
 	}
 	cfg, err := nodeclient.LoadConfig(*path)
@@ -52,8 +53,15 @@ func run(args []string) error {
 		return client.Rotate(ctx)
 	}
 	backoff := time.Second
+	needsEnrollment := *ensure
 	for {
-		if args[0] == "run" {
+		if needsEnrollment {
+			err = client.EnsureEnrolled(ctx)
+			if err == nil {
+				needsEnrollment = false
+			}
+		}
+		if args[0] == "run" && err == nil {
 			var due bool
 			due, err = client.RotationDue()
 			if err == nil && due {

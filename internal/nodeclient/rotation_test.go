@@ -32,6 +32,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	var oldCert, newCert, seenCSR []byte
 	var rotationKey string
 	rotationRequests, ackRequests := 0, 0
+	enrollmentRequests := 0
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -66,6 +67,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/node-enrollments/redeem":
+			enrollmentRequests++
 			oldCert = issue([]byte(input["csr_pem"]))
 			reply(oldCert)
 		case "/v1/nodes/rotate":
@@ -135,7 +137,10 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	}
 	c := open()
 	defer func() { c.Close() }()
-	if err = c.Enroll(context.Background()); err != nil {
+	if err = c.EnsureEnrolled(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.EnsureEnrolled(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	original := append([]byte(nil), c.state.KeyPEM...)
@@ -169,8 +174,15 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	if c.state.Pending != nil || c.state.Sequence != 12 || c.state.NodeID != node || !bytes.Equal(c.state.KeyPEM, staged) {
 		t.Fatal("rotation lost durable identity state")
 	}
+	c.state.CertificatePEM = nil
+	if err = c.EnsureEnrolled(context.Background()); err == nil {
+		t.Fatal("missing assigned certificate silently reenrolled")
+	}
 	mu.Lock()
 	defer mu.Unlock()
+	if enrollmentRequests != 1 {
+		t.Fatal("ensure enrollment issued duplicate identity")
+	}
 	if rotationRequests != 2 || ackRequests != 2 {
 		t.Fatalf("unexpected retries %d %d", rotationRequests, ackRequests)
 	}

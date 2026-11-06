@@ -293,11 +293,14 @@ func (c *Client) post(ctx context.Context, path string, input, output any, ident
 func (c *Client) Enroll(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.enrollLocked(ctx)
+}
+func (c *Client) enrollLocked(ctx context.Context) error {
 	if c.lock == nil {
 		return errors.New("client closed")
 	}
-	if len(c.state.CertificatePEM) > 0 {
-		return errors.New("node already enrolled; rotation is a separate operation")
+	if len(c.state.CertificatePEM) > 0 || c.state.NodeID != "" {
+		return errors.New("node identity already assigned; explicit recovery required")
 	}
 	ticket, err := config.ReadSecret(c.cfg.TicketFile)
 	if err != nil {
@@ -377,4 +380,22 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		return errors.New("unexpected heartbeat acknowledgement")
 	}
 	return nil
+}
+
+// EnsureEnrolled creates an identity only when none has been installed. Existing
+// identities must still match their pinned issuer/key and validity; failures do
+// not discard state or redeem a new ticket. Revocation is enforced by heartbeat.
+func (c *Client) EnsureEnrolled(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil {
+		return errors.New("client closed")
+	}
+	if len(c.state.CertificatePEM) == 0 {
+		return c.enrollLocked(ctx)
+	}
+	if len(c.state.NodeID) != 32 {
+		return errors.New("invalid installed node identity")
+	}
+	return c.validateIssued(issuedIdentity{NodeID: c.state.NodeID, CertificatePEM: string(c.state.CertificatePEM), CAPEM: string(c.nodeCA)}, c.state.KeyPEM)
 }
