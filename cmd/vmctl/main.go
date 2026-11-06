@@ -1,0 +1,86 @@
+// vmctl provides local operator bootstrap issuance, not remote administration.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/bootstrapfile"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/migrations"
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+func run(args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] != "bootstrap" {
+		return fmt.Errorf("usage: vmctl bootstrap --config FILE --token-file FILE [--ttl 15m]")
+	}
+	flags := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	settings := flags.String("config", "", "strict configuration file")
+	tokenFile := flags.String("token-file", "", "new or existing private token file")
+	renew := flags.Bool("renew-expired", false, "explicitly renew the same expired unused bootstrap token")
+	ttl := flags.Duration("ttl", 15*time.Minute, "bootstrap lifetime")
+	if err := flags.Parse(args[1:]); err != nil {
+		return fmt.Errorf("invalid bootstrap flags")
+	}
+	if flags.NArg() != 0 || *settings == "" || *tokenFile == "" || *ttl < time.Minute || *ttl > time.Hour {
+		return fmt.Errorf("config/token-file and TTL1m..1h required")
+	}
+	c, err := config.Load(*settings)
+	if err != nil {
+		return fmt.Errorf("invalid control-plane configuration: %w", err)
+	}
+	secret, err := config.ReadSecret(c.DatabaseURLFile)
+	if err != nil {
+		return fmt.Errorf("database credential file rejected: %w", err)
+	}
+	db, err := sql.Open("pgx", strings.TrimSpace(string(secret)))
+	if err != nil {
+		return fmt.Errorf("database configuration rejected")
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if err = db.PingContext(ctx); err != nil {
+		return fmt.Errorf("database unavailable")
+	}
+	if err = migrations.Apply(ctx, db); err != nil {
+		return fmt.Errorf("database migration failed")
+	}
+	// File durability precedes database issue. Preserve the file on every error;
+	// a retry must use its identical token rather than silently rotate identity.
+	if *renew {
+		if _, err := config.ReadSecret(*tokenFile); err != nil {
+			return fmt.Errorf("renewal requires the existing protected bootstrap token file")
+		}
+	}
+	token, err := bootstrapfile.Prepare(*tokenFile)
+	if err != nil {
+		return fmt.Errorf("bootstrap token file rejected: %w", err)
+	}
+	service := auth.NewService(db)
+	if *renew {
+		err = service.RenewBootstrap(ctx, token, *ttl)
+	} else {
+		err = service.IssueBootstrap(ctx, token, *ttl)
+	}
+	if err != nil {
+		return fmt.Errorf("bootstrap issuance failed; token file retained for reconciliation")
+	}
+	_, err = fmt.Fprintln(out, "Bootstrap issued; retrieve the token from the protected token file.")
+	return err
+}
+func main() {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

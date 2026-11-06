@@ -74,7 +74,7 @@ func TestConcurrentApplyAndReplay(t *testing.T) {
 	}
 	var count int
 	var checksum string
-	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=2) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 2 || checksum != SHA256 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=3) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 3 || checksum != SHA256 {
 		t.Fatalf("migration ledger: %d %s %v", count, checksum, err)
 	}
 	if _, err := db.ExecContext(ctx, "SELECT 1 FROM operations; SELECT 1 FROM outbox_events"); err != nil {
@@ -284,6 +284,33 @@ func TestFailedUpgradeRollsBackOnlyNewChanges(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, "DROP TABLE operation_transitions"); err != nil {
 		t.Fatal(err)
+	}
+	if err := Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeVersionTwoAddsAuthWithoutChangingOperations(t *testing.T) {
+	db, ctx := testDatabase(t)
+	if err := apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status,revision)
+ VALUES('prior-auth-op','legacy-project','create','legacy-auth',decode(repeat('ab',32),'hex'),'{}','running',3)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var revision int64
+	if err := db.QueryRowContext(ctx, "SELECT revision FROM operations WHERE id='prior-auth-op'").Scan(&revision); err != nil || revision != 3 {
+		t.Fatalf("operation changed: %d %v", revision, err)
+	}
+	for _, name := range []string{"auth_bootstrap", "auth_users", "projects", "project_memberships", "auth_sessions"} {
+		var found bool
+		if err := db.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", name).Scan(&found); err != nil || !found {
+			t.Fatalf("missing %s: %v", name, err)
+		}
 	}
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
