@@ -47,9 +47,9 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
 | M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS |
-| M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | TODO |
+| M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | IN_PROGRESS |
 | M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | TODO |
-| M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | TODO |
+| M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS |
 | M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | TODO |
 | M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | TODO |
 | M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | TODO |
@@ -203,6 +203,10 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 ## Latest setup progress
 
 2026-11-06: Codex prepared `agents-cloud-m0-01` on the authorized LAN host. Nested KVM creation, XFS reflink and matching Firecracker/jailer integrity checks passed; existing container IDs/services/firewall rules preserved. [Setup evidence and remaining prerequisites](reports/m0-lab-provisioned-2026-11-06.md). M0-02/04 remain TODO until harness and jailed guest boot are implemented; M0-01 remains in progress because a second host is unresolved.
+
+## First jailed boot progress
+
+2026-11-06: Codex implemented the bounded harness and completed the first jailed Linux boot, followed by two successful final-revision runs and corrupt-digest rejection. [Report and preserved receipts](reports/m0-first-jailed-boot-2026-11-06.md). M0-02/04 remain in progress because the complete milestone acceptance extends beyond this networkless smoke. Parent applications and firewall rules passed preservation checks.
 
 ## Milestone sign-off template
 
