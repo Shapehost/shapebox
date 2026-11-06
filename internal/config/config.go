@@ -1,0 +1,136 @@
+// Package config loads strict control-plane settings and protected local secrets.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+type Config struct {
+	Listen          string `json:"listen"`
+	ExternalOrigin  string `json:"external_origin"`
+	DatabaseURLFile string `json:"database_url_file"`
+	TLSCertFile     string `json:"tls_cert_file"`
+	TLSKeyFile      string `json:"tls_key_file"`
+	DevLoopback     bool   `json:"dev_loopback"`
+}
+
+func Load(path string) (Config, error) {
+	var c Config
+	f, err := os.Open(path)
+	if err != nil {
+		return c, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 65537))
+	if err != nil {
+		return c, err
+	}
+	if len(data) > 65536 {
+		return c, errors.New("configuration exceeds limit")
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(&c); err != nil {
+		return c, err
+	}
+	var extra any
+	if err = dec.Decode(&extra); err != io.EOF {
+		return c, errors.New("configuration has trailing data")
+	}
+	return c, c.Validate()
+}
+func (c Config) Validate() error {
+	host, port, err := net.SplitHostPort(c.Listen)
+	if err != nil || port == "" {
+		return errors.New("listen must be host:port")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return errors.New("invalid listen port")
+	}
+	origin, err := url.Parse(c.ExternalOrigin)
+	if err != nil || origin.Host == "" || origin.User != nil || origin.RawQuery != "" || origin.ForceQuery || origin.Opaque != "" || origin.Fragment != "" || origin.Path != "" {
+		return errors.New("external_origin must be an absolute origin without path")
+	}
+	if strings.HasSuffix(origin.Host, ":") {
+		return errors.New("empty origin port")
+	}
+	if port := origin.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("invalid origin port")
+		}
+	}
+	if origin.Hostname() == "" {
+		return errors.New("empty origin host")
+	}
+	if !filepath.IsAbs(c.DatabaseURLFile) {
+		return errors.New("database_url_file must be absolute")
+	}
+	if c.DevLoopback {
+		ip := net.ParseIP(host)
+		remote := net.ParseIP(origin.Hostname())
+		if ip == nil || !ip.IsLoopback() || remote == nil || !remote.IsLoopback() || origin.Scheme != "http" || c.TLSCertFile != "" || c.TLSKeyFile != "" {
+			return errors.New("dev_loopback requires literal loopback HTTP and no TLS files")
+		}
+	} else {
+		if origin.Scheme != "https" || !filepath.IsAbs(c.TLSCertFile) || !filepath.IsAbs(c.TLSKeyFile) {
+			return errors.New("TLS files and HTTPS origin required")
+		}
+	}
+	return nil
+}
+
+// ReadSecret rejects symlinks, foreign owners and any group/other access.
+// The lstat/open/fstat identity check rejects replacement races before reading.
+func ReadSecret(path string) ([]byte, error) {
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("secret path must be absolute")
+	}
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("secret must be a private regular file")
+	}
+	owner, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("secret must be owned by effective user")
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if f == nil {
+		syscall.Close(fd)
+		return nil, errors.New("invalid secret descriptor")
+	}
+	defer f.Close()
+	after, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	afterOwner, owned := after.Sys().(*syscall.Stat_t)
+	if !after.Mode().IsRegular() || !owned || afterOwner.Uid != uint32(os.Geteuid()) || !os.SameFile(before, after) || after.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("secret changed during open")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 16385))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > 16384 {
+		return nil, fmt.Errorf("secret size outside bounds")
+	}
+	return data, nil
+}

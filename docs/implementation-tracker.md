@@ -70,7 +70,7 @@ Source: §§3–5, 14–16.
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
 | M1-01 | Establish Go modules/component boundaries, configuration validation, PostgreSQL migrations, durable operations and transactional outbox; distinguish desired/observed state. | IN_PROGRESS |
-| M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | TODO |
+| M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | IN_PROGRESS |
 | M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | TODO |
 | M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | TODO |
 | M1-05 | Implement pool-scoped one-use enrollment, pinned CA trust, outbound mTLS, certificate rotation/revocation and constrained agent/helper socket with peer checks. | TODO |
@@ -261,3 +261,9 @@ No milestone is signed off as of this document's creation.
 2026-11-06: Render-settle attempt `android-1fb8f4459f1f` failed before input on an eight-second post-boot command timeout, 202.521128 seconds total, cleanup passed. [Preserved report/receipt](reports/m0-android-input-persistence-2026-11-06.md). Command diagnostics and bounded readiness retry are being improved; visual input acceptance remains open.
 
 2026-11-06: Final Android input/container-persistence run `android-27e65b204143` passed automated and settled visual acceptance in 266.48441 seconds, cleanup true. [Receipt, frame hashes and review](reports/m0-android-input-persistence-2026-11-06.md). Exact synced marker/setting survived same-container forced stop/restart (exit 137), not graceful shutdown or full VM/RAM restore. Prior visual/readiness failures remain preserved; full Android checkpoint/100 cycles still open. PR9 review next.
+
+2026-11-06: [PR9](https://github.com/ccycv/agents-cloud/pull/9) merged as `6530da2` after final review of `c38e420cb53b5584ea49e3d8fa84602843f60320`. Current branch `feat/m1-browser-bootstrap-auth` integrates protected local bootstrap/config, auth/migration3 and HTTP/browser project-list foundation; x/crypto0.58.0 pinned. Tests and actual browser qualification are pending. M1-02 is in progress; OIDC/recovery/enrollment are not delivered.
+
+2026-11-06: Integrated local-auth/bootstrap source passed Go 1.27.3/PG16.15 unit, full race/integration and vet after tidy/gofmt; [report](reports/m1-browser-bootstrap-auth-2026-11-06.md). Actual browser flow is pending against an isolated TLS lab service via local tunnel. M1-02 remains in progress; no full M1 or production claim.
+
+2026-11-06: Actual TLS Chrome bootstrap/login/logout/session reload/project-list flow passed; existing session/project survived service PID restart, secure cookie assertions and 390×844 no-overflow check passed. [Sanitized hash-bound evidence and cleanup](reports/m1-browser-bootstrap-auth-2026-11-06.md). Temporary service/schema/credentials/tunnel removed. Subsequent favicon fix passed targeted HTTP race/vet. Final-source review/PR next; M1-02 broader OIDC/recovery/enrollment gates remain open.

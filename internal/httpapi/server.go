@@ -1,0 +1,251 @@
+// Package httpapi serves the initial browser authentication and project boundary.
+package httpapi
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/config"
+)
+
+type Handler struct {
+	service              *auth.Service
+	origin, host, cookie string
+	secure               bool
+	mu                   sync.Mutex
+	tokens               float64
+	last                 time.Time
+}
+
+func New(service *auth.Service, cfg config.Config) (http.Handler, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if service == nil {
+		return nil, errors.New("authentication service required")
+	}
+	u, err := url.Parse(cfg.ExternalOrigin)
+	if err != nil {
+		return nil, err
+	}
+	h := &Handler{service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
+	if cfg.DevLoopback {
+		h.cookie = "agents-cloud-dev"
+	}
+	return h, nil
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	if h.secure {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	if r.Host != h.host || (h.secure && r.TLS == nil) {
+		failure(w, http.StatusBadRequest, "invalid_origin")
+		return
+	}
+	if r.URL.RawQuery != "" {
+		failure(w, http.StatusBadRequest, "query_not_supported")
+		return
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != h.origin {
+		failure(w, http.StatusForbidden, "invalid_origin")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	if r.Method == http.MethodGet {
+		switch r.URL.Path {
+		case "/favicon.ico":
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/healthz":
+			writeJSON(w, 200, map[string]string{"status": "serving"})
+			return
+		case "/", "/login", "/setup":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, page)
+			return
+		case "/app.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			io.WriteString(w, script)
+			return
+		case "/app.css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			io.WriteString(w, styles)
+			return
+		}
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		failure(w, 405, "method_not_allowed")
+		return
+	}
+	if r.Method == http.MethodPost {
+		if r.Header.Get("Origin") != h.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			failure(w, 403, "invalid_origin")
+			return
+		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" {
+			failure(w, 415, "json_required")
+			return
+		}
+	}
+	if r.Method == http.MethodPost && (r.URL.Path == "/v1/login" || r.URL.Path == "/v1/bootstrap") {
+		if !h.admitLogin() {
+			w.Header().Set("Retry-After", "1")
+			failure(w, 429, "try_later")
+			return
+		}
+		var input struct {
+			Token    string `json:"token"`
+			Email    string `json:"email"`
+			Password string `json:"password"`
+			Project  string `json:"project"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		var result auth.LoginResult
+		var err error
+		if r.URL.Path == "/v1/bootstrap" {
+			result, err = h.service.RedeemBootstrap(ctx, input.Token, input.Email, input.Password, input.Project)
+		} else {
+			if input.Token != "" || input.Project != "" {
+				failure(w, 400, "invalid_request")
+				return
+			}
+			result, err = h.service.Login(ctx, input.Email, input.Password)
+		}
+		if err != nil {
+			authError(w, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
+		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt})
+		return
+	}
+	cookies := r.CookiesNamed(h.cookie)
+	if len(cookies) != 1 {
+		failure(w, 401, "unauthorized")
+		return
+	}
+	token := cookies[0].Value
+	principal, err := h.service.Authenticate(ctx, token)
+	if err != nil {
+		authError(w, err)
+		return
+	}
+	if r.Method == http.MethodPost {
+		expected := auth.CSRF(token)
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(expected)) != 1 {
+			failure(w, 403, "invalid_csrf")
+			return
+		}
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/session":
+		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt})
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
+		projects, err := h.service.Projects(ctx, token)
+		if err != nil {
+			authError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"projects": projects})
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/logout":
+		var body struct{}
+		if !decode(w, r, &body) {
+			return
+		}
+		if err = h.service.Logout(ctx, token); err != nil {
+			authError(w, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: "", Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		w.WriteHeader(204)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/projects/"):
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
+		if len(parts) != 3 || parts[0] == "" || parts[1] != "operations" || parts[2] == "" {
+			failure(w, 404, "not_found")
+			return
+		}
+		operation, err := h.service.GetOperation(ctx, token, parts[0], parts[2])
+		if err != nil {
+			authError(w, err)
+			return
+		}
+		writeJSON(w, 200, operation)
+	default:
+		failure(w, 404, "not_found")
+	}
+}
+
+func (h *Handler) admitLogin() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	h.tokens += now.Sub(h.last).Seconds()
+	h.last = now
+	if h.tokens > 10 {
+		h.tokens = 10
+	}
+	if h.tokens < 1 {
+		return false
+	}
+	h.tokens--
+	return true
+}
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	defer r.Body.Close()
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil {
+		failure(w, 400, "invalid_request")
+		return false
+	}
+	if err := d.Decode(&struct{}{}); err != io.EOF {
+		failure(w, 400, "invalid_request")
+		return false
+	}
+	return true
+}
+func authError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, auth.ErrInvalidInput):
+		failure(w, 400, "invalid_request")
+	case errors.Is(err, auth.ErrUnauthorized):
+		failure(w, 401, "unauthorized")
+	case errors.Is(err, auth.ErrNotFound):
+		failure(w, 404, "not_found")
+	case errors.Is(err, auth.ErrBootstrapUnavailable):
+		failure(w, 409, "bootstrap_unavailable")
+	case errors.Is(err, auth.ErrBusy):
+		failure(w, 429, "try_later")
+	default:
+		failure(w, 503, "temporarily_unavailable")
+	}
+}
+func failure(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(value)
+}

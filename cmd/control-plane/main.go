@@ -1,0 +1,123 @@
+// control-plane serves the initial authenticated project dashboard.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/httpapi"
+	"github.com/ccycv/agents-cloud/migrations"
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "control plane failed:", err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	path := flag.String("config", "", "path to control-plane JSON configuration")
+	flag.Parse()
+	if *path == "" || flag.NArg() != 0 {
+		return errors.New("use --config with a configuration file")
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return errors.New("invalid configuration")
+	}
+	secret, err := config.ReadSecret(cfg.DatabaseURLFile)
+	if err != nil {
+		return errors.New("cannot read protected database configuration")
+	}
+	db, err := sql.Open("pgx", strings.TrimSpace(string(secret)))
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(16)
+	db.SetMaxIdleConns(4)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err = db.PingContext(ctx); err == nil {
+		err = migrations.Apply(ctx, db)
+	}
+	cancel()
+	if err != nil {
+		return errors.New("database initialization failed")
+	}
+	handler, err := httpapi.New(auth.NewService(db), cfg)
+	if err != nil {
+		return errors.New("invalid HTTP configuration")
+	}
+	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
+	// Load certificates before opening a listener; never downgrade TLS on error.
+	if !cfg.DevLoopback {
+		key, err := config.ReadSecret(cfg.TLSKeyFile)
+		if err != nil {
+			return errors.New("cannot read protected TLS key")
+		}
+		certFile, err := os.Open(cfg.TLSCertFile)
+		if err != nil {
+			return errors.New("cannot read TLS certificate")
+		}
+		certPEM, err := io.ReadAll(io.LimitReader(certFile, 65537))
+		certFile.Close()
+		if err != nil || len(certPEM) > 65536 {
+			return errors.New("cannot read TLS certificate")
+		}
+		cert, err := tls.X509KeyPair(certPEM, key)
+		if err != nil {
+			return errors.New("TLS initialization failed")
+		}
+		server.TLSConfig.Certificates = []tls.Certificate{cert}
+	}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return errors.New("listener initialization failed")
+	}
+	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		if cfg.DevLoopback {
+			done <- server.Serve(listener)
+		} else {
+			done <- server.ServeTLS(listener, "", "")
+		}
+	}()
+	fmt.Fprintln(os.Stdout, "Agents Cloud control plane is serving")
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return errors.New("HTTP server stopped unexpectedly")
+	case <-stopCtx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			server.Close()
+			return errors.New("HTTP shutdown deadline exceeded")
+		}
+		err := <-done
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return errors.New("HTTP shutdown failed")
+		}
+		return nil
+	}
+}

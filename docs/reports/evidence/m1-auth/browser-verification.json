@@ -1,0 +1,53 @@
+{
+  "scope": "Isolated lab browser bootstrap/login/project reads; no enrollment or VM lifecycle",
+  "browser": "Installed Chrome via Playwright CLI, isolated context",
+  "transport": "HTTPS via local SSH tunnel; self-signed test certificate accepted only in isolated browser context",
+  "passed": true,
+  "checks": {
+    "bootstrap_form": true,
+    "project_owner_visible": true,
+    "session_reload": true,
+    "logout": true,
+    "password_login": true,
+    "secure_httponly_samesite_lax_cookie": true,
+    "control_plane_restart_session": true,
+    "mobile_no_horizontal_overflow": true
+  },
+  "process_restart": {
+    "old_pid": 143592,
+    "new_pid": 143766,
+    "session_http_status_after": 200
+  },
+  "source_sha256": {
+    "cmd/control-plane/main.go": "cbc29a95b96767b5247556619581f0593c7626ec2903c82f9168ad73bc13eb6a",
+    "internal/httpapi/server.go": "80e3148be709dd9449c33566191ac699cab405843a2e8035457a8689c0d0ce1b",
+    "internal/httpapi/assets.go": "dc10fc4a494eeaea687c6fd9f653b8662baee906c36385bb225a5caaa5b0e3f1",
+    "internal/auth/auth.go": "67542d976db775b43eb3fea42688aae7bdee70caffa760b9f77d71f1b0eba3ae",
+    "internal/config/config.go": "132282dcb9185e544b4ef52b005237d4083f66635a193466ddccc664cf3f54cf",
+    "migrations/0003_auth.sql": "496cfbe14516524c5da51a6b80fcd3f56c743d6b73c4901b2a9891e860ad8830"
+  },
+  "screenshots": [
+    {
+      "path": "setup.png",
+      "sha256": "fd0b9212871a3c16fd1979f5e5f678b608ef1aa4bdffc240bddc6e771939f1a1",
+      "visual_reviewed": true
+    },
+    {
+      "path": "projects-desktop.png",
+      "sha256": "cced97312c4da69121b524d2a4f326d5c4bd698b6b2fe3eadc29224ac07267d0",
+      "visual_reviewed": true
+    },
+    {
+      "path": "projects-mobile.png",
+      "sha256": "63bd184c9add0d916bfafb9d843a121abebe04d8b749abfeb5588742166424e2",
+      "visual_reviewed": true
+    }
+  ],
+  "cleanup": {
+    "browser_closed": true,
+    "temporary_service_stopped": true,
+    "owned_database_schema_removed": true,
+    "temporary_credentials_removed": true,
+    "ssh_tunnel_closed": true
+  }
+}
