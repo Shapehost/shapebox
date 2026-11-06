@@ -1,0 +1,10 @@
+{
+  "id": "local-helper-0413ab6d40c1",
+  "passed": false,
+  "scope": "Unix peer authentication and fixed read-only observation; no runtime helper operations or Ready qualification",
+  "binary_sha256": "cd805b4d64a215905b75f5dbcc8dc00fa2d0260a76f5e7765671da7a7e2dfb59",
+  "harness_sha256": "277ad6a95784427abd06f19afc0af16916c918f6657120abc260fb671075a78a",
+  "error": "[Errno 13] Permission denied: '/run/local-helper-0413ab6d40c1/node-agent'",
+  "cleanup_verified": true,
+  "total_seconds": 0.005378
+}

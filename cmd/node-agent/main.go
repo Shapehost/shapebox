@@ -19,6 +19,9 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor") {
+		return helperCommand(args, os.Stdout)
+	}
 	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate") {
 		return errors.New("use enroll, heartbeat, rotate or run --config FILE")
 	}
