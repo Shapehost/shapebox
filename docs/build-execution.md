@@ -6,9 +6,9 @@ Updated 6 November 2026. The user requested a subagent swarm to build the docume
 
 The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated LAN host. Linux jailed boot/vsock/block, restricted networking,100 counted same-host checkpoint cycles, offline storage-clone tests and separate post-restore clock correction passed. The first full Android 14 boot/Binder/pressure/LMKD/loopback-ADB/software-screenshot smoke also passed and the rendered home UI was visually reviewed. Android input and selected synced values across same-container restart also passed automated and visual acceptance; full-VM Android checkpoint/cycle qualification remains open.
 
-M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. These packages are a foundation, not an authenticated control-plane API, node enrollment or runtime reconciler.
+M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current branch: `codex/local-helper-boundary`. Node overview merged in PR #15 as `854bbc6`, exact reviewed commit `7b172e1ea641dfd3bab4cf4ff77a78946a38d988`. The next increment establishes a protected Unix-socket helper boundary with peer credentials and a typed client for one fixed read-only preflight probe. Root integrates helper/doctor CLI and actual allowed/denied UID lab tests. No VM operations or Ready promotion are included. The existing restricted root inventory service is unchanged; proper unprivileged service integration remains future work.
+Current branch: `codex/helper-linux-smoke`. The local helper boundary merged in [PR #16](https://github.com/ccycv/agents-cloud/pull/16) as `6a2ae8d`, after exact review `165690b180299424b58b2eb5c791221ab91ecb29` with no blockers and verification of 92 source hashes, two module hashes and the harness. The active increment adds an optional, disabled-by-default trusted profile and typed `POST /v1/linux-smoke` accepting only an operation ID. It will run a bounded jailed Linux smoke without a NIC, record durable intent and completion, and never promote a node to Ready. [Final runtime evidence](reports/m1-helper-linux-smoke-2026-11-06.md) passed boot/isolation, exact replay, active shutdown cleanup and fail-closed restart recovery; review and merge are pending.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Parent preservation checks retained8 baseline containers,55 services and normalized firewall rules.
 
@@ -17,8 +17,8 @@ Current branch: `codex/local-helper-boundary`. Node overview merged in PR #15 as
 | Role | Current responsibility | Boundary |
 |---|---|---|
 | Root integrator | Runtime work, module/integration changes, actual lab tests, code review and PR/merge workflow | Sole coordinator of remote mutations; preserve existing applications |
-| Guest/protocol worker | Enrollment store and real-PostgreSQL tests | Coordinate ticket/CSR/schema contracts; no remote mutations |
-| VMM/migration worker | Node PKI and migration 4 | Coordinate identity/schema contracts; root performs runtime execution |
+| Guest/protocol worker | Trusted smoke profile and durable operation journal | Completed replay; unfinished intent blocks a new launch; no remote mutations |
+| VMM/migration worker | Real jailer runner and bounded guest vsock | Owned lifecycle and cleanup; root performs runtime execution |
 | Progress coordinator | Current queue, tracker/prerequisite/report updates and acceptance gaps | No remote mutations or Git state changes; no false milestone closure |
 
 Root owns the active durable goal. The coordinator responds to observed outcomes and proposes concrete unblocked work. This is active-session work, not a separate background daemon or scheduled automation. Future agent assignments may change as increments complete.
@@ -27,10 +27,10 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — active | Local helper transport boundary | Protected socket/config, server/client peer identity, bounded typed read-only probe, actual allowed/denied UID tests; no VM operations/Ready |
-| 2 | M1 configuration and control-plane service boundary | Validated configuration, owned migration invocation, bounded lifecycle/shutdown, durable operation API semantics; no unauthenticated project scope |
-| 3 | M1 authentication/bootstrap and enrollment | Single-use bootstrap/recovery, project authorization, one-use pool enrollment, pinned CA, outbound mTLS, rotation/revocation and constrained helper peer checks |
-| 4 | M1 host inventory/reconciliation and installer | Durable restart/rediscovery, actual enroll/revoke/restart tests, preflight/plan/apply journal and repeatability; preserve unrelated host configuration |
+| 1 — active | Typed helper Linux smoke | Trusted pinned profile, durable intent/replay, bounded jailer and vsock, actual success/failure cleanup; no NIC or Ready |
+| 2 | Unprivileged node service and helper lifecycle | Dedicated identity, installer plan/apply ownership, restart/revocation behavior, protected socket and no privilege expansion; retain inventory continuity |
+| 3 | Mandatory readiness and runtime reconciliation | Capability-specific smoke stages, generation-bound evidence, crash/ambiguous intent handling and safe rediscovery; observation alone cannot set Ready |
+| 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
 | Parallel qualification | Android input/app persistence, full checkpoint and100cycles | Real input effect and persistent app data, matching root/data/RAM/device generations, clock/ADB/display recovery, every attempt counted and failures retained |
 | Parallel qualification | Active-writer/checkpoint and network failure matrix | Explicit cache mode, application quiesce/all writable FS freeze, checked fsync, fault injection, corruption rejection, IPv6/spoofing/restore-network tests |
 | Resource gate | Original independent-host/off-host qualification | Verified authorized host/storage resources, exact compatibility matrix and representative repeated evidence; no purchase/deployment inferred |
@@ -40,11 +40,13 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 Independent bounded preparation may overlap. It must not bypass exit gates or present a scaffold as the finished product. If a hardware gate is unavailable, record the concrete missing resource and progress independent work. Do not repeatedly call the whole task blocked while useful authorized work remains.
 
-## Next enrollment acceptance
+## Next critical acceptance
 
-Ticket issuance exposes raw credentials only on the first successful response; idempotent replay returns metadata without raw-token recovery. Store hashes only. Redemption binds the ticket to the validated CSR and assigned node/pool: same-CSR replay returns the exact issued certificate and existing node, while another CSR fails. Lost responses must not mint duplicate nodes.
+Finish the current helper smoke with source/profile/artifact-bound live success, explicit failure cleanup, completed success/failure replay without relaunch, disabled-profile rejection and ambiguous-intent rejection across process restart. A JSON response alone is not acceptance: inspect the receipt's success and cleanup fields. Preserve the journal if process ownership is uncertain; do not kill a remembered PID or launch a replacement automatically.
 
-The issuer validates CSR signature/key policy and assigns identity itself. Agent keys stay in protected agent-owned files; pinned CA validation precedes sending credentials. Heartbeats bind certificate serial/node identity to current database revocation state, bound inventory and never self-promote readiness. Test actual ticket→certificate→mTLS inventory→revocation and restart, plus concurrency/expiry/replay/wrong-CA/identity negatives. Rotation and mandatory smoke remain separately tracked. Root owns final tests/review/PR; no host provisioning or dedicated-hardware qualification is inferred.
+Next integrate a dedicated unprivileged agent identity with the helper and owned installer/service lifecycle. Establish generation-bound mandatory smoke results before any Ready promotion. The existing root inventory installation and no-NIC smoke are useful independent proofs, not this completed service arrangement. Then connect durable desired/observed state and commands to runtime reconciliation and capacity reservations before presenting VM lifecycle controls.
+
+Continue independent M0 qualification alongside that work: Android full-VM checkpoints and counted cycles, active-writer durability/failure boundaries, hostile network behavior and resource-dependent dedicated-host/off-host evidence. M2–M7 depend on those foundations; templates, UI access, durable publication/GC, fenced resume, Android workflows and disaster-recovery/soak evidence remain explicit milestone gates.
 
 ## Evidence and completed increments
 
@@ -90,3 +92,5 @@ Administrator node overview actual TLS browser verification passed ticket lifecy
 PR #15 merged `854bbc6` after exact review `7b172e1ea641dfd3bab4cf4ff77a78946a38d988` and hash verification. Active ownership: guest worker protected Unix server/config/peer credentials, VMM worker typed client/root-server checks, root helper/doctor CLI and isolated UID tests. Client-supplied paths/actions must not turn a fixed probe into arbitrary root execution. Unprivileged service integration and actual privileged VM command lifecycle remain separate gates.
 
 Local-helper transport verification passed in run `local-helper-ce666929106d` (0.154661 seconds, cleanup verified): configured UID allowed, same-group and unconfigured root UIDs denied, fixed-path query rejected, fake non-root server rejected before HTTP, existing path and sentinel preserved. [Report and retained harness failures](reports/m1-local-helper-2026-11-06.md); [setup](local-helper-boundary.md). Focused race checks passed (localhelper 1.055 seconds, node-agent 1.011 seconds), as did vet. Documentation is frozen for PR #16 review. The result remains observation-only, with no VM operations or Ready promotion.
+
+Final helper Linux smoke `helper-linux-0f5887b053e8` passed in 2.829733 seconds with cleanup, exact success replay, active cancellation with durable failed receipt and restart replay, and unfinished-intent rejection after restart. [Report](reports/m1-helper-linux-smoke-2026-11-06.md) preserves both earlier revisions. Focused race/vet passed after the shutdown fix. Documentation is frozen for review; no Ready or full M1 claim.

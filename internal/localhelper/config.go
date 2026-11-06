@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	SmokeProfileFile    string  `json:"smoke_profile_file,omitempty"`
 	SocketPath          string  `json:"socket_path"`
 	AllowedUID          *uint32 `json:"allowed_uid"`
 	SocketGID           uint32  `json:"socket_gid"`
@@ -52,6 +53,11 @@ func validateConfig(c Config) error {
 	}
 	if parent.Mode().Perm() != 0700 && parent.Mode().Perm() != 0750 {
 		return errors.New("socket parent must have mode 0700 or 0750")
+	}
+	if c.SmokeProfileFile != "" {
+		if err := trustedPath(c.SmokeProfileFile, false); err != nil {
+			return err
+		}
 	}
 	return trustedPath(c.PreflightConfigFile, false)
 }

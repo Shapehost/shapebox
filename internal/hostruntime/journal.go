@@ -1,0 +1,197 @@
+package hostruntime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var ErrInvalid = errors.New("invalid smoke request")
+var ErrBusy = errors.New("smoke busy")
+var ErrRecoveryRequired = errors.New("smoke recovery required")
+var ErrProfileConflict = errors.New("smoke profile conflict")
+var operationPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+type intent struct {
+	OperationID   string    `json:"operation_id"`
+	ProfileSHA256 string    `json:"profile_sha256"`
+	StartedAt     time.Time `json:"started_at"`
+}
+
+func Run(ctx context.Context, p Profile, id string) (Receipt, error) {
+	if !operationPattern.MatchString(id) {
+		return Receipt{}, ErrInvalid
+	}
+	if e := validateProfile(ctx, p); e != nil {
+		return Receipt{}, e
+	}
+	return run(ctx, p, id, LinuxRunner{})
+}
+func run(ctx context.Context, p Profile, id string, runner Runner) (Receipt, error) {
+	var empty Receipt
+	if !operationPattern.MatchString(id) {
+		return empty, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return empty, e
+	}
+	fd, e := syscall.Open(p.Workspace, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if e != nil {
+		return empty, e
+	}
+	defer syscall.Close(fd)
+	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+		return empty, ErrBusy
+	}
+	defer syscall.Flock(fd, syscall.LOCK_UN)
+	dir := filepath.Join(p.Workspace, "operations")
+	created := false
+	if e = os.Mkdir(dir, 0700); e == nil {
+		created = true
+		if e = syncDir(p.Workspace); e != nil {
+			return empty, e
+		}
+	} else if !os.IsExist(e) {
+		return empty, e
+	}
+	st, e := os.Lstat(dir)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return empty, ErrRecoveryRequired
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return empty, e
+	}
+	if (!created && len(entries) == 0) || len(entries) > 2048 {
+		return empty, ErrRecoveryRequired
+	}
+	receipts := map[string]Receipt{}
+	intents := map[string]intent{}
+	for _, entry := range entries {
+		name := entry.Name()
+		var key string
+		if strings.HasSuffix(name, ".intent.json") {
+			key = strings.TrimSuffix(name, ".intent.json")
+			var i intent
+			b, e := readJournal(filepath.Join(dir, name))
+			if e != nil || decode(b, &i) != nil || i.OperationID != key || !operationPattern.MatchString(key) || !digestPattern.MatchString(i.ProfileSHA256) {
+				return empty, ErrRecoveryRequired
+			}
+			intents[key] = i
+		} else if strings.HasSuffix(name, ".receipt.json") {
+			key = strings.TrimSuffix(name, ".receipt.json")
+			var r Receipt
+			b, e := readJournal(filepath.Join(dir, name))
+			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || r.Version != 1 || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified {
+				return empty, ErrRecoveryRequired
+			}
+			receipts[key] = r
+		} else {
+			return empty, ErrRecoveryRequired
+		}
+	}
+	for key, i := range intents {
+		r, ok := receipts[key]
+		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) {
+			return empty, ErrRecoveryRequired
+		}
+	}
+	for key := range receipts {
+		if _, ok := intents[key]; !ok {
+			return empty, ErrRecoveryRequired
+		}
+	}
+	hash := profileHash(p)
+	if r, ok := receipts[id]; ok {
+		if r.ProfileSHA256 != hash {
+			return empty, ErrProfileConflict
+		}
+		if e = syncDir(dir); e != nil {
+			return empty, e
+		}
+		return r, nil
+	}
+	i := intent{id, hash, time.Now().UTC()}
+	if e = writeExclusive(dir, id+".intent.json", i); e != nil {
+		return empty, e
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	evidence, runErr := runner.Run(runCtx, p, id)
+	r := Receipt{Version: 1, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: hash, StartedAt: i.StartedAt, CompletedAt: time.Now().UTC(), Evidence: evidence}
+	r.Success = evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
+	if !r.Success {
+		r.ErrorCode = "smoke_failed"
+	}
+	if !evidence.CleanupVerified {
+		return r, ErrRecoveryRequired
+	}
+	if e = writeExclusive(dir, id+".receipt.json", r); e != nil {
+		return r, e
+	}
+	return r, nil
+}
+func ownedByCurrentUser(s os.FileInfo) bool {
+	st, ok := s.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == uint32(os.Geteuid())
+}
+func readJournal(path string) ([]byte, error) {
+	s, e := os.Lstat(path)
+	if e != nil {
+		return nil, e
+	}
+	if !s.Mode().IsRegular() || s.Mode().Perm() != 0600 || s.Size() > 65536 || !ownedByCurrentUser(s) {
+		return nil, ErrRecoveryRequired
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return nil, e
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	if e = f.Sync(); e != nil {
+		return nil, e
+	}
+	return b, nil
+}
+func syncDir(path string) error {
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// Exclusive files intentionally remain on write/sync failure; next invocation fails closed.
+func writeExclusive(dir, name string, value any) error {
+	b, e := json.Marshal(value)
+	if e != nil {
+		return e
+	}
+	f, e := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if _, e = f.Write(b); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	return syncDir(dir)
+}
