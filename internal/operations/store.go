@@ -29,6 +29,7 @@ type Request struct {
 	DesiredState json.RawMessage
 }
 type Operation struct {
+	Revision      int64
 	ID            string
 	ProjectID     string
 	Action        string
@@ -38,6 +39,8 @@ type Operation struct {
 	CreatedAt     time.Time
 }
 type Event struct {
+	EventType   string
+	Revision    int64
 	ID          string
 	OperationID string
 	Payload     json.RawMessage
@@ -87,7 +90,7 @@ func (s Store) Admit(ctx context.Context, r Request) (Operation, bool, error) {
 	var op Operation
 	var storedDigest []byte
 	var desired, observed []byte
-	err = tx.QueryRowContext(ctx, `SELECT id,project_id,action,desired_state,observed_state,status,created_at,request_sha256 FROM operations WHERE project_id=$1 AND action=$2 AND idempotency_key=$3`, r.ProjectID, r.Action, r.IdempotencyKey).Scan(&op.ID, &op.ProjectID, &op.Action, &desired, &observed, &op.Status, &op.CreatedAt, &storedDigest)
+	err = tx.QueryRowContext(ctx, `SELECT id,project_id,action,desired_state,observed_state,status,created_at,request_sha256,revision FROM operations WHERE project_id=$1 AND action=$2 AND idempotency_key=$3`, r.ProjectID, r.Action, r.IdempotencyKey).Scan(&op.ID, &op.ProjectID, &op.Action, &desired, &observed, &op.Status, &op.CreatedAt, &storedDigest, &op.Revision)
 	if err != nil {
 		return Operation{}, false, err
 	}
@@ -123,7 +126,7 @@ func (s Store) Claim(ctx context.Context, owner string, limit int, lease time.Du
  ORDER BY available_at,created_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
  ) UPDATE outbox_events e SET lease_owner=$2,lease_token=e.lease_token+1,
  lease_until=clock_timestamp()+($3 * interval '1 millisecond')
- FROM candidates c WHERE e.id=c.id RETURNING e.id,e.operation_id,e.payload,e.lease_owner,e.lease_token,e.lease_until`, limit, owner, lease.Milliseconds())
+ FROM candidates c WHERE e.id=c.id RETURNING e.id,e.operation_id,e.payload,e.lease_owner,e.lease_token,e.lease_until,e.event_type,e.operation_revision`, limit, owner, lease.Milliseconds())
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +135,7 @@ func (s Store) Claim(ctx context.Context, owner string, limit int, lease time.Du
 	for rows.Next() {
 		var e Event
 		var payload []byte
-		if err := rows.Scan(&e.ID, &e.OperationID, &payload, &e.Owner, &e.Token, &e.LeaseUntil); err != nil {
+		if err := rows.Scan(&e.ID, &e.OperationID, &payload, &e.Owner, &e.Token, &e.LeaseUntil, &e.EventType, &e.Revision); err != nil {
 			return nil, err
 		}
 		e.Payload = payload

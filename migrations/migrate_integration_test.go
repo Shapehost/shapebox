@@ -74,7 +74,7 @@ func TestConcurrentApplyAndReplay(t *testing.T) {
 	}
 	var count int
 	var checksum string
-	if err := db.QueryRowContext(ctx, "SELECT count(*), min(sha256) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 1 || checksum != SHA256 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=2) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 2 || checksum != SHA256 {
 		t.Fatalf("migration ledger: %d %s %v", count, checksum, err)
 	}
 	if _, err := db.ExecContext(ctx, "SELECT 1 FROM operations; SELECT 1 FROM outbox_events"); err != nil {
@@ -108,7 +108,7 @@ func TestChecksumDriftAndUnknownFuture(t *testing.T) {
 func TestAllOrNothingOnSQLFailure(t *testing.T) {
 	db, ctx := testDatabase(t)
 	bad := "CREATE TABLE partial_artifact(id int); SELECT missing_migration_function();"
-	plan := []migration{{1, "operations", SHA256, operationsSQL}, {2, "broken", fmt.Sprintf("%x", sha256.Sum256([]byte(bad))), bad}}
+	plan := []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "broken", fmt.Sprintf("%x", sha256.Sum256([]byte(bad))), bad}}
 	if err := apply(ctx, db, plan); err == nil {
 		t.Fatal("expected SQL failure")
 	}
@@ -169,7 +169,7 @@ func TestTemporaryLedgerCannotShadowSelectedSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	// schema is a generated lowercase test identifier, not external input.
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+schema+".schema_migrations WHERE version=1 AND sha256=$1", SHA256).Scan(&persistent); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+schema+".schema_migrations WHERE version=1 AND sha256=$1", Version1SHA256).Scan(&persistent); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM pg_temp.schema_migrations WHERE version=99 AND sha256='untrusted'").Scan(&temporary); err != nil {
@@ -195,5 +195,97 @@ func TestTemporarySelectedSchemaRejected(t *testing.T) {
 	var absent bool
 	if err := db.QueryRowContext(ctx, "SELECT to_regclass('pg_temp.schema_migrations') IS NULL").Scan(&absent); err != nil || !absent {
 		t.Fatalf("temporary ledger created: %v %v", absent, err)
+	}
+}
+
+func seedVersionOne(t *testing.T, db *sql.DB, ctx context.Context) {
+	t.Helper()
+	if err := apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status)
+ VALUES('legacy-op','project','create','legacy',decode(repeat('ab',32),'hex'),'{}','running');
+ INSERT INTO outbox_events(id,operation_id,event_type,payload,lease_owner,lease_token,lease_until)
+ VALUES('legacy-event','legacy-op','operation.requested','{}','worker',7,clock_timestamp()+interval '1 minute')`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeVersionOnePreservesRowsAndLeases(t *testing.T) {
+	db, ctx := testDatabase(t)
+	seedVersionOne(t, db, ctx)
+	var leaseBefore time.Time
+	if err := db.QueryRowContext(ctx, "SELECT lease_until FROM outbox_events WHERE id='legacy-event'").Scan(&leaseBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var status, owner string
+	var revision, eventRevision, token int64
+	var leaseAfter time.Time
+	if err := db.QueryRowContext(ctx, `SELECT o.status,o.revision,e.operation_revision,e.lease_owner,e.lease_token,e.lease_until
+ FROM operations o JOIN outbox_events e ON e.operation_id=o.id WHERE o.id='legacy-op'`).Scan(&status, &revision, &eventRevision, &owner, &token, &leaseAfter); err != nil {
+		t.Fatal(err)
+	}
+	if !leaseAfter.Equal(leaseBefore) {
+		t.Fatalf("lease expiry changed: before=%s after=%s", leaseBefore, leaseAfter)
+	}
+	if status != "running" || revision != 0 || eventRevision != 0 || owner != "worker" || token != 7 {
+		t.Fatalf("upgrade changed legacy state: %s %d %d %s %d", status, revision, eventRevision, owner, token)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status)
+ VALUES('legacy-op','finish',decode(repeat('cd',32),'hex'),0,1,'succeeded');
+ INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload)
+ VALUES('transition-event','legacy-op','operation.transitioned',1,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload)
+ VALUES('duplicate-transition','legacy-op','operation.transitioned',1,'{}')`); err == nil {
+		t.Fatal("duplicate revision event accepted")
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload)
+ VALUES('wrong-revision','legacy-op','operation.requested',2,'{}')`); err == nil {
+		t.Fatal("requested event accepted nonzero revision")
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload)
+ VALUES('invalid-zero-transition','legacy-op','operation.transitioned',0,'{}')`); err == nil {
+		t.Fatal("transition event accepted zero revision")
+	}
+	if err := Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedUpgradeRollsBackOnlyNewChanges(t *testing.T) {
+	db, ctx := testDatabase(t)
+	seedVersionOne(t, db, ctx)
+	// Force failure after migration2 first adds operations.revision.
+	if _, err := db.ExecContext(ctx, "CREATE TABLE operation_transitions(injected bool)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, db); err == nil {
+		t.Fatal("expected migration2 failure")
+	}
+	var ledger int
+	var revisionAbsent bool
+	var eventCount int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&ledger); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='operations' AND column_name='revision')`).Scan(&revisionAbsent); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM outbox_events WHERE id='legacy-event' AND lease_token=7").Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if ledger != 1 || !revisionAbsent || eventCount != 1 {
+		t.Fatalf("partial upgrade: ledger=%d revisionAbsent=%v eventCount=%d", ledger, revisionAbsent, eventCount)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TABLE operation_transitions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, db); err != nil {
+		t.Fatal(err)
 	}
 }

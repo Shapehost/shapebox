@@ -6,8 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/ccycv/agents-cloud/migrations"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -51,11 +51,7 @@ func database(t *testing.T) (*sql.DB, context.Context) {
 		admin.Close()
 		cancel()
 	})
-	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0001_operations.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(ctx, string(migration)); err != nil {
+	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	return db, ctx
