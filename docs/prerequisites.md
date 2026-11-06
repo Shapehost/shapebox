@@ -2,7 +2,7 @@
 
 Created: 6 November 2026. Baseline: [source plan](../firecracker-orchestrator-implementation-plan.md). Execution: [tracker](implementation-tracker.md).
 
-**Readiness: not yet verified.** This document is a checklist for preparing implementation, not a report of installed services. The repository contains planning documents only. No remote target has been selected or inspected; no provisioning or deployment is authorized by this checklist. All prerequisite owners are currently unassigned.
+**Readiness: partially assessed; execution gate remains open.** The user nominated `root@192.168.50.141`, and a [read-only host assessment](reports/m0-host-assessment-2026-11-06.md) records observed hardware, KVM access and remaining gaps. [Nested/cloud lab options](m0-lab-options.md) describe testing before dedicated qualification. No lab has been provisioned; named engineering owners remain unassigned. This checklist does not itself authorize host changes.
 
 The source's recommended defaults are sufficient to begin M0 once the lab start gate is met. Do not require the finished dashboard, production authentication, full release packaging or multi-tenant hardening before the first Linux boot experiment. Conversely, do not begin product work that assumes Android/checkpoint correctness before M0 resolves those risks.
 
@@ -12,16 +12,18 @@ Mark each item complete only with a named owner and evidence in the [qualificati
 
 | ID | Prerequisite | Completion evidence | Status |
 |---|---|---|---|
-| P0-01 | Named lab/engineering owner, approved test scope and selected first host | Owner, SSH alias, environment, allowed changes/reboots and cleanup expectations recorded; second-host plan documented | Pending |
-| P0-02 | Dedicated x86_64 Ubuntu Server 24.04 LTS test host with VT-x/AMD-V, candidate KVM access and cgroups v2 | Read-only inventory, KVM device/permissions and exact OS/kernel/CPU/microcode recorded; actual jailed boot is verified in M0-04 | Pending |
-| P0-03 | Sufficient measured RAM, CPU and local SSD/NVMe capacity for selected guest sizes and full checkpoints | Capacity worksheet covers host reserve, guest RAM, VMM overhead, raw disk growth, staging and checkpoint working space | Pending |
+| P0-01 | Named lab/engineering owner, approved test scope and selected first host | Owner, SSH alias, environment, allowed changes/reboots and cleanup expectations recorded; second-host plan documented | Partial; see assessment |
+| P0-02 | Dedicated x86_64 Ubuntu Server 24.04 LTS test host with VT-x/AMD-V, candidate KVM access and cgroups v2 | Read-only inventory, KVM device/permissions and exact OS/kernel/CPU/microcode recorded; actual jailed boot is verified in M0-04 | Partial; see assessment |
+| P0-03 | Sufficient measured RAM, CPU and local SSD/NVMe capacity for selected guest sizes and full checkpoints | Capacity worksheet covers host reserve, guest RAM, VMM overhead, raw disk growth, staging and checkpoint working space | Partial; see assessment |
 | P0-04 | Explicit safe storage location and device ownership | Existing suitable mount or separately authorized device preparation; stable device ID, filesystem, free space and XFS reflink candidate recorded | Pending |
-| P0-05 | Isolated lab network and host-change/recovery plan | Non-overlapping guest ranges, management routes, dedicated nftables ownership, IPv6 policy, DNS/NTP/TLS egress and recovery access documented | Pending |
+| P0-05 | Isolated lab network and host-change/recovery plan | Non-overlapping guest ranges, management routes, dedicated nftables ownership, IPv6 policy, DNS/NTP/TLS egress and recovery access documented | Partial; see assessment |
 | P0-06 | Candidate host/runtime and Linux guest artifacts | Matching Firecracker/jailer release with provenance/checksums; candidate guest kernel/config and root/data images identified; exact versions may still fail qualification | Pending |
-| P0-07 | Development/build tools and execution location | Go candidate version, Git/build tools, guest kernel/image builder and applicable dependencies pinned for the first run; Linux runtime host distinct from macOS editor | Pending |
-| P0-08 | Reproducible experiment and evidence plan | Test sequence, assertions, protected artifact location, sanitized report path and cleanup plan agreed; no secrets or RAM/disk images in Git | Pending |
+| P0-07 | Development/build tools and execution location | Go candidate version, Git/build tools, guest kernel/image builder and applicable dependencies pinned for the first run; Linux runtime host distinct from macOS editor | Partial; see assessment |
+| P0-08 | Reproducible experiment and evidence plan | Test sequence, assertions, protected artifact location, sanitized report path and cleanup plan agreed; no secrets or RAM/disk images in Git | Partial; see assessment |
 
 **Start decision:** P0-01–P0-08 must be evidenced before host experiments. Read-only discovery, assigning owners and writing the harness can proceed while those inputs are collected. Storage formatting, host firewall changes, package installation and reboots need the specific authorized target and scope first.
+
+For the nominated LAN host, the native Ubuntu 26.04/ext4 setup is not the original dedicated Ubuntu 24.04/XFS profile. Nested Ubuntu 24.04 VMs are a proposed development stage, with a separate gate for dedicated qualification; candidate KVM access on the outer host does not prove nested guest execution.
 
 The source specifies no universal minimum RAM/CPU/disk size; select sizes from the intended workload and measure. The 128 GiB example is planning arithmetic, not a supported density claim. Avoid inventing a minimum that excludes legitimate small experiments or implies production capacity.
 

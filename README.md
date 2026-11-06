@@ -2,7 +2,7 @@
 
 Planning workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
 
-**Current stage:** documentation prepared; implementation has not started. No host, runtime combination, performance target or recovery behavior has been qualified by this repository. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
+**Current stage:** prerequisites and host assessment in progress; implementation has not started. No host, runtime combination, performance target or recovery behavior has been qualified by this repository. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
 
 ## Start here
 
@@ -12,6 +12,10 @@ Planning workspace for a self-hosted, open-source Firecracker orchestrator for L
 4. Record exact version pins and measurements using the [lab qualification report template](docs/lab-qualification-report-template.md). Copy it for each qualification run; an empty template is not evidence.
 
 The first engineering deliverable is a reproducible two-host Linux KVM lab and a measured compatibility report. Android support, suspend/resume correctness and storage behavior must be demonstrated before the product relies on them. A macOS checkout can support editing and applicable unit/contract checks; runtime qualification takes place on dedicated supported Linux KVM hosts.
+
+## Lab assessment
+
+The nominated LAN host has working KVM access but runs Ubuntu 26.04 on ext4 with other active labs. Read the [live host assessment](docs/reports/m0-host-assessment-2026-11-06.md) and [VM-first lab options](docs/m0-lab-options.md) before setup. Nested development can precede dedicated qualification; no lab resources have been provisioned.
 
 ## Working rules
 

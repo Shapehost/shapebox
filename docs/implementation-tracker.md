@@ -4,13 +4,15 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **planning documents prepared; all engineering milestones not started**.
+Status: **M0 inventory/prerequisite assessment in progress; implementation and runtime qualification not started**.
+
+Latest evidence: [6 November host assessment](reports/m0-host-assessment-2026-11-06.md) and [nested/cloud lab options](m0-lab-options.md). The user nominated the LAN host and requested VM-first options. No cloud resources or lab VMs have been created.
 
 Read [prerequisites](prerequisites.md) before beginning. Use the [qualification report template](lab-qualification-report-template.md) for M0 evidence. No infrastructure, compatibility, security or performance result is implied by a checkbox or an estimate.
 
 ## Tracking rules
 
-Task states: `TODO`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`, `DEFERRED`. All tasks below start `TODO`; owners are unassigned. Assign a named owner when starting a task. For a blocked item, record the missing dependency, next action and responsible person. A deferred task needs an accepted scope decision; deferral does not satisfy an exit gate.
+Task states: `TODO`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`, `DEFERRED`. Tasks start `TODO`; current statuses are recorded below. Named engineering owners remain unassigned. Assign a named owner when starting a task. For a blocked item, record the missing dependency, next action and responsible person. A deferred task needs an accepted scope decision; deferral does not satisfy an exit gate.
 
 Mark a task `DONE` only when its acceptance criteria have been demonstrated and linked below. Milestone completion requires every required task, the exit gate and review of the evidence. Record the exact tested/reviewed commit and runtime fingerprint. Documentation preparation is not runtime qualification. Changed code after review needs another review and affected checks. Do not turn illustrative commands from the plan into claimed working commands.
 
@@ -27,7 +29,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
-| M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | Not started | Unassigned | Pending |
+| M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | Inventory in progress | Unassigned | Host assessment; runtime pending |
 | M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | Not started | Unassigned | Pending |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
@@ -44,7 +46,7 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | TODO |
+| M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS |
 | M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | TODO |
 | M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | TODO |
 | M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | TODO |
@@ -180,12 +182,14 @@ The twelve defaults in source §18 remain the working baseline, including Go/Rea
 
 | ID | Decision or missing input | Needed by | State / impact |
 |---|---|---|---|
-| D-01 | Confirm lab owners, two hosts, access, test isolation and authorized changes | M0 start/completion | Open; no targets selected |
-| D-02 | Exact host/runtime/image/toolchain pins and Go SDK adapter choice | M0 exit | Open; derive from qualification |
+| D-01 | Confirm lab owners, two hosts, access, test isolation and authorized changes | M0 start/completion | Partial: LAN host selected/inspected; shared-host scope and second target unresolved |
+| D-02 | Exact host/runtime/image/toolchain pins and Go SDK adapter choice | M0 exit | Open; installed Firecracker 1.16.0 observed, not adopted; native OS differs from baseline |
 | D-03 | Product name, Go module path, final CLI name and Apache-2.0 decision | M1 foundation/release | Open; `agents-cloud` is repository name, `vmctl` illustrative |
 | D-04 | Authentication/RBAC, CA/key custody, TLS/DNS and preview domain choices | M1–M3 | Open; stage-specific prerequisites |
 | D-05 | Supported object-store contract, encryption, retention and recovery objectives | M4/M7 | Open; qualify chosen provider |
 | D-06 | Capacity limits, SLOs, compatible restore pools and delivery re-estimate | M0 exit; refine M5/M7 | Open; measurements required |
+
+**Staged lab proposal:** nested Ubuntu 24.04 VMs on the LAN machine, or supported GCP/AWS instances, can support development before dedicated qualification. DigitalOcean requires a capability probe. Preserve the original M0 dedicated-host gate; do not treat two VMs as two independent physical hosts. See the linked options document for provider evidence and admission checks.
 
 ## Work and evidence log
 
@@ -194,6 +198,7 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 | Date | Task / gate | Owner | State | Commit / PR | Validation and evidence | Blocker / next action |
 |---|---|---|---|---|---|---|
 | 2026-11-06 | Planning documentation | Documentation preparation | Prepared | See documentation PR | Source plan, tracker, prerequisites and report template created; runtime untested | Assign M0 owner and satisfy start gate |
+| 2026-11-06 | M0-01 / P0-01–P0-12 assessment | Codex assessment; engineering owner unassigned | IN_PROGRESS | See assessment PR | Live LAN/staging/Colima inspection and official provider documentation; no VM boot or host mutation | Choose nested-local/cloud setup, pin artifacts and implement bounded harness |
 
 ## Milestone sign-off template
 
