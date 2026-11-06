@@ -1,6 +1,6 @@
 # Local control-plane setup and bootstrap
 
-This guide describes the staged M1 browser authentication slice. Integrated Go/real-PostgreSQL unit, race and vet checks have passed; actual TLS Chrome setup/login/reload/logout/project-list and service-restart verification also passed; final review is pending; commands below are the intended workflow, not a claim of completed deployment. The browser currently provides administrator setup, login/logout and a project list. It does not create machines or deliver host enrollment, terminal/desktop access or lifecycle controls.
+This guide describes the staged M1 browser authentication slice. Integrated Go/real-PostgreSQL unit, race and vet checks have passed; actual TLS Chrome setup/login/reload/logout/project-list and service-restart verification also passed; final review passed and PR #10 merged; commands below are the intended workflow, not a claim of completed deployment. The browser currently provides administrator setup, login/logout and a project list. It does not create machines or deliver host enrollment, terminal/desktop access or lifecycle controls.
 
 ## Build and local files
 
@@ -82,4 +82,4 @@ The browser project list is intentionally limited to the authenticated foundatio
 
 Run focused unit/config/file tests plus real PostgreSQL integration/race/vet checks on the integrated source. Qualify the actual process and browser: protected-file/bootstrap issuance, one-use redemption, reload/login/logout, session cap/expiry/revocation, cross-project denial, Origin/CSRF negatives, TLS/dev-mode constraints and restart persistence. Record exact source revision and sanitized results. A skipped database test or compiled binary does not establish these outcomes.
 
-The isolated TLS browser flow subsequently passed, including setup, login/logout, reload, session persistence across an actual service restart and a 390×844 layout check. [Hash-bound sanitized evidence and cleanup](reports/m1-browser-bootstrap-auth-2026-11-06.md). The temporary service/schema/credentials/tunnel were removed after testing; these instructions do not imply a running deployment. Final-source review and the broader feature gates remain separate.
+The isolated TLS browser flow subsequently passed, including setup, login/logout, reload, session persistence across an actual service restart and a 390×844 layout check. [Hash-bound sanitized evidence and cleanup](reports/m1-browser-bootstrap-auth-2026-11-06.md). The temporary service/schema/credentials/tunnel were removed after testing; these instructions do not imply a running deployment. Final-source review passed for PR #10; broader feature gates remain separate.

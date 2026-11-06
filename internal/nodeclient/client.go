@@ -1,0 +1,373 @@
+// Package nodeclient maintains one local enrollment identity and outbound TLS
+// heartbeat sequence. It does not install a host or mark it schedulable.
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+)
+
+type Config struct {
+	ServerURL      string `json:"server_url"`
+	ServerCAFile   string `json:"server_ca_file"`
+	NodeCAFile     string `json:"node_ca_file"`
+	TicketFile     string `json:"ticket_file"`
+	StateDirectory string `json:"state_directory"`
+}
+type state struct {
+	KeyPEM         []byte `json:"key_pem"`
+	CSRPEM         []byte `json:"csr_pem"`
+	CertificatePEM []byte `json:"certificate_pem"`
+	NodeID         string `json:"node_id"`
+	Sequence       int64  `json:"sequence"`
+	ServerURL      string `json:"server_url"`
+	ServerCAHash   string `json:"server_ca_sha256"`
+	NodeCAHash     string `json:"node_ca_sha256"`
+}
+type Client struct {
+	mu              sync.Mutex
+	cfg             Config
+	state           state
+	rootPEM, nodeCA []byte
+	lock            *os.File
+}
+
+func LoadConfig(path string) (Config, error) {
+	var c Config
+	data, err := config.ReadSecret(path)
+	if err != nil {
+		return c, err
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err = d.Decode(&c); err != nil {
+		return c, err
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		return c, errors.New("trailing configuration")
+	}
+	return c, c.Validate()
+}
+func (c Config) Validate() error {
+	u, err := url.Parse(c.ServerURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return errors.New("server_url must be an HTTPS origin")
+	}
+	for _, p := range []string{c.ServerCAFile, c.NodeCAFile, c.TicketFile, c.StateDirectory} {
+		if !filepath.IsAbs(p) {
+			return errors.New("node paths must be absolute")
+		}
+	}
+	return nil
+}
+func Open(c Config) (*Client, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(c.StateDirectory)
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("state directory must be private and owned")
+	}
+	fd, err := syscall.Open(filepath.Join(c.StateDirectory, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	lock := os.NewFile(uintptr(fd), "node lock")
+	lockInfo, err := lock.Stat()
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	lockOwner, ok := lockInfo.Sys().(*syscall.Stat_t)
+	if !lockInfo.Mode().IsRegular() || lockInfo.Mode().Perm()&0077 != 0 || !ok || lockOwner.Uid != uint32(os.Geteuid()) {
+		lock.Close()
+		return nil, errors.New("unsafe node lock file")
+	}
+	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, errors.New("node state already in use")
+	}
+	client := &Client{cfg: c, lock: lock}
+	success := false
+	defer func() {
+		if !success {
+			client.Close()
+		}
+	}()
+	// CA files are trusted operator inputs. Bound reads; never fetch trust roots.
+	if client.rootPEM, err = readPublic(c.ServerCAFile); err != nil {
+		return nil, err
+	}
+	if client.nodeCA, err = readPublic(c.NodeCAFile); err != nil {
+		return nil, err
+	}
+	serverHash := sha256.Sum256(client.rootPEM)
+	nodeHash := sha256.Sum256(client.nodeCA)
+	data, err := config.ReadSecret(filepath.Join(c.StateDirectory, "identity.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		key, csr, e := nodepki.GenerateKeyCSR()
+		if e != nil {
+			return nil, e
+		}
+		client.state = state{KeyPEM: key, CSRPEM: csr, ServerURL: c.ServerURL, ServerCAHash: hex.EncodeToString(serverHash[:]), NodeCAHash: hex.EncodeToString(nodeHash[:])}
+		if err = client.save(); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	} else {
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		if err = d.Decode(&client.state); err != nil {
+			return nil, errors.New("invalid node state")
+		}
+		if d.Decode(&struct{}{}) != io.EOF {
+			return nil, errors.New("trailing node state")
+		}
+		if client.state.ServerURL != c.ServerURL || client.state.ServerCAHash != hex.EncodeToString(serverHash[:]) || client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) || client.state.Sequence < 0 {
+			return nil, errors.New("node state trust mismatch")
+		}
+	}
+	csr, err := nodepki.ParseCSR(client.state.CSRPEM)
+	if err != nil {
+		return nil, errors.New("invalid persisted CSR")
+	}
+	keyBlock, rest := pem.Decode(client.state.KeyPEM)
+	if keyBlock == nil || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("invalid persisted key")
+	}
+	key, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	if err != nil {
+		return nil, errors.New("invalid persisted key")
+	}
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return nil, errors.New("invalid persisted signer")
+	}
+	publicKey, err := x509.MarshalPKIXPublicKey(signer.Public())
+	if err != nil || !bytes.Equal(publicKey, csr.RawSubjectPublicKeyInfo) {
+		return nil, errors.New("persisted CSR key mismatch")
+	}
+	success = true
+	return client, nil
+}
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock != nil {
+		syscall.Flock(int(c.lock.Fd()), syscall.LOCK_UN)
+		c.lock.Close()
+		c.lock = nil
+	}
+}
+func readPublic(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 16385))
+	if err != nil || len(b) > 16384 {
+		return nil, errors.New("CA exceeds limit")
+	}
+	return b, nil
+}
+func (c *Client) save() error {
+	data, err := json.Marshal(c.state)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(c.cfg.StateDirectory, ".identity-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Rename(name, filepath.Join(c.cfg.StateDirectory, "identity.json")); err != nil {
+		return err
+	}
+	dir, err := os.Open(c.cfg.StateDirectory)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+func (c *Client) httpClient(withIdentity bool) (*http.Client, *http.Transport, error) {
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(c.rootPEM) {
+		return nil, nil, errors.New("invalid server CA")
+	}
+	tlsConfig := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
+	if withIdentity {
+		pair, err := tls.X509KeyPair(c.state.CertificatePEM, c.state.KeyPEM)
+		if err != nil {
+			return nil, nil, errors.New("invalid node identity")
+		}
+		tlsConfig.Certificates = []tls.Certificate{pair}
+	}
+	transport := &http.Transport{TLSClientConfig: tlsConfig, MaxConnsPerHost: 1, MaxIdleConnsPerHost: 1, ResponseHeaderTimeout: 10 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
+	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect rejected") }}, transport, nil
+}
+func (c *Client) post(ctx context.Context, path string, input, output any, identity bool) error {
+	data, err := json.Marshal(input)
+	if err != nil || len(data) > 16384 {
+		return errors.New("invalid request size")
+	}
+	client, tr, err := c.httpClient(identity)
+	if err != nil {
+		return err
+	}
+	defer tr.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.ServerURL+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(req)
+	if err != nil {
+		return errors.New("control-plane transport failed")
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 65537))
+	if err != nil || len(body) > 65536 {
+		return errors.New("response exceeds bound")
+	}
+	if response.StatusCode != 200 {
+		return errors.New("control-plane request rejected")
+	}
+	if err = json.Unmarshal(body, output); err != nil {
+		return errors.New("invalid control-plane response")
+	}
+	return nil
+}
+func (c *Client) Enroll(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil {
+		return errors.New("client closed")
+	}
+	if len(c.state.CertificatePEM) > 0 {
+		return errors.New("node already enrolled; rotation is a separate operation")
+	}
+	ticket, err := config.ReadSecret(c.cfg.TicketFile)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		NodeID         string    `json:"node_id"`
+		Pool           string    `json:"pool"`
+		CertificatePEM string    `json:"certificate_pem"`
+		CAPEM          string    `json:"ca_pem"`
+		ExpiresAt      time.Time `json:"expires_at"`
+	}
+	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": strings.TrimSpace(string(ticket)), "csr_pem": string(c.state.CSRPEM)}, &result, false); err != nil {
+		return err
+	}
+	expectedCA, _ := pem.Decode(c.nodeCA)
+	returnedCA, _ := pem.Decode([]byte(result.CAPEM))
+	if expectedCA == nil || returnedCA == nil || !bytes.Equal(expectedCA.Bytes, returnedCA.Bytes) {
+		return errors.New("node issuer pin mismatch")
+	}
+	certBlock, rest := pem.Decode([]byte(result.CertificatePEM))
+	if certBlock == nil || certBlock.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		return errors.New("invalid issued certificate")
+	}
+	leaf, err := x509.ParseCertificate(certBlock.Bytes)
+	if err != nil {
+		return err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(c.nodeCA) {
+		return errors.New("invalid node CA")
+	}
+	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return errors.New("issued certificate is not trusted")
+	}
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
+		return errors.New("issued node identity mismatch")
+	}
+	if _, err = tls.X509KeyPair([]byte(result.CertificatePEM), c.state.KeyPEM); err != nil {
+		return errors.New("issued key mismatch")
+	}
+	c.state.NodeID = result.NodeID
+	c.state.CertificatePEM = []byte(result.CertificatePEM)
+	return c.save()
+}
+func (c *Client) Heartbeat(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil {
+		return errors.New("client closed")
+	}
+	if len(c.state.CertificatePEM) == 0 {
+		return errors.New("node is not enrolled")
+	}
+	if c.state.Sequence == math.MaxInt64 {
+		return errors.New("heartbeat sequence exhausted")
+	}
+	c.state.Sequence++
+	if err := c.save(); err != nil {
+		return err
+	}
+	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
+	if info, err := os.Stat("/dev/kvm"); err == nil {
+		caps["kvm_device_present"] = info.Mode()&os.ModeCharDevice != 0
+	} else {
+		caps["kvm_device_present"] = false
+	}
+	var result struct {
+		ID       string `json:"id"`
+		State    string `json:"state"`
+		Sequence int64  `json:"sequence"`
+	}
+	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": c.state.Sequence, "capabilities": caps}, &result, true); err != nil {
+		return err
+	}
+	if result.ID != c.state.NodeID || result.Sequence != c.state.Sequence || result.State != "Validating" {
+		return errors.New("unexpected heartbeat acknowledgement")
+	}
+	return nil
+}

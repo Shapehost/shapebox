@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. These packages are a foundation, not an authenticated control-plane API, node enrollment or runtime reconciler.
 
-Current branch: `feat/m1-browser-bootstrap-auth`. Android input/container-persistence merged in PR #9 after automated and visual acceptance. The staged auth/config/migration/CLI/HTTP/browser files are now integrated into the shared checkout with x/crypto v0.58.0 pinned. Root completed gofmt/tidy and combined Go/real-PostgreSQL/race/vet checks successfully. Actual TLS Chrome browser/restart verification passed; final-source review remains pending.
+Current branch: `feat/m1-node-enrollment`. Browser bootstrap/local authentication merged in PR #10 after real-database tests and actual TLS browser/restart verification. The next runnable slice is pool-scoped one-use tickets, agent-generated key/CSR with pinned CA, certificate issuance, authenticated inventory heartbeats and revocation. Nodes remain `Validating` until mandatory smoke qualification; rotation is a subsequent acceptance step if absent from this increment. No installer or scheduler is claimed.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Parent preservation checks retained8 baseline containers,55 services and normalized firewall rules.
 
@@ -17,8 +17,8 @@ Current branch: `feat/m1-browser-bootstrap-auth`. Android input/container-persis
 | Role | Current responsibility | Boundary |
 |---|---|---|
 | Root integrator | Runtime work, module/integration changes, actual lab tests, code review and PR/merge workflow | Sole coordinator of remote mutations; preserve existing applications |
-| Guest/protocol worker | Review Android input/persistence and design next auth/bootstrap slice read-only | No competing runtime mutation or premature auth implementation |
-| VMM/migration worker | Android harness input/container-persistence mode | Own assigned harness changes; root performs runtime execution |
+| Guest/protocol worker | Enrollment store and real-PostgreSQL tests | Coordinate ticket/CSR/schema contracts; no remote mutations |
+| VMM/migration worker | Node PKI and migration 4 | Coordinate identity/schema contracts; root performs runtime execution |
 | Progress coordinator | Current queue, tracker/prerequisite/report updates and acceptance gaps | No remote mutations or Git state changes; no false milestone closure |
 
 Root owns the active durable goal. The coordinator responds to observed outcomes and proposes concrete unblocked work. This is active-session work, not a separate background daemon or scheduled automation. Future agent assignments may change as increments complete.
@@ -27,7 +27,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — active | Browser bootstrap/local authentication | Combined real-PostgreSQL/unit/race/vet checks, actual process startup and browser setup/login/reload/logout/project-list flow, protected bootstrap files, Origin/CSRF/cookie/project-isolation negatives and final-source review |
+| 1 — active | Node enrollment/inventory | Actual one-use ticket, certificate, pinned-CA mTLS heartbeat, revocation/restart and negative tests; Validating until smoke |
 | 2 | M1 configuration and control-plane service boundary | Validated configuration, owned migration invocation, bounded lifecycle/shutdown, durable operation API semantics; no unauthenticated project scope |
 | 3 | M1 authentication/bootstrap and enrollment | Single-use bootstrap/recovery, project authorization, one-use pool enrollment, pinned CA, outbound mTLS, rotation/revocation and constrained helper peer checks |
 | 4 | M1 host inventory/reconciliation and installer | Durable restart/rediscovery, actual enroll/revoke/restart tests, preflight/plan/apply journal and repeatability; preserve unrelated host configuration |
@@ -40,13 +40,11 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 Independent bounded preparation may overlap. It must not bypass exit gates or present a scaffold as the finished product. If a hardware gate is unavailable, record the concrete missing resource and progress independent work. Do not repeatedly call the whole task blocked while useful authorized work remains.
 
-## Next runtime and authentication checks
+## Next enrollment acceptance
 
-Android input must produce an observable result, not merely an `adb input` exit code. Capture stable before/after assertions and screenshot evidence where useful. Persist a known application/data value, restart only the intended container, reconnect ADB and verify both the value and relevant identities. Keep the original writable data and runtime-state paths explicit. Passing this test does not qualify full microVM cold restart, RAM/device restoration or 100 Android cycles.
+Ticket issuance exposes raw credentials only on the first successful response; idempotent replay returns metadata without raw-token recovery. Store hashes only. Redemption binds the ticket to the validated CSR and assigned node/pool: same-CSR replay returns the exact issued certificate and existing node, while another CSR fails. Lost responses must not mint duplicate nodes.
 
-Then implement a runnable bounded control-plane/bootstrap slice with validated configuration, protected secret inputs, atomic single-use bootstrap, local authenticated session handling, project-scoped authorization and negative tests. OIDC, recovery, enrollment and remote-effect fencing remain independently tracked. Do not treat the database CAS/outbox acknowledgement token as node-command generation fencing.
-
-Root runs proportional tests on the final revision, records actual lab receipts, reviews the exact commit and creates a focused PR. Failed attempts stay in the report. No hosted CI expansion, public deployment or release is implied.
+The issuer validates CSR signature/key policy and assigns identity itself. Agent keys stay in protected agent-owned files; pinned CA validation precedes sending credentials. Heartbeats bind certificate serial/node identity to current database revocation state, bound inventory and never self-promote readiness. Test actual ticket→certificate→mTLS inventory→revocation and restart, plus concurrency/expiry/replay/wrong-CA/identity negatives. Rotation and mandatory smoke remain separately tracked. Root owns final tests/review/PR; no host provisioning or dedicated-hardware qualification is inferred.
 
 ## Evidence and completed increments
 
@@ -69,8 +67,6 @@ Authenticated artifact manifests, remote transfer/fencing, long-duration growth/
 
 ## Current increment handoff
 
-Android input/container-persistence run `android-27e65b204143` passed in 266.48441 seconds with cleanup. Root visually confirmed settled Settings, HOME launcher and restart launcher; the separate review record binds frame hashes. Exact synced marker/setting persistence passed despite container stop exit 137, which remains a forced-stop limitation. [Final result and preserved attempt history](reports/m0-android-input-persistence-2026-11-06.md). Parent post-run checks retained eight baseline containers, 55 services and normalized firewall rules; source/PNG hash validation passed. Final source `c38e420cb53b5584ea49e3d8fa84602843f60320` passed root review; PR #9 merged as `6530da2`.
+PR #10 merged as `1a98829` after exact review of `f5724e4437f500843fc16039c0ea764fe4959bfa`; the [auth report](reports/m1-browser-bootstrap-auth-2026-11-06.md) records actual tests/browser flow and cleanup. Enrollment actual-process smoke passed as recorded below; final-source review/PR remain pending. Guest worker owns store/tests, VMM worker owns PKI/migration 4, root owns HTTP/config/node agent/lab, coordinator owns documentation. Original M0 hardware/Android checkpoint-cycle and broader OIDC/recovery/rotation/installer gates remain open.
 
-Auth/bootstrap files are now integrated on the current feature branch and have passing integrated unit/real-PostgreSQL/race/vet evidence; actual TLS Chrome browser verification also passed; final review remains pending. Root owns HTTP/browser handlers/tests, the guest worker owns auth/database code/tests, and the VMM worker owns migration/config/local bootstrap commands. The agreed design includes local renewal of the same expired, unconsumed bootstrap only before any administrator exists; sessions are capped at ten per user with expired-session pruning. Root is formatting, tidying and validating the integrated implementation; actual browser verification is required separately from API tests. Full VM/RAM restore, Android 100 cycles and original hardware gates remain open.
-
-Auth integrated unit/real-PostgreSQL/race/vet and actual TLS Chrome setup/login/logout/reload/project-list checks passed. The browser session survived actual service restart, mobile 390×844 had no horizontal overflow, and sanitized screenshots were visually reviewed. Temporary browser/service/schema/credentials/tunnel were cleaned. The later favicon fix passed targeted HTTP race/vet. [Auth evidence](reports/m1-browser-bootstrap-auth-2026-11-06.md). Documentation frozen for final-source review/PR; M1-02 remains a partial local-auth slice with OIDC/recovery/enrollment open.
+Enrollment live smoke `node-enrollment-794d126f39a4` passed: exact CSR/certificate replay, no-cert denial, persisted agent identity/sequence across server restart, revocation rejection and unchanged revoked inventory; cleanup verified. [Report and setup](reports/m1-node-enrollment-2026-11-06.md). Focused race/integration and full vet passed after SQLSTATE42P08 correction. Nodes remain Validating; rotation/Ready/installer/scheduler remain open. Documentation frozen for final-source review/PR.

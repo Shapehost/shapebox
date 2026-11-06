@@ -16,10 +16,12 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
 )
 
 type Handler struct {
 	service              *auth.Service
+	enrollment           *enrollment.Store
 	origin, host, cookie string
 	secure               bool
 	mu                   sync.Mutex
@@ -27,7 +29,7 @@ type Handler struct {
 	last                 time.Time
 }
 
-func New(service *auth.Service, cfg config.Config) (http.Handler, error) {
+func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (http.Handler, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -39,6 +41,15 @@ func New(service *auth.Service, cfg config.Config) (http.Handler, error) {
 		return nil, err
 	}
 	h := &Handler{service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
+	if len(nodes) > 1 {
+		return nil, errors.New("at most one enrollment store")
+	}
+	if len(nodes) == 1 {
+		if cfg.DevLoopback {
+			return nil, errors.New("enrollment requires TLS")
+		}
+		h.enrollment = nodes[0]
+	}
 	if cfg.DevLoopback {
 		h.cookie = "agents-cloud-dev"
 	}
@@ -68,6 +79,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
+	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/heartbeat" {
+		h.machineRequest(w, r)
+		return
+	}
 	if r.Method == http.MethodGet {
 		switch r.URL.Path {
 		case "/favicon.ico":
@@ -156,6 +171,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, 403, "invalid_csrf")
 			return
 		}
+	}
+	if h.adminNodeRequest(w, r, principal.User.ID) {
+		return
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/session":

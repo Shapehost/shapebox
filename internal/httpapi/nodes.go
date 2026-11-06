@@ -1,0 +1,143 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"mime"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+)
+
+// Machine endpoints accept no browser session identity. Redemption uses a one-use
+// ticket; heartbeats require a verified TLS client certificate and current DB state.
+func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
+	if h.enrollment == nil || !h.secure {
+		failure(w, 404, "not_found")
+		return
+	}
+	if r.Method != http.MethodPost {
+		failure(w, 405, "method_not_allowed")
+		return
+	}
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		failure(w, 415, "json_required")
+		return
+	}
+	if r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" {
+		failure(w, 403, "machine_credentials_required")
+		return
+	}
+	if r.URL.Path == "/v1/node-enrollments/redeem" {
+		if !h.admitLogin() {
+			failure(w, 429, "try_later")
+			return
+		}
+		var input struct {
+			Token string `json:"token"`
+			CSR   string `json:"csr_pem"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		identity, err := h.enrollment.Redeem(r.Context(), input.Token, []byte(input.CSR))
+		if err != nil {
+			nodeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"node_id": identity.NodeID, "pool": identity.Pool, "certificate_pem": string(identity.CertificatePEM), "ca_pem": string(identity.CAPEM), "expires_at": identity.ExpiresAt})
+		return
+	}
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		failure(w, 401, "node_identity_required")
+		return
+	}
+	var input struct {
+		Sequence     int64           `json:"sequence"`
+		Capabilities json.RawMessage `json:"capabilities"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	node, err := h.enrollment.Heartbeat(r.Context(), r.TLS.PeerCertificates[0], input.Sequence, input.Capabilities)
+	if err != nil {
+		nodeError(w, err)
+		return
+	}
+	writeJSON(w, 200, node)
+}
+func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
+	path := r.URL.Path
+	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !(strings.HasPrefix(path, "/v1/nodes/") && strings.HasSuffix(path, "/revoke")) {
+		return false
+	}
+	if h.enrollment == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	switch {
+	case path == "/v1/node-enrollments" && r.Method == http.MethodPost:
+		var input struct {
+			Pool       string `json:"pool"`
+			Key        string `json:"key"`
+			TTLSeconds int64  `json:"ttl_seconds"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		if input.TTLSeconds < 60 || input.TTLSeconds > 3600 {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		ticket, err := h.enrollment.Issue(r.Context(), actor, input.Pool, input.Key, time.Duration(input.TTLSeconds)*time.Second)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"id": ticket.ID, "pool": ticket.Pool, "expires_at": ticket.ExpiresAt, "token": ticket.Token, "token_available": ticket.Token != ""})
+	case path == "/v1/nodes" && r.Method == http.MethodGet:
+		nodes, err := h.enrollment.List(r.Context(), actor)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"nodes": nodes})
+	case strings.HasSuffix(path, "/revoke") && r.Method == http.MethodPost:
+		parts := strings.Split(strings.TrimPrefix(path, "/v1/nodes/"), "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] != "revoke" {
+			failure(w, 404, "not_found")
+			return true
+		}
+		var input struct{}
+		if !decode(w, r, &input) {
+			return true
+		}
+		if err := h.enrollment.Revoke(r.Context(), actor, parts[0]); err != nil {
+			nodeError(w, err)
+			return true
+		}
+		w.WriteHeader(204)
+	default:
+		failure(w, 405, "method_not_allowed")
+	}
+	return true
+}
+func nodeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, enrollment.ErrInvalid):
+		failure(w, 400, "invalid_request")
+	case errors.Is(err, enrollment.ErrUnauthorized):
+		failure(w, 403, "unauthorized")
+	case errors.Is(err, enrollment.ErrUnavailable):
+		failure(w, 409, "unavailable")
+	case errors.Is(err, enrollment.ErrStaleSequence):
+		failure(w, 409, "stale_sequence")
+	case errors.Is(err, enrollment.ErrConflict):
+		failure(w, 409, "conflict")
+	default:
+		failure(w, 503, "temporarily_unavailable")
+	}
+}
