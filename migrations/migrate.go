@@ -1,0 +1,119 @@
+// Package migrations applies the embedded M1 PostgreSQL schema atomically.
+// The caller owns database provisioning, credentials and a trusted search_path.
+package migrations
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+//go:embed 0001_operations.sql
+var operationsSQL string
+
+const Version int64 = 1
+const SHA256 = "7aaa1513278740939d01b72d152eaacb5d74d9e152498529126cd7d8a38f9ec1"
+const advisoryKey int64 = 4703805602101185876
+const maxApplyDuration = 30 * time.Second
+
+var ErrDrift = errors.New("migration checksum or identity drift")
+var ErrUnknownVersion = errors.New("database contains unsupported migration version")
+
+type migration struct {
+	version             int64
+	name, checksum, sql string
+}
+
+// Apply uses one transaction and a transaction-scoped advisory lock. Concurrent
+// calls serialize, and a successful replay verifies all stored identities.
+// The caller's earlier deadline wins; all operations have a 30-second ceiling.
+func Apply(ctx context.Context, db *sql.DB) error {
+	return apply(ctx, db, []migration{{Version, "operations", SHA256, operationsSQL}})
+}
+
+func apply(ctx context.Context, db *sql.DB, plan []migration) error {
+	if db == nil {
+		return errors.New("nil migration database")
+	}
+	known := make(map[int64]migration, len(plan))
+	for i, m := range plan {
+		if m.version != int64(i+1) || m.name == "" || m.checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(m.sql))) {
+			return fmt.Errorf("invalid embedded migration %d: %w", m.version, ErrDrift)
+		}
+		known[m.version] = m
+	}
+	ctx, cancel := context.WithTimeout(ctx, maxApplyDuration)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", advisoryKey); err != nil {
+		return err
+	}
+	// Pin all unqualified objects to the selected schema, excluding fallback
+	// schemas. Put pg_temp last so it cannot shadow the selected schema.
+	// Identifiers are quoted by PostgreSQL, never interpolated by Go.
+	var schema string
+	if err = tx.QueryRowContext(ctx, "SELECT current_schema()").Scan(&schema); err != nil {
+		return err
+	}
+	if strings.HasPrefix(schema, "pg_") {
+		return errors.New("migration schema must be a durable user schema")
+	}
+	if _, err = tx.ExecContext(ctx, "SELECT set_config('search_path', quote_ident($1) || ', pg_temp', true)", schema); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+ version bigint PRIMARY KEY CHECK (version > 0), name text NOT NULL,
+ sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+ applied_at timestamptz NOT NULL DEFAULT clock_timestamp())`); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT version, name, sha256 FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return err
+	}
+	applied := int64(0)
+	for rows.Next() {
+		var version int64
+		var name, checksum string
+		if err = rows.Scan(&version, &name, &checksum); err != nil {
+			rows.Close()
+			return err
+		}
+		m, exists := known[version]
+		if !exists {
+			rows.Close()
+			return fmt.Errorf("version %d: %w", version, ErrUnknownVersion)
+		}
+		if version != applied+1 || m.name != name || m.checksum != checksum {
+			rows.Close()
+			return fmt.Errorf("version %d: %w", version, ErrDrift)
+		}
+		applied = version
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, m := range plan {
+		if m.version <= applied {
+			continue
+		}
+		if _, err = tx.ExecContext(ctx, m.sql); err != nil {
+			return fmt.Errorf("apply migration %d: %w", m.version, err)
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,name,sha256) VALUES($1,$2,$3)", m.version, m.name, m.checksum); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

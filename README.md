@@ -2,14 +2,15 @@
 
 Implementation workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
 
-**Current stage:** M0 implementation and nested-lab qualification in progress. A bounded Go guest agent, Firecracker API adapter, jailed Linux boot, restricted networking and same-host checkpoint experiments are implemented. See the tracker for measured results and remaining gates; the complete product and dedicated-host qualification are not ready. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
+**Current stage:** M0 nested-lab qualification remains in progress; bounded M1 durable operation/outbox/migration foundation is being integrated separately. Linux100-cycle checkpoint, restricted networking, storage/clock and first Android boot/ADB/software-display evidence are recorded. See the tracker for measured results and remaining gates; the complete product and dedicated-host qualification are not ready. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
 
 ## Start here
 
 1. Read the [implementation plan](firecracker-orchestrator-implementation-plan.md), copied unchanged from the supplied document dated 6 November 2026.
 2. Complete the **Start Milestone 0** checklist in [prerequisites](docs/prerequisites.md). Later milestone prerequisites are listed separately.
 3. Work through [the implementation tracker](docs/implementation-tracker.md), recording owners, blockers, commits and evidence as work proceeds.
-4. Record exact version pins and measurements using the [lab qualification report template](docs/lab-qualification-report-template.md). Copy it for each qualification run; an empty template is not evidence.
+4. Use the [development guide](docs/development.md) for the Go1.27.3 toolchain and isolated PostgreSQL checks.
+5. Record exact version pins and measurements using the [lab qualification report template](docs/lab-qualification-report-template.md). Copy it for each qualification run; an empty template is not evidence.
 
 The first engineering deliverable is a reproducible two-host Linux KVM lab and a measured compatibility report. Android support, suspend/resume correctness and storage behavior must be demonstrated before the product relies on them. A macOS checkout can support editing and applicable unit/contract checks; runtime qualification takes place on dedicated supported Linux KVM hosts.
 
