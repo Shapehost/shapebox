@@ -1,6 +1,8 @@
 # Firecracker adapter contract
 
-Decision, 6 November 2026: use a small standard-library Go HTTP client bound to one Unix socket. The source plan permits this option. The [SDK README](https://github.com/firecracker-microvm/firecracker-go-sdk) currently acknowledges missing features and requires Go 1.23+, while the lab has Go 1.22.2. Its process/CNI lifecycle is broader than this adapter needs; we do not infer specific missing operations without testing a pinned SDK revision. We have not adopted or benchmarked the SDK.
+Decision,6November2026: retain a small standard-library Go HTTP client bound to one Unix socket. The source plan permits this option. The [SDK](https://github.com/firecracker-microvm/firecracker-go-sdk) also owns process/CNI lifecycle that is broader than this adapter needs. We chose explicit typed coverage of the pinned Firecracker1.16 API, bounded responses/deadlines and no implicit lifecycle retries. We do not infer specific SDK missing operations without testing a pinned SDK revision, and have not adopted or benchmarked it.
+
+The initial lab's Go1.22.2 versus SDK Go requirement was a temporary toolchain constraint, not the continuing rationale. M1 foundation now pins Go1.27.3; that historical constraint is resolved. The narrow adapter remains because its API surface and lifecycle ownership are explicit and tested, not because the project cannot use a newer Go compiler.
 
 The implementation targets the [Firecracker v1.16.0 API schema](https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/src/firecracker/swagger/firecracker.yaml). It covers machine/boot/raw-drive/vsock configuration, start, instance inspection, pause/resume, full snapshot creation and file-backed restore. Other device types, network configuration, differential snapshots, UFFD, process launch/termination and resource cleanup are intentionally absent from this first increment.
 

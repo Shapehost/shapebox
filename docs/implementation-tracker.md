@@ -30,7 +30,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
-| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; next-branch work remains unmerged and separate from M0 PR6 |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; current `feat/m1-durable-operations` work remains unmerged; M0 PR6 merged separately |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
@@ -245,3 +245,5 @@ No milestone is signed off as of this document's creation.
 2026-11-06: Cached Android reached boot_completed1, Binder and720×1280 display geometry, then failed the service-owned loopback ADB listener (`android-40a2d3535221`,cleanup passed). [Receipt](reports/evidence/m0-android/android-40a2d3535221.json). A PSI-enabled guest attempt with pressure/LMKD checks is underway; full ADB/render/input and snapshot/cycle acceptance remain open. M0-06 remains in progress.
 
 2026-11-06: First full Android14 candidate passed boot_completed1, Binder/pressure/LMKD, loopback ADB and decoded720×1280 software screenshot in `android-7411828a221f` (141.431707s,cleanup true). [Receipt, rendered image and separate visual review](architecture/android-kernel-candidate.md). M0-06 first-profile acceptance is DONE; input interaction, persistent app state, Android checkpoint/100cycles and original dedicated-host milestone gates remain open.
+
+2026-11-06: [PR6](https://github.com/ccycv/agents-cloud/pull/6) merged at `f16f4b437f4394e11e895a782c2e63662211d2b9` after review of final head `ffb87a4`. Current branch `feat/m1-durable-operations` pins Go1.27.3/pgx5.11.0 and integrates tested operation/outbox/migration foundation; [M1 report](reports/m1-operations-2026-11-06.md). Module tidy/gofmt and full Go1.27.3 unit/realPG/race/vet checks passed; final-source review and PR are pending. This bounded preparation does not close M0 or constitute a release.
