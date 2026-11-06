@@ -1,0 +1,612 @@
+{
+  "id": "android-27e65b204143",
+  "passed": true,
+  "android_requested": true,
+  "images": {
+    "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+    "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+    "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+    "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+    "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+    "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+  },
+  "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+  "docker_image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "harness_sha256": "8d87eeebfdc1e853bbade66a3444ceb3dc1b6a45c35b2e21d70b2cc8a5f2e6df",
+  "scope": "networkless disposable candidate, no Android snapshot qualification",
+  "prepare_cache": false,
+  "cached_import": true,
+  "input_persistence_requested": true,
+  "cache_metadata": {
+    "version": 1,
+    "image_id": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+    "kernel_sha256": "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f",
+    "source_directory": "/var/lib/agents-cloud/android-images/candidate-S9a2cuv2",
+    "source_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "root.ext4": "fe459720bf154b5bc664d719184c4266f95a81e7a9902fd7b7f3d2611e5c4430",
+      "data.ext4": "7e2baa1e1343d295f938716815d4d40db66067f7631faf9cd5791667c27000a0"
+    },
+    "cache_sha256": {
+      "base.tar.gz": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "build-script.sh": "f7641f158fd75178b12bdc423a500739e81e2a1a1963fa11c39068260b5d15f3",
+      "data.ext4": "482498753eef8a653fc80638483442da61915680734392d55e77200181321dcf",
+      "docker.asc": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "guest-agent": "18e0bb6d2052289f08ee7529c3c9412c0b93a96686b8bbcf216de0ae2771903b",
+      "packages.tsv": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "root.ext4": "cfbd939052159e4a196e532305a8cdd974cafdca291e3af985cddd14a3b6cd7d"
+    },
+    "source_receipt": "/var/lib/agents-cloud/reports/android-1a581a4278cd/result.json",
+    "harness_sha256": "21213437b3c9ef16fec38b1dcbd87d6d47772ad8fe7e9772474eeb28c4f3808b"
+  },
+  "ready": {
+    "version": 1,
+    "id": "ready",
+    "capabilities": [
+      "ready",
+      "exec-v1",
+      "clock-sync-v1"
+    ]
+  },
+  "boot_ready_seconds": 8.370999,
+  "systemd": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "active\n",
+    "stderr": ""
+  },
+  "docker_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"ServerVersion\":\"29.9.3\",\"Driver\":\"overlay2\",\"DockerRootDir\":\"/data/runtime/docker\",\"CgroupVersion\":\"2\"}\n",
+      "stderr": ""
+    }
+  ],
+  "docker_info": {
+    "ServerVersion": "29.9.3",
+    "Driver": "overlay2",
+    "DockerRootDir": "/data/runtime/docker",
+    "CgroupVersion": "2"
+  },
+  "data_mount": {
+    "target": "/data",
+    "source": "/dev/vdb",
+    "fstype": "ext4"
+  },
+  "state_paths": {
+    "docker": "/data/runtime/docker",
+    "containerd": "/data/runtime/containerd"
+  },
+  "import_skipped_verified_cache": true,
+  "import_seconds": 1e-06,
+  "offline_import_verified": true,
+  "memory_pressure": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+    "stderr": ""
+  },
+  "adb_server_ready": true,
+  "android_launch": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "f66dbe64dc7f6552b193a202cb16b2ee1bfb536718c72a6e211eab4100e9a0d7\n",
+    "stderr": ""
+  },
+  "android_readiness_attempts": [
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": -1,
+      "timed_out": true,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": -1,
+      "timed_out": true,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": -1,
+      "timed_out": true,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "\n",
+      "stderr": ""
+    },
+    {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "1\n",
+      "stderr": ""
+    }
+  ],
+  "postboot_health_attempts": [
+    {
+      "phase": "lmkd_status",
+      "argv": [
+        "/usr/bin/docker",
+        "exec",
+        "acm0-redroid",
+        "/system/bin/getprop",
+        "init.svc.lmkd"
+      ],
+      "response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "running\n",
+        "stderr": ""
+      }
+    },
+    {
+      "phase": "lmkd_pid",
+      "argv": [
+        "/usr/bin/docker",
+        "exec",
+        "acm0-redroid",
+        "/system/bin/pidof",
+        "lmkd"
+      ],
+      "response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "19\n",
+        "stderr": ""
+      }
+    },
+    {
+      "phase": "android_properties",
+      "argv": [
+        "/usr/bin/docker",
+        "exec",
+        "acm0-redroid",
+        "/system/bin/getprop",
+        "ro.build.version.release"
+      ],
+      "response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "14\n",
+        "stderr": ""
+      }
+    },
+    {
+      "phase": "binder",
+      "argv": [
+        "/usr/bin/docker",
+        "exec",
+        "acm0-redroid",
+        "/system/bin/sh",
+        "-c",
+        "test -c /dev/binder && test -c /dev/hwbinder && test -c /dev/vndbinder && echo binder-devices-ok"
+      ],
+      "response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "binder-devices-ok\n",
+        "stderr": ""
+      }
+    },
+    {
+      "phase": "display",
+      "argv": [
+        "/usr/bin/docker",
+        "exec",
+        "acm0-redroid",
+        "/system/bin/wm",
+        "size"
+      ],
+      "response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "Physical size: 720x1280\n",
+        "stderr": ""
+      }
+    }
+  ],
+  "lmkd_status": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "running\n",
+    "stderr": ""
+  },
+  "lmkd_pid": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "19\n",
+    "stderr": ""
+  },
+  "android_properties": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "14\n",
+    "stderr": ""
+  },
+  "binder": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "binder-devices-ok\n",
+    "stderr": ""
+  },
+  "display": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "Physical size: 720x1280\n",
+    "stderr": ""
+  },
+  "adb_firewall": {
+    "iptables": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ip6tables": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "android_boot_verified": true,
+  "display_geometry_verified": true,
+  "adb_boot_response": {
+    "exit_code": 0,
+    "timed_out": false,
+    "stdout": "1\n",
+    "stderr": ""
+  },
+  "screenshot": {
+    "width": 720,
+    "height": 1280,
+    "pixel_bytes": 3687680,
+    "color_type": 6,
+    "png_bytes": 686051,
+    "path": "/var/lib/agents-cloud/reports/android-27e65b204143/android-screen.png",
+    "sha256": "7d104bed37db02b1a3f6a7cbe036901c8b83033e4e18a66dc2c95afd14ad069a",
+    "visual_reviewed": false
+  },
+  "display_rendering_verified": true,
+  "adb_handshake_verified": true,
+  "input_persistence": {
+    "passed": true,
+    "scope": "same container cold restart; not VM or RAM restore",
+    "setting_original": "2147483647",
+    "setting_expected": "600123",
+    "animation_scales": {
+      "window_animation_scale": {
+        "original": "1.0",
+        "observed": "0"
+      },
+      "transition_animation_scale": {
+        "original": "1.0",
+        "observed": "0"
+      },
+      "animator_duration_scale": {
+        "original": "null",
+        "observed": "0"
+      }
+    },
+    "focus_attempts": {
+      "settings": [
+        {
+          "exit_code": 0,
+          "timed_out": false,
+          "stdout": "ACTIVITY\n    topResumedActivity=ActivityRecord{636ac69 u0 com.android.settings/.homepage.SettingsHomepageActivity t8}\n\nWINDOW\n",
+          "stderr": ""
+        }
+      ],
+      "settings_capture": [
+        {
+          "exit_code": 0,
+          "timed_out": false,
+          "stdout": "ACTIVITY\n    topResumedActivity=ActivityRecord{636ac69 u0 com.android.settings/.homepage.SettingsHomepageActivity t8}\n\nWINDOW\n",
+          "stderr": ""
+        }
+      ],
+      "home": [
+        {
+          "exit_code": 0,
+          "timed_out": false,
+          "stdout": "ACTIVITY\n      topResumedActivity=ActivityRecord{cc4bfe8 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t7}\n\nWINDOW\n",
+          "stderr": ""
+        }
+      ],
+      "home_capture": [
+        {
+          "exit_code": 0,
+          "timed_out": false,
+          "stdout": "ACTIVITY\n      topResumedActivity=ActivityRecord{cc4bfe8 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t7}\n\nWINDOW\n",
+          "stderr": ""
+        }
+      ]
+    },
+    "focus_before_input": "    topResumedActivity=ActivityRecord{636ac69 u0 com.android.settings/.homepage.SettingsHomepageActivity t8}",
+    "settings_render_settle_seconds": 2,
+    "focus_before_capture": "    topResumedActivity=ActivityRecord{636ac69 u0 com.android.settings/.homepage.SettingsHomepageActivity t8}",
+    "before_input": {
+      "adb_boot_response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "1\n",
+        "stderr": ""
+      },
+      "screenshot": {
+        "width": 720,
+        "height": 1280,
+        "pixel_bytes": 3687680,
+        "color_type": 6,
+        "png_bytes": 68546,
+        "path": "/var/lib/agents-cloud/reports/android-27e65b204143/input-settings.png",
+        "sha256": "291afcb932a775fca5801374b5a59243f16fcdd04fc6a8eb68500056f60bff58",
+        "visual_reviewed": false
+      }
+    },
+    "input": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": ""
+    },
+    "focus_after_input": "      topResumedActivity=ActivityRecord{cc4bfe8 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t7}",
+    "home_render_settle_seconds": 2,
+    "focus_after_settle": "      topResumedActivity=ActivityRecord{cc4bfe8 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t7}",
+    "after_input": {
+      "adb_boot_response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "1\n",
+        "stderr": ""
+      },
+      "screenshot": {
+        "width": 720,
+        "height": 1280,
+        "pixel_bytes": 3687680,
+        "color_type": 6,
+        "png_bytes": 670548,
+        "path": "/var/lib/agents-cloud/reports/android-27e65b204143/input-home.png",
+        "sha256": "edbc7197129a2a53689e00cfd1a121f5fe79ec7b3d03b5ca52be576ef6f83c80",
+        "visual_reviewed": false
+      }
+    },
+    "marker_before": "agents-cloud-android-27e65b204143\n",
+    "setting_before": "600123",
+    "container_before": {
+      "Status": "running",
+      "Running": true,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 990,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-11-06T19:21:46.926190228Z",
+      "FinishedAt": "0001-01-01T00:00:00Z"
+    },
+    "stop": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "Flag --time has been deprecated, use --timeout instead\nacm0-redroid\n",
+      "stderr": ""
+    },
+    "container_stopped": {
+      "Status": "exited",
+      "Running": false,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 0,
+      "ExitCode": 137,
+      "Error": "",
+      "StartedAt": "2026-11-06T19:21:46.926190228Z",
+      "FinishedAt": "2026-11-06T19:25:48.660192755Z"
+    },
+    "start": {
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "acm0-redroid\n",
+      "stderr": ""
+    },
+    "restart_readiness_attempts": [
+      {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "\n",
+        "stderr": ""
+      },
+      {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "\n",
+        "stderr": ""
+      },
+      {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    ],
+    "container_after": {
+      "Status": "running",
+      "Running": true,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 5082,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-11-06T19:25:49.73837757Z",
+      "FinishedAt": "2026-11-06T19:25:48.660192755Z"
+    },
+    "after_restart": {
+      "adb_boot_response": {
+        "exit_code": 0,
+        "timed_out": false,
+        "stdout": "1\n",
+        "stderr": ""
+      },
+      "screenshot": {
+        "width": 720,
+        "height": 1280,
+        "pixel_bytes": 3687680,
+        "color_type": 6,
+        "png_bytes": 686051,
+        "path": "/var/lib/agents-cloud/reports/android-27e65b204143/persistence-restart.png",
+        "sha256": "7d104bed37db02b1a3f6a7cbe036901c8b83033e4e18a66dc2c95afd14ad069a",
+        "visual_reviewed": false
+      }
+    },
+    "marker_after": "agents-cloud-android-27e65b204143\n",
+    "setting_after": "600123",
+    "lmkd_status": "running",
+    "lmkd_pid": "18"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 266.48441
+}

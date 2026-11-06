@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 runtime qualification IN_PROGRESS in the isolated nested lab; M1 admission/outbox/migrations merged, with operation-transition foundation IN_PROGRESS on its next branch. The full product and M0 exit gate are not complete.**.
+Status: **M0 runtime qualification IN_PROGRESS in the isolated nested lab; M1 admission/outbox/transitions/migrations merged; Android input/container-persistence qualification is the active runtime increment. The full product and M0 exit gate are not complete.**.
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -30,7 +30,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
-| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; admission/outbox/migrations merged in PR7; operation transitions are active on the next branch |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + operations/migration workers | Real PostgreSQL operation/outbox/migration tests passed in isolated lab; admission/outbox/migrations merged in PR7; transitions/migration2 merged in PR8; full M1 exit remains open |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
@@ -251,3 +251,13 @@ No milestone is signed off as of this document's creation.
 2026-11-06: [PR7](https://github.com/ccycv/agents-cloud/pull/7) merged at `ab9b2ea` after final-source review and combined realPG/race/vet checks. M1-01 remains in progress: current `feat/m1-operation-transitions` adds durable state CAS/idempotency/atomic events and migration2; configuration/control-plane/auth/enrollment acceptance is not yet complete. [Current execution queue](build-execution.md).
 
 2026-11-06: Operation transition CAS/idempotent immutable replay/atomic-event semantics and migration2 passed combined `go test -p 2 ./...`, `go test -p 2 -race -tags integration -count=1 ./...` and `go vet -tags integration ./...` on Go1.27.3/PG16.15; [report](reports/m1-operation-transitions-2026-11-06.md). Exact committed-source review and PR are pending. M1-01 remains in progress; no runtime fencing/API/enrollment completion is implied.
+
+2026-11-06: [PR8](https://github.com/ccycv/agents-cloud/pull/8) merged as `0d56292` after no-blocker review of `3117d285d329bae7b035a95d8abebd689b266ad6` and passing combined checks. Current branch `feat/m0-android-input-persistence` adds input and application-data checks across an Android container restart; no live result yet, and this is separate from fullVM cold/RAM restore. Authentication/bootstrap design proceeds read-only for the next slice.
+
+2026-11-06: First input/persistence attempt `android-3bb6909c2fc5` failed at Settings focus detection after 148.457508 seconds, cleanup passed; [receipt](reports/evidence/m0-android/android-3bb6909c2fc5.json). Boot/ADB/PNG checks passed, but input and persistence remain unproven. Android 14 focus parsing and per-attempt diagnostics are being corrected; no success is inferred from this failure.
+
+2026-11-06: Android input/container-persistence run `android-e49327013fcb` passed in 219.67045 seconds, cleanup true: Settings→HOME/launcher focus, exact synced marker and setting retained after same-container restart, ADB/PNG/LMKD recovery. Stop reached its 30-second deadline and exit 137, so no graceful shutdown claim. [Scoped report and failed first attempt](reports/m0-android-input-persistence-2026-11-06.md). Root visual review found unsettled Settings/post-HOME frames despite correct focus assertions; automated pass is retained, visual input acceptance requires a render-settle fix/rerun. Full VM/RAM restore and 100 Android cycles remain open.
+
+2026-11-06: Render-settle attempt `android-1fb8f4459f1f` failed before input on an eight-second post-boot command timeout, 202.521128 seconds total, cleanup passed. [Preserved report/receipt](reports/m0-android-input-persistence-2026-11-06.md). Command diagnostics and bounded readiness retry are being improved; visual input acceptance remains open.
+
+2026-11-06: Final Android input/container-persistence run `android-27e65b204143` passed automated and settled visual acceptance in 266.48441 seconds, cleanup true. [Receipt, frame hashes and review](reports/m0-android-input-persistence-2026-11-06.md). Exact synced marker/setting survived same-container forced stop/restart (exit 137), not graceful shutdown or full VM/RAM restore. Prior visual/readiness failures remain preserved; full Android checkpoint/100 cycles still open. PR9 review next.
