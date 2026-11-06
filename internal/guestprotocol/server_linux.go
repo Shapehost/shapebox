@@ -1,0 +1,145 @@
+//go:build linux
+
+package guestprotocol
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// ServeConn processes exactly one request and closes the connection. Caller must
+// cap concurrent connections; the command binary allows eight active sessions.
+func ServeConn(conn net.Conn) { ServeConnContext(context.Background(), conn) }
+func ServeConnContext(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(35 * time.Second))
+	var req Request
+	if err := ReadFrame(conn, &req); err != nil {
+		_ = WriteFrame(conn, Response{Version: Version, Error: "invalid_frame"})
+		return
+	}
+	_ = WriteFrame(conn, HandleContext(ctx, req))
+}
+func Handle(req Request) Response { return HandleContext(context.Background(), req) }
+func HandleContext(ctx context.Context, req Request) Response {
+	out := Response{Version: Version, ID: req.ID}
+	if req.Version != Version || len(req.ID) == 0 || len(req.ID) > 128 {
+		out.Error = "invalid_request"
+		out.ID = ""
+		return out
+	}
+	switch req.Op {
+	case "ready":
+		if req.Exec != nil {
+			out.Error = "invalid_request"
+			return out
+		}
+		out.Capabilities = []string{"ready", "exec-v1"}
+	case "exec":
+		if err := validateExec(req.Exec); err != nil {
+			out.Error = "invalid_exec"
+			return out
+		}
+		result, err := execute(ctx, *req.Exec)
+		if err != nil {
+			out.Error = "exec_start_failed"
+			return out
+		}
+		out.Exec = &result
+	default:
+		out.Error = "unsupported_operation"
+	}
+	return out
+}
+func validateExec(r *ExecRequest) error {
+	if r == nil || r.UID == nil || r.GID == nil || len(r.Argv) == 0 || len(r.Argv) > 128 || !filepath.IsAbs(r.Argv[0]) || !filepath.IsAbs(r.Cwd) || r.TimeoutMS < 1 || r.TimeoutMS > 30000 || r.MaxOutputBytes < 1 || r.MaxOutputBytes > MaxOutput || len(r.Env) > 128 {
+		return errors.New("invalid exec")
+	}
+	for _, a := range r.Argv {
+		if strings.ContainsRune(a, 0) {
+			return errors.New("nul argv")
+		}
+	}
+	seen := map[string]bool{}
+	for _, e := range r.Env {
+		k, _, ok := strings.Cut(e, "=")
+		if !ok || k == "" || strings.ContainsRune(e, 0) || seen[k] {
+			return errors.New("invalid env")
+		}
+		seen[k] = true
+	}
+	if strings.ContainsRune(r.Cwd, 0) {
+		return errors.New("nul cwd")
+	}
+	return nil
+}
+
+type output struct {
+	mu             sync.Mutex
+	remaining      int
+	truncated      bool
+	stdout, stderr []byte
+}
+type stream struct {
+	o      *output
+	stderr bool
+}
+
+func (w stream) Write(p []byte) (int, error) {
+	w.o.mu.Lock()
+	defer w.o.mu.Unlock()
+	n := len(p)
+	take := n
+	if take > w.o.remaining {
+		take = w.o.remaining
+		w.o.truncated = true
+	}
+	if w.stderr {
+		w.o.stderr = append(w.o.stderr, p[:take]...)
+	} else {
+		w.o.stdout = append(w.o.stdout, p[:take]...)
+	}
+	w.o.remaining -= take
+	return n, nil
+}
+func execute(parent context.Context, r ExecRequest) (ExecResult, error) {
+	ctx, cancel := context.WithTimeout(parent, time.Duration(r.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, r.Argv[0], r.Argv[1:]...)
+	cmd.Env = append([]string{}, r.Env...)
+	cmd.Dir = r.Cwd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: &syscall.Credential{Uid: *r.UID, Gid: *r.GID, Groups: []uint32{}}}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return nil
+		}
+		return err
+	}
+	cmd.WaitDelay = 500 * time.Millisecond
+	o := &output{remaining: r.MaxOutputBytes}
+	cmd.Stdout = stream{o: o}
+	cmd.Stderr = stream{o: o, stderr: true}
+	if err := cmd.Start(); err != nil {
+		return ExecResult{}, err
+	}
+	err := cmd.Wait()
+	// Kill ordinary children remaining in the process group after the leader exits.
+	// A tenant may deliberately escape a process group; this is not a guest sandbox.
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	result := ExecResult{Stdout: o.stdout, Stderr: o.stderr, ExitCode: cmd.ProcessState.ExitCode(), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Canceled: errors.Is(ctx.Err(), context.Canceled), Truncated: o.truncated}
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) && !errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+			return ExecResult{}, err
+		}
+	}
+	return result, nil
+}

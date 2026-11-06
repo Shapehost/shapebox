@@ -19,3 +19,7 @@ Guest init mounts the data volume, writes and syncs a known marker, then emits r
 Serial output and `result.json` remain in `/var/lib/agents-cloud/reports/<run-id>/`. Disposable disks/jail directories, the namespace and child cgroup are removed after success or ordinary failure. The empty project cgroup parent and lock file are intentionally retained. SIGTERM/KeyboardInterrupt unwind through cleanup; SIGKILL/host failure cannot, so inspect the recorded run ID before removing any leftover resources. Never use global process or network cleanup. Reports are retained for this bounded first-boot exercise; set a retention policy before repeated/100-cycle runs.
 
 This is an administrator-operated lab tool, not an API for untrusted paths/artifacts. Do not run Python with optimization; the driver refuses it because it disables assertions. The BusyBox kernel probe is not a production template, guest agent, vsock test, DNS/egress test, memory snapshot or Android test.
+
+## Optional Go guest protocol
+
+Build `cmd/guest-agent` statically inside the isolated Linux builder, then pass `--guest-agent /opt/agents-cloud-lab/guest-agent` to the harness. It injects the binary into the trusted root image, configures vsock CID3/port1024, verifies readiness and a bounded exec against the data marker, and records the binary digest. See [protocol](../../internal/guestprotocol/README.md). This does not add guest TCP networking.

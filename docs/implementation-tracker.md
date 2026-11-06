@@ -48,7 +48,7 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 |---|---|---|
 | M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS |
 | M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | IN_PROGRESS |
-| M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | TODO |
+| M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | IN_PROGRESS |
 | M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS |
 | M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | TODO |
 | M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | TODO |
@@ -207,6 +207,10 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 ## First jailed boot progress
 
 2026-11-06: Codex implemented the bounded harness and completed the first jailed Linux boot, followed by two successful final-revision runs and corrupt-digest rejection. [Report and preserved receipts](reports/m0-first-jailed-boot-2026-11-06.md). M0-02/04 remain in progress because the complete milestone acceptance extends beyond this networkless smoke. Parent applications and firewall rules passed preservation checks.
+
+## Swarm build progress
+
+2026-11-06: root integration, guest-protocol worker, VMM-adapter worker and progress coordinator assigned. [Execution queue](build-execution.md). Go unit/race/vet checks and actual jailed guest vsock readiness/exec passed on the shutdown-corrected revision; [evidence](reports/m0-guest-protocol-2026-11-06.md). M0-03 now in progress with typed adapter decision; live checkpoint validation is still pending. The build goal remains active through subsequent milestones.
 
 ## Milestone sign-off template
 

@@ -1,0 +1,95 @@
+# Persistent build execution
+
+Started: 6 November 2026. User requested a coordinated subagent swarm to build the documented project and keep work progressing until ready. This is an execution queue, not a replacement for the [milestone tracker](implementation-tracker.md) or a declaration of readiness.
+
+## Ownership and coordination
+
+| Role | Initial responsibility | Boundaries |
+|---|---|---|
+| Root integrator | Runtime integration, restricted networking, actual lab verification, review, focused checks and PR/merge workflow | Sole coordinator of remote mutations; preserve all existing applications |
+| Guest-agent worker | Versioned Go guest protocol and bounded Linux guest service, initially readiness/exec and vsock transport | Own assigned guest/protocol paths; agree interfaces before integration |
+| VMM-adapter worker | Narrow typed Firecracker Unix-socket client, API coverage decision and focused tests | Own adapter paths; no alternative lifecycle orchestrator |
+| Progress coordinator | This execution queue, dependency/gate monitoring, actionable next-work messages | No remote mutations or Git state changes; does not substitute polling for engineering |
+
+Root owns the durable active goal. The coordinator checks newly reported outcomes against the queue, requests missing evidence, and proposes the next unblocked work package. Agents remain available for follow-ups. There is no separate background daemon or scheduled automation; continued work runs in the active task. Branch/commit/PR operations remain with root so concurrent workers cannot disturb shared Git state.
+
+## Current verified position
+
+The isolated nested Ubuntu 24.04 VM is running on the user-selected LAN machine. A bounded networkless Linux microVM boot through jailer passed, including data-disk marker, inspected cgroup/security settings and cleanup. Parent container/service/firewall preservation checks passed. This is not the complete M0 gate. The source plan's second dedicated host, Android cycles, checkpoint correctness and measured compatibility gates remain open.
+
+## Dependency-aware execution queue
+
+| Order | Work package | Owner | Required acceptance before progressing |
+|---|---|---|---|
+| 1 | Establish Go module and small shared protocol/VMM contracts; preserve existing smoke harness | Root + both implementation workers | Build/test commands run; strict wire limits, errors, cancellation and interface ownership agreed |
+| 2 | Guest-agent readiness and bounded exec over vsock, embedded into the trusted generated root image | Guest worker + root | Actual jailed guest handshake through assigned vsock; exec argv/timeout/output limits; reconnect after transport reset; malformed input negative tests |
+| 3 | Typed Firecracker API client and SDK comparison | Adapter worker + root | Tested request/response/errors/deadlines; pinned 1.16 API coverage; launch/inspect/pause/full snapshot/load/resume/stop operations mapped without raw arbitrary forwarding |
+| 4 | Restricted guest networking in the outer VM only | Root | Explicit subnet ownership; guest egress/DNS works; host management/metadata/LAN denied; IPv6 denied or equivalently enforced; parent rules/services unchanged; scoped cleanup on failure |
+| 5 | Coordinated storage and full checkpoint/restore experiment | Root + adapter worker | Matching root/data/RAM/device generation; authenticated manifests; explicit journal boundaries; prior runtime termination; readonly mapped-memory retention; resumed guest counter/data assertions |
+| 6 | Failure/reconnect matrix and 100 Linux lifecycle cycles | Root, coordinator checks coverage | Every attempt counted; no unexplained loss; cleanup/limits/growth evidence; vsock/time/session recovery; incompatibility/corruption rejected |
+| 7 | Android kernel/image readiness spike and software display | Available implementation worker + root | Pinned ReDroid 14 x86_64 image, guest kernel source/config; Binder/display/ADB readiness; all writable mounts captured; no public ADB |
+| 8 | 100 Android lifecycle cycles and measured M0 review | Root + coordinator | App/display/clock state survives; all failures resolved or profile revised; report measurements separately by environment; original dedicated hardware gate explicitly unresolved until supplied/qualified |
+| 9 | M1 control-plane foundation and enrollment | Root reassigns workers after stable contracts | PostgreSQL durable operations/outbox, auth/bootstrap, mTLS enrollment/rotation, installer repeatability and actual restart/revoke checks |
+| 10 | M2–M3 usable Linux product | Root reassigns workers | Two-node scheduling/reservations and lifecycle; authenticated terminal/files/desktop/previews; persistence and cross-project negative tests |
+| 11 | M4–M6 durable state and Android product | Root reassigns workers | Remote verified snapshots/forks, GC race tests, single-use fenced resume, Android full workflow; no unqualified cross-host recovery |
+| 12 | M7 hardening and release decision | Root + review + coordinator | Restore/partition/power-loss drills, reviewed threat model, bounded multi-day soak, provenance/docs and resolved blockers |
+
+Bounded preparation may overlap after contracts exist. It must not silently change exit gates or present a dashboard/scaffold as the finished solution. When a hardware gate is unavailable, implement and verify independent work while keeping that gate open; record the concrete missing resource rather than repeating vague blocked status.
+
+## Progress rules
+
+For each completed increment, record task ID, exact commit, observed commands/results, actual lab fingerprint, known limitations, and artifact references. Preserve failed attempts. Root reviews the latest revision, resolves blockers and affected checks, creates a PR, and merges only after repository-required checks/approvals pass. Do not add hosted CI or claim independent review by default.
+
+Keep runtime mutations inside `agents-cloud-m0-01`; parent access is for scoped VM management and read-only preservation checks. No provider purchase, production deployment, parent reboot, physical-disk preparation or unrelated application change is inferred from this build request. Do not introduce a second nested VM without rechecking the documented shared-host resource budget. Two nested VMs do not satisfy independent physical-host evidence.
+
+## Immediate unresolved gates
+
+- Guest-agent readiness/exec passed an initial live run; shutdown fix changes the binary and requires fresh evidence. Reset/fault coverage remains open.
+- DNS/egress and denial tests have not run; the existing smoke intentionally has no network device.
+- No RAM/device/disk checkpoint transaction has been tested.
+- No Android profile or cycle result exists.
+- No second independent host or off-host artifact store is qualified.
+- Current kernel digest is acquisition-pinned, not a signed production image pipeline.
+- Named agent ownership is execution responsibility, not a human sign-off or production authorization.
+
+## Coordinator updates
+
+| Date | Event | Next acceptance check |
+|---|---|---|
+| 2026-11-06 | Swarm build requested; existing tracker/source reviewed; execution queue created | Agree guest protocol and VMM interfaces, then require an actual jailed vsock handshake before claiming M0-04 progress beyond serial boot |
+
+## Android preparation route (read-only research, 6 November)
+
+No image layers or kernel source trees were downloaded. This route is a candidate to execute within the isolated lab, not an accepted Android profile.
+
+1. Inspect immutable image metadata, select Linux/amd64 and record platform digest before pulling. The [Docker Hub tag metadata](https://hub.docker.com/v2/repositories/redroid/redroid/tags/14.0.0-latest/) observed for Android 14 returned amd64 digest `sha256:11d58a64bfbde2253d1cce81bff409ff58174980222d1bada232d9ef59181191`, compressed size 873,334,931 bytes, tag update 2024-05-28. This is a concrete candidate, not a freshness or security endorsement. Recheck manifest and budget before acquiring layers; use `redroid/redroid@sha256:11d58a64bfbde2253d1cce81bff409ff58174980222d1bada232d9ef59181191`, not a floating runtime tag.
+2. Build the **inner microVM kernel** with Android requirements. Official [ReDroid deployment requirements](https://github.com/remote-android/redroid-doc/blob/eba9a489990f3f558b7115f25fdc782d610ee8ad/deploy/README.md) call for binderfs, ashmem or memfd, IPv6, ION or DMA-BUF heaps, and 4 KiB pages. The [exact existing 6.1.155 config](https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155.config) has Binder IPC and DMA-BUF heaps disabled; it cannot be presumed sufficient. Its IPv6, memfd, overlayfs and virtio-vsock are enabled.
+3. Resolve the source tree that actually produced the current CI kernel before extending it, or build a separate explicitly pinned candidate kernel and qualify it. Firecracker's [v1.16 kernel policy](https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/docs/kernel-policy.md) warns its configs target Amazon Linux microVM kernels and do not guarantee arbitrary upstream-kernel builds. Record source commit, compiler, full config and vmlinux hash. Candidate config additions include `CONFIG_ANDROID_BINDER_IPC`, `CONFIG_ANDROID_BINDERFS`, `CONFIG_DMABUF_HEAPS` and the image-required heap providers; confirm exact symbols/dependencies in the selected tree instead of copying an untested fragment.
+4. Produce a larger trusted Linux rootfs with init, guest agent and a pinned container runtime. Keep Android `/data` and runtime writable layers under the captured data disk. Do not try to qualify Android using the 64 MiB BusyBox smoke rootfs or the existing 256 MiB guest allocation. Re-budget disk/RAM before building/pulling; this is not permission to expand the outer VM or use parent application stores.
+5. Start the digest-pinned container **inside the Firecracker guest only**, with software rendering (`androidboot.redroid_gpu_mode=guest`) and a tested memfd setting (`androidboot.use_memfd=1`). Bind ADB to guest loopback (`127.0.0.1:5555:5555`) if port publishing is needed; use the authorized guest channel for access. Official [ReDroid configuration](https://github.com/remote-android/redroid-doc/blob/eba9a489990f3f558b7115f25fdc782d610ee8ad/README.md) documents these parameters and warns against public ADB. Container privilege must never be applied to the LAN parent or outer hypervisor VM as a shortcut.
+6. Keep IPv6 available in the guest kernel for Android internals while denying unsupported external IPv6 at network-policy boundaries. Do not globally disable the kernel feature to implement egress isolation.
+7. Gate readiness sequentially: Linux guest agent, container process, `adb` response, `getprop sys.boot_completed` equals `1`, Binder services, then screenshot/display/input. Preserve logcat/dmesg evidence on failure with bounded output. Only after app persistence and display work should checkpoint/cycle testing begin.
+
+The reviewed ReDroid documentation commit is `eba9a489990f3f558b7115f25fdc782d610ee8ad`. Current source docs support Android 14, but only actual boot/display/state tests establish this project's profile. The old Ubuntu-specific module instructions are not a substitute for building the inner Firecracker kernel.
+
+## Coordinator review notes for checkpoint evolution
+
+Root has reported applying the first harness review: termination errors feed the receipt, the cgroup must be empty before deleting files, cleanups are attempted independently, and serial reads/output are bounded. Live tests of the updated revision remain required. Before adding restore, separate immutable checkpoint/mapped-memory retention from disposable jail cleanup; never remove memory backing files merely because a logical checkpoint was consumed. Validate guest-response version, request ID, success, exit code and exact output before crediting a handshake/exec gate.
+
+### First swarm integration evidence
+
+Root reported `go test ./...` passed inside the isolated VM with Go 1.22.2. A statically built Go guest agent then booted through jailer and completed real vsock readiness plus bounded exec in run `m0-65806678b5ab40a4`, with cleanup recorded true. Treat this as parent-reported until linked exported receipts and exact commit are recorded in the tracker. Cross-review is pending before the incremental PR. Next priority is coordinated full checkpoint/restore with disk-generation ownership and memory backing retention, not a claim that all M0-04 acceptance is complete.
+
+### Android kernel source provenance strategy
+
+Prefer a separately built candidate rather than implying that an unlabelled CI binary's source has been recovered. First inspect the release-specific Firecracker build scripts and artifact metadata for the exact 6.1.155 source commit; if absent, record that provenance gap. Pin an explicit Amazon Linux `microvm-kernel-*` source tag/commit whose version matches its Firecracker configuration, apply a small recorded Android config delta, and build only in the bounded outer lab. Preserve the existing known-working Linux kernel and image as rollback inputs.
+
+Do not combine the existing 6.1.155 binary hash with the current v1.16 config, which identifies 6.1.167 Amazon Linux: these are different inputs. A new source/config pair needs a new artifact manifest entry and fresh Linux boot/vsock/block smoke before ReDroid. Retrieve only tags/config/build metadata first; agree the exact source/config/compiler and estimate source/build disk footprint before downloading the tree or compiling. If no supported source pair can be resolved, use a pinned upstream LTS candidate with explicitly experimental Firecracker compatibility and qualify it from zero instead of claiming upstream validation.
+
+Concrete source candidate resolved via official GitHub API: Amazon Linux tag `microvm-kernel-6.1.167-27.319.amzn2023` has annotated tag object `3c84d1700e70783ed03eb384752c1460a9dd902f`, resolving to commit `b0247852c90459c6b671d5f8305e091a01896677`. This matches the version string in Firecracker v1.16's `resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config`; it does not establish that the existing 6.1.155 CI artifact was built from that source. The release's [rebuild script](https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/resources/rebuild.sh) dynamically chooses the newest matching tag, so use the resolved commit explicitly instead of invoking that moving selection unchanged. The inspected v1.16 tree had no entries under `resources/patches/`; verify again against the exact release commit when materializing inputs.
+
+Next source-only commands for the designated builder are `git init` in a new project-owned kernel directory, add the official Amazon Linux remote, fetch the named tag with `--depth=1`, verify `git rev-parse FETCH_HEAD^{commit}` equals the recorded commit, and checkout detached. Fetch the release-specific config separately and record its SHA-256 before applying an Android delta. Build with bounded parallelism (initially `make -j2 vmlinux`) and an explicit timeout inside the outer VM after disk admission; no build has been started by the coordinator.
+
+### Current coordinator handoff
+
+Guest worker fixed SIGTERM handling so shutdown cancels active command groups and waits for workers; root must bind final test/live receipts to the rebuilt binary, superseding run `m0-65806678b5ab40a4` for the latest revision. Android source preparation now selects matching pinned Amazon Linux 6.1.167 plus Firecracker1.16 config rather than the upstream6.1.155 alternative. The bounded [candidate build](architecture/android-kernel-candidate.md) is prepared with two jobs, cgroup CPU/RAM/pid caps, timeouts and disk admission. Only `bash -n` has run; root review and isolated execution remain next.

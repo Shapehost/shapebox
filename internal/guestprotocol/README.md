@@ -1,0 +1,11 @@
+# Guest protocol v1
+
+Linux guest service over AF_VSOCK port 1024 (`guest-agent --port=1024`). Only host CID 2 peers are admitted. Host identity, generation and project authorization belong to the host/gateway; a guest's own identity claims are never authoritative. There is no TCP listener or external port.
+
+Each connection carries one uint32 big-endian byte length followed by UTF-8 JSON, at most 65536 bytes, and one response in the same framing. Unknown fields and trailing JSON are rejected. Example readiness request: `{"version":1,"id":"probe","op":"ready"}`. Response capabilities are `ready` and `exec-v1`.
+
+Exec requires an explicit absolute executable argv[0], argv list, numeric uid/gid, environment list (empty means empty, not inherited), absolute cwd, timeout_ms (1–30000), and max_output_bytes (1–16384). `exec` is nested within a request using `op:"exec"`. No shell interpretation is performed; deliberately invoking a shell remains possible inside the guest. Supplementary groups are cleared. Combined stdout/stderr capture is capped; JSON byte fields are base64. The response records exit_code, timed_out, canceled and truncated. Output continues to drain after the cap to avoid pipe deadlock. Process-group cancellation terminates ordinary descendants; deliberately daemonizing tenant processes require future guest cgroup ownership and are not sandboxed by this protocol.
+
+Eight connections maximum, 35-second connection deadline, 500ms pipe-drain WaitDelay. SIGTERM/SIGINT cancels server-wide context, closes active connections, kills ordinary command process groups and waits up to two seconds for workers to reap. A shutdown timeout is reported as an error. This first protocol has no PTY, file service, quiesce/resume hooks, per-command guest cgroup, or durable session semantics. Root requests are allowed because host authorization must control access, and tenants already control the guest. A guest agent is not a host security boundary.
+
+The vsock wrapper uses Linux raw sockaddr_vm socket calls and Go's pollable os.File deadlines. Supported builds: linux/amd64 and linux/arm64. Tests exercise strict framing, malformed input, explicit identity, non-interpolated argv, output/timeout bounds and environment rejection. Kernel-level vsock reachability must additionally be tested in the actual microVM.
