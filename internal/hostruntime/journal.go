@@ -71,12 +71,15 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 	} else if !os.IsExist(e) {
 		return empty, e
 	}
-	receipts, e := scanJournal(ctx, dir, created, true)
+	journal, e := scanJournal(ctx, dir, created, true)
 	if e != nil {
 		return empty, e
 	}
 
-	if r, ok := receipts[id]; ok {
+	if _, ok := journal.Fences[id]; ok {
+		return empty, ErrFenced
+	}
+	if r, ok := journal.Receipts[id]; ok {
 		if r.ProfileSHA256 != hash {
 			return empty, ErrProfileConflict
 		}
@@ -175,7 +178,12 @@ func writeExclusive(dir, name string, value any) error {
 	return syncDir(dir)
 }
 
-func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (map[string]Receipt, error) {
+type journalRecords struct {
+	Receipts map[string]Receipt
+	Fences   map[string]FenceReceipt
+}
+
+func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*journalRecords, error) {
 	st, e := os.Lstat(dir)
 	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
 		return nil, ErrRecoveryRequired
@@ -188,6 +196,7 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (map
 		return nil, ErrRecoveryRequired
 	}
 	receipts := map[string]Receipt{}
+	fences := map[string]FenceReceipt{}
 	intents := map[string]intent{}
 	for _, entry := range entries {
 		if e := ctx.Err(); e != nil {
@@ -195,7 +204,15 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (map
 		}
 		name := entry.Name()
 		var key string
-		if strings.HasSuffix(name, ".intent.json") {
+		if strings.HasSuffix(name, ".fence.json") {
+			key = strings.TrimSuffix(name, ".fence.json")
+			var f FenceReceipt
+			b, e := readJournalMode(filepath.Join(dir, name), durable)
+			if e != nil || decode(b, &f) != nil || !f.Valid() || f.OperationID != key {
+				return nil, ErrRecoveryRequired
+			}
+			fences[key] = f
+		} else if strings.HasSuffix(name, ".intent.json") {
 			key = strings.TrimSuffix(name, ".intent.json")
 			var i intent
 			b, e := readJournalMode(filepath.Join(dir, name), durable)
@@ -233,5 +250,13 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (map
 		}
 	}
 
-	return receipts, nil
+	for key := range fences {
+		if _, ok := intents[key]; ok {
+			return nil, ErrRecoveryRequired
+		}
+		if _, ok := receipts[key]; ok {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	return &journalRecords{receipts, fences}, nil
 }

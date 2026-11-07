@@ -67,11 +67,14 @@ func lookup(ctx context.Context, p Profile, id string) (Receipt, error) {
 	} else if e != nil {
 		return Receipt{}, ErrRecoveryRequired
 	}
-	receipts, e := scanJournal(ctx, dir, false, false)
+	journal, e := scanJournal(ctx, dir, false, false)
 	if e != nil {
 		return Receipt{}, e
 	}
-	r, ok := receipts[id]
+	if _, ok := journal.Fences[id]; ok {
+		return Receipt{}, ErrFenced
+	}
+	r, ok := journal.Receipts[id]
 	if !ok {
 		return Receipt{}, ErrNotFound
 	}

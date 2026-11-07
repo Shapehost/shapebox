@@ -48,10 +48,14 @@ func Serve(ctx context.Context, c Config) error {
 	var smoke smokeOperation
 	var generation generationOperation
 	var lookup smokeOperation
+	var fence fenceOperation
 	if c.SmokeProfileFile != "" {
 		profile, err := hostruntime.LoadProfileForInspection(c.SmokeProfileFile)
 		if err != nil {
 			return err
+		}
+		fence = func(ctx context.Context, id string) (hostruntime.FenceReceipt, error) {
+			return hostruntime.Fence(ctx, profile, id)
 		}
 		lookup = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
 			return hostruntime.Lookup(ctx, profile, id)
@@ -73,7 +77,7 @@ func Serve(ctx context.Context, c Config) error {
 			return hostruntime.RunWithPolicy(ctx, profile, id, policy)
 		}
 	}
-	return serveWithOperations(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup)
+	return serveWithOperations(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup, fence)
 }
 func serve(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error)) error {
 	return serveWithSmoke(ctx, c, observe, nil)
@@ -83,9 +87,9 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 	if len(generations) > 0 {
 		generation = generations[0]
 	}
-	return serveWithOperations(ctx, c, observe, smoke, generation, nil)
+	return serveWithOperations(ctx, c, observe, smoke, generation, nil, nil)
 }
-func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation) error {
+func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -142,6 +146,17 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 				return
 			}
 			serveGeneration(w, r, generation)
+			return
+		}
+		if r.URL.Path == "/v1/linux-smoke/fence" {
+			select {
+			case smokeSlots <- struct{}{}:
+				defer func() { <-smokeSlots }()
+			default:
+				http.Error(w, "smoke busy", 503)
+				return
+			}
+			serveFence(w, r, fence)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/linux-smoke/receipts/") {
