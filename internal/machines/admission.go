@@ -173,22 +173,7 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 	if e != nil {
 		return empty, false, e
 	}
-	payload, _ := json.Marshal(struct {
-		Version           int             `json:"version"`
-		Action            string          `json:"action"`
-		MachineID         string          `json:"machine_id"`
-		OperationID       string          `json:"operation_id"`
-		AssignmentID      string          `json:"assignment_id"`
-		NodeID            string          `json:"node_id"`
-		NodeGeneration    string          `json:"node_generation_sha256"`
-		Epoch             int64           `json:"assignment_epoch"`
-		Generation        int64           `json:"generation"`
-		Template          TemplateSpec    `json:"template"`
-		Artifacts         json.RawMessage `json:"artifacts"`
-		ReservedVCPUs     int64           `json:"reserved_vcpus"`
-		ReservedMemoryMiB int64           `json:"reserved_memory_mib"`
-		ReservedDiskMiB   int64           `json:"reserved_disk_mib"`
-	}{1, "machine.create", machineID, operationID, assignmentID, node, generation, 1, 1, spec, json.RawMessage(manifest), spec.VCPUs, memory, disk})
+	payload, _ := json.Marshal(Command{1, "machine.create", machineID, operationID, assignmentID, node, generation, 1, 1, spec, json.RawMessage(manifest), spec.VCPUs, memory, disk})
 	_, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, eventID, operationID, string(payload))
 	if e != nil {
 		return empty, false, e

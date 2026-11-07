@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,8 +25,8 @@ func run(args []string) error {
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover") {
-		return errors.New("use enroll, heartbeat, rotate, qualification-recover or run --config FILE")
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command") {
+		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
@@ -69,6 +70,17 @@ func run(args []string) error {
 	client.SetQualificationFence(localhelper.Fence)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "receive-command" {
+		receipt, e := client.ReceiveCommand(ctx)
+		if e != nil {
+			return e
+		}
+		result := map[string]any{"received": receipt != nil}
+		if receipt != nil {
+			result["receipt"] = receipt
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
 	if args[0] == "qualification-recover" {
 		return client.RecoverQualification(ctx)
 	}

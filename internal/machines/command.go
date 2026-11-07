@@ -1,0 +1,64 @@
+package machines
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"regexp"
+	"time"
+)
+
+type Command struct {
+	Version           int             `json:"version"`
+	Action            string          `json:"action"`
+	MachineID         string          `json:"machine_id"`
+	OperationID       string          `json:"operation_id"`
+	AssignmentID      string          `json:"assignment_id"`
+	NodeID            string          `json:"node_id"`
+	NodeGeneration    string          `json:"node_generation_sha256"`
+	Epoch             int64           `json:"assignment_epoch"`
+	Generation        int64           `json:"generation"`
+	Template          TemplateSpec    `json:"template"`
+	Artifacts         json.RawMessage `json:"artifacts"`
+	ReservedVCPUs     int64           `json:"reserved_vcpus"`
+	ReservedMemoryMiB int64           `json:"reserved_memory_mib"`
+	ReservedDiskMiB   int64           `json:"reserved_disk_mib"`
+}
+
+var commandID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var commandHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (c Command) Valid() bool {
+	var a hostruntime.RuntimeArtifacts
+	if json.Unmarshal(c.Artifacts, &a) != nil || !a.Valid() {
+		return false
+	}
+	s := c.Template
+	return c.Version == 1 && c.Action == "machine.create" && commandID.MatchString(c.MachineID) && commandID.MatchString(c.OperationID) && commandID.MatchString(c.AssignmentID) && text(c.NodeID, 128) && commandHash.MatchString(c.NodeGeneration) && c.Epoch == 1 && c.Generation == 1 && text(s.Name, 128) && text(s.Pool, 128) && text(s.ArtifactPolicyID, 128) && s.VCPUs > 0 && s.VCPUs <= 1024 && s.MemoryMiB > 0 && s.MemoryMiB <= 1<<30 && s.OverheadMiB > 0 && s.OverheadMiB <= 1<<30 && s.DiskMiB > 0 && s.DiskMiB <= 1<<40 && s.SnapshotMiB > 0 && s.SnapshotMiB <= 1<<40 && c.ReservedVCPUs == s.VCPUs && c.ReservedMemoryMiB == s.MemoryMiB+s.OverheadMiB && c.ReservedDiskMiB == s.DiskMiB+s.SnapshotMiB
+}
+
+// SHA256 canonicalizes JSON object keys, including the nested artifact manifest.
+func (c Command) SHA256() string {
+	raw, _ := json.Marshal(c)
+	var value any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&value) != nil {
+		return ""
+	}
+	raw, _ = json.Marshal(value)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+type CommandReceipt struct {
+	OperationID   string    `json:"operation_id"`
+	AssignmentID  string    `json:"assignment_id"`
+	NodeID        string    `json:"node_id"`
+	CommandSHA256 string    `json:"command_sha256"`
+	ReceivedAt    time.Time `json:"received_at"`
+	Scope         string    `json:"scope"`
+	Executed      bool      `json:"executed"`
+}

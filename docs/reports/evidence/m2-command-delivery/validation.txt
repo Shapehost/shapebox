@@ -1,0 +1,27 @@
+Initial race command: go test -p 2 -race -tags=integration -count=1 ./internal/machines ./internal/httpapi ./internal/nodeclient ./migrations ./cmd/node-agent ./cmd/control-plane
+ok  	github.com/ccycv/agents-cloud/internal/machines	20.946s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	4.151s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	2.871s
+--- FAIL: TestTemporaryLedgerCannotShadowSelectedSchema (0.68s)
+    migrate_integration_test.go:179: persistent=1 temporary=0
+FAIL
+FAIL	github.com/ccycv/agents-cloud/migrations	12.391s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.012s
+?   	github.com/ccycv/agents-cloud/cmd/control-plane	[no test files]
+FAIL
+
+
+After correcting migration test version99 assertion: go test -p 2 -race -tags=integration -count=1 ./migrations
+ok  	github.com/ccycv/agents-cloud/migrations	6.481s
+{"id": "service-split-37aeca0a743b", "passed": true, "cleanup_verified": true}
+
+
+After parent-directory durability fix: go test -p 2 -race -tags=integration -count=1 ./internal/nodeclient ./cmd/node-agent
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	3.435s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.012s
+{"id": "service-split-9b2961ce0430", "passed": true, "cleanup_verified": true}
+
+
+Vet passed for machines/httpapi/nodeclient/migrations/cmd/node-agent/cmd/control-plane before durability fix; affected nodeclient/cmd/node-agent vet passed after fix.
+Final smoke command: python3 scripts/lab/service_split_smoke.py --runtime-smoke --restricted-network --auto-qualification --readiness-policy --machine-admission --command-delivery
+Final VM/local source hash agreement:183 files.
