@@ -1,0 +1,179 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+func text(s string, n int) bool { return len(s) > 0 && len(s) <= n && !strings.ContainsRune(s, 0) }
+func id() (string, error) {
+	var b [16]byte
+	_, e := rand.Read(b[:])
+	return hex.EncodeToString(b[:]), e
+}
+func admin(ctx context.Context, tx *sql.Tx, actor string) error {
+	var found string
+	e := tx.QueryRowContext(ctx, `SELECT id FROM auth_users WHERE id=$1 AND platform_admin AND disabled_at IS NULL FOR SHARE`, actor).Scan(&found)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	return e
+}
+func member(ctx context.Context, tx *sql.Tx, actor, project string, write bool) error {
+	var role string
+	e := tx.QueryRowContext(ctx, `SELECT m.role FROM project_memberships m JOIN auth_users u ON u.id=m.user_id JOIN projects p ON p.id=m.project_id WHERE u.id=$1 AND p.id=$2 AND u.disabled_at IS NULL FOR SHARE OF m,u,p`, actor, project).Scan(&role)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	if e != nil {
+		return e
+	}
+	if write && role != "owner" && role != "admin" && role != "operator" {
+		return ErrUnauthorized
+	}
+	return nil
+}
+func capacityValid(c Capacity) bool {
+	return c.VCPUs > 0 && c.VCPUs <= 1000000 && c.MemoryMiB > 0 && c.MemoryMiB <= 1<<40 && c.DiskMiB > 0 && c.DiskMiB <= 1<<40
+}
+func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
+	var q Quota
+	e := tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(vcpus),0),COALESCE(sum(memory_mib),0),COALESCE(sum(disk_mib),0) FROM machine_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB)
+	return q, e
+}
+func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Capacity) error {
+	if !text(actor, 128) || !text(node, 128) || !capacityValid(c) {
+		return ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return e
+	}
+	var n string
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&n); errors.Is(e, sql.ErrNoRows) {
+		return ErrInvalid
+	} else if e != nil {
+		return e
+	}
+	u, e := usage(ctx, tx, "node_id", node)
+	if e != nil {
+		return e
+	}
+	if c.VCPUs < u.VCPUs || c.MemoryMiB < u.MemoryMiB || c.DiskMiB < u.DiskMiB {
+		return ErrConflict
+	}
+	_, e = tx.ExecContext(ctx, `INSERT INTO node_capacities(node_id,vcpus,memory_mib,disk_mib,maintenance) VALUES($1,$2,$3,$4,$5) ON CONFLICT(node_id) DO UPDATE SET vcpus=EXCLUDED.vcpus,memory_mib=EXCLUDED.memory_mib,disk_mib=EXCLUDED.disk_mib,maintenance=EXCLUDED.maintenance`, node, c.VCPUs, c.MemoryMiB, c.DiskMiB, c.Maintenance)
+	if e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quota) error {
+	if !text(actor, 128) || !text(project, 128) || !text(q.Pool, 128) || q.Machines < 1 || q.Machines > 1000000 || !capacityValid(Capacity{VCPUs: q.VCPUs, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB}) {
+		return ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return e
+	}
+	// Existing row is the admission lock; advisory lock serializes first creation.
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-quota:"+project); e != nil {
+		return e
+	}
+	var existingPool string
+	e = tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&existingPool)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return e
+	}
+	u, e := usage(ctx, tx, "project_id", project)
+	if e != nil {
+		return e
+	}
+	if u.Machines > 0 && existingPool != q.Pool {
+		return ErrConflict
+	}
+	if q.Machines < u.Machines || q.VCPUs < u.VCPUs || q.MemoryMiB < u.MemoryMiB || q.DiskMiB < u.DiskMiB {
+		return ErrConflict
+	}
+	_, e = tx.ExecContext(ctx, `INSERT INTO project_quotas(project_id,machines,vcpus,memory_mib,disk_mib,pool) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(project_id) DO UPDATE SET machines=EXCLUDED.machines,vcpus=EXCLUDED.vcpus,memory_mib=EXCLUDED.memory_mib,disk_mib=EXCLUDED.disk_mib,pool=EXCLUDED.pool`, project, q.Machines, q.VCPUs, q.MemoryMiB, q.DiskMiB, q.Pool)
+	if e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+const templateColumns = "id,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,created_at"
+
+type scanner interface{ Scan(...any) error }
+
+func scanTemplate(row scanner) (Template, error) {
+	var t Template
+	e := row.Scan(&t.ID, &t.Spec.Name, &t.Spec.Pool, &t.Spec.ArtifactPolicyID, &t.Spec.VCPUs, &t.Spec.MemoryMiB, &t.Spec.OverheadMiB, &t.Spec.DiskMiB, &t.Spec.SnapshotMiB, &t.CreatedAt)
+	return t, e
+}
+func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec TemplateSpec) (Template, bool, error) {
+	var empty Template
+	if !text(actor, 128) || !text(key, 256) || !text(spec.Name, 128) || !text(spec.Pool, 128) || !text(spec.ArtifactPolicyID, 128) || spec.VCPUs < 1 || spec.VCPUs > 1024 || spec.MemoryMiB < 1 || spec.MemoryMiB > 1<<30 || spec.OverheadMiB <= 0 || spec.OverheadMiB > 1<<30 || spec.DiskMiB < 1 || spec.DiskMiB > 1<<40 || spec.SnapshotMiB <= 0 || spec.SnapshotMiB > 1<<40 {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return empty, false, e
+	}
+	raw, _ := json.Marshal(spec)
+	hash := sha256.Sum256(raw)
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-template:"+actor+":"+key); e != nil {
+		return empty, false, e
+	}
+	var old []byte
+	e = tx.QueryRowContext(ctx, `SELECT request_sha256 FROM machine_templates WHERE issuer_user_id=$1 AND request_key=$2`, actor, key).Scan(&old)
+	if e == nil {
+		if !bytes.Equal(old, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		t, e := scanTemplate(tx.QueryRowContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE issuer_user_id=$1 AND request_key=$2`, actor, key))
+		if e != nil {
+			return empty, false, e
+		}
+		return t, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	var policy string
+	e = tx.QueryRowContext(ctx, `SELECT id FROM node_artifact_policies WHERE id=$1 AND pool=$2 AND revoked_at IS NULL FOR SHARE`, spec.ArtifactPolicyID, spec.Pool).Scan(&policy)
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrInvalid
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	identifier, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	t, e := scanTemplate(tx.QueryRowContext(ctx, `INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING `+templateColumns, identifier, actor, key, hash[:], spec.Name, spec.Pool, spec.ArtifactPolicyID, spec.VCPUs, spec.MemoryMiB, spec.OverheadMiB, spec.DiskMiB, spec.SnapshotMiB))
+	if e != nil {
+		return empty, false, e
+	}
+	return t, false, tx.Commit()
+}

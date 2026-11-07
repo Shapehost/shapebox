@@ -36,8 +36,10 @@ def main():
     parser.add_argument('--journal-inspection',action='store_true')
     parser.add_argument('--qualification-recovery',action='store_true')
     parser.add_argument('--qualification-fencing',action='store_true')
+    parser.add_argument('--machine-admission',action='store_true')
     options=parser.parse_args()
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
+    if options.machine_admission and not options.readiness_policy:parser.error('--machine-admission requires readiness policy')
     if options.qualification_fencing and not options.qualification_recovery:parser.error('--qualification-fencing requires qualification recovery')
     if options.qualification_recovery and not options.auto_qualification:parser.error('--qualification-recovery requires automatic qualification')
     if options.journal_inspection and not options.runtime_smoke:parser.error('--journal-inspection requires runtime smoke')
@@ -324,11 +326,44 @@ def main():
             wait_inventory(3)
             status,ready=request('/v1/nodes')
             require(status==200 and ready['nodes'][0]['state']=='Ready','Ready heartbeat failed')
+            if options.machine_admission:
+                status,projects=request('/v1/projects');require(status==200 and len(projects['projects'])==1,'Project discovery failed')
+                project=projects['projects'][0]['id'];node_id=ready['nodes'][0]['id']
+                capacity={'vcpus':2,'memory_mib':2048,'disk_mib':8192,'maintenance':False}
+                quota={'pool':'lab','machines':3,'vcpus':3,'memory_mib':2304,'disk_mib':2304}
+                require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Capacity configuration failed')
+                require(request('/v1/project-quotas/'+project,quota,admin=True)[0]==204,'Quota configuration failed')
+                spec={'name':'lab-linux','pool':policy['pool'],'artifact_policy_id':policy['id'],'vcpus':1,'memory_mib':512,'overhead_mib':256,'disk_mib':256,'snapshot_mib':512}
+                status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec},admin=True)
+                require(status==200,'Template registration failed')
+                machines_endpoint='/v1/projects/'+project+'/machines'
+                create={'key':secrets.token_hex(16),'template_id':template['template']['id']}
+                require(request(machines_endpoint,create,admin=True,omit_csrf=True)[0]==403,'Admission bypassed CSRF')
+                status,admitted=request(machines_endpoint,create,admin=True)
+                require(status==202 and not admitted['replayed'] and admitted['machine']['observed_state']=='pending' and admitted['machine']['desired_state']=='running','Admission overstated runtime')
+                status,replayed_machine=request(machines_endpoint,create,admin=True)
+                require(status==202 and replayed_machine['replayed'] and replayed_machine['machine']==admitted['machine'],'Admission replay changed')
+                status,second=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)
+                require(status==202,'Second capacity admission failed')
+                status,denied=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)
+                require(status==409 and denied.get('error')=='no_capacity','CPU capacity overcommitted')
+                smaller=dict(capacity);smaller['vcpus']=1
+                require(request('/v1/node-capacities/'+node_id,smaller,admin=True)[0]==409,'Budget decreased below reservation')
+                status,listed=request(machines_endpoint);require(status==200 and len(listed['machines'])==2,'Machine inventory mismatch')
+                capacity.update(vcpus=3,memory_mib=2304,maintenance=True)
+                require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Maintenance configuration failed')
+                require(request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)[0]==409,'Maintenance admitted machine')
+                capacity['maintenance']=False
+                require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Maintenance clear failed')
+                result['machine_admission']={'template':template,'first':admitted,'second':second,'inventory':listed,'capacity_denied':True,'maintenance_denied':True,'budget_lowering_denied':True,'csrf_required':True}
             require(request(endpoint+'/'+policy['id']+'/revoke',{},admin=True)[0]==204,'Policy revoke failed')
             status,demoted=request('/v1/nodes')
             require(status==200 and demoted['nodes'][0]['state']=='Validating' and demoted['nodes'][0]['linux_smoke_current'],'Policy revoke did not immediately demote')
             status,replayed=request(endpoint,approval,admin=True)
             require(status==200 and replayed.get('revoked_at'),'Replay reactivated policy')
+            if options.machine_admission:
+                require(request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)[0]==409,'Revoked policy admitted machine')
+                result['machine_admission']['revoked_policy_denied']=True
             result['artifact_policy']={'approval':policy,'ready':ready['nodes'][0],'demoted':demoted['nodes'][0],
                                       'csrf_required':True,'machine_approval_denied':True,'replay_did_not_reactivate':True}
 

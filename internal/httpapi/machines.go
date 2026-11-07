@@ -1,0 +1,110 @@
+package httpapi
+
+import (
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"net/http"
+	"strings"
+)
+
+func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
+	path := r.URL.Path
+	adminCapacity := strings.HasPrefix(path, "/v1/node-capacities/")
+	adminQuota := strings.HasPrefix(path, "/v1/project-quotas/")
+	template := path == "/v1/machine-templates"
+	parts := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
+	projectMachines := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 2 && parts[0] != "" && parts[1] == "machines"
+	if !adminCapacity && !adminQuota && !template && !projectMachines {
+		return false
+	}
+	if h.machines == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	switch {
+	case adminCapacity && r.Method == http.MethodPost:
+		id := strings.TrimPrefix(path, "/v1/node-capacities/")
+		if id == "" || strings.Contains(id, "/") {
+			failure(w, 404, "not_found")
+			return true
+		}
+		var input machines.Capacity
+		if !decode(w, r, &input) {
+			return true
+		}
+		if err := h.machines.ConfigureCapacity(r.Context(), actor, id, input); err != nil {
+			machineError(w, err)
+			return true
+		}
+		w.WriteHeader(204)
+	case adminQuota && r.Method == http.MethodPost:
+		id := strings.TrimPrefix(path, "/v1/project-quotas/")
+		if id == "" || strings.Contains(id, "/") {
+			failure(w, 404, "not_found")
+			return true
+		}
+		var input machines.Quota
+		if !decode(w, r, &input) {
+			return true
+		}
+		if err := h.machines.ConfigureQuota(r.Context(), actor, id, input); err != nil {
+			machineError(w, err)
+			return true
+		}
+		w.WriteHeader(204)
+	case template && r.Method == http.MethodPost:
+		var input struct {
+			Key  string                `json:"key"`
+			Spec machines.TemplateSpec `json:"spec"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		t, replayed, err := h.machines.RegisterTemplate(r.Context(), actor, input.Key, input.Spec)
+		if err != nil {
+			machineError(w, err)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"template": t, "replayed": replayed})
+	case projectMachines && r.Method == http.MethodPost:
+		var input struct {
+			Key        string `json:"key"`
+			TemplateID string `json:"template_id"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		m, replayed, err := h.machines.Create(r.Context(), actor, parts[0], input.Key, input.TemplateID)
+		if err != nil {
+			machineError(w, err)
+			return true
+		}
+		writeJSON(w, 202, map[string]any{"machine": m, "replayed": replayed})
+	case projectMachines && r.Method == http.MethodGet:
+		list, err := h.machines.List(r.Context(), actor, parts[0])
+		if err != nil {
+			machineError(w, err)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"machines": list})
+	default:
+		failure(w, 405, "method_not_allowed")
+	}
+	return true
+}
+func machineError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, machines.ErrInvalid):
+		failure(w, 400, "invalid_request")
+	case errors.Is(err, machines.ErrUnauthorized):
+		failure(w, 403, "unauthorized")
+	case errors.Is(err, machines.ErrConflict):
+		failure(w, 409, "conflict")
+	case errors.Is(err, machines.ErrQuotaExceeded):
+		failure(w, 409, "quota_exceeded")
+	case errors.Is(err, machines.ErrNoCapacity):
+		failure(w, 409, "no_capacity")
+	default:
+		failure(w, 503, "temporarily_unavailable")
+	}
+}

@@ -1,0 +1,108 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
+	db, ctx := httpDatabase(t)
+	svc := auth.NewService(db)
+	token, e := auth.GenerateToken()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = svc.IssueBootstrap(ctx, token, time.Minute); e != nil {
+		t.Fatal(e)
+	}
+	admin, e := svc.RedeemBootstrap(ctx, token, "machine-admin@example.test", "long machine test password", "Lab")
+	if e != nil {
+		t.Fatal(e)
+	}
+	projects, e := svc.Projects(ctx, admin.SessionToken)
+	if e != nil || len(projects) != 1 {
+		t.Fatal(projects, e)
+	}
+	project := projects[0].ID
+	if _, e = db.ExecContext(ctx, `INSERT INTO auth_users(id,email,password_hash) SELECT 'machine-viewer','machine-viewer@example.test',password_hash FROM auth_users WHERE id=$1`, admin.User.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'machine-viewer','viewer')`, project); e != nil {
+		t.Fatal(e)
+	}
+	viewer, e := svc.Login(ctx, "machine-viewer@example.test", "long machine test password")
+	if e != nil {
+		t.Fatal(e)
+	}
+	server := httptest.NewUnstartedServer(nil)
+	origin := "https://" + server.Listener.Addr().String()
+	handler, e := NewWithMachines(svc, config.Config{Listen: server.Listener.Addr().String(), ExternalOrigin: origin, DatabaseURLFile: "/unused", TLSCertFile: "/unused", TLSKeyFile: "/unused"}, nil, machines.NewStore(db))
+	if e != nil {
+		t.Fatal(e)
+	}
+	server.Config.Handler = handler
+	server.StartTLS()
+	defer server.Close()
+	request := func(method, path string, body any, session, csrf string) int {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		r, e := http.NewRequestWithContext(ctx, method, origin+path, bytes.NewReader(raw))
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+		if session != "" {
+			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: session})
+		}
+		if csrf != "" {
+			r.Header.Set("X-CSRF-Token", csrf)
+		}
+		response, e := server.Client().Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer response.Body.Close()
+		return response.StatusCode
+	}
+	path := "/v1/projects/" + project + "/machines"
+	create := map[string]string{"key": "request", "template_id": "missing"}
+	if status := request("POST", path, create, "", ""); status != 401 {
+		t.Fatal(status)
+	}
+	if status := request("POST", path, create, admin.SessionToken, ""); status != 403 {
+		t.Fatal(status)
+	}
+	if status := request("POST", path, create, viewer.SessionToken, viewer.CSRFToken); status != 403 {
+		t.Fatal(status)
+	}
+	if status := request("GET", path, nil, viewer.SessionToken, ""); status != 200 {
+		t.Fatal(status)
+	}
+	if status := request("GET", "/v1/projects/foreign/machines", nil, viewer.SessionToken, ""); status != 403 {
+		t.Fatal(status)
+	}
+	quota := machines.Quota{Pool: "lab", Machines: 2, VCPUs: 2, MemoryMiB: 2048, DiskMiB: 4096}
+	if status := request("POST", "/v1/project-quotas/"+project, quota, viewer.SessionToken, viewer.CSRFToken); status != 403 {
+		t.Fatal(status)
+	}
+	if status := request("POST", "/v1/project-quotas/"+project, quota, admin.SessionToken, admin.CSRFToken); status != 204 {
+		t.Fatal(status)
+	}
+	if status := request("POST", path, map[string]string{"key": "request", "template_id": "missing", "node_id": "untrusted"}, admin.SessionToken, admin.CSRFToken); status != 400 {
+		t.Fatal(status)
+	}
+	var count int
+	if e = db.QueryRowContext(ctx, "SELECT count(*) FROM machines").Scan(&count); e != nil || count != 0 {
+		t.Fatal(count, e)
+	}
+}

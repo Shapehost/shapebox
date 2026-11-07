@@ -22,6 +22,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/httpapi"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -86,9 +87,9 @@ func run() error {
 	}
 	var handler http.Handler
 	if nodeStore != nil {
-		handler, err = httpapi.New(auth.NewService(db), cfg, nodeStore)
+		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machines.NewStore(db))
 	} else {
-		handler, err = httpapi.New(auth.NewService(db), cfg)
+		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nil, machines.NewStore(db))
 	}
 	if err != nil {
 		return errors.New("invalid HTTP configuration")
