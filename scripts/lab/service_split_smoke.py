@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Disposable real-process TLS enrollment test, only in agents-cloud-m0-01."""
+import argparse
 import hashlib
 import http.cookiejar
 import json
@@ -26,6 +27,10 @@ def require(value, message):
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--runtime-smoke',action='store_true')
+    options=parser.parse_args()
+    runtime_fixture=None
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
     dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
     require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
@@ -69,7 +74,7 @@ def main():
     started = time.monotonic()
 
     def command(*args, check=True):
-        completed = subprocess.run(args, capture_output=True, timeout=30)
+        completed = subprocess.run(args, capture_output=True, timeout=45)
         if check:
             if completed.returncode != 0:
                 result.setdefault('command_failures', []).append({'program': Path(args[0]).name, 'exit_code': completed.returncode, 'stderr': completed.stderr.decode(errors='replace')[:2048]})
@@ -180,7 +185,12 @@ def main():
             'node_config_file': str(work / 'node.json'), 'min_memory_bytes': 1024**3,
             'min_disk_bytes': 4 * 1024**3, 'enable_service': False}
         private('preflight.json', json.dumps(install_cfg))
-        private('installer.json',json.dumps({'installer':install_cfg,'helper_preflight_file':str(work/'preflight.json')}))
+        split_config={'installer':install_cfg,'helper_preflight_file':str(work/'preflight.json')}
+        if options.runtime_smoke:
+            from managed_smoke import ManagedSmoke
+            runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent')
+            split_config['smoke_profile_file']=runtime_fixture.prepare()
+        private('installer.json',json.dumps(split_config))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
         # A foreign fixed root must be rejected before recording or applying changes.
@@ -220,7 +230,7 @@ def main():
         result['agent_uid']=61002;result['agent_effective_capabilities']=0;result['helper_uid']=0;result['data_root_mode']='0700'
         def as_agent(*args):
             def demote():os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
-            return subprocess.run(args,capture_output=True,timeout=40,preexec_fn=demote)
+            return subprocess.run(args,capture_output=True,timeout=130,preexec_fn=demote,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C"})
         for protected in ['/etc/agents-cloud-services',str(work/'ticket'),'/var/lib/agents-cloud']:
             require(as_agent('/usr/bin/test','-r',protected).returncode!=0,'Agent can read root-only input')
         result['root_inputs_denied']=True
@@ -228,7 +238,7 @@ def main():
         doctor=as_agent(str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock')
         require(doctor.returncode==0,'Dedicated agent cannot authenticate helper')
         def other_uid():os.setgroups([61002]);os.setgid(61002);os.setuid(61003)
-        denied=subprocess.run([str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock'],capture_output=True,timeout=10,preexec_fn=other_uid)
+        denied=subprocess.run([str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock'],capture_output=True,timeout=10,preexec_fn=other_uid,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C"})
         require(denied.returncode!=0,'Other UID with socket group was accepted')
         result['exact_helper_peer_uid_verified']=True
 
@@ -286,6 +296,8 @@ def main():
         require(status == 200 and inventory['nodes'][0]['state'] == 'Revoked' and inventory['nodes'][0]['sequence'] == 2, 'Revoked inventory changed')
         result['revoked_heartbeat_http_status'] = 403
         result['revoked_inventory'] = inventory['nodes'][0]
+        if runtime_fixture is not None:
+            result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command)
         result['passed'] = True
     except BaseException as error:
         result['error'] = str(error)
@@ -313,6 +325,9 @@ def main():
                         shutil.rmtree(path)
                 command('systemctl','daemon-reload')
                 command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
+            except BaseException as error:failures.append(str(error))
+        if runtime_fixture is not None:
+            try:runtime_fixture.cleanup(report)
             except BaseException as error:failures.append(str(error))
         if account_created:
             try:command('userdel','agents-cloud')
