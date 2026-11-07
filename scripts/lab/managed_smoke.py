@@ -64,6 +64,11 @@ class ManagedSmoke:
         require(first.returncode==0,'Managed helper smoke failed')
         receipt=json.loads(first.stdout)
         require(receipt['receipt']['success'] and receipt['receipt']['evidence']['cleanup_verified'] and not receipt['ready'],'Managed smoke did not clean or overstated readiness')
+        bound=receipt['receipt']
+        generation=bound.get('host_generation',{})
+        require(bound['version']==2 and generation.get('version')==1 and generation.get('boot_id')==Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'Smoke generation not bound to current lab boot')
+        require(generation.get('helper_sha256')==digest(binary) and generation.get('profile_sha256')==bound['profile_sha256'],'Smoke generation binary/profile mismatch')
+        require(bound['evidence'].get('cgroup_limits')=={'memory.max':'805306368','cpu.max':'100000 100000','pids.max':'64'},'Missing effective resource limits')
         if self.restricted_network:
             network=receipt['receipt']['evidence'].get('network',{})
             require(network.get('mode')=='restricted_ipv4_egress' and all(network.get(k) for k in ['dns','http','tcp_443','private_denied','metadata_denied','gateway_denied','other_port_denied','spoofed_ip_denied','spoofed_mac_denied','ipv6_denied']),'Network qualification incomplete')
