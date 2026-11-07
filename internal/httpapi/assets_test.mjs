@@ -67,3 +67,11 @@ test('new ticket request invalidates an older in-flight retry response',async()=
  release({id:'old-ticket',pool:'lab',token_available:true,token:'old-secret',expires_at:'2030-01-01'});await retry;
  assert.equal(a.get('ticket-secret').value,'new-secret');assert.match(a.get('ticket-summary').textContent,/new-ticket/);assert.doesNotMatch(a.get('ticket-summary').textContent,/old-ticket/);
 });
+
+test('Ready host text limits the claim to Linux microVM checks',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ a.responses.push(ok({nodes:[{id:'node',pool:'lab',state:'Ready',readiness_scope:'linux_microvm',sequence:3,capabilities:{},last_heartbeat:null,certificate_expires_at:'2030-01-01'}]}));
+ await a.run('refreshNodes()');
+ const text=element=>[element.textContent,...element.children.map(text)].join(' ');
+ assert.match(text(a.get('nodes')),/Ready — Linux microVM checks passed/);
+});

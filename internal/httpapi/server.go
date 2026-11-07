@@ -172,7 +172,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {

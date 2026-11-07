@@ -40,7 +40,7 @@ func TestObserveHostGenerationStable(t *testing.T) {
 		t.Fatal(e)
 	}
 	b, e := observeHostGeneration(context.Background(), p)
-	if e != nil || a != b || !a.valid() {
+	if e != nil || a.hash() != b.hash() || !a.valid() {
 		t.Fatal("unstable live host generation", a, b, e)
 	}
 }

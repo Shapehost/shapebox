@@ -74,7 +74,7 @@ func TestConcurrentApplyAndReplay(t *testing.T) {
 	}
 	var count int
 	var checksum string
-	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=6) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 6 || checksum != SHA256 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=7) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 7 || checksum != SHA256 {
 		t.Fatalf("migration ledger: %d %s %v", count, checksum, err)
 	}
 	if _, err := db.ExecContext(ctx, "SELECT 1 FROM operations; SELECT 1 FROM outbox_events"); err != nil {
@@ -314,5 +314,58 @@ func TestUpgradeVersionTwoAddsAuthWithoutChangingOperations(t *testing.T) {
 	}
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes(t *testing.T) {
+	db, ctx := testDatabase(t)
+	prior := []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", Version6SHA256, qualificationSQL}}
+	if err := apply(ctx, db, prior); err != nil {
+		t.Fatal(err)
+	}
+	statements := []string{
+		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_sequence,capabilities,last_heartbeat_at,reported_generation,qualification_epoch) VALUES('upgrade-node','lab','123',decode(repeat('ab',32),'hex'),clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour',17,'{"os":"linux","reported_only":true}',clock_timestamp(),repeat('a',64),3)`,
+		`INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) SELECT cert_fingerprint,id,cert_serial,decode('1234','hex'),cert_not_before,cert_not_after,'active' FROM nodes WHERE id='upgrade-node'`,
+		`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES(repeat('b',32),'upgrade-node',repeat('c',32),3,repeat('a',64),repeat('d',64),jsonb_build_object('host_generation',jsonb_build_object('preflight_policy_sha256',repeat('e',64),'artifacts',jsonb_build_object('architecture','amd64','helper',repeat('1',64),'firecracker',repeat('2',64),'jailer',repeat('3',64),'kernel',repeat('4',64),'rootfs',repeat('5',64),'data_disk',repeat('6',64))),'evidence',jsonb_build_object('storage',jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true))),clock_timestamp(),clock_timestamp()+interval '30 minutes')`,
+		`UPDATE nodes SET qualification_id=repeat('b',32),qualification_valid_until=clock_timestamp()+interval '30 minutes' WHERE id='upgrade-node'`,
+	}
+	for _, statement := range statements {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func() [3]string {
+		t.Helper()
+		var rows [3]string
+		for i, query := range []string{`SELECT to_jsonb(n)::text FROM nodes n WHERE id='upgrade-node'`, `SELECT to_jsonb(c)::text FROM node_certificates c WHERE node_id='upgrade-node'`, `SELECT to_jsonb(q)::text FROM node_qualifications q WHERE node_id='upgrade-node'`} {
+			if err := db.QueryRowContext(ctx, query).Scan(&rows[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rows
+	}
+	before := snapshot()
+	for iteration := 0; iteration < 2; iteration++ {
+		if err := Apply(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		if after := snapshot(); after != before {
+			t.Fatal("upgrade or replay changed existing node, certificate, or qualification records")
+		}
+		var state, scope string
+		var current, approved bool
+		if err := db.QueryRowContext(ctx, `SELECT state,readiness_scope,linux_smoke_current,artifact_policy_approved FROM node_inventory WHERE id='upgrade-node'`).Scan(&state, &scope, &current, &approved); err != nil {
+			t.Fatal(err)
+		}
+		if state != "Validating" || scope != "" || !current || approved {
+			t.Fatalf("unexpected upgrade inventory: state=%s scope=%s current=%v approved=%v", state, scope, current, approved)
+		}
+		var policies int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_artifact_policies`).Scan(&policies); err != nil {
+			t.Fatal(err)
+		}
+		if policies != 0 {
+			t.Fatal("upgrade manufactured artifact approvals", policies)
+		}
 	}
 }
