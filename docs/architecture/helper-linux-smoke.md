@@ -25,3 +25,7 @@ Trusted profiles may set `restricted_network: true` to require bounded DNS/publi
 ## Version-2 host-generation receipts
 
 New receipts bind the observed boot, CPU/kernel, running helper, profile and workspace identity before and after the smoke. Exact replay requires that same generation; legacy version-1 records are historical only and require a new operation for qualification. Effective cgroup limits are recorded and required for success. See the [generation report and acceptance boundaries](../reports/m1-host-generation-2026-11-07.md). This local binding does not grant node readiness or migration compatibility.
+
+## Fresh preflight binding
+
+Helper qualification includes a stable preflight-policy digest and rechecks mandatory observations before allocation and after cleanup. Historical unbound smoke receipts remain readable but do not satisfy current control-plane qualification. [Exact binding and remaining gates](../reports/m1-preflight-binding-2026-11-07.md).

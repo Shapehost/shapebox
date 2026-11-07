@@ -135,3 +135,21 @@ func TestCorruptGenerationBlocksWorkspace(t *testing.T) {
 		t.Fatal("corrupt receipt did not block launch")
 	}
 }
+
+func TestPolicyChangeDuringSmokeFailsReceipt(t *testing.T) {
+	p, f := fixture(t)
+	calls := 0
+	observe := func(ctx context.Context, p Profile) (HostGeneration, error) {
+		g, e := fixedGeneration(ctx, p)
+		calls++
+		g.PreflightPolicySHA256 = profileHash(p)
+		if calls > 1 {
+			g.PreflightPolicySHA256 = profileHash(Profile{})
+		}
+		return g, e
+	}
+	r, e := run(context.Background(), p, testID, f, observe)
+	if e != nil || r.Success || !r.Evidence.CleanupVerified {
+		t.Fatal(r, e)
+	}
+}

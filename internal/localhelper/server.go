@@ -44,6 +44,13 @@ func Serve(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
+	policy := func(ctx context.Context) (string, error) {
+		snapshot, e := installer.Observe(ctx, config)
+		if e != nil {
+			return "", e
+		}
+		return preflightPolicy(config, snapshot)
+	}
 	var smoke smokeOperation
 	var generation generationOperation
 	if c.SmokeProfileFile != "" {
@@ -52,10 +59,10 @@ func Serve(ctx context.Context, c Config) error {
 			return err
 		}
 		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
-			return hostruntime.ObserveGeneration(ctx, profile)
+			return hostruntime.ObserveGenerationWithPolicy(ctx, profile, policy)
 		}
 		smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
-			return hostruntime.Run(ctx, profile, id)
+			return hostruntime.RunWithPolicy(ctx, profile, id, policy)
 		}
 	}
 	return serveWithSmoke(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation)
