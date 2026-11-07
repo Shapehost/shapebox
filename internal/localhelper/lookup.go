@@ -17,6 +17,7 @@ type LookupResponse struct {
 	Scope       string               `json:"scope"`
 	Ready       bool                 `json:"ready"`
 	OperationID string               `json:"operation_id"`
+	Fenced      bool                 `json:"fenced"`
 	Found       bool                 `json:"found"`
 	Receipt     *hostruntime.Receipt `json:"receipt,omitempty"`
 }
@@ -37,6 +38,8 @@ func serveLookup(w http.ResponseWriter, r *http.Request, lookup smokeOperation) 
 	out := LookupResponse{Version: ProtocolVersion, Scope: LookupScope, OperationID: id}
 	switch {
 	case errors.Is(err, hostruntime.ErrNotFound):
+	case errors.Is(err, hostruntime.ErrFenced):
+		out.Fenced = true
 	case err != nil:
 		http.Error(w, "journal unavailable; inspection required", 409)
 		return
@@ -58,7 +61,7 @@ func Lookup(ctx context.Context, path, id string) (LookupResponse, error) {
 	if err := helperRequest(ctx, path, 0, 15*time.Second, http.MethodGet, "/v1/linux-smoke/receipts/"+id, nil, &out); err != nil {
 		return out, err
 	}
-	if out.Version != ProtocolVersion || out.Scope != LookupScope || out.Ready || out.OperationID != id || out.Found != (out.Receipt != nil) {
+	if out.Version != ProtocolVersion || out.Scope != LookupScope || out.Ready || out.OperationID != id || out.Found != (out.Receipt != nil) || (out.Fenced && out.Found) {
 		return LookupResponse{}, errors.New("invalid history response")
 	}
 	if r := out.Receipt; r != nil {

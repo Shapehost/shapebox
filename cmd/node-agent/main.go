@@ -21,7 +21,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect") {
+	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
 	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover") {
@@ -66,6 +66,7 @@ func run(args []string) error {
 		}
 		return *r.Receipt, r.Found, nil
 	})
+	client.SetQualificationFence(localhelper.Fence)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if args[0] == "qualification-recover" {

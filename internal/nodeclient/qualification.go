@@ -33,14 +33,15 @@ type qualificationAccepted struct {
 	Ready            bool      `json:"ready"`
 }
 type qualificationProgress struct {
-	RetirementKey string                  `json:"retirement_key,omitempty"`
-	Retirement    *qualificationStatus    `json:"retirement,omitempty"`
-	Key           string                  `json:"key"`
-	Generation    string                  `json:"generation"`
-	Challenge     *qualificationChallenge `json:"challenge,omitempty"`
-	Started       bool                    `json:"started"`
-	Receipt       *hostruntime.Receipt    `json:"receipt,omitempty"`
-	Accepted      *qualificationAccepted  `json:"accepted,omitempty"`
+	Fence         *hostruntime.FenceReceipt `json:"fence,omitempty"`
+	RetirementKey string                    `json:"retirement_key,omitempty"`
+	Retirement    *qualificationStatus      `json:"retirement,omitempty"`
+	Key           string                    `json:"key"`
+	Generation    string                    `json:"generation"`
+	Challenge     *qualificationChallenge   `json:"challenge,omitempty"`
+	Started       bool                      `json:"started"`
+	Receipt       *hostruntime.Receipt      `json:"receipt,omitempty"`
+	Accepted      *qualificationAccepted    `json:"accepted,omitempty"`
 }
 
 var qualificationHex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -74,13 +75,18 @@ func (c *Client) validateQualification() error {
 	}
 	q := p.Challenge
 	if q == nil {
-		if p.Started || p.Receipt != nil || p.Accepted != nil {
+		if p.Started || p.Receipt != nil || p.Accepted != nil || p.Fence != nil {
 			return bad
 		}
 		return nil
 	}
 	if !qualificationHex32.MatchString(q.ID) || q.NodeID != c.state.NodeID || q.Epoch < 1 || q.GenerationSHA256 != p.Generation || q.IssuedAt.IsZero() || !q.ExpiresAt.After(q.IssuedAt) || q.ExpiresAt.Sub(q.IssuedAt) > 6*time.Minute {
 		return bad
+	}
+	if p.Fence != nil {
+		if !p.Started || p.Receipt != nil || p.Accepted != nil || p.RetirementKey == "" || !validQualificationFence(*p.Fence, q.ID) {
+			return bad
+		}
 	}
 	if p.Receipt != nil {
 		r := p.Receipt

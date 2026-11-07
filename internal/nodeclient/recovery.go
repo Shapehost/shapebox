@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+type QualificationFence func(context.Context, string, string) (hostruntime.FenceReceipt, error)
+
 type QualificationLookup func(context.Context, string, string) (hostruntime.Receipt, bool, error)
 type qualificationStatus struct {
 	Found         bool                    `json:"found"`
@@ -28,6 +30,15 @@ func (c *Client) SetQualificationLookup(lookup QualificationLookup) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.qualificationLookup = lookup
+}
+
+func (c *Client) SetQualificationFence(fence QualificationFence) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.qualificationFence = fence
+}
+func validQualificationFence(f hostruntime.FenceReceipt, id string) bool {
+	return f.Valid() && f.OperationID == id
 }
 
 // RecoverQualification retires only an exact, safely completed or never-started
@@ -78,7 +89,10 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 	if e := c.save(); e != nil {
 		return e
 	}
-	if p.Started && p.Receipt == nil {
+	if p.Fence != nil && status.Accepted != nil {
+		return errors.New("accepted qualification contradicts durable absence fence")
+	}
+	if p.Started && p.Receipt == nil && p.Fence == nil {
 		if c.qualificationLookup == nil {
 			return errors.New("qualification history lookup required")
 		}
@@ -87,9 +101,23 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 			return e
 		}
 		if !found {
-			return errors.New("started qualification has no authoritative completed receipt; progress retained")
+			if status.Accepted != nil {
+				return errors.New("accepted qualification has no completed helper receipt; progress retained")
+			}
+			if c.qualificationFence == nil {
+				return errors.New("started qualification has no authoritative completed receipt; durable fence required")
+			}
+			fence, e := c.qualificationFence(ctx, c.cfg.HelperSocket, q.ID)
+			if e != nil {
+				return e
+			}
+			if !validQualificationFence(fence, q.ID) {
+				return errors.New("invalid helper fence proof")
+			}
+			p.Fence = &fence
+		} else {
+			p.Receipt = &receipt
 		}
-		p.Receipt = &receipt
 		if e = c.validateQualification(); e != nil {
 			return e
 		}

@@ -35,8 +35,10 @@ def main():
     parser.add_argument('--readiness-policy',action='store_true')
     parser.add_argument('--journal-inspection',action='store_true')
     parser.add_argument('--qualification-recovery',action='store_true')
+    parser.add_argument('--qualification-fencing',action='store_true')
     options=parser.parse_args()
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
+    if options.qualification_fencing and not options.qualification_recovery:parser.error('--qualification-fencing requires qualification recovery')
     if options.qualification_recovery and not options.auto_qualification:parser.error('--qualification-recovery requires automatic qualification')
     if options.journal_inspection and not options.runtime_smoke:parser.error('--journal-inspection requires runtime smoke')
     if options.readiness_policy and not options.auto_qualification:parser.error('--readiness-policy requires automatic qualification')
@@ -381,6 +383,45 @@ def main():
             require(fresh['key']!=old['key'] and fresh['challenge']['id']!=old['challenge']['id'],'Recovery reused operation identity')
             require(json.loads(archive_path.read_text())==archive,'Fresh qualification altered archive')
             result['qualification_recovery']={'archive':archive,'retired':retired,'fresh':fresh,'late_acceptance_denied':True,'fresh_identity_verified':True}
+            if options.qualification_fencing:
+                key=secrets.token_hex(16)
+                generation=fresh['generation']
+                status,challenge=request('/v1/nodes/qualification/challenge',{'key':key,'generation_sha256':generation},opener=revoked)
+                require(status==200,'Absent-operation challenge failed')
+                pending=json.loads(state_path.read_text())
+                pending['qualification']={'key':key,'generation':generation,'challenge':challenge,'started':True}
+                state_path.write_text(json.dumps(pending));state_path.chmod(0o600);os.chown(state_path,61002,61002)
+                try:
+                    unit_path.write_text(recovery_unit);command('systemctl','daemon-reload')
+                    command('systemctl','reset-failed','agents-cloud-node.service',check=False)
+                    command('systemctl','start','agents-cloud-node.service')
+                finally:
+                    command('systemctl','stop','agents-cloud-node.service',check=False)
+                    unit_path.write_text(original_unit);command('systemctl','daemon-reload')
+                require(not json.loads(state_path.read_text()).get('qualification'),'Fenced progress remained active')
+                fenced_archive=json.loads((state_path.parent/'qualification-history'/(key+'.json')).read_text())
+                fence=fenced_archive['progress']['fence']
+                require(fence['operation_id']==challenge['id'] and not fence['ready'],'Fence archive identity mismatch')
+                command('systemctl','restart','agents-cloud-helper.service')
+                delayed=as_agent(str(installed),'smoke','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+                require(delayed.returncode!=0,'Delayed fenced operation launched')
+                inspected=as_agent(str(installed),'smoke-inspect','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+                require(inspected.returncode==0 and json.loads(inspected.stdout)['fenced'],'Fence not retained after restart')
+                replayed=as_agent(str(installed),'smoke-fence','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+                result['qualification_fencing_attempt']={'archive':fenced_archive,'replay_exit':replayed.returncode,'replay_stdout':replayed.stdout.decode(errors='replace')[:4096],'replay_stderr':replayed.stderr.decode(errors='replace')[:2048]}
+                require(replayed.returncode==0 and json.loads(replayed.stdout)==fence,'Fence replay changed')
+                command('systemctl','reset-failed','agents-cloud-node.service',check=False)
+                command('systemctl','start','agents-cloud-node.service');expected_sequence+=1;wait_inventory(expected_sequence)
+                deadline=time.monotonic()+40
+                while time.monotonic()<deadline:
+                    next_progress=json.loads(state_path.read_text()).get('qualification',{})
+                    if next_progress.get('accepted'):break
+                    time.sleep(.1)
+                else:raise RuntimeError('Fresh qualification after fence failed')
+                command('systemctl','stop','agents-cloud-node.service')
+                require(next_progress['challenge']['id']!=challenge['id'],'Fenced identity reused')
+                result['qualification_fencing']={'archive':fenced_archive,'delayed_launch_denied_after_restart':True,'fence_replay_exact':True,'fresh':next_progress}
+
 
         if runtime_fixture is not None:
             result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command,inspect=options.journal_inspection)

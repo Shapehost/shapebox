@@ -54,6 +54,7 @@ type Client struct {
 	generationProbe     GenerationProbe
 	qualificationSmoke  QualificationSmoke
 	qualificationLookup QualificationLookup
+	qualificationFence  QualificationFence
 	helperProbe         HelperProbe
 	mu                  sync.Mutex
 	cfg                 Config
