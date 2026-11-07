@@ -1,0 +1,170 @@
+package enrollment
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+var generationPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var qualificationKeyPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+type QualificationChallenge struct {
+	ID               string    `json:"id"`
+	NodeID           string    `json:"node_id"`
+	Epoch            int64     `json:"epoch"`
+	GenerationSHA256 string    `json:"generation_sha256"`
+	IssuedAt         time.Time `json:"issued_at"`
+	ExpiresAt        time.Time `json:"expires_at"`
+}
+type QualificationResult struct {
+	ChallengeID      string    `json:"challenge_id"`
+	Epoch            int64     `json:"epoch"`
+	GenerationSHA256 string    `json:"generation_sha256"`
+	ReceiptSHA256    string    `json:"receipt_sha256"`
+	AcceptedAt       time.Time `json:"accepted_at"`
+	ValidUntil       time.Time `json:"valid_until"`
+	Scope            string    `json:"scope"`
+	Ready            bool      `json:"ready"`
+}
+
+// The identity lock serializes challenges/results with heartbeat, rotation and
+// revocation. A->B->A generation changes cannot resurrect an earlier epoch.
+func qualificationState(ctx context.Context, tx *sql.Tx, node string) (string, int64, error) {
+	var generation sql.NullString
+	var epoch int64
+	var fresh bool
+	e := tx.QueryRowContext(ctx, `SELECT reported_generation,qualification_epoch,COALESCE(last_heartbeat_at>clock_timestamp()-interval '2 minutes',false) FROM nodes WHERE id=$1`, node).Scan(&generation, &epoch, &fresh)
+	if e != nil {
+		return "", 0, e
+	}
+	if !fresh || !generation.Valid || epoch < 1 {
+		return "", 0, ErrUnavailable
+	}
+	return generation.String, epoch, nil
+}
+func (s *Store) Challenge(ctx context.Context, leaf *x509.Certificate, key, generation string) (QualificationChallenge, error) {
+	var q QualificationChallenge
+	if !qualificationKeyPattern.MatchString(key) || !generationPattern.MatchString(generation) {
+		return q, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return q, e
+	}
+	defer tx.Rollback()
+	node, _, _, _, e := lockIdentity(ctx, tx, leaf)
+	if e != nil {
+		return q, e
+	}
+	current, epoch, e := qualificationState(ctx, tx, node)
+	if e != nil {
+		return q, e
+	}
+	if current != generation {
+		return q, ErrConflict
+	}
+	var expired bool
+	e = tx.QueryRowContext(ctx, `SELECT id,node_id,epoch,generation_sha256,issued_at,expires_at,expires_at<=clock_timestamp() FROM node_qualifications WHERE node_id=$1 AND request_key=$2`, node, key).Scan(&q.ID, &q.NodeID, &q.Epoch, &q.GenerationSHA256, &q.IssuedAt, &q.ExpiresAt, &expired)
+	if e == nil {
+		if q.Epoch != epoch || q.GenerationSHA256 != generation {
+			return q, ErrConflict
+		}
+		if expired {
+			return q, ErrUnavailable
+		}
+		return q, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return q, e
+	}
+	var count int
+	var pending bool
+	e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(epoch=$2 AND accepted_at IS NULL AND expires_at>clock_timestamp()),false) FROM node_qualifications WHERE node_id=$1`, node, epoch).Scan(&count, &pending)
+	if e != nil {
+		return q, e
+	}
+	if count >= 1024 || pending {
+		return q, ErrUnavailable
+	}
+	q.ID, e = randomID()
+	if e != nil {
+		return q, e
+	}
+	q.NodeID = node
+	q.Epoch = epoch
+	q.GenerationSHA256 = generation
+	e = tx.QueryRowContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256) VALUES($1,$2,$3,$4,$5) RETURNING issued_at,expires_at`, q.ID, node, key, epoch, generation).Scan(&q.IssuedAt, &q.ExpiresAt)
+	if e != nil {
+		return q, e
+	}
+	return q, tx.Commit()
+}
+func (s *Store) AcceptQualification(ctx context.Context, leaf *x509.Certificate, r hostruntime.Receipt) (QualificationResult, error) {
+	var result QualificationResult
+	if !r.ValidQualificationEvidence() {
+		return result, ErrInvalid
+	}
+	body, e := json.Marshal(r)
+	if e != nil || len(body) > 32768 {
+		return result, ErrInvalid
+	}
+	sum := sha256.Sum256(body)
+	digest := hex.EncodeToString(sum[:])
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return result, e
+	}
+	defer tx.Rollback()
+	node, _, _, _, e := lockIdentity(ctx, tx, leaf)
+	if e != nil {
+		return result, e
+	}
+	current, epoch, e := qualificationState(ctx, tx, node)
+	if e != nil {
+		return result, e
+	}
+	var q QualificationChallenge
+	var oldDigest sql.NullString
+	var accepted, valid sql.NullTime
+	var now time.Time
+	e = tx.QueryRowContext(ctx, `SELECT id,node_id,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,accepted_at,valid_until,clock_timestamp() FROM node_qualifications WHERE id=$1 AND node_id=$2 FOR UPDATE`, r.OperationID, node).Scan(&q.ID, &q.NodeID, &q.Epoch, &q.GenerationSHA256, &q.IssuedAt, &q.ExpiresAt, &oldDigest, &accepted, &valid, &now)
+	if errors.Is(e, sql.ErrNoRows) {
+		return result, ErrUnavailable
+	}
+	if e != nil {
+		return result, e
+	}
+	if q.Epoch != epoch || q.GenerationSHA256 != current || r.GenerationSHA256 != current {
+		return result, ErrConflict
+	}
+	if !now.Before(q.ExpiresAt) || r.StartedAt.Before(q.IssuedAt) || r.CompletedAt.After(now.Add(5*time.Second)) || r.CompletedAt.After(q.ExpiresAt) || r.CompletedAt.Sub(r.StartedAt) > 2*time.Minute {
+		return result, ErrUnavailable
+	}
+	result = QualificationResult{ChallengeID: q.ID, Epoch: epoch, GenerationSHA256: current, ReceiptSHA256: digest, Scope: "linux_smoke_only", Ready: false}
+	if oldDigest.Valid {
+		if oldDigest.String != digest {
+			return result, ErrConflict
+		}
+		result.AcceptedAt = accepted.Time
+		result.ValidUntil = valid.Time
+		return result, tx.Commit()
+	}
+	e = tx.QueryRowContext(ctx, `UPDATE node_qualifications SET receipt_sha256=$2,receipt=$3,accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes' WHERE id=$1 RETURNING accepted_at,valid_until`, q.ID, digest, string(body)).Scan(&result.AcceptedAt, &result.ValidUntil)
+	if e != nil {
+		return result, e
+	}
+	_, e = tx.ExecContext(ctx, `UPDATE nodes SET qualification_id=$2,qualification_valid_until=$3 WHERE id=$1`, node, q.ID, result.ValidUntil)
+	if e != nil {
+		return result, e
+	}
+	return result, tx.Commit()
+}

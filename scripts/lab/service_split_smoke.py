@@ -30,7 +30,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime-smoke',action='store_true')
     parser.add_argument('--restricted-network',action='store_true')
+    parser.add_argument('--qualification',action='store_true')
     options=parser.parse_args()
+    if options.qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--qualification requires restricted runtime smoke')
     if options.restricted_network and not options.runtime_smoke:parser.error('--restricted-network requires --runtime-smoke')
     runtime_fixture=None
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
@@ -283,7 +285,6 @@ def main():
         require(status == 200 and inventory['nodes'][0]['sequence'] == 2 and inventory['nodes'][0]['state'] == 'Validating', 'Restart inventory mismatch')
         result['agent_identity_and_sequence_survived_restart'] = True
         node_id = identity['node_id']
-        require(request('/v1/nodes/' + node_id + '/revoke', {}, admin=True)[0] == 204, 'Node revoke failed')
         command('systemctl', 'stop', 'agents-cloud-node.service')
         result['service_stopped_before_revocation_probe']=True
         # Verify exact HTTP denial using the revoked certificate, not merely CLI failure.
@@ -292,14 +293,40 @@ def main():
         node_context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
         node_context.load_cert_chain(str(work / 'node-cert.pem'), str(work / 'node-key.pem'))
         revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
-        status, _ = request('/v1/nodes/heartbeat', {'sequence': 4, 'capabilities': {}}, opener=revoked)
-        require(status == 403, 'Revoked certificate was not denied by database policy')
-        status, inventory = request('/v1/nodes')
-        require(status == 200 and inventory['nodes'][0]['state'] == 'Revoked' and inventory['nodes'][0]['sequence'] == 2, 'Revoked inventory changed')
-        result['revoked_heartbeat_http_status'] = 403
-        result['revoked_inventory'] = inventory['nodes'][0]
+        expected_sequence=2
         if runtime_fixture is not None:
             result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command)
+        if options.qualification:
+            generation=result['managed_runtime']['success']['receipt']['generation_sha256']
+            require(request('/v1/nodes/heartbeat',{'sequence':3,'capabilities':{'host_generation_sha256':generation}},opener=revoked)[0]==200,'Generation heartbeat failed')
+            challenge_input={'key':secrets.token_hex(16),'generation_sha256':generation}
+            require(request('/v1/nodes/qualification/challenge',challenge_input,opener=machine)[0]==401,'Missing certificate got challenge')
+            status,challenge=request('/v1/nodes/qualification/challenge',challenge_input,opener=revoked)
+            require(status==200,'Qualification challenge failed')
+            require(request('/v1/nodes/qualification/challenge',challenge_input,opener=revoked)==(200,challenge),'Challenge replay differs')
+            launched=as_agent(str(installed),'smoke','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+            require(launched.returncode==0,'Challenged helper smoke failed')
+            qualified_receipt=json.loads(launched.stdout)['receipt']
+            status,accepted=request('/v1/nodes/qualification/result',qualified_receipt,opener=revoked)
+            require(status==200 and accepted['ready'] is False,'Qualification result failed or granted Ready')
+            stop();launch()
+            require(request('/v1/nodes/qualification/result',qualified_receipt,opener=revoked)==(200,accepted),'Result replay after server restart differs')
+            status,inventory=request('/v1/nodes')
+            require(status==200 and inventory['nodes'][0]['linux_smoke_current'] and inventory['nodes'][0]['state']=='Validating','Qualification inventory mismatch')
+            require(request('/v1/nodes/heartbeat',{'sequence':4,'capabilities':{'host_generation_sha256':'e'*64}},opener=revoked)[0]==200,'Changed generation heartbeat failed')
+            require(request('/v1/nodes/heartbeat',{'sequence':5,'capabilities':{'host_generation_sha256':generation}},opener=revoked)[0]==200,'Restored generation heartbeat failed')
+            require(request('/v1/nodes/qualification/result',qualified_receipt,opener=revoked)[0]==409,'Old epoch result revived')
+            status,inventory=request('/v1/nodes')
+            require(status==200 and not inventory['nodes'][0]['linux_smoke_current'],'Old qualification remained current')
+            expected_sequence=5
+            result['qualification']={'challenge':challenge,'receipt':qualified_receipt,'accepted':accepted,'restart_replay_verified':True,'generation_reversion_invalidated':True}
+        require(request('/v1/nodes/' + node_id + '/revoke', {}, admin=True)[0] == 204, 'Node revoke failed')
+        status, _ = request('/v1/nodes/heartbeat', {'sequence': expected_sequence+1, 'capabilities': {}}, opener=revoked)
+        require(status == 403, 'Revoked certificate was not denied by database policy')
+        status, inventory = request('/v1/nodes')
+        require(status == 200 and inventory['nodes'][0]['state'] == 'Revoked' and inventory['nodes'][0]['sequence'] == expected_sequence, 'Revoked inventory changed')
+        result['revoked_heartbeat_http_status'] = 403
+        result['revoked_inventory'] = inventory['nodes'][0]
         result['passed'] = True
     except BaseException as error:
         result['error'] = str(error)
