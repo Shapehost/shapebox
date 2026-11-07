@@ -33,8 +33,10 @@ def main():
     parser.add_argument('--qualification',action='store_true')
     parser.add_argument('--auto-qualification',action='store_true')
     parser.add_argument('--readiness-policy',action='store_true')
+    parser.add_argument('--journal-inspection',action='store_true')
     options=parser.parse_args()
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
+    if options.journal_inspection and not options.runtime_smoke:parser.error('--journal-inspection requires runtime smoke')
     if options.readiness_policy and not options.auto_qualification:parser.error('--readiness-policy requires automatic qualification')
     if options.auto_qualification and options.qualification:parser.error('Choose automatic or manually driven qualification')
     if options.qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--qualification requires restricted runtime smoke')
@@ -337,7 +339,7 @@ def main():
         revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
         expected_sequence=3 if options.readiness_policy else 2
         if runtime_fixture is not None:
-            result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command)
+            result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command,inspect=options.journal_inspection)
         if options.qualification:
             generation=result['managed_runtime']['success']['receipt']['generation_sha256']
             require(request('/v1/nodes/heartbeat',{'sequence':3,'capabilities':{'host_generation_sha256':generation}},opener=revoked)[0]==200,'Generation heartbeat failed')

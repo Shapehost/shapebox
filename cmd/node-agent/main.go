@@ -21,7 +21,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke") {
+	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect") {
 		return helperCommand(args, os.Stdout)
 	}
 	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate") {

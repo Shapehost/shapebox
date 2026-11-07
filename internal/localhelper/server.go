@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -46,10 +47,14 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	var smoke smokeOperation
 	var generation generationOperation
+	var lookup smokeOperation
 	if c.SmokeProfileFile != "" {
-		profile, err := hostruntime.LoadProfile(c.SmokeProfileFile)
+		profile, err := hostruntime.LoadProfileForInspection(c.SmokeProfileFile)
 		if err != nil {
 			return err
+		}
+		lookup = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
+			return hostruntime.Lookup(ctx, profile, id)
 		}
 		policy := func(ctx context.Context) (string, error) {
 			snapshot, e := installer.Observe(ctx, config)
@@ -68,12 +73,19 @@ func Serve(ctx context.Context, c Config) error {
 			return hostruntime.RunWithPolicy(ctx, profile, id, policy)
 		}
 	}
-	return serveWithSmoke(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation)
+	return serveWithOperations(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup)
 }
 func serve(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error)) error {
 	return serveWithSmoke(ctx, c, observe, nil)
 }
 func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generations ...generationOperation) error {
+	var generation generationOperation
+	if len(generations) > 0 {
+		generation = generations[0]
+	}
+	return serveWithOperations(ctx, c, observe, smoke, generation, nil)
+}
+func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -129,11 +141,18 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 				http.Error(w, "smoke busy", 503)
 				return
 			}
-			var observeGeneration generationOperation
-			if len(generations) > 0 {
-				observeGeneration = generations[0]
+			serveGeneration(w, r, generation)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/linux-smoke/receipts/") {
+			select {
+			case smokeSlots <- struct{}{}:
+				defer func() { <-smokeSlots }()
+			default:
+				http.Error(w, "smoke busy", 503)
+				return
 			}
-			serveGeneration(w, r, observeGeneration)
+			serveLookup(w, r, lookup)
 			return
 		}
 		if r.URL.Path == "/v1/linux-smoke" {

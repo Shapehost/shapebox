@@ -56,7 +56,7 @@ class ManagedSmoke:
         if self.restricted_network:self.profile['restricted_network']=True
         path=self.root/'profile.json';path.write_text(json.dumps(self.profile));path.chmod(0o600)
         return str(path)
-    def verify(self,binary,as_agent,command):
+    def verify(self,binary,as_agent,command,inspect=False):
         endpoint='/run/agents-cloud-helper/helper.sock'
         operation=secrets.token_hex(16)
         first=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',operation)
@@ -95,7 +95,38 @@ class ManagedSmoke:
         while not Path(endpoint).exists():require(time.monotonic()<deadline,'Helper restart socket missing');time.sleep(.05)
         failed=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',canceled)
         require(failed.returncode!=0 and json.loads(failed.stdout)['receipt']==canceled_receipt,'Failed receipt not replayed after service restart')
-        return {'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
+        inspection={}
+        if inspect:
+            journal=self.root/'runtime/operations'
+            def journal_hashes():return {p.name:digest(p) for p in journal.iterdir()}
+            before=journal_hashes()
+            def lookup(op):return as_agent(str(binary),'smoke-inspect','--helper-socket',endpoint,'--operation-id',op)
+            observed=lookup(operation)
+            require(observed.returncode==0 and json.loads(observed.stdout)['receipt']==bound,'Historical success lookup mismatch')
+            observed=lookup(canceled)
+            require(observed.returncode==0 and json.loads(observed.stdout)['receipt']==canceled_receipt,'Historical failure lookup mismatch')
+            missing=secrets.token_hex(16)
+            observed=lookup(missing)
+            require(observed.returncode==0 and not json.loads(observed.stdout)['found'],'Missing history was not explicit')
+            root=Path(self.profile['rootfs']['path'])
+            with root.open('r+b') as stream:
+                original=stream.read(1);stream.seek(0);stream.write(bytes([original[0]^255]));stream.flush();os.fsync(stream.fileno())
+            try:
+                command('systemctl','restart','agents-cloud-helper.service')
+                observed=lookup(operation)
+                require(observed.returncode==0 and json.loads(observed.stdout)['receipt']==bound,'Artifact drift blocked historical inspection')
+                attempted=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',missing)
+                require(attempted.returncode!=0,'Drifted artifact allowed runtime launch')
+            finally:
+                with root.open('r+b') as stream:stream.write(original);stream.flush();os.fsync(stream.fileno())
+            require(journal_hashes()==before,'Inspection or rejected launch modified journal')
+            marker=journal/'inspection-unknown'
+            marker.write_text('owned malformed journal fixture');marker.chmod(0o600)
+            try:require(lookup(operation).returncode!=0,'Unknown journal entry did not block inspection')
+            finally:marker.unlink()
+            require(journal_hashes()==before,'Inspection changed historical evidence')
+            inspection={'success_and_failed_receipts_exact':True,'missing_did_not_allocate':True,'artifact_drift_restart_lookup':True,'drifted_launch_denied':True,'malformed_journal_denied':True,'journal_unchanged':True}
+        return {'inspection':inspection,'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
     def cleanup(self,report):
         if not self.owned:return
         operations=self.root/'runtime/operations'
