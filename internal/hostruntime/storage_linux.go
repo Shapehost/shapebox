@@ -1,0 +1,135 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"golang.org/x/sys/unix"
+	"os"
+	"path/filepath"
+)
+
+func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	fd, e := unix.Open(a.Path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	src := os.NewFile(uintptr(fd), a.Path)
+	defer src.Close()
+	info, e := src.Stat()
+	if e != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 512<<20 {
+		return errors.New("invalid reflink source")
+	}
+	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if e != nil {
+		return e
+	}
+	defer out.Close()
+	// No full-copy fallback: a successful qualification must exercise FICLONE.
+	if e = clone(int(out.Fd()), int(src.Fd())); e != nil {
+		return e
+	}
+	if e = out.Sync(); e != nil {
+		return e
+	}
+	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}); e != nil {
+		return e
+	}
+	if e = out.Chown(int(uid), int(gid)); e != nil {
+		return e
+	}
+	if e = out.Chmod(0600); e != nil {
+		return e
+	}
+	if e = out.Sync(); e != nil {
+		return e
+	}
+	return syncDir(filepath.Dir(dest))
+}
+func probeStorage(ctx context.Context, work string) (*StorageEvidence, error) {
+	evidence := &StorageEvidence{Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20}
+	var fs unix.Statfs_t
+	if e := unix.Statfs(work, &fs); e != nil {
+		return evidence, e
+	}
+	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 {
+		return evidence, errors.New("storage probe requires writable XFS")
+	}
+	if e := ctx.Err(); e != nil {
+		return evidence, e
+	}
+	original := bytes.Repeat([]byte{0x5a}, 1<<20)
+	sourcePath := filepath.Join(work, "reflink-source")
+	clonePath := filepath.Join(work, "reflink-clone")
+	source, e := os.OpenFile(sourcePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if e != nil {
+		return evidence, e
+	}
+	defer source.Close()
+	if _, e = source.Write(original); e != nil {
+		return evidence, e
+	}
+	if e = source.Sync(); e != nil {
+		return evidence, e
+	}
+	cloned, e := os.OpenFile(clonePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if e != nil {
+		return evidence, e
+	}
+	defer cloned.Close()
+	if e = unix.IoctlFileClone(int(cloned.Fd()), int(source.Fd())); e != nil {
+		return evidence, e
+	}
+	if e = cloned.Sync(); e != nil {
+		return evidence, e
+	}
+	check := make([]byte, len(original))
+	if _, e = cloned.ReadAt(check, 0); e != nil || !bytes.Equal(check, original) {
+		return evidence, errors.New("reflink contents differ")
+	}
+	evidence.CloneVerified = true
+	if _, e = source.WriteAt([]byte{0x11}, 0); e != nil {
+		return evidence, e
+	}
+	if _, e = cloned.WriteAt([]byte{0x22}, int64(len(original)-1)); e != nil {
+		return evidence, e
+	}
+	if e = source.Sync(); e != nil {
+		return evidence, e
+	}
+	if e = cloned.Sync(); e != nil {
+		return evidence, e
+	}
+	if e = source.Close(); e != nil {
+		return evidence, e
+	}
+	if e = cloned.Close(); e != nil {
+		return evidence, e
+	}
+	if e = syncDir(work); e != nil {
+		return evidence, e
+	}
+	expectedSource := append([]byte(nil), original...)
+	expectedSource[0] = 0x11
+	expectedClone := append([]byte(nil), original...)
+	expectedClone[len(original)-1] = 0x22
+	a, e := os.ReadFile(sourcePath)
+	if e != nil {
+		return evidence, e
+	}
+	b, e := os.ReadFile(clonePath)
+	if e != nil {
+		return evidence, e
+	}
+	if !bytes.Equal(a, expectedSource) || !bytes.Equal(b, expectedClone) {
+		return evidence, errors.New("cloned files are not independently writable")
+	}
+	evidence.IndependentWrites = true
+	evidence.ReopenedVerified = true
+	return evidence, ctx.Err()
+}

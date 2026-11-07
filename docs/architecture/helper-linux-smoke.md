@@ -29,3 +29,7 @@ New receipts bind the observed boot, CPU/kernel, running helper, profile and wor
 ## Fresh preflight binding
 
 Helper qualification includes a stable preflight-policy digest and rechecks mandatory observations before allocation and after cleanup. Historical unbound smoke receipts remain readable but do not satisfy current control-plane qualification. [Exact binding and remaining gates](../reports/m1-preflight-binding-2026-11-07.md).
+
+## Runtime storage evidence
+
+Qualification requires the runtime workspace to share the observed writable XFS data mount. The helper probes FICLONE/write independence, uses checked reflinks for actual guest root/data images and verifies their source pins after exit. Unsupported cloning fails without full-copy fallback. [Implementation and live evidence](../reports/m1-runtime-storage-2026-11-07.md).

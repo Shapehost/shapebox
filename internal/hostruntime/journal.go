@@ -149,7 +149,7 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 		runErr = errors.Join(runErr, ErrGenerationConflict)
 	}
 	r := Receipt{Version: 2, HostGeneration: &generation, GenerationSHA256: generationHash, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: hash, StartedAt: i.StartedAt, CompletedAt: time.Now().UTC(), Evidence: evidence}
-	r.Success = evidence.CgroupLimits["memory.max"] == "805306368" && evidence.CgroupLimits["cpu.max"] == "100000 100000" && evidence.CgroupLimits["pids.max"] == "64" && (!p.RestrictedNetwork || evidence.Network.Passed()) && evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
+	r.Success = evidence.Storage.Passed() && evidence.CgroupLimits["memory.max"] == "805306368" && evidence.CgroupLimits["cpu.max"] == "100000 100000" && evidence.CgroupLimits["pids.max"] == "64" && (!p.RestrictedNetwork || evidence.Network.Passed()) && evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
 	if !r.Success {
 		r.ErrorCode = "smoke_failed"
 	}

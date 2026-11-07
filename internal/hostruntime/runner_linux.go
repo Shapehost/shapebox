@@ -119,9 +119,24 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			if e := os.Remove(cg); e != nil && !os.IsNotExist(e) {
 				clean = false
 			}
+			if clean && evidence.Storage != nil && evidence.Storage.RootImageCloned && evidence.Storage.DataImageCloned {
+				unchanged := true
+				for _, artifact := range []Artifact{p.RootFS, p.DataDisk} {
+					if e := verifyArtifact(cleanupCtx, artifact); e != nil {
+						unchanged = false
+						runErr = errors.Join(runErr, errors.New("source image changed or could not be verified"))
+					}
+				}
+				evidence.Storage.SourceImagesUnchanged = unchanged
+			}
 			if clean {
 				if e := os.RemoveAll(work); e != nil {
 					clean = false
+				}
+				if clean {
+					if e := syncDir(runs); e != nil {
+						clean = false
+					}
 				}
 			}
 		}
@@ -134,6 +149,10 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			runErr = errors.Join(runErr, errors.New("runtime cleanup incomplete; resources retained"))
 		}
 	}()
+	evidence.Storage, err = probeStorage(ctx, work)
+	if err != nil {
+		return evidence, err
+	}
 	fc := filepath.Join(work, "firecracker")
 	jailer := filepath.Join(work, "jailer")
 	for _, item := range []struct {
@@ -153,10 +172,17 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		a    Artifact
 		name string
 	}{{p.Kernel, "vmlinux"}, {p.RootFS, "root.ext4"}, {p.DataDisk, "data.ext4"}} {
-		if err = copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID); err != nil {
+		if item.name == "vmlinux" {
+			err = copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID)
+		} else {
+			err = reflinkPinned(ctx, item.a, filepath.Join(jail, item.name), p.UID, p.GID, unix.IoctlFileClone)
+		}
+		if err != nil {
 			return evidence, err
 		}
 	}
+	evidence.Storage.RootImageCloned = true
+	evidence.Storage.DataImageCloned = true
 	if err = fixedCommand(ctx, "netns", "add", namespace); err != nil {
 		return evidence, err
 	}

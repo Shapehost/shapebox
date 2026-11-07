@@ -415,3 +415,36 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 	s.add("qualification.pending", "Observed", "No VM boot, isolation, network, installation or Ready-state qualification performed")
 	return s, nil
 }
+
+// ValidateRuntimeWorkspace ties the runtime path to the freshly observed data
+// mount. A nested mount or bind mount is not accepted merely for sharing st_dev.
+func ValidateRuntimeWorkspace(s Snapshot, workspace string) error {
+	if !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
+		return errors.New("invalid runtime workspace")
+	}
+	rel, e := filepath.Rel(s.DataDir, workspace)
+	if e != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("runtime workspace must be below the qualified data directory")
+	}
+	info, e := safePath(workspace, true)
+	if e != nil {
+		return e
+	}
+	device, _ := identity(info)
+	if device != s.DataDevice || s.Filesystem != "xfs" || s.MountID == "" {
+		return errors.New("runtime workspace data device mismatch")
+	}
+	data, e := boundedRead("/proc/self/mountinfo", 4*1024*1024)
+	if e != nil {
+		return e
+	}
+	mount, fs, e := parseMount(data, workspace)
+	if e != nil || mount != s.MountID || fs != "xfs" {
+		return errors.New("runtime workspace must share qualified data mount")
+	}
+	_, fs, e = storage(workspace)
+	if e != nil || fs != "xfs" {
+		return errors.New("runtime workspace must be writable XFS")
+	}
+	return nil
+}

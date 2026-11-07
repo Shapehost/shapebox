@@ -16,7 +16,7 @@ import (
 
 func qualificationReceipt(q QualificationChallenge) hostruntime.Receipt {
 	g := qualificationGeneration()
-	return hostruntime.Receipt{Version: 2, Scope: "linux_smoke_only", OperationID: q.ID, ProfileSHA256: g.ProfileSHA256, HostGeneration: &g, GenerationSHA256: q.GenerationSHA256, StartedAt: q.IssuedAt.Add(time.Millisecond), CompletedAt: q.IssuedAt.Add(2 * time.Millisecond), Success: true, Evidence: hostruntime.Evidence{GuestReady: true, GuestBootID: g.BootID, BlockProbeVerified: true, CleanupVerified: true, VMState: "Running", RuntimeUID: 61001, SeccompMode: 2, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}, Network: &hostruntime.NetworkEvidence{Mode: "restricted_ipv4_egress", DNS: true, HTTP: true, TCP443: true, PrivateDenied: true, MetadataDenied: true, GatewayDenied: true, OtherPortDenied: true, SpoofedIPDenied: true, SpoofedMACDenied: true, IPv6Denied: true, Counters: map[string]uint64{"private_drops": 2, "host_drops": 1, "other_drops": 1, "ip_spoof_drops": 1, "mac_spoof_drops": 1, "ipv6_drops": 1}}}}
+	return hostruntime.Receipt{Version: 2, Scope: "linux_smoke_only", OperationID: q.ID, ProfileSHA256: g.ProfileSHA256, HostGeneration: &g, GenerationSHA256: q.GenerationSHA256, StartedAt: q.IssuedAt.Add(time.Millisecond), CompletedAt: q.IssuedAt.Add(2 * time.Millisecond), Success: true, Evidence: hostruntime.Evidence{Storage: &hostruntime.StorageEvidence{SourceImagesUnchanged: true, Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20, CloneVerified: true, IndependentWrites: true, ReopenedVerified: true, RootImageCloned: true, DataImageCloned: true}, GuestReady: true, GuestBootID: g.BootID, BlockProbeVerified: true, CleanupVerified: true, VMState: "Running", RuntimeUID: 61001, SeccompMode: 2, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}, Network: &hostruntime.NetworkEvidence{Mode: "restricted_ipv4_egress", DNS: true, HTTP: true, TCP443: true, PrivateDenied: true, MetadataDenied: true, GatewayDenied: true, OtherPortDenied: true, SpoofedIPDenied: true, SpoofedMACDenied: true, IPv6Denied: true, Counters: map[string]uint64{"private_drops": 2, "host_drops": 1, "other_drops": 1, "ip_spoof_drops": 1, "mac_spoof_drops": 1, "ipv6_drops": 1}}}}
 }
 func qualificationGeneration() hostruntime.HostGeneration {
 	return hostruntime.HostGeneration{PreflightPolicySHA256: strings.Repeat("e", 64), Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdef", MachineIDHash: strings.Repeat("a", 64), Architecture: "amd64", Kernel: "test", CPUIdentitySHA256: strings.Repeat("b", 64), HelperSHA256: strings.Repeat("c", 64), ProfileSHA256: strings.Repeat("d", 64), WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 3}
@@ -268,5 +268,37 @@ func TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade(t *testing.T) {
 	n, e := s.Heartbeat(ctx, cert, 2, qualificationCaps(g))
 	if e != nil || n.LinuxSmokeCurrent {
 		t.Fatal("heartbeat revived unbound evidence", e)
+	}
+}
+
+func TestUnqualifiedStorageCannotRemainCurrent(t *testing.T) {
+	s, db, ctx, _, _, identity := enrolled(t)
+	cert := leaf(t, identity)
+	g := qualificationDigest()
+	if _, e := s.Heartbeat(ctx, cert, 1, qualificationCaps(g)); e != nil {
+		t.Fatal(e)
+	}
+	q, e := s.Challenge(ctx, cert, strings.Repeat("1", 32), g)
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := qualificationReceipt(q)
+	r.Evidence.Storage = nil
+	if _, e = s.AcceptQualification(ctx, cert, r); !errors.Is(e, ErrInvalid) {
+		t.Fatal("missing storage accepted", e)
+	}
+	if _, e = s.AcceptQualification(ctx, cert, qualificationReceipt(q)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{evidence,storage}' WHERE id=$1`, q.ID); e != nil {
+		t.Fatal(e)
+	}
+	nodes, e := s.List(ctx, "admin")
+	if e != nil || nodes[0].LinuxSmokeCurrent {
+		t.Fatal("legacy storage remained current", e)
+	}
+	n, e := s.Heartbeat(ctx, cert, 2, qualificationCaps(g))
+	if e != nil || n.LinuxSmokeCurrent {
+		t.Fatal("heartbeat revived legacy storage", e)
 	}
 }

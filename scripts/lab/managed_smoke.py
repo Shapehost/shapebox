@@ -69,6 +69,8 @@ class ManagedSmoke:
         require(bound['version']==2 and generation.get('version')==1 and generation.get('boot_id')==Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'Smoke generation not bound to current lab boot')
         require(generation.get('helper_sha256')==digest(binary) and generation.get('profile_sha256')==bound['profile_sha256'],'Smoke generation binary/profile mismatch')
         require(len(generation.get('preflight_policy_sha256',''))==64,'Missing bound preflight policy')
+        storage=bound['evidence'].get('storage',{})
+        require(storage.get('mode')=='xfs_reflink_v1' and storage.get('probe_bytes')==1048576 and all(storage.get(k) for k in ['clone_verified','independent_writes','reopened_verified','root_image_cloned','data_image_cloned','source_images_unchanged']),'Storage qualification incomplete')
         require(bound['evidence'].get('cgroup_limits')=={'memory.max':'805306368','cpu.max':'100000 100000','pids.max':'64'},'Missing effective resource limits')
         if self.restricted_network:
             network=receipt['receipt']['evidence'].get('network',{})

@@ -42,7 +42,23 @@ func (n *NetworkEvidence) Passed() bool {
 	return n != nil && n.Mode == "restricted_ipv4_egress" && n.DNS && n.HTTP && n.PrivateDenied && n.MetadataDenied && n.GatewayDenied && n.OtherPortDenied && n.SpoofedIPDenied && n.SpoofedMACDenied && n.IPv6Denied && n.TCP443 && n.FailedStage == "" && n.Counters["private_drops"] >= 2 && n.Counters["host_drops"] > 0 && n.Counters["other_drops"] > 0 && n.Counters["ip_spoof_drops"] > 0 && n.Counters["mac_spoof_drops"] > 0 && n.Counters["ipv6_drops"] > 0
 }
 
+type StorageEvidence struct {
+	SourceImagesUnchanged bool   `json:"source_images_unchanged"`
+	Mode                  string `json:"mode"`
+	ProbeBytes            int64  `json:"probe_bytes"`
+	CloneVerified         bool   `json:"clone_verified"`
+	IndependentWrites     bool   `json:"independent_writes"`
+	ReopenedVerified      bool   `json:"reopened_verified"`
+	RootImageCloned       bool   `json:"root_image_cloned"`
+	DataImageCloned       bool   `json:"data_image_cloned"`
+}
+
+func (s *StorageEvidence) Passed() bool {
+	return s != nil && s.Mode == "xfs_reflink_v1" && s.ProbeBytes == 1<<20 && s.CloneVerified && s.IndependentWrites && s.ReopenedVerified && s.RootImageCloned && s.DataImageCloned && s.SourceImagesUnchanged
+}
+
 type Evidence struct {
+	Storage                  *StorageEvidence  `json:"storage,omitempty"`
 	CgroupLimits             map[string]string `json:"cgroup_limits,omitempty"`
 	Network                  *NetworkEvidence  `json:"network,omitempty"`
 	GuestReady               bool              `json:"guest_ready"`
