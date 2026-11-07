@@ -112,6 +112,17 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	transport.TLSClientConfig.Certificates = []tls.Certificate{pair}
 	defer transport.CloseIdleConnections()
 	nodeClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	for _, endpoint := range []string{"/v1/nodes/qualification/challenge", "/v1/nodes/qualification/result"} {
+		if status, _ := request(client, endpoint, map[string]any{}, false); status != 401 {
+			t.Fatal("qualification without mTLS", endpoint, status)
+		}
+		if status, _ := request(nodeClient, endpoint, map[string]any{}, true); status != 403 {
+			t.Fatal("browser credentials used for qualification", endpoint, status)
+		}
+		if status, _ := request(nodeClient, endpoint, map[string]any{"unknown": "field"}, false); status != 400 {
+			t.Fatal("unrecognized qualification input", endpoint, status)
+		}
+	}
 	status, node := request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
 	if status != 200 || node["state"] != "Validating" {
 		t.Fatalf("heartbeat/Ready escalation %d %v", status, node)

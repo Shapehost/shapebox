@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 // Machine endpoints accept no browser session identity. Redemption uses a one-use
@@ -53,6 +54,35 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
 		failure(w, 401, "node_identity_required")
+		return
+	}
+	if r.URL.Path == "/v1/nodes/qualification/challenge" {
+		var input struct {
+			Key              string `json:"key"`
+			GenerationSHA256 string `json:"generation_sha256"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		challenge, err := h.enrollment.Challenge(r.Context(), r.TLS.PeerCertificates[0], input.Key, input.GenerationSHA256)
+		if err != nil {
+			nodeError(w, err)
+			return
+		}
+		writeJSON(w, 200, challenge)
+		return
+	}
+	if r.URL.Path == "/v1/nodes/qualification/result" {
+		var input hostruntime.Receipt
+		if !decode(w, r, &input) {
+			return
+		}
+		result, err := h.enrollment.AcceptQualification(r.Context(), r.TLS.PeerCertificates[0], input)
+		if err != nil {
+			nodeError(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
 		return
 	}
 	if r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" {

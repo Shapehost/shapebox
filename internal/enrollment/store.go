@@ -48,13 +48,14 @@ type Identity struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 }
 type Node struct {
-	ID            string          `json:"id"`
-	Pool          string          `json:"pool"`
-	State         string          `json:"state"`
-	Sequence      int64           `json:"sequence"`
-	Capabilities  json.RawMessage `json:"capabilities"`
-	LastHeartbeat *time.Time      `json:"last_heartbeat"`
-	ExpiresAt     time.Time       `json:"certificate_expires_at"`
+	LinuxSmokeCurrent bool            `json:"linux_smoke_current"`
+	ID                string          `json:"id"`
+	Pool              string          `json:"pool"`
+	State             string          `json:"state"`
+	Sequence          int64           `json:"sequence"`
+	Capabilities      json.RawMessage `json:"capabilities"`
+	LastHeartbeat     *time.Time      `json:"last_heartbeat"`
+	ExpiresAt         time.Time       `json:"certificate_expires_at"`
 }
 
 func text(s string, max int) bool { return len(s) > 0 && len(s) <= max && !strings.ContainsRune(s, 0) }
@@ -251,6 +252,14 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	if json.Unmarshal(capabilities, &object) != nil || object == nil {
 		return Node{}, ErrInvalid
 	}
+	var generation *string
+	if raw, ok := object["host_generation_sha256"]; ok {
+		var g string
+		if json.Unmarshal(raw, &g) != nil || !generationPattern.MatchString(g) {
+			return Node{}, ErrInvalid
+		}
+		generation = &g
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err
@@ -267,10 +276,14 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	if seq <= previous {
 		return Node{}, ErrStaleSequence
 	}
+	// Missing generation invalidates a prior qualification, including old agents.
+	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET qualification_epoch=qualification_epoch+1,qualification_id=NULL,qualification_valid_until=NULL,reported_generation=$2 WHERE id=$1 AND reported_generation IS DISTINCT FROM $2::text`, id, generation); err != nil {
+		return Node{}, err
+	}
 	var n Node
 	var caps []byte
 	var heartbeat time.Time
-	err = tx.QueryRowContext(ctx, `UPDATE nodes SET last_sequence=$2,last_heartbeat_at=clock_timestamp(),capabilities=$3 WHERE id=$1 RETURNING id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after`, id, seq, string(capabilities)).Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt)
+	err = tx.QueryRowContext(ctx, `UPDATE nodes SET last_sequence=$2,last_heartbeat_at=clock_timestamp(),capabilities=$3 WHERE id=$1 RETURNING id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(qualification_id IS NOT NULL AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false)`, id, seq, string(capabilities)).Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent)
 	if err != nil {
 		return Node{}, err
 	}
@@ -290,7 +303,7 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 	if err = admin(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after FROM nodes ORDER BY id LIMIT 1001")
+	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(state='Validating' AND cert_not_after>clock_timestamp() AND last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND qualification_id IS NOT NULL AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false) FROM nodes ORDER BY id LIMIT 1001")
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +312,7 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 		var n Node
 		var caps []byte
 		var heartbeat sql.NullTime
-		if err = rows.Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt); err != nil {
+		if err = rows.Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent); err != nil {
 			rows.Close()
 			return nil, err
 		}
