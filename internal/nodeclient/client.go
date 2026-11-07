@@ -396,7 +396,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 			generationErr = errors.New("qualification helper unavailable")
 		} else {
 			g, e := c.generationProbe(ctx, c.cfg.HelperSocket)
-			if e != nil || !g.Valid() || !g.RestrictedNetwork {
+			if e != nil || !g.Valid() || !g.RestrictedNetwork || g.Generation.PreflightPolicySHA256 == "" {
 				generationErr = errors.New("complete qualification profile unavailable")
 			} else {
 				generation = g.SHA256

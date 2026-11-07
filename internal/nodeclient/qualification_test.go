@@ -22,7 +22,7 @@ import (
 )
 
 func testQualificationObservation() hostruntime.GenerationObservation {
-	g := hostruntime.HostGeneration{Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdef", MachineIDHash: strings.Repeat("a", 64), Architecture: "amd64", Kernel: "test", CPUIdentitySHA256: strings.Repeat("b", 64), HelperSHA256: strings.Repeat("c", 64), ProfileSHA256: strings.Repeat("d", 64), WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 3}
+	g := hostruntime.HostGeneration{PreflightPolicySHA256: strings.Repeat("e", 64), Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdef", MachineIDHash: strings.Repeat("a", 64), Architecture: "amd64", Kernel: "test", CPUIdentitySHA256: strings.Repeat("b", 64), HelperSHA256: strings.Repeat("c", 64), ProfileSHA256: strings.Repeat("d", 64), WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 3}
 	b, _ := json.Marshal(g)
 	h := sha256.Sum256(b)
 	return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: hex.EncodeToString(h[:]), RestrictedNetwork: true}
@@ -200,5 +200,23 @@ func TestQualificationUnresolvedExpiryAndGenerationFailClosed(t *testing.T) {
 	}
 	if c.state.Qualification.Challenge.ID != q.ID {
 		t.Fatal("lost recovery identity")
+	}
+}
+
+func TestHistoricalAcceptedProgressSurvivesPolicyUpgrade(t *testing.T) {
+	g := testQualificationObservation()
+	g.Generation.PreflightPolicySHA256 = ""
+	b, _ := json.Marshal(g.Generation)
+	sum := sha256.Sum256(b)
+	g.SHA256 = hex.EncodeToString(sum[:])
+	q := qualificationChallenge{ID: strings.Repeat("1", 32), NodeID: strings.Repeat("2", 32), Epoch: 1, GenerationSHA256: g.SHA256, IssuedAt: time.Now(), ExpiresAt: time.Now().Add(5 * time.Minute)}
+	r := testQualificationReceipt(q, g)
+	if !r.ValidSmokeEvidence() || r.ValidQualificationEvidence() {
+		t.Fatal("historical/current evidence distinction lost")
+	}
+	a := qualificationAccepted{ChallengeID: q.ID, Epoch: 1, GenerationSHA256: g.SHA256, ReceiptSHA256: receiptDigest(r), Scope: "linux_smoke_only", AcceptedAt: time.Now(), ValidUntil: time.Now().Add(15 * time.Minute)}
+	c := Client{state: state{NodeID: q.NodeID, Qualification: &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true, Receipt: &r, Accepted: &a}}}
+	if e := c.validateQualification(); e != nil {
+		t.Fatal("clean historical progress cannot be reopened", e)
 	}
 }

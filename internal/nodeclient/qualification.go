@@ -81,7 +81,7 @@ func (c *Client) validateQualification() error {
 		}
 	}
 	if a := p.Accepted; a != nil {
-		if p.Receipt == nil || !p.Receipt.ValidQualificationEvidence() || a.ChallengeID != q.ID || a.Epoch != q.Epoch || a.GenerationSHA256 != p.Generation || a.ReceiptSHA256 != receiptDigest(*p.Receipt) || a.Scope != "linux_smoke_only" || a.Ready || a.AcceptedAt.IsZero() || !a.ValidUntil.After(a.AcceptedAt) || a.ValidUntil.Sub(a.AcceptedAt) > 16*time.Minute {
+		if p.Receipt == nil || !p.Receipt.ValidSmokeEvidence() || a.ChallengeID != q.ID || a.Epoch != q.Epoch || a.GenerationSHA256 != p.Generation || a.ReceiptSHA256 != receiptDigest(*p.Receipt) || a.Scope != "linux_smoke_only" || a.Ready || a.AcceptedAt.IsZero() || !a.ValidUntil.After(a.AcceptedAt) || a.ValidUntil.Sub(a.AcceptedAt) > 16*time.Minute {
 			return bad
 		}
 	}

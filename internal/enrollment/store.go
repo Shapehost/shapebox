@@ -283,7 +283,7 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	var n Node
 	var caps []byte
 	var heartbeat time.Time
-	err = tx.QueryRowContext(ctx, `UPDATE nodes SET last_sequence=$2,last_heartbeat_at=clock_timestamp(),capabilities=$3 WHERE id=$1 RETURNING id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(qualification_id IS NOT NULL AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false)`, id, seq, string(capabilities)).Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent)
+	err = tx.QueryRowContext(ctx, `UPDATE nodes SET last_sequence=$2,last_heartbeat_at=clock_timestamp(),capabilities=$3 WHERE id=$1 RETURNING id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(qualification_id IS NOT NULL AND EXISTS(SELECT 1 FROM node_qualifications q WHERE q.id=nodes.qualification_id AND q.receipt->'host_generation'->>'preflight_policy_sha256' ~ '^[0-9a-f]{64}$') AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false)`, id, seq, string(capabilities)).Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent)
 	if err != nil {
 		return Node{}, err
 	}
@@ -303,7 +303,7 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 	if err = admin(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(state='Validating' AND cert_not_after>clock_timestamp() AND last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND qualification_id IS NOT NULL AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false) FROM nodes ORDER BY id LIMIT 1001")
+	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(state='Validating' AND cert_not_after>clock_timestamp() AND last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND qualification_id IS NOT NULL AND EXISTS(SELECT 1 FROM node_qualifications q WHERE q.id=nodes.qualification_id AND q.receipt->'host_generation'->>'preflight_policy_sha256' ~ '^[0-9a-f]{64}$') AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false) FROM nodes ORDER BY id LIMIT 1001")
 	if err != nil {
 		return nil, err
 	}

@@ -68,6 +68,7 @@ class ManagedSmoke:
         generation=bound.get('host_generation',{})
         require(bound['version']==2 and generation.get('version')==1 and generation.get('boot_id')==Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'Smoke generation not bound to current lab boot')
         require(generation.get('helper_sha256')==digest(binary) and generation.get('profile_sha256')==bound['profile_sha256'],'Smoke generation binary/profile mismatch')
+        require(len(generation.get('preflight_policy_sha256',''))==64,'Missing bound preflight policy')
         require(bound['evidence'].get('cgroup_limits')=={'memory.max':'805306368','cpu.max':'100000 100000','pids.max':'64'},'Missing effective resource limits')
         if self.restricted_network:
             network=receipt['receipt']['evidence'].get('network',{})
