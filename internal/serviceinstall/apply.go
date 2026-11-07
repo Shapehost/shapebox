@@ -339,6 +339,24 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	if e = nc.Validate(); e != nil {
 		return nil, e
 	}
+	if nc.AutoQualification != p.AutomaticQualification {
+		return nil, errors.New("automatic qualification plan binding changed")
+	}
+	if nc.AutoQualification {
+		if p.SmokeProfile == nil {
+			return nil, errors.New("automatic qualification profile missing")
+		}
+		b, e := readPinned(*p.SmokeProfile, maxJSON)
+		if e != nil {
+			return nil, e
+		}
+		var profile struct {
+			RestrictedNetwork bool `json:"restricted_network"`
+		}
+		if json.Unmarshal(b, &profile) != nil || !profile.RestrictedNetwork {
+			return nil, errors.New("automatic qualification requires restricted network")
+		}
+	}
 	if nc.ServerCAFile != p.ServerCA.Path || nc.NodeCAFile != p.NodeCA.Path {
 		return nil, errors.New("node CA path binding changed")
 	}

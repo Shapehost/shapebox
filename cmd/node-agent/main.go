@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
 	"os"
@@ -50,6 +51,10 @@ func run(args []string) error {
 			return "", err
 		}
 		return string(response.Snapshot.Status), nil
+	})
+	client.SetQualificationHelpers(localhelper.Generation, func(ctx context.Context, path, id string) (hostruntime.Receipt, error) {
+		r, e := localhelper.Smoke(ctx, path, id)
+		return r.Receipt, e
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

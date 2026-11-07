@@ -12,6 +12,7 @@ import (
 	protected "github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/ccycv/agents-cloud/internal/nodeclient"
 	"io"
 	"os"
 	"path/filepath"
@@ -38,21 +39,22 @@ type Pin struct {
 	SHA256 string `json:"sha256"`
 }
 type Plan struct {
-	Version         int                `json:"version"`
-	CreatedAt       time.Time          `json:"created_at"`
-	Config          Config             `json:"config"`
-	Snapshot        installer.Snapshot `json:"snapshot"`
-	Agent           installer.Artifact `json:"agent"`
-	NodeConfig      Pin                `json:"node_config"`
-	ServerCA        Pin                `json:"server_ca"`
-	NodeCA          Pin                `json:"node_ca"`
-	HelperPreflight Pin                `json:"helper_preflight"`
-	SmokeProfile    *Pin               `json:"smoke_profile,omitempty"`
-	Account         Account            `json:"account"`
-	NodeUnit        string             `json:"node_unit"`
-	HelperUnit      string             `json:"helper_unit"`
-	ProposedActions []string           `json:"proposed_actions"`
-	Digest          string             `json:"plan_sha256"`
+	AutomaticQualification bool               `json:"automatic_qualification,omitempty"`
+	Version                int                `json:"version"`
+	CreatedAt              time.Time          `json:"created_at"`
+	Config                 Config             `json:"config"`
+	Snapshot               installer.Snapshot `json:"snapshot"`
+	Agent                  installer.Artifact `json:"agent"`
+	NodeConfig             Pin                `json:"node_config"`
+	ServerCA               Pin                `json:"server_ca"`
+	NodeCA                 Pin                `json:"node_ca"`
+	HelperPreflight        Pin                `json:"helper_preflight"`
+	SmokeProfile           *Pin               `json:"smoke_profile,omitempty"`
+	Account                Account            `json:"account"`
+	NodeUnit               string             `json:"node_unit"`
+	HelperUnit             string             `json:"helper_unit"`
+	ProposedActions        []string           `json:"proposed_actions"`
+	Digest                 string             `json:"plan_sha256"`
 }
 
 func hash(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -127,6 +129,23 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 		}
 		p.SmokeProfile = &pin
 	}
+	nc, e := nodeclient.LoadConfig(p.NodeConfig.Path)
+	if e != nil {
+		return p, e
+	}
+	p.AutomaticQualification = nc.AutoQualification
+	if nc.AutoQualification {
+		if c.SmokeProfileFile == "" {
+			return p, errors.New("automatic qualification requires restricted smoke profile")
+		}
+		profile, e := hostruntime.LoadProfile(c.SmokeProfileFile)
+		if e != nil {
+			return p, e
+		}
+		if !profile.RestrictedNetwork {
+			return p, errors.New("automatic qualification requires restricted network")
+		}
+	}
 	p.NodeUnit, p.HelperUnit = renderUnits(p)
 	p.ProposedActions = actions(p)
 	p.Digest = planHash(p)
@@ -149,6 +168,9 @@ func safePathText(s string) bool {
 	return true
 }
 func ValidatePlan(p Plan) error {
+	if p.AutomaticQualification && p.SmokeProfile == nil {
+		return errors.New("automatic qualification needs a pinned smoke profile")
+	}
 	if p.Version != 1 || p.CreatedAt.IsZero() || p.Snapshot.Status != "PreflightPassed" || !safePathText(p.Config.Installer.DataDir) {
 		return errors.New("invalid split service plan")
 	}
@@ -258,7 +280,11 @@ func syncDir(path string) error {
 	return f.Sync()
 }
 func actions(p Plan) []string {
-	return []string{"Require pre-provisioned agents-cloud UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.", "Write fresh-only durable intent and completion receipt under " + p.Config.Installer.DataDir + "/service-install; interrupted intent requires explicit recovery.", "Install pinned node-agent at " + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent.", "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under " + configRoot + "; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain available; never publish ticket contents or hashes.", "Create UID61002 private state " + p.Config.Installer.DataDir + "/service-agent and bind into node service at /var/lib/agents-cloud-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/agents-cloud-node and record its inode.", "Install and verify /etc/systemd/system/agents-cloud-node.service and agents-cloud-helper.service; reject foreign units and drop-ins.", "Reload systemd, start helper then node; boot enablement=" + fmtBool(p.Config.Installer.EnableService) + ". Service health is not enrollment or Ready proof."}
+	actions := []string{"Require pre-provisioned agents-cloud UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.", "Write fresh-only durable intent and completion receipt under " + p.Config.Installer.DataDir + "/service-install; interrupted intent requires explicit recovery.", "Install pinned node-agent at " + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent.", "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under " + configRoot + "; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain available; never publish ticket contents or hashes.", "Create UID61002 private state " + p.Config.Installer.DataDir + "/service-agent and bind into node service at /var/lib/agents-cloud-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/agents-cloud-node and record its inode.", "Install and verify /etc/systemd/system/agents-cloud-node.service and agents-cloud-helper.service; reject foreign units and drop-ins.", "Reload systemd, start helper then node; boot enablement=" + fmtBool(p.Config.Installer.EnableService) + ". Service health is not enrollment or Ready proof."}
+	if p.AutomaticQualification {
+		actions = append(actions, "Enable automatic qualification: observe helper generation, run challenged restricted-network jailed microVMs, retain retry progress and refresh accepted evidence; this does not grant Ready.")
+	}
+	return actions
 }
 func fmtBool(v bool) string {
 	if v {

@@ -41,3 +41,17 @@ func (r Receipt) ValidQualificationEvidence() bool {
 	e := r.Evidence
 	return r.Version == 2 && r.Scope == "linux_smoke_only" && !r.Ready && r.Success && r.ErrorCode == "" && operationPattern.MatchString(r.OperationID) && r.HostGeneration != nil && r.HostGeneration.valid() && r.HostGeneration.Architecture == "amd64" && r.GenerationSHA256 == r.HostGeneration.hash() && r.ProfileSHA256 == r.HostGeneration.ProfileSHA256 && !r.StartedAt.IsZero() && r.CompletedAt.After(r.StartedAt) && e.Network.Passed() && e.CgroupLimits["memory.max"] == "805306368" && e.CgroupLimits["cpu.max"] == "100000 100000" && e.CgroupLimits["pids.max"] == "64" && e.CgroupVerified && e.CleanupVerified && e.ChrootVerified && e.NetworkNamespaceVerified && e.GuestReady && e.BlockProbeVerified && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.VMState == "Running" && bootIDPattern.MatchString(e.GuestBootID)
 }
+
+// GenerationObservation is a fresh read-only observation, never readiness.
+type GenerationObservation struct {
+	Version           int            `json:"version"`
+	Scope             string         `json:"scope"`
+	Ready             bool           `json:"ready"`
+	Generation        HostGeneration `json:"generation"`
+	SHA256            string         `json:"sha256"`
+	RestrictedNetwork bool           `json:"restricted_network"`
+}
+
+func (g GenerationObservation) Valid() bool {
+	return g.Version == 1 && g.Scope == "generation_observation" && !g.Ready && g.Generation.valid() && g.SHA256 == g.Generation.hash()
+}
