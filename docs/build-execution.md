@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current branch: `codex/machine-command-delivery`. Admission merged in [PR #30](https://github.com/ccycv/agents-cloud/pull/30) as `3f5210c`, reviewed `5e425a7`. The active increment delivers immutable node-bound commands over mTLS and persists a protected bounded inbox before acknowledging receipt. It does not execute commands or change observed pending state. [Design](architecture/command-delivery.md) and [verification report](reports/m2-command-delivery-2026-11-07.md): final live `service-split-9b2961ce0430` passed cleanup after the parent-fsync fix; exact-commit review/PR pending.
+Current branch: `codex/persistent-linux-runtime`. Command delivery merged in [PR #31](https://github.com/ccycv/agents-cloud/pull/31) as `f2c5fd8d1844e5c290b262f50e0d7abf09657312`, reviewed `f74543d9a256b79e15eeda9d4e3ed1f726d7281f`; all 183 final hashes matched. The active increment is persistent Linux start/inspect/stop with fresh trusted execution authorization, local capacity checks, service-owned lifetime and retained disks. [Integration contract](architecture/persistent-linux-runtime.md); final runtime `service-split-c07c74805135` passed cleanup and 196 hashes; exact-commit review/PR pending.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Latest parent observation retained all 8 containers and normalized firewall rules, but 54/55 baseline services were running: rtkit-daemon stopped cleanly with cause unknown. No parent service mutation was performed; see the network report.
 
@@ -27,7 +27,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — verified, review pending | Immutable command delivery | Final durable inbox/ACK live run passed after fsync retry fix; no execution; exact-commit review/PR pending |
+| 1 — verified scope, review pending | Persistent Linux lifecycle | Final no-NIC fixed-profile start/inspect/stop, disconnect survival, same-child replay and shutdown/history passed; CP pending/reservations held; controller reconciliation next |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
 | 3 — next | Runtime reconciliation and admission | Transactional capacity and current readiness checks, generation/assignment fencing, restart rediscovery and explicit ambiguous-runtime recovery |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |

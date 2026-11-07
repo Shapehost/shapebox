@@ -4,6 +4,7 @@ package machines
 import (
 	"database/sql"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"time"
 )
 
@@ -13,9 +14,12 @@ var ErrConflict = errors.New("machine request conflict")
 var ErrQuotaExceeded = errors.New("project quota exceeded or unconfigured")
 var ErrNoCapacity = errors.New("no eligible node capacity")
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db     *sql.DB
+	signer *executiongrant.Signer
+}
 
-func NewStore(db *sql.DB) *Store { return &Store{db} }
+func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
 type Capacity struct {
 	VCPUs       int64 `json:"vcpus"`
@@ -58,4 +62,8 @@ type Machine struct {
 	DesiredState         string    `json:"desired_state"`
 	ObservedState        string    `json:"observed_state"`
 	CreatedAt            time.Time `json:"created_at"`
+}
+
+func NewStoreWithSigner(db *sql.DB, signer *executiongrant.Signer) *Store {
+	return &Store{db: db, signer: signer}
 }

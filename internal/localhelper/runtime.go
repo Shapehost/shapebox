@@ -1,0 +1,160 @@
+package localhelper
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	protected "github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"io"
+	"mime"
+	"net/http"
+	"time"
+)
+
+type RuntimeTrust struct {
+	NodeID    string `json:"node_id"`
+	PublicKey string `json:"public_key"`
+}
+type RuntimeStartRequest struct {
+	Command machines.Command     `json:"command"`
+	Grant   executiongrant.Grant `json:"grant"`
+}
+type persistentRuntime interface {
+	Start(context.Context, string, string) (hostruntime.PersistentStatus, error)
+	Inspect(context.Context, string) (hostruntime.PersistentStatus, error)
+	Stop(context.Context, string) (hostruntime.PersistentStatus, error)
+}
+type runtimeHandler struct {
+	manager    persistentRuntime
+	trust      RuntimeTrust
+	generation generationOperation
+}
+
+func loadRuntimeTrust(path string) (RuntimeTrust, error) {
+	var t RuntimeTrust
+	if e := trustedPath(path, false); e != nil {
+		return t, e
+	}
+	raw, e := protected.ReadSecret(path)
+	if e != nil {
+		return t, e
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&t) != nil || d.Decode(&struct{}{}) != io.EOF || t.NodeID == "" || len(t.NodeID) > 128 || t.PublicKey == "" {
+		return t, errors.New("invalid runtime trust")
+	}
+	key, e := base64.RawURLEncoding.DecodeString(t.PublicKey)
+	if e != nil || len(key) != 32 || base64.RawURLEncoding.EncodeToString(key) != t.PublicKey {
+		return t, errors.New("invalid runtime verification key")
+	}
+	return t, nil
+}
+func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.manager == nil {
+		http.Error(w, "persistent runtime disabled", 404)
+		return
+	}
+	media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || e != nil || media != "application/json" {
+		http.Error(w, "invalid runtime request", 400)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	var status hostruntime.PersistentStatus
+	switch r.URL.Path {
+	case "/v1/linux-runtime/start":
+		var in RuntimeStartRequest
+		if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF || !in.Command.Valid() {
+			http.Error(w, "invalid runtime command", 400)
+			return
+		}
+		c := in.Command
+		s := c.Template
+		if c.NodeID != h.trust.NodeID || s.VCPUs != 1 || s.MemoryMiB != 256 || s.OverheadMiB != 512 || s.DiskMiB != 256 || s.SnapshotMiB != 512 {
+			http.Error(w, "unsupported runtime identity or resource profile", 403)
+			return
+		}
+		if executiongrant.VerifyFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC()) != nil {
+			http.Error(w, "invalid start grant", 403)
+			return
+		}
+		if h.generation == nil {
+			http.Error(w, "runtime generation unavailable", 409)
+			return
+		}
+		g, err := h.generation(r.Context())
+		var artifacts hostruntime.RuntimeArtifacts
+		if err != nil || !g.Valid() || g.SHA256 != c.NodeGeneration || json.Unmarshal(c.Artifacts, &artifacts) != nil || g.Generation.Artifacts == nil || artifacts != *g.Generation.Artifacts {
+			http.Error(w, "runtime generation changed", 409)
+			return
+		}
+		// Recheck expiry after potentially expensive local artifact/preflight verification.
+		if executiongrant.VerifyFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC()) != nil {
+			http.Error(w, "start grant expired", 403)
+			return
+		}
+		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
+		defer cancel()
+		status, e = h.manager.Start(startCtx, c.OperationID, c.SHA256())
+	case "/v1/linux-runtime/inspect", "/v1/linux-runtime/stop":
+		var in struct {
+			OperationID string `json:"operation_id"`
+		}
+		if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF || !operationIDValid(in.OperationID) {
+			http.Error(w, "invalid runtime operation", 400)
+			return
+		}
+		if r.URL.Path == "/v1/linux-runtime/inspect" {
+			status, e = h.manager.Inspect(r.Context(), in.OperationID)
+		} else {
+			status, e = h.manager.Stop(r.Context(), in.OperationID)
+		}
+	default:
+		http.Error(w, "unknown runtime operation", 404)
+		return
+	}
+	if e != nil {
+		http.Error(w, "runtime unavailable; inspect owned journal", 409)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(status)
+}
+func RuntimeStart(ctx context.Context, socket string, request RuntimeStartRequest) (hostruntime.PersistentStatus, error) {
+	var result hostruntime.PersistentStatus
+	b, e := json.Marshal(request)
+	if e != nil {
+		return result, e
+	}
+	e = helperRequest(ctx, socket, 0, 125*time.Second, "POST", "/v1/linux-runtime/start", bytes.NewReader(b), &result)
+	if e == nil && (result.OperationID != request.Command.OperationID || result.CommandSHA256 != request.Command.SHA256()) {
+		return hostruntime.PersistentStatus{}, errors.New("runtime result binding mismatch")
+	}
+	return result, e
+}
+func runtimeOperation(ctx context.Context, socket, id, action string) (hostruntime.PersistentStatus, error) {
+	var result hostruntime.PersistentStatus
+	if !operationIDValid(id) {
+		return result, errors.New("invalid runtime operation")
+	}
+	b, _ := json.Marshal(map[string]string{"operation_id": id})
+	e := helperRequest(ctx, socket, 0, 35*time.Second, "POST", "/v1/linux-runtime/"+action, bytes.NewReader(b), &result)
+	if e == nil && result.OperationID != id {
+		return hostruntime.PersistentStatus{}, errors.New("runtime result binding mismatch")
+	}
+	return result, e
+}
+func RuntimeInspect(ctx context.Context, socket, id string) (hostruntime.PersistentStatus, error) {
+	return runtimeOperation(ctx, socket, id, "inspect")
+}
+func RuntimeStop(ctx context.Context, socket, id string) (hostruntime.PersistentStatus, error) {
+	return runtimeOperation(ctx, socket, id, "stop")
+}

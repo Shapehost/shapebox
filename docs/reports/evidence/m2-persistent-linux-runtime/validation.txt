@@ -1,0 +1,25 @@
+Initial build attempts: nodeclient-to-localhelper import cycle; fixed with injected helper callbacks. Then helper artifact pointer comparison compile error; corrected with nil check and dereference. Neither attempted runtime allocation.
+
+Initial race: go test -p 2 -race -tags=integration -count=1 ./internal/executiongrant ./internal/config ./internal/machines ./internal/httpapi ./internal/hostruntime ./internal/localhelper ./internal/nodeclient ./cmd/node-agent ./cmd/control-plane
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.021s
+ok  	github.com/ccycv/agents-cloud/internal/config	1.013s
+ok  	github.com/ccycv/agents-cloud/internal/machines	19.482s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	4.012s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	3.717s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.291s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	3.683s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.013s
+?   	github.com/ccycv/agents-cloud/cmd/control-plane	[no test files]
+{"id": "service-split-94ceb8c45555", "passed": true, "cleanup_verified": true}
+
+
+After stop-path hardening: go test -p 2 -race -tags=integration -count=1 ./internal/hostruntime ./internal/localhelper ./internal/nodeclient ./cmd/node-agent
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	3.700s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.284s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	4.156s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.013s
+{"id": "service-split-c07c74805135", "passed": true, "cleanup_verified": true}
+
+
+Corresponding go vet -tags=integration commands passed for the listed packages in each phase.
+Live command: python3 scripts/lab/service_split_smoke.py --runtime-smoke --restricted-network --auto-qualification --readiness-policy --machine-admission --command-delivery --persistent-runtime

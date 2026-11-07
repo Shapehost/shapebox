@@ -6,8 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
 	"os"
 	"os/signal"
@@ -25,14 +27,18 @@ func run(args []string) error {
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command") {
-		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command or run --config FILE")
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop") {
+		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command, runtime-start/runtime-inspect/runtime-stop --operation ID or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
+	operation := flags.String("operation", "", "durably received operation ID")
 	ensure := flags.Bool("ensure-enrolled", false, "enroll a new identity before running")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
+	}
+	if *operation != "" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" {
+		return errors.New("operation only valid for runtime commands")
 	}
 	if *path == "" || flags.NArg() != 0 || (*ensure && args[0] != "run") {
 		return errors.New("configuration required")
@@ -68,8 +74,19 @@ func run(args []string) error {
 		return *r.Receipt, r.Found, nil
 	})
 	client.SetQualificationFence(localhelper.Fence)
+	client.SetRuntimeHelpers(func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
+		return localhelper.RuntimeStart(ctx, path, localhelper.RuntimeStartRequest{Command: c, Grant: g})
+	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "runtime-start" || args[0] == "runtime-inspect" || args[0] == "runtime-stop" {
+		action := args[0][len("runtime-"):]
+		status, e := client.RuntimeCommand(ctx, *operation, action)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(status)
+	}
 	if args[0] == "receive-command" {
 		receipt, e := client.ReceiveCommand(ctx)
 		if e != nil {

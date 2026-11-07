@@ -1,0 +1,113 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakePersistent struct {
+	stops int
+	err   error
+}
+
+func (f *fakePersistent) Inspect(context.Context) (Evidence, error) {
+	return Evidence{VMState: "Running"}, nil
+}
+func (f *fakePersistent) Stop() error { f.stops++; return f.err }
+func persistentFixture(t *testing.T) *PersistentManager {
+	p, _ := fixture(t)
+	return &PersistentManager{ctx: context.Background(), p: p}
+}
+func historyFixture(t *testing.T, m *PersistentManager, complete bool) PersistentStatus {
+	t.Helper()
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	r := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: testID, ProfileSHA256: profileHash(m.p), CommandSHA256: strings.Repeat("a", 64), StartedAt: time.Now().UTC(), State: "starting", NetworkMode: "isolated_no_nic"}
+	if e := writeExclusive(dir, testID+".intent.json", r); e != nil {
+		t.Fatal(e)
+	}
+	if complete {
+		now := r.StartedAt.Add(time.Second)
+		r.State = "stopped"
+		r.StoppedAt = &now
+		r.Evidence.CleanupVerified = true
+		if e := writeExclusive(dir, testID+".stopped.json", r); e != nil {
+			t.Fatal(e)
+		}
+	}
+	return r
+}
+func TestPersistentTerminalReplayNeverRelaunches(t *testing.T) {
+	m := persistentFixture(t)
+	expected := historyFixture(t, m, true)
+	r, e := m.Start(context.Background(), testID, expected.CommandSHA256)
+	if e != nil || !reflect.DeepEqual(r, expected) {
+		t.Fatal(r, e)
+	}
+	if _, e = m.Start(context.Background(), testID, strings.Repeat("b", 64)); !errors.Is(e, ErrProfileConflict) {
+		t.Fatal(e)
+	}
+	r, e = m.Stop(context.Background(), testID)
+	if e != nil || !reflect.DeepEqual(r, expected) {
+		t.Fatal(r, e)
+	}
+}
+func TestPersistentRestartUncertaintyBlocksWithoutAdoption(t *testing.T) {
+	m := persistentFixture(t)
+	r := historyFixture(t, m, false)
+	if _, e := m.Start(context.Background(), testID, r.CommandSHA256); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal(e)
+	}
+	if _, e := m.Inspect(context.Background(), testID); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal(e)
+	}
+	if _, e := m.Stop(context.Background(), testID); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal(e)
+	}
+}
+func TestPersistentShutdownAttemptsCleanupEvenWhenJournalFails(t *testing.T) {
+	m := persistentFixture(t)
+	backend := &fakePersistent{}
+	m.session = backend
+	m.active = PersistentStatus{OperationID: testID}
+	if e := os.WriteFile(filepath.Join(m.p.Workspace, "persistent"), []byte("foreign"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := m.stopLocked(); e == nil || backend.stops != 1 || m.session != nil {
+		t.Fatal("journal failure abandoned child", e, backend.stops)
+	}
+}
+func TestPersistentActiveLockExcludesSmoke(t *testing.T) {
+	m := persistentFixture(t)
+	lock, e := persistentLock(m.p.Workspace)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer lock.Close()
+	_, runner := fixture(t)
+	if _, e = run(context.Background(), m.p, testID, runner, fixedGeneration); !errors.Is(e, ErrBusy) || runner.calls != 0 {
+		t.Fatal(e)
+	}
+}
+func TestPersistentOrphanStartedReceiptBlocks(t *testing.T) {
+	m := persistentFixture(t)
+	r := historyFixture(t, m, true)
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	r.OperationID = "1123456789abcdef0123456789abcdef"
+	if e := writeExclusive(dir, r.OperationID+".started.json", r); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := m.history(); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal(e)
+	}
+}

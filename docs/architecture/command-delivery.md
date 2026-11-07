@@ -1,6 +1,6 @@
 # Immutable machine command delivery
 
-Final tests and live verification passed after fixing an inbox-directory parent-fsync retry gap; see the [report](../reports/m2-command-delivery-2026-11-07.md). Exact-commit review and PR remain pending. It delivers admitted machine assignments to the assigned node without executing them. Machine observed state remains pending; an acknowledgement is receipt evidence only.
+Final tests and live verification passed after fixing an inbox-directory parent-fsync retry gap; see the [report](../reports/m2-command-delivery-2026-11-07.md). PR #31 merged `f2c5fd8d1844e5c290b262f50e0d7abf09657312`, reviewed `f74543d9a256b79e15eeda9d4e3ed1f726d7281f`. It delivers admitted machine assignments to the assigned node without executing them. Machine observed state remains pending; an acknowledgement is receipt evidence only.
 
 A shared typed command envelope binds machine, operation, assignment, node identity, node-generation digest, assignment epoch, machine generation, immutable template/artifact set and reserved resources. Its canonical JSON digest identifies the immutable command independent of object-key ordering. The current action is `machine.create`; future lifecycle actions need their own reviewed contracts.
 

@@ -1,0 +1,376 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"golang.org/x/sys/unix"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const persistentCgroup = "/sys/fs/cgroup/agents-cloud-helper-persistent"
+
+func persistentLock(path string) (*os.File, error) {
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
+		f.Close()
+		return nil, ErrBusy
+	}
+	return f, nil
+}
+func persistentAdmission(p Profile, retained int) error {
+	if e := checkFenceResidue(p); e != nil {
+		return e
+	}
+	if os.Geteuid() != 0 || runtime.NumCPU() < 1 {
+		return ErrInvalid
+	}
+	var fs unix.Statfs_t
+	if e := unix.Statfs(p.Workspace, &fs); e != nil {
+		return e
+	}
+	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 || fs.Bavail*uint64(fs.Bsize) < (uint64(768)+uint64(retained)*512)<<20 {
+		return errors.New("persistent runtime requires writable XFS with 768MiB free")
+	}
+	b, e := os.ReadFile("/proc/meminfo")
+	if e != nil {
+		return e
+	}
+	available := uint64(0)
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "MemAvailable:") {
+			if _, e = fmt.Sscanf(line, "MemAvailable: %d kB", &available); e != nil {
+				return e
+			}
+		}
+	}
+	if available < 1024*1024 {
+		return errors.New("persistent runtime requires 1024MiB available memory")
+	}
+	var diskBytes int64
+	for _, a := range []Artifact{p.RootFS, p.DataDisk} {
+		s, e := os.Stat(a.Path)
+		if e != nil {
+			return e
+		}
+		diskBytes += s.Size()
+	}
+	if diskBytes > 256<<20 {
+		return errors.New("retained root and data disks exceed 256MiB logical budget")
+	}
+	return nil
+}
+
+type persistentSession struct {
+	p                                              Profile
+	id, work, jail, cg, namespace, ns, proc, vsock string
+	command                                        *exec.Cmd
+	pidfd                                          int
+	jailfd                                         int
+	client                                         *firecracker.Client
+	done                                           chan error
+	netCreated                                     bool
+	serial                                         *serialBound
+	evidence                                       Evidence
+	stopped                                        bool
+	waitStarted                                    bool
+}
+
+func startPersistentSession(ctx context.Context, p Profile, id string) (result persistentBackend, err error) {
+	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
+	s.ns = "/run/netns/" + s.namespace
+	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
+	b, e := os.ReadFile(persistentCgroup + "/cgroup.subtree_control")
+	if e != nil {
+		return nil, e
+	}
+	for _, controller := range []string{"cpu", "memory", "pids"} {
+		if !containsWord(string(b), controller) {
+			return nil, errors.New("persistent cgroup delegation missing")
+		}
+	}
+	parent := filepath.Dir(s.work)
+	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+		return nil, e
+	}
+	st, e := os.Lstat(parent)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return nil, ErrRecoveryRequired
+	}
+	for _, path := range []string{s.work, s.cg, s.ns} {
+		if e = absent(path); e != nil {
+			return nil, e
+		}
+	}
+	if e = os.Mkdir(s.work, 0700); e != nil {
+		return nil, e
+	}
+	defer func() {
+		if err != nil {
+			stopErr := s.Stop()
+			err = errors.Join(err, stopErr)
+			if stopErr != nil {
+				result = s
+			}
+		}
+	}()
+	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
+	for _, item := range []struct {
+		a    Artifact
+		path string
+	}{{p.Firecracker, fc}, {p.Jailer, jailer}} {
+		if e = copyPinned(ctx, item.a, item.path, 0555, 0, 0); e != nil {
+			return nil, e
+		}
+	}
+	base := filepath.Join(s.work, "jails")
+	s.jail = filepath.Join(base, "firecracker", id, "root")
+	if e = os.MkdirAll(s.jail, 0700); e != nil {
+		return nil, e
+	}
+	for _, item := range []struct {
+		a    Artifact
+		name string
+	}{{p.Kernel, "vmlinux"}, {p.RootFS, "root.ext4"}, {p.DataDisk, "data.ext4"}} {
+		dest := filepath.Join(s.jail, item.name)
+		if item.name == "vmlinux" {
+			e = copyPinned(ctx, item.a, dest, 0600, p.UID, p.GID)
+		} else {
+			e = reflinkPinned(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone)
+		}
+		if e != nil {
+			return nil, e
+		}
+	}
+	for dir := s.jail; ; dir = filepath.Dir(dir) {
+		if e = syncDir(dir); e != nil {
+			return nil, e
+		}
+		if dir == p.Workspace {
+			break
+		}
+	}
+	s.jailfd, e = unix.Open(s.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	if e = fixedCommand(ctx, "netns", "add", s.namespace); e != nil {
+		return nil, e
+	}
+	s.netCreated = true
+	s.command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", base, "--netns", s.ns, "--cgroup-version", "2", "--parent-cgroup", "agents-cloud-helper-persistent", "--cgroup", "memory.max=805306368", "--cgroup", "cpu.max=100000 100000", "--cgroup", "pids.max=64", "--", "--api-sock", "/api.socket")
+	s.command.Env = []string{}
+	s.command.Stdout = s.serial
+	s.command.Stderr = s.serial
+	s.command.WaitDelay = time.Second
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	if e = s.command.Start(); e != nil {
+		return nil, e
+	}
+	s.done = make(chan error, 1)
+	s.pidfd, e = unix.PidfdOpen(s.command.Process.Pid, 0)
+	if e != nil {
+		return nil, e
+	}
+	s.proc = "/proc/" + strconv.Itoa(s.command.Process.Pid)
+	ownedRoot := "/proc/self/fd/" + strconv.Itoa(s.jailfd)
+	s.vsock = ownedRoot + "/vsock.sock"
+	s.client, e = firecracker.New(ownedRoot+"/api.socket", 2*time.Second)
+	if e != nil {
+		return nil, e
+	}
+	ready, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	for {
+		if _, e = s.client.Inspect(ready); e == nil {
+			break
+		}
+		if e = waitTick(ready); e != nil {
+			return nil, e
+		}
+	}
+	if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: 1, MemSizeMiB: 256}); e != nil {
+		return nil, e
+	}
+	if e = s.client.ConfigureBoot(ctx, firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}); e != nil {
+		return nil, e
+	}
+	for _, d := range []firecracker.Drive{{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true}, {DriveID: "data", PathOnHost: "/data.ext4"}} {
+		if e = s.client.ConfigureDrive(ctx, d); e != nil {
+			return nil, e
+		}
+	}
+	if e = s.client.ConfigureVsock(ctx, firecracker.Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}); e != nil {
+		return nil, e
+	}
+	if e = s.client.Start(ctx); e != nil {
+		return nil, e
+	}
+	guestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	for {
+		r, e := guestRequest(guestCtx, s.vsock, guestprotocol.Request{Version: 1, ID: "persistent-ready", Op: "ready"})
+		if e == nil && containsWord(strings.Join(r.Capabilities, " "), "exec-v1") {
+			break
+		}
+		if e = waitTick(guestCtx); e != nil {
+			return nil, e
+		}
+	}
+	boot, e := guestExec(ctx, s.vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})
+	if e != nil {
+		return nil, e
+	}
+	s.evidence.GuestReady = true
+	s.evidence.GuestBootID = strings.TrimSpace(string(boot))
+	out, e := guestExec(ctx, s.vsock, "persistent-block", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {f=1} END {exit !f}' /proc/mounts; printf '%s\n' "$1" > /data/persistent-probe; /bin/busybox sync; /bin/busybox cat /data/persistent-probe`, "probe", id})
+	if e != nil || string(out) != id+"\n" {
+		return nil, errors.New("persistent block probe failed")
+	}
+	s.evidence.BlockProbeVerified = true
+	if _, e = s.Inspect(ctx); e != nil {
+		return nil, e
+	}
+	return s, nil
+}
+func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
+	if s.stopped || s.pidfd < 0 {
+		return s.evidence, ErrRecoveryRequired
+	}
+	poll := []unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}
+	n, e := unix.Poll(poll, 0)
+	if e != nil || n != 0 {
+		return s.evidence, ErrRecoveryRequired
+	}
+	instance, e := s.client.Inspect(ctx)
+	if e != nil || instance.State != "Running" || instance.VMMVersion != "1.16.0" {
+		return s.evidence, ErrRecoveryRequired
+	}
+	s.evidence.VMState = instance.State
+	if e = verifyRuntime(s.proc, s.jail, s.cg, s.ns, s.p, &s.evidence); e != nil {
+		return s.evidence, e
+	}
+	if s.serial.over() {
+		return s.evidence, errors.New("serial output bound exceeded")
+	}
+	if n, e = unix.Poll(poll, 0); e != nil || n != 0 {
+		return s.evidence, ErrRecoveryRequired
+	}
+	return s.evidence, nil
+}
+func (s *persistentSession) Stop() error {
+	if s.stopped {
+		return nil
+	}
+	if s.done != nil {
+		if !s.waitStarted {
+			s.waitStarted = true
+			go func() { s.done <- s.command.Wait(); close(s.done) }()
+		}
+		if s.pidfd >= 0 {
+			_ = unix.PidfdSendSignal(s.pidfd, unix.SIGTERM, nil, 0)
+		} else {
+			_ = s.command.Process.Signal(unix.SIGTERM)
+		}
+		select {
+		case <-s.done:
+		case <-time.After(2 * time.Second):
+			if s.pidfd >= 0 {
+				_ = unix.PidfdSendSignal(s.pidfd, unix.SIGKILL, nil, 0)
+			} else {
+				_ = s.command.Process.Kill()
+			}
+			select {
+			case <-s.done:
+			case <-time.After(5 * time.Second):
+				return ErrRecoveryRequired
+			}
+		}
+	}
+	if s.pidfd >= 0 {
+		unix.Close(s.pidfd)
+		s.pidfd = -1
+	}
+	if s.client != nil {
+		s.client.Close()
+	}
+	if b, e := os.ReadFile(s.cg + "/cgroup.procs"); e == nil && len(strings.TrimSpace(string(b))) != 0 {
+		return ErrRecoveryRequired
+	} else if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if s.netCreated {
+		if e := fixedCommand(ctx, "netns", "delete", s.namespace); e != nil {
+			return e
+		}
+		s.netCreated = false
+	} else if _, e := os.Lstat(s.ns); e == nil {
+		return ErrRecoveryRequired
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	if e := os.Remove(s.cg); e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	if s.jail != "" {
+		for _, name := range []string{"root.ext4", "data.ext4"} {
+			if e := syncPersistentDisk(filepath.Join(s.jail, name), s.done == nil); e != nil {
+				return e
+			}
+		}
+	}
+	for _, artifact := range []Artifact{s.p.RootFS, s.p.DataDisk} {
+		if e := verifyArtifact(ctx, artifact); e != nil {
+			return errors.New("persistent source image changed or verification failed")
+		}
+	}
+	if e := syncDir(s.work); e != nil {
+		return e
+	}
+	if s.jailfd >= 0 {
+		unix.Close(s.jailfd)
+		s.jailfd = -1
+	}
+	s.stopped = true
+	return nil
+}
+
+// The jailed UID can mutate disk directory entries; never follow links or open
+// a FIFO while root flushes retained images after the owned process exits.
+func syncPersistentDisk(path string, allowMissing bool) error {
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		if allowMissing && os.IsNotExist(e) {
+			return nil
+		}
+		return e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil {
+		return e
+	}
+	if !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > 256<<20 {
+		return errors.New("unsafe retained disk")
+	}
+	return f.Sync()
+}

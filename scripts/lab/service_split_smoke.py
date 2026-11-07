@@ -38,7 +38,9 @@ def main():
     parser.add_argument('--qualification-fencing',action='store_true')
     parser.add_argument('--machine-admission',action='store_true')
     parser.add_argument('--command-delivery',action='store_true')
+    parser.add_argument('--persistent-runtime',action='store_true')
     options=parser.parse_args()
+    if options.persistent_runtime and not options.command_delivery:parser.error('--persistent-runtime requires command delivery')
     if options.command_delivery and not options.machine_admission:parser.error('--command-delivery requires machine admission')
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
     if options.machine_admission and not options.readiness_policy:parser.error('--machine-admission requires readiness policy')
@@ -50,6 +52,10 @@ def main():
     if options.qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--qualification requires restricted runtime smoke')
     if options.restricted_network and not options.runtime_smoke:parser.error('--restricted-network requires --runtime-smoke')
     runtime_fixture=None
+    persistent_cgroup=None
+    persistent_runtime_safe=True
+    persistent_helper_config=None
+    persistent_helper_original=None
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
     dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
     require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
@@ -154,6 +160,10 @@ def main():
                'database_url_file': str(work / 'database.url'), 'tls_cert_file': str(work / 'tls.pem'),
                'tls_key_file': str(work / 'tls-key.pem'), 'node_ca_cert_file': str(work / 'issuer/ca.pem'),
                'node_ca_key_file': str(work / 'issuer/ca-key.pem')}
+        if options.persistent_runtime:
+            command('openssl','genpkey','-algorithm','ED25519','-out',str(work/'execution-key.pem'))
+            (work/'execution-key.pem').chmod(0o600)
+            cfg['execution_signing_key_file']=str(work/'execution-key.pem')
         private('server.json', json.dumps(cfg))
         command(str(BIN / 'vmctl'), 'bootstrap', '--config', str(work / 'server.json'),
                 '--token-file', str(work / 'bootstrap.token'))
@@ -336,6 +346,7 @@ def main():
                 require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Capacity configuration failed')
                 require(request('/v1/project-quotas/'+project,quota,admin=True)[0]==204,'Quota configuration failed')
                 spec={'name':'lab-linux','pool':policy['pool'],'artifact_policy_id':policy['id'],'vcpus':1,'memory_mib':512,'overhead_mib':256,'disk_mib':256,'snapshot_mib':512}
+                if options.persistent_runtime:spec.update(memory_mib=256,overhead_mib=512)
                 status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec},admin=True)
                 require(status==200,'Template registration failed')
                 machines_endpoint='/v1/projects/'+project+'/machines'
@@ -400,6 +411,83 @@ def main():
                 status,pending=request(machines_endpoint)
                 require(status==200 and all(m['observed_state']=='pending' for m in pending['machines']),'Delivery marked runtime running')
                 result['command_delivery']={'first_command':first_command,'first_receipt':first_receipt,'commands_received':2,'lost_poll_reply_replayed':True,'lost_ack_reply_recovered':True,'server_and_client_restart_preserved':True,'empty_poll_preserved_inbox':True,'observed_pending':True,'executed':False}
+            if options.persistent_runtime:
+                pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'])
+                require(len(pub)==44,'Unexpected Ed25519 public key encoding')
+                private('runtime-trust.json',json.dumps({'node_id':node_id,'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}))
+                persistent_cgroup=Path('/sys/fs/cgroup/agents-cloud-helper-persistent')
+                require(not persistent_cgroup.exists(),'Persistent cgroup parent already exists')
+                persistent_cgroup.mkdir();(persistent_cgroup/'cgroup.subtree_control').write_text('+cpu +memory +pids')
+                persistent_helper_config=Path('/etc/agents-cloud-services/helper.json')
+                persistent_helper_original=persistent_helper_config.read_bytes()
+                helper_cfg=json.loads(persistent_helper_original);helper_cfg['runtime_trust_file']=str(work/'runtime-trust.json')
+                persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
+                command('systemctl','restart','agents-cloud-helper.service')
+                def runtime_once(action,operation):
+                    run_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-'+action+' --operation '+operation+' ').replace('Restart=on-failure','Restart=no')
+                    try:
+                        unit_path.write_text(run_unit);command('systemctl','daemon-reload')
+                        command('systemctl','reset-failed','agents-cloud-node.service',check=False)
+                        command('systemctl','start','agents-cloud-node.service')
+                    finally:
+                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                        unit_path.write_text(original_unit);command('systemctl','daemon-reload')
+                operation=first_command['operation_id']
+                runtime_once('start',operation)
+                runtime_dir=Path(runtime_fixture.profile['workspace'])/'persistent'
+                started_runtime=json.loads((runtime_dir/(operation+'.started.json')).read_text())
+                require(started_runtime['state']=='running' and started_runtime['network_mode']=='isolated_no_nic','Persistent start not running')
+                cgroup=persistent_cgroup/operation
+                pids_before=(cgroup/'cgroup.procs').read_text().split()
+                require(len(pids_before)==1,'Unexpected persistent runtime process membership')
+                runtime_once('inspect',operation)
+                runtime_once('start',operation)
+                require((cgroup/'cgroup.procs').read_text().split()==pids_before,'Start replay changed child identity')
+                runtime_once('stop',operation)
+                stopped_runtime=json.loads((runtime_dir/(operation+'.stopped.json')).read_text())
+                require(stopped_runtime['state']=='stopped' and stopped_runtime['evidence']['cleanup_verified'],'Stop did not verify cleanup')
+                require(not cgroup.exists() and not Path('/run/netns/ac-persistent-'+operation).exists(),'Stopped runtime resources remain')
+                disks=Path(runtime_fixture.profile['workspace'])/'persistent-disks'/operation/'jails/firecracker'/operation/'root'
+                require((disks/'root.ext4').is_file() and (disks/'data.ext4').is_file(),'Stopped disks lost')
+                probe=subprocess.run(['debugfs','-R','cat /persistent-probe',str(disks/'data.ext4')],capture_output=True,timeout=10)
+                require(probe.returncode==0 and probe.stdout.decode().strip()==operation,'Stopped data disk lost synced guest write')
+                runtime_once('stop',operation)
+                runtime_once('start',operation)
+                require(not cgroup.exists() and json.loads((runtime_dir/(operation+'.stopped.json')).read_text())==stopped_runtime,'Terminal start replay relaunched guest')
+                # Start another received assignment, then stop the owning helper.
+                other=next(json.loads(p.read_text()) for p in inbox.glob('*.command.json') if json.loads(p.read_text())['operation_id']!=operation)
+                disconnected_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-start --operation '+other['operation_id']+' ').replace('Restart=on-failure','Restart=no')
+                try:
+                    unit_path.write_text(disconnected_unit);command('systemctl','daemon-reload')
+                    command('systemctl','start','--no-block','agents-cloud-node.service')
+                    deadline=time.monotonic()+20
+                    while time.monotonic()<deadline:
+                        if (runtime_dir/(other['operation_id']+'.intent.json')).exists():break
+                        time.sleep(.005)
+                    else:raise RuntimeError('Persistent start intent not observed')
+                    disconnected_before_started=not (runtime_dir/(other['operation_id']+'.started.json')).exists()
+                    require(disconnected_before_started,'Startup completed before interruption fixture')
+                    command('systemctl','stop','agents-cloud-node.service')
+                finally:
+                    command('systemctl','stop','agents-cloud-node.service',check=False)
+                    unit_path.write_text(original_unit);command('systemctl','daemon-reload')
+                deadline=time.monotonic()+45
+                while time.monotonic()<deadline:
+                    if (runtime_dir/(other['operation_id']+'.started.json')).exists():break
+                    time.sleep(.05)
+                else:raise RuntimeError('Client interruption canceled admitted runtime startup')
+                runtime_once('inspect',other['operation_id'])
+                command('systemctl','stop','agents-cloud-helper.service')
+                shutdown_status=json.loads((runtime_dir/(other['operation_id']+'.stopped.json')).read_text())
+                require(shutdown_status['state']=='stopped' and shutdown_status['evidence']['cleanup_verified'],'Helper shutdown abandoned child')
+                command('systemctl','start','agents-cloud-helper.service')
+                runtime_once('inspect',other['operation_id'])
+                runtime_once('start',other['operation_id'])
+                require(not (persistent_cgroup/other['operation_id']).exists(),'Restart adopted or relaunched terminal guest')
+                result['persistent_runtime']={'started':started_runtime,'stopped':stopped_runtime,'helper_shutdown_stopped':shutdown_status,'client_exit_preserved_running':True,'client_interrupted_after_durable_intent':disconnected_before_started,'same_child_start_replay':True,'stopped_disks_retained':True,'synced_guest_write_retained':True,'terminal_replay_no_relaunch':True,'helper_restart_historical_inspection':True,'control_plane_observed_state':'pending','network_mode':'isolated_no_nic'}
+                shutil.copytree(runtime_dir,report/'persistent-runtime-journal')
+                persistent_helper_config.write_bytes(persistent_helper_original)
+                command('systemctl','restart','agents-cloud-helper.service')
             require(request(endpoint+'/'+policy['id']+'/revoke',{},admin=True)[0]==204,'Policy revoke failed')
             status,demoted=request('/v1/nodes')
             require(status==200 and demoted['nodes'][0]['state']=='Validating' and demoted['nodes'][0]['linux_smoke_current'],'Policy revoke did not immediately demote')
@@ -554,6 +642,7 @@ def main():
             try:
                 command('systemctl','stop','agents-cloud-node.service',check=False)
                 command('systemctl','stop','agents-cloud-helper.service',check=False)
+                if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
                 for unit in [unit_path,helper_unit]:
                     if unit.exists():
                         require(unit.is_file() and not unit.is_symlink(),'Unexpected unit during cleanup')
@@ -567,9 +656,18 @@ def main():
                 command('systemctl','daemon-reload')
                 command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
             except BaseException as error:failures.append(str(error))
+        if persistent_cgroup is not None:
+            try:
+                require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
+                require(not any(p.name.startswith('ac-persistent-') for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
+                persistent_cgroup.rmdir()
+            except BaseException as error:
+                persistent_runtime_safe=False;failures.append(str(error))
         if runtime_fixture is not None:
             if 'managed_runtime' not in result:result['managed_runtime_attempt']=runtime_fixture.evidence
-            try:result['runtime_cleanup']=runtime_fixture.cleanup(report)
+            try:
+                require(persistent_runtime_safe,'Persistent ownership unresolved; retaining fixture')
+                result['runtime_cleanup']=runtime_fixture.cleanup(report)
             except BaseException as error:failures.append(str(error))
         if account_created:
             try:command('userdel','agents-cloud')

@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	RuntimeTrustFile    string  `json:"runtime_trust_file,omitempty"`
 	SmokeProfileFile    string  `json:"smoke_profile_file,omitempty"`
 	SocketPath          string  `json:"socket_path"`
 	AllowedUID          *uint32 `json:"allowed_uid"`
@@ -53,6 +54,14 @@ func validateConfig(c Config) error {
 	}
 	if parent.Mode().Perm() != 0700 && parent.Mode().Perm() != 0750 {
 		return errors.New("socket parent must have mode 0700 or 0750")
+	}
+	if c.RuntimeTrustFile != "" {
+		if c.SmokeProfileFile == "" {
+			return errors.New("runtime trust requires pinned smoke profile")
+		}
+		if err := trustedPath(c.RuntimeTrustFile, false); err != nil {
+			return err
+		}
 	}
 	if c.SmokeProfileFile != "" {
 		if err := trustedPath(c.SmokeProfileFile, false); err != nil {
