@@ -1,0 +1,26 @@
+{
+  "id": "service-split-bce0c52ca626",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "fa7a5afa3f2703d573e45fe7d37e8adf7c3044460e15e2fe712a9f992ec2d6a2",
+  "binary_sha256": {
+    "control-plane": "4839616da551842be3e0aaf41ce59bb050cef74c2d2655e41ebef73d59f276cd",
+    "vmctl": "01ab239fb78075c72790afe39838224112a04c1a818105d5900e939be26cb815",
+    "node-agent": "37be516d458da1208d7776f533bab22d7f5f6fc95da548f63038a93012a3d6fc"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "plan_sha256": "b4e5c3d987ae94e7986519f0c2f6e1386dfbe16af25b0c3915dffabc452a017e",
+  "unit_sha256": "fe37fa7191a8cf83bb1f23ed9fdaea313d9a9a31c516f55aea30cc8bf2507f9d",
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 163518,
+  "enable_policy_preserved": true,
+  "error": "[Errno 2] No such file or directory: '/var/lib/agents-cloud/node-agent/identity.json'",
+  "cleanup_verified": true,
+  "total_seconds": 1.457735
+}

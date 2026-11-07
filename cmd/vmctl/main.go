@@ -19,6 +19,9 @@ import (
 )
 
 func run(args []string, out io.Writer) error {
+	if len(args) >= 2 && args[0] == "node" && (args[1] == "service-plan" || args[1] == "service-apply") {
+		return nodeServices(args[1], args[2:], out)
+	}
 	if len(args) >= 2 && args[0] == "node" && args[1] == "install" {
 		return nodeInstall(args[2:], out)
 	}

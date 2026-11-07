@@ -30,6 +30,7 @@ import (
 )
 
 type Config struct {
+	HelperSocket   string `json:"helper_socket,omitempty"`
 	ServerURL      string `json:"server_url"`
 	ServerCAFile   string `json:"server_ca_file"`
 	NodeCAFile     string `json:"node_ca_file"`
@@ -48,6 +49,7 @@ type state struct {
 	NodeCAHash     string           `json:"node_ca_sha256"`
 }
 type Client struct {
+	helperProbe     HelperProbe
 	mu              sync.Mutex
 	cfg             Config
 	state           state
@@ -57,7 +59,7 @@ type Client struct {
 
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	data, err := config.ReadSecret(path)
+	data, err := readNodeSecret(path)
 	if err != nil {
 		return c, err
 	}
@@ -72,6 +74,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {
+		return errors.New("invalid helper socket path")
+	}
 	u, err := url.Parse(c.ServerURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return errors.New("server_url must be an HTTPS origin")
@@ -194,6 +199,9 @@ func (c *Client) Close() {
 	}
 }
 func readPublic(path string) ([]byte, error) {
+	if strings.HasPrefix(path, "/run/credentials/") {
+		return readCredential(path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -302,7 +310,7 @@ func (c *Client) enrollLocked(ctx context.Context) error {
 	if len(c.state.CertificatePEM) > 0 || c.state.NodeID != "" {
 		return errors.New("node identity already assigned; explicit recovery required")
 	}
-	ticket, err := config.ReadSecret(c.cfg.TicketFile)
+	ticket, err := readNodeSecret(c.cfg.TicketFile)
 	if err != nil {
 		return err
 	}
@@ -367,6 +375,9 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		caps["kvm_device_present"] = info.Mode()&os.ModeCharDevice != 0
 	} else {
 		caps["kvm_device_present"] = false
+	}
+	if c.cfg.HelperSocket != "" {
+		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, c.helperProbe)
 	}
 	var result struct {
 		ID       string `json:"id"`
