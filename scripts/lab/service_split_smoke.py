@@ -37,7 +37,9 @@ def main():
     parser.add_argument('--qualification-recovery',action='store_true')
     parser.add_argument('--qualification-fencing',action='store_true')
     parser.add_argument('--machine-admission',action='store_true')
+    parser.add_argument('--command-delivery',action='store_true')
     options=parser.parse_args()
+    if options.command_delivery and not options.machine_admission:parser.error('--command-delivery requires machine admission')
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
     if options.machine_admission and not options.readiness_policy:parser.error('--machine-admission requires readiness policy')
     if options.qualification_fencing and not options.qualification_recovery:parser.error('--qualification-fencing requires qualification recovery')
@@ -356,6 +358,48 @@ def main():
                 capacity['maintenance']=False
                 require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Maintenance clear failed')
                 result['machine_admission']={'template':template,'first':admitted,'second':second,'inventory':listed,'capacity_denied':True,'maintenance_denied':True,'budget_lowering_denied':True,'csrf_required':True}
+            if options.command_delivery:
+                command('systemctl','stop','agents-cloud-node.service')
+                private('delivery-cert.pem',base64.b64decode(identity['certificate_pem']))
+                private('delivery-key.pem',base64.b64decode(identity['key_pem']))
+                delivery_context=ssl.create_default_context(cafile=str(work/'tls.pem'))
+                delivery_context.load_cert_chain(str(work/'delivery-cert.pem'),str(work/'delivery-key.pem'))
+                delivery_client=urllib.request.build_opener(urllib.request.HTTPSHandler(context=delivery_context))
+                next_path='/v1/nodes/commands/next';ack_path='/v1/nodes/commands/ack'
+                require(request(next_path,{},opener=machine)[0]==401,'Anonymous command delivery accepted')
+                status,offered=request(next_path,{},opener=delivery_client)
+                require(status==200 and offered.get('command'),'No command offered')
+                require(request(next_path,{},opener=delivery_client)==(200,offered),'Lost-response poll changed command')
+                original_unit=unit_path.read_text()
+                receive_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' receive-command ').replace('Restart=on-failure','Restart=no')
+                require(receive_unit!=original_unit,'Delivery command replacement failed')
+                inbox=Path('/var/lib/agents-cloud/service-agent/command-inbox')
+                def receive_once():
+                    try:
+                        unit_path.write_text(receive_unit);command('systemctl','daemon-reload')
+                        command('systemctl','start','agents-cloud-node.service')
+                    finally:
+                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                        unit_path.write_text(original_unit);command('systemctl','daemon-reload')
+                receive_once()
+                commands=list(inbox.glob('*.command.json'));receipts=list(inbox.glob('*.receipt.json'))
+                require(len(commands)==1 and len(receipts)==1,'First command not durably received')
+                first_command=json.loads(commands[0].read_text());first_receipt=json.loads(receipts[0].read_text())
+                require(first_command==offered['command'] and first_receipt['executed'] is False and first_receipt['scope']=='assignment_received','Receipt overstated execution')
+                # Lost ACK response fixture: command stays durable while local receipt is absent.
+                receipts[0].unlink()
+                stop();launch()
+                receive_once()
+                require(json.loads(receipts[0].read_text())==first_receipt,'Lost ACK recovery changed receipt')
+                receive_once()
+                saved={p.name:p.read_bytes() for p in inbox.iterdir()}
+                require(len(saved)==4,'Second command not saved after restart')
+                receive_once()
+                require(saved=={p.name:p.read_bytes() for p in inbox.iterdir()},'Empty poll changed inbox')
+                require(request(next_path,{},opener=delivery_client)==(200,{'command':None}),'Acknowledged command redelivered')
+                status,pending=request(machines_endpoint)
+                require(status==200 and all(m['observed_state']=='pending' for m in pending['machines']),'Delivery marked runtime running')
+                result['command_delivery']={'first_command':first_command,'first_receipt':first_receipt,'commands_received':2,'lost_poll_reply_replayed':True,'lost_ack_reply_recovered':True,'server_and_client_restart_preserved':True,'empty_poll_preserved_inbox':True,'observed_pending':True,'executed':False}
             require(request(endpoint+'/'+policy['id']+'/revoke',{},admin=True)[0]==204,'Policy revoke failed')
             status,demoted=request('/v1/nodes')
             require(status==200 and demoted['nodes'][0]['state']=='Validating' and demoted['nodes'][0]['linux_smoke_current'],'Policy revoke did not immediately demote')
@@ -364,6 +408,10 @@ def main():
             if options.machine_admission:
                 require(request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)[0]==409,'Revoked policy admitted machine')
                 result['machine_admission']['revoked_policy_denied']=True
+            if options.command_delivery:
+                ack={'operation_id':first_receipt['operation_id'],'command_sha256':first_receipt['command_sha256']}
+                require(request(ack_path,ack,opener=delivery_client)==(200,first_receipt),'Policy revoke changed historical ACK')
+                result['command_delivery']['historical_ack_after_policy_revoke']=True
             result['artifact_policy']={'approval':policy,'ready':ready['nodes'][0],'demoted':demoted['nodes'][0],
                                       'csrf_required':True,'machine_approval_denied':True,'replay_did_not_reactivate':True}
 

@@ -1,0 +1,46 @@
+package httpapi
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestCommandMachineBoundaryBeforeStore(t *testing.T) {
+	h := &Handler{secure: true, enrollment: enrollment.NewStore(nil, nil), machines: machines.NewStore(nil)}
+	for _, path := range []string{"/v1/nodes/commands/next", "/v1/nodes/commands/ack"} {
+		for _, mode := range []string{"anonymous", "cookie", "origin", "unknown-field"} {
+			t.Run(path+mode, func(t *testing.T) {
+				body := "{}"
+				if mode == "unknown-field" {
+					body = `{"command":"arbitrary"}`
+				}
+				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+				r.Header.Set("Content-Type", "application/json")
+				want := 401
+				switch mode {
+				case "cookie":
+					r.Header.Set("Cookie", "session=irrelevant")
+					want = 403
+				case "origin":
+					r.Header.Set("Origin", "https://example.test")
+					want = 403
+				case "unknown-field":
+					cert := &x509.Certificate{}
+					r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
+					want = 400
+				}
+				w := httptest.NewRecorder()
+				h.machineRequest(w, r)
+				if w.Code != want {
+					t.Fatalf("status=%d want=%d", w.Code, want)
+				}
+			})
+		}
+	}
+}

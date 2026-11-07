@@ -56,6 +56,40 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		failure(w, 401, "node_identity_required")
 		return
 	}
+
+	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" {
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		if r.URL.Path == "/v1/nodes/commands/next" {
+			var input struct{}
+			if !decode(w, r, &input) {
+				return
+			}
+			command, err := h.machines.NextCommand(r.Context(), r.TLS.PeerCertificates[0])
+			if err != nil {
+				machineError(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"command": command})
+			return
+		}
+		var input struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		receipt, err := h.machines.AckCommand(r.Context(), r.TLS.PeerCertificates[0], input.OperationID, input.CommandSHA256)
+		if err != nil {
+			machineError(w, err)
+			return
+		}
+		writeJSON(w, 200, receipt)
+		return
+	}
 	if r.URL.Path == "/v1/nodes/qualification/status" {
 		var input struct {
 			Key string `json:"key"`
