@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current branch: `codex/node-service-split`. The helper Linux smoke merged in [PR #17](https://github.com/ccycv/agents-cloud/pull/17) as `88684a4`, exact reviewed commit `10bf5ebbce20cc1f3b5abc83a4d2f42af272cca0`, with 96 source/module hashes matching live evidence. The active increment adds fresh-install-only service separation: a preprovisioned unprivileged inventory agent identity, a root helper, protected systemd credentials and a bind-only writable agent state directory. Actual two-service verification passed; [report and retained attempts](reports/m1-service-split-2026-11-07.md). Review/PR closure remains pending. See [design and acceptance](architecture/service-split.md).
+Current branch: `codex/managed-helper-smoke`. The helper Linux smoke merged in [PR #17](https://github.com/ccycv/agents-cloud/pull/17) as `88684a4`, exact reviewed commit `10bf5ebbce20cc1f3b5abc83a4d2f42af272cca0`, with 96 source/module hashes matching live evidence. The active increment adds fresh-install-only service separation: a preprovisioned unprivileged inventory agent identity, a root helper, protected systemd credentials and a bind-only writable agent state directory. Actual two-service verification passed; [report and retained attempts](reports/m1-service-split-2026-11-07.md). PR #18 merged as `d53aa2731a0c20cd16f5e1e0eebbf23032a01340` after implementing-agent review of `441330fa58f4365d037c0cec7cefacc5e2a22cb2` and verification of 114 source/module/harness hashes. See [design and acceptance](architecture/service-split.md).
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Parent preservation checks retained8 baseline containers,55 services and normalized firewall rules.
 
@@ -27,8 +27,8 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — active | Fresh-install service separation | Protected two-unit install journal, preprovisioned UID/GID, narrow systemd credential access, scoped writable state, restart/repeat/preservation evidence; no automatic smoke or Ready |
-| 2 | Unprivileged node service and helper lifecycle | Dedicated identity, installer plan/apply ownership, restart/revocation behavior, protected socket and no privilege expansion; retain inventory continuity |
+| 1 — verified | Service separation and managed-helper smoke | Fresh installation, credentials, UID isolation, repeat/restart, actual jailed smoke and systemd-stop cleanup passed; [managed-service report](reports/m1-managed-helper-smoke-2026-11-07.md) |
+| 2 — next | Complete mandatory readiness stages | DNS/egress and isolation qualification, resource enforcement, generation-bound results; no Ready based on observation alone |
 | 3 | Mandatory readiness and runtime reconciliation | Capability-specific smoke stages, generation-bound evidence, crash/ambiguous intent handling and safe rediscovery; observation alone cannot set Ready |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
 | Parallel qualification | Android input/app persistence, full checkpoint and100cycles | Real input effect and persistent app data, matching root/data/RAM/device generations, clock/ADB/display recovery, every attempt counted and failures retained |
@@ -42,7 +42,7 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-The helper-owned no-NIC smoke and fresh unprivileged agent/root-helper service arrangement have passed their scoped live checks. Close review of the service increment, then test optional smoke under the managed helper service and implement the complete mandatory readiness stages, including DNS/egress and isolation, with generation-bound results before any Ready promotion. An HTTP success or running service alone is not a readiness result. Keep failed cleanup journals and refuse automatic PID-based adoption.
+The helper-owned no-NIC smoke and fresh unprivileged agent/root-helper service arrangement have passed their scoped live checks. The service increment merged in PR #18, and optional smoke under the installed helper now passed [live service-stop/restart acceptance](reports/m1-managed-helper-smoke-2026-11-07.md). Implement the complete mandatory readiness stages, including DNS/egress and isolation, with generation-bound results before any Ready promotion. An HTTP success or running service alone is not a readiness result. Keep failed cleanup journals and refuse automatic PID-based adoption.
 
 Connect durable desired/observed state and commands to runtime reconciliation and capacity reservations before presenting VM lifecycle controls. Fresh service installation currently refuses interrupted intent and prior root-agent installations; explicit recovery, upgrade and uninstall workflows remain required product work.
 
