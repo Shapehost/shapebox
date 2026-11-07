@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
 	"os"
 	"os/signal"
@@ -43,6 +44,13 @@ func run(args []string) error {
 		return err
 	}
 	defer client.Close()
+	client.SetHelperProbe(func(ctx context.Context, path string) (string, error) {
+		response, err := localhelper.Probe(ctx, path)
+		if err != nil {
+			return "", err
+		}
+		return string(response.Snapshot.Status), nil
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if args[0] == "enroll" {

@@ -1,0 +1,365 @@
+package serviceinstall
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	protected "github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type ServiceState struct {
+	LoadState     string `json:"load_state"`
+	ActiveState   string `json:"active_state"`
+	SubState      string `json:"sub_state"`
+	FragmentPath  string `json:"fragment_path"`
+	DropInPaths   string `json:"drop_in_paths"`
+	MainPID       int    `json:"main_pid"`
+	UnitFileState string `json:"unit_file_state"`
+}
+type Result struct {
+	Status      string       `json:"status"`
+	PlanDigest  string       `json:"plan_sha256"`
+	JournalPath string       `json:"journal_path"`
+	Node        ServiceState `json:"node"`
+	Helper      ServiceState `json:"helper"`
+	Replayed    bool         `json:"replayed"`
+}
+type record struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256,omitempty"`
+	Mode   uint32 `json:"mode"`
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
+	UID    uint32 `json:"uid"`
+	GID    uint32 `json:"gid"`
+}
+type completion struct {
+	Version     int      `json:"version"`
+	PlanDigest  string   `json:"plan_sha256"`
+	Files       []record `json:"files"`
+	State       record   `json:"state"`
+	MountTarget record   `json:"mount_target"`
+}
+
+func inspect(ctx context.Context, unit string) (ServiceState, error) {
+	var s ServiceState
+	if unit != nodeUnitName && unit != helperUnitName {
+		return s, errors.New("invalid service")
+	}
+	b, e := command(ctx, "/usr/bin/systemctl", "show", unit, "--no-pager", "--property=LoadState,ActiveState,SubState,FragmentPath,DropInPaths,MainPID,UnitFileState")
+	if e != nil {
+		return s, e
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return s, errors.New("invalid service state")
+		}
+		if _, ok = m[k]; ok {
+			return s, errors.New("duplicate service state")
+		}
+		m[k] = v
+	}
+	for _, k := range []string{"LoadState", "ActiveState", "SubState", "FragmentPath", "DropInPaths", "MainPID", "UnitFileState"} {
+		if _, ok := m[k]; !ok {
+			return s, errors.New("incomplete service state")
+		}
+	}
+	pid, e := strconv.Atoi(m["MainPID"])
+	if e != nil || pid < 0 {
+		return s, errors.New("invalid service pid")
+	}
+	return ServiceState{m["LoadState"], m["ActiveState"], m["SubState"], m["FragmentPath"], m["DropInPaths"], pid, m["UnitFileState"]}, nil
+}
+func unitPath(name string) string { return "/etc/systemd/system/" + name }
+func runSystemctl(ctx context.Context, action string, units ...string) error {
+	if action != "daemon-reload" && action != "enable" && action != "start" {
+		return errors.New("unsupported service action")
+	}
+	for _, u := range units {
+		if u != nodeUnitName && u != helperUnitName {
+			return errors.New("unsupported service")
+		}
+	}
+	_, e := command(ctx, "/usr/bin/systemctl", append([]string{action}, units...)...)
+	return e
+}
+func sameHost(p Plan, s installer.Snapshot) bool {
+	return s.Status == "PreflightPassed" && s.MachineIDHash == p.Snapshot.MachineIDHash && s.DataDir == p.Snapshot.DataDir && s.DataDevice == p.Snapshot.DataDevice && s.DataInode == p.Snapshot.DataInode && s.MountID == p.Snapshot.MountID
+}
+func Apply(ctx context.Context, p Plan) (Result, error) {
+	var result Result
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		return result, errors.New("Linux root required")
+	}
+	if e := ValidatePlan(p); e != nil {
+		return result, e
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if _, e := verifyAccount(ctx); e != nil {
+		return result, e
+	}
+	for _, path := range []string{p.Config.Installer.DataDir, "/etc", "/opt", "/etc/systemd/system", "/var/lib"} {
+		if e := rootPath(path, true); e != nil {
+			return result, e
+		}
+	}
+	dataInfo, e := os.Stat(p.Config.Installer.DataDir)
+	if e != nil || dataInfo.Mode().Perm() != 0700 {
+		return result, errors.New("DATA must retain root0700 boundary")
+	}
+	lock, e := lockData(p.Config.Installer.DataDir)
+	if e != nil {
+		return result, e
+	}
+	defer lock.Close()
+	observed, e := installer.Observe(ctx, p.Config.Installer)
+	if e != nil {
+		return result, e
+	}
+	if !sameHost(p, observed) {
+		return result, errors.New("host observation changed")
+	}
+	journal := filepath.Join(p.Config.Installer.DataDir, "service-install")
+	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
+	result = Result{Status: "Incomplete", PlanDigest: p.Digest, JournalPath: journal}
+	if _, e = os.Lstat(journal); e == nil {
+		return replay(ctx, p, journal, state)
+	} else if !os.IsNotExist(e) {
+		return result, e
+	}
+	for _, path := range []string{configRoot, releaseRoot, state, unitPath(nodeUnitName), unitPath(helperUnitName), filepath.Join(p.Config.Installer.DataDir, "install-journal"), filepath.Join(p.Config.Installer.DataDir, "node-agent"), "/opt/agents-cloud-node", "/etc/agents-cloud-node", "/run/agents-cloud-helper", "/var/lib/agents-cloud-node"} {
+		if _, e = os.Lstat(path); !os.IsNotExist(e) {
+			return result, errors.New("existing installation path requires explicit reconciliation")
+		}
+	}
+	for _, unit := range []string{nodeUnitName, helperUnitName} {
+		s, e := inspect(ctx, unit)
+		if e != nil {
+			return result, e
+		}
+		if s.LoadState != "not-found" || s.DropInPaths != "" || s.UnitFileState != "" {
+			return result, errors.New("foreign service or drop-ins exist")
+		}
+	}
+	files, e := inputs(ctx, p)
+	if e != nil {
+		return result, e
+	}
+	if e = os.Mkdir(journal, 0700); e != nil {
+		return result, e
+	}
+	if e = syncDir(filepath.Dir(journal)); e != nil {
+		return result, e
+	}
+	intent, _ := json.Marshal(struct {
+		Version    int    `json:"version"`
+		PlanDigest string `json:"plan_sha256"`
+		UID        uint32 `json:"uid"`
+		GID        uint32 `json:"gid"`
+	}{1, p.Digest, UID, GID})
+	if e = exclusive(filepath.Join(journal, "intent.json"), intent, 0600); e != nil {
+		return result, e
+	}
+	// From this point any error intentionally retains intent and owned resources.
+	// A retry refuses an incomplete intent; it never guesses ownership or rolls back identity.
+	for _, dir := range []struct {
+		path string
+		mode os.FileMode
+	}{{releaseRoot, 0755}, {releaseRoot + "/releases", 0755}, {releaseRoot + "/releases/" + p.Agent.SHA256, 0755}, {configRoot, 0700}, {state, 0700}, {"/var/lib/agents-cloud-node", 0700}} {
+		if e = os.Mkdir(dir.path, dir.mode); e != nil {
+			return result, e
+		}
+		if e = os.Chown(dir.path, 0, 0); e != nil {
+			return result, e
+		}
+		if e = syncDir(dir.path); e != nil {
+			return result, e
+		}
+		if e = syncDir(filepath.Dir(dir.path)); e != nil {
+			return result, e
+		}
+	}
+	if e = os.Chown(state, int(UID), int(GID)); e != nil {
+		return result, e
+	}
+	if e = syncDir(state); e != nil {
+		return result, e
+	}
+	done := completion{Version: 1, PlanDigest: p.Digest}
+	for _, f := range files {
+		if e = ctx.Err(); e != nil {
+			return result, e
+		}
+		if e = exclusive(f.path, f.data, f.mode); e != nil {
+			return result, e
+		}
+		r, e := recordPath(f.path, f.mode, f.ticket)
+		if e != nil {
+			return result, e
+		}
+		done.Files = append(done.Files, r)
+	}
+	done.State, e = recordPath(state, 0700, true)
+	if e != nil {
+		return result, e
+	}
+	done.MountTarget, e = recordPath("/var/lib/agents-cloud-node", 0700, true)
+	if e != nil {
+		return result, e
+	}
+	for _, unit := range []string{helperUnitName, nodeUnitName} {
+		if _, e = command(ctx, "/usr/bin/systemd-analyze", "verify", unitPath(unit)); e != nil {
+			return result, e
+		}
+	}
+	if e = runSystemctl(ctx, "daemon-reload"); e != nil {
+		return result, e
+	}
+	for _, unit := range []string{helperUnitName, nodeUnitName} {
+		s, e := inspect(ctx, unit)
+		if e != nil {
+			return result, e
+		}
+		if s.FragmentPath != unitPath(unit) || s.DropInPaths != "" {
+			return result, errors.New("installed unit overridden")
+		}
+	}
+	if p.Config.Installer.EnableService {
+		if e = runSystemctl(ctx, "enable", helperUnitName, nodeUnitName); e != nil {
+			return result, e
+		}
+	}
+	if e = runSystemctl(ctx, "start", helperUnitName); e != nil {
+		return result, e
+	}
+	if e = runSystemctl(ctx, "start", nodeUnitName); e != nil {
+		return result, e
+	}
+	result, e = healthy(ctx, p, journal)
+	if e != nil {
+		return result, e
+	}
+	b, _ := json.Marshal(done)
+	if e = exclusive(filepath.Join(journal, "complete.json"), b, 0600); e != nil {
+		return result, e
+	}
+	return result, nil
+}
+
+type inputFile struct {
+	path   string
+	data   []byte
+	mode   os.FileMode
+	ticket bool
+}
+
+func readPinned(pin Pin, limit int64) ([]byte, error) {
+	if e := rootPath(pin.Path, false); e != nil {
+		return nil, e
+	}
+	f, e := readRegular(pin.Path, limit)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, limit+1))
+	if e != nil || int64(len(b)) > limit || hash(b) != pin.SHA256 {
+		return nil, errors.New("source pin changed")
+	}
+	return b, nil
+}
+func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
+	var files []inputFile
+	add := func(dest string, pin Pin, limit int64, mode os.FileMode) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		b, e := readPinned(pin, limit)
+		if e != nil {
+			return e
+		}
+		files = append(files, inputFile{dest, b, mode, false})
+		return nil
+	}
+	if e := add(releaseRoot+"/releases/"+p.Agent.SHA256+"/node-agent", Pin{p.Agent.Path, p.Agent.SHA256}, 512<<20, 0555); e != nil {
+		return nil, e
+	}
+	for _, v := range []struct {
+		name string
+		pin  Pin
+	}{{"server-ca.pem", p.ServerCA}, {"node-ca.pem", p.NodeCA}} {
+		if e := add(configRoot+"/"+v.name, v.pin, maxJSON, 0600); e != nil {
+			return nil, e
+		}
+	}
+	if p.SmokeProfile != nil {
+		if e := add(configRoot+"/smoke-profile.json", *p.SmokeProfile, maxJSON, 0600); e != nil {
+			return nil, e
+		}
+	}
+	preflightBytes, e := readPinned(p.HelperPreflight, maxJSON)
+	if e != nil {
+		return nil, e
+	}
+	var preflight installer.Config
+	if e = decode(preflightBytes, &preflight); e != nil {
+		return nil, e
+	}
+	for i := range preflight.Artifacts {
+		if preflight.Artifacts[i].Kind == "node-agent" {
+			if preflight.Artifacts[i].SHA256 != p.Agent.SHA256 {
+				return nil, errors.New("helper node-agent pin differs")
+			}
+			preflight.Artifacts[i].Path = releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"
+		}
+	}
+	preflight.NodeConfigFile = configRoot + "/node.json"
+	preflightBytes, _ = json.MarshalIndent(preflight, "", "  ")
+	files = append(files, inputFile{configRoot + "/preflight.json", preflightBytes, 0600, false})
+	b, e := readPinned(p.NodeConfig, maxJSON)
+	if e != nil {
+		return nil, e
+	}
+	var nc nodeclient.Config
+	if e = decode(b, &nc); e != nil {
+		return nil, e
+	}
+	if e = nc.Validate(); e != nil {
+		return nil, e
+	}
+	if nc.ServerCAFile != p.ServerCA.Path || nc.NodeCAFile != p.NodeCA.Path {
+		return nil, errors.New("node CA path binding changed")
+	}
+	if e = rootPath(nc.TicketFile, false); e != nil {
+		return nil, e
+	}
+	ticket, e := protected.ReadSecret(nc.TicketFile)
+	if e != nil {
+		return nil, e
+	}
+	prefix := "/run/credentials/agents-cloud-node.service/"
+	nc.ServerCAFile = prefix + "server-ca.pem"
+	nc.NodeCAFile = prefix + "node-ca.pem"
+	nc.TicketFile = prefix + "ticket"
+	nc.StateDirectory = "/var/lib/agents-cloud-node"
+	nc.HelperSocket = "/run/agents-cloud-helper/helper.sock"
+	node, _ := json.MarshalIndent(nc, "", "  ")
+	helper := map[string]any{"socket_path": "/run/agents-cloud-helper/helper.sock", "allowed_uid": UID, "socket_gid": GID, "preflight_config_file": configRoot + "/preflight.json"}
+	if p.SmokeProfile != nil {
+		helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"
+	}
+	hb, _ := json.MarshalIndent(helper, "", "  ")
+	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, inputFile{configRoot + "/ticket", ticket, 0600, true}, inputFile{configRoot + "/helper.json", hb, 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
+}

@@ -1,0 +1,73 @@
+//go:build linux
+
+package serviceinstall
+
+import (
+	"errors"
+	"golang.org/x/sys/unix"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+func rootPath(path string, dir bool) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("absolute clean path required")
+	}
+	for p := path; ; p = filepath.Dir(p) {
+		s, e := os.Lstat(p)
+		if e != nil {
+			return e
+		}
+		st, ok := s.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 || s.Mode()&os.ModeSymlink != 0 || s.Mode().Perm()&0022 != 0 {
+			return errors.New("root-owned protected path required")
+		}
+		if dir || p != path {
+			if !s.IsDir() {
+				return errors.New("directory required")
+			}
+		} else if !s.Mode().IsRegular() {
+			return errors.New("regular file required")
+		}
+		if p == "/" {
+			return nil
+		}
+	}
+}
+func fileIdentity(path string) (uint64, uint64, uint32, uint32, error) {
+	s, e := os.Lstat(path)
+	if e != nil {
+		return 0, 0, 0, 0, e
+	}
+	st, ok := s.Sys().(*syscall.Stat_t)
+	if !ok || s.Mode()&os.ModeSymlink != 0 {
+		return 0, 0, 0, 0, errors.New("unsafe file identity")
+	}
+	return uint64(st.Dev), st.Ino, st.Uid, st.Gid, nil
+}
+func lockData(path string) (*os.File, error) {
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
+		f.Close()
+		return nil, errors.New("installation already running")
+	}
+	return f, nil
+}
+func readRegular(path string, limit int64) (*os.File, error) {
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	s, e := f.Stat()
+	if e != nil || !s.Mode().IsRegular() || s.Size() > limit {
+		f.Close()
+		return nil, errors.New("bounded regular input required")
+	}
+	return f, nil
+}

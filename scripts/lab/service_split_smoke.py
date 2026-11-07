@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Disposable real-process TLS enrollment test, only in agents-cloud-m0-01."""
+import hashlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = Path('/opt/agents-cloud-lab')
+BIN = BASE / 'service-split-bin'
+REPORTS = Path('/var/lib/agents-cloud/reports')
+
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def main():
+    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
+    require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
+            dsn.path == '/agents_cloud_test', 'Only isolated disposable database is allowed')
+    owned_paths = [Path('/opt/agents-cloud-services'), Path('/etc/agents-cloud-services'),
+                   Path('/var/lib/agents-cloud/service-agent'), Path('/var/lib/agents-cloud/service-install'), Path('/var/lib/agents-cloud-node')]
+    unit_path = Path('/etc/systemd/system/agents-cloud-node.service')
+    require(not any(p.exists() or p.is_symlink() for p in owned_paths + [unit_path]), 'Installation paths already exist')
+    before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
+                                 capture_output=True, timeout=10)
+    require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
+    applied = False
+    account_created = False
+    group_created = False
+    helper_unit = Path('/etc/systemd/system/agents-cloud-helper.service')
+    require(not helper_unit.exists(), 'Existing helper unit must not be adopted')
+    import pwd,grp
+    for lookup,value in [(pwd.getpwnam,'agents-cloud'),(pwd.getpwuid,61002),(grp.getgrnam,'agents-cloud'),(grp.getgrgid,61002)]:
+        try:lookup(value)
+        except KeyError:continue
+        raise RuntimeError('Dedicated lab account identity already exists')
+    # Reserve a free loopback port; admission fails if another process takes it.
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    origin = 'https://127.0.0.1:' + str(port)
+    ident = 'service-split-' + secrets.token_hex(6)
+    work, report = BASE / ident, REPORTS / ident
+    work.mkdir(mode=0o700)
+    report.mkdir(mode=0o700)
+    schema = 'node_smoke_' + secrets.token_hex(6)
+    pg = os.environ.copy()
+    pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432),
+              PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
+              PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
+    result = {'id': ident, 'passed': False, 'scope': 'isolated VM unprivileged agent and root helper services; no Ready qualification',
+              'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
+                                for name in ('control-plane', 'vmctl', 'node-agent')}}
+    process, service_log, created = None, None, False
+    started = time.monotonic()
+
+    def command(*args, check=True):
+        completed = subprocess.run(args, capture_output=True, timeout=30)
+        if check:
+            if completed.returncode != 0:
+                result.setdefault('command_failures', []).append({'program': Path(args[0]).name, 'exit_code': completed.returncode, 'stderr': completed.stderr.decode(errors='replace')[:2048]})
+            require(completed.returncode == 0, 'Scoped command failed: ' + Path(args[0]).name)
+        return completed.returncode
+
+    def private(name, data):
+        path = work / name
+        with open(path, 'xb') as stream:
+            os.chmod(path, 0o600)
+            stream.write(data if isinstance(data, bytes) else data.encode())
+        return path
+
+    def sql(statement):
+        proc = subprocess.run(['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-c', statement], env=pg,
+                              capture_output=True, timeout=15)
+        require(proc.returncode == 0, 'Owned test schema operation failed')
+
+    def launch():
+        nonlocal process
+        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')],
+                                   stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            require(process.poll() is None, 'Control plane exited during startup')
+            try:
+                if request('/healthz')[0] == 200:
+                    return
+            except (OSError, urllib.error.URLError):
+                pass
+            time.sleep(.1)
+        raise RuntimeError('Control plane readiness timeout')
+
+    def stop():
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+                raise RuntimeError('Control plane required forced cleanup')
+
+    try:
+        command('groupadd','--system','--gid','61002','agents-cloud');group_created=True
+        command('useradd','--system','--uid','61002','--gid','61002','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin','agents-cloud');account_created=True
+        sql('CREATE SCHEMA ' + schema)
+        created = True
+        query = urllib.parse.parse_qs(dsn.query)
+        query['search_path'] = [schema]
+        private('database.url', urllib.parse.urlunsplit(dsn._replace(query=urllib.parse.urlencode(query, doseq=True))))
+        command(str(BIN / 'vmctl'), 'node-ca-init', '--directory', str(work / 'issuer'))
+        command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(work / 'tls-key.pem'),
+                '-out', str(work / 'tls.pem'), '-days', '1', '-subj', '/CN=isolated-node-lab',
+                '-addext', 'subjectAltName=IP:127.0.0.1')
+        (work / 'tls-key.pem').chmod(0o600)
+        cfg = {'listen': '127.0.0.1:' + str(port), 'external_origin': origin,
+               'database_url_file': str(work / 'database.url'), 'tls_cert_file': str(work / 'tls.pem'),
+               'tls_key_file': str(work / 'tls-key.pem'), 'node_ca_cert_file': str(work / 'issuer/ca.pem'),
+               'node_ca_key_file': str(work / 'issuer/ca-key.pem')}
+        private('server.json', json.dumps(cfg))
+        command(str(BIN / 'vmctl'), 'bootstrap', '--config', str(work / 'server.json'),
+                '--token-file', str(work / 'bootstrap.token'))
+        context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
+        jar = http.cookiejar.CookieJar()
+        browser = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), urllib.request.HTTPCookieProcessor(jar))
+        machine = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))
+        csrf = ''
+
+        def request(path, body=None, admin=False, opener=None):
+            headers = {}
+            if body is not None:
+                headers['Content-Type'] = 'application/json'
+                if admin:
+                    headers.update(Origin=origin)
+                    if csrf:
+                        headers['X-CSRF-Token'] = csrf
+            req = urllib.request.Request(origin + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+            try:
+                response = (opener or browser).open(req, timeout=15)
+            except urllib.error.HTTPError as error:
+                response = error
+            with response:
+                data = response.read(65537)
+                require(len(data) <= 65536, 'Response bound exceeded')
+                return response.status, json.loads(data) if data else {}
+
+        service_log = open(report / 'service.log', 'wb')
+        launch()
+        first_pid = process.pid
+        status, session = request('/v1/bootstrap', {'token': (work / 'bootstrap.token').read_text().strip(),
+            'email': 'node-lab@example.test', 'password': secrets.token_urlsafe(24), 'project': 'Node lab'}, admin=True)
+        require(status == 200, 'Browser bootstrap failed')
+        csrf = session['csrf']
+        status, ticket = request('/v1/node-enrollments', {'pool': 'lab', 'key': ident, 'ttl_seconds': 600}, admin=True)
+        require(status == 200 and ticket['token_available'], 'Ticket issue failed')
+        status, replay = request('/v1/node-enrollments', {'pool': 'lab', 'key': ident, 'ttl_seconds': 600}, admin=True)
+        require(status == 200 and replay['id'] == ticket['id'] and not replay['token_available'] and not replay['token'], 'Ticket reissue on replay')
+        result['ticket_metadata_replay'] = True
+        private('ticket', ticket['token'])
+        node_cfg = {'server_url': origin, 'server_ca_file': str(work / 'tls.pem'),
+                    'node_ca_file': str(work / 'issuer/ca.pem'), 'ticket_file': str(work / 'ticket'),
+                    'state_directory': '/var/lib/agents-cloud/service-agent'}
+        private('node.json', json.dumps(node_cfg))
+        install_cfg = {'data_dir': '/var/lib/agents-cloud', 'artifacts': [
+            {'kind': 'node-agent', 'path': str(BIN / 'node-agent'),
+             'sha256': hashlib.sha256((BIN / 'node-agent').read_bytes()).hexdigest()}],
+            'node_config_file': str(work / 'node.json'), 'min_memory_bytes': 1024**3,
+            'min_disk_bytes': 4 * 1024**3, 'enable_service': False}
+        private('preflight.json', json.dumps(install_cfg))
+        private('installer.json',json.dumps({'installer':install_cfg,'helper_preflight_file':str(work/'preflight.json')}))
+        command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
+        plan = json.loads((work / 'apply-plan.json').read_text())
+        # A foreign fixed root must be rejected before recording or applying changes.
+        foreign=Path('/etc/agents-cloud-services');foreign.mkdir(mode=0o700)
+        sentinel=foreign/'foreign';sentinel.write_text('preserve this foreign installation')
+        try:
+            require(command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json'),check=False)!=0,'Foreign installation adopted')
+            require(sentinel.read_text()=='preserve this foreign installation' and not Path('/var/lib/agents-cloud/service-install').exists(),'Foreign refusal mutated state')
+            result['foreign_root_preserved_before_apply']=True
+        finally:sentinel.unlink();foreign.rmdir()
+        applied = True
+        command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
+        result['plan_sha256'] = plan['plan_sha256']
+        result['unit_sha256'] = hashlib.sha256(unit_path.read_bytes()).hexdigest()
+        def unit_pid():
+            completed = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value'], capture_output=True, timeout=10)
+            require(completed.returncode == 0, 'Unit PID inspection failed')
+            return int(completed.stdout)
+        def wait_inventory(sequence):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                status, inventory = request('/v1/nodes')
+                if status == 200 and len(inventory['nodes']) == 1 and inventory['nodes'][0]['sequence'] >= sequence:
+                    return inventory
+                time.sleep(.1)
+            raise RuntimeError('Managed node did not heartbeat')
+        wait_inventory(1)
+        first_agent_pid = unit_pid()
+        helper_pid=int(subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=MainPID','--value'],text=True))
+        require(helper_pid>0,'Helper service absent')
+        def proc_fields(pid):
+            return dict(line.split(':',1) for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if ':' in line)
+        fields=proc_fields(first_agent_pid)
+        require(set(fields['Uid'].split())=={'61002'} and int(fields['CapEff'].strip(),16)==0,'Agent retained privileges')
+        require(set(proc_fields(helper_pid)['Uid'].split())=={'0'},'Helper not root')
+        require(Path('/var/lib/agents-cloud').stat().st_mode&0o777==0o700,'Data root permissions widened')
+        result['agent_uid']=61002;result['agent_effective_capabilities']=0;result['helper_uid']=0;result['data_root_mode']='0700'
+        def as_agent(*args):
+            def demote():os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
+            return subprocess.run(args,capture_output=True,timeout=40,preexec_fn=demote)
+        for protected in ['/etc/agents-cloud-services',str(work/'ticket'),'/var/lib/agents-cloud']:
+            require(as_agent('/usr/bin/test','-r',protected).returncode!=0,'Agent can read root-only input')
+        result['root_inputs_denied']=True
+        installed=Path('/opt/agents-cloud-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
+        doctor=as_agent(str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock')
+        require(doctor.returncode==0,'Dedicated agent cannot authenticate helper')
+        def other_uid():os.setgroups([61002]);os.setgid(61002);os.setuid(61003)
+        denied=subprocess.run([str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock'],capture_output=True,timeout=10,preexec_fn=other_uid)
+        require(denied.returncode!=0,'Other UID with socket group was accepted')
+        result['exact_helper_peer_uid_verified']=True
+
+        require(first_agent_pid > 0, 'No managed agent PID')
+        command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
+        require(unit_pid() == first_agent_pid, 'Repeated apply restarted healthy node')
+        result['repeat_apply_preserved_service_pid'] = first_agent_pid
+        enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
+        require(enabled.stdout.strip() == b'disabled', 'Service enabled despite false plan flag')
+        result['enable_policy_preserved'] = True
+        identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
+        import base64
+        status, retried = request('/v1/node-enrollments/redeem', {'token': ticket['token'],
+            'csr_pem': base64.b64decode(identity['csr_pem']).decode()}, opener=machine)
+        require(status == 200 and retried['node_id'] == identity['node_id'] and
+                retried['certificate_pem'].encode() == base64.b64decode(identity['certificate_pem']), 'CSR replay identity mismatch')
+        result['same_csr_exact_certificate_replay'] = True
+        status, _ = request('/v1/nodes/heartbeat', {'sequence': 1, 'capabilities': {}}, opener=machine)
+        require(status == 401, 'Unauthenticated heartbeat accepted')
+        result['missing_client_certificate_denied'] = True
+        wait_inventory(1)
+        status, inventory = request('/v1/nodes')
+        require(status == 200 and len(inventory['nodes']) == 1 and inventory['nodes'][0]['sequence'] == 1 and
+                inventory['nodes'][0]['state'] == 'Validating', 'First inventory mismatch')
+        result['first_heartbeat'] = inventory['nodes'][0]
+        observed=inventory['nodes'][0]['capabilities'].get('helper_observation',{})
+        require(observed.get('status')=='available' and observed.get('ready') is False and observed.get('reported_only') is True,'Authenticated helper observation missing')
+        result['helper_observation']=observed
+        stop()
+        launch()
+        result['server_restart'] = {'old_pid': first_pid, 'new_pid': process.pid}
+        command('systemctl', 'restart', 'agents-cloud-node.service')
+        wait_inventory(2)
+        result['service_restart'] = {'old_pid': first_agent_pid, 'new_pid': unit_pid()}
+        require(unit_pid() != first_agent_pid, 'Service restart did not change PID')
+        after = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
+        require(identity['key_pem'] == after['key_pem'] and identity['certificate_pem'] == after['certificate_pem'] and
+                after['sequence'] == 2, 'Agent restart changed identity or lost sequence')
+        status, inventory = request('/v1/nodes')
+        require(status == 200 and inventory['nodes'][0]['sequence'] == 2 and inventory['nodes'][0]['state'] == 'Validating', 'Restart inventory mismatch')
+        result['agent_identity_and_sequence_survived_restart'] = True
+        node_id = identity['node_id']
+        require(request('/v1/nodes/' + node_id + '/revoke', {}, admin=True)[0] == 204, 'Node revoke failed')
+        command('systemctl', 'stop', 'agents-cloud-node.service')
+        result['service_stopped_before_revocation_probe']=True
+        # Verify exact HTTP denial using the revoked certificate, not merely CLI failure.
+        private('node-cert.pem', base64.b64decode(identity['certificate_pem']))
+        private('node-key.pem', base64.b64decode(identity['key_pem']))
+        node_context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
+        node_context.load_cert_chain(str(work / 'node-cert.pem'), str(work / 'node-key.pem'))
+        revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
+        status, _ = request('/v1/nodes/heartbeat', {'sequence': 4, 'capabilities': {}}, opener=revoked)
+        require(status == 403, 'Revoked certificate was not denied by database policy')
+        status, inventory = request('/v1/nodes')
+        require(status == 200 and inventory['nodes'][0]['state'] == 'Revoked' and inventory['nodes'][0]['sequence'] == 2, 'Revoked inventory changed')
+        result['revoked_heartbeat_http_status'] = 403
+        result['revoked_inventory'] = inventory['nodes'][0]
+        result['passed'] = True
+    except BaseException as error:
+        result['error'] = str(error)
+        raise
+    finally:
+        failures = []
+        if applied:
+            for unit in ['agents-cloud-node.service','agents-cloud-helper.service']:
+                logs=subprocess.run(['journalctl','-u',unit,'-n','80','--no-pager','-o','cat'],capture_output=True,timeout=10)
+                (report/(unit+'.log')).write_bytes(logs.stdout)
+            journal=Path('/var/lib/agents-cloud/service-install')
+            if journal.exists():shutil.copytree(journal,report/'install-journal')
+            try:
+                command('systemctl','stop','agents-cloud-node.service',check=False)
+                command('systemctl','stop','agents-cloud-helper.service',check=False)
+                for unit in [unit_path,helper_unit]:
+                    if unit.exists():
+                        require(unit.is_file() and not unit.is_symlink(),'Unexpected unit during cleanup')
+                        expected=plan['node_unit'] if unit==unit_path else plan['helper_unit']
+                        require(unit.read_text()==expected,'Managed unit changed before cleanup')
+                        unit.unlink()
+                for path in owned_paths:
+                    if path.exists():
+                        require(path.is_dir() and not path.is_symlink(),'Unexpected managed path during cleanup')
+                        shutil.rmtree(path)
+                command('systemctl','daemon-reload')
+                command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
+            except BaseException as error:failures.append(str(error))
+        if account_created:
+            try:command('userdel','agents-cloud')
+            except BaseException as error:failures.append(str(error))
+        if group_created:
+            try:
+                try:grp.getgrnam('agents-cloud')
+                except KeyError:pass
+                else:command('groupdel','agents-cloud')
+            except BaseException as error:failures.append(str(error))
+        try:
+            stop()
+        except BaseException as error:
+            failures.append(str(error))
+        if service_log:
+            service_log.close()
+        if created:
+            try:
+                sql('DROP SCHEMA ' + schema + ' CASCADE')
+            except BaseException as error:
+                failures.append(str(error))
+        try:
+            shutil.rmtree(work)
+        except BaseException as error:
+            failures.append(str(error))
+        result['cleanup_verified'] = not failures and not work.exists() and not unit_path.exists() and not any(p.exists() for p in owned_paths)
+        if failures:
+            result.update(passed=False, cleanup_errors=failures)
+        result['total_seconds'] = round(time.monotonic() - started, 6)
+        (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+        print(json.dumps({'id': ident, 'passed': result['passed'], 'cleanup_verified': result['cleanup_verified']}), flush=True)
+        require(not failures, 'Lab cleanup incomplete')
+
+
+if __name__ == '__main__':
+    main()

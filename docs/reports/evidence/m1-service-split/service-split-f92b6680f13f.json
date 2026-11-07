@@ -1,0 +1,22 @@
+{
+  "id": "service-split-f92b6680f13f",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "fa7a5afa3f2703d573e45fe7d37e8adf7c3044460e15e2fe712a9f992ec2d6a2",
+  "binary_sha256": {
+    "control-plane": "4839616da551842be3e0aaf41ce59bb050cef74c2d2655e41ebef73d59f276cd",
+    "vmctl": "b136e5a23e44d1e80502c780f6d4a4ce7dffebd8de40194f6d04168203fece91",
+    "node-agent": "37be516d458da1208d7776f533bab22d7f5f6fc95da548f63038a93012a3d6fc"
+  },
+  "ticket_metadata_replay": true,
+  "command_failures": [
+    {
+      "program": "vmctl",
+      "exit_code": 1,
+      "stderr": "pre-provisioned agents-cloud UID/GID61002 nologin account required\n"
+    }
+  ],
+  "error": "Scoped command failed: vmctl",
+  "cleanup_verified": true,
+  "total_seconds": 0.817033
+}

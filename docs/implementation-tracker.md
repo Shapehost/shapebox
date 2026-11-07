@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 qualification and M1 foundations remain IN_PROGRESS. Authenticated browser setup, enrollment/rotation, inventory installation, host UI and the helper transport are merged. The helper-owned Linux smoke passed final runtime verification and awaits review/merge; unprivileged service integration is next. The full product and M0 exit gate remain incomplete.**
+Status: **M0 qualification and M1 foundations remain IN_PROGRESS. Authenticated browser setup, enrollment/rotation, inventory installation, host UI and the helper transport are merged. The helper-owned Linux smoke merged in PR #17; fresh-install unprivileged service integration passed the isolated two-service lab and is in review; complete Ready qualification remains open. The full product and M0 exit gate remain incomplete.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -30,7 +30,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | Milestone | Estimate | Depends on | Status | Owner | Exit evidence |
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
-| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm workers | PRs #7–16 deliver operations, browser auth, enrollment/rotation, preflight/apply, host UI and helper transport; [helper Linux smoke](reports/m1-helper-linux-smoke-2026-11-06.md) passed final lab verification, review pending. Unprivileged integration, complete Ready/packaging and full M1 exit remain open |
+| M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm workers | PRs #7–16 deliver operations, browser auth, enrollment/rotation, preflight/apply, host UI and helper transport; [helper Linux smoke](reports/m1-helper-linux-smoke-2026-11-06.md) passed final lab verification and merged in PR #17. Unprivileged integration, complete Ready/packaging and full M1 exit remain open |
 | M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
@@ -299,3 +299,7 @@ Enrollment increment: focused race/integration checks for enrollment/HTTP/node c
 2026-11-06: First helper Linux smoke `helper-linux-81a67cc3635d` reported a real jailed boot/block/isolation pass and exact receipt replay in 2.266780 seconds with cleanup. [Provisional report](reports/m1-helper-linux-smoke-2026-11-06.md) retains the prelaunch artifact-ownership failure and explicitly separates pending shutdown-fix/restart validation. M1 remains IN_PROGRESS; no Ready, networking or full runtime qualification claim.
 
 2026-11-06: Final helper Linux smoke `helper-linux-0f5887b053e8` passed in 2.829733 seconds with verified cleanup, actual guest/block/isolation checks, exact replay, active shutdown cancellation with durable failed receipt, failed replay after restart and unfinished-intent blocking after restart. [Report and three receipts](reports/m1-helper-linux-smoke-2026-11-06.md). Focused race/vet passed after shutdown review fix. Review/merge pending; M1 remains partial, no Ready/networking/full M0 qualification.
+
+2026-11-06: [PR #17](https://github.com/ccycv/agents-cloud/pull/17) merged `88684a4`, exact reviewed `10bf5ebbce20cc1f3b5abc83a4d2f42af272cca0`; 96 source/module hashes match live evidence. Current `codex/node-service-split` implements fresh-only journaled two-unit separation with preprovisioned unprivileged identity and protected systemd credentials. Service runtime verification pending; M1 and Ready gates remain open.
+
+2026-11-07: Fresh split-service run `service-split-2068aa371253` passed in 1.721741 seconds with cleanup: UID61002/no-capability agent, root helper, exact socket peer checks, protected systemd credentials, DATA0700, repeat-apply PID preservation, restart identity/sequence persistence and revoke403. [Report and retained attempts](reports/m1-service-split-2026-11-07.md). Focused race/vet passed after account-output, startup timing and journal integrity fixes. M1-04/05/06 remain partial; Ready and original M0 gates remain open.

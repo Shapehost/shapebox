@@ -1,0 +1,69 @@
+package serviceinstall
+
+import "strings"
+
+func renderUnits(p Plan) (string, string) {
+	binary := releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"
+	node := `[Unit]
+Description=Agents Cloud unprivileged inventory agent
+After=network-online.target agents-cloud-helper.service
+Wants=network-online.target
+Requires=agents-cloud-helper.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
+Type=simple
+User=61002
+Group=61002
+ExecStart=BINARY run --ensure-enrolled --config /run/credentials/agents-cloud-node.service/node.json
+LoadCredential=node.json:/etc/agents-cloud-services/node.json
+LoadCredential=ticket:/etc/agents-cloud-services/ticket
+LoadCredential=server-ca.pem:/etc/agents-cloud-services/server-ca.pem
+LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem
+BindPaths=STATE:/var/lib/agents-cloud-node
+ReadWritePaths=/var/lib/agents-cloud-node
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+[Install]
+WantedBy=multi-user.target
+`
+	helper := `[Unit]
+Description=Agents Cloud privileged local helper
+After=local-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
+Type=simple
+User=root
+Group=61002
+ExecStart=BINARY helper --config /etc/agents-cloud-services/helper.json
+RuntimeDirectory=agents-cloud-helper
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=40s
+[Install]
+WantedBy=multi-user.target
+`
+	node = strings.ReplaceAll(node, "BINARY", binary)
+	node = strings.ReplaceAll(node, "STATE", p.Config.Installer.DataDir+"/service-agent")
+	return node, strings.ReplaceAll(helper, "BINARY", binary)
+}

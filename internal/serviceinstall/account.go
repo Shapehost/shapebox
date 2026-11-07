@@ -1,0 +1,85 @@
+package serviceinstall
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+type Account struct {
+	Name  string `json:"name"`
+	UID   uint32 `json:"uid"`
+	GID   uint32 `json:"gid"`
+	Home  string `json:"home"`
+	Shell string `json:"shell"`
+}
+
+var requiredAccount = Account{"agents-cloud", UID, GID, "/nonexistent", "/usr/sbin/nologin"}
+
+func parseAccount(passwd, group, groups string) (Account, error) {
+	p := strings.Split(strings.TrimSpace(passwd), ":")
+	g := strings.Split(strings.TrimSpace(group), ":")
+	ids := strings.Fields(groups)
+	if len(p) != 7 || p[0] != "agents-cloud" || p[2] != "61002" || p[3] != "61002" || p[5] != "/nonexistent" || p[6] != "/usr/sbin/nologin" || len(g) != 4 || g[0] != "agents-cloud" || g[2] != "61002" || len(ids) < 1 || ids[0] != "agents-cloud" {
+		return Account{}, errors.New("pre-provisioned agents-cloud UID/GID61002 nologin account required")
+	}
+	for _, id := range ids[1:] {
+		if id != "61002" {
+			return Account{}, errors.New("service account has supplemental privileges")
+		}
+	}
+	return requiredAccount, nil
+}
+
+type boundedOutput struct{ bytes.Buffer }
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > 16384 {
+		return 0, errors.New("command output limit")
+	}
+	return b.Buffer.Write(p)
+}
+func command(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, binary, args...)
+	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat"}
+	c.WaitDelay = time.Second
+	var b boundedOutput
+	c.Stdout = &b
+	c.Stderr = &b
+	if e := c.Run(); e != nil {
+		return nil, errors.New("bounded service prerequisite command failed")
+	}
+	return b.Bytes(), nil
+}
+func verifyAccount(ctx context.Context) (Account, error) {
+	if _, e := os.Lstat("/nonexistent"); !os.IsNotExist(e) {
+		return Account{}, errors.New("service account must not have an existing home directory")
+	}
+	passwd, e := command(ctx, "/usr/bin/getent", "passwd", "agents-cloud")
+	if e != nil {
+		return Account{}, e
+	}
+	group, e := command(ctx, "/usr/bin/getent", "group", "agents-cloud")
+	if e != nil {
+		return Account{}, e
+	}
+	groups, e := command(ctx, "/usr/bin/getent", "initgroups", "agents-cloud")
+	if e != nil {
+		return Account{}, e
+	}
+	numericUser, e := command(ctx, "/usr/bin/getent", "passwd", "61002")
+	if e != nil || !bytes.Equal(bytes.TrimSpace(numericUser), bytes.TrimSpace(passwd)) {
+		return Account{}, errors.New("numeric service UID mapping conflicts")
+	}
+	numericGroup, e := command(ctx, "/usr/bin/getent", "group", "61002")
+	if e != nil || !bytes.Equal(bytes.TrimSpace(numericGroup), bytes.TrimSpace(group)) {
+		return Account{}, errors.New("numeric service GID mapping conflicts")
+	}
+	return parseAccount(string(passwd), string(group), string(groups))
+}
