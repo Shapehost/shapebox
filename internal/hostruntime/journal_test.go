@@ -133,3 +133,26 @@ func TestMissingRunningEvidenceCannotPass(t *testing.T) {
 		})
 	}
 }
+
+func TestRequiredNetworkEvidenceIsNotOptional(t *testing.T) {
+	for _, name := range []string{"missing", "positive-only", "missing-counter", "complete"} {
+		t.Run(name, func(t *testing.T) {
+			p, f := fixture(t)
+			p.RestrictedNetwork = true
+			n := &NetworkEvidence{Mode: "restricted_ipv4_egress", DNS: true, HTTP: true, TCP443: true, PrivateDenied: true, MetadataDenied: true, GatewayDenied: true, OtherPortDenied: true, SpoofedIPDenied: true, SpoofedMACDenied: true, IPv6Denied: true, Counters: map[string]uint64{"private_drops": 2, "host_drops": 1, "other_drops": 1, "ip_spoof_drops": 1, "mac_spoof_drops": 1, "ipv6_drops": 1}}
+			switch name {
+			case "missing":
+				n = nil
+			case "positive-only":
+				n = &NetworkEvidence{Mode: "restricted_ipv4_egress", DNS: true, HTTP: true, TCP443: true}
+			case "missing-counter":
+				delete(n.Counters, "mac_spoof_drops")
+			}
+			f.e.Network = n
+			receipt, err := run(context.Background(), p, testID, f)
+			if err != nil || receipt.Success != (name == "complete") || receipt.Ready {
+				t.Fatal("network requirement not enforced", receipt, err)
+			}
+		})
+	}
+}

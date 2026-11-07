@@ -11,27 +11,49 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Profile struct {
-	Version     int      `json:"version"`
-	Workspace   string   `json:"workspace"`
-	UID         uint32   `json:"uid"`
-	GID         uint32   `json:"gid"`
-	Firecracker Artifact `json:"firecracker"`
-	Jailer      Artifact `json:"jailer"`
-	Kernel      Artifact `json:"kernel"`
-	RootFS      Artifact `json:"rootfs"`
-	DataDisk    Artifact `json:"data_disk"`
+	RestrictedNetwork bool     `json:"restricted_network,omitempty"`
+	Version           int      `json:"version"`
+	Workspace         string   `json:"workspace"`
+	UID               uint32   `json:"uid"`
+	GID               uint32   `json:"gid"`
+	Firecracker       Artifact `json:"firecracker"`
+	Jailer            Artifact `json:"jailer"`
+	Kernel            Artifact `json:"kernel"`
+	RootFS            Artifact `json:"rootfs"`
+	DataDisk          Artifact `json:"data_disk"`
 }
+type NetworkEvidence struct {
+	TCP443           bool              `json:"tcp_443"`
+	FailedStage      string            `json:"failed_stage,omitempty"`
+	IPv6Denied       bool              `json:"ipv6_denied"`
+	Mode             string            `json:"mode"`
+	DNS              bool              `json:"dns"`
+	HTTP             bool              `json:"http"`
+	PrivateDenied    bool              `json:"private_denied"`
+	MetadataDenied   bool              `json:"metadata_denied"`
+	GatewayDenied    bool              `json:"gateway_denied"`
+	OtherPortDenied  bool              `json:"other_port_denied"`
+	SpoofedIPDenied  bool              `json:"spoofed_ip_denied"`
+	SpoofedMACDenied bool              `json:"spoofed_mac_denied"`
+	Counters         map[string]uint64 `json:"counters"`
+}
+
+func (n *NetworkEvidence) Passed() bool {
+	return n != nil && n.Mode == "restricted_ipv4_egress" && n.DNS && n.HTTP && n.PrivateDenied && n.MetadataDenied && n.GatewayDenied && n.OtherPortDenied && n.SpoofedIPDenied && n.SpoofedMACDenied && n.IPv6Denied && n.TCP443 && n.FailedStage == "" && n.Counters["private_drops"] >= 2 && n.Counters["host_drops"] > 0 && n.Counters["other_drops"] > 0 && n.Counters["ip_spoof_drops"] > 0 && n.Counters["mac_spoof_drops"] > 0 && n.Counters["ipv6_drops"] > 0
+}
+
 type Evidence struct {
-	GuestReady               bool   `json:"guest_ready"`
-	BlockProbeVerified       bool   `json:"block_probe_verified"`
-	CleanupVerified          bool   `json:"cleanup_verified"`
-	VMState                  string `json:"vm_state"`
-	GuestBootID              string `json:"guest_boot_id"`
-	RuntimeUID               uint32 `json:"runtime_uid"`
-	SeccompMode              int    `json:"seccomp_mode"`
-	CgroupVerified           bool   `json:"cgroup_verified"`
-	NetworkNamespaceVerified bool   `json:"network_namespace_verified"`
-	ChrootVerified           bool   `json:"chroot_verified"`
+	Network                  *NetworkEvidence `json:"network,omitempty"`
+	GuestReady               bool             `json:"guest_ready"`
+	BlockProbeVerified       bool             `json:"block_probe_verified"`
+	CleanupVerified          bool             `json:"cleanup_verified"`
+	VMState                  string           `json:"vm_state"`
+	GuestBootID              string           `json:"guest_boot_id"`
+	RuntimeUID               uint32           `json:"runtime_uid"`
+	SeccompMode              int              `json:"seccomp_mode"`
+	CgroupVerified           bool             `json:"cgroup_verified"`
+	NetworkNamespaceVerified bool             `json:"network_namespace_verified"`
+	ChrootVerified           bool             `json:"chroot_verified"`
 }
 type Receipt struct {
 	Version       int       `json:"version"`

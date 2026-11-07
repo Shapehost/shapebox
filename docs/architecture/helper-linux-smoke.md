@@ -17,3 +17,7 @@ The request uses `Content-Type: application/json` and exactly one `operation_id`
 The profile identifies a protected workspace, runtime UID/GID and digest-pinned Firecracker, jailer, kernel, root filesystem and data disk artifacts. The workspace lock serializes operations. Exclusive private intent and receipt files are synced; incomplete or inconsistent journals fail closed. Reusing an operation ID with a different profile conflicts. A completed failed smoke whose cleanup was verified can also replay its original failure receipt: transport success is not smoke success. Callers must inspect `receipt.success`, while `ready` remains false.
 
 Success requires guest readiness, block-probe verification, verified cgroup/network-namespace/chroot isolation, the configured runtime UID, seccomp mode 2 and verified cleanup. The final integration receipt records these checks for its successful operation and separately records a clean failed operation after active cancellation. This no-NIC smoke does not establish egress policy, tenant networking or full Ready qualification.
+
+## Optional restricted-network qualification
+
+Trusted profiles may set `restricted_network: true` to require bounded DNS/public IPv4 egress and counter-backed isolation probes before receipt success. The default remains no NIC. See the [policy, preflight, cleanup and live acceptance report](../reports/m1-helper-network-2026-11-07.md). Systemd startup notification does not promote a node to Ready.

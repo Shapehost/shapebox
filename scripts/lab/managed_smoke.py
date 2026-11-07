@@ -7,8 +7,23 @@ from local_helper_smoke import require
 def digest(path):
     with open(path,'rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 
+def network_state():
+    def query(*args):return json.loads(subprocess.check_output(args,text=True,timeout=10))
+    def normalize(value):
+        if isinstance(value,dict):return {k:normalize(v) for k,v in value.items() if k not in ['metainfo','packets','bytes','handle','expires']}
+        if isinstance(value,list):return [normalize(v) for v in value if not(isinstance(v,dict) and 'metainfo' in v)]
+        return value
+    links=query('ip','-j','address','show')
+    return {'interfaces':[{'ifindex':l['ifindex'],'ifname':l['ifname'],'address':l.get('address'),'addresses':[{k:a.get(k) for k in ['family','local','prefixlen']} for a in l.get('addr_info',[])]} for l in links],
+            'routes':normalize(query('ip','-j','route','show','table','all')),
+            'firewall':normalize(query('nft','-j','list','ruleset')),
+            'forwarding':Path('/proc/sys/net/ipv4/ip_forward').read_text().strip()}
+
 class ManagedSmoke:
-    def __init__(self,ident,guest):
+    def __init__(self,ident,guest,restricted_network=False):
+        self.restricted_network=restricted_network
+        self.evidence={}
+        self.network_before=network_state() if restricted_network else None
         self.root=Path('/var/lib/agents-cloud/runs')/('managed-'+ident)
         self.cgroup=Path('/sys/fs/cgroup/agents-cloud-helper-smoke')
         self.owned=False;self.cg_owned=False
@@ -38,15 +53,20 @@ class ManagedSmoke:
         kernel=Path('/var/lib/agents-cloud/artifacts/vmlinux-6.1.155')
         require(digest(kernel)=='e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2','Kernel pin mismatch')
         self.profile={'version':1,'workspace':str(workspace),'uid':61001,'gid':61001,'firecracker':artifact(self.root/'firecracker-v1.16.0-x86_64'),'jailer':artifact(self.root/'jailer-v1.16.0-x86_64'),'kernel':artifact(kernel),'rootfs':artifact(self.root/'root.ext4'),'data_disk':artifact(self.root/'data.ext4')}
+        if self.restricted_network:self.profile['restricted_network']=True
         path=self.root/'profile.json';path.write_text(json.dumps(self.profile));path.chmod(0o600)
         return str(path)
     def verify(self,binary,as_agent,command):
         endpoint='/run/agents-cloud-helper/helper.sock'
         operation=secrets.token_hex(16)
         first=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',operation)
+        if first.stdout:self.evidence['first']=json.loads(first.stdout)
         require(first.returncode==0,'Managed helper smoke failed')
         receipt=json.loads(first.stdout)
         require(receipt['receipt']['success'] and receipt['receipt']['evidence']['cleanup_verified'] and not receipt['ready'],'Managed smoke did not clean or overstated readiness')
+        if self.restricted_network:
+            network=receipt['receipt']['evidence'].get('network',{})
+            require(network.get('mode')=='restricted_ipv4_egress' and all(network.get(k) for k in ['dns','http','tcp_443','private_denied','metadata_denied','gateway_denied','other_port_denied','spoofed_ip_denied','spoofed_mac_denied','ipv6_denied']),'Network qualification incomplete')
         replay=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',operation)
         require(replay.returncode==0 and json.loads(replay.stdout)==receipt,'Managed receipt replay changed')
         canceled=secrets.token_hex(16)
@@ -76,3 +96,7 @@ class ManagedSmoke:
         require(not runs.exists() or not list(runs.iterdir()),'Runtime ownership unresolved; retaining fixture')
         if self.cg_owned:self.cgroup.rmdir()
         shutil.rmtree(self.root)
+        if self.network_before is not None:
+            require(network_state()==self.network_before,"Lab networking changed after runtime cleanup")
+            return {"network_preserved":True,"baseline_sha256":hashlib.sha256(json.dumps(self.network_before,sort_keys=True).encode()).hexdigest()}
+        return {"network_preserved":None}

@@ -29,7 +29,9 @@ def require(value, message):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime-smoke',action='store_true')
+    parser.add_argument('--restricted-network',action='store_true')
     options=parser.parse_args()
+    if options.restricted_network and not options.runtime_smoke:parser.error('--restricted-network requires --runtime-smoke')
     runtime_fixture=None
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
     dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
@@ -188,7 +190,7 @@ def main():
         split_config={'installer':install_cfg,'helper_preflight_file':str(work/'preflight.json')}
         if options.runtime_smoke:
             from managed_smoke import ManagedSmoke
-            runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent')
+            runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent',options.restricted_network)
             split_config['smoke_profile_file']=runtime_fixture.prepare()
         private('installer.json',json.dumps(split_config))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
@@ -327,7 +329,8 @@ def main():
                 command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
             except BaseException as error:failures.append(str(error))
         if runtime_fixture is not None:
-            try:runtime_fixture.cleanup(report)
+            if 'managed_runtime' not in result:result['managed_runtime_attempt']=runtime_fixture.evidence
+            try:result['runtime_cleanup']=runtime_fixture.cleanup(report)
             except BaseException as error:failures.append(str(error))
         if account_created:
             try:command('userdel','agents-cloud')

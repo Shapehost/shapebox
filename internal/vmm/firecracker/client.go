@@ -167,6 +167,20 @@ func (c *Client) ConfigureDrive(ctx context.Context, cfg Drive) error {
 	}
 	return c.do(ctx, http.MethodPut, "/drives/"+cfg.DriveID, cfg, nil, http.StatusNoContent)
 }
+
+type NetworkInterface struct {
+	IfaceID     string `json:"iface_id"`
+	HostDevName string `json:"host_dev_name"`
+	GuestMAC    string `json:"guest_mac"`
+}
+
+func (c *Client) ConfigureNetwork(ctx context.Context, cfg NetworkInterface) error {
+	mac, err := net.ParseMAC(cfg.GuestMAC)
+	if err != nil || len(mac) != 6 || mac[0]&1 != 0 || !identifier.MatchString(cfg.IfaceID) || !identifier.MatchString(cfg.HostDevName) || len(cfg.HostDevName) > 15 {
+		return errors.New("invalid fixed smoke network configuration")
+	}
+	return c.do(ctx, http.MethodPut, "/network-interfaces/"+cfg.IfaceID, cfg, nil, http.StatusNoContent)
+}
 func (c *Client) ConfigureVsock(ctx context.Context, cfg Vsock) error {
 	if cfg.GuestCID < 3 || cfg.GuestCID == ^uint32(0) || !jailPath(cfg.UDSPath) {
 		return errors.New("invalid vsock configuration")

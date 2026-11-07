@@ -1,0 +1,193 @@
+{
+  "id": "service-split-f97d07211015",
+  "passed": true,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "a0117b0ea4fc673e94a6a52cce814076cadef0734fde0699d643e17631efc921",
+  "binary_sha256": {
+    "control-plane": "4839616da551842be3e0aaf41ce59bb050cef74c2d2655e41ebef73d59f276cd",
+    "vmctl": "719225ab760514760b6037bf37a3e5236289a7f76f850c5acb88595c3bad206b",
+    "node-agent": "0fd1a17e8ffae8a7e6df84ecb255aad104d5794261ea52b1ef27a2bd43587531"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "plan_sha256": "99870c8c1d129eb96dea7b4fc4665b1488da2e06614ad59dba4128f73716981c",
+  "unit_sha256": "7dc37df1f804433802d9abf180863652e2d232b69fcf4b9d0d19d33b832e54c6",
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 168785,
+  "enable_policy_preserved": true,
+  "same_csr_exact_certificate_replay": true,
+  "missing_client_certificate_denied": true,
+  "first_heartbeat": {
+    "id": "b51f8ccf9f760ca2bdac2db5a1c8fac6",
+    "pool": "lab",
+    "state": "Validating",
+    "sequence": 1,
+    "capabilities": {
+      "os": "linux",
+      "arch": "amd64",
+      "logical_cpus": 4,
+      "reported_only": true,
+      "helper_observation": {
+        "ready": false,
+        "scope": "observation_only",
+        "status": "available",
+        "reported_only": true,
+        "preflight_status": "PreflightPassed"
+      },
+      "kvm_device_present": false
+    },
+    "last_heartbeat": "2026-11-07T07:03:33.956211Z",
+    "certificate_expires_at": "2026-11-07T08:03:33Z"
+  },
+  "helper_observation": {
+    "ready": false,
+    "scope": "observation_only",
+    "status": "available",
+    "reported_only": true,
+    "preflight_status": "PreflightPassed"
+  },
+  "server_restart": {
+    "old_pid": 168679,
+    "new_pid": 168834
+  },
+  "service_restart": {
+    "old_pid": 168785,
+    "new_pid": 168846
+  },
+  "agent_identity_and_sequence_survived_restart": true,
+  "service_stopped_before_revocation_probe": true,
+  "revoked_heartbeat_http_status": 403,
+  "revoked_inventory": {
+    "id": "b51f8ccf9f760ca2bdac2db5a1c8fac6",
+    "pool": "lab",
+    "state": "Revoked",
+    "sequence": 2,
+    "capabilities": {
+      "os": "linux",
+      "arch": "amd64",
+      "logical_cpus": 4,
+      "reported_only": true,
+      "helper_observation": {
+        "ready": false,
+        "scope": "observation_only",
+        "status": "available",
+        "reported_only": true,
+        "preflight_status": "PreflightPassed"
+      },
+      "kvm_device_present": false
+    },
+    "last_heartbeat": "2026-11-07T07:03:34.272431Z",
+    "certificate_expires_at": "2026-11-07T08:03:33Z"
+  },
+  "managed_runtime": {
+    "success": {
+      "version": 1,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "receipt": {
+        "version": 1,
+        "scope": "linux_smoke_only",
+        "ready": false,
+        "operation_id": "d99ba7a46274b77f3a1e08695054754a",
+        "profile_sha256": "a6c9bcc2ffffb7fb6fe352c476eed3b6373d71416c35c33b01cae531bbc10b8b",
+        "started_at": "2026-11-07T07:03:34.463328043Z",
+        "completed_at": "2026-11-07T07:03:42.678370598Z",
+        "success": true,
+        "evidence": {
+          "network": {
+            "tcp_443": true,
+            "ipv6_denied": true,
+            "mode": "restricted_ipv4_egress",
+            "dns": true,
+            "http": true,
+            "private_denied": true,
+            "metadata_denied": true,
+            "gateway_denied": true,
+            "other_port_denied": true,
+            "spoofed_ip_denied": true,
+            "spoofed_mac_denied": true,
+            "counters": {
+              "host_drops": 1,
+              "ip_spoof_drops": 1,
+              "ipv6_drops": 11,
+              "mac_spoof_drops": 1,
+              "other_drops": 1,
+              "private_drops": 2
+            }
+          },
+          "guest_ready": true,
+          "block_probe_verified": true,
+          "cleanup_verified": true,
+          "vm_state": "Running",
+          "guest_boot_id": "dc292941-3884-44f3-8e37-e9f0ac5a8173",
+          "runtime_uid": 61001,
+          "seccomp_mode": 2,
+          "cgroup_verified": true,
+          "network_namespace_verified": true,
+          "chroot_verified": true
+        }
+      }
+    },
+    "canceled": {
+      "version": 1,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "operation_id": "88b13367e559c14768cb55cd965ccdc9",
+      "profile_sha256": "a6c9bcc2ffffb7fb6fe352c476eed3b6373d71416c35c33b01cae531bbc10b8b",
+      "started_at": "2026-11-07T07:03:42.856006629Z",
+      "completed_at": "2026-11-07T07:03:43.08828976Z",
+      "success": false,
+      "evidence": {
+        "guest_ready": false,
+        "block_probe_verified": false,
+        "cleanup_verified": true,
+        "vm_state": "",
+        "guest_boot_id": "",
+        "runtime_uid": 0,
+        "seccomp_mode": 0,
+        "cgroup_verified": false,
+        "network_namespace_verified": false,
+        "chroot_verified": false
+      },
+      "error_code": "smoke_failed"
+    },
+    "service_stop_cleanup_verified": true,
+    "restart_replay_verified": true,
+    "profile": {
+      "version": 1,
+      "workspace": "/var/lib/agents-cloud/runs/managed-service-split-f97d07211015/runtime",
+      "uid": 61001,
+      "gid": 61001,
+      "firecracker": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-f97d07211015/firecracker-v1.16.0-x86_64",
+        "sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+      },
+      "jailer": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-f97d07211015/jailer-v1.16.0-x86_64",
+        "sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+      },
+      "kernel": {
+        "path": "/var/lib/agents-cloud/artifacts/vmlinux-6.1.155",
+        "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+      },
+      "rootfs": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-f97d07211015/root.ext4",
+        "sha256": "980d2884569952eadc1df832f2c3bf847ba5a214d20910bafbe38bfbb587da70"
+      },
+      "data_disk": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-f97d07211015/data.ext4",
+        "sha256": "8f26e1ee0b948c182657ef82537cb6187b2ae888489184e3a199818572f72035"
+      },
+      "restricted_network": true
+    },
+    "guest_agent_sha256": "58c2b290475f9fbdb9c346b53d2f7f1cab3280b5a41de214d399e30dc15fd967",
+    "fixture_sha256": "1b1a559e28890142135ad340658004c49bb501eb84a6fa6f752299c417676a33"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 10.940799
+}

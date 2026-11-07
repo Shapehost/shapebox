@@ -1,0 +1,140 @@
+{
+  "id": "service-split-a9ac639e7f4f",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "a0117b0ea4fc673e94a6a52cce814076cadef0734fde0699d643e17631efc921",
+  "binary_sha256": {
+    "control-plane": "4839616da551842be3e0aaf41ce59bb050cef74c2d2655e41ebef73d59f276cd",
+    "vmctl": "fee62ed433cd34b108aa2e3f684518557602c947d3d2a59668149404e82e6d36",
+    "node-agent": "e03de06e3871476e4f12f3b8054221dc35404540faa06486b2da8f4fabbb16fe"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "plan_sha256": "cd521931b697ed889f18678a25994a9c9b891daf093db32083ab42aab8cd263b",
+  "unit_sha256": "7228eeec418edb15f2124eb197b4abcccb4cf856812bdb64f32df43a4a47936f",
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 167261,
+  "enable_policy_preserved": true,
+  "same_csr_exact_certificate_replay": true,
+  "missing_client_certificate_denied": true,
+  "first_heartbeat": {
+    "id": "adc4ef2c5b99e33e0f819bc0ffd9fe6e",
+    "pool": "lab",
+    "state": "Validating",
+    "sequence": 1,
+    "capabilities": {
+      "os": "linux",
+      "arch": "amd64",
+      "logical_cpus": 4,
+      "reported_only": true,
+      "helper_observation": {
+        "ready": false,
+        "scope": "observation_only",
+        "status": "available",
+        "reported_only": true,
+        "preflight_status": "PreflightPassed"
+      },
+      "kvm_device_present": false
+    },
+    "last_heartbeat": "2026-11-07T07:00:54.419255Z",
+    "certificate_expires_at": "2026-11-07T08:00:54Z"
+  },
+  "helper_observation": {
+    "ready": false,
+    "scope": "observation_only",
+    "status": "available",
+    "reported_only": true,
+    "preflight_status": "PreflightPassed"
+  },
+  "server_restart": {
+    "old_pid": 167155,
+    "new_pid": 167312
+  },
+  "service_restart": {
+    "old_pid": 167261,
+    "new_pid": 167325
+  },
+  "agent_identity_and_sequence_survived_restart": true,
+  "service_stopped_before_revocation_probe": true,
+  "revoked_heartbeat_http_status": 403,
+  "revoked_inventory": {
+    "id": "adc4ef2c5b99e33e0f819bc0ffd9fe6e",
+    "pool": "lab",
+    "state": "Revoked",
+    "sequence": 2,
+    "capabilities": {
+      "os": "linux",
+      "arch": "amd64",
+      "logical_cpus": 4,
+      "reported_only": true,
+      "helper_observation": {
+        "ready": false,
+        "scope": "observation_only",
+        "status": "available",
+        "reported_only": true,
+        "preflight_status": "PreflightPassed"
+      },
+      "kvm_device_present": false
+    },
+    "last_heartbeat": "2026-11-07T07:00:54.717808Z",
+    "certificate_expires_at": "2026-11-07T08:00:54Z"
+  },
+  "error": "Managed helper smoke failed",
+  "managed_runtime_attempt": {
+    "first": {
+      "version": 1,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "receipt": {
+        "version": 1,
+        "scope": "linux_smoke_only",
+        "ready": false,
+        "operation_id": "9807ce8ee7dabf23056ba2eb723646e0",
+        "profile_sha256": "f33b9fa6af695f4d4d99e3aa5d6c59017d5f5f08fa42a870e4567977a71e8326",
+        "started_at": "2026-11-07T07:00:54.903242482Z",
+        "completed_at": "2026-11-07T07:01:03.026138235Z",
+        "success": false,
+        "evidence": {
+          "network": {
+            "ipv6_denied": false,
+            "mode": "restricted_ipv4_egress",
+            "dns": true,
+            "http": true,
+            "private_denied": true,
+            "metadata_denied": true,
+            "gateway_denied": true,
+            "other_port_denied": true,
+            "spoofed_ip_denied": true,
+            "spoofed_mac_denied": false,
+            "counters": {
+              "host_drops": 1,
+              "ip_spoof_drops": 1,
+              "ipv6_drops": 0,
+              "mac_spoof_drops": 0,
+              "other_drops": 1,
+              "private_drops": 2
+            }
+          },
+          "guest_ready": true,
+          "block_probe_verified": true,
+          "cleanup_verified": true,
+          "vm_state": "",
+          "guest_boot_id": "219fbe10-1a2e-4ac8-9e45-3e3c5ad366b2",
+          "runtime_uid": 0,
+          "seccomp_mode": 0,
+          "cgroup_verified": false,
+          "network_namespace_verified": false,
+          "chroot_verified": false
+        },
+        "error_code": "smoke_failed"
+      }
+    }
+  },
+  "cleanup_verified": true,
+  "total_seconds": 10.253213
+}

@@ -1,0 +1,25 @@
+{
+  "host": "192.168.50.141",
+  "date": "2026-11-07",
+  "baseline_container_pairs": 8,
+  "container_pairs_preserved": true,
+  "baseline_running_services": 55,
+  "baseline_services_still_running": 54,
+  "missing_running_services": [
+    "rtkit-daemon.service"
+  ],
+  "new_running_services": [
+    "packagekit.service",
+    "uuidd.service"
+  ],
+  "normalized_firewall_preserved": true,
+  "rtkit_observation": {
+    "active_state": "inactive",
+    "sub_state": "dead",
+    "result": "success",
+    "exec_main_status": 0,
+    "journal_stop_time": "2026-11-07T09:06:46+02:00"
+  },
+  "cause": "not established",
+  "parent_mutations_by_this_increment": false
+}

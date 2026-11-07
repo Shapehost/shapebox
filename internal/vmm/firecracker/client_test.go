@@ -49,6 +49,7 @@ func TestTypedLifecycleWireContract(t *testing.T) {
 		{"PUT", "/machine-config", map[string]any{"vcpu_count": float64(2), "mem_size_mib": float64(256), "smt": false}},
 		{"PUT", "/boot-source", map[string]any{"kernel_image_path": "/vmlinux", "boot_args": "console=ttyS0"}},
 		{"PUT", "/drives/root", map[string]any{"drive_id": "root", "path_on_host": "/root.ext4", "is_root_device": true, "is_read_only": false}},
+		{"PUT", "/network-interfaces/eth0", map[string]any{"iface_id": "eth0", "host_dev_name": "tap0", "guest_mac": "06:00:0a:fa:00:02"}},
 		{"PUT", "/vsock", map[string]any{"guest_cid": float64(3), "uds_path": "/vsock.sock"}},
 		{"PUT", "/actions", map[string]any{"action_type": "InstanceStart"}},
 		{"PATCH", "/vm", map[string]any{"state": "Paused"}},
@@ -86,6 +87,9 @@ func TestTypedLifecycleWireContract(t *testing.T) {
 		},
 		func() error {
 			return client.ConfigureDrive(ctx, Drive{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true})
+		},
+		func() error {
+			return client.ConfigureNetwork(ctx, NetworkInterface{IfaceID: "eth0", HostDevName: "tap0", GuestMAC: "06:00:0a:fa:00:02"})
 		},
 		func() error { return client.ConfigureVsock(ctx, Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}) },
 		func() error { return client.Start(ctx) }, func() error { return client.Pause(ctx) },
@@ -211,5 +215,14 @@ func TestContextCancellationAndValidation(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatal("invalid input reached server")
+	}
+}
+
+func TestNetworkRejectsUnsafeInterfaceInput(t *testing.T) {
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid network request reached API") }, time.Second)
+	for _, cfg := range []NetworkInterface{{IfaceID: "../x", HostDevName: "tap0", GuestMAC: "06:00:0a:fa:00:02"}, {IfaceID: "eth0", HostDevName: "interface-name-too-long", GuestMAC: "06:00:0a:fa:00:02"}, {IfaceID: "eth0", HostDevName: "tap0", GuestMAC: "ff:ff:ff:ff:ff:ff"}, {IfaceID: "eth0", HostDevName: "tap0", GuestMAC: "invalid"}} {
+		if c.ConfigureNetwork(context.Background(), cfg) == nil {
+			t.Fatal("accepted unsafe network input", cfg)
+		}
 	}
 }

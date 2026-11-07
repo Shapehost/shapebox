@@ -140,6 +140,9 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 		json.NewEncoder(w).Encode(ProbeResponse{Version: ProtocolVersion, Scope: ProbeScope, Ready: false, Snapshot: snapshot})
 	})
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 130 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return serveCtx }}
+	if err = notifyReady(); err != nil {
+		return err
+	}
 	// Close admission before waiting: no handler can Add after shutdown begins.
 	stopAdmission := func() { admission.Lock(); shuttingDown = true; admission.Unlock() }
 	var watcher sync.WaitGroup
