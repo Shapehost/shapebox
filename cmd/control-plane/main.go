@@ -21,6 +21,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/httpapi"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
@@ -66,6 +67,7 @@ func run() error {
 	}
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
+	var nodeSigningPublic string
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -79,17 +81,31 @@ func run() error {
 		if loadErr != nil {
 			return errors.New("invalid node issuer")
 		}
+		if nodeSigner, e := executiongrant.NewSigner(keyPEM); e == nil {
+			nodeSigningPublic = nodeSigner.PublicKey()
+		}
 		nodeStore = enrollment.NewStore(db, issuer)
 		nodeRoots = x509.NewCertPool()
 		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
 			return errors.New("invalid node trust root")
 		}
 	}
+	var executionSigner *executiongrant.Signer
+	if cfg.ExecutionSigningKeyFile != "" {
+		executionSigner, err = executiongrant.LoadSigner(cfg.ExecutionSigningKeyFile)
+		if err != nil {
+			return errors.New("invalid protected execution signing key")
+		}
+		if executionSigner.PublicKey() == nodeSigningPublic {
+			return errors.New("execution signing key must not reuse node CA key")
+		}
+	}
+	machineStore := machines.NewStoreWithSigner(db, executionSigner)
 	var handler http.Handler
 	if nodeStore != nil {
-		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machines.NewStore(db))
+		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machineStore)
 	} else {
-		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nil, machines.NewStore(db))
+		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nil, machineStore)
 	}
 	if err != nil {
 		return errors.New("invalid HTTP configuration")

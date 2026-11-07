@@ -34,7 +34,7 @@ func (l credentialListener) Accept() (net.Conn, error) {
 }
 
 // Serve exposes bounded operations from a fixed, trusted configuration.
-func Serve(ctx context.Context, c Config) error {
+func Serve(ctx context.Context, c Config) (resultErr error) {
 	if os.Geteuid() != 0 {
 		return errors.New("local helper must run as root")
 	}
@@ -45,6 +45,7 @@ func Serve(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
+	var runtime *runtimeHandler
 	var smoke smokeOperation
 	var generation generationOperation
 	var lookup smokeOperation
@@ -73,11 +74,23 @@ func Serve(ctx context.Context, c Config) error {
 		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
 			return hostruntime.ObserveGenerationWithPolicy(ctx, profile, policy)
 		}
+		if c.RuntimeTrustFile != "" {
+			trust, e := loadRuntimeTrust(c.RuntimeTrustFile)
+			if e != nil {
+				return e
+			}
+			manager, e := hostruntime.NewPersistentManager(ctx, profile)
+			if e != nil {
+				return e
+			}
+			defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
+			runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
+		}
 		smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
 			return hostruntime.RunWithPolicy(ctx, profile, id, policy)
 		}
 	}
-	return serveWithOperations(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup, fence)
+	return serveWithOperations(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup, fence, runtime)
 }
 func serve(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error)) error {
 	return serveWithSmoke(ctx, c, observe, nil)
@@ -89,7 +102,7 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 	}
 	return serveWithOperations(ctx, c, observe, smoke, generation, nil, nil)
 }
-func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation) error {
+func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation, runtimes ...*runtimeHandler) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -137,6 +150,21 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		admission.Unlock()
 		defer handlers.Done()
 		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasPrefix(r.URL.Path, "/v1/linux-runtime/") {
+			var runtime *runtimeHandler
+			if len(runtimes) > 0 {
+				runtime = runtimes[0]
+			}
+			select {
+			case smokeSlots <- struct{}{}:
+				defer func() { <-smokeSlots }()
+			default:
+				http.Error(w, "runtime busy", 503)
+				return
+			}
+			runtime.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path == "/v1/linux-smoke/generation" {
 			select {
 			case smokeSlots <- struct{}{}:

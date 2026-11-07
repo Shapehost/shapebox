@@ -57,7 +57,7 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" {
+	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")
 			return
@@ -80,6 +80,15 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 			CommandSHA256 string `json:"command_sha256"`
 		}
 		if !decode(w, r, &input) {
+			return
+		}
+		if r.URL.Path == "/v1/nodes/commands/authorize-start" {
+			grant, err := h.machines.AuthorizeStart(r.Context(), r.TLS.PeerCertificates[0], input.OperationID, input.CommandSHA256)
+			if err != nil {
+				machineError(w, err)
+				return
+			}
+			writeJSON(w, 200, grant)
 			return
 		}
 		receipt, err := h.machines.AckCommand(r.Context(), r.TLS.PeerCertificates[0], input.OperationID, input.CommandSHA256)

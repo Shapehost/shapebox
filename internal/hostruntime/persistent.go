@@ -1,0 +1,366 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+type PersistentStatus struct {
+	CommandSHA256 string     `json:"command_sha256"`
+	NetworkMode   string     `json:"network_mode"`
+	Version       int        `json:"version"`
+	Scope         string     `json:"scope"`
+	OperationID   string     `json:"operation_id"`
+	ProfileSHA256 string     `json:"profile_sha256"`
+	State         string     `json:"state"`
+	GuestBootID   string     `json:"guest_boot_id"`
+	Evidence      Evidence   `json:"evidence"`
+	StartedAt     time.Time  `json:"started_at"`
+	StoppedAt     *time.Time `json:"stopped_at,omitempty"`
+}
+type persistentBackend interface {
+	Inspect(context.Context) (Evidence, error)
+	Stop() error
+}
+type PersistentManager struct {
+	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	p        Profile
+	session  persistentBackend
+	active   PersistentStatus
+	lock     *os.File
+	closed   bool
+	closeErr error
+	done     chan struct{}
+}
+
+func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {
+	if e := validateProfile(serviceCtx, p); e != nil {
+		return nil, e
+	}
+	ctx, cancel := context.WithCancel(serviceCtx)
+	m := &PersistentManager{ctx: ctx, cancel: cancel, p: p, done: make(chan struct{})}
+	go func() {
+		<-ctx.Done()
+		m.mu.Lock()
+		m.closed = true
+		m.closeErr = m.stopLocked()
+		if m.session == nil {
+			m.releaseLock()
+		}
+		m.mu.Unlock()
+		close(m.done)
+	}()
+	return m, nil
+}
+func (m *PersistentManager) Close() error {
+	m.cancel()
+	select {
+	case <-m.done:
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.session != nil {
+			return ErrRecoveryRequired
+		}
+		return m.closeErr
+	case <-time.After(35 * time.Second):
+		return ErrRecoveryRequired
+	}
+}
+func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string) (PersistentStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !operationPattern.MatchString(id) || !digestPattern.MatchString(commandSHA256) {
+		return PersistentStatus{}, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return PersistentStatus{}, e
+	}
+	if m.closed || m.ctx.Err() != nil {
+		return PersistentStatus{}, errors.New("runtime manager closed")
+	}
+	if m.session != nil {
+		if m.active.OperationID != id {
+			return PersistentStatus{}, ErrBusy
+		}
+		if m.active.CommandSHA256 != commandSHA256 {
+			return PersistentStatus{}, ErrProfileConflict
+		}
+		return m.inspectLocked(ctx)
+	}
+	lock, e := persistentLock(m.p.Workspace)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	m.lock = lock
+	keep := false
+	defer func() {
+		if !keep {
+			m.releaseLock()
+		}
+	}()
+	history, e := m.history()
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	if old, ok := history[id]; ok {
+		if old.ProfileSHA256 != profileHash(m.p) || old.CommandSHA256 != commandSHA256 {
+			return PersistentStatus{}, ErrProfileConflict
+		}
+		return old, nil
+	}
+	if len(history) >= 1024 {
+		return PersistentStatus{}, ErrRecoveryRequired
+	}
+	if e = m.checkRetained(history); e != nil {
+		return PersistentStatus{}, e
+	}
+	deadline := time.Now().Add(90 * time.Second)
+	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
+		deadline = requestDeadline
+	}
+	startCtx, cancel := context.WithDeadline(m.ctx, deadline)
+	defer cancel()
+	if e = validateProfile(startCtx, m.p); e != nil {
+		return PersistentStatus{}, e
+	}
+	if e = persistentAdmission(m.p, len(history)); e != nil {
+		return PersistentStatus{}, e
+	}
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	if e = os.Mkdir(dir, 0700); e == nil {
+		if e = syncDir(m.p.Workspace); e != nil {
+			return PersistentStatus{}, e
+		}
+	} else if !os.IsExist(e) {
+		return PersistentStatus{}, e
+	}
+	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: "isolated_no_nic", Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
+	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
+		return status, e
+	}
+	session, e := startPersistentSession(startCtx, m.p, id)
+	if e != nil {
+		if session != nil {
+			m.session = session
+			m.active = status
+			keep = true
+		}
+		return status, e
+	}
+	m.session = session
+	m.active = status
+	keep = true
+	evidence, e := session.Inspect(startCtx)
+	if e != nil {
+		_ = m.stopLocked()
+		return m.active, e
+	}
+	m.active.State = "running"
+	m.active.GuestBootID = evidence.GuestBootID
+	m.active.Evidence = evidence
+	if e = writeExclusive(dir, id+".started.json", m.active); e != nil {
+		_ = m.stopLocked()
+		return m.active, e
+	}
+	return m.active, nil
+}
+func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !operationPattern.MatchString(id) {
+		return PersistentStatus{}, ErrInvalid
+	}
+	if m.session != nil {
+		if m.active.OperationID != id {
+			return PersistentStatus{}, ErrBusy
+		}
+		return m.inspectLocked(ctx)
+	}
+	lock, e := persistentLock(m.p.Workspace)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	defer lock.Close()
+	records, e := m.history()
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	r, ok := records[id]
+	if !ok {
+		return r, ErrNotFound
+	}
+	return r, nil
+}
+func (m *PersistentManager) inspectLocked(ctx context.Context) (PersistentStatus, error) {
+	evidence, e := m.session.Inspect(ctx)
+	if e != nil {
+		return m.active, e
+	}
+	r := m.active
+	r.Evidence = evidence
+	return r, nil
+}
+func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := ctx.Err(); e != nil {
+		return PersistentStatus{}, e
+	}
+	if !operationPattern.MatchString(id) {
+		return PersistentStatus{}, ErrInvalid
+	}
+	if m.session == nil {
+		lock, e := persistentLock(m.p.Workspace)
+		if e != nil {
+			return PersistentStatus{}, e
+		}
+		defer lock.Close()
+		records, e := m.history()
+		if e != nil {
+			return PersistentStatus{}, e
+		}
+		r, ok := records[id]
+		if !ok {
+			return r, ErrNotFound
+		}
+		return r, nil
+	}
+	if id != m.active.OperationID {
+		return PersistentStatus{}, ErrBusy
+	}
+	e := m.stopLocked()
+	return m.active, e
+}
+func (m *PersistentManager) stopLocked() error {
+	if m.session == nil {
+		return nil
+	}
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	path := filepath.Join(dir, m.active.OperationID+".stop-intent.json")
+	var journalErr error
+	if _, e := os.Lstat(path); os.IsNotExist(e) {
+		journalErr = writeExclusive(dir, filepath.Base(path), m.active)
+	} else if e != nil {
+		journalErr = e
+	}
+	// Even a failed journal write must not abandon the child during shutdown.
+	if e := m.session.Stop(); e != nil {
+		return errors.Join(journalErr, e)
+	}
+	m.session = nil
+	if journalErr != nil {
+		return journalErr
+	}
+	now := time.Now().UTC()
+	m.active.State = "stopped"
+	m.active.StoppedAt = &now
+	m.active.Evidence.CleanupVerified = true
+	if e := writeExclusive(dir, m.active.OperationID+".stopped.json", m.active); e != nil {
+		return e
+	}
+	m.releaseLock()
+	return nil
+}
+func (m *PersistentManager) releaseLock() {
+	if m.lock != nil {
+		m.lock.Close()
+		m.lock = nil
+	}
+}
+func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	records := map[string]PersistentStatus{}
+	st, e := os.Lstat(dir)
+	if os.IsNotExist(e) {
+		return records, nil
+	}
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return nil, ErrRecoveryRequired
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return nil, e
+	}
+	if len(entries) == 0 || len(entries) > 4096 {
+		return nil, ErrRecoveryRequired
+	}
+	intents := map[string]PersistentStatus{}
+	all := map[string]PersistentStatus{}
+	for _, entry := range entries {
+		n := entry.Name()
+		var id, suffix string
+		for _, s := range []string{".intent.json", ".started.json", ".stop-intent.json", ".stopped.json"} {
+			if len(n) > len(s) && n[len(n)-len(s):] == s {
+				id = n[:len(n)-len(s)]
+				suffix = s
+				break
+			}
+		}
+		if !operationPattern.MatchString(id) {
+			return nil, ErrRecoveryRequired
+		}
+		raw, e := readJournalMode(filepath.Join(dir, n), false)
+		var r PersistentStatus
+		if e != nil || decode(raw, &r) != nil || r.NetworkMode != "isolated_no_nic" || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
+			return nil, ErrRecoveryRequired
+		}
+		if old, ok := all[id]; ok && (old.ProfileSHA256 != r.ProfileSHA256 || old.CommandSHA256 != r.CommandSHA256 || !old.StartedAt.Equal(r.StartedAt)) {
+			return nil, ErrRecoveryRequired
+		}
+		all[id] = r
+		if suffix == ".intent.json" {
+			intents[id] = r
+		}
+		if suffix == ".stopped.json" {
+			if r.State != "stopped" || r.StoppedAt == nil || !r.StoppedAt.After(r.StartedAt) || !r.Evidence.CleanupVerified {
+				return nil, ErrRecoveryRequired
+			}
+			records[id] = r
+		}
+	}
+	for id, i := range intents {
+		r, ok := records[id]
+		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	for id := range all {
+		if _, ok := intents[id]; !ok {
+			return nil, ErrRecoveryRequired
+		}
+		if _, ok := records[id]; !ok {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	return records, nil
+}
+
+func (m *PersistentManager) checkRetained(records map[string]PersistentStatus) error {
+	dir := filepath.Join(m.p.Workspace, "persistent-disks")
+	st, e := os.Lstat(dir)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return ErrRecoveryRequired
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			return ErrRecoveryRequired
+		}
+		if _, ok := records[entry.Name()]; !ok {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}

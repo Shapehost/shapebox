@@ -51,6 +51,9 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	runtimeStart        RuntimeStart
+	runtimeInspect      RuntimeOperation
+	runtimeStop         RuntimeOperation
 	generationProbe     GenerationProbe
 	qualificationSmoke  QualificationSmoke
 	qualificationLookup QualificationLookup

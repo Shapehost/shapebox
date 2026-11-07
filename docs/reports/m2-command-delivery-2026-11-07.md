@@ -20,4 +20,4 @@ After the parent-fsync fix, nodeclient race tests passed in 3.435 s and cmd/node
 
 The fresh 08:51:20.333125Z parent comparison preserved eight baseline container identities and normalized firewall rules. The rtkit discrepancy remains: 54/55 baseline services running. uuidd and the separate Askio validation service were additionally observed; no parent changes were performed.
 
-The increment is verified pending exact-commit review and PR. Machines remain observed pending; ACK is assignment receipt with no execution. Persistent Linux lifecycle/reconciliation and the full M0–M7 goal remain open.
+The increment is verified, reviewed and merged in PR #31. Machines remain observed pending; ACK is assignment receipt with no execution. Persistent Linux lifecycle/reconciliation and the full M0–M7 goal remain open.

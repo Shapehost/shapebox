@@ -1,0 +1,138 @@
+// Package executiongrant signs short-lived start capabilities with a dedicated
+// Ed25519 key. A grant authorizes one bounded attempt, never receipt replay or
+// runtime adoption; root-owned runtime journals enforce one-shot execution.
+package executiongrant
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"regexp"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/config"
+)
+
+const Scope = "linux_machine_start"
+const MaxLifetime = 90 * time.Second
+const domain = "agents-cloud/execution-grant/v1\x00"
+
+var hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
+var ErrInvalid = errors.New("invalid execution grant")
+
+type Payload struct {
+	Version              int       `json:"version"`
+	Scope                string    `json:"scope"`
+	KeyID                string    `json:"key_id"`
+	CommandSHA256        string    `json:"command_sha256"`
+	NodeID               string    `json:"node_id"`
+	NodeGenerationSHA256 string    `json:"node_generation_sha256"`
+	OperationID          string    `json:"operation_id"`
+	IssuedAt             time.Time `json:"issued_at"`
+	ExpiresAt            time.Time `json:"expires_at"`
+}
+type Grant struct {
+	Payload   Payload `json:"payload"`
+	Signature string  `json:"signature"`
+}
+type Signer struct{ key ed25519.PrivateKey }
+
+func GenerateKey() ([]byte, error) {
+	_, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		return nil, e
+	}
+	der, e := x509.MarshalPKCS8PrivateKey(key)
+	if e != nil {
+		return nil, e
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+}
+func NewSigner(data []byte) (*Signer, error) {
+	if len(data) > 16384 {
+		return nil, ErrInvalid
+	}
+	block, rest := pem.Decode(data)
+	if block == nil || block.Type != "PRIVATE KEY" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, ErrInvalid
+	}
+	parsed, e := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if e != nil {
+		return nil, ErrInvalid
+	}
+	key, ok := parsed.(ed25519.PrivateKey)
+	if !ok || len(key) != ed25519.PrivateKeySize {
+		return nil, ErrInvalid
+	}
+	return &Signer{append(ed25519.PrivateKey(nil), key...)}, nil
+}
+func LoadSigner(path string) (*Signer, error) {
+	data, e := config.ReadSecret(path)
+	if e != nil {
+		return nil, e
+	}
+	return NewSigner(data)
+}
+func (s *Signer) PublicKey() string {
+	if s == nil || len(s.key) != ed25519.PrivateKeySize {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(s.key.Public().(ed25519.PublicKey))
+}
+func keyID(public ed25519.PublicKey) string {
+	sum := sha256.Sum256(public)
+	return hex.EncodeToString(sum[:])
+}
+func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([]byte(domain), raw...) }
+func validPayload(p Payload) bool {
+	return p.Version == 1 && p.Scope == Scope && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
+}
+func (s *Signer) Sign(commandHash, node, nodeGeneration, operation string, now time.Time) (Grant, error) {
+	var empty Grant
+	if s == nil || len(s.key) != ed25519.PrivateKeySize {
+		return empty, ErrInvalid
+	}
+	now = now.UTC()
+	p := Payload{Version: 1, Scope: Scope, KeyID: keyID(s.key.Public().(ed25519.PublicKey)), CommandSHA256: commandHash, NodeID: node, NodeGenerationSHA256: nodeGeneration, OperationID: operation, IssuedAt: now, ExpiresAt: now.Add(MaxLifetime)}
+	if !validPayload(p) {
+		return empty, ErrInvalid
+	}
+	return Grant{Payload: p, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(p)))}, nil
+}
+func Verify(publicKey string, g Grant, now time.Time) error {
+	public, e := base64.RawURLEncoding.DecodeString(publicKey)
+	if e != nil || len(public) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(public) != publicKey {
+		return ErrInvalid
+	}
+	signature, e := base64.RawURLEncoding.DecodeString(g.Signature)
+	if e != nil || len(signature) != ed25519.SignatureSize || base64.RawURLEncoding.EncodeToString(signature) != g.Signature {
+		return ErrInvalid
+	}
+	p := g.Payload
+	if !validPayload(p) || p.KeyID != keyID(public) || now.IsZero() || p.IssuedAt.After(now.Add(5*time.Second)) || !now.Before(p.ExpiresAt) {
+		return ErrInvalid
+	}
+	if !ed25519.Verify(public, signingBytes(p), signature) {
+		return ErrInvalid
+	}
+	return nil
+}
+func VerifyFor(publicKey string, g Grant, commandHash, node, nodeGeneration, operation string, now time.Time) error {
+	if e := Verify(publicKey, g, now); e != nil {
+		return e
+	}
+	p := g.Payload
+	if p.CommandSHA256 != commandHash || p.NodeID != node || p.NodeGenerationSHA256 != nodeGeneration || p.OperationID != operation {
+		return ErrInvalid
+	}
+	return nil
+}
