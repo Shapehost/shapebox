@@ -15,13 +15,15 @@ import (
 var ErrInvalid = errors.New("invalid smoke request")
 var ErrBusy = errors.New("smoke busy")
 var ErrRecoveryRequired = errors.New("smoke recovery required")
+var ErrGenerationConflict = errors.New("smoke host generation conflict; new operation required")
 var ErrProfileConflict = errors.New("smoke profile conflict")
 var operationPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type intent struct {
-	OperationID   string    `json:"operation_id"`
-	ProfileSHA256 string    `json:"profile_sha256"`
-	StartedAt     time.Time `json:"started_at"`
+	GenerationSHA256 string    `json:"generation_sha256,omitempty"`
+	OperationID      string    `json:"operation_id"`
+	ProfileSHA256    string    `json:"profile_sha256"`
+	StartedAt        time.Time `json:"started_at"`
 }
 
 func Run(ctx context.Context, p Profile, id string) (Receipt, error) {
@@ -31,9 +33,9 @@ func Run(ctx context.Context, p Profile, id string) (Receipt, error) {
 	if e := validateProfile(ctx, p); e != nil {
 		return Receipt{}, e
 	}
-	return run(ctx, p, id, LinuxRunner{})
+	return run(ctx, p, id, LinuxRunner{}, observeHostGeneration)
 }
-func run(ctx context.Context, p Profile, id string, runner Runner) (Receipt, error) {
+func run(ctx context.Context, p Profile, id string, runner Runner, observe func(context.Context, Profile) (HostGeneration, error)) (Receipt, error) {
 	var empty Receipt
 	if !operationPattern.MatchString(id) {
 		return empty, ErrInvalid
@@ -50,6 +52,15 @@ func run(ctx context.Context, p Profile, id string, runner Runner) (Receipt, err
 		return empty, ErrBusy
 	}
 	defer syscall.Flock(fd, syscall.LOCK_UN)
+	hash := profileHash(p)
+	generation, e := observe(ctx, p)
+	if e != nil {
+		return empty, e
+	}
+	if !generation.valid() || generation.ProfileSHA256 != hash {
+		return empty, ErrInvalid
+	}
+	generationHash := generation.hash()
 	dir := filepath.Join(p.Workspace, "operations")
 	created := false
 	if e = os.Mkdir(dir, 0700); e == nil {
@@ -88,7 +99,13 @@ func run(ctx context.Context, p Profile, id string, runner Runner) (Receipt, err
 			key = strings.TrimSuffix(name, ".receipt.json")
 			var r Receipt
 			b, e := readJournal(filepath.Join(dir, name))
-			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || r.Version != 1 || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified {
+			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || (r.Version != 1 && r.Version != 2) || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified {
+				return empty, ErrRecoveryRequired
+			}
+			if r.Version == 2 && (r.HostGeneration == nil || !r.HostGeneration.valid() || r.GenerationSHA256 != r.HostGeneration.hash() || r.ProfileSHA256 != r.HostGeneration.ProfileSHA256) {
+				return empty, ErrRecoveryRequired
+			}
+			if r.Version == 1 && (r.HostGeneration != nil || r.GenerationSHA256 != "") {
 				return empty, ErrRecoveryRequired
 			}
 			receipts[key] = r
@@ -98,7 +115,7 @@ func run(ctx context.Context, p Profile, id string, runner Runner) (Receipt, err
 	}
 	for key, i := range intents {
 		r, ok := receipts[key]
-		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) {
+		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) || r.GenerationSHA256 != i.GenerationSHA256 {
 			return empty, ErrRecoveryRequired
 		}
 	}
@@ -107,25 +124,32 @@ func run(ctx context.Context, p Profile, id string, runner Runner) (Receipt, err
 			return empty, ErrRecoveryRequired
 		}
 	}
-	hash := profileHash(p)
+
 	if r, ok := receipts[id]; ok {
 		if r.ProfileSHA256 != hash {
 			return empty, ErrProfileConflict
+		}
+		if r.Version != 2 || r.GenerationSHA256 != generationHash {
+			return empty, ErrGenerationConflict
 		}
 		if e = syncDir(dir); e != nil {
 			return empty, e
 		}
 		return r, nil
 	}
-	i := intent{id, hash, time.Now().UTC()}
+	i := intent{OperationID: id, ProfileSHA256: hash, StartedAt: time.Now().UTC(), GenerationSHA256: generationHash}
 	if e = writeExclusive(dir, id+".intent.json", i); e != nil {
 		return empty, e
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	evidence, runErr := runner.Run(runCtx, p, id)
-	r := Receipt{Version: 1, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: hash, StartedAt: i.StartedAt, CompletedAt: time.Now().UTC(), Evidence: evidence}
-	r.Success = (!p.RestrictedNetwork || evidence.Network.Passed()) && evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
+	after, generationErr := observe(ctx, p)
+	if generationErr != nil || after != generation {
+		runErr = errors.Join(runErr, ErrGenerationConflict)
+	}
+	r := Receipt{Version: 2, HostGeneration: &generation, GenerationSHA256: generationHash, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: hash, StartedAt: i.StartedAt, CompletedAt: time.Now().UTC(), Evidence: evidence}
+	r.Success = evidence.CgroupLimits["memory.max"] == "805306368" && evidence.CgroupLimits["cpu.max"] == "100000 100000" && evidence.CgroupLimits["pids.max"] == "64" && (!p.RestrictedNetwork || evidence.Network.Passed()) && evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
 	if !r.Success {
 		r.ErrorCode = "smoke_failed"
 	}

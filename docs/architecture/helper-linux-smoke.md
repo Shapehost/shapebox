@@ -21,3 +21,7 @@ Success requires guest readiness, block-probe verification, verified cgroup/netw
 ## Optional restricted-network qualification
 
 Trusted profiles may set `restricted_network: true` to require bounded DNS/public IPv4 egress and counter-backed isolation probes before receipt success. The default remains no NIC. See the [policy, preflight, cleanup and live acceptance report](../reports/m1-helper-network-2026-11-07.md). Systemd startup notification does not promote a node to Ready.
+
+## Version-2 host-generation receipts
+
+New receipts bind the observed boot, CPU/kernel, running helper, profile and workspace identity before and after the smoke. Exact replay requires that same generation; legacy version-1 records are historical only and require a new operation for qualification. Effective cgroup limits are recorded and required for success. See the [generation report and acceptance boundaries](../reports/m1-host-generation-2026-11-07.md). This local binding does not grant node readiness or migration compatibility.

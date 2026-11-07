@@ -70,7 +70,7 @@ func Smoke(ctx context.Context, socketPath, operationID string) (SmokeResponse, 
 	if err := helperRequest(ctx, socketPath, 0, 125*time.Second, http.MethodPost, "/v1/linux-smoke", bytes.NewReader(body), &result); err != nil {
 		return result, err
 	}
-	if result.Version != ProtocolVersion || result.Scope != SmokeScope || result.Ready || result.Receipt.Version != 1 || result.Receipt.Scope != SmokeScope || result.Receipt.Ready || result.Receipt.OperationID != operationID {
+	if result.Version != ProtocolVersion || result.Scope != SmokeScope || result.Ready || (result.Receipt.Version != 1 && result.Receipt.Version != 2) || result.Receipt.Scope != SmokeScope || result.Receipt.Ready || result.Receipt.OperationID != operationID {
 		return SmokeResponse{}, errors.New("unsupported smoke response scope")
 	}
 	return result, nil

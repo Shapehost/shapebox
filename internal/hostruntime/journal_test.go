@@ -22,7 +22,7 @@ func (f *fakeRunner) Run(context.Context, Profile, string) (Evidence, error) {
 func fixture(t *testing.T) (Profile, *fakeRunner) {
 	t.Helper()
 	p := Profile{Version: 1, Workspace: t.TempDir(), UID: 61001, GID: 61001}
-	f := &fakeRunner{e: Evidence{VMState: "Running", GuestBootID: "test-boot-id", GuestReady: true, BlockProbeVerified: true, CleanupVerified: true, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, RuntimeUID: 61001, SeccompMode: 2}}
+	f := &fakeRunner{e: Evidence{CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}, VMState: "Running", GuestBootID: "test-boot-id", GuestReady: true, BlockProbeVerified: true, CleanupVerified: true, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, RuntimeUID: 61001, SeccompMode: 2}}
 	return p, f
 }
 
@@ -30,28 +30,28 @@ const testID = "0123456789abcdef0123456789abcdef"
 
 func TestReplayAndProfileConflict(t *testing.T) {
 	p, f := fixture(t)
-	r, e := run(context.Background(), p, testID, f)
+	r, e := run(context.Background(), p, testID, f, fixedGeneration)
 	if e != nil || !r.Success || r.Ready {
 		t.Fatal(r, e)
 	}
-	again, e := run(context.Background(), p, testID, f)
+	again, e := run(context.Background(), p, testID, f, fixedGeneration)
 	if e != nil || !reflect.DeepEqual(r, again) || f.calls != 1 {
 		t.Fatal("replay changed or relaunched", e)
 	}
 	p.UID++
-	if _, e = run(context.Background(), p, testID, f); !errors.Is(e, ErrProfileConflict) {
+	if _, e = run(context.Background(), p, testID, f, fixedGeneration); !errors.Is(e, ErrProfileConflict) {
 		t.Fatal(e)
 	}
 }
 func TestCleanupFailureBlocksEveryOperation(t *testing.T) {
 	p, f := fixture(t)
 	f.e.CleanupVerified = false
-	if _, e := run(context.Background(), p, testID, f); !errors.Is(e, ErrRecoveryRequired) {
+	if _, e := run(context.Background(), p, testID, f, fixedGeneration); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal(e)
 	}
 	f.e.CleanupVerified = true
 	for _, id := range []string{testID, "1123456789abcdef0123456789abcdef"} {
-		if _, e := run(context.Background(), p, id, f); !errors.Is(e, ErrRecoveryRequired) {
+		if _, e := run(context.Background(), p, id, f, fixedGeneration); !errors.Is(e, ErrRecoveryRequired) {
 			t.Fatal(e)
 		}
 	}
@@ -62,18 +62,18 @@ func TestCleanupFailureBlocksEveryOperation(t *testing.T) {
 func TestCleanFailureDurableReceipt(t *testing.T) {
 	p, f := fixture(t)
 	f.err = errors.New("private diagnostics")
-	r, e := run(context.Background(), p, testID, f)
+	r, e := run(context.Background(), p, testID, f, fixedGeneration)
 	if e != nil || r.Success || r.ErrorCode != "smoke_failed" {
 		t.Fatal(r, e)
 	}
-	again, e := run(context.Background(), p, testID, f)
+	again, e := run(context.Background(), p, testID, f, fixedGeneration)
 	if e != nil || !reflect.DeepEqual(r, again) || f.calls != 1 {
 		t.Fatal("failed receipt not replayed", e)
 	}
 }
 func TestUnknownJournalAndMalformedIDFailClosed(t *testing.T) {
 	p, f := fixture(t)
-	if _, e := run(context.Background(), p, "../bad", f); !errors.Is(e, ErrInvalid) {
+	if _, e := run(context.Background(), p, "../bad", f, fixedGeneration); !errors.Is(e, ErrInvalid) {
 		t.Fatal(e)
 	}
 	dir := filepath.Join(p.Workspace, "operations")
@@ -83,7 +83,7 @@ func TestUnknownJournalAndMalformedIDFailClosed(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(dir, "unexpected"), []byte("x"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := run(context.Background(), p, testID, f); !errors.Is(e, ErrRecoveryRequired) {
+	if _, e := run(context.Background(), p, testID, f, fixedGeneration); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal(e)
 	}
 	if f.calls != 0 {
@@ -99,7 +99,7 @@ func TestIncompleteIntentNeverRuns(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(dir, testID+".intent.json"), []byte(`{"operation_id":`), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := run(context.Background(), p, testID, f); !errors.Is(e, ErrRecoveryRequired) {
+	if _, e := run(context.Background(), p, testID, f, fixedGeneration); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal(e)
 	}
 }
@@ -126,7 +126,7 @@ func TestMissingRunningEvidenceCannotPass(t *testing.T) {
 			} else {
 				f.e.GuestBootID = ""
 			}
-			r, e := run(context.Background(), p, testID, f)
+			r, e := run(context.Background(), p, testID, f, fixedGeneration)
 			if e != nil || r.Success || r.ErrorCode != "smoke_failed" {
 				t.Fatalf("incomplete evidence passed: %+v %v", r, e)
 			}
@@ -149,9 +149,30 @@ func TestRequiredNetworkEvidenceIsNotOptional(t *testing.T) {
 				delete(n.Counters, "mac_spoof_drops")
 			}
 			f.e.Network = n
-			receipt, err := run(context.Background(), p, testID, f)
+			receipt, err := run(context.Background(), p, testID, f, fixedGeneration)
 			if err != nil || receipt.Success != (name == "complete") || receipt.Ready {
 				t.Fatal("network requirement not enforced", receipt, err)
+			}
+		})
+	}
+}
+
+func fixedGeneration(_ context.Context, p Profile) (HostGeneration, error) {
+	return HostGeneration{Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdef", MachineIDHash: profileHash(p), Architecture: "amd64", Kernel: "test", CPUIdentitySHA256: profileHash(p), HelperSHA256: profileHash(p), ProfileSHA256: profileHash(p), WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 3}, nil
+}
+
+func TestMissingOrWrongEffectiveLimitsCannotPass(t *testing.T) {
+	for _, name := range []string{"missing", "memory.max", "cpu.max", "pids.max"} {
+		t.Run(name, func(t *testing.T) {
+			p, f := fixture(t)
+			if name == "missing" {
+				f.e.CgroupLimits = nil
+			} else {
+				f.e.CgroupLimits[name] = "max"
+			}
+			r, e := run(context.Background(), p, testID, f, fixedGeneration)
+			if e != nil || r.Success {
+				t.Fatal(r, e)
 			}
 		})
 	}
