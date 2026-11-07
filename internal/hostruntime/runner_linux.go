@@ -62,6 +62,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	var command *exec.Cmd
 	pidfd := -1
 	netCreated := false
+	var network *smokeNetwork
 	processStarted := false
 	serial := &serialBound{}
 	defer func() {
@@ -103,9 +104,14 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			clean = false
 		}
 		if clean {
-			cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+			cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
 			defer stop()
-			if netCreated {
+			if network != nil {
+				if e := network.cleanup(cleanupCtx); e != nil {
+					clean = false
+				}
+			}
+			if netCreated && clean {
 				if e := fixedCommand(cleanupCtx, "netns", "delete", namespace); e != nil {
 					clean = false
 				}
@@ -118,6 +124,10 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 					clean = false
 				}
 			}
+		}
+		if network != nil && network.lock != nil {
+			network.lock.Close()
+			network.lock = nil
 		}
 		evidence.CleanupVerified = clean
 		if !clean {
@@ -151,6 +161,12 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, err
 	}
 	netCreated = true
+	if p.RestrictedNetwork {
+		network = newSmokeNetwork(id, namespace)
+		if err = network.setup(ctx, p.UID); err != nil {
+			return evidence, err
+		}
+	}
 	command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", jailBase, "--netns", nsPath, "--cgroup-version", "2", "--parent-cgroup", "agents-cloud-helper-smoke", "--cgroup", "memory.max=805306368", "--cgroup", "cpu.max=100000 100000", "--cgroup", "pids.max=64", "--", "--api-sock", "/api.socket")
 	command.Stdout = serial
 	command.Stderr = serial
@@ -199,6 +215,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	if err = client.ConfigureVsock(ctx, firecracker.Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}); err != nil {
 		return evidence, err
 	}
+	if p.RestrictedNetwork {
+		if err = client.ConfigureNetwork(ctx, firecracker.NetworkInterface{IfaceID: "eth0", HostDevName: "tap0", GuestMAC: "06:00:0a:fa:00:02"}); err != nil {
+			return evidence, err
+		}
+	}
 	if err = client.Start(ctx); err != nil {
 		return evidence, err
 	}
@@ -227,6 +248,12 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, errors.New("guest block probe failed")
 	}
 	evidence.BlockProbeVerified = true
+	if network != nil {
+		evidence.Network, err = network.probe(ctx, vsock)
+		if err != nil {
+			return evidence, err
+		}
+	}
 	instance, err := client.Inspect(ctx)
 	if err != nil || instance.State != "Running" || instance.VMMVersion != "1.16.0" {
 		return evidence, errors.New("unexpected VMM identity or state")

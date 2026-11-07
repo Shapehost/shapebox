@@ -50,7 +50,8 @@ After=local-fs.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
 User=root
 Group=61002
 ExecStart=BINARY helper --config /etc/agents-cloud-services/helper.json
