@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0 and M1 remain IN_PROGRESS. Merged foundations through PR #25 include installed service separation, managed runtime/network/storage checks and automatic generation-bound qualification. Current branch `codex/node-readiness-policy` adds artifact approval and effective Linux readiness; Linux-only readiness merged in PR #26; read-only historical qualification lookup merged in PR #27; explicit recovery merged in PR #28; missing-operation fencing passed source-bound live verification and awaits review/merge; M2 transactional admission/capacity is next. Full milestone completion is not claimed.**
+Status: **M0 and M1 remain IN_PROGRESS. Merged foundations through PR #25 include installed service separation, managed runtime/network/storage checks and automatic generation-bound qualification. Current branch `codex/node-readiness-policy` adds artifact approval and effective Linux readiness; Linux-only readiness merged in PR #26; read-only historical qualification lookup merged in PR #27; explicit recovery merged in PR #28; missing-operation fencing merged in PR #29; bounded M2 admission/capacity passed final source-bound verification and awaits review/merge; no dispatcher or tenant boot exists in this slice. Full milestone completion is not claimed.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -31,7 +31,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
 | M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm | PRs #22–25 verify challenge/automatic qualification, preflight binding and runtime reflink checks; [storage report](reports/m1-runtime-storage-2026-11-07.md). Artifact policy/Linux readiness passed final live verification, review pending; full M1 exit remains open |
-| M2: Linux management | 2–3 weeks | M1 | Not started | Unassigned | Pending |
+| M2: Linux management | 2–3 weeks | M1 | IN_PROGRESS — bounded preparation | Root integrator + swarm | Transactional admission verified, review pending; observed pending only, no dispatcher/runtime claim; prerequisite gates remain open |
 | M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
 | M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | Not started | Unassigned | Pending |
@@ -84,7 +84,7 @@ Source: §§5–8, 12, 15–17.
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | TODO |
+| M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | IN_PROGRESS |
 | M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | TODO |
 | M2-03 | Implement create/start/stop/delete with idempotency, generation/assignment/command checks, durable operations, bounded cancellation and serial diagnostics. | TODO |
 | M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | TODO |
@@ -337,3 +337,9 @@ M1-06 remains IN_PROGRESS. Scheduler admission/reconciliation, qualification rec
 2026-11-07: [PR #28](https://github.com/ccycv/agents-cloud/pull/28) merged `3d9c173c03712ab58ab59ef55f0b6c755047fbba`. Active missing-operation fence increment adds durable `.fence.json` under the helper workspace lock, missing-only/residue-checked creation and delayed launch denial. Client proof is persisted before retirement; accepted-with-missing contradiction blocks. [Failure contract](architecture/qualification-recovery.md). Tests/runtime pending; no fence success or broad milestone closure claimed.
 
 2026-11-07: Missing-operation fence final run `service-split-c4390aa3e763` passed cleanup and 167 hashes. [Report](reports/m1-qualification-fencing-2026-11-07.md). Focused race/vet passed; initial `08a543a8f5a0` and diagnostic `636bd79485b5` retained harness wrong-socket failures with cleanup, corrected on the same product source. Parent 08:29:03Z eight containers/firewall preserved, existing 54/55 rtkit discrepancy. Review/merge pending. Known missing-operation fencing is verified; unknown control-plane keys, uncertain runtimes and retention remain open. Next: M2 transactional VM admission/capacity and fenced general runtime lifecycle, without closing M0/M1 prerequisites.
+
+2026-11-07: [PR #29](https://github.com/ccycv/agents-cloud/pull/29) merged `0ae1c39806ab971a261271d16cb3c461ec77c990`. Active [M2 admission](architecture/vm-admission.md) implements declared budgets/project quotas, immutable exact-policy templates and atomic machine/assignment/reservation/operation/outbox. Desired running/observed pending only; no dispatcher or runtime launch. Capacity declarations are not physical certification; host rechecks and verified-cleanup release remain required. Tests/live acceptance pending; original milestone gates remain open.
+
+2026-11-07: Admission quota now requires exactly one allowed pool. Wrong-template-pool admission is `ErrUnauthorized`; changing pool with outstanding reservations is `ErrConflict`. Initial `33d7c7571089` run passed with cleanup before this boundary fix; final tests/live evidence pending. [Design](architecture/vm-admission.md). No running-VM or completed-admission claim.
+
+2026-11-07: Final M2 admission `service-split-e31048288c15` passed cleanup and 174 matching hashes. [Report](reports/m2-machine-admission-2026-11-07.md). Two observed-pending machines, exact replay, third no_capacity, budget-lower/maintenance/revoked-policy/CSRF negatives passed. Race machines15.676 s/HTTP3.701 s/migrations11.869 s passed; unchanged operations earlier6.161 s and final vet passed. Initial33d7c7571089 remains pre-explicit-pool-boundary evidence. Parent08:38:37Z eight containers/firewall preserved,54/55 rtkit discrepancy persists. Review/merge pending; no dispatch/tenant boot. Next immutable command delivery and persistent Linux lifecycle/reconciliation; M2 partial and prerequisite gates open.

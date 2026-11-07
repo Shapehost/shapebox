@@ -17,9 +17,11 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
 type Handler struct {
+	machines             *machines.Store
 	service              *auth.Service
 	enrollment           *enrollment.Store
 	origin, host, cookie string
@@ -54,6 +56,21 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 		h.cookie = "agents-cloud-dev"
 	}
 	return h, nil
+}
+
+func NewWithMachines(service *auth.Service, cfg config.Config, nodes *enrollment.Store, store *machines.Store) (http.Handler, error) {
+	var handler http.Handler
+	var err error
+	if nodes != nil {
+		handler, err = New(service, cfg, nodes)
+	} else {
+		handler, err = New(service, cfg)
+	}
+	if err != nil {
+		return nil, err
+	}
+	handler.(*Handler).machines = store
+	return handler, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +189,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
