@@ -34,8 +34,10 @@ def main():
     parser.add_argument('--auto-qualification',action='store_true')
     parser.add_argument('--readiness-policy',action='store_true')
     parser.add_argument('--journal-inspection',action='store_true')
+    parser.add_argument('--qualification-recovery',action='store_true')
     options=parser.parse_args()
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
+    if options.qualification_recovery and not options.auto_qualification:parser.error('--qualification-recovery requires automatic qualification')
     if options.journal_inspection and not options.runtime_smoke:parser.error('--journal-inspection requires runtime smoke')
     if options.readiness_policy and not options.auto_qualification:parser.error('--readiness-policy requires automatic qualification')
     if options.auto_qualification and options.qualification:parser.error('Choose automatic or manually driven qualification')
@@ -338,6 +340,48 @@ def main():
         node_context.load_cert_chain(str(work / 'node-cert.pem'), str(work / 'node-key.pem'))
         revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
         expected_sequence=3 if options.readiness_policy else 2
+        if options.qualification_recovery:
+            state_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
+            progress=json.loads(state_path.read_text())
+            old=progress['qualification']
+            old_receipt=old['receipt'];old_accepted=old['accepted']
+            status,remote=request('/v1/nodes/qualification/status',{'key':old['key']},opener=revoked)
+            require(status==200 and remote['found'] and remote['accepted']==old_accepted,'Initial qualification status mismatch')
+            # Owned stopped-agent fixture simulates lost helper and acceptance replies.
+            del old['receipt'];del old['accepted']
+            state_path.write_text(json.dumps(progress));state_path.chmod(0o600);os.chown(state_path,61002,61002)
+            original_unit=unit_path.read_text()
+            recovery_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+            require(recovery_unit!=original_unit,'Recovery command replacement failed')
+            try:
+                unit_path.write_text(recovery_unit)
+                command('systemctl','daemon-reload')
+                command('systemctl','start','agents-cloud-node.service')
+            finally:
+                command('systemctl','stop','agents-cloud-node.service',check=False)
+                unit_path.write_text(original_unit);command('systemctl','daemon-reload')
+            recovered=json.loads(state_path.read_text())
+            require(not recovered.get('qualification'),'Recovered progress not cleared')
+            archive_path=state_path.parent/'qualification-history'/(old['key']+'.json')
+            archive=json.loads(archive_path.read_text())
+            require(archive['progress']['receipt']==old_receipt and archive['progress']['accepted']==old_accepted,'Recovery archive changed historical evidence')
+            status,retired=request('/v1/nodes/qualification/status',{'key':old['key']},opener=revoked)
+            require(status==200 and retired.get('retired_at') and retired['accepted']==old_accepted,'Retirement lost accepted history')
+            require(request('/v1/nodes/qualification/result',old_receipt,opener=revoked)[0]==409,'Late retired acceptance revived')
+            command('systemctl','start','agents-cloud-node.service')
+            expected_sequence+=1
+            wait_inventory(expected_sequence)
+            deadline=time.monotonic()+40
+            while time.monotonic()<deadline:
+                fresh=json.loads(state_path.read_text()).get('qualification',{})
+                if fresh.get('accepted'):break
+                time.sleep(.1)
+            else:raise RuntimeError('Fresh qualification after recovery failed')
+            command('systemctl','stop','agents-cloud-node.service')
+            require(fresh['key']!=old['key'] and fresh['challenge']['id']!=old['challenge']['id'],'Recovery reused operation identity')
+            require(json.loads(archive_path.read_text())==archive,'Fresh qualification altered archive')
+            result['qualification_recovery']={'archive':archive,'retired':retired,'fresh':fresh,'late_acceptance_denied':True,'fresh_identity_verified':True}
+
         if runtime_fixture is not None:
             result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command,inspect=options.journal_inspection)
         if options.qualification:

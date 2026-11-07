@@ -10,15 +10,15 @@ Lookup must authenticate the existing Unix peer boundary, accept only the canoni
 
 Unknown operations return HTTP 200 with `found: false`; malformed journals return HTTP 409. Unfinished intents, inconsistent journals and uncertain cleanup refuse recovery. Absence is a lookup result, not authorization to reset or launch. Lookup never calls the runner, creates an operation, kills a PID or deletes evidence. An absence response alone does not authorize a new launch or resetting the agent's started marker.
 
-## Future mutation contract, not implemented by lookup
+## Recovery mutation contract
 
-A complete recovery transaction needs control-plane compare-and-swap retirement and durable client history. Bind recovery to node identity, generation, original request key, challenge ID and expected progress revision. Serialize it against the running agent and concurrent operator recovery. Persist recovery intent before changing current progress; preserve the old receipt, status and reason in immutable history before advancing to another challenge.
+The recovery transaction now implements control-plane compare-and-swap retirement and durable client history. Bind recovery to node identity, generation, original request key, challenge ID and expected progress revision. Serialize it against the running agent and concurrent operator recovery. Persist recovery intent before changing current progress; preserve the old receipt, status and reason in immutable history before advancing to another challenge.
 
 For a lost control-plane reply, query authenticated status for that exact challenge and recover its exact accepted result. Do not extend the original acceptance validity. If it is already expired, retain that acceptance as history and require fresh qualification. A fresh challenge requires a distinct request key and operation ID after safe retirement of the prior attempt.
 
-A completed receipt with verified cleanup provides evidence for safe retirement, whether smoke succeeded or failed. An unfinished intent, malformed journal or unverified cleanup blocks automatic retirement. A started local attempt with no helper record is ambiguous: safe advancement requires an authoritative serialized absence check and a durable tombstone preventing a delayed request from launching the old ID. Until that contract exists, keep it blocked. Never use a stored PID as ownership proof or erase a journal to make a retry appear fresh.
+A completed receipt with verified cleanup provides evidence for safe retirement, whether smoke succeeded or failed. An unfinished intent, malformed journal or unverified cleanup blocks automatic retirement. A started local attempt with no helper record is ambiguous: safe advancement requires an authoritative serialized absence check and a durable tombstone preventing a delayed request from launching the old ID. An absence tombstone is not implemented; this case remains blocked. Never use a stored PID as ownership proof or erase a journal to make a retry appear fresh.
 
-Generation change and normal accepted-result renewal currently clear local progress; the future retained-history design must also cover those paths. Control-plane retirement must reject stale compare-and-swap revisions and prevent late results from reactivating retired qualification. Policy revocation, certificate/node revocation and current-generation validation still apply independently.
+Generation-change and normal renewal history must remain part of the wider retention policy; do not infer that this explicit recovery increment defines automatic retention or garbage collection. Control-plane retirement must reject stale compare-and-swap revisions and prevent late results from reactivating retired qualification. Policy revocation, certificate/node revocation and current-generation validation still apply independently.
 
 ## Acceptance sequence
 
@@ -39,3 +39,31 @@ node-agent smoke-inspect --helper-socket PATH --operation-id ID
 Responses use `scope: linux_smoke_history`, `ready: false`, `found` and an optional original receipt. The actual run verified historical retrieval after artifact drift and helper restart while new launch was denied, with unchanged journal contents. Focused race tests passed for hostruntime (2.141 s), localhelper (6.262 s) and cmd/node-agent (1.012 s); vet passed. No reset, challenge retirement or full recovery action was added.
 
 The separate 08:14:09Z parent observation preserved eight baseline container identities and normalized firewall rules. The previously recorded rtkit discrepancy remains, with 54/55 baseline services running.
+
+## Explicit recovery increment — verified, review pending
+
+The read-only lookup prerequisite merged in [PR #27](https://github.com/ccycv/agents-cloud/pull/27) as `7fd7ea0fec92a7ea0890915cc4f6018b5eec7f8d`. The mutation contract passed final source-bound verification in `service-split-5505895f4a3a` with cleanup and 162 matching source hashes; [report](../reports/m1-qualification-recovery-2026-11-07.md). Review and merge remain pending.
+
+The control plane accepts an authenticated status POST containing `{key}` and returns `found`, the original `challenge`, optional `accepted`, and `retired_at`/`retirement_key`. Retirement POST contains `{key, retirement_key, challenge_id, epoch, generation_sha256}`. It performs historical compare-and-swap under the certificate/node lock; exact retirement-key replay is immutable. Retirement clears a matching current qualification pointer and denies late acceptance. A generation change does not permit rewriting historical challenge identity.
+
+The client implements a locked explicit `RecoverQualification` flow. It persists immutable history before clearing current progress, retaining the original challenge and evidence across lost responses. Started work without a completed helper receipt remains blocked, including missing helper history. Recovery itself never invokes guest launch. Lost accepted-result replies are recovered as original evidence without extending validity.
+
+The operator entry point is:
+
+```sh
+node-agent qualification-recover --config FILE
+```
+
+For an installed node, stop the daemon and run recovery under its existing service credentials and sandbox. Do not copy raw credentials into ad hoc locations or run a second process against active daemon state. The actual service-context recovery and subsequent automatic qualification were verified in the linked report. This command is not a journal deletion, force-reset or automatic runtime-adoption mechanism.
+
+Acceptance must cover successful clean-history retirement, exact retry after a lost retirement response, refusal for missing/unfinished helper evidence, archive-before-clear crash points and no guest launch during recovery. Concurrent control-plane result acceptance/retirement must serialize; historical replay cannot revive Ready. Normal qualification after safely completed recovery is a separate action with a fresh identity.
+
+Status requires the current authenticated certificate but does not impose historical challenge freshness. An unknown key returns `found: false` and cannot be retired; the client must retain a possibly delayed attempt rather than erase its key. The original accepted result remains unchanged by retirement. The first retirement timestamp/key is immutable: same-key replay succeeds and a different retirement key conflicts. Effective inventory additionally excludes retired qualification, even independently of pointer clearing. These control-plane semantics passed the recorded tests and actual recovery flow.
+
+## Final evidence and remaining boundaries
+
+Final run `service-split-5505895f4a3a` passed with cleanup and 162 matching source hashes. It recovered a lost local receipt and acceptance response, preserved the exact archive, rejected late acceptance of the retired challenge with HTTP 409, then completed automatic qualification using a new key and operation ID. The recovery command itself did not launch that replacement guest; automatic qualification was the subsequent action.
+
+The earlier passing run `service-split-548f406b16c9` remains evidence for the revision before final save-retry fixes. It is not relabeled as final-source proof. Final race checks passed for enrollment (13.458 s), HTTP (3.102 s), migrations (8.221 s), command package (1.011 s), and the final nodeclient save-retry revision (1.628 s); vet passed. The 08:21:24Z parent observation preserved eight baseline container identities and normalized firewall rules; the existing rtkit discrepancy remains at 54/55 baseline services.
+
+Implemented retirement/history does not include absence tombstones for missing started operations, automatic history-retention policy or fenced reconciliation of ambiguous runtimes. These remain explicit gaps, alongside broader M0–M7 acceptance.

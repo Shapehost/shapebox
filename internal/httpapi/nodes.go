@@ -56,6 +56,34 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		failure(w, 401, "node_identity_required")
 		return
 	}
+	if r.URL.Path == "/v1/nodes/qualification/status" {
+		var input struct {
+			Key string `json:"key"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		result, err := h.enrollment.QualificationStatus(r.Context(), r.TLS.PeerCertificates[0], input.Key)
+		if err != nil {
+			nodeError(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
+		return
+	}
+	if r.URL.Path == "/v1/nodes/qualification/retire" {
+		var input enrollment.QualificationRetirement
+		if !decode(w, r, &input) {
+			return
+		}
+		result, err := h.enrollment.RetireQualification(r.Context(), r.TLS.PeerCertificates[0], input)
+		if err != nil {
+			nodeError(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
+		return
+	}
 	if r.URL.Path == "/v1/nodes/qualification/challenge" {
 		var input struct {
 			Key              string `json:"key"`
