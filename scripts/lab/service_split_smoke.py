@@ -31,7 +31,10 @@ def main():
     parser.add_argument('--runtime-smoke',action='store_true')
     parser.add_argument('--restricted-network',action='store_true')
     parser.add_argument('--qualification',action='store_true')
+    parser.add_argument('--auto-qualification',action='store_true')
     options=parser.parse_args()
+    if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
+    if options.auto_qualification and options.qualification:parser.error('Choose automatic or manually driven qualification')
     if options.qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--qualification requires restricted runtime smoke')
     if options.restricted_network and not options.runtime_smoke:parser.error('--restricted-network requires --runtime-smoke')
     runtime_fixture=None
@@ -182,6 +185,7 @@ def main():
         node_cfg = {'server_url': origin, 'server_ca_file': str(work / 'tls.pem'),
                     'node_ca_file': str(work / 'issuer/ca.pem'), 'ticket_file': str(work / 'ticket'),
                     'state_directory': '/var/lib/agents-cloud/service-agent'}
+        if options.auto_qualification:node_cfg.update({'auto_qualification':True,'helper_socket':'/run/agents-cloud-helper/helper.sock'})
         private('node.json', json.dumps(node_cfg))
         install_cfg = {'data_dir': '/var/lib/agents-cloud', 'artifacts': [
             {'kind': 'node-agent', 'path': str(BIN / 'node-agent'),
@@ -253,6 +257,14 @@ def main():
         enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
         require(enabled.stdout.strip() == b'disabled', 'Service enabled despite false plan flag')
         result['enable_policy_preserved'] = True
+        if options.auto_qualification:
+            deadline=time.monotonic()+40
+            while time.monotonic()<deadline:
+                current=json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
+                if current.get('qualification',{}).get('accepted'):break
+                time.sleep(.1)
+            else:raise RuntimeError('Automatic qualification did not complete')
+            result['automatic_qualification']=current['qualification']
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
         import base64
         status, retried = request('/v1/node-enrollments/redeem', {'token': ticket['token'],
@@ -284,6 +296,11 @@ def main():
         status, inventory = request('/v1/nodes')
         require(status == 200 and inventory['nodes'][0]['sequence'] == 2 and inventory['nodes'][0]['state'] == 'Validating', 'Restart inventory mismatch')
         result['agent_identity_and_sequence_survived_restart'] = True
+        if options.auto_qualification:
+            require(after.get('qualification')==identity.get('qualification'),'Automatic qualification progress changed after restart')
+            require(inventory['nodes'][0]['linux_smoke_current'],'Restart lost current qualification')
+            result['automatic_qualification_restart_preserved']=True
+
         node_id = identity['node_id']
         command('systemctl', 'stop', 'agents-cloud-node.service')
         result['service_stopped_before_revocation_probe']=True

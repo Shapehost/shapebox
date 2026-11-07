@@ -30,31 +30,35 @@ import (
 )
 
 type Config struct {
-	HelperSocket   string `json:"helper_socket,omitempty"`
-	ServerURL      string `json:"server_url"`
-	ServerCAFile   string `json:"server_ca_file"`
-	NodeCAFile     string `json:"node_ca_file"`
-	TicketFile     string `json:"ticket_file"`
-	StateDirectory string `json:"state_directory"`
+	AutoQualification bool   `json:"auto_qualification,omitempty"`
+	HelperSocket      string `json:"helper_socket,omitempty"`
+	ServerURL         string `json:"server_url"`
+	ServerCAFile      string `json:"server_ca_file"`
+	NodeCAFile        string `json:"node_ca_file"`
+	TicketFile        string `json:"ticket_file"`
+	StateDirectory    string `json:"state_directory"`
 }
 type state struct {
-	Pending        *pendingRotation `json:"pending_rotation,omitempty"`
-	KeyPEM         []byte           `json:"key_pem"`
-	CSRPEM         []byte           `json:"csr_pem"`
-	CertificatePEM []byte           `json:"certificate_pem"`
-	NodeID         string           `json:"node_id"`
-	Sequence       int64            `json:"sequence"`
-	ServerURL      string           `json:"server_url"`
-	ServerCAHash   string           `json:"server_ca_sha256"`
-	NodeCAHash     string           `json:"node_ca_sha256"`
+	Qualification  *qualificationProgress `json:"qualification,omitempty"`
+	Pending        *pendingRotation       `json:"pending_rotation,omitempty"`
+	KeyPEM         []byte                 `json:"key_pem"`
+	CSRPEM         []byte                 `json:"csr_pem"`
+	CertificatePEM []byte                 `json:"certificate_pem"`
+	NodeID         string                 `json:"node_id"`
+	Sequence       int64                  `json:"sequence"`
+	ServerURL      string                 `json:"server_url"`
+	ServerCAHash   string                 `json:"server_ca_sha256"`
+	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
-	helperProbe     HelperProbe
-	mu              sync.Mutex
-	cfg             Config
-	state           state
-	rootPEM, nodeCA []byte
-	lock            *os.File
+	generationProbe    GenerationProbe
+	qualificationSmoke QualificationSmoke
+	helperProbe        HelperProbe
+	mu                 sync.Mutex
+	cfg                Config
+	state              state
+	rootPEM, nodeCA    []byte
+	lock               *os.File
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -74,6 +78,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if c.AutoQualification && c.HelperSocket == "" {
+		return errors.New("automatic qualification requires helper socket")
+	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {
 		return errors.New("invalid helper socket path")
 	}
@@ -182,6 +189,9 @@ func Open(c Config) (*Client, error) {
 	publicKey, err := x509.MarshalPKIXPublicKey(signer.Public())
 	if err != nil || !bytes.Equal(publicKey, csr.RawSubjectPublicKeyInfo) {
 		return nil, errors.New("persisted CSR key mismatch")
+	}
+	if err = client.validateQualification(); err != nil {
+		return nil, err
 	}
 	if err = client.validatePending(); err != nil {
 		return nil, err
@@ -379,16 +389,38 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if c.cfg.HelperSocket != "" {
 		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, c.helperProbe)
 	}
+	var generation string
+	var generationErr error
+	if c.cfg.AutoQualification {
+		if c.generationProbe == nil || c.qualificationSmoke == nil || caps["helper_observation"].(helperObservation).PreflightStatus != "PreflightPassed" {
+			generationErr = errors.New("qualification helper unavailable")
+		} else {
+			g, e := c.generationProbe(ctx, c.cfg.HelperSocket)
+			if e != nil || !g.Valid() || !g.RestrictedNetwork {
+				generationErr = errors.New("complete qualification profile unavailable")
+			} else {
+				generation = g.SHA256
+				caps["host_generation_sha256"] = generation
+			}
+		}
+	}
 	var result struct {
-		ID       string `json:"id"`
-		State    string `json:"state"`
-		Sequence int64  `json:"sequence"`
+		LinuxSmokeCurrent bool   `json:"linux_smoke_current"`
+		ID                string `json:"id"`
+		State             string `json:"state"`
+		Sequence          int64  `json:"sequence"`
 	}
 	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": c.state.Sequence, "capabilities": caps}, &result, true); err != nil {
 		return err
 	}
 	if result.ID != c.state.NodeID || result.Sequence != c.state.Sequence || result.State != "Validating" {
 		return errors.New("unexpected heartbeat acknowledgement")
+	}
+	if c.cfg.AutoQualification {
+		if generationErr != nil {
+			return &RequestError{Retryable: true}
+		}
+		return c.qualifyLocked(ctx, generation, result.LinuxSmokeCurrent)
 	}
 	return nil
 }

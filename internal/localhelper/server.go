@@ -32,7 +32,7 @@ func (l credentialListener) Accept() (net.Conn, error) {
 	}
 }
 
-// Serve exposes only read-only observations from a fixed, trusted configuration.
+// Serve exposes bounded operations from a fixed, trusted configuration.
 func Serve(ctx context.Context, c Config) error {
 	if os.Geteuid() != 0 {
 		return errors.New("local helper must run as root")
@@ -45,21 +45,25 @@ func Serve(ctx context.Context, c Config) error {
 		return err
 	}
 	var smoke smokeOperation
+	var generation generationOperation
 	if c.SmokeProfileFile != "" {
 		profile, err := hostruntime.LoadProfile(c.SmokeProfileFile)
 		if err != nil {
 			return err
 		}
+		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
+			return hostruntime.ObserveGeneration(ctx, profile)
+		}
 		smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
 			return hostruntime.Run(ctx, profile, id)
 		}
 	}
-	return serveWithSmoke(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke)
+	return serveWithSmoke(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation)
 }
 func serve(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error)) error {
 	return serveWithSmoke(ctx, c, observe, nil)
 }
-func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation) error {
+func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generations ...generationOperation) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -107,6 +111,21 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 		admission.Unlock()
 		defer handlers.Done()
 		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/v1/linux-smoke/generation" {
+			select {
+			case smokeSlots <- struct{}{}:
+				defer func() { <-smokeSlots }()
+			default:
+				http.Error(w, "smoke busy", 503)
+				return
+			}
+			var observeGeneration generationOperation
+			if len(generations) > 0 {
+				observeGeneration = generations[0]
+			}
+			serveGeneration(w, r, observeGeneration)
+			return
+		}
 		if r.URL.Path == "/v1/linux-smoke" {
 			select {
 			case smokeSlots <- struct{}{}:

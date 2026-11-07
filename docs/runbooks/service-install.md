@@ -59,3 +59,7 @@ A completed matching installation may replay its recorded result after ownership
 After apply, verify both services, actual agent UID/GID, enrollment, heartbeat identity and helper observations. Inspect the separately reported state rather than treating a running service as enrollment or readiness proof. Restart and repeat-apply behavior must be checked against the resulting evidence. Production deployment is a separate authorization decision.
 
 The optional smoke profile has also passed [managed-helper lab acceptance](../reports/m1-managed-helper-smoke-2026-11-07.md), including service-stop cleanup and receipt replay after restart. Supply a protected, validated profile and preprovision its reserved cgroup parent as described in [the smoke contract](../architecture/helper-linux-smoke.md). This does not run automatically during installation or qualify Ready.
+
+## Automatic qualification opt-in
+
+Set `auto_qualification:true` and `helper_socket:"/run/agents-cloud-helper/helper.sock"` in the protected source node config only when supplying a pinned restricted-network smoke profile. The resulting service plan explicitly declares automatic challenged microVM execution. [Configuration, retry and recovery boundaries](../reports/m1-automatic-qualification-2026-11-07.md). Accepted Linux smoke is scoped evidence; the node remains Validating.
