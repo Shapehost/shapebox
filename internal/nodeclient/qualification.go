@@ -33,12 +33,14 @@ type qualificationAccepted struct {
 	Ready            bool      `json:"ready"`
 }
 type qualificationProgress struct {
-	Key        string                  `json:"key"`
-	Generation string                  `json:"generation"`
-	Challenge  *qualificationChallenge `json:"challenge,omitempty"`
-	Started    bool                    `json:"started"`
-	Receipt    *hostruntime.Receipt    `json:"receipt,omitempty"`
-	Accepted   *qualificationAccepted  `json:"accepted,omitempty"`
+	RetirementKey string                  `json:"retirement_key,omitempty"`
+	Retirement    *qualificationStatus    `json:"retirement,omitempty"`
+	Key           string                  `json:"key"`
+	Generation    string                  `json:"generation"`
+	Challenge     *qualificationChallenge `json:"challenge,omitempty"`
+	Started       bool                    `json:"started"`
+	Receipt       *hostruntime.Receipt    `json:"receipt,omitempty"`
+	Accepted      *qualificationAccepted  `json:"accepted,omitempty"`
 }
 
 var qualificationHex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -62,6 +64,12 @@ func (c *Client) validateQualification() error {
 	}
 	bad := errors.New("invalid persisted qualification progress")
 	if !qualificationHex32.MatchString(p.Key) || !qualificationHex64.MatchString(p.Generation) {
+		return bad
+	}
+	if p.RetirementKey != "" && !qualificationHex32.MatchString(p.RetirementKey) {
+		return bad
+	}
+	if p.Retirement != nil && (p.RetirementKey == "" || p.Retirement.RetirementKey != p.RetirementKey || p.Retirement.RetiredAt == nil) {
 		return bad
 	}
 	q := p.Challenge
@@ -94,13 +102,20 @@ func (c *Client) qualifyLocked(ctx context.Context, generation string, current b
 		return e
 	}
 	p := c.state.Qualification
+	if p != nil && p.RetirementKey != "" {
+		return errors.New("qualification recovery pending; explicit recovery required")
+	}
 	if p != nil {
 		if p.Generation != generation {
 			if p.Started && p.Receipt == nil {
 				return errors.New("unresolved qualification on previous generation; recovery required")
 			}
+			if e := c.archiveQualification(p, "generation_changed"); e != nil {
+				return e
+			}
 			c.state.Qualification = nil
 			if e := c.save(); e != nil {
+				c.state.Qualification = p
 				return e
 			}
 			p = nil
@@ -108,8 +123,12 @@ func (c *Client) qualifyLocked(ctx context.Context, generation string, current b
 			if current && time.Now().Add(time.Minute).Before(p.Accepted.ValidUntil) {
 				return nil
 			}
+			if e := c.archiveQualification(p, "accepted_renewal"); e != nil {
+				return e
+			}
 			c.state.Qualification = nil
 			if e := c.save(); e != nil {
+				c.state.Qualification = p
 				return e
 			}
 			p = nil

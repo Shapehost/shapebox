@@ -24,8 +24,8 @@ func run(args []string) error {
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect") {
 		return helperCommand(args, os.Stdout)
 	}
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate") {
-		return errors.New("use enroll, heartbeat, rotate or run --config FILE")
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover") {
+		return errors.New("use enroll, heartbeat, rotate, qualification-recover or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
@@ -56,8 +56,21 @@ func run(args []string) error {
 		r, e := localhelper.Smoke(ctx, path, id)
 		return r.Receipt, e
 	})
+	client.SetQualificationLookup(func(ctx context.Context, path, id string) (hostruntime.Receipt, bool, error) {
+		r, e := localhelper.Lookup(ctx, path, id)
+		if e != nil {
+			return hostruntime.Receipt{}, false, e
+		}
+		if r.Receipt == nil {
+			return hostruntime.Receipt{}, false, nil
+		}
+		return *r.Receipt, r.Found, nil
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "qualification-recover" {
+		return client.RecoverQualification(ctx)
+	}
 	if args[0] == "enroll" {
 		if err = client.Enroll(ctx); err != nil {
 			return err

@@ -72,13 +72,13 @@ func (s *Store) Challenge(ctx context.Context, leaf *x509.Certificate, key, gene
 	if current != generation {
 		return q, ErrConflict
 	}
-	var expired bool
-	e = tx.QueryRowContext(ctx, `SELECT id,node_id,epoch,generation_sha256,issued_at,expires_at,expires_at<=clock_timestamp() FROM node_qualifications WHERE node_id=$1 AND request_key=$2`, node, key).Scan(&q.ID, &q.NodeID, &q.Epoch, &q.GenerationSHA256, &q.IssuedAt, &q.ExpiresAt, &expired)
+	var expired, retired bool
+	e = tx.QueryRowContext(ctx, `SELECT id,node_id,epoch,generation_sha256,issued_at,expires_at,expires_at<=clock_timestamp(),retired_at IS NOT NULL FROM node_qualifications WHERE node_id=$1 AND request_key=$2`, node, key).Scan(&q.ID, &q.NodeID, &q.Epoch, &q.GenerationSHA256, &q.IssuedAt, &q.ExpiresAt, &expired, &retired)
 	if e == nil {
 		if q.Epoch != epoch || q.GenerationSHA256 != generation {
 			return q, ErrConflict
 		}
-		if expired {
+		if expired || retired {
 			return q, ErrUnavailable
 		}
 		return q, tx.Commit()
@@ -88,7 +88,7 @@ func (s *Store) Challenge(ctx context.Context, leaf *x509.Certificate, key, gene
 	}
 	var count int
 	var pending bool
-	e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(epoch=$2 AND accepted_at IS NULL AND expires_at>clock_timestamp()),false) FROM node_qualifications WHERE node_id=$1`, node, epoch).Scan(&count, &pending)
+	e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(epoch=$2 AND accepted_at IS NULL AND retired_at IS NULL AND expires_at>clock_timestamp()),false) FROM node_qualifications WHERE node_id=$1`, node, epoch).Scan(&count, &pending)
 	if e != nil {
 		return q, e
 	}
@@ -136,12 +136,16 @@ func (s *Store) AcceptQualification(ctx context.Context, leaf *x509.Certificate,
 	var oldDigest sql.NullString
 	var accepted, valid sql.NullTime
 	var now time.Time
-	e = tx.QueryRowContext(ctx, `SELECT id,node_id,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,accepted_at,valid_until,clock_timestamp() FROM node_qualifications WHERE id=$1 AND node_id=$2 FOR UPDATE`, r.OperationID, node).Scan(&q.ID, &q.NodeID, &q.Epoch, &q.GenerationSHA256, &q.IssuedAt, &q.ExpiresAt, &oldDigest, &accepted, &valid, &now)
+	var retired bool
+	e = tx.QueryRowContext(ctx, `SELECT id,node_id,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,accepted_at,valid_until,clock_timestamp(),retired_at IS NOT NULL FROM node_qualifications WHERE id=$1 AND node_id=$2 FOR UPDATE`, r.OperationID, node).Scan(&q.ID, &q.NodeID, &q.Epoch, &q.GenerationSHA256, &q.IssuedAt, &q.ExpiresAt, &oldDigest, &accepted, &valid, &now, &retired)
 	if errors.Is(e, sql.ErrNoRows) {
 		return result, ErrUnavailable
 	}
 	if e != nil {
 		return result, e
+	}
+	if retired {
+		return result, ErrUnavailable
 	}
 	if q.Epoch != epoch || q.GenerationSHA256 != current || r.GenerationSHA256 != current {
 		return result, ErrConflict

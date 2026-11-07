@@ -74,7 +74,7 @@ func TestConcurrentApplyAndReplay(t *testing.T) {
 	}
 	var count int
 	var checksum string
-	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=7) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 7 || checksum != SHA256 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=8) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 8 || checksum != SHA256 {
 		t.Fatalf("migration ledger: %d %s %v", count, checksum, err)
 	}
 	if _, err := db.ExecContext(ctx, "SELECT 1 FROM operations; SELECT 1 FROM outbox_events"); err != nil {
@@ -337,7 +337,7 @@ func TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes(t
 	snapshot := func() [3]string {
 		t.Helper()
 		var rows [3]string
-		for i, query := range []string{`SELECT to_jsonb(n)::text FROM nodes n WHERE id='upgrade-node'`, `SELECT to_jsonb(c)::text FROM node_certificates c WHERE node_id='upgrade-node'`, `SELECT to_jsonb(q)::text FROM node_qualifications q WHERE node_id='upgrade-node'`} {
+		for i, query := range []string{`SELECT to_jsonb(n)::text FROM nodes n WHERE id='upgrade-node'`, `SELECT to_jsonb(c)::text FROM node_certificates c WHERE node_id='upgrade-node'`, `SELECT (to_jsonb(q)-'retired_at'-'retirement_key')::text FROM node_qualifications q WHERE node_id='upgrade-node'`} {
 			if err := db.QueryRowContext(ctx, query).Scan(&rows[i]); err != nil {
 				t.Fatal(err)
 			}

@@ -81,6 +81,17 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		}
 		return resp.StatusCode, out
 	}
+
+	for _, path := range []string{"/v1/nodes/qualification/status", "/v1/nodes/qualification/retire"} {
+		status, _ := request(server.Client(), path, map[string]string{"key": "0123456789abcdef0123456789abcdef"}, false)
+		if status != 401 {
+			t.Fatal("recovery without certificate", path, status)
+		}
+		status, _ = request(server.Client(), path, map[string]string{"key": "0123456789abcdef0123456789abcdef"}, true)
+		if status != 403 {
+			t.Fatal("browser session on recovery endpoint", path, status)
+		}
+	}
 	client := server.Client()
 	status, ticket := request(client, "/v1/node-enrollments", map[string]any{"pool": "default", "key": "ticket1", "ttl_seconds": 600}, true)
 	if status != 200 || ticket["token"] == "" {

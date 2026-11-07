@@ -1,0 +1,16 @@
+{
+  "observed_at": "2026-11-07T08:21:24.194201+00:00",
+  "host": "192.168.50.141",
+  "baseline_container_pairs": 8,
+  "container_pairs_preserved": true,
+  "baseline_running_services": 55,
+  "baseline_services_still_running": 54,
+  "missing_running_services": [
+    "rtkit-daemon.service"
+  ],
+  "new_running_services": [
+    "uuidd.service"
+  ],
+  "normalized_firewall_preserved": true,
+  "parent_mutations_by_this_increment": false
+}
