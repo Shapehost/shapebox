@@ -44,19 +44,22 @@ func Serve(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
-	policy := func(ctx context.Context) (string, error) {
-		snapshot, e := installer.Observe(ctx, config)
-		if e != nil {
-			return "", e
-		}
-		return preflightPolicy(config, snapshot)
-	}
 	var smoke smokeOperation
 	var generation generationOperation
 	if c.SmokeProfileFile != "" {
 		profile, err := hostruntime.LoadProfile(c.SmokeProfileFile)
 		if err != nil {
 			return err
+		}
+		policy := func(ctx context.Context) (string, error) {
+			snapshot, e := installer.Observe(ctx, config)
+			if e != nil {
+				return "", e
+			}
+			if e = installer.ValidateRuntimeWorkspace(snapshot, profile.Workspace); e != nil {
+				return "", e
+			}
+			return preflightPolicy(config, snapshot)
 		}
 		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
 			return hostruntime.ObserveGenerationWithPolicy(ctx, profile, policy)

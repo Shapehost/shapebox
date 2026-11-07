@@ -59,5 +59,5 @@ func (g GenerationObservation) Valid() bool {
 
 // ValidQualificationEvidence requires the current policy-bound evidence format.
 func (r Receipt) ValidQualificationEvidence() bool {
-	return r.ValidSmokeEvidence() && digestPattern.MatchString(r.HostGeneration.PreflightPolicySHA256)
+	return r.ValidSmokeEvidence() && r.Evidence.Storage.Passed() && digestPattern.MatchString(r.HostGeneration.PreflightPolicySHA256)
 }

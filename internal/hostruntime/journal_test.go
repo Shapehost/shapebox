@@ -22,7 +22,7 @@ func (f *fakeRunner) Run(context.Context, Profile, string) (Evidence, error) {
 func fixture(t *testing.T) (Profile, *fakeRunner) {
 	t.Helper()
 	p := Profile{Version: 1, Workspace: t.TempDir(), UID: 61001, GID: 61001}
-	f := &fakeRunner{e: Evidence{CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}, VMState: "Running", GuestBootID: "test-boot-id", GuestReady: true, BlockProbeVerified: true, CleanupVerified: true, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, RuntimeUID: 61001, SeccompMode: 2}}
+	f := &fakeRunner{e: Evidence{Storage: &StorageEvidence{SourceImagesUnchanged: true, Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20, CloneVerified: true, IndependentWrites: true, ReopenedVerified: true, RootImageCloned: true, DataImageCloned: true}, CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}, VMState: "Running", GuestBootID: "test-boot-id", GuestReady: true, BlockProbeVerified: true, CleanupVerified: true, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, RuntimeUID: 61001, SeccompMode: 2}}
 	return p, f
 }
 
@@ -173,6 +173,26 @@ func TestMissingOrWrongEffectiveLimitsCannotPass(t *testing.T) {
 			r, e := run(context.Background(), p, testID, f, fixedGeneration)
 			if e != nil || r.Success {
 				t.Fatal(r, e)
+			}
+		})
+	}
+}
+
+func TestIncompleteStorageEvidenceCannotPass(t *testing.T) {
+	for _, missing := range []string{"all", "root", "writes"} {
+		t.Run(missing, func(t *testing.T) {
+			p, f := fixture(t)
+			switch missing {
+			case "all":
+				f.e.Storage = nil
+			case "root":
+				f.e.Storage.RootImageCloned = false
+			case "writes":
+				f.e.Storage.IndependentWrites = false
+			}
+			r, e := run(context.Background(), p, testID, f, fixedGeneration)
+			if e != nil || r.Success {
+				t.Fatal("incomplete storage accepted", r, e)
 			}
 		})
 	}

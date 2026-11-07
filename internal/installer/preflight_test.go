@@ -87,3 +87,11 @@ func TestHashCancellationAndBoundedRead(t *testing.T) {
 		t.Fatal("canceled hash did not preserve context error", err)
 	}
 }
+
+func TestWorkspaceMustBeStrictlyBelowQualifiedData(t *testing.T) {
+	for _, workspace := range []string{"/var/lib/data", "/var/lib/data-other/runtime", "/var/lib/data/../other", "relative"} {
+		if e := ValidateRuntimeWorkspace(Snapshot{DataDir: "/var/lib/data", Filesystem: "xfs", MountID: "1"}, workspace); e == nil {
+			t.Fatal("unbound workspace accepted", workspace)
+		}
+	}
+}
