@@ -130,6 +130,7 @@ func observeHostGeneration(ctx context.Context, p Profile) (HostGeneration, erro
 		return g, e
 	}
 	g = HostGeneration{Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: generationDigest(executable), ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
+	g.Artifacts = &RuntimeArtifacts{Architecture: g.Architecture, Helper: g.HelperSHA256, Firecracker: p.Firecracker.SHA256, Jailer: p.Jailer.SHA256, Kernel: p.Kernel.SHA256, RootFS: p.RootFS.SHA256, DataDisk: p.DataDisk.SHA256}
 	if !g.valid() {
 		return HostGeneration{}, errors.New("invalid host generation")
 	}

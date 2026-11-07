@@ -145,7 +145,7 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 	defer cancel()
 	evidence, runErr := runner.Run(runCtx, p, id)
 	after, generationErr := observe(ctx, p)
-	if generationErr != nil || after != generation {
+	if generationErr != nil || !after.valid() || after.hash() != generationHash {
 		runErr = errors.Join(runErr, ErrGenerationConflict)
 	}
 	r := Receipt{Version: 2, HostGeneration: &generation, GenerationSHA256: generationHash, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: hash, StartedAt: i.StartedAt, CompletedAt: time.Now().UTC(), Evidence: evidence}

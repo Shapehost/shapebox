@@ -32,8 +32,10 @@ def main():
     parser.add_argument('--restricted-network',action='store_true')
     parser.add_argument('--qualification',action='store_true')
     parser.add_argument('--auto-qualification',action='store_true')
+    parser.add_argument('--readiness-policy',action='store_true')
     options=parser.parse_args()
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
+    if options.readiness_policy and not options.auto_qualification:parser.error('--readiness-policy requires automatic qualification')
     if options.auto_qualification and options.qualification:parser.error('Choose automatic or manually driven qualification')
     if options.qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--qualification requires restricted runtime smoke')
     if options.restricted_network and not options.runtime_smoke:parser.error('--restricted-network requires --runtime-smoke')
@@ -73,7 +75,7 @@ def main():
     pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432),
               PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
               PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
-    result = {'id': ident, 'passed': False, 'scope': 'isolated VM unprivileged agent and root helper services; no Ready qualification',
+    result = {'id': ident, 'passed': False, 'scope': 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
                                 for name in ('control-plane', 'vmctl', 'node-agent')}}
@@ -151,13 +153,13 @@ def main():
         machine = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))
         csrf = ''
 
-        def request(path, body=None, admin=False, opener=None):
+        def request(path, body=None, admin=False, opener=None, omit_csrf=False):
             headers = {}
             if body is not None:
                 headers['Content-Type'] = 'application/json'
                 if admin:
                     headers.update(Origin=origin)
-                    if csrf:
+                    if csrf and not omit_csrf:
                         headers['X-CSRF-Token'] = csrf
             req = urllib.request.Request(origin + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
             try:
@@ -301,6 +303,29 @@ def main():
             require(inventory['nodes'][0]['linux_smoke_current'],'Restart lost current qualification')
             result['automatic_qualification_restart_preserved']=True
 
+        if options.readiness_policy:
+            approval={'pool':inventory['nodes'][0]['pool'],'key':secrets.token_hex(16),
+                      'artifacts':identity['qualification']['receipt']['host_generation']['artifacts']}
+            endpoint='/v1/node-artifact-policies'
+            require(request(endpoint,approval,admin=True,opener=machine)[0]==401,'Machine request approved policy')
+            require(request(endpoint,approval,admin=True,omit_csrf=True)[0]==403,'Policy approval bypassed CSRF')
+            status,policy=request(endpoint,approval,admin=True)
+            require(status==200,'Artifact approval failed')
+            require(request(endpoint,approval,admin=True)==(200,policy),'Approval replay changed')
+            status,ready=request('/v1/nodes')
+            require(status==200 and ready['nodes'][0]['state']=='Ready' and ready['nodes'][0]['readiness_scope']=='linux_microvm','Approved node not Ready')
+            command('systemctl','restart','agents-cloud-node.service')
+            wait_inventory(3)
+            status,ready=request('/v1/nodes')
+            require(status==200 and ready['nodes'][0]['state']=='Ready','Ready heartbeat failed')
+            require(request(endpoint+'/'+policy['id']+'/revoke',{},admin=True)[0]==204,'Policy revoke failed')
+            status,demoted=request('/v1/nodes')
+            require(status==200 and demoted['nodes'][0]['state']=='Validating' and demoted['nodes'][0]['linux_smoke_current'],'Policy revoke did not immediately demote')
+            status,replayed=request(endpoint,approval,admin=True)
+            require(status==200 and replayed.get('revoked_at'),'Replay reactivated policy')
+            result['artifact_policy']={'approval':policy,'ready':ready['nodes'][0],'demoted':demoted['nodes'][0],
+                                      'csrf_required':True,'machine_approval_denied':True,'replay_did_not_reactivate':True}
+
         node_id = identity['node_id']
         command('systemctl', 'stop', 'agents-cloud-node.service')
         result['service_stopped_before_revocation_probe']=True
@@ -310,7 +335,7 @@ def main():
         node_context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
         node_context.load_cert_chain(str(work / 'node-cert.pem'), str(work / 'node-key.pem'))
         revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
-        expected_sequence=2
+        expected_sequence=3 if options.readiness_policy else 2
         if runtime_fixture is not None:
             result['managed_runtime']=runtime_fixture.verify(installed,as_agent,command)
         if options.qualification:

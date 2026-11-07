@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current branch: `codex/runtime-storage-qualification`. The helper Linux smoke merged in [PR #17](https://github.com/ccycv/agents-cloud/pull/17) as `88684a4`, exact reviewed commit `10bf5ebbce20cc1f3b5abc83a4d2f42af272cca0`, with 96 source/module hashes matching live evidence. The active increment adds fresh-install-only service separation: a preprovisioned unprivileged inventory agent identity, a root helper, protected systemd credentials and a bind-only writable agent state directory. Actual two-service verification passed; [report and retained attempts](reports/m1-service-split-2026-11-07.md). PR #18 merged as `d53aa2731a0c20cd16f5e1e0eebbf23032a01340` after implementing-agent review of `441330fa58f4365d037c0cec7cefacc5e2a22cb2` and verification of 114 source/module/harness hashes. See [design and acceptance](architecture/service-split.md).
+Current branch: `codex/node-readiness-policy`. The final source-bound live run `service-split-9346a9e7b64e` passed with verified cleanup and 151 matching hashes. [Linux-only readiness report](reports/m1-node-readiness-policy-2026-11-07.md) records policy approval/revocation and effective readiness evidence. Final focused race/vet and six UI tests passed; review and merge remain pending. This qualifies the stated Linux readiness policy, not scheduling, Android readiness or full M0/M1 completion.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Latest parent observation retained all 8 containers and normalized firewall rules, but 54/55 baseline services were running: rtkit-daemon stopped cleanly with cause unknown. No parent service mutation was performed; see the network report.
 
@@ -27,9 +27,9 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — verified | Service separation and managed-helper smoke | Fresh installation, credentials, UID isolation, repeat/restart, actual jailed smoke and systemd-stop cleanup passed; [managed-service report](reports/m1-managed-helper-smoke-2026-11-07.md) |
-| 2 — partial | Complete mandatory readiness stages | Managed-helper DNS/egress and counter-backed isolation passed; resource enforcement and generation-bound results remain open; no Ready based on observation alone |
-| 3 | Mandatory readiness and runtime reconciliation | Capability-specific smoke stages, generation-bound evidence, crash/ambiguous intent handling and safe rediscovery; observation alone cannot set Ready |
+| 1 — verified, review pending | Approved artifact policy and effective Linux readiness | Final source-bound live run passed with cleanup and 151 hashes; focused race/vet and six UI tests passed; Linux-only scope |
+| 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
+| 3 — next | Runtime reconciliation and admission | Transactional capacity and current readiness checks, generation/assignment fencing, restart rediscovery and explicit ambiguous-runtime recovery |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
 | Parallel qualification | Android input/app persistence, full checkpoint and100cycles | Real input effect and persistent app data, matching root/data/RAM/device generations, clock/ADB/display recovery, every attempt counted and failures retained |
 | Parallel qualification | Active-writer/checkpoint and network failure matrix | Explicit cache mode, application quiesce/all writable FS freeze, checked fsync, fault injection, corruption rejection, IPv6/spoofing/restore-network tests |
@@ -42,13 +42,28 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-The helper-owned no-NIC smoke and fresh unprivileged agent/root-helper service arrangement have passed their scoped live checks. The service increment merged in PR #18, and optional smoke under the installed helper now passed [live service-stop/restart acceptance](reports/m1-managed-helper-smoke-2026-11-07.md). Implement the complete mandatory readiness stages, including DNS/egress and isolation, with generation-bound results before any Ready promotion. An HTTP success or running service alone is not a readiness result. Keep failed cleanup journals and refuse automatic PID-based adoption.
+For readiness policy, verify administrator-only approval/revocation, exact request replay and conflict behavior, same-pool exact manifest matching, and immediate demotion on revoked policy, stale heartbeat, expired qualification/certificate, changed generation or revoked node. Verify migration behavior for existing nodes and historical receipts. The policy API passed final source-bound tests and corrected live verification; review and merge remain pending. A rendered Ready state must state its Linux scope and must not imply scheduler availability, Android qualification or full host security.
 
-Connect durable desired/observed state and commands to runtime reconciliation and capacity reservations before presenting VM lifecycle controls. Fresh service installation currently refuses interrupted intent and prior root-agent installations; explicit recovery, upgrade and uninstall workflows remain required product work.
+Then connect durable desired/observed state to runtime reconciliation and transactional capacity admission. Future scheduling must evaluate current effective readiness at admission rather than trust a previously rendered inventory response. Explicit recovery/retention, supported clean installation, upgrades, packaging/signing, authentication recovery and original M0 gates remain open.
 
-Continue independent M0 qualification alongside that work: Android full-VM checkpoints and counted cycles, active-writer durability/failure boundaries, hostile network behavior and resource-dependent dedicated-host/off-host evidence. M2–M7 depend on those foundations; templates, UI access, durable publication/GC, fenced resume, Android workflows and disaster-recovery/soak evidence remain explicit milestone gates.
+## Readiness increment verified, review pending
+
+Final source-bound run `service-split-9346a9e7b64e` passed and cleaned up; 151 hashes match. Final HTTP and migrations race suites passed in 2.962 and 5.183 seconds respectively, other focused race suites and vet passed, and all six UI tests passed. See the [readiness report](reports/m1-node-readiness-policy-2026-11-07.md) for exact evidence and scope. Review and merge remain pending.
+
+The earlier live attempt `b43b99ab0790` is retained as a failed harness expectation: origin enforcement returned 403 where the harness expected 401; cleanup passed. It is superseded for final-source acceptance, not erased. The 08:08:31Z parent observation preserved eight baseline container identities and normalized firewall rules, with the existing rtkit discrepancy leaving 54/55 baseline services running.
 
 ## Evidence and completed increments
+
+Merged qualification foundations, independently scoped from the pending readiness increment:
+
+| PR | Merged commit | Verified evidence |
+| --- | --- | --- |
+| [#22](https://github.com/ccycv/agents-cloud/pull/22) | `efc36c3` | [Challenges, epochs, expiry and accepted receipt replay](reports/m1-control-plane-qualification-2026-11-07.md) |
+| [#23](https://github.com/ccycv/agents-cloud/pull/23) | `0e03ac9` | [Automatic installed-agent qualification and durable retry](reports/m1-automatic-qualification-2026-11-07.md) |
+| [#24](https://github.com/ccycv/agents-cloud/pull/24) | `385f301` | [Fresh preflight policy and storage observations](reports/m1-preflight-binding-2026-11-07.md) |
+| [#25](https://github.com/ccycv/agents-cloud/pull/25) | `33f6022` | [Runtime workspace binding, reflink isolation and source-image preservation](reports/m1-runtime-storage-2026-11-07.md) |
+
+These receipts kept node state Validating. Latest parent observations preserve eight baseline container identities and normalized firewall rules; the existing rtkit discrepancy leaves 54/55 baseline services running. No parent service repair or complete preservation claim is inferred.
 
 | Increment | Reviewed/merged state | Evidence pointers |
 |---|---|---|

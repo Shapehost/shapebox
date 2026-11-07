@@ -22,6 +22,9 @@ func (f *fakeRunner) Run(context.Context, Profile, string) (Evidence, error) {
 func fixture(t *testing.T) (Profile, *fakeRunner) {
 	t.Helper()
 	p := Profile{Version: 1, Workspace: t.TempDir(), UID: 61001, GID: 61001}
+	for _, a := range []*Artifact{&p.Firecracker, &p.Jailer, &p.Kernel, &p.RootFS, &p.DataDisk} {
+		a.SHA256 = profileHash(Profile{})
+	}
 	f := &fakeRunner{e: Evidence{Storage: &StorageEvidence{SourceImagesUnchanged: true, Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20, CloneVerified: true, IndependentWrites: true, ReopenedVerified: true, RootImageCloned: true, DataImageCloned: true}, CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}, VMState: "Running", GuestBootID: "test-boot-id", GuestReady: true, BlockProbeVerified: true, CleanupVerified: true, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, RuntimeUID: 61001, SeccompMode: 2}}
 	return p, f
 }

@@ -413,7 +413,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": c.state.Sequence, "capabilities": caps}, &result, true); err != nil {
 		return err
 	}
-	if result.ID != c.state.NodeID || result.Sequence != c.state.Sequence || result.State != "Validating" {
+	if result.ID != c.state.NodeID || result.Sequence != c.state.Sequence || (result.State != "Validating" && result.State != "Ready") {
 		return errors.New("unexpected heartbeat acknowledgement")
 	}
 	if c.cfg.AutoQualification {

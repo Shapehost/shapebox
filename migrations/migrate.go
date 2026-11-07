@@ -31,8 +31,12 @@ var rotationSQL string
 //go:embed 0006_node_qualification.sql
 var qualificationSQL string
 
-const Version int64 = 6
-const SHA256 = "efe2c9f0a823cf1ac14b8508b7ac1c42804ca4e94c9ee36eefe94c59bfdf1f5f"
+//go:embed 0007_node_artifact_policy.sql
+var artifactPolicySQL string
+
+const Version int64 = 7
+const SHA256 = "6980773b409a5dc83339597336e41b47ad09c24e94f4f5cfb7aff90db3d5ab40"
+const Version6SHA256 = "efe2c9f0a823cf1ac14b8508b7ac1c42804ca4e94c9ee36eefe94c59bfdf1f5f"
 const Version5SHA256 = "f5f96a461569dcb78713cd122418d61bf3354c7268e94cc32791d4c810cba445"
 const Version4SHA256 = "58fb4cc6ffef834c2ed916bb8162a2a8323188c685b62ce481dcf98778a72347"
 const Version3SHA256 = "496cfbe14516524c5da51a6b80fcd3f56c743d6b73c4901b2a9891e860ad8830"
@@ -53,7 +57,7 @@ type migration struct {
 // calls serialize, and a successful replay verifies all stored identities.
 // The caller's earlier deadline wins; all operations have a 30-second ceiling.
 func Apply(ctx context.Context, db *sql.DB) error {
-	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", SHA256, qualificationSQL}})
+	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", Version6SHA256, qualificationSQL}, {7, "node_artifact_policy", SHA256, artifactPolicySQL}})
 }
 
 func apply(ctx context.Context, db *sql.DB, plan []migration) error {

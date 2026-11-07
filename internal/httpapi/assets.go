@@ -44,7 +44,7 @@ async function refreshNodes(){
  if(!admin)return;const current=epoch;el('refresh-nodes').disabled=true;
  try{const data=await api('/v1/nodes');if(!admin||current!==epoch)return;el('nodes').replaceChildren();
  for(const node of data.nodes||[]){const item=document.createElement('li');item.append(textNode('strong',node.id));const fields=document.createElement('dl');
- const state=node.state==='Revoked'?'Revoked — access revoked':node.state+' — not schedulable; runtime validation pending';
+ const state=node.state==='Revoked'?'Revoked — access revoked':node.state==='Ready'?'Ready — Linux microVM checks passed':node.state+' — runtime validation pending';
  for(const [label,value] of [['Pool',node.pool],['State',state],['Last heartbeat',dateText(node.last_heartbeat)],['Sequence',String(node.sequence)],['Certificate expiry',dateText(node.certificate_expires_at)+(new Date(node.certificate_expires_at)<new Date()?' (expired)':'')]])fields.append(textNode('dt',label),textNode('dd',value));item.append(fields);
  const details=document.createElement('details');details.append(textNode('summary','Agent-reported capabilities (not verified)'),textNode('pre',JSON.stringify(node.capabilities,null,2)));item.append(details);
  if(node.state!=='Revoked'){const button=textNode('button','Revoke host access');button.type='button';button.className='secondary';button.setAttribute('aria-label','Revoke host '+node.id);button.addEventListener('click',()=>{revokeID=node.id;el('revoke-description').textContent='Host '+node.id+' in pool '+node.pool;el('revoke-confirmation').hidden=false;el('cancel-revoke').focus();});item.append(button);}el('nodes').append(item);}

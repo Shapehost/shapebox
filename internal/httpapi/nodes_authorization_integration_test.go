@@ -100,10 +100,11 @@ func TestNodeAdminAuthorizationAndUntrustedInventory(t *testing.T) {
 	}
 	client := server.Client()
 	issue := map[string]any{"pool": "lab", "key": "denied-ticket", "ttl_seconds": 600}
+	artifactInput := map[string]any{"pool": "lab", "key": strings.Repeat("a", 32), "artifacts": map[string]string{"architecture": "amd64", "helper": strings.Repeat("a", 64), "firecracker": strings.Repeat("b", 64), "jailer": strings.Repeat("c", 64), "kernel": strings.Repeat("d", 64), "rootfs": strings.Repeat("e", 64), "data_disk": strings.Repeat("f", 64)}}
 	for _, test := range []struct {
 		method, path string
 		body         any
-	}{{"GET", "/v1/nodes", nil}, {"POST", "/v1/node-enrollments", issue}, {"POST", "/v1/nodes/unknown/revoke", map[string]any{}}} {
+	}{{"GET", "/v1/node-artifact-policies", nil}, {"POST", "/v1/node-artifact-policies", artifactInput}, {"POST", "/v1/node-artifact-policies/" + strings.Repeat("a", 32) + "/revoke", map[string]any{}}, {"GET", "/v1/nodes", nil}, {"POST", "/v1/node-enrollments", issue}, {"POST", "/v1/nodes/unknown/revoke", map[string]any{}}} {
 		status, _ := request(client, test.method, test.path, test.body, viewer.SessionToken, viewer.CSRFToken)
 		if status != 403 {
 			t.Fatalf("nonadmin %s %s: %d", test.method, test.path, status)
@@ -112,7 +113,7 @@ func TestNodeAdminAuthorizationAndUntrustedInventory(t *testing.T) {
 	for _, test := range []struct {
 		path string
 		body any
-	}{{"/v1/node-enrollments", issue}, {"/v1/nodes/unknown/revoke", map[string]any{}}} {
+	}{{"/v1/node-artifact-policies", map[string]any{}}, {"/v1/node-artifact-policies/" + strings.Repeat("a", 32) + "/revoke", map[string]any{}}, {"/v1/node-enrollments", issue}, {"/v1/nodes/unknown/revoke", map[string]any{}}} {
 		status, _ := request(client, "POST", test.path, test.body, admin.SessionToken, "")
 		if status != 403 {
 			t.Fatalf("missing CSRF %s: %d", test.path, status)
@@ -163,7 +164,7 @@ func TestNodeAdminAuthorizationAndUntrustedInventory(t *testing.T) {
 	for _, test := range []struct {
 		method, path string
 		body         any
-	}{{"GET", "/v1/nodes", nil}, {"POST", "/v1/node-enrollments", issue}, {"POST", "/v1/nodes/" + identity["node_id"].(string) + "/revoke", map[string]any{}}} {
+	}{{"GET", "/v1/node-artifact-policies", nil}, {"POST", "/v1/node-artifact-policies", artifactInput}, {"POST", "/v1/node-artifact-policies/" + strings.Repeat("a", 32) + "/revoke", map[string]any{}}, {"GET", "/v1/nodes", nil}, {"POST", "/v1/node-enrollments", issue}, {"POST", "/v1/nodes/" + identity["node_id"].(string) + "/revoke", map[string]any{}}} {
 		status, _ = request(client, test.method, test.path, test.body, admin.SessionToken, admin.CSRFToken)
 		if status != 403 {
 			t.Fatalf("demoted live session %s: %d", test.path, status)

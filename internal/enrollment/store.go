@@ -48,14 +48,16 @@ type Identity struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 }
 type Node struct {
-	LinuxSmokeCurrent bool            `json:"linux_smoke_current"`
-	ID                string          `json:"id"`
-	Pool              string          `json:"pool"`
-	State             string          `json:"state"`
-	Sequence          int64           `json:"sequence"`
-	Capabilities      json.RawMessage `json:"capabilities"`
-	LastHeartbeat     *time.Time      `json:"last_heartbeat"`
-	ExpiresAt         time.Time       `json:"certificate_expires_at"`
+	ArtifactPolicyApproved bool            `json:"artifact_policy_approved"`
+	ReadinessScope         string          `json:"readiness_scope,omitempty"`
+	LinuxSmokeCurrent      bool            `json:"linux_smoke_current"`
+	ID                     string          `json:"id"`
+	Pool                   string          `json:"pool"`
+	State                  string          `json:"state"`
+	Sequence               int64           `json:"sequence"`
+	Capabilities           json.RawMessage `json:"capabilities"`
+	LastHeartbeat          *time.Time      `json:"last_heartbeat"`
+	ExpiresAt              time.Time       `json:"certificate_expires_at"`
 }
 
 func text(s string, max int) bool { return len(s) > 0 && len(s) <= max && !strings.ContainsRune(s, 0) }
@@ -283,7 +285,11 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	var n Node
 	var caps []byte
 	var heartbeat time.Time
-	err = tx.QueryRowContext(ctx, `UPDATE nodes SET last_sequence=$2,last_heartbeat_at=clock_timestamp(),capabilities=$3 WHERE id=$1 RETURNING id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(qualification_id IS NOT NULL AND EXISTS(SELECT 1 FROM node_qualifications q WHERE q.id=nodes.qualification_id AND q.receipt->'host_generation'->>'preflight_policy_sha256' ~ '^[0-9a-f]{64}$' AND q.receipt->'evidence'->'storage' @> jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true)) AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false)`, id, seq, string(capabilities)).Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent)
+	_, err = tx.ExecContext(ctx, `UPDATE nodes SET last_sequence=$2,last_heartbeat_at=clock_timestamp(),capabilities=$3 WHERE id=$1`, id, seq, string(capabilities))
+	if err != nil {
+		return Node{}, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,linux_smoke_current,artifact_policy_approved,readiness_scope FROM node_inventory WHERE id=$1`, id).Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent, &n.ArtifactPolicyApproved, &n.ReadinessScope)
 	if err != nil {
 		return Node{}, err
 	}
@@ -303,7 +309,7 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 	if err = admin(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,COALESCE(state='Validating' AND cert_not_after>clock_timestamp() AND last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND qualification_id IS NOT NULL AND EXISTS(SELECT 1 FROM node_qualifications q WHERE q.id=nodes.qualification_id AND q.receipt->'host_generation'->>'preflight_policy_sha256' ~ '^[0-9a-f]{64}$' AND q.receipt->'evidence'->'storage' @> jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true)) AND qualification_valid_until>clock_timestamp() AND reported_generation IS NOT NULL,false) FROM nodes ORDER BY id LIMIT 1001")
+	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,linux_smoke_current,artifact_policy_approved,readiness_scope FROM node_inventory ORDER BY id LIMIT 1001")
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +318,7 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 		var n Node
 		var caps []byte
 		var heartbeat sql.NullTime
-		if err = rows.Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent); err != nil {
+		if err = rows.Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent, &n.ArtifactPolicyApproved, &n.ReadinessScope); err != nil {
 			rows.Close()
 			return nil, err
 		}

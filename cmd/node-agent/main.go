@@ -102,7 +102,7 @@ func run(args []string) error {
 				backoff = 30 * time.Second
 			}
 		} else {
-			fmt.Println("Heartbeat accepted; node remains Validating")
+			fmt.Println("Heartbeat accepted")
 			backoff = time.Second
 		}
 		if args[0] == "heartbeat" {
