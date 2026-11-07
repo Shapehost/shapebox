@@ -71,58 +71,9 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 	} else if !os.IsExist(e) {
 		return empty, e
 	}
-	st, e := os.Lstat(dir)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return empty, ErrRecoveryRequired
-	}
-	entries, e := os.ReadDir(dir)
+	receipts, e := scanJournal(ctx, dir, created, true)
 	if e != nil {
 		return empty, e
-	}
-	if (!created && len(entries) == 0) || len(entries) > 2048 {
-		return empty, ErrRecoveryRequired
-	}
-	receipts := map[string]Receipt{}
-	intents := map[string]intent{}
-	for _, entry := range entries {
-		name := entry.Name()
-		var key string
-		if strings.HasSuffix(name, ".intent.json") {
-			key = strings.TrimSuffix(name, ".intent.json")
-			var i intent
-			b, e := readJournal(filepath.Join(dir, name))
-			if e != nil || decode(b, &i) != nil || i.OperationID != key || !operationPattern.MatchString(key) || !digestPattern.MatchString(i.ProfileSHA256) {
-				return empty, ErrRecoveryRequired
-			}
-			intents[key] = i
-		} else if strings.HasSuffix(name, ".receipt.json") {
-			key = strings.TrimSuffix(name, ".receipt.json")
-			var r Receipt
-			b, e := readJournal(filepath.Join(dir, name))
-			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || (r.Version != 1 && r.Version != 2) || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified {
-				return empty, ErrRecoveryRequired
-			}
-			if r.Version == 2 && (r.HostGeneration == nil || !r.HostGeneration.valid() || r.GenerationSHA256 != r.HostGeneration.hash() || r.ProfileSHA256 != r.HostGeneration.ProfileSHA256) {
-				return empty, ErrRecoveryRequired
-			}
-			if r.Version == 1 && (r.HostGeneration != nil || r.GenerationSHA256 != "") {
-				return empty, ErrRecoveryRequired
-			}
-			receipts[key] = r
-		} else {
-			return empty, ErrRecoveryRequired
-		}
-	}
-	for key, i := range intents {
-		r, ok := receipts[key]
-		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) || r.GenerationSHA256 != i.GenerationSHA256 {
-			return empty, ErrRecoveryRequired
-		}
-	}
-	for key := range receipts {
-		if _, ok := intents[key]; !ok {
-			return empty, ErrRecoveryRequired
-		}
 	}
 
 	if r, ok := receipts[id]; ok {
@@ -165,7 +116,8 @@ func ownedByCurrentUser(s os.FileInfo) bool {
 	st, ok := s.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == uint32(os.Geteuid())
 }
-func readJournal(path string) ([]byte, error) {
+func readJournal(path string) ([]byte, error) { return readJournalMode(path, true) }
+func readJournalMode(path string, durable bool) ([]byte, error) {
 	s, e := os.Lstat(path)
 	if e != nil {
 		return nil, e
@@ -176,6 +128,9 @@ func readJournal(path string) ([]byte, error) {
 	b, e := os.ReadFile(path)
 	if e != nil {
 		return nil, e
+	}
+	if !durable {
+		return b, nil
 	}
 	f, e := os.Open(path)
 	if e != nil {
@@ -218,4 +173,65 @@ func writeExclusive(dir, name string, value any) error {
 		return e
 	}
 	return syncDir(dir)
+}
+
+func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (map[string]Receipt, error) {
+	st, e := os.Lstat(dir)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return nil, ErrRecoveryRequired
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return nil, e
+	}
+	if (!allowEmpty && len(entries) == 0) || len(entries) > 2048 {
+		return nil, ErrRecoveryRequired
+	}
+	receipts := map[string]Receipt{}
+	intents := map[string]intent{}
+	for _, entry := range entries {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		name := entry.Name()
+		var key string
+		if strings.HasSuffix(name, ".intent.json") {
+			key = strings.TrimSuffix(name, ".intent.json")
+			var i intent
+			b, e := readJournalMode(filepath.Join(dir, name), durable)
+			if e != nil || decode(b, &i) != nil || i.OperationID != key || !operationPattern.MatchString(key) || !digestPattern.MatchString(i.ProfileSHA256) || i.StartedAt.IsZero() {
+				return nil, ErrRecoveryRequired
+			}
+			intents[key] = i
+		} else if strings.HasSuffix(name, ".receipt.json") {
+			key = strings.TrimSuffix(name, ".receipt.json")
+			var r Receipt
+			b, e := readJournalMode(filepath.Join(dir, name), durable)
+			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || (r.Version != 1 && r.Version != 2) || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified || !digestPattern.MatchString(r.ProfileSHA256) || r.StartedAt.IsZero() || !r.CompletedAt.After(r.StartedAt) {
+				return nil, ErrRecoveryRequired
+			}
+			if r.Version == 2 && (r.HostGeneration == nil || !r.HostGeneration.valid() || r.GenerationSHA256 != r.HostGeneration.hash() || r.ProfileSHA256 != r.HostGeneration.ProfileSHA256) {
+				return nil, ErrRecoveryRequired
+			}
+			if r.Version == 1 && (r.HostGeneration != nil || r.GenerationSHA256 != "") {
+				return nil, ErrRecoveryRequired
+			}
+			receipts[key] = r
+		} else {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	for key, i := range intents {
+		r, ok := receipts[key]
+		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) || r.GenerationSHA256 != i.GenerationSHA256 {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	for key := range receipts {
+		if _, ok := intents[key]; !ok {
+			return nil, ErrRecoveryRequired
+		}
+	}
+
+	return receipts, nil
 }

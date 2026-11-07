@@ -35,7 +35,7 @@ func helperCommand(args []string, out io.Writer) error {
 		defer stop()
 		return localhelper.Serve(ctx, cfg)
 	}
-	if args[0] == "smoke" {
+	if args[0] == "smoke" || args[0] == "smoke-inspect" {
 		socket := flags.String("helper-socket", "", "protected local helper socket")
 		id := flags.String("operation-id", "", "canonical smoke operation identity")
 		if err := flags.Parse(args[1:]); err != nil {
@@ -46,6 +46,15 @@ func helperCommand(args []string, out io.Writer) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if args[0] == "smoke-inspect" {
+			result, err := localhelper.Lookup(ctx, *socket, *id)
+			if err != nil {
+				return err
+			}
+			encoder := json.NewEncoder(out)
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(result)
+		}
 		result, err := localhelper.Smoke(ctx, *socket, *id)
 		if err != nil {
 			return err
