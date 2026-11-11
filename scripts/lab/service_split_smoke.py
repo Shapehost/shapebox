@@ -40,7 +40,9 @@ def main():
     parser.add_argument('--command-delivery',action='store_true')
     parser.add_argument('--persistent-runtime',action='store_true')
     parser.add_argument('--runtime-reconciliation',action='store_true')
+    parser.add_argument('--machine-deletion',action='store_true')
     options=parser.parse_args()
+    if options.machine_deletion and not options.runtime_reconciliation:parser.error('--machine-deletion requires runtime reconciliation')
     if options.runtime_reconciliation and not options.persistent_runtime:parser.error('--runtime-reconciliation requires persistent runtime')
     if options.persistent_runtime and not options.command_delivery:parser.error('--persistent-runtime requires command delivery')
     if options.command_delivery and not options.machine_admission:parser.error('--command-delivery requires machine admission')
@@ -525,6 +527,43 @@ def main():
                 if options.runtime_reconciliation:
                     result['runtime_reconciliation']['stopped_inventory']=stopped_inventory
                     result['runtime_reconciliation']['durable_report_files']={p.name:json.loads(p.read_text()) for p in Path('/var/lib/agents-cloud/service-agent/runtime-reports').glob('*.json')}
+                if options.machine_deletion:
+                    deleted=[]
+                    for item in stopped_inventory['machines']:
+                        delete_path=machines_endpoint+'/'+item['id']+'/delete'
+                        delete_input={'key':secrets.token_hex(16)}
+                        require(request(delete_path,delete_input,admin=True,omit_csrf=True)[0]==403,'Delete bypassed CSRF')
+                        code,requested=request(delete_path,delete_input,admin=True)
+                        require(code==202 and not requested['replayed'],'Delete request failed')
+                        code,replay=request(delete_path,delete_input,admin=True)
+                        require(code==202 and replay['replayed'] and replay['deletion']==requested['deletion'],'Delete request replay changed')
+                        op=item['operation_id']
+                        retained=Path(runtime_fixture.profile['workspace'])/'persistent-disks'/op
+                        result.setdefault('deletion_retained_layout',{})[op]=sorted(str(p.relative_to(retained)) for p in retained.rglob('*'))
+                        runtime_once('delete',op)
+                        require(not retained.exists(),'Deleted disks remain')
+                        tombstone=Path(runtime_fixture.profile['workspace'])/'persistent-deletions'/(op+'.receipt.json')
+                        receipt=json.loads(tombstone.read_text())
+                        require(receipt['runtime_stopped'] and receipt['disks_removed'],'Invalid deletion proof')
+                        code,completion=request('/v1/nodes/commands/deleted',{'receipt':receipt},opener=delivery_client)
+                        require(code==200 and completion['replayed'] and completion['receipt']['resources_released'],'Completion replay did not confirm release')
+                        deletion_file=Path('/var/lib/agents-cloud/service-agent/runtime-deletions')/(op+'.json')
+                        deletion_state=json.loads(deletion_file.read_text());saved_completion=deletion_state.pop('completion')
+                        deletion_file.write_text(json.dumps(deletion_state));deletion_file.chmod(0o600);os.chown(deletion_file,61002,61002)
+                        stop();launch()
+                        runtime_once('delete',op)
+                        require(json.loads(deletion_file.read_text())['completion']==saved_completion,'Lost deletion ACK changed completion')
+                        runtime_once('start',op)
+                        require(not retained.exists() and not (persistent_cgroup/op).exists(),'Deleted runtime relaunched')
+                        deleted.append({'request':requested,'receipt':receipt,'completion':completion})
+                    code,deleted_inventory=request(machines_endpoint)
+                    require(code==200 and all(m['observed_state']=='deleted' for m in deleted_inventory['machines']),'Deleted state not reconciled')
+                    reduced=dict(capacity);reduced.update(vcpus=1,memory_mib=768,disk_mib=768)
+                    require(request('/v1/node-capacities/'+node_id,reduced,admin=True)[0]==204,'Deleted reservations still consume capacity')
+                    code,replacement=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)
+                    require(code==202,'Released capacity cannot be reused')
+                    result['machine_deletion']={'deleted':deleted,'inventory':deleted_inventory,'capacity_reused':True,'replacement':replacement,'terminal_start_replay_no_relaunch':True,'lost_completion_ack_recovered':True}
+                    shutil.copytree(Path(runtime_fixture.profile['workspace'])/'persistent-deletions',report/'persistent-deletion-journal')
                 shutil.copytree(runtime_dir,report/'persistent-runtime-journal')
                 persistent_helper_config.write_bytes(persistent_helper_original)
                 command('systemctl','restart','agents-cloud-helper.service')

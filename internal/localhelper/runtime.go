@@ -60,6 +60,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/delete" {
+		h.serveDelete(w, r)
+		return
+	}
 	media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || e != nil || media != "application/json" {
 		http.Error(w, "invalid runtime request", 400)

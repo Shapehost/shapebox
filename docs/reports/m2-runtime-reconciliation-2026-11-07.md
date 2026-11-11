@@ -1,6 +1,6 @@
 # Runtime reconciliation verification — 11 November 2026
 
-Final source-bound run `service-split-eb9c81f5efd9` passed with verified cleanup and 205 matching VM/local hashes. Fresh race suites and vet passed; timings and retained earlier attempts are below. Final review and PR remain pending. This verifies the scoped reconciliation increment, not the full project.
+Final source-bound run `service-split-eb9c81f5efd9` passed with verified cleanup and 205 matching VM/local hashes. Fresh race suites and vet passed; timings and retained earlier attempts are below. [PR #33](https://github.com/ccycv/agents-cloud/pull/33) merged `1ac16cb`, reviewed `6669943`. This verifies the scoped reconciliation increment, not the full project.
 
 The control plane receives immutable keyed observations bound to operation and command hash, reporting both submitted and effective observed state with `applied` and `reservations_held`. Late running after stopped remains accepted history without revival. Current-running freshness requires a recent observation and heartbeat with valid generation/certificate; it is not physical attestation.
 
@@ -41,7 +41,7 @@ Both restorations were confined to the existing isolated VM; no parent configura
 
 ## Final acceptance and current parent baseline comparison
 
-Final `service-split-eb9c81f5efd9` passed with cleanup and all 205 source hashes matching between VM and local checkout. This supersedes the pending third-attempt status above; earlier failed attempts and the recovered historical result remain separate evidence. Fresh race/vet results above apply to the final tested source. Review and PR remain pending.
+Final `service-split-eb9c81f5efd9` passed with cleanup and all 205 source hashes matching between VM and local checkout. This supersedes the pending third-attempt status above; earlier failed attempts and the recovered historical result remain separate evidence. Fresh race/vet results above apply to the final tested source. Review and merge completed in PR #33.
 
 The read-only parent comparison at `2026-11-11T07:44:44Z` differs from the 6 November baseline: only five of eight baseline containers are currently running, with Redis, PostgreSQL for Askio capacity and the Allv Magic database entries missing as enumerated in the evidence. Only 52 of 55 baseline services are running; `allv-physical-vnc`, `fwupd` and the user-1000 service are missing. Firewall rules also differ from that historical baseline.
 

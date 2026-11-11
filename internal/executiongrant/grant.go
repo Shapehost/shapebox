@@ -21,6 +21,7 @@ import (
 )
 
 const Scope = "linux_machine_start"
+const DeleteScope = "linux_machine_delete"
 const MaxLifetime = 90 * time.Second
 const domain = "agents-cloud/execution-grant/v1\x00"
 
@@ -30,6 +31,7 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	DeleteOperationID    string    `json:"delete_operation_id,omitempty"`
 	Version              int       `json:"version"`
 	Scope                string    `json:"scope"`
 	KeyID                string    `json:"key_id"`
@@ -94,7 +96,7 @@ func keyID(public ed25519.PublicKey) string {
 }
 func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([]byte(domain), raw...) }
 func validPayload(p Payload) bool {
-	return p.Version == 1 && p.Scope == Scope && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
+	return p.Version == 1 && ((p.Scope == Scope && p.DeleteOperationID == "") || (p.Scope == DeleteScope && hex32.MatchString(p.DeleteOperationID))) && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
 }
 func (s *Signer) Sign(commandHash, node, nodeGeneration, operation string, now time.Time) (Grant, error) {
 	var empty Grant
@@ -131,7 +133,31 @@ func VerifyFor(publicKey string, g Grant, commandHash, node, nodeGeneration, ope
 		return e
 	}
 	p := g.Payload
-	if p.CommandSHA256 != commandHash || p.NodeID != node || p.NodeGenerationSHA256 != nodeGeneration || p.OperationID != operation {
+	if p.Scope != Scope || p.CommandSHA256 != commandHash || p.NodeID != node || p.NodeGenerationSHA256 != nodeGeneration || p.OperationID != operation {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func (s *Signer) SignDelete(hash, node, generation, operation, deletion string, now time.Time) (Grant, error) {
+	g, e := s.Sign(hash, node, generation, operation, now)
+	if e != nil {
+		return g, e
+	}
+	g.Payload.Scope = DeleteScope
+	g.Payload.DeleteOperationID = deletion
+	if !validPayload(g.Payload) {
+		return Grant{}, ErrInvalid
+	}
+	g.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(g.Payload)))
+	return g, nil
+}
+func VerifyDeleteFor(public string, g Grant, hash, node, generation, operation, deletion string, now time.Time) error {
+	if e := Verify(public, g, now); e != nil {
+		return e
+	}
+	p := g.Payload
+	if p.Scope != DeleteScope || p.DeleteOperationID != deletion || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
 		return ErrInvalid
 	}
 	return nil

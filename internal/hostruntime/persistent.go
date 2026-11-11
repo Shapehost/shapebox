@@ -129,7 +129,11 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if e = validateProfile(startCtx, m.p); e != nil {
 		return PersistentStatus{}, e
 	}
-	if e = persistentAdmission(m.p, len(history)); e != nil {
+	retained, e := m.retainedCount(history)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	if e = persistentAdmission(m.p, retained); e != nil {
 		return PersistentStatus{}, e
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent")

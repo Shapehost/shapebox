@@ -46,8 +46,12 @@ var commandReceiptsSQL string
 //go:embed 0011_runtime_observations.sql
 var runtimeObservationsSQL string
 
-const Version int64 = 11
-const SHA256 = "5d130c3fe0417fa5a4b04b881aef482a4e24ef6510922d319b54a4a381f70e72"
+//go:embed 0012_machine_deletion.sql
+var machineDeletionSQL string
+
+const Version int64 = 12
+const SHA256 = "37cd2a89eadd4121cb8653742ee374d89353b060603ff42acff5456d931bff97"
+const Version11SHA256 = "5d130c3fe0417fa5a4b04b881aef482a4e24ef6510922d319b54a4a381f70e72"
 const Version10SHA256 = "a0ed867923c75a6e085a83d1ceba63c0c00d84ef9626cdbf03c300047b1b268e"
 const Version9SHA256 = "fd3141c0d6849c5c7b4f624bd05cee4f0e78fec22a62ab55ed6e2b534da22991"
 const Version8SHA256 = "03b8e4fc2b525585fc9ac712fbda58a9d1cc7cb762df8016251e2d1230d14d84"
@@ -73,7 +77,7 @@ type migration struct {
 // calls serialize, and a successful replay verifies all stored identities.
 // The caller's earlier deadline wins; all operations have a 30-second ceiling.
 func Apply(ctx context.Context, db *sql.DB) error {
-	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", Version6SHA256, qualificationSQL}, {7, "node_artifact_policy", Version7SHA256, artifactPolicySQL}, {8, "qualification_retirement", Version8SHA256, retirementSQL}, {9, "machine_admission", Version9SHA256, machineAdmissionSQL}, {10, "command_receipts", Version10SHA256, commandReceiptsSQL}, {11, "runtime_observations", SHA256, runtimeObservationsSQL}})
+	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", Version6SHA256, qualificationSQL}, {7, "node_artifact_policy", Version7SHA256, artifactPolicySQL}, {8, "qualification_retirement", Version8SHA256, retirementSQL}, {9, "machine_admission", Version9SHA256, machineAdmissionSQL}, {10, "command_receipts", Version10SHA256, commandReceiptsSQL}, {11, "runtime_observations", Version11SHA256, runtimeObservationsSQL}, {12, "machine_deletion", SHA256, machineDeletionSQL}})
 }
 
 func apply(ctx context.Context, db *sql.DB, plan []migration) error {

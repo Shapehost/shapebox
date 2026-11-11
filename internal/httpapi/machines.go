@@ -13,8 +13,9 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 	adminQuota := strings.HasPrefix(path, "/v1/project-quotas/")
 	template := path == "/v1/machine-templates"
 	parts := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
+	projectDelete := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 4 && parts[0] != "" && parts[1] == "machines" && parts[2] != "" && parts[3] == "delete"
 	projectMachines := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 2 && parts[0] != "" && parts[1] == "machines"
-	if !adminCapacity && !adminQuota && !template && !projectMachines {
+	if !adminCapacity && !adminQuota && !template && !projectMachines && !projectDelete {
 		return false
 	}
 	if h.machines == nil {
@@ -22,6 +23,19 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	switch {
+	case projectDelete && r.Method == http.MethodPost:
+		var input struct {
+			Key string `json:"key"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		d, replayed, e := h.machines.Delete(r.Context(), actor, parts[0], parts[2], input.Key)
+		if e != nil {
+			machineError(w, e)
+			return true
+		}
+		writeJSON(w, 202, map[string]any{"deletion": d, "replayed": replayed})
 	case adminCapacity && r.Method == http.MethodPost:
 		id := strings.TrimPrefix(path, "/v1/node-capacities/")
 		if id == "" || strings.Contains(id, "/") {

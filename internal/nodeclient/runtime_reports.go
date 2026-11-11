@@ -32,7 +32,7 @@ func (c *Client) runtimeReportsDir() string {
 	return filepath.Join(c.cfg.StateDirectory, "runtime-reports")
 }
 func validReportReceipt(r machines.ObservationReceipt, in machines.RuntimeObservation, command machines.Command) bool {
-	return r.ReportKey == in.ReportKey && r.OperationID == in.OperationID && r.NodeID == command.NodeID && r.CommandSHA == in.CommandSHA256 && r.ReportedState == in.Status.State && (r.ObservedState == "pending" || r.ObservedState == "running" || r.ObservedState == "stopped") && r.MachineID == command.MachineID && !r.ReceivedAt.IsZero() && r.ReservationsHeld
+	return r.ReportKey == in.ReportKey && r.OperationID == in.OperationID && r.NodeID == command.NodeID && r.CommandSHA == in.CommandSHA256 && r.ReportedState == in.Status.State && ((r.ReservationsHeld && (r.ObservedState == "pending" || r.ObservedState == "running" || r.ObservedState == "stopped")) || (!r.ReservationsHeld && !r.Applied && r.ObservedState == "deleted")) && r.MachineID == command.MachineID && !r.ReceivedAt.IsZero()
 }
 func (c *Client) readRuntimeReports(commands map[string]machines.Command) (map[string]runtimeReportState, error) {
 	dir := c.runtimeReportsDir()
@@ -205,6 +205,10 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	deletions, e := c.drainDeletions(ctx, commands, receipts)
+	if e != nil {
+		return e
+	}
 	records, e := c.readRuntimeReports(commands)
 	if e != nil {
 		return e
@@ -227,6 +231,9 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
+		if _, deleted := deletions[id]; deleted {
+			continue
+		}
 		status, e := c.runtimeLookup(ctx, c.cfg.HelperSocket, id)
 		if e != nil {
 			return e

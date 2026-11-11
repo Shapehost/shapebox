@@ -1,0 +1,292 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"math"
+	"time"
+)
+
+type Deletion struct {
+	MachineID         string    `json:"machine_id"`
+	OperationID       string    `json:"operation_id"`
+	CreateOperationID string    `json:"create_operation_id"`
+	NodeID            string    `json:"node_id"`
+	CommandSHA256     string    `json:"command_sha256"`
+	RequestedAt       time.Time `json:"requested_at"`
+}
+type DeleteAuthorization struct {
+	Grant             executiongrant.Grant `json:"grant"`
+	DeleteOperationID string               `json:"delete_operation_id"`
+}
+type DeletionCompletion struct {
+	MachineID         string    `json:"machine_id"`
+	OperationID       string    `json:"operation_id"`
+	CreateOperationID string    `json:"create_operation_id"`
+	NodeID            string    `json:"node_id"`
+	CommandSHA256     string    `json:"command_sha256"`
+	ObservedState     string    `json:"observed_state"`
+	ResourcesReleased bool      `json:"resources_released"`
+	CompletedAt       time.Time `json:"completed_at"`
+}
+
+const deletionColumns = "machine_id,operation_id,create_operation_id,node_id,command_sha256,requested_at"
+
+func scanDeletion(row scanner) (Deletion, error) {
+	var d Deletion
+	e := row.Scan(&d.MachineID, &d.OperationID, &d.CreateOperationID, &d.NodeID, &d.CommandSHA256, &d.RequestedAt)
+	d.RequestedAt = d.RequestedAt.UTC()
+	return d, e
+}
+func (s *Store) Delete(ctx context.Context, actor, project, machine, key string) (Deletion, bool, error) {
+	var empty Deletion
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	hash := sha256.Sum256(raw)
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-delete:"+project+":"+key); e != nil {
+		return empty, false, e
+	}
+	var op string
+	var previous []byte
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM operations WHERE project_id=$1 AND action='machine.delete' AND idempotency_key=$2`, project, key).Scan(&op, &previous)
+	if e == nil {
+		if !bytes.Equal(previous, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		d, e := scanDeletion(tx.QueryRowContext(ctx, `SELECT `+deletionColumns+` FROM machine_deletions WHERE operation_id=$1`, op))
+		if e != nil {
+			return empty, false, e
+		}
+		return d, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrUnauthorized
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if m.ObservedState != "stopped" || m.DesiredState != "running" {
+		return empty, false, ErrConflict
+	}
+	c, e := loadCommand(ctx, tx, m.NodeID, m.OperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	var held bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL)`, machine).Scan(&held); e != nil {
+		return empty, false, e
+	}
+	if !held {
+		return empty, false, ErrConflict
+	}
+	op, e = id()
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.delete',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
+		return empty, false, e
+	}
+	d, e := scanDeletion(tx.QueryRowContext(ctx, `INSERT INTO machine_deletions(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+deletionColumns, machine, op, m.OperationID, m.NodeID, c.SHA256()))
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='deleted' WHERE id=$1`, machine); e != nil {
+		return empty, false, e
+	}
+	payload, _ := json.Marshal(d)
+	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
+		return empty, false, e
+	}
+	return d, false, tx.Commit()
+}
+func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, operation, hash string) (DeleteAuthorization, error) {
+	var empty DeleteAuthorization
+	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
+		return empty, ErrInvalid
+	}
+	if s.signer == nil {
+		return empty, ErrNoCapacity
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return empty, e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, e
+	}
+	c, e := loadCommand(ctx, tx, node, operation)
+	if e != nil {
+		return empty, e
+	}
+	if c.SHA256() != hash {
+		return empty, ErrConflict
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
+	if e != nil {
+		return empty, e
+	}
+	if m.DesiredState != "deleted" || (m.ObservedState != "stopped" && m.ObservedState != "deleted") {
+		return empty, ErrConflict
+	}
+	d, e := scanDeletion(tx.QueryRowContext(ctx, `SELECT `+deletionColumns+` FROM machine_deletions WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
+	if e != nil {
+		return empty, e
+	}
+	if d.CommandSHA256 != hash {
+		return empty, ErrConflict
+	}
+	var status string
+	if e = tx.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1 FOR UPDATE`, d.OperationID).Scan(&status); e != nil {
+		return empty, e
+	}
+	if status != "pending" && !(status == "succeeded" && m.ObservedState == "deleted") {
+		return empty, ErrConflict
+	}
+	g, e := s.signer.SignDelete(hash, node, c.NodeGeneration, operation, d.OperationID, time.Now())
+	if e != nil {
+		return empty, e
+	}
+	return DeleteAuthorization{Grant: g, DeleteOperationID: d.OperationID}, tx.Commit()
+}
+func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r hostruntime.DeleteReceipt) (DeletionCompletion, bool, error) {
+	var empty DeletionCompletion
+	if !r.Valid() {
+		return empty, false, ErrInvalid
+	}
+	raw, _ := json.Marshal(r)
+	hash := sha256.Sum256(raw)
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return empty, false, e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, false, e
+	}
+	c, e := loadCommand(ctx, tx, node, r.OriginalOperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	if c.SHA256() != r.CommandSHA256 {
+		return empty, false, ErrConflict
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
+	if e != nil {
+		return empty, false, e
+	}
+	d, e := scanDeletion(tx.QueryRowContext(ctx, `SELECT `+deletionColumns+` FROM machine_deletions WHERE machine_id=$1 AND operation_id=$2 AND create_operation_id=$3 AND node_id=$4`, m.ID, r.DeleteOperationID, r.OriginalOperationID, node))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if d.CommandSHA256 != r.CommandSHA256 {
+		return empty, false, ErrConflict
+	}
+	var previousHash, previousCompletion []byte
+	if e = tx.QueryRowContext(ctx, `SELECT receipt_sha256,completion FROM machine_deletions WHERE machine_id=$1`, m.ID).Scan(&previousHash, &previousCompletion); e != nil {
+		return empty, false, e
+	}
+	if previousHash != nil {
+		if !bytes.Equal(previousHash, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		if json.Unmarshal(previousCompletion, &empty) != nil {
+			return empty, false, ErrConflict
+		}
+		return empty, true, tx.Commit()
+	}
+	if m.DesiredState != "deleted" || m.ObservedState != "stopped" || m.RuntimeStoppedAt == nil || m.ObservedRevision == math.MaxInt64 {
+		return empty, false, ErrConflict
+	}
+	var priorJSON []byte
+	if e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE machine_id=$1 AND applied_revision=$2`, m.ID, m.ObservedRevision).Scan(&priorJSON); e != nil {
+		return empty, false, e
+	}
+	var prior RuntimeObservation
+	if json.Unmarshal(priorJSON, &prior) != nil || prior.Status.ProfileSHA256 != r.ProfileSHA256 || prior.Status.StoppedAt == nil || r.DeletedAt.Before(*prior.Status.StoppedAt) {
+		return empty, false, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	if r.DeletedAt.After(now.Add(5 * time.Second)) {
+		return empty, false, ErrInvalid
+	}
+	var opStatus string
+	var revision int64
+	if e = tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR UPDATE`, d.OperationID).Scan(&opStatus, &revision); e != nil {
+		return empty, false, e
+	}
+	if opStatus != "pending" || revision > math.MaxInt64-2 {
+		return empty, false, ErrConflict
+	}
+	for _, target := range []string{"running", "succeeded"} {
+		next := revision + 1
+		if _, e = tx.ExecContext(ctx, `UPDATE operations SET status=$2,revision=$3,observed_state=$4 WHERE id=$1`, d.OperationID, target, next, string(raw)); e != nil {
+			return empty, false, e
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status,observed_state) VALUES($1,$2,$3,$4,$5,$6,$7)`, d.OperationID, "delete:"+target, hash[:], revision, next, target, string(raw)); e != nil {
+			return empty, false, e
+		}
+		payload, _ := json.Marshal(map[string]any{"operation_id": d.OperationID, "revision": next, "status": target})
+		if e = observationEvent(ctx, tx, d.OperationID, "operation.transitioned", next, payload); e != nil {
+			return empty, false, e
+		}
+		revision = next
+	}
+	updated, e := tx.ExecContext(ctx, `UPDATE machine_reservations SET released_at=$2 WHERE machine_id=$1 AND node_id=$3 AND released_at IS NULL`, m.ID, now, node)
+	if e != nil {
+		return empty, false, e
+	}
+	n, e := updated.RowsAffected()
+	if e != nil || n != 1 {
+		return empty, false, ErrConflict
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=$2,observed_revision=observed_revision+1 WHERE id=$1`, m.ID, r.DeletedAt); e != nil {
+		return empty, false, e
+	}
+	result := DeletionCompletion{MachineID: m.ID, OperationID: d.OperationID, CreateOperationID: r.OriginalOperationID, NodeID: node, CommandSHA256: r.CommandSHA256, ObservedState: "deleted", ResourcesReleased: true, CompletedAt: now}
+	encoded, _ := json.Marshal(result)
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_deletions SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE machine_id=$1`, m.ID, now, hash[:], string(raw), string(encoded)); e != nil {
+		return empty, false, e
+	}
+	payload, _ := json.Marshal(map[string]any{"machine_id": m.ID, "operation_id": d.OperationID, "observed_state": "deleted", "observed_revision": m.ObservedRevision + 1, "reservations_held": false})
+	if e = observationEvent(ctx, tx, d.OperationID, "machine.runtime_observed", m.ObservedRevision+1, payload); e != nil {
+		return empty, false, e
+	}
+	return result, false, tx.Commit()
+}
