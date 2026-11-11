@@ -18,8 +18,6 @@ import (
 	"time"
 )
 
-const persistentCgroup = "/sys/fs/cgroup/agents-cloud-helper-persistent"
-
 func persistentLock(path string) (*os.File, error) {
 	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
@@ -85,6 +83,7 @@ type persistentSession struct {
 	client                                         *firecracker.Client
 	done                                           chan error
 	netCreated                                     bool
+	cgOwned                                        bool
 	serial                                         *serialBound
 	evidence                                       Evidence
 	stopped                                        bool
@@ -101,6 +100,9 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
+	if _, _, e := verifyDelegatedCgroups(ctx, p); e != nil {
+		return nil, e
+	}
 	b, e := os.ReadFile(persistentCgroup + "/cgroup.subtree_control")
 	if e != nil {
 		return nil, e
@@ -196,7 +198,7 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 			return nil, fmt.Errorf("persistent network setup: %w", e)
 		}
 	}
-	s.command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", base, "--netns", s.ns, "--cgroup-version", "2", "--parent-cgroup", "agents-cloud-helper-persistent", "--cgroup", "memory.max=805306368", "--cgroup", "cpu.max=100000 100000", "--cgroup", "pids.max=64", "--", "--api-sock", "/api.socket")
+	s.command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", base, "--netns", s.ns, "--", "--api-sock", "/api.socket")
 	s.command.Env = []string{}
 	s.command.Stdout = s.serial
 	s.command.Stderr = s.serial
@@ -204,7 +206,18 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	if e = s.command.Start(); e != nil {
+	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id)
+	s.cgOwned = created
+	if createErr != nil {
+		return nil, createErr
+	}
+	if e = bindRuntimeCgroup(s.command, cgFile); e != nil {
+		cgFile.Close()
+		return nil, e
+	}
+	e = s.command.Start()
+	cgFile.Close()
+	if e != nil {
 		return nil, e
 	}
 	s.done = make(chan error, 1)
@@ -377,8 +390,13 @@ func (s *persistentSession) Stop() error {
 			return e
 		}
 	}
-	if e := os.Remove(s.cg); e != nil && !os.IsNotExist(e) {
-		return e
+	if s.cgOwned {
+		if e := os.Remove(s.cg); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+		s.cgOwned = false
+	} else if _, e := os.Lstat(s.cg); !os.IsNotExist(e) {
+		return ErrRecoveryRequired
 	}
 	if s.jail != "" {
 		for _, name := range []string{"root.ext4", "data.ext4"} {

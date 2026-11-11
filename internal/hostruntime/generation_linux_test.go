@@ -35,11 +35,12 @@ func TestCPUGenerationIgnoresFrequencyButBindsFeatures(t *testing.T) {
 }
 func TestObserveHostGenerationStable(t *testing.T) {
 	p, _ := fixture(t)
-	a, e := observeHostGeneration(context.Background(), p)
+	verify := func(context.Context, Profile) (uint64, uint64, error) { return 10, 20, nil }
+	a, e := observeHostGenerationWithCgroups(context.Background(), p, verify)
 	if e != nil {
 		t.Fatal(e)
 	}
-	b, e := observeHostGeneration(context.Background(), p)
+	b, e := observeHostGenerationWithCgroups(context.Background(), p, verify)
 	if e != nil || a.hash() != b.hash() || !a.valid() {
 		t.Fatal("unstable live host generation", a, b, e)
 	}

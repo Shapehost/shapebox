@@ -25,17 +25,15 @@ class ManagedSmoke:
         self.evidence={}
         self.network_before=network_state() if restricted_network else None
         self.root=Path('/var/lib/agents-cloud/runs')/('managed-'+ident)
-        self.cgroup=Path('/sys/fs/cgroup/agents-cloud-helper-smoke')
+        self.cgroup_root=Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service')
+        self.cgroup=self.cgroup_root/'smoke'
         self.owned=False;self.cg_owned=False
         self.guest=guest
     def prepare(self):
-        require(not self.root.exists() and not self.cgroup.exists(),'Runtime fixture already exists')
-        require({'cpu','memory','pids'}.issubset(set(Path('/sys/fs/cgroup/cgroup.subtree_control').read_text().split())),'VM parent cgroup controllers require prior provisioning')
+        require(not self.root.exists(),'Runtime fixture already exists')
         require(shutil.disk_usage(self.root.parent).free>4*1024**3,'Insufficient runtime space')
         require(digest('/usr/bin/busybox')==BUSYBOX_SHA,'BusyBox pin mismatch')
         self.root.mkdir(mode=0o700);self.owned=True
-        self.cgroup.mkdir();self.cg_owned=True
-        (self.cgroup/'cgroup.subtree_control').write_text('+cpu +memory +pids')
         tree=self.root/'tree'
         for name in ['bin','dev','proc','sys','data','etc']:(tree/name).mkdir(parents=True)
         shutil.copyfile('/usr/bin/busybox',tree/'bin/busybox');(tree/'bin/busybox').chmod(0o755)
@@ -56,7 +54,7 @@ class ManagedSmoke:
         def artifact(path):return {'path':str(path),'sha256':digest(path)}
         kernel=Path('/var/lib/agents-cloud/artifacts/vmlinux-6.1.155')
         require(digest(kernel)=='e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2','Kernel pin mismatch')
-        self.profile={'version':1,'workspace':str(workspace),'uid':61001,'gid':61001,'firecracker':artifact(self.root/'firecracker-v1.16.0-x86_64'),'jailer':artifact(self.root/'jailer-v1.16.0-x86_64'),'kernel':artifact(kernel),'rootfs':artifact(self.root/'root.ext4'),'data_disk':artifact(self.root/'data.ext4')}
+        self.profile={'version':1,'cgroup_root':str(self.cgroup_root),'workspace':str(workspace),'uid':61001,'gid':61001,'firecracker':artifact(self.root/'firecracker-v1.16.0-x86_64'),'jailer':artifact(self.root/'jailer-v1.16.0-x86_64'),'kernel':artifact(kernel),'rootfs':artifact(self.root/'root.ext4'),'data_disk':artifact(self.root/'data.ext4')}
         if self.restricted_network:self.profile['restricted_network']=True
         path=self.root/'profile.json';path.write_text(json.dumps(self.profile));path.chmod(0o600)
         return str(path)
@@ -137,7 +135,7 @@ class ManagedSmoke:
         if operations.exists():shutil.copytree(operations,report/'runtime-operations')
         for runs in (self.root/'runtime/runs',self.root/'runtime/qualification/runs'):
             require(not runs.exists() or not list(runs.iterdir()),'Runtime ownership unresolved; retaining fixture')
-        if self.cg_owned:self.cgroup.rmdir()
+        if self.cgroup.exists():require(not any(p.is_dir() for p in self.cgroup.iterdir()),'Delegated smoke child remains; retaining fixture')
         if self.network_before is not None:
             require(network_state()==self.network_before,"Lab networking changed after runtime cleanup; retaining fixture")
         shutil.rmtree(self.root)

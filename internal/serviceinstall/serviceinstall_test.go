@@ -144,3 +144,18 @@ func TestReplayCannotOmitArtifactHashOrWidenMode(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperOwnsDelegationAndNodeRemainsUnprivileged(t *testing.T) {
+	p := fixturePlan()
+	if !strings.Contains(p.HelperUnit, "\nDelegate=cpu memory pids\n") || strings.Contains(p.HelperUnit, "DelegateSubgroup=") {
+		t.Fatal("missing portable explicit delegation")
+	}
+	if strings.Contains(p.NodeUnit, "\nDelegate=") || !strings.Contains(p.NodeUnit, "ProtectControlGroups=yes") {
+		t.Fatal("node gained cgroup authority")
+	}
+	p.HelperUnit = strings.ReplaceAll(p.HelperUnit, "Delegate=cpu memory pids", "Delegate=yes")
+	p.Digest = planHash(p)
+	if ValidatePlan(p) == nil {
+		t.Fatal("unreviewed delegation expansion accepted")
+	}
+}

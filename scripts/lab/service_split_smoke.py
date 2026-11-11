@@ -256,6 +256,21 @@ def main():
         finally:sentinel.unlink();foreign.rmdir()
         applied = True
         command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
+        if runtime_fixture is not None:
+            delegated=runtime_fixture.cgroup_root
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and not (delegated/'persistent').is_dir():time.sleep(.1)
+            observed={}
+            for name in ('','smoke','persistent'):
+                path=delegated/name
+                require(path.is_dir(),'Delegated cgroup path missing')
+                controllers=set((path/'cgroup.subtree_control').read_text().split())
+                require({'cpu','memory','pids'}.issubset(controllers),'Delegated controllers missing')
+                observed[name or 'root']=sorted(controllers)
+            control_group=subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=ControlGroup','--value'],text=True,timeout=10).strip()
+            require(str(delegated)=='/sys/fs/cgroup'+control_group,'Systemd delegated path mismatch')
+            require(not (delegated/'cgroup.procs').read_text().strip(),'Delegated root contains processes')
+            result['delegated_cgroups']={'root':str(delegated),'controllers':observed,'control_group':control_group,'harness_root_controller_writes':False}
         result['plan_sha256'] = plan['plan_sha256']
         result['unit_sha256'] = hashlib.sha256(unit_path.read_bytes()).hexdigest()
         def unit_pid():
@@ -438,9 +453,9 @@ def main():
                 pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'])
                 require(len(pub)==44,'Unexpected Ed25519 public key encoding')
                 private('runtime-trust.json',json.dumps({'node_id':node_id,'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}))
-                persistent_cgroup=Path('/sys/fs/cgroup/agents-cloud-helper-persistent')
-                require(not persistent_cgroup.exists(),'Persistent cgroup parent already exists')
-                persistent_cgroup.mkdir();(persistent_cgroup/'cgroup.subtree_control').write_text('+cpu +memory +pids')
+                persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
+                require(persistent_cgroup.is_dir(),'Delegated persistent parent missing')
+                require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Delegated persistent parent occupied')
                 persistent_helper_config=Path('/etc/agents-cloud-services/helper.json')
                 persistent_helper_original=persistent_helper_config.read_bytes()
                 helper_cfg=json.loads(persistent_helper_original);helper_cfg['runtime_trust_file']=str(work/'runtime-trust.json')
@@ -1056,6 +1071,11 @@ def main():
             if journal.exists():shutil.copytree(journal,report/'install-journal')
             try:
                 command('systemctl','stop','agents-cloud-node.service',check=False)
+                if result.get('passed') and runtime_fixture is not None:
+                    for name in ('smoke','persistent'):
+                        path=runtime_fixture.cgroup_root/name
+                        require(path.is_dir() and not any(p.is_dir() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
+                    result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
                 command('systemctl','stop','agents-cloud-helper.service',check=False)
                 if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
                 for unit in [unit_path,helper_unit]:
@@ -1081,9 +1101,9 @@ def main():
             except BaseException as error:failures.append(str(error))
         if persistent_cgroup is not None:
             try:
-                require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
+                require(not persistent_cgroup.exists() or not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
                 require(not any(p.name.startswith(('ac-persistent-','ac-qualification-')) for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
-                persistent_cgroup.rmdir()
+                # The delegated unit subtree is owned and removed by systemd, never this fixture.
             except BaseException as error:
                 persistent_runtime_safe=False;failures.append(str(error))
         if runtime_fixture is not None:
