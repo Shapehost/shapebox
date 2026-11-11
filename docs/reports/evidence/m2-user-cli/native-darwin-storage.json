@@ -1,0 +1,9 @@
+{
+  "platform": "darwin-arm64",
+  "native_command_started": true,
+  "unauthenticated_session_rejected": true,
+  "state_dir_mode": "0o700",
+  "lock_mode": "0o600",
+  "binary_sha256": "9da2dd9d42ed7d05abf0108c0dca8e7ac4bca7aada764406b4559101cb7ef4e8",
+  "network_lifecycle_tested": false
+}

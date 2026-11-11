@@ -46,8 +46,11 @@ def main():
     parser.add_argument('--running-delete',action='store_true')
     parser.add_argument('--concurrent-runtime',action='store_true')
     parser.add_argument('--browser-machine-ui',action='store_true')
+    parser.add_argument('--user-cli',action='store_true')
     options=parser.parse_args()
     if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
+    if options.user_cli and not options.concurrent_runtime:parser.error('--user-cli requires concurrent runtime')
+    if options.user_cli and options.browser_machine_ui:parser.error('--user-cli and --browser-machine-ui are mutually exclusive')
     if options.concurrent_runtime and not options.running_delete:parser.error('--concurrent-runtime requires running delete')
     if options.running_delete and not options.cold_restart:parser.error('--running-delete requires cold restart')
     if options.cold_restart and not options.lifecycle_controller:parser.error('--cold-restart requires lifecycle controller')
@@ -819,8 +822,7 @@ def main():
                                 code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 result['concurrent_runtime']['helper_shutdown_two_children_cleaned']=True
                                 result['concurrent_runtime']['helper_restart_no_resurrection']=True
-                                if options.browser_machine_ui:
-                                    from browser_machine_fixture import hold_browser_session
+                                if options.browser_machine_ui or options.user_cli:
                                     viewer_id,other_project=secrets.token_hex(16),secrets.token_hex(16)
                                     sql("INSERT INTO "+schema+".auth_users(id,email,password_hash) SELECT '"+viewer_id+"','viewer-lab@example.test',password_hash FROM "+schema+".auth_users WHERE email='node-lab@example.test'; INSERT INTO "+schema+".project_memberships(project_id,user_id,role) VALUES('"+project+"','"+viewer_id+"','viewer'); INSERT INTO "+schema+".projects(id,name) VALUES('"+other_project+"','Empty browser project'); INSERT INTO "+schema+".project_memberships(project_id,user_id,role) SELECT '"+other_project+"',id,'owner' FROM "+schema+".auth_users WHERE email='node-lab@example.test'")
                                     private('browser-identities.json',json.dumps({'viewer_email':'viewer-lab@example.test','other_project_id':other_project}))
@@ -843,8 +845,14 @@ def main():
                                         if json.loads(browser_state.read_text()).get('qualification',{}).get('accepted'):break
                                         time.sleep(.25)
                                     else:raise RuntimeError('Fresh browser qualification failed')
-                                    result['browser_fresh_qualification']=True
-                                    result['browser_runtime']=hold_browser_session(work,report,origin,browser_password,project,network_template['template']['id'],request,guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
+                                    if options.browser_machine_ui:
+                                        from browser_machine_fixture import hold_browser_session
+                                        result['browser_fresh_qualification']=True
+                                        result['browser_runtime']=hold_browser_session(work,report,origin,browser_password,project,network_template['template']['id'],request,guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
+                                    else:
+                                        from user_cli_fixture import run_user_cli
+                                        result['user_cli_fresh_qualification']=True
+                                        result['user_cli']=run_user_cli(work,report,origin,browser_password,project,network_template['template']['id'],other_project,BIN/'vmctl',guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
                                     command('systemctl','stop','agents-cloud-node.service')
                                     code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 shutil.copytree(roots,report/'fleet-journal')
