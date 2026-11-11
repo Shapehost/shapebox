@@ -1,0 +1,26 @@
+{
+  "id": "operation-events-6b7f9d9b0e7b",
+  "passed": true,
+  "scope": "actual control-plane TLS SSE protocol with synthetic transactional operation fixtures; no microVM/runtime proof",
+  "source_sha256": "276592a99e62ac68aaa6042f145672688c3121de6368855baf51fd4dfc9f3ccd",
+  "binary_sha256": {
+    "control-plane": "384bed550853dce5a4539f5bd954674c120981935572daa60251e17a04e39eba",
+    "vmctl": "b720844f9c7a6ed70e143dd0db177f72b059e2f6c22214fbd294c09f750f4ccd"
+  },
+  "actual_process_restart": true,
+  "exact_resume_revisions": [
+    0,
+    1,
+    2
+  ],
+  "terminal_eof": true,
+  "duplicate_and_cross_scope_denied": true,
+  "rollback_invisible": true,
+  "pending_stream_seconds": 60.0,
+  "pending_heartbeats": 10,
+  "production_write_timeout_extended": true,
+  "auth_revocation_closed": true,
+  "outbox_dispatch_unchanged": true,
+  "cleanup_verified": true,
+  "total_seconds": 62.658
+}
