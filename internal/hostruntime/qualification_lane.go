@@ -1,0 +1,307 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+// QualificationReserve is an explicit administrator allocation outside tenant
+// limits. CPU is an entitlement within the host's existing outer cgroup caps.
+type QualificationReserve struct {
+	VCPUs     int64 `json:"vcpus"`
+	MemoryMiB int64 `json:"memory_mib"`
+	DiskMiB   int64 `json:"disk_mib"`
+}
+
+func (r QualificationReserve) Valid() bool {
+	return r.VCPUs == 1 && r.MemoryMiB == 768 && r.DiskMiB == 768
+}
+
+type qualificationLane struct {
+	profile  Profile
+	reserve  QualificationReserve
+	blocked  bool
+	done     chan struct{}
+	capacity func(string, int64, int64) error
+	residue  func(context.Context, Profile) error
+}
+
+func laneJournalClean(ctx context.Context, p Profile) error {
+	runs := filepath.Join(p.Workspace, "runs")
+	if st, e := os.Lstat(runs); e == nil {
+		if !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+			return ErrRecoveryRequired
+		}
+		entries, e := os.ReadDir(runs)
+		if e != nil || len(entries) != 0 {
+			return ErrRecoveryRequired
+		}
+	} else if !os.IsNotExist(e) {
+		return ErrRecoveryRequired
+	}
+	dir := filepath.Join(p.Workspace, "operations")
+	if _, e := os.Lstat(dir); os.IsNotExist(e) {
+		return nil
+	} else if e != nil {
+		return ErrRecoveryRequired
+	}
+	_, e := scanJournal(ctx, dir, false, true)
+	return e
+}
+func laneWorkspace(p Profile) (Profile, error) {
+	lane := p
+	lane.Workspace = filepath.Join(p.Workspace, "qualification")
+	lane.PersistentNetworkMode = "restricted_ipv4_egress"
+	lane.networkWorkspace = p.Workspace
+	lane.qualificationNetwork = true
+	if e := os.Mkdir(lane.Workspace, 0700); e != nil && !os.IsExist(e) {
+		return lane, e
+	}
+	if e := trusted(lane.Workspace, true); e != nil {
+		return lane, e
+	}
+	st, e := os.Lstat(lane.Workspace)
+	if e != nil || st.Mode().Perm() != 0700 {
+		return lane, ErrRecoveryRequired
+	}
+	if e = syncDir(p.Workspace); e != nil {
+		return lane, e
+	}
+	return lane, nil
+}
+
+// EnableQualificationLane must run during helper setup before serving requests.
+// It keeps the original workspace exclusion lease for this fleet owner's life.
+// Generation, smoke, lookup and fencing must all use the returned real profile.
+func (f *PersistentFleet) EnableQualificationLane(reserve QualificationReserve) (Profile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var empty Profile
+	if f.closed || f.qualification != nil || !qualificationConfigurationFits(f.p, f.limits, reserve, int64(runtime.NumCPU())) {
+		return empty, ErrInvalid
+	}
+	if e := f.acquireRuntime(); e != nil {
+		return empty, e
+	}
+	// Switching journals must not hide an incomplete legacy smoke.
+	if e := laneJournalClean(f.ctx, f.p); e != nil {
+		return empty, e
+	}
+	p, e := laneWorkspace(f.p)
+	if e != nil {
+		return empty, e
+	}
+	if e = qualificationArtifactsFit(p, reserve.DiskMiB); e != nil {
+		return empty, e
+	}
+	lane := &qualificationLane{profile: p, reserve: reserve}
+	f.qualification = lane
+	// Uncertain lane history blocks starts/qualification, but startup deliberately
+	// succeeds so the owner can still inspect/stop/delete existing tenant guests.
+	lane.blocked = lane.clean(f.ctx) != nil
+	return p, nil
+}
+func qualificationArtifactsFit(p Profile, diskMiB int64) error {
+	total := int64(160 << 20) // bounded journal (128MiB), probe files and metadata.
+	for _, a := range []Artifact{p.Firecracker, p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+		st, e := os.Stat(a.Path)
+		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 512<<20 {
+			return ErrRecoveryRequired
+		}
+		total += st.Size()
+	}
+	if total > diskMiB<<20 {
+		return ErrBusy
+	}
+	return nil
+}
+func (f *PersistentFleet) qualificationCapacity(active, retained int64) error {
+	if f.qualification != nil {
+		if f.qualification.blocked {
+			return ErrRecoveryRequired
+		}
+		if f.qualification.done == nil {
+			ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+			e := f.qualification.clean(ctx)
+			cancel()
+			if e != nil {
+				f.qualification.blocked = true
+				return e
+			}
+		}
+		active++
+		retained++
+	}
+	check := fleetHostCapacity
+	if f.qualification != nil && f.qualification.capacity != nil {
+		check = f.qualification.capacity
+	}
+	return check(f.p.Workspace, active, retained)
+}
+func (f *PersistentFleet) RunQualification(ctx context.Context, id string, policy PolicyObserver) (Receipt, error) {
+	return f.runQualification(ctx, id, policy, func(ctx context.Context, p Profile, id string, policy PolicyObserver) (Receipt, error) {
+		return RunWithPolicy(ctx, p, id, policy)
+	})
+}
+func (f *PersistentFleet) runQualification(ctx context.Context, id string, policy PolicyObserver, execute func(context.Context, Profile, string, PolicyObserver) (Receipt, error)) (Receipt, error) {
+	f.mu.Lock()
+	var empty Receipt
+	lane := f.qualification
+	if f.closed || lane == nil || !operationPattern.MatchString(id) || policy == nil {
+		f.mu.Unlock()
+		return empty, ErrInvalid
+	}
+	if lane.done != nil {
+		f.mu.Unlock()
+		return empty, ErrBusy
+	}
+	if lane.blocked {
+		f.mu.Unlock()
+		return empty, ErrRecoveryRequired
+	}
+	if old, e := f.legacyQualification(id); e != nil {
+		f.mu.Unlock()
+		return empty, e
+	} else if old != nil {
+		f.mu.Unlock()
+		return empty, ErrGenerationConflict
+	}
+	entries, e := f.entries()
+	if e != nil {
+		f.mu.Unlock()
+		return empty, e
+	}
+	active, retained, e := f.usage(entries)
+	if e == nil {
+		e = f.qualificationCapacity(active, retained)
+	}
+	if e != nil {
+		f.mu.Unlock()
+		return empty, e
+	}
+	lane.done = make(chan struct{})
+	done := lane.done
+	p := lane.profile
+	f.mu.Unlock()
+	runCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(f.ctx, cancel)
+	var receipt Receipt
+	runErr := lane.clean(runCtx)
+	if runErr == nil {
+		receipt, runErr = execute(runCtx, p, id, policy)
+	}
+	stop()
+	cancel()
+	journalErr := f.finishQualification(p, lane, done)
+	return receipt, errors.Join(runErr, journalErr)
+}
+
+// legacyQualification is called only while f.mu and its original workspace
+// exclusion lease are held. Completed legacy receipts remain recoverable, never
+// valid for the new lane generation; unfinished legacy history is never hidden.
+func (f *PersistentFleet) legacyQualification(id string) (*Receipt, error) {
+	dir := filepath.Join(f.p.Workspace, "operations")
+	if _, e := os.Lstat(dir); os.IsNotExist(e) {
+		return nil, nil
+	} else if e != nil {
+		return nil, e
+	}
+	journal, e := scanJournal(f.ctx, dir, false, true)
+	if e != nil {
+		return nil, e
+	}
+	if _, ok := journal.Fences[id]; ok {
+		return nil, ErrFenced
+	}
+	if receipt, ok := journal.Receipts[id]; ok {
+		return &receipt, nil
+	}
+	return nil, nil
+}
+func (f *PersistentFleet) LookupQualification(ctx context.Context, id string) (Receipt, error) {
+	f.mu.Lock()
+	if f.closed || f.qualification == nil {
+		f.mu.Unlock()
+		return Receipt{}, ErrInvalid
+	}
+	p := f.qualification.profile
+	old, e := f.legacyQualification(id)
+	f.mu.Unlock()
+	if e != nil {
+		return Receipt{}, e
+	}
+	if old != nil {
+		return *old, nil
+	}
+	return Lookup(ctx, p, id)
+}
+func (f *PersistentFleet) FenceQualification(ctx context.Context, id string) (FenceReceipt, error) {
+	return f.fenceQualification(ctx, id, func(ctx context.Context, p Profile, id string) (FenceReceipt, error) {
+		if e := validateInspectionProfile(p); e != nil {
+			return FenceReceipt{}, e
+		}
+		return fence(ctx, p, id, func(profile Profile) error { return qualificationFenceResidue(ctx, profile, id) })
+	})
+}
+func (f *PersistentFleet) fenceQualification(ctx context.Context, id string, execute func(context.Context, Profile, string) (FenceReceipt, error)) (FenceReceipt, error) {
+	f.mu.Lock()
+	if f.closed || f.qualification == nil || !operationPattern.MatchString(id) {
+		f.mu.Unlock()
+		return FenceReceipt{}, ErrInvalid
+	}
+	lane := f.qualification
+	if lane.done != nil {
+		f.mu.Unlock()
+		return FenceReceipt{}, ErrBusy
+	}
+	old, e := f.legacyQualification(id)
+	p := lane.profile
+	if e != nil {
+		f.mu.Unlock()
+		return FenceReceipt{}, e
+	}
+	if old != nil {
+		f.mu.Unlock()
+		return FenceReceipt{}, ErrOperationConflict
+	}
+	lane.done = make(chan struct{})
+	done := lane.done
+	f.mu.Unlock()
+	runCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(f.ctx, cancel)
+	receipt, runErr := execute(runCtx, p, id)
+	stop()
+	cancel()
+	journalErr := f.finishQualification(p, lane, done)
+	return receipt, errors.Join(runErr, journalErr)
+}
+func (f *PersistentFleet) finishQualification(p Profile, lane *qualificationLane, done chan struct{}) error {
+	cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	journalErr := lane.clean(cleanCtx)
+	cleanCancel()
+	f.mu.Lock()
+	lane.blocked = journalErr != nil
+	lane.done = nil
+	close(done)
+	f.mu.Unlock()
+	return journalErr
+}
+
+func (l *qualificationLane) clean(ctx context.Context) error {
+	if e := laneJournalClean(ctx, l.profile); e != nil {
+		return e
+	}
+	check := qualificationIdleResidue
+	if l.residue != nil {
+		check = l.residue
+	}
+	return check(ctx, l.profile)
+}
+
+func qualificationConfigurationFits(p Profile, limits FleetLimits, reserve QualificationReserve, cpus int64) bool {
+	return reserve.Valid() && limits.Valid() && p.RestrictedNetwork && limits.VCPUs+reserve.VCPUs <= cpus && !(p.UID >= limits.UIDBase && p.UID < limits.UIDBase+1024) && !(p.GID >= limits.GIDBase && p.GID < limits.GIDBase+1024)
+}

@@ -147,7 +147,7 @@ func poolBase(c poolClaim) poolClaim {
 	return c
 }
 func (c poolClaim) valid() bool {
-	return c.Version == 1 && operationPattern.MatchString(c.ID) && c.Namespace == "ac-persistent-"+c.ID && c.Slot >= 1 && c.Slot <= persistentNetworkSlots && digestPattern.MatchString(c.Owner) && !c.CreatedAt.IsZero() && poolInterfacePattern.MatchString(c.Uplink)
+	return c.Version == 1 && operationPattern.MatchString(c.ID) && validPoolNamespace(c.ID, c.Namespace) && c.Slot >= 1 && c.Slot <= persistentNetworkSlots && digestPattern.MatchString(c.Owner) && !c.CreatedAt.IsZero() && poolInterfacePattern.MatchString(c.Uplink)
 }
 func readPool(workspace string) (map[string]poolEntry, error) {
 	out := map[string]poolEntry{}
@@ -385,6 +385,13 @@ func poolOverlap(p netip.Prefix) bool {
 	return p.Addr().Is4() && p.Bits() != 0 && (p.Overlaps(netip.MustParsePrefix("10.252.0.0/24")) || p.Overlaps(netip.MustParsePrefix("10.253.0.0/24")))
 }
 func (n *PersistentNetwork) preflight(ctx context.Context, entries map[string]poolEntry, owner string) (uplink string, err error) {
+	return n.preflightInventory(ctx, entries, owner, true)
+}
+
+// preflightInventory validates shared kernel ownership without mutating it.
+// checkCandidate is false only for idle qualification inspection, which has no
+// newly created namespace. Setup always uses preflight and checks its candidate.
+func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[string]poolEntry, owner string, checkCandidate bool) (uplink string, err error) {
 	stage := "forwarding"
 	defer func() {
 		if err != nil {
@@ -503,6 +510,11 @@ func (n *PersistentNetwork) preflight(ctx context.Context, entries map[string]po
 			return "", ErrRecoveryRequired
 		}
 		identityByName[link.Name] = link
+		if strings.HasPrefix(link.Name, "acpo") || strings.HasPrefix(link.Name, "acpi") {
+			if _, known := ownedLinks[link.Name]; !known {
+				return "", ErrRecoveryRequired
+			}
+		}
 		if link.Name == n.net.outer || link.Name == n.net.inner {
 			return "", ErrRecoveryRequired
 		}
@@ -590,6 +602,9 @@ func (n *PersistentNetwork) preflight(ctx context.Context, entries map[string]po
 			continue
 		}
 		return "", ErrRecoveryRequired
+	}
+	if !checkCandidate {
+		return uplink, nil
 	}
 	// The caller supplies a newly owned namespace; any pre-existing policy or
 	// interface beyond loopback is uncertainty, not something to overwrite.

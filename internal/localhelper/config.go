@@ -12,13 +12,14 @@ import (
 )
 
 type Config struct {
-	RuntimeCapacity     *hostruntime.FleetLimits `json:"runtime_capacity,omitempty"`
-	RuntimeTrustFile    string                   `json:"runtime_trust_file,omitempty"`
-	SmokeProfileFile    string                   `json:"smoke_profile_file,omitempty"`
-	SocketPath          string                   `json:"socket_path"`
-	AllowedUID          *uint32                  `json:"allowed_uid"`
-	SocketGID           uint32                   `json:"socket_gid"`
-	PreflightConfigFile string                   `json:"preflight_config_file"`
+	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
+	RuntimeCapacity      *hostruntime.FleetLimits          `json:"runtime_capacity,omitempty"`
+	RuntimeTrustFile     string                            `json:"runtime_trust_file,omitempty"`
+	SmokeProfileFile     string                            `json:"smoke_profile_file,omitempty"`
+	SocketPath           string                            `json:"socket_path"`
+	AllowedUID           *uint32                           `json:"allowed_uid"`
+	SocketGID            uint32                            `json:"socket_gid"`
+	PreflightConfigFile  string                            `json:"preflight_config_file"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -41,6 +42,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
+	if c.QualificationReserve != nil && (!c.QualificationReserve.Valid() || c.RuntimeCapacity == nil) {
+		return errors.New("qualification reserve requires fixed dedicated budget and fleet capacity")
+	}
 	if c.RuntimeCapacity != nil && (!c.RuntimeCapacity.Valid() || c.RuntimeTrustFile == "") {
 		return errors.New("runtime capacity requires valid limits and runtime trust")
 	}

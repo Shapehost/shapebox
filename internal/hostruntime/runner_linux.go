@@ -41,6 +41,9 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	}
 	cg := filepath.Join(cgroupParent, id)
 	namespace := "ac-smoke-" + id
+	if p.qualificationNetwork {
+		namespace = "ac-qualification-" + id
+	}
 	nsPath := "/run/netns/" + namespace
 	runs := filepath.Join(p.Workspace, "runs")
 	if err = os.Mkdir(runs, 0700); err != nil && !os.IsExist(err) {
@@ -63,6 +66,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	pidfd := -1
 	netCreated := false
 	var network *smokeNetwork
+	var poolNetwork *PersistentNetwork
 	processStarted := false
 	serial := &serialBound{}
 	defer func() {
@@ -106,6 +110,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		if clean {
 			cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
 			defer stop()
+			if poolNetwork != nil {
+				if e := poolNetwork.Close(cleanupCtx); e != nil {
+					clean = false
+				}
+			}
 			if network != nil {
 				if e := network.cleanup(cleanupCtx); e != nil {
 					clean = false
@@ -113,6 +122,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			}
 			if netCreated && clean {
 				if e := fixedCommand(cleanupCtx, "netns", "delete", namespace); e != nil {
+					clean = false
+				}
+			}
+			if poolNetwork != nil && clean {
+				if e := poolNetwork.VerifyGone(cleanupCtx); e != nil {
 					clean = false
 				}
 			}
@@ -188,8 +202,16 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	}
 	netCreated = true
 	if p.RestrictedNetwork {
-		network = newSmokeNetwork(id, namespace)
-		if err = network.setup(ctx, p.UID); err != nil {
+		if p.qualificationNetwork {
+			poolNetwork, err = NewPersistentNetwork(p.networkWorkspace, id, namespace)
+			if err == nil {
+				err = poolNetwork.Setup(ctx, p.UID)
+			}
+		} else {
+			network = newSmokeNetwork(id, namespace)
+			err = network.setup(ctx, p.UID)
+		}
+		if err != nil {
 			return evidence, err
 		}
 	}
@@ -242,7 +264,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, err
 	}
 	if p.RestrictedNetwork {
-		if err = client.ConfigureNetwork(ctx, firecracker.NetworkInterface{IfaceID: "eth0", HostDevName: "tap0", GuestMAC: "06:00:0a:fa:00:02"}); err != nil {
+		mac := "06:00:0a:fa:00:02"
+		if poolNetwork != nil {
+			mac = poolNetwork.GuestConfig().MAC
+		}
+		if err = client.ConfigureNetwork(ctx, firecracker.NetworkInterface{IfaceID: "eth0", HostDevName: "tap0", GuestMAC: mac}); err != nil {
 			return evidence, err
 		}
 	}
@@ -274,8 +300,15 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, errors.New("guest block probe failed")
 	}
 	evidence.BlockProbeVerified = true
-	if network != nil {
-		evidence.Network, err = network.probe(ctx, vsock)
+	if network != nil || poolNetwork != nil {
+		if poolNetwork != nil {
+			evidence.Network, err = poolNetwork.Probe(ctx, vsock)
+			if err == nil && !persistentNetworkPassed(evidence.Network) {
+				err = ErrRecoveryRequired
+			}
+		} else {
+			evidence.Network, err = network.probe(ctx, vsock)
+		}
 		if err != nil {
 			return evidence, err
 		}

@@ -47,7 +47,9 @@ def main():
     parser.add_argument('--concurrent-runtime',action='store_true')
     parser.add_argument('--browser-machine-ui',action='store_true')
     parser.add_argument('--user-cli',action='store_true')
+    parser.add_argument('--fleet-qualification',action='store_true')
     options=parser.parse_args()
+    if options.fleet_qualification and (not options.concurrent_runtime or options.browser_machine_ui or options.user_cli):parser.error('--fleet-qualification requires concurrent runtime and excludes UI/CLI fixtures')
     if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
     if options.user_cli and not options.concurrent_runtime:parser.error('--user-cli requires concurrent runtime')
     if options.user_cli and options.browser_machine_ui:parser.error('--user-cli and --browser-machine-ui are mutually exclusive')
@@ -855,6 +857,29 @@ def main():
                                         result['user_cli']=run_user_cli(work,report,origin,browser_password,project,network_template['template']['id'],other_project,BIN/'vmctl',guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
                                     command('systemctl','stop','agents-cloud-node.service')
                                     code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
+                                if options.fleet_qualification:
+                                    # Retire old-profile pending work before changing the trusted
+                                    # qualification workspace. No tenant remains at this boundary.
+                                    original_lane_unit=unit_path.read_text()
+                                    recovery_lane_unit=original_lane_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+                                    require(recovery_lane_unit!=original_lane_unit,'Lane recovery unit replacement failed')
+                                    try:
+                                        unit_path.write_text(recovery_lane_unit);command('systemctl','daemon-reload')
+                                        command('systemctl','start','agents-cloud-node.service')
+                                    finally:
+                                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                                        unit_path.write_text(original_lane_unit);command('systemctl','daemon-reload')
+                                    lane_state=Path('/var/lib/agents-cloud/service-agent/identity.json')
+                                    require(not json.loads(lane_state.read_text()).get('qualification'),'Old-profile recovery incomplete')
+                                    helper_cfg['qualification_reserve']={'vcpus':1,'memory_mib':768,'disk_mib':768}
+                                    persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
+                                    command('systemctl','restart','agents-cloud-helper.service')
+                                    command('systemctl','start','agents-cloud-node.service')
+                                    from fleet_qualification_fixture import run_fleet_qualification
+                                    result['fleet_qualification']=run_fleet_qualification(report,lane_state,machines_endpoint,network_template['template']['id'],persistent_cgroup,request,guest_exec,await_machine)
+                                    command('systemctl','stop','agents-cloud-node.service')
+                                    shutil.copytree(Path(runtime_fixture.profile['workspace'])/'qualification'/'operations',report/'fleet-qualification-journal')
+                                    code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 shutil.copytree(roots,report/'fleet-journal')
                         finally:
                             command('systemctl','stop','agents-cloud-node.service',check=False)
@@ -1032,16 +1057,18 @@ def main():
                 command('systemctl','daemon-reload')
                 command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
             except BaseException as error:failures.append(str(error))
-        if runtime_fixture is not None:
-            diagnostic_root=Path(runtime_fixture.profile['workspace'])
-            for pattern in ('fleet/*/persistent/*.json','persistent-network/*.json','fleet/*.json'):
-                for source in diagnostic_root.glob(pattern):
-                    destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
-                    destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
+        if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
+            try:
+                diagnostic_root=Path(runtime_fixture.profile['workspace'])
+                for pattern in ('fleet/*/persistent/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
+                    for source in diagnostic_root.glob(pattern):
+                        destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
+                        destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
+            except BaseException as error:failures.append(str(error))
         if persistent_cgroup is not None:
             try:
                 require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
-                require(not any(p.name.startswith('ac-persistent-') for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
+                require(not any(p.name.startswith(('ac-persistent-','ac-qualification-')) for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
                 persistent_cgroup.rmdir()
             except BaseException as error:
                 persistent_runtime_safe=False;failures.append(str(error))
