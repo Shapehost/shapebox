@@ -1,0 +1,249 @@
+package userclient
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Watch consumes lifecycle notifications, but only operation GET determines
+// status. A new process starts at revision zero; no history gaps are skipped.
+func (c *Client) Watch(ctx context.Context, project, operation string, interval time.Duration, emit func(json.RawMessage) error) error {
+	if interval < time.Second || interval > 30*time.Second {
+		return errors.New("watch interval must be 1..30 seconds")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("watch requires a bounded context")
+	}
+	refresh := func() (bool, error) {
+		if e := ctx.Err(); e != nil {
+			return false, e
+		}
+		var data json.RawMessage
+		var e error
+		for {
+			data, e = c.Get(ctx, project, "operation", operation)
+			if e == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			var api *APIError
+			if !errors.Is(e, errReadTransport) && !(errors.As(e, &api) && (api.Status == 429 || api.Status >= 500)) {
+				return false, e
+			}
+			if e = eventBackoff(ctx, interval); e != nil {
+				return false, e
+			}
+		}
+		var op struct{ Status string }
+		if json.Unmarshal(data, &op) != nil {
+			return false, errors.New("invalid operation")
+		}
+		switch op.Status {
+		case "pending", "running", "succeeded", "failed", "canceled":
+		default:
+			return false, errors.New("unknown operation status")
+		}
+		if e = emit(data); e != nil {
+			return false, e
+		}
+		if e = ctx.Err(); e != nil {
+			return false, e
+		}
+		if op.Status == "succeeded" {
+			return true, nil
+		}
+		if op.Status == "failed" || op.Status == "canceled" {
+			return true, errors.New("operation ended: " + op.Status)
+		}
+		return false, nil
+	}
+	done, e := refresh()
+	if done || e != nil {
+		return e
+	}
+	cursor := ""
+	revision := int64(-1)
+	for {
+		done, e = c.consumeEvents(ctx, project, operation, &cursor, &revision, refresh)
+		if done {
+			return e
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var api *APIError
+		if e != nil && (!errors.Is(e, errEventTransport) && !(errors.As(e, &api) && (api.Status == 429 || api.Status >= 500))) {
+			return e
+		}
+		done, e = refresh()
+		if done || e != nil {
+			return e
+		}
+		if e = eventBackoff(ctx, interval); e != nil {
+			return e
+		}
+	}
+}
+
+var errReadTransport = errors.New("API read transport interrupted")
+
+func eventBackoff(ctx context.Context, interval time.Duration) error {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+var errEventTransport = errors.New("operation event connection interrupted")
+
+func (c *Client) consumeEvents(ctx context.Context, project, operation string, cursor *string, revision *int64, refresh func() (bool, error)) (bool, error) {
+	if e := c.authenticated(); e != nil {
+		return false, e
+	}
+	streamCtx, cancel := context.WithTimeout(ctx, 70*time.Second)
+	defer cancel()
+	req, e := http.NewRequestWithContext(streamCtx, "GET", c.cfg.Origin+"/v1/projects/"+project+"/operations/"+operation+"/events", nil)
+	if e != nil {
+		return false, errors.New("invalid event request")
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Origin", c.cfg.Origin)
+	if *cursor != "" {
+		req.Header.Set("Last-Event-ID", *cursor)
+	}
+	req.AddCookie(&http.Cookie{Name: c.cookieName(), Value: c.session.Cookie})
+	client := *c.http
+	client.Timeout = 0
+	response, e := client.Do(req)
+	if e != nil {
+		return false, errEventTransport
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		if response.StatusCode == 401 {
+			if e = c.clearSession(); e != nil {
+				return false, errors.New("session rejected and local invalidation failed")
+			}
+		}
+		data, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		var result struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(data, &result)
+		if !codePattern.MatchString(result.Error) {
+			result.Error = "event_request_failed"
+		}
+		if response.StatusCode == 409 {
+			return false, fmt.Errorf("operation event history rejected; cursor was not reset: %w", &APIError{response.StatusCode, result.Error})
+		}
+		return false, &APIError{response.StatusCode, result.Error}
+	}
+	if strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]) != "text/event-stream" {
+		return false, errors.New("invalid operation event content type")
+	}
+	return readOperationEvents(response.Body, project, operation, cursor, revision, refresh)
+}
+
+func readOperationEvents(body io.Reader, project, operation string, cursor *string, revision *int64, refresh func() (bool, error)) (bool, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 2049), 2049)
+	id, event, data := "", "", ""
+	size, frames := 0, 0
+	prefix := "v1:" + base64.RawURLEncoding.EncodeToString([]byte(project)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(operation)) + ":"
+	for scanner.Scan() {
+		line := scanner.Text()
+		size += len(line) + 1
+		if size > 2048 {
+			return false, errors.New("operation event frame exceeds bound")
+		}
+		if line == "" {
+			if id != "" || event != "" || data != "" {
+				frames++
+				if frames > 64 {
+					return false, errors.New("operation event batch exceeds bound")
+				}
+				if event != "operation" || !strings.HasPrefix(id, prefix) {
+					return false, errors.New("invalid scoped operation event")
+				}
+				suffix := strings.TrimPrefix(id, prefix)
+				rev, e := strconv.ParseInt(suffix, 10, 64)
+				if e != nil || rev < 0 || strconv.FormatInt(rev, 10) != suffix {
+					return false, errors.New("invalid operation event cursor")
+				}
+				var notification struct {
+					OperationID string    `json:"operation_id"`
+					Type        string    `json:"type"`
+					Revision    int64     `json:"revision"`
+					CreatedAt   time.Time `json:"created_at"`
+				}
+				if json.Unmarshal([]byte(data), &notification) != nil || notification.OperationID != operation || notification.Revision != rev || notification.CreatedAt.IsZero() || (rev == 0 && notification.Type != "operation.requested") || (rev > 0 && notification.Type != "operation.transitioned") {
+					return false, errors.New("invalid operation notification")
+				}
+				if id != *cursor {
+					if rev != *revision+1 {
+						return false, errors.New("operation event history gap; watch stopped without resetting cursor")
+					}
+					done, e := refresh()
+					if e != nil || done {
+						return done, e
+					}
+					*cursor = id
+					*revision = rev
+				}
+			}
+			id, event, data = "", "", ""
+			size = 0
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		field, value, found := strings.Cut(line, ":")
+		if !found {
+			return false, errors.New("invalid operation event field")
+		}
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "id":
+			if id != "" {
+				return false, errors.New("duplicate event id")
+			}
+			id = value
+		case "event":
+			if event != "" {
+				return false, errors.New("duplicate event type")
+			}
+			event = value
+		case "data":
+			if data != "" {
+				return false, errors.New("duplicate event data")
+			}
+			data = value
+		default:
+			return false, errors.New("unsupported operation event field")
+		}
+	}
+	if scanner.Err() != nil {
+		if errors.Is(scanner.Err(), bufio.ErrTooLong) {
+			return false, errors.New("operation event line exceeds bound")
+		}
+		return false, errEventTransport
+	}
+	// An unfinished frame has not been consumed; reconnect from the last complete one.
+	return false, nil
+}
