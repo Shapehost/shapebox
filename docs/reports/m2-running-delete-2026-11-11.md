@@ -1,6 +1,6 @@
 # Running-machine deletion verification — 11 November 2026
 
-Final [run service-split-8400aeb18dbc](evidence/m2-running-delete/service-split-8400aeb18dbc.json) passed with verified cleanup and all 237 [source hashes](evidence/m2-running-delete/tested-source-sha256.json) matching. Review/PR remain pending. This verifies bounded running-machine stop→delete orchestration, not complete M2.
+Final [run service-split-8400aeb18dbc](evidence/m2-running-delete/service-split-8400aeb18dbc.json) passed with verified cleanup and all 237 [source hashes](evidence/m2-running-delete/tested-source-sha256.json) matching. Implemented in [PR #37](https://github.com/ccycv/agents-cloud/pull/37); exact final review and merge status are recorded on the PR. This verifies bounded running-machine stop→delete orchestration, not complete M2.
 
 The `--running-delete` mode used a real generation-3 running guest after cold restart. With only the node-agent stopped, Delete intent was persisted; premature delete authorization and cold start were denied. Control-plane/node-agent restart then completed automatic stop→delete and replay. The helper's stopped-only cleanup boundary and exact-proof reservation release remain intact; pending/unknown ownership still fails closed.
 
