@@ -379,3 +379,5 @@ M1-06 remains IN_PROGRESS. Scheduler admission/reconciliation, qualification rec
 2026-11-11: Final cold restart live `service-split-8e8d3c5138c9` passed cleanup. [Report](reports/m2-cold-restart-2026-11-11.md). Final affectedrace machines35.241 s/nodeclient6.529 s/helper6.325 s/HTTP4.919 s, fullvet andfourbuilds passed. Evidence export/hashmatching and exact finalreview/PR still to be recorded; no broad milestone closure.
 
 2026-11-11: Cold restart final [8e8d3c5138c9](reports/m2-cold-restart-2026-11-11.md) evidence finalized with235 exact hashes, three-generation root/data persistence, new boots, compute release/reuse and stale proof/snapshot checks. Fresh parent containers/services/firewall unchanged. Final race/vet/fourbuilds passed; review/PR pending. No full milestone closure.
+
+2026-11-11: Cold restart submitted as [PR #36](https://github.com/ccycv/agents-cloud/pull/36). Code review found no blocking issues; exact final commit review and merge state are recorded on the PR. Source-bound lab evidence is complete for this bounded increment; M0–M7 remain open.

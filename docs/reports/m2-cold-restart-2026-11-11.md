@@ -1,6 +1,6 @@
 # Cold restart and compute accounting verification — 11 November 2026
 
-Final [run service-split-8e8d3c5138c9](evidence/m2-cold-restart/service-split-8e8d3c5138c9.json) passed with verified cleanup. All 235 entries in the [source manifest](evidence/m2-cold-restart/tested-source-sha256.json) matched exactly. Final review/PR remain pending; this is bounded same-node cold restart, not full M2 completion.
+Final [run service-split-8e8d3c5138c9](evidence/m2-cold-restart/service-split-8e8d3c5138c9.json) passed with verified cleanup. All 235 entries in the [source manifest](evidence/m2-cold-restart/tested-source-sha256.json) matched exactly. Implemented in [PR #36](https://github.com/ccycv/agents-cloud/pull/36); final review and merge status are recorded on the PR; this is bounded same-node cold restart, not full M2 completion.
 
 ## Actual lifecycle and accounting
 
