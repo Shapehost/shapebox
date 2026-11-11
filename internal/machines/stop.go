@@ -145,7 +145,7 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if e != nil {
 		return empty, e
 	}
-	if m.CurrentOperationID != operation || m.DesiredState != "stopped" || (m.ObservedState != "running" && m.ObservedState != "stopped") {
+	if m.CurrentOperationID != operation || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || (m.ObservedState != "running" && m.ObservedState != "stopped") {
 		return empty, ErrConflict
 	}
 	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
@@ -218,7 +218,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 		}
 		return empty, true, tx.Commit()
 	}
-	if m.CurrentOperationID != c.OperationID || m.DesiredState != "stopped" || m.ObservedState != "stopped" {
+	if m.CurrentOperationID != c.OperationID || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || m.ObservedState != "stopped" {
 		return empty, false, ErrConflict
 	}
 	var priorJSON []byte

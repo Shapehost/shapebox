@@ -104,13 +104,10 @@ func TestDeletionAuthorizationReceiptAndRelease(t *testing.T) {
 		t.Fatal("revoked replay accepted", e)
 	}
 }
-func TestDeletionRejectsRunningAndUnboundReceipt(t *testing.T) {
+func TestDeletionRejectsPendingAndUnboundReceipt(t *testing.T) {
 	s, db, ctx, cert, c := observationFixture(t)
-	if _, _, e := s.ObserveRuntime(ctx, cert, runtimeReport(c, "running", true)); e != nil {
-		t.Fatal(e)
-	}
 	if _, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "key"); !errors.Is(e, ErrConflict) {
-		t.Fatal("running delete admitted", e)
+		t.Fatal("pending delete admitted", e)
 	}
 	var n int
 	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM operations WHERE action='machine.delete'`).Scan(&n); e != nil || n != 0 {

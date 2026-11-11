@@ -86,14 +86,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
-	if m.ObservedState != "stopped" || (m.DesiredState != "running" && m.DesiredState != "stopped") {
-		return empty, false, ErrConflict
-	}
-	var unfinishedStop bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL)`, machine).Scan(&unfinishedStop); e != nil {
-		return empty, false, e
-	}
-	if unfinishedStop {
+	if (m.ObservedState != "running" && m.ObservedState != "stopped") || (m.DesiredState != "running" && m.DesiredState != "stopped") {
 		return empty, false, ErrConflict
 	}
 	c, e := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
@@ -113,6 +106,33 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.delete',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
+	}
+	// Serialize with user stop requests on the locked machine head. The stop
+	// operation remains independently replayable while deletion owns desired state.
+	if m.ObservedState == "running" {
+		var existing string
+		e = tx.QueryRowContext(ctx, `SELECT operation_id FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2`, m.ID, m.CurrentOperationID).Scan(&existing)
+		if errors.Is(e, sql.ErrNoRows) {
+			stopID, err := id()
+			if err != nil {
+				return empty, false, err
+			}
+			stopRaw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": op})
+			stopHash := sha256.Sum256(stopRaw)
+			if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.stop',$3,$4,$5)`, stopID, project, "delete:"+op, stopHash[:], string(stopRaw)); e != nil {
+				return empty, false, e
+			}
+			stop, e := scanStop(tx.QueryRowContext(ctx, `INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+stopColumns, m.ID, stopID, m.CurrentOperationID, m.NodeID, c.SHA256()))
+			if e != nil {
+				return empty, false, e
+			}
+			payload, _ := json.Marshal(stop)
+			if e = observationEvent(ctx, tx, stopID, "operation.requested", 0, payload); e != nil {
+				return empty, false, e
+			}
+		} else if e != nil {
+			return empty, false, e
+		}
 	}
 	d, e := scanDeletion(tx.QueryRowContext(ctx, `INSERT INTO machine_deletions(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+deletionColumns, machine, op, m.CurrentOperationID, m.NodeID, c.SHA256()))
 	if e != nil {
@@ -159,6 +179,13 @@ func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, ope
 		return empty, e
 	}
 	if m.CurrentOperationID != operation || m.DesiredState != "deleted" || (m.ObservedState != "stopped" && m.ObservedState != "deleted") {
+		return empty, ErrConflict
+	}
+	var unfinished bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2 AND completed_at IS NULL)`, m.ID, operation).Scan(&unfinished); e != nil {
+		return empty, e
+	}
+	if unfinished {
 		return empty, ErrConflict
 	}
 	d, e := scanDeletion(tx.QueryRowContext(ctx, `SELECT `+deletionColumns+` FROM machine_deletions WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
@@ -235,6 +262,13 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		return empty, true, tx.Commit()
 	}
 	if m.CurrentOperationID != c.OperationID || m.DesiredState != "deleted" || m.ObservedState != "stopped" || m.RuntimeStoppedAt == nil || m.ObservedRevision == math.MaxInt64 {
+		return empty, false, ErrConflict
+	}
+	var unfinished bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2 AND completed_at IS NULL)`, m.ID, c.OperationID).Scan(&unfinished); e != nil {
+		return empty, false, e
+	}
+	if unfinished {
 		return empty, false, ErrConflict
 	}
 	var priorJSON []byte

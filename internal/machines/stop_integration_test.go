@@ -32,9 +32,6 @@ func TestStopDesiredAuthorityCompletionAndConservativeReservations(t *testing.T)
 	if _, _, e = s.Stop(ctx, "operator", "project", c.MachineID, "another"); !errors.Is(e, ErrConflict) {
 		t.Fatal(e)
 	}
-	if _, _, e = s.Delete(ctx, "operator", "project", c.MachineID, "delete-early"); !errors.Is(e, ErrConflict) {
-		t.Fatal("delete superseded incomplete stop", e)
-	}
 	desired, e = s.Desired(ctx, cert, c.OperationID, c.SHA256())
 	if e != nil || desired.DesiredState != "stopped" || desired.DesiredRevision != 1 || desired.StopOperationID != d.OperationID {
 		t.Fatal(desired, e)
