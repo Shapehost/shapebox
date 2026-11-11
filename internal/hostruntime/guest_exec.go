@@ -1,0 +1,378 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const guestExecLimit = 1024
+
+type guestExecActivity struct {
+	id     string
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+type guestExecBackend interface {
+	Exec(context.Context, guestprotocol.Request) (guestprotocol.Response, error)
+}
+type guestExecIntent struct {
+	Version          int       `json:"version"`
+	ExecID           string    `json:"exec_id"`
+	CommandSHA256    string    `json:"command_sha256"`
+	StartOperationID string    `json:"start_operation_id"`
+	StartedAt        time.Time `json:"started_at"`
+	RetainUntil      time.Time `json:"retain_until"`
+}
+
+func execRead(path string, out any) error {
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	var st unix.Stat_t
+	if e = unix.Fstat(fd, &st); e != nil {
+		return e
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > 65536 {
+		return ErrRecoveryRequired
+	}
+	raw := make([]byte, st.Size)
+	if _, e = file.ReadAt(raw, 0); e != nil && len(raw) > 0 {
+		return e
+	}
+	if e = decode(raw, out); e != nil {
+		return ErrRecoveryRequired
+	}
+	return file.Sync()
+}
+func execDirectory(workspace string) (string, error) {
+	if e := trusted(workspace, true); e != nil {
+		return "", e
+	}
+	dir := filepath.Join(workspace, "guest-exec")
+	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return "", e
+	}
+	if e := trusted(dir, true); e != nil {
+		return "", e
+	}
+	st, e := os.Lstat(dir)
+	if e != nil || st.Mode().Perm() != 0700 {
+		return "", ErrRecoveryRequired
+	}
+	return dir, syncDir(workspace)
+}
+
+// Intent/hash tombstones are permanent within a bounded per-owner journal. A
+// missing result never authorizes another send. Retrieval expires at RetainUntil.
+// Physical output removal occurs on journal access or the 30-second sweep of an
+// instantiated live manager. Offline or uninstantiated owners can retain files
+// until their next access; this is not a universal physical-deletion deadline.
+// Removal first publishes a durable tombstone.
+func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error) {
+	file, e := os.Open(dir)
+	if e != nil {
+		return nil, e
+	}
+	defer file.Close()
+	entries, e := file.ReadDir(guestExecLimit*3 + 1)
+	if e != nil && !errors.Is(e, io.EOF) {
+		return nil, e
+	}
+	if len(entries) > guestExecLimit*3 {
+		return nil, ErrRecoveryRequired
+	}
+	intents := map[string]guestExecIntent{}
+	for _, entry := range entries {
+		parts := strings.Split(entry.Name(), ".")
+		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "result" && parts[1] != "expired") {
+			return nil, ErrRecoveryRequired
+		}
+		if parts[1] == "intent" {
+			var in guestExecIntent
+			if e = execRead(filepath.Join(dir, entry.Name()), &in); e != nil {
+				return nil, e
+			}
+			if in.Version != 1 || in.ExecID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !operationPattern.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
+				return nil, ErrRecoveryRequired
+			}
+			intents[in.ExecID] = in
+		}
+	}
+	if len(intents) > guestExecLimit {
+		return nil, ErrRecoveryRequired
+	}
+	for _, entry := range entries {
+		parts := strings.Split(entry.Name(), ".")
+		in, ok := intents[parts[0]]
+		if !ok {
+			return nil, ErrRecoveryRequired
+		}
+		if parts[1] != "intent" {
+			var r guestexec.Result
+			if e = execRead(filepath.Join(dir, entry.Name()), &r); e != nil {
+				return nil, e
+			}
+			if r.Version != 1 || r.ExecID != in.ExecID || r.CommandSHA256 != in.CommandSHA256 || r.CompletedAt.IsZero() || len(r.Stdout)+len(r.Stderr) > guestexec.MaxOutputBytes {
+				return nil, ErrRecoveryRequired
+			}
+		}
+	}
+	for _, in := range intents {
+		if !now.Before(in.RetainUntil) {
+			if _, e = execExpire(dir, in); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return intents, nil
+}
+func execExpire(dir string, in guestExecIntent) (guestexec.Result, error) {
+	var r guestexec.Result
+	path := filepath.Join(dir, in.ExecID+".expired.json")
+	e := execRead(path, &r)
+	if os.IsNotExist(e) {
+		r = guestexec.Result{Version: 1, ExecID: in.ExecID, CommandSHA256: in.CommandSHA256, Status: "rejected", ErrorCode: "result_expired", StartedAt: in.StartedAt, CompletedAt: in.RetainUntil}
+		e = writeExclusive(dir, filepath.Base(path), r)
+	}
+	if e != nil {
+		return r, e
+	}
+	if r.Version != 1 || r.ExecID != in.ExecID || r.CommandSHA256 != in.CommandSHA256 || r.Status != "rejected" || r.ErrorCode != "result_expired" || !r.StartedAt.Equal(in.StartedAt) || !r.CompletedAt.Equal(in.RetainUntil) || r.ExitCode != nil || r.TimedOut || r.Canceled || r.Truncated || len(r.Stdout)+len(r.Stderr) != 0 {
+		return r, ErrRecoveryRequired
+	}
+	result := filepath.Join(dir, in.ExecID+".result.json")
+	if _, e = os.Lstat(result); e == nil {
+		var old guestexec.Result
+		if e = execRead(result, &old); e != nil {
+			return r, e
+		}
+		if e = os.Remove(result); e != nil {
+			return r, e
+		}
+	} else if !os.IsNotExist(e) {
+		return r, e
+	}
+	return r, syncDir(dir)
+}
+func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g executiongrant.Grant, public string) (guestexec.Result, error) {
+	var empty guestexec.Result
+	hash, e := c.SHA256()
+	if e != nil {
+		return empty, e
+	}
+	if e = executiongrant.VerifyExecFor(public, g, hash, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, c.ExecID, time.Now().UTC()); e != nil {
+		return empty, e
+	}
+	m.mu.Lock()
+	if m.closed || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return empty, ErrRecoveryRequired
+	}
+	if m.execActive != nil {
+		select {
+		case <-m.execActive.done:
+			m.execActive = nil
+		default:
+			m.mu.Unlock()
+			return empty, ErrBusy
+		}
+	}
+	// With a live runtime its existing flock protects the journal. Historical
+	// replay temporarily takes the same flock and cannot adopt a running VM.
+	var temporary *os.File
+	if m.lock == nil {
+		temporary, e = persistentLock(m.p.Workspace)
+		if e != nil {
+			m.mu.Unlock()
+			return empty, e
+		}
+		defer temporary.Close()
+	}
+	dir, e := execDirectory(m.p.Workspace)
+	if e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	records, e := execInventory(dir, time.Now().UTC())
+	if e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	if in, ok := records[c.ExecID]; ok {
+		if in.CommandSHA256 != hash || in.StartOperationID != c.StartOperationID || !in.RetainUntil.Equal(c.ExpiresAt.Add(guestexec.ResultLifetime)) {
+			m.mu.Unlock()
+			return empty, ErrProfileConflict
+		}
+		if !time.Now().Before(in.RetainUntil) {
+			r, e := execExpire(dir, in)
+			m.mu.Unlock()
+			return r, e
+		}
+		var r guestexec.Result
+		e = execRead(filepath.Join(dir, c.ExecID+".result.json"), &r)
+		if os.IsNotExist(e) {
+			r = guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, Status: "unknown", ErrorCode: "intent_without_result", StartedAt: in.StartedAt, CompletedAt: time.Now().UTC()}
+			e = writeExclusive(dir, c.ExecID+".result.json", r)
+		}
+		if e == nil {
+			e = r.ValidateFor(c)
+		}
+		if e == nil {
+			e = syncDir(dir)
+		}
+		m.mu.Unlock()
+		return r, e
+	}
+	if e = c.ValidateAt(time.Now().UTC()); e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	if len(records) >= guestExecLimit {
+		m.mu.Unlock()
+		return empty, ErrBusy
+	}
+	backend, ok := m.session.(guestExecBackend)
+	if !ok || m.active.State != "running" || m.active.OperationID != c.StartOperationID || m.active.CommandSHA256 != c.StartCommandSHA256 || m.lock == nil {
+		m.mu.Unlock()
+		return empty, ErrProfileConflict
+	}
+	if _, e = m.inspectLocked(ctx); e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	if e = executiongrant.VerifyExecFor(public, g, hash, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, c.ExecID, time.Now().UTC()); e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	if e = c.ValidateAt(time.Now().UTC()); e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	started := time.Now().UTC()
+	in := guestExecIntent{1, c.ExecID, hash, c.StartOperationID, started, c.ExpiresAt.Add(guestexec.ResultLifetime)}
+	if e = writeExclusive(dir, c.ExecID+".intent.json", in); e != nil {
+		m.mu.Unlock()
+		return empty, e
+	}
+	end := started.Add(time.Duration(c.TimeoutMS)*time.Millisecond + 2*time.Second)
+	if c.ExpiresAt.Before(end) {
+		end = c.ExpiresAt
+	}
+	if g.Payload.ExpiresAt.Before(end) {
+		end = g.Payload.ExpiresAt
+	}
+	run, cancel := context.WithDeadline(ctx, end)
+	stop := context.AfterFunc(m.ctx, cancel)
+	activity := &guestExecActivity{c.ExecID, cancel, make(chan struct{})}
+	m.execActive = activity
+	m.mu.Unlock()
+	defer func() { stop(); cancel(); close(activity.done) }()
+	uid, gid := uint32(guestexec.GuestUID), uint32(guestexec.GuestGID)
+	response, runErr := backend.Exec(run, guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: append([]string{}, c.Argv...), Env: append([]string{}, c.Env...), Cwd: c.Cwd, UID: &uid, GID: &gid, TimeoutMS: c.TimeoutMS, MaxOutputBytes: c.MaxOutputBytes}})
+	r := guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
+	if runErr == nil && response.Version == 1 && response.ID == c.ExecID && response.Error == "" && response.Exec != nil {
+		v := response.Exec
+		r.Status = "completed"
+		r.ErrorCode = ""
+		r.ExitCode = &v.ExitCode
+		r.Stdout = v.Stdout
+		r.Stderr = v.Stderr
+		r.TimedOut = v.TimedOut
+		r.Canceled = v.Canceled
+		r.Truncated = v.Truncated
+		if r.ValidateFor(c) != nil {
+			r = guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
+		}
+	}
+	if e = writeExclusive(dir, c.ExecID+".result.json", r); e != nil {
+		return empty, e
+	}
+	return r, nil
+}
+func (f *PersistentFleet) Exec(ctx context.Context, c guestexec.Command, g executiongrant.Grant, public string) (guestexec.Result, error) {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return guestexec.Result{}, ErrRecoveryRequired
+	}
+	m, entry, e := f.lookup(c.StartOperationID)
+	f.mu.Unlock()
+	if e != nil {
+		return guestexec.Result{}, e
+	}
+	if entry.CommandSHA256 != c.StartCommandSHA256 {
+		return guestexec.Result{}, ErrProfileConflict
+	}
+	return m.Exec(ctx, c, g, public)
+}
+
+// Called with the lifecycle mutex held. The executor publishes its result and
+// closes done without taking that mutex, so cancellation cannot deadlock Stop.
+func (m *PersistentManager) cancelGuestExec() error {
+	if m.execActive == nil {
+		return nil
+	}
+	m.execActive.cancel()
+	select {
+	case <-m.execActive.done:
+		m.execActive = nil
+		return nil
+	case <-time.After(2 * time.Second):
+		if m.session != nil {
+			_ = m.session.Stop()
+		}
+		return ErrRecoveryRequired
+	}
+}
+func (m *PersistentManager) guestExecPending() bool {
+	if m.execActive == nil {
+		return false
+	}
+	select {
+	case <-m.execActive.done:
+		m.execActive = nil
+		return false
+	default:
+		return true
+	}
+}
+func (m *PersistentManager) guestExecSweep() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-ticker.C:
+			m.mu.Lock()
+			if !m.guestExecPending() {
+				dir := filepath.Join(m.p.Workspace, "guest-exec")
+				if _, e := os.Lstat(dir); e == nil {
+					var lock *os.File
+					if m.lock == nil {
+						lock, e = persistentLock(m.p.Workspace)
+					}
+					if e == nil {
+						_, _ = execInventory(dir, time.Now().UTC())
+					}
+					if lock != nil {
+						lock.Close()
+					}
+				}
+			}
+			m.mu.Unlock()
+		}
+	}
+}

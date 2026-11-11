@@ -48,8 +48,10 @@ def main():
     parser.add_argument('--browser-machine-ui',action='store_true')
     parser.add_argument('--user-cli',action='store_true')
     parser.add_argument('--fleet-qualification',action='store_true')
+    parser.add_argument('--guest-exec',action='store_true')
     options=parser.parse_args()
     if options.fleet_qualification and (not options.concurrent_runtime or options.browser_machine_ui or options.user_cli):parser.error('--fleet-qualification requires concurrent runtime and excludes UI/CLI fixtures')
+    if options.guest_exec and not options.concurrent_runtime:parser.error('--guest-exec requires concurrent runtime')
     if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
     if options.user_cli and not options.concurrent_runtime:parser.error('--user-cli requires concurrent runtime')
     if options.user_cli and options.browser_machine_ui:parser.error('--user-cli and --browser-machine-ui are mutually exclusive')
@@ -764,6 +766,18 @@ def main():
                                 roots=Path(runtime_fixture.profile['workspace'])/'fleet'
                                 def fleet_status(vm):return json.loads((roots/vm['operation_id']/'persistent'/(vm['current_operation_id']+'.started.json')).read_text())
                                 statuses=[fleet_status(vm) for vm in pair]
+                                if options.guest_exec:
+                                    from guest_exec_fixture import run as run_guest_exec
+                                    def agent_exec_request(socket, path, body, timeout):
+                                        require(socket == '/run/agents-cloud-helper/helper.sock' and path == '/v1/linux-runtime/exec' and len(body) <= 65536, 'Invalid private exec fixture transport')
+                                        def demote_exec():
+                                            os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
+                                        response=subprocess.run(['/usr/bin/curl','--silent','--show-error','--max-time',str(timeout),'--unix-socket',socket,'-H','Content-Type: application/json','--data-binary','@-','--write-out','\n%{http_code}','http://localhost'+path],input=body,capture_output=True,timeout=timeout+2,preexec_fn=demote_exec,env={'PATH':'/usr/bin:/bin','LANG':'C'})
+                                        require(response.returncode == 0, 'Private exec helper transport failed')
+                                        payload,code=response.stdout.rsplit(b'\n',1)
+                                        return int(code),payload
+                                    commands=[json.loads((Path('/var/lib/agents-cloud/service-agent/command-inbox')/(vm['current_operation_id']+'.command.json')).read_text()) for vm in pair]
+                                    result['guest_exec']=run_guest_exec(work=work,agent_request=agent_exec_request,project_id=project,start_commands=commands)
                                 require(len({st['evidence']['runtime_uid'] for st in statuses})==2,'Concurrent guests share jailer UID')
                                 for st in statuses:
                                     require(st['network_mode']=='restricted_ipv4_egress' and st['evidence']['network']['dns'] and st['evidence']['network']['tcp_443'] and st['evidence']['network']['counters'].get('inter_vm_drops',0)>0,'Persistent network proof incomplete')

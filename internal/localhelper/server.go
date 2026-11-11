@@ -169,6 +169,7 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 	if c.QualificationReserve != nil {
 		runtimeSlots = make(chan struct{}, 4)
 	}
+	execSlots := make(chan struct{}, 2)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		admission.Lock()
 		if shuttingDown {
@@ -184,6 +185,19 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			var runtime *runtimeHandler
 			if len(runtimes) > 0 {
 				runtime = runtimes[0]
+			}
+			// Guest commands have their own small gate so bounded execution cannot
+			// consume every lifecycle slot and prevent stop/delete cancellation.
+			if r.URL.Path == "/v1/linux-runtime/exec" {
+				select {
+				case execSlots <- struct{}{}:
+					defer func() { <-execSlots }()
+				default:
+					http.Error(w, "exec busy", 503)
+					return
+				}
+				runtime.ServeHTTP(w, r)
+				return
 			}
 			select {
 			case runtimeSlots <- struct{}{}:

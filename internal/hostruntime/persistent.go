@@ -27,16 +27,17 @@ type persistentBackend interface {
 	Stop() error
 }
 type PersistentManager struct {
-	mu       sync.Mutex
-	ctx      context.Context
-	cancel   context.CancelFunc
-	p        Profile
-	session  persistentBackend
-	active   PersistentStatus
-	lock     *os.File
-	closed   bool
-	closeErr error
-	done     chan struct{}
+	execActive *guestExecActivity
+	mu         sync.Mutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	p          Profile
+	session    persistentBackend
+	active     PersistentStatus
+	lock       *os.File
+	closed     bool
+	closeErr   error
+	done       chan struct{}
 }
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {
@@ -45,6 +46,7 @@ func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentMan
 	}
 	ctx, cancel := context.WithCancel(serviceCtx)
 	m := &PersistentManager{ctx: ctx, cancel: cancel, p: p, done: make(chan struct{})}
+	go m.guestExecSweep()
 	go func() {
 		<-ctx.Done()
 		m.mu.Lock()
@@ -75,6 +77,9 @@ func (m *PersistentManager) Close() error {
 func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.session == nil && m.guestExecPending() {
+		return PersistentStatus{}, ErrBusy
+	}
 	if !operationPattern.MatchString(id) || !digestPattern.MatchString(commandSHA256) {
 		return PersistentStatus{}, ErrInvalid
 	}
@@ -271,6 +276,9 @@ func (m *PersistentManager) historicalLocked(id string) (PersistentStatus, error
 	return r, nil
 }
 func (m *PersistentManager) stopLocked() error {
+	if e := m.cancelGuestExec(); e != nil {
+		return e
+	}
 	if m.session == nil {
 		return nil
 	}
