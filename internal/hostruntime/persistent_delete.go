@@ -30,6 +30,9 @@ func (r DeleteReceipt) Valid() bool {
 func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash, deleteID string) (DeleteReceipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.guestExecPending() {
+		return DeleteReceipt{}, ErrBusy
+	}
 	var empty DeleteReceipt
 	if !operationPattern.MatchString(originalID) || !operationPattern.MatchString(deleteID) || !digestPattern.MatchString(commandHash) {
 		return empty, ErrInvalid

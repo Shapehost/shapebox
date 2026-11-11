@@ -1,0 +1,17 @@
+{
+  "id": "service-split-9b087c18ae51",
+  "passed": false,
+  "scope": "isolated VM Linux microVM artifact policy readiness",
+  "harness_sha256": "92ba3c43f0687e347040b1f0f4f524062b08884bc4e4d025f1f3561f97b90e60",
+  "binary_sha256": {
+    "control-plane": "e2c29a4276a936588043ec0f1199970dd8e5f0af2ef4b1ab7a71351bdea51659",
+    "vmctl": "bbb7974b75e4b2451285ba69cd542a78aeee97426c07441d90c1c6e51bd574d1",
+    "node-agent": "422f632a0ee06e0b7d69166b0c9492fa336b6c4dd836541c192ba53f1ce43600"
+  },
+  "ticket_metadata_replay": true,
+  "error": "VM parent cgroup controllers require prior provisioning",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": null,
+  "cleanup_verified": true,
+  "total_seconds": 1.840035
+}
