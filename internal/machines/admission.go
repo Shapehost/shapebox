@@ -9,11 +9,15 @@ import (
 	"errors"
 )
 
-const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at"
+const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at"
 
-func scanMachine(row scanner) (Machine, error) {
+func scanMachine(row scanner, current ...bool) (Machine, error) {
 	var m Machine
-	e := row.Scan(&m.ID, &m.ProjectID, &m.TemplateID, &m.OperationID, &m.AssignmentID, &m.NodeID, &m.NodeGenerationSHA256, &m.Generation, &m.AssignmentEpoch, &m.DesiredState, &m.ObservedState, &m.CreatedAt)
+	dest := []any{&m.ID, &m.ProjectID, &m.TemplateID, &m.OperationID, &m.AssignmentID, &m.NodeID, &m.NodeGenerationSHA256, &m.Generation, &m.AssignmentEpoch, &m.DesiredState, &m.ObservedState, &m.CreatedAt, &m.ObservedAt, &m.ObservedRevision, &m.RuntimeStartedAt, &m.RuntimeStoppedAt}
+	if len(current) > 0 && current[0] {
+		dest = append(dest, &m.RuntimeCurrent)
+	}
+	e := row.Scan(dest...)
 	return m, e
 }
 func (s *Store) Create(ctx context.Context, actor, project, key, templateID string) (Machine, bool, error) {
@@ -189,13 +193,13 @@ func (s *Store) List(ctx context.Context, actor, project string) ([]Machine, err
 	if e = member(ctx, tx, actor, project, false); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE project_id=$1 ORDER BY id LIMIT 1001`, project)
+	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current FROM machine_runtime_inventory WHERE project_id=$1 ORDER BY id LIMIT 1001`, project)
 	if e != nil {
 		return nil, e
 	}
 	machines := []Machine{}
 	for rows.Next() {
-		m, e := scanMachine(rows)
+		m, e := scanMachine(rows, true)
 		if e != nil {
 			rows.Close()
 			return nil, e

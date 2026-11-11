@@ -50,18 +50,23 @@ type Template struct {
 	CreatedAt time.Time    `json:"created_at"`
 }
 type Machine struct {
-	ID                   string    `json:"id"`
-	ProjectID            string    `json:"project_id"`
-	TemplateID           string    `json:"template_id"`
-	OperationID          string    `json:"operation_id"`
-	AssignmentID         string    `json:"assignment_id"`
-	NodeID               string    `json:"node_id"`
-	NodeGenerationSHA256 string    `json:"node_generation_sha256"`
-	Generation           int64     `json:"generation"`
-	AssignmentEpoch      int64     `json:"assignment_epoch"`
-	DesiredState         string    `json:"desired_state"`
-	ObservedState        string    `json:"observed_state"`
-	CreatedAt            time.Time `json:"created_at"`
+	ObservedAt           *time.Time `json:"observed_at,omitempty"`
+	ObservedRevision     int64      `json:"observed_revision"`
+	RuntimeStartedAt     *time.Time `json:"runtime_started_at,omitempty"`
+	RuntimeStoppedAt     *time.Time `json:"runtime_stopped_at,omitempty"`
+	RuntimeCurrent       bool       `json:"runtime_current"`
+	ID                   string     `json:"id"`
+	ProjectID            string     `json:"project_id"`
+	TemplateID           string     `json:"template_id"`
+	OperationID          string     `json:"operation_id"`
+	AssignmentID         string     `json:"assignment_id"`
+	NodeID               string     `json:"node_id"`
+	NodeGenerationSHA256 string     `json:"node_generation_sha256"`
+	Generation           int64      `json:"generation"`
+	AssignmentEpoch      int64      `json:"assignment_epoch"`
+	DesiredState         string     `json:"desired_state"`
+	ObservedState        string     `json:"observed_state"`
+	CreatedAt            time.Time  `json:"created_at"`
 }
 
 func NewStoreWithSigner(db *sql.DB, signer *executiongrant.Signer) *Store {

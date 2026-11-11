@@ -13,7 +13,7 @@ import (
 
 func TestCommandMachineBoundaryBeforeStore(t *testing.T) {
 	h := &Handler{secure: true, enrollment: enrollment.NewStore(nil, nil), machines: machines.NewStore(nil)}
-	for _, path := range []string{"/v1/nodes/commands/next", "/v1/nodes/commands/ack"} {
+	for _, path := range []string{"/v1/nodes/commands/observe", "/v1/nodes/commands/next", "/v1/nodes/commands/ack"} {
 		for _, mode := range []string{"anonymous", "cookie", "origin", "unknown-field"} {
 			t.Run(path+mode, func(t *testing.T) {
 				body := "{}"

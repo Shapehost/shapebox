@@ -104,12 +104,26 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
 		status, e = h.manager.Start(startCtx, c.OperationID, c.SHA256())
-	case "/v1/linux-runtime/inspect", "/v1/linux-runtime/stop":
+	case "/v1/linux-runtime/inspect", "/v1/linux-runtime/stop", "/v1/linux-runtime/lookup":
 		var in struct {
 			OperationID string `json:"operation_id"`
 		}
 		if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF || !operationIDValid(in.OperationID) {
 			http.Error(w, "invalid runtime operation", 400)
+			return
+		}
+		if r.URL.Path == "/v1/linux-runtime/lookup" {
+			status, e = h.manager.Inspect(r.Context(), in.OperationID)
+			if e != nil && !errors.Is(e, hostruntime.ErrNotFound) {
+				http.Error(w, "runtime ownership uncertain", 409)
+				return
+			}
+			result := RuntimeLookupResponse{Version: 1, Scope: "persistent_runtime_lookup", OperationID: in.OperationID, Found: e == nil}
+			if e == nil {
+				result.Status = &status
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(result)
 			return
 		}
 		if r.URL.Path == "/v1/linux-runtime/inspect" {
@@ -157,4 +171,30 @@ func RuntimeInspect(ctx context.Context, socket, id string) (hostruntime.Persist
 }
 func RuntimeStop(ctx context.Context, socket, id string) (hostruntime.PersistentStatus, error) {
 	return runtimeOperation(ctx, socket, id, "stop")
+}
+
+type RuntimeLookupResponse struct {
+	Version     int                           `json:"version"`
+	Scope       string                        `json:"scope"`
+	OperationID string                        `json:"operation_id"`
+	Found       bool                          `json:"found"`
+	Status      *hostruntime.PersistentStatus `json:"status,omitempty"`
+}
+
+func RuntimeLookup(ctx context.Context, socket, id string) (*hostruntime.PersistentStatus, error) {
+	if !operationIDValid(id) {
+		return nil, errors.New("invalid runtime operation")
+	}
+	raw, _ := json.Marshal(map[string]string{"operation_id": id})
+	var result RuntimeLookupResponse
+	if e := helperRequest(ctx, socket, 0, 35*time.Second, "POST", "/v1/linux-runtime/lookup", bytes.NewReader(raw), &result); e != nil {
+		return nil, e
+	}
+	if result.Version != 1 || result.Scope != "persistent_runtime_lookup" || result.OperationID != id || result.Found != (result.Status != nil) {
+		return nil, errors.New("invalid runtime lookup response")
+	}
+	if result.Status != nil && (result.Status.OperationID != id || !result.Status.ValidObservation()) {
+		return nil, errors.New("invalid runtime lookup evidence")
+	}
+	return result.Status, nil
 }

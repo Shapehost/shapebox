@@ -1,0 +1,20 @@
+{
+  "id": "service-split-64587293342c",
+  "passed": false,
+  "scope": "isolated VM Linux microVM artifact policy readiness",
+  "harness_sha256": "f963c4ce94d849f4e5eb1ba974c3f64ee8652b5f9489ac5f8d0f19295fdffec1",
+  "binary_sha256": {
+    "control-plane": "2ea84b2bd81943693bb8f333262524842feb36eed9281c228434493b41b43caf",
+    "vmctl": "5e894b9ccf1d8c4c65a75bbd5f5fe5bafd807307ab1eaf296f1fc15a215ceada",
+    "node-agent": "6cedaa1db4fa37c633c5d2586457a8ca5390040f95f8ff397072acdca87f91da"
+  },
+  "ticket_metadata_replay": true,
+  "error": "[Errno 2] No such file or directory",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "8b52aae510665a0c5f7bff8c575c392d6a73e162ac888ec7cd7e6d6ee3b734fb"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 0.857368
+}

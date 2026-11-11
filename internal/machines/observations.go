@@ -1,0 +1,222 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"math"
+	"time"
+)
+
+type RuntimeObservation struct {
+	ReportKey     string                       `json:"report_key"`
+	OperationID   string                       `json:"operation_id"`
+	CommandSHA256 string                       `json:"command_sha256"`
+	ObservedAt    time.Time                    `json:"observed_at"`
+	Status        hostruntime.PersistentStatus `json:"status"`
+}
+type ObservationReceipt struct {
+	ReportKey        string    `json:"report_key"`
+	OperationID      string    `json:"operation_id"`
+	MachineID        string    `json:"machine_id"`
+	NodeID           string    `json:"node_id"`
+	CommandSHA       string    `json:"command_sha256"`
+	ReportedState    string    `json:"reported_state"`
+	ObservedState    string    `json:"observed_state"`
+	Applied          bool      `json:"applied"`
+	ReceivedAt       time.Time `json:"received_at"`
+	ReservationsHeld bool      `json:"reservations_held"`
+}
+
+func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, input RuntimeObservation) (ObservationReceipt, bool, error) {
+	var empty ObservationReceipt
+	if !commandID.MatchString(input.ReportKey) || !commandID.MatchString(input.OperationID) || !commandHash.MatchString(input.CommandSHA256) || input.ObservedAt.IsZero() || !input.Status.ValidObservation() || input.Status.OperationID != input.OperationID || input.Status.CommandSHA256 != input.CommandSHA256 {
+		return empty, false, ErrInvalid
+	}
+	raw, e := json.Marshal(input)
+	if e != nil || len(raw) > 65536 {
+		return empty, false, ErrInvalid
+	}
+	hash := sha256.Sum256(raw)
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return empty, false, e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, false, e
+	}
+	var oldHash, oldReceipt []byte
+	e = tx.QueryRowContext(ctx, `SELECT request_sha256,receipt FROM machine_runtime_observations WHERE operation_id=$1 AND report_key=$2 AND node_id=$3`, input.OperationID, input.ReportKey, node).Scan(&oldHash, &oldReceipt)
+	if e == nil {
+		if !bytes.Equal(oldHash, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		if e = json.Unmarshal(oldReceipt, &empty); e != nil {
+			return empty, false, e
+		}
+		return empty, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	c, e := loadCommand(ctx, tx, node, input.OperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	if c.SHA256() != input.CommandSHA256 {
+		return empty, false, ErrConflict
+	}
+	spec := c.Template
+	if spec.VCPUs != 1 || spec.MemoryMiB != 256 || spec.OverheadMiB != 512 || spec.DiskMiB != 256 || spec.SnapshotMiB != 512 {
+		return empty, false, ErrInvalid
+	}
+	var acknowledged bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_command_receipts WHERE operation_id=$1 AND assignment_id=$2 AND node_id=$3 AND command_sha256=$4)`, c.OperationID, c.AssignmentID, node, input.CommandSHA256).Scan(&acknowledged); e != nil {
+		return empty, false, e
+	}
+	if !acknowledged {
+		return empty, false, ErrConflict
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 AND operation_id=$3 FOR UPDATE`, c.MachineID, node, c.OperationID))
+	if e != nil {
+		return empty, false, e
+	}
+	if m.AssignmentID != c.AssignmentID || m.AssignmentEpoch != c.Epoch || m.Generation != c.Generation || m.NodeGenerationSHA256 != c.NodeGeneration {
+		return empty, false, ErrConflict
+	}
+	var held bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND node_id=$2 AND released_at IS NULL)`, m.ID, node).Scan(&held); e != nil {
+		return empty, false, e
+	}
+	if !held {
+		return empty, false, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	if input.ObservedAt.After(now.Add(5*time.Second)) || input.ObservedAt.Before(input.Status.StartedAt) || (input.Status.StoppedAt != nil && input.ObservedAt.Before(*input.Status.StoppedAt)) {
+		return empty, false, ErrInvalid
+	}
+	// JSON retains the exact helper timestamp; PostgreSQL timestamptz rounds to microseconds.
+	var originalJSON []byte
+	e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 ORDER BY received_at,report_key LIMIT 1`, c.OperationID).Scan(&originalJSON)
+	if e == nil {
+		var original RuntimeObservation
+		if json.Unmarshal(originalJSON, &original) != nil {
+			return empty, false, ErrConflict
+		}
+		if original.Status.ProfileSHA256 != input.Status.ProfileSHA256 || !original.Status.StartedAt.Equal(input.Status.StartedAt) {
+			return empty, false, ErrConflict
+		}
+	} else if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	if input.Status.StartedSuccessfully() {
+		var boot string
+		e = tx.QueryRowContext(ctx, `SELECT report->'status'->>'guest_boot_id' FROM machine_runtime_observations WHERE operation_id=$1 AND COALESCE(report->'status'->>'guest_boot_id','')<>'' ORDER BY received_at,report_key LIMIT 1`, c.OperationID).Scan(&boot)
+		if e == nil && boot != input.Status.GuestBootID {
+			return empty, false, ErrConflict
+		}
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return empty, false, e
+		}
+	}
+	previousObserved := m.ObservedAt
+	var priorAppliedJSON []byte
+	e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 AND applied_revision=$2`, c.OperationID, m.ObservedRevision).Scan(&priorAppliedJSON)
+	if e == nil {
+		var prior RuntimeObservation
+		if json.Unmarshal(priorAppliedJSON, &prior) != nil {
+			return empty, false, ErrConflict
+		}
+		previousObserved = &prior.ObservedAt
+	} else if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	applied := m.ObservedState != "stopped" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
+	if applied {
+		if m.ObservedRevision == math.MaxInt64 {
+			return empty, false, ErrConflict
+		}
+		m.ObservedRevision++
+		m.ObservedState = input.Status.State
+		_, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state=$2,observed_at=$3,observed_revision=$4,runtime_started_at=$5,runtime_stopped_at=$6 WHERE id=$1`, m.ID, m.ObservedState, input.ObservedAt, m.ObservedRevision, input.Status.StartedAt, input.Status.StoppedAt)
+		if e != nil {
+			return empty, false, e
+		}
+	}
+	// Creation result is historical; it is never reopened by later observations.
+	var operationState string
+	var operationRevision int64
+	e = tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR UPDATE`, c.OperationID).Scan(&operationState, &operationRevision)
+	if e != nil {
+		return empty, false, e
+	}
+	var targets []string
+	if input.Status.StartedSuccessfully() {
+		if operationState == "pending" {
+			targets = []string{"running", "succeeded"}
+		} else if operationState == "running" {
+			targets = []string{"succeeded"}
+		}
+	} else if input.Status.State == "stopped" && (operationState == "pending" || operationState == "running") {
+		targets = []string{"failed"}
+	}
+	for _, target := range targets {
+		if operationRevision == math.MaxInt64 {
+			return empty, false, ErrConflict
+		}
+		next := operationRevision + 1
+		key := "runtime:" + input.ReportKey + ":" + target
+		_, e = tx.ExecContext(ctx, `UPDATE operations SET status=$2,revision=$3,observed_state=$4 WHERE id=$1`, c.OperationID, target, next, string(raw))
+		if e != nil {
+			return empty, false, e
+		}
+		_, e = tx.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status,observed_state) VALUES($1,$2,$3,$4,$5,$6,$7)`, c.OperationID, key, hash[:], operationRevision, next, target, string(raw))
+		if e != nil {
+			return empty, false, e
+		}
+		payload, _ := json.Marshal(map[string]any{"operation_id": c.OperationID, "revision": next, "status": target})
+		if e = observationEvent(ctx, tx, c.OperationID, "operation.transitioned", next, payload); e != nil {
+			return empty, false, e
+		}
+		operationRevision = next
+	}
+	receipt := ObservationReceipt{ReportKey: input.ReportKey, OperationID: c.OperationID, MachineID: m.ID, NodeID: node, CommandSHA: input.CommandSHA256, ReportedState: input.Status.State, ObservedState: m.ObservedState, Applied: applied, ReceivedAt: now, ReservationsHeld: true}
+	var appliedRevision any
+	if applied {
+		appliedRevision = m.ObservedRevision
+	}
+	encoded, _ := json.Marshal(receipt)
+	_, e = tx.ExecContext(ctx, `INSERT INTO machine_runtime_observations(operation_id,report_key,machine_id,node_id,request_sha256,report,receipt,received_at,applied_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, c.OperationID, input.ReportKey, m.ID, node, hash[:], string(raw), string(encoded), now, appliedRevision)
+	if e != nil {
+		return empty, false, e
+	}
+	if applied {
+		payload, _ := json.Marshal(map[string]any{"machine_id": m.ID, "operation_id": c.OperationID, "observed_revision": m.ObservedRevision, "observed_state": m.ObservedState, "observed_at": input.ObservedAt, "reservations_held": true})
+		if e = observationEvent(ctx, tx, c.OperationID, "machine.runtime_observed", m.ObservedRevision, payload); e != nil {
+			return empty, false, e
+		}
+	}
+	return receipt, false, tx.Commit()
+}
+func observationEvent(ctx context.Context, tx *sql.Tx, operation, kind string, revision int64, payload []byte) error {
+	event, e := id()
+	if e != nil {
+		return e
+	}
+	_, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload) VALUES($1,$2,$3,$4,$5)`, event, operation, kind, revision, string(payload))
+	return e
+}

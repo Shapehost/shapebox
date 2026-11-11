@@ -1,0 +1,25 @@
+{
+  "observed_at": "2026-11-11T07:44:44.769346+00:00",
+  "baseline_container_pairs": 8,
+  "container_pairs_preserved": false,
+  "missing_container_pairs": [
+    "0f739e0882b5 askio-p1-capacity-redis",
+    "bf3514bf8214 allv-magic-db-20261105",
+    "c7e91611381e askio-p1-capacity-postgres"
+  ],
+  "additional_container_pairs": [],
+  "baseline_services_still_running": 52,
+  "baseline_running_services": 55,
+  "missing_running_services": [
+    "allv-physical-vnc.service",
+    "fwupd.service",
+    "user@1000.service"
+  ],
+  "new_running_services": [
+    "anacron.service",
+    "user@60578.service"
+  ],
+  "normalized_firewall_preserved": false,
+  "parent_application_mutations": false,
+  "lab_vm_started": true
+}
