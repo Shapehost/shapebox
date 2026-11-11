@@ -1,4 +1,4 @@
-// vmctl provides local operator bootstrap issuance, not remote administration.
+// vmctl provides local operator tools and a separate authenticated user API client.
 package main
 
 import (
@@ -19,6 +19,9 @@ import (
 )
 
 func run(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "user" {
+		return userCommand(args[1:], out)
+	}
 	if len(args) >= 2 && args[0] == "node" && (args[1] == "service-plan" || args[1] == "service-apply") {
 		return nodeServices(args[1], args[2:], out)
 	}

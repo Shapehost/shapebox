@@ -1,0 +1,411 @@
+package userclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"golang.org/x/sys/unix"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Origin, StateDirectory, CAFile string
+	DevLoopback                    bool
+}
+type session struct {
+	Version   int       `json:"version"`
+	Origin    string    `json:"origin"`
+	UserID    string    `json:"user_id"`
+	Cookie    string    `json:"cookie"`
+	CSRF      string    `json:"csrf"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+type Client struct {
+	cfg     Config
+	http    *http.Client
+	store   *storage
+	session session
+}
+type APIError struct {
+	Status int
+	Code   string
+}
+
+func (e *APIError) Error() string { return "API request rejected: " + e.Code }
+
+var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+func Open(cfg Config) (*Client, error) {
+	u, e := url.Parse(cfg.Origin)
+	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || strings.HasSuffix(u.Host, ":") {
+		return nil, errors.New("origin must be an absolute HTTPS origin without path or credentials")
+	}
+	if cfg.DevLoopback {
+		ip := net.ParseIP(u.Hostname())
+		if u.Scheme != "http" || ip == nil || !ip.IsLoopback() || cfg.CAFile != "" {
+			return nil, errors.New("development mode requires literal loopback HTTP without custom CA")
+		}
+	} else if u.Scheme != "https" {
+		return nil, errors.New("HTTPS required; HTTP requires explicit loopback development mode")
+	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if cfg.CAFile != "" {
+		fd, e := unix.Open(cfg.CAFile, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if e != nil {
+			return nil, errors.New("cannot read CA file")
+		}
+		f := os.NewFile(uintptr(fd), "CA file")
+		info, e := f.Stat()
+		if e != nil || !info.Mode().IsRegular() {
+			f.Close()
+			return nil, errors.New("CA file must be a regular file")
+		}
+		data, e := io.ReadAll(io.LimitReader(f, 1048577))
+		f.Close()
+		if e != nil || len(data) > 1048576 {
+			return nil, errors.New("invalid CA file")
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(data) {
+			return nil, errors.New("invalid CA file")
+		}
+		tlsConfig.RootCAs = roots
+	}
+	s, e := openStorage(cfg.StateDirectory)
+	if e != nil {
+		return nil, e
+	}
+	c := &Client{cfg: cfg, store: s, http: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig, Proxy: nil, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if e = s.read("session.json", &c.session); e != nil && !errors.Is(e, os.ErrNotExist) {
+		c.Close()
+		return nil, e
+	}
+	if c.session.Version != 0 && (c.session.Version != 1 || c.session.Origin != cfg.Origin) {
+		c.Close()
+		return nil, errors.New("state belongs to another origin")
+	}
+	return c, nil
+}
+func (c *Client) Close() {
+	if c.store != nil {
+		c.store.close()
+		c.store = nil
+	}
+	c.http.CloseIdleConnections()
+}
+func (c *Client) cookieName() string {
+	if c.cfg.DevLoopback {
+		return "agents-cloud-dev"
+	}
+	return "__Host-agents-cloud"
+}
+func (c *Client) authenticated() error {
+	if c.session.Cookie == "" || c.session.CSRF == "" || c.session.UserID == "" || !time.Now().Before(c.session.ExpiresAt) {
+		return errors.New("login required")
+	}
+	return nil
+}
+func (c *Client) clearSession() error {
+	c.session = session{Version: 1, Origin: c.cfg.Origin}
+	return c.store.write("session.json", c.session)
+}
+func (c *Client) request(ctx context.Context, path, method string, body []byte, authenticated bool) (json.RawMessage, []*http.Cookie, error) {
+	if authenticated {
+		if e := c.authenticated(); e != nil {
+			return nil, nil, e
+		}
+	}
+	req, e := http.NewRequestWithContext(ctx, method, c.cfg.Origin+path, bytes.NewReader(body))
+	if e != nil {
+		return nil, nil, errors.New("invalid API request")
+	}
+	req.Header.Set("Accept", "application/json")
+	if method != "GET" {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", c.cfg.Origin)
+		if authenticated {
+			req.Header.Set("X-CSRF-Token", c.session.CSRF)
+		}
+	}
+	if authenticated {
+		req.AddCookie(&http.Cookie{Name: c.cookieName(), Value: c.session.Cookie})
+	}
+	response, e := c.http.Do(req)
+	if e != nil {
+		return nil, nil, errors.New("API transport failed; mutation outcome may be unknown")
+	}
+	defer response.Body.Close()
+	if response.StatusCode == 401 && authenticated {
+		if e = c.clearSession(); e != nil {
+			return nil, nil, errors.New("session rejected and local invalidation failed")
+		}
+	}
+	data, e := io.ReadAll(io.LimitReader(response.Body, maxDocument+1))
+	if e != nil || len(data) > maxDocument {
+		return nil, nil, errors.New("API response incomplete or exceeds bound")
+	}
+
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		var result struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(data, &result)
+		if !codePattern.MatchString(result.Error) {
+			result.Error = "request_failed"
+		}
+		return nil, nil, &APIError{response.StatusCode, result.Error}
+	}
+	if response.StatusCode == 204 {
+		data = []byte(`{}`)
+	}
+	if !json.Valid(data) {
+		return nil, nil, errors.New("invalid API response")
+	}
+	return data, response.Cookies(), nil
+}
+
+// Session verifies the stored cookie against the server and returns no bearer material.
+func (c *Client) Session(ctx context.Context) (json.RawMessage, error) {
+	data, _, e := c.request(ctx, "/v1/session", "GET", nil, true)
+	if e != nil {
+		return nil, e
+	}
+	var result struct {
+		User struct {
+			ID            string `json:"id"`
+			Email         string `json:"email"`
+			PlatformAdmin bool   `json:"platform_admin"`
+		} `json:"user"`
+		CSRF      string    `json:"csrf"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if json.Unmarshal(data, &result) != nil || result.User.ID != c.session.UserID || result.CSRF == "" || !time.Now().Before(result.ExpiresAt) {
+		return nil, errors.New("invalid authenticated session response")
+	}
+	c.session.CSRF = result.CSRF
+	c.session.ExpiresAt = result.ExpiresAt
+	if e = c.store.write("session.json", c.session); e != nil {
+		return nil, e
+	}
+	return json.Marshal(struct {
+		User      any       `json:"user"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}{result.User, result.ExpiresAt})
+}
+
+// Login never returns the session cookie or CSRF token to output callers.
+func (c *Client) Login(ctx context.Context, email, password string) error {
+	if email == "" || len(email) > 254 || password == "" || len(password) > 1024 {
+		return errors.New("email and password required within bounds")
+	}
+	body, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	data, cookies, e := c.request(ctx, "/v1/login", "POST", body, false)
+	if e != nil {
+		return e
+	}
+	var result struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		CSRF      string    `json:"csrf"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if json.Unmarshal(data, &result) != nil || result.User.ID == "" || result.CSRF == "" || !time.Now().Before(result.ExpiresAt) {
+		return errors.New("invalid login response")
+	}
+	token := ""
+	for _, cookie := range cookies {
+		if cookie.Name == c.cookieName() {
+			if token != "" || cookie.Domain != "" || cookie.Path != "/" || !cookie.HttpOnly || (!c.cfg.DevLoopback && !cookie.Secure) || cookie.Value == "" {
+				return errors.New("invalid session cookie")
+			}
+			token = cookie.Value
+		}
+	}
+	if token == "" {
+		return errors.New("login did not return the expected protected cookie")
+	}
+	c.session = session{1, c.cfg.Origin, result.User.ID, token, result.CSRF, result.ExpiresAt}
+	return c.store.write("session.json", c.session)
+}
+func (c *Client) Logout(ctx context.Context) error {
+	_, _, e := c.request(ctx, "/v1/logout", "POST", []byte(`{}`), true)
+	if e != nil {
+		return e
+	}
+	return c.clearSession()
+}
+func (c *Client) Get(ctx context.Context, project, resource, id string) (json.RawMessage, error) {
+	path := "/v1/projects"
+	if resource != "projects" {
+		if !identifier.MatchString(project) {
+			return nil, errors.New("project ID required")
+		}
+		path += "/" + url.PathEscape(project) + "/"
+		switch resource {
+		case "templates":
+			path += "machine-templates"
+		case "machines":
+			path += "machines"
+		case "operation":
+			if !identifier.MatchString(id) {
+				return nil, errors.New("operation ID required")
+			}
+			path += "operations/" + url.PathEscape(id)
+		default:
+			return nil, errors.New("unknown read resource")
+		}
+	}
+	data, _, e := c.request(ctx, path, "GET", nil, true)
+	return data, e
+}
+
+type pendingRequest struct {
+	Version   int             `json:"version"`
+	Origin    string          `json:"origin"`
+	UserID    string          `json:"user_id"`
+	Project   string          `json:"project"`
+	Action    string          `json:"action"`
+	Target    string          `json:"target"`
+	Body      json.RawMessage `json:"body"`
+	Response  json.RawMessage `json:"response,omitempty"`
+	Rejection *APIError       `json:"rejection,omitempty"`
+}
+
+// Mutate persists exact request bytes before transmission. Reusing a request name
+// with different scope/inputs fails, including after a completed response.
+func (c *Client) Mutate(ctx context.Context, name, project, action, target string) (json.RawMessage, error) {
+	if e := c.authenticated(); e != nil {
+		return nil, e
+	}
+	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
+		return nil, errors.New("request name, project and target identifiers required")
+	}
+	if action != "create" && action != "start" && action != "stop" && action != "delete" {
+		return nil, errors.New("unsupported mutation")
+	}
+	file := "request-" + name + ".json"
+	var p pendingRequest
+	e := c.store.read(file, &p)
+	if errors.Is(e, os.ErrNotExist) {
+		if e = c.store.requestBudget(); e != nil {
+			return nil, e
+		}
+		var key [32]byte
+		if _, e = rand.Read(key[:]); e != nil {
+			return nil, e
+		}
+		body := map[string]string{"key": hex.EncodeToString(key[:])}
+		if action == "create" {
+			body["template_id"] = target
+		}
+		encoded, _ := json.Marshal(body)
+		p = pendingRequest{Version: 1, Origin: c.cfg.Origin, UserID: c.session.UserID, Project: project, Action: action, Target: target, Body: encoded}
+		if e = c.store.write(file, p); e != nil {
+			return nil, e
+		}
+	} else if e != nil {
+		return nil, e
+	}
+	if p.Version != 1 || p.Origin != c.cfg.Origin || p.UserID != c.session.UserID || p.Project != project || p.Action != action || p.Target != target {
+		return nil, errors.New("request name is already bound to different inputs or identity")
+	}
+	var body map[string]string
+	if json.Unmarshal(p.Body, &body) != nil || len(body["key"]) != 64 || (action == "create" && (len(body) != 2 || body["template_id"] != target)) || (action != "create" && len(body) != 1) {
+		return nil, errors.New("invalid retained request")
+	}
+	if _, e = hex.DecodeString(body["key"]); e != nil {
+		return nil, errors.New("invalid retained request key")
+	}
+	if p.Rejection != nil {
+		if !codePattern.MatchString(p.Rejection.Code) || p.Rejection.Status < 400 || p.Rejection.Status >= 500 {
+			return nil, errors.New("invalid retained rejection")
+		}
+		return nil, p.Rejection
+	}
+	if len(p.Response) > 0 {
+		catalog, e := c.Get(ctx, project, "templates", "")
+		if e != nil {
+			return nil, e
+		}
+		var access struct {
+			CanManage bool `json:"can_manage"`
+		}
+		if json.Unmarshal(catalog, &access) != nil || !access.CanManage {
+			return nil, &APIError{403, "unauthorized"}
+		}
+		return p.Response, nil
+	}
+	path := "/v1/projects/" + project + "/machines"
+	if action != "create" {
+		path += "/" + target + "/" + action
+	}
+	data, _, e := c.request(ctx, path, "POST", p.Body, true)
+	if e != nil {
+		var rejected *APIError
+		if errors.As(e, &rejected) && rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 401 && rejected.Status != 403 && rejected.Status != 408 && rejected.Status != 429 {
+			p.Rejection = rejected
+			if saveErr := c.store.write(file, p); saveErr != nil {
+				return nil, saveErr
+			}
+		}
+		return nil, e
+	}
+	p.Response = data
+	if e = c.store.write(file, p); e != nil {
+		return nil, errors.New("response received but persistence failed; retry the same request name")
+	}
+	return data, nil
+}
+func (c *Client) Watch(ctx context.Context, project, operation string, interval time.Duration, emit func(json.RawMessage) error) error {
+	if interval < time.Second || interval > 30*time.Second {
+		return errors.New("watch interval must be 1..30 seconds")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("watch requires a bounded context")
+	}
+	for {
+		data, e := c.Get(ctx, project, "operation", operation)
+		if e != nil {
+			return e
+		}
+		var op struct{ Status string }
+		if json.Unmarshal(data, &op) != nil {
+			return errors.New("invalid operation")
+		}
+		switch op.Status {
+		case "pending", "running", "succeeded", "failed", "canceled":
+		default:
+			return errors.New("unknown operation status")
+		}
+		if e = emit(data); e != nil {
+			return e
+		}
+		if op.Status == "succeeded" {
+			return nil
+		}
+		if op.Status == "failed" || op.Status == "canceled" {
+			return errors.New("operation ended: " + op.Status)
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}

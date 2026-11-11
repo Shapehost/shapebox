@@ -1,0 +1,20 @@
+{
+  "run": "service-split-9cf7909a5d43",
+  "readonly_tls_login_discovery": true,
+  "operation_watch_succeeded": true,
+  "capacity_denied_409_twice": true,
+  "definitive_rejection_persisted": true,
+  "revoked_member_mutation_denied": true,
+  "outsider_denied": true,
+  "logout_invalidates_session": true,
+  "private_files_0600": true,
+  "full_cli_lifecycle": false,
+  "source_sha256": {
+    "cmd/vmctl/main.go": "8106610300aed1417794dba59ba73d8b49b74dd6bf2afe823c94b0b0737d3d40",
+    "cmd/vmctl/user.go": "0d761529838cfc58c80b06848150d7107b23f7dab08f1e03ca7b34397ea1bc51",
+    "cmd/vmctl/user_test.go": "d44a4be1553a6de97296c4c7065c93f55420d19d71d7949862ad4dbaf87b9be9",
+    "internal/userclient/client.go": "9358c97b177bca580bce2557cad5f43aba733b5db695e591814b2bf47eca7169",
+    "internal/userclient/storage.go": "b601c8ab640dc818b5270c67d44e47e9cbe02b338724505a6747b9b1b9a83539",
+    "internal/userclient/client_test.go": "3aa94b70f97b6b1ba95144571bf06d1861a95aaf28c93c8c6b489962f18a6697"
+  }
+}
