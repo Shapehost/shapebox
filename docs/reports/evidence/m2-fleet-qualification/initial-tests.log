@@ -1,0 +1,6 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	5.978s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.328s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	10.615s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.012s
+ok  	github.com/ccycv/agents-cloud/internal/enrollment	21.241s
+

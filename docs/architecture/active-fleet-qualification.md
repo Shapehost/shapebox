@@ -1,6 +1,6 @@
-# Active-fleet qualification maintenance lane — proposed acceptance
+# Active-fleet qualification maintenance lane — bounded acceptance
 
-Branch `codex/active-fleet-qualification` follows SSE endpoint PR #41, merged `d136129`, reviewed `ebd0146`. This is a proposed acceptance contract, not completed implementation. Root alone owns lab mutations; runtime worker owns hostruntime/localhelper and reviewer inspects read-only.
+Branch `codex/active-fleet-qualification` follows SSE endpoint PR #41, merged `d136129`, reviewed `ebd0146`. The reserved-lane implementation passed the bounded two-guest/two-renewal acceptance recorded below. Root alone owns lab mutations; runtime worker owns hostruntime/localhelper and reviewer inspects read-only.
 
 ## Capacity and ownership
 
@@ -26,10 +26,8 @@ Run two actual persistent networked guests across at least two real qualificatio
 
 Test renewal versus tenant admission, full aggregate capacity, renewal versus stop/delete, lost replies, helper restart with unfinished lane intent, generation/policy changes and network residue conflicts. Cleanup commands must not wait indefinitely behind a renewal lock or client mutex. Preserve an explicit failure case where qualification expires safely, new starts are denied and existing guests can still stop/delete.
 
-Bind source/binaries/profile/hash mappings and resources to receipts; compare parent state. This closes only active-fleet renewal correctness. SSE consumers, guest access/terminal/files/desktop, retention, broader profiles/two-host scheduling and original M0–M7 gates remain open.
-
-Current harness coverage already includes a data marker; a separate root marker is being added for the required two-disk persistence check. Neither marker continuity across the two renewal windows nor final implementation acceptance has yet been observed.
+Bind source/binaries/profile/hash mappings and resources to receipts; compare parent state. This closes only active-fleet renewal correctness. Guest access/terminal/files/desktop, retention, broader profiles/two-host scheduling and original M0–M7 gates remain open.
 
 ## Validation status
 
-Source is frozen for run `service-split-dc61a2b75a98`; real two-window renewal acceptance remains pending. [Pending report](../reports/m2-active-fleet-qualification-2026-11-11.md) records initial and final affected race/vet/build results. Opt-in helper concurrency is four runtime slots separate from serial smoke, with actual Unix-HTTP dispatch/overload/legacy-serialization coverage. This test evidence is not the requested two-guest renewal result.
+Final run `service-split-07a97dc1f24f` passed both real renewal windows with both guests' PID, boot identity, root/data markers and networking preserved, followed by deletion and verified cleanup. The [report](../reports/m2-active-fleet-qualification-2026-11-11.md) binds 272 matching source files, tests/builds, retained setup failures and the parent comparison. Opt-in helper concurrency has four runtime slots separate from serial smoke. This proves the bounded nested-lab scenario, not every failure-matrix item above or complete milestone readiness.

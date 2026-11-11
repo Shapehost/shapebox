@@ -1,0 +1,35 @@
+{
+  "scope": "two real automatic qualification renewals with two networked guests",
+  "clock_or_expiry_modified": false,
+  "renewals": [
+    {
+      "challenge_id": "9f46e477741e29a26391bada7dc6589f",
+      "generation_sha256": "6df3cf366a16201fdec16cc9da3d6141984d90b74e6b6497aeebe0758de9d483",
+      "receipt_sha256": "946f6b94749a6afd524adc0e8e2be6395c970b464771b8748970e22ffa5519f3",
+      "accepted_at": "2026-11-11T13:16:53.654525Z",
+      "valid_until": "2026-11-11T13:31:53.654525Z"
+    },
+    {
+      "challenge_id": "c7d0dc9779dd1a612a8fd80247bceda9",
+      "generation_sha256": "6df3cf366a16201fdec16cc9da3d6141984d90b74e6b6497aeebe0758de9d483",
+      "receipt_sha256": "25c722f34a9d6b38f50273702a16285877254b49301adcc121e092b8ba9999d5",
+      "accepted_at": "2026-11-11T13:31:12.556382Z",
+      "valid_until": "2026-11-11T13:46:12.556382Z"
+    }
+  ],
+  "passed": true,
+  "initial": {
+    "challenge_id": "046e86b5c493d945d777fd034e71cba8",
+    "generation_sha256": "6df3cf366a16201fdec16cc9da3d6141984d90b74e6b6497aeebe0758de9d483",
+    "receipt_sha256": "eb61d7f4c6da18a5d502c16987d2307c7fbcdc3d3e88305a06ea8c0556ac2b6a",
+    "accepted_at": "2026-11-11T13:02:13.366399Z",
+    "valid_until": "2026-11-11T13:17:13.366399Z"
+  },
+  "two_running": true,
+  "third_tenant_denied": true,
+  "third_tenant_denial_scope": "control-plane tenant capacity; helper reserve accounting has separate focused tests",
+  "elapsed_seconds": 1811.523,
+  "last_verified_at": "2026-11-11T13:30:57.298859+00:00",
+  "peer_pid_boot_data_network_preserved": true,
+  "both_deleted": true
+}
