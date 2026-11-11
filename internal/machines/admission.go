@@ -15,7 +15,7 @@ func scanMachine(row scanner, current ...bool) (Machine, error) {
 	var m Machine
 	dest := []any{&m.ID, &m.ProjectID, &m.TemplateID, &m.OperationID, &m.AssignmentID, &m.NodeID, &m.NodeGenerationSHA256, &m.Generation, &m.AssignmentEpoch, &m.DesiredState, &m.ObservedState, &m.CreatedAt, &m.ObservedAt, &m.ObservedRevision, &m.RuntimeStartedAt, &m.RuntimeStoppedAt, &m.CurrentOperationID}
 	if len(current) > 0 && current[0] {
-		dest = append(dest, &m.RuntimeCurrent)
+		dest = append(dest, &m.RuntimeCurrent, &m.LifecycleOperationID)
 	}
 	e := row.Scan(dest...)
 	return m, e
@@ -215,7 +215,7 @@ func (s *Store) List(ctx context.Context, actor, project string) ([]Machine, err
 	if e = member(ctx, tx, actor, project, false); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current FROM machine_runtime_inventory WHERE project_id=$1 ORDER BY id LIMIT 1001`, project)
+	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current,CASE WHEN desired_state='deleted' THEN COALESCE((SELECT d.operation_id FROM machine_deletions d WHERE d.machine_id=m.id AND d.create_operation_id=m.current_operation_id),m.current_operation_id) WHEN desired_state='stopped' THEN COALESCE((SELECT s.operation_id FROM machine_stops s WHERE s.machine_id=m.id AND s.create_operation_id=m.current_operation_id),m.current_operation_id) ELSE m.current_operation_id END AS lifecycle_operation_id FROM machine_runtime_inventory m WHERE project_id=$1 ORDER BY id LIMIT 1001`, project)
 	if e != nil {
 		return nil, e
 	}

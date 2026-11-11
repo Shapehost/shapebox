@@ -1,0 +1,10 @@
+{
+  "renewal_key": "8de03ca74b4e18212bfe5188e50afa80",
+  "retained_started_challenge": true,
+  "retired_after_browser_deletions": true,
+  "fresh_key": "74cd92f1b72e637b7fbe169bbc009a65",
+  "fresh_accepted_until": "2026-11-11T11:53:48.789609Z",
+  "unit_restored": true,
+  "observed_at": "2026-11-11T11:38:49.144483+00:00",
+  "archive_has_fence": true
+}

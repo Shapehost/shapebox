@@ -12,6 +12,29 @@ import (
 	"time"
 )
 
+// QualificationDeferred means the authenticated heartbeat was acknowledged, but
+// qualification is unavailable. Cleanup reconciliation may continue; this does
+// not grant launch authority or discard retained qualification evidence.
+type QualificationDeferred struct{ cause error }
+
+func (e *QualificationDeferred) Error() string {
+	return "heartbeat accepted; qualification unavailable"
+}
+func (e *QualificationDeferred) Unwrap() error { return e.cause }
+func HeartbeatAccepted(err error) bool {
+	var deferred *QualificationDeferred
+	return errors.As(err, &deferred)
+}
+
+var errQualificationExpired = errors.New("qualification challenge expired; retained progress requires recovery")
+
+func qualificationHeartbeatError(err error) error {
+	if Retryable(err) || errors.Is(err, errQualificationExpired) {
+		return &QualificationDeferred{cause: err}
+	}
+	return err
+}
+
 type GenerationProbe func(context.Context, string) (hostruntime.GenerationObservation, error)
 type QualificationSmoke func(context.Context, string, string) (hostruntime.Receipt, error)
 type qualificationChallenge struct {
@@ -165,7 +188,7 @@ func (c *Client) qualifyLocked(ctx context.Context, generation string, current b
 		}
 	}
 	if !time.Now().Before(p.Challenge.ExpiresAt) {
-		return errors.New("qualification challenge expired; retained progress requires recovery")
+		return errQualificationExpired
 	}
 	if p.Receipt == nil {
 		p.Started = true

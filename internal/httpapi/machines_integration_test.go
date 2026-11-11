@@ -74,6 +74,34 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		defer response.Body.Close()
 		return response.StatusCode
 	}
+
+	discoveryPath := "/v1/projects/" + project + "/machine-templates"
+	if status := request("GET", discoveryPath, nil, "", ""); status != 401 {
+		t.Fatal("anonymous catalog", status)
+	}
+	if status := request("GET", "/v1/projects/foreign/machine-templates", nil, admin.SessionToken, ""); status != 403 {
+		t.Fatal("admin catalog fallback", status)
+	}
+	for _, test := range []struct {
+		session string
+		manage  bool
+	}{{viewer.SessionToken, false}, {admin.SessionToken, true}} {
+		r, e := http.NewRequestWithContext(ctx, "GET", server.URL+discoveryPath, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: test.session})
+		response, e := server.Client().Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var catalog machines.TemplateDiscovery
+		e = json.NewDecoder(response.Body).Decode(&catalog)
+		response.Body.Close()
+		if e != nil || response.StatusCode != 200 || catalog.CanManage != test.manage || catalog.Templates == nil || len(catalog.Templates) != 0 {
+			t.Fatal("catalog response", catalog, response.StatusCode, e)
+		}
+	}
 	path := "/v1/projects/" + project + "/machines"
 	stopPath := path + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/stop"
 	for _, test := range []struct {

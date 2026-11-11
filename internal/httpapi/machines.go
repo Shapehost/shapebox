@@ -16,8 +16,9 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 	projectDelete := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 4 && parts[0] != "" && parts[1] == "machines" && parts[2] != "" && parts[3] == "delete"
 	projectStart := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 4 && parts[0] != "" && parts[1] == "machines" && parts[2] != "" && parts[3] == "start"
 	projectStop := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 4 && parts[0] != "" && parts[1] == "machines" && parts[2] != "" && parts[3] == "stop"
+	projectTemplates := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 2 && parts[0] != "" && parts[1] == "machine-templates"
 	projectMachines := strings.HasPrefix(path, "/v1/projects/") && len(parts) == 2 && parts[0] != "" && parts[1] == "machines"
-	if !adminCapacity && !adminQuota && !template && !projectMachines && !projectDelete && !projectStop && !projectStart {
+	if !adminCapacity && !adminQuota && !template && !projectMachines && !projectDelete && !projectStop && !projectStart && !projectTemplates {
 		return false
 	}
 	if h.machines == nil {
@@ -25,6 +26,14 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	switch {
+	case projectTemplates && r.Method == http.MethodGet:
+		result, e := h.machines.DiscoverTemplates(r.Context(), actor, parts[0])
+		if e != nil {
+			machineError(w, e)
+			return true
+		}
+		writeJSON(w, 200, result)
+
 	case projectStart && r.Method == http.MethodPost:
 		var input struct {
 			Key string `json:"key"`

@@ -46,6 +46,7 @@ func TestQualificationLostResponsesRetainIdentityAcrossRestart(t *testing.T) {
 	var a qualificationAccepted
 	var seenKey string
 	challengeCalls, resultCalls, smokeCalls := 0, 0, 0
+	heartbeatReject := false
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -77,6 +78,10 @@ func TestQualificationLostResponsesRetainIdentityAcrossRestart(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]string{"node_id": node, "certificate_pem": string(cert), "ca_pem": string(ca)})
 		case "/v1/nodes/heartbeat":
+			if heartbeatReject {
+				http.Error(w, "unavailable", 503)
+				return
+			}
 			var input struct {
 				Sequence     int64          `json:"sequence"`
 				Capabilities map[string]any `json:"capabilities"`
@@ -160,7 +165,7 @@ func TestQualificationLostResponsesRetainIdentityAcrossRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	for stage := 0; stage < 3; stage++ {
-		if e = c.Heartbeat(context.Background()); !Retryable(e) {
+		if e = c.Heartbeat(context.Background()); !Retryable(e) || !HeartbeatAccepted(e) {
 			t.Fatal("expected retryable loss", stage, e)
 		}
 		c.Close()
@@ -177,6 +182,27 @@ func TestQualificationLostResponsesRetainIdentityAcrossRestart(t *testing.T) {
 	}
 	if c.state.Qualification.Key != before || c.state.Qualification.Accepted == nil {
 		t.Fatal("accepted progress lost")
+	}
+	// Expired started work is retained and never rerun, but its successful
+	// heartbeat still permits cleanup dispatch rather than terminating the node.
+	progress := c.state.Qualification
+	progress.Accepted = nil
+	progress.Receipt = nil
+	progress.Challenge.IssuedAt = time.Now().Add(-6 * time.Minute)
+	progress.Challenge.ExpiresAt = time.Now().Add(-time.Minute)
+	for attempt := 0; attempt < 2; attempt++ {
+		if e = c.Heartbeat(context.Background()); !HeartbeatAccepted(e) || !errors.Is(e, errQualificationExpired) {
+			t.Fatal("expired qualification blocked cleanup", e)
+		}
+		if c.state.Qualification != progress || !progress.Started || progress.Receipt != nil {
+			t.Fatal("expired evidence discarded")
+		}
+	}
+	mu.Lock()
+	heartbeatReject = true
+	mu.Unlock()
+	if e = c.Heartbeat(context.Background()); !Retryable(e) || HeartbeatAccepted(e) {
+		t.Fatal("failed heartbeat permitted reconciliation", e)
 	}
 	mu.Lock()
 	defer mu.Unlock()

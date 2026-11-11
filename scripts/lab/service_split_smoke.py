@@ -45,7 +45,9 @@ def main():
     parser.add_argument('--cold-restart',action='store_true')
     parser.add_argument('--running-delete',action='store_true')
     parser.add_argument('--concurrent-runtime',action='store_true')
+    parser.add_argument('--browser-machine-ui',action='store_true')
     options=parser.parse_args()
+    if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
     if options.concurrent_runtime and not options.running_delete:parser.error('--concurrent-runtime requires running delete')
     if options.running_delete and not options.cold_restart:parser.error('--running-delete requires cold restart')
     if options.cold_restart and not options.lifecycle_controller:parser.error('--cold-restart requires lifecycle controller')
@@ -206,8 +208,9 @@ def main():
         service_log = open(report / 'service.log', 'wb')
         launch()
         first_pid = process.pid
+        browser_password = secrets.token_urlsafe(24)
         status, session = request('/v1/bootstrap', {'token': (work / 'bootstrap.token').read_text().strip(),
-            'email': 'node-lab@example.test', 'password': secrets.token_urlsafe(24), 'project': 'Node lab'}, admin=True)
+            'email': 'node-lab@example.test', 'password': browser_password, 'project': 'Node lab'}, admin=True)
         require(status == 200, 'Browser bootstrap failed')
         csrf = session['csrf']
         status, ticket = request('/v1/node-enrollments', {'pool': 'lab', 'key': ident, 'ttl_seconds': 600}, admin=True)
@@ -816,6 +819,34 @@ def main():
                                 code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 result['concurrent_runtime']['helper_shutdown_two_children_cleaned']=True
                                 result['concurrent_runtime']['helper_restart_no_resurrection']=True
+                                if options.browser_machine_ui:
+                                    from browser_machine_fixture import hold_browser_session
+                                    viewer_id,other_project=secrets.token_hex(16),secrets.token_hex(16)
+                                    sql("INSERT INTO "+schema+".auth_users(id,email,password_hash) SELECT '"+viewer_id+"','viewer-lab@example.test',password_hash FROM "+schema+".auth_users WHERE email='node-lab@example.test'; INSERT INTO "+schema+".project_memberships(project_id,user_id,role) VALUES('"+project+"','"+viewer_id+"','viewer'); INSERT INTO "+schema+".projects(id,name) VALUES('"+other_project+"','Empty browser project'); INSERT INTO "+schema+".project_memberships(project_id,user_id,role) SELECT '"+other_project+"',id,'owner' FROM "+schema+".auth_users WHERE email='node-lab@example.test'")
+                                    private('browser-identities.json',json.dumps({'viewer_email':'viewer-lab@example.test','other_project_id':other_project}))
+                                    # Renew through the existing recovery protocol while the fleet is empty.
+                                    # The earlier lifecycle matrix consumes much of the 15-minute lease.
+                                    original_browser_unit=unit_path.read_text()
+                                    browser_recovery_unit=original_browser_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+                                    require(browser_recovery_unit!=original_browser_unit,'Browser recovery command replacement failed')
+                                    try:
+                                        unit_path.write_text(browser_recovery_unit);command('systemctl','daemon-reload')
+                                        command('systemctl','start','agents-cloud-node.service')
+                                    finally:
+                                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                                        unit_path.write_text(original_browser_unit);command('systemctl','daemon-reload')
+                                    browser_state=Path('/var/lib/agents-cloud/service-agent/identity.json')
+                                    require(not json.loads(browser_state.read_text()).get('qualification'),'Browser qualification recovery incomplete')
+                                    command('systemctl','start','agents-cloud-node.service')
+                                    browser_qualification_deadline=time.monotonic()+60
+                                    while time.monotonic()<browser_qualification_deadline:
+                                        if json.loads(browser_state.read_text()).get('qualification',{}).get('accepted'):break
+                                        time.sleep(.25)
+                                    else:raise RuntimeError('Fresh browser qualification failed')
+                                    result['browser_fresh_qualification']=True
+                                    result['browser_runtime']=hold_browser_session(work,report,origin,browser_password,project,network_template['template']['id'],request,guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
+                                    command('systemctl','stop','agents-cloud-node.service')
+                                    code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 shutil.copytree(roots,report/'fleet-journal')
                         finally:
                             command('systemctl','stop','agents-cloud-node.service',check=False)

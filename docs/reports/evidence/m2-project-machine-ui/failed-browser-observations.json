@@ -1,0 +1,22 @@
+{
+  "run": "service-split-67a8d467975f",
+  "overall_passed": false,
+  "fault_injection": "real server 202 then browser route.abort failed",
+  "retry": {
+    "sameRequest": true,
+    "sameMachine": true,
+    "replayed": true,
+    "machineIds": [
+      "dce4272a8ddf11b3b06d1ad4ad4131ae",
+      "10d9f4630c81b6f0b432421c3d1589e2"
+    ]
+  },
+  "viewer": {
+    "viewerMutationStatus": 403,
+    "crossProjectStatus": 403
+  },
+  "reload_operation_id": "134484861d42bf98477948c843ebb705",
+  "mobile_visual_passed": false,
+  "failure": "qualification renewal blocked lifecycle reconciliation; cold start and deletion acceptance not completed",
+  "completion_gate": "deliberately invoked after failure to reject incomplete acceptance and execute cleanup"
+}

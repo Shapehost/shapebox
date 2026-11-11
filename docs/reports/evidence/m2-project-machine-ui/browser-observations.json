@@ -1,0 +1,90 @@
+{
+  "run": "service-split-9cf7909a5d43",
+  "retry": {
+    "sameRequest": true,
+    "sameMachine": true,
+    "replayed": true,
+    "machineIds": [
+      "30e17b8966ae6947505ea92277546118",
+      "4096691283462da4772d5ea875cb49e3"
+    ],
+    "statuses": [
+      202,
+      202,
+      202
+    ]
+  },
+  "viewer": {
+    "viewerMutationStatus": 403,
+    "crossProjectStatus": 403,
+    "crossProjectTemplatesStatus": 403,
+    "createDisabled": true,
+    "hostSectionHidden": true
+  },
+  "mobile_layout": {
+    "innerWidth": 390,
+    "document": 375,
+    "body": 375,
+    "cardWidths": [
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      },
+      {
+        "client": 281,
+        "scroll": 281
+      }
+    ],
+    "overflow": false
+  },
+  "deletion": {
+    "machineRows": 10,
+    "allDeleted": true
+  },
+  "browser_persistence": "/data/browser-marker checked by root fixture at generation 1 and 2",
+  "peer_preserved_after_running_delete": true,
+  "revoked_membership_automatically_cleared_project_data": true,
+  "reload_recovered_current_stop_operation": true,
+  "mobile_and_desktop_visually_reviewed": true,
+  "browser_closed": true,
+  "ssh_tunnel_closed": true,
+  "local_disposable_credentials_removed": true,
+  "qga_channel_restored_after_harness_cleanup": true,
+  "qga_ping_passed": true,
+  "screenshots_sha256": {
+    "final-mobile.png": "bb01d5aee398a631539f581aa7dcb26703cb429bf07c2f3fe2ec16728ab7cef4",
+    "final-desktop.png": "b73045e26bf86a9118db4036dfb6061ce631f329f00b55380a855958f59140f2"
+  }
+}

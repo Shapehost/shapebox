@@ -1,0 +1,31 @@
+{
+  "completed": false,
+  "events": [
+    {
+      "generation": 1,
+      "id": "a01f2ed09f37128f94cb3d9b0a36c11d",
+      "machine_id": "dce4272a8ddf11b3b06d1ad4ad4131ae",
+      "ok": true,
+      "operation_id": "d78c88e640fa600f5419dd5c78944de2",
+      "type": "mark"
+    },
+    {
+      "generation": 1,
+      "id": "324b217e62cb76824c784bb4ac318218",
+      "machine_id": "10d9f4630c81b6f0b432421c3d1589e2",
+      "ok": true,
+      "operation_id": "2955246db7d7fbd79dcf55752a7b05d5",
+      "type": "mark"
+    },
+    {
+      "generation": 1,
+      "id": "20d44f9aa59849f40969e3f5c85c23ab",
+      "incarnation_changed": false,
+      "machine_id": "10d9f4630c81b6f0b432421c3d1589e2",
+      "ok": true,
+      "operation_id": "2955246db7d7fbd79dcf55752a7b05d5",
+      "type": "check"
+    }
+  ],
+  "relay_closed": true
+}

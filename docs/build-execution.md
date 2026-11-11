@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current verified delivery: two concurrent persistent restricted-network guests, final `service-split-d8c326387dbc`, cleanup and 249 matching hashes. Actual peer preservation, cold restart, delete, dual-child shutdown and no resurrection passed; [report](reports/m2-concurrent-networked-runtime-2026-11-11.md). Next is project machine discovery/UI and replay-safe lifecycle access. Fixed profile and full M0–M7 gates remain; no full milestone closure.
+Current verified delivery: project machine discovery and lifecycle UI. Final run `9cf7909a5d43` passed with cleanup and 254 matching source hashes, including actual browser lifecycle, authorization, uncertain-request replay, mobile layout and deferred-renewal deletion. [Verification report](reports/m2-project-machine-ui-2026-11-11.md). Next is authenticated user CLI acceptance, followed by durable operation events and safe qualification renewal with active fleet capacity. Full milestone gates remain open.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The earlier reconciliation comparison at 11 November 07:44:44Z observed five of eight historical baseline containers, 52 of 55 services and differing firewall rules; cause was not attributed. The later concurrent-runtime comparison at 09:15–10:36 preserved its current seven containers, 53 baseline services and firewall. These are separate observation windows, not a claim that the older baseline was restored.
 
@@ -27,7 +27,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — next | Project machine user path | Eligible template discovery, lifecycle UI, honest state/progress, replay-safe requests, authorization and actual browser workflow |
+| 1 — active | Project machine user path | Eligible template discovery, lifecycle UI, honest state/progress, replay-safe requests, authorization and actual browser workflow |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
 | 3 — next | Runtime reconciliation and admission | Transactional capacity and current readiness checks, generation/assignment fencing, restart rediscovery and explicit ambiguous-runtime recovery |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
@@ -42,13 +42,11 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-Finish current concurrent networked runtime acceptance before promoting it: two simultaneous guests, full egress/isolation probes, unchanged peer across stop/cold restart/delete, two-active helper shutdown/restart with retained disks and no relaunch, exact cleanup and source-bound evidence. Running-machine Delete already merged in PR #37; it is not pending implementation. Current network diagnostics remain distinct from a passing full product-path run.
+The project machine browser path passed its bounded acceptance. Validate the authenticated user CLI against the same HTTP contracts: protected session storage, project/template discovery, machine lifecycle, durable exact request replay and bounded operation watching. Require actual TLS process-level tests, permission and expired-session negatives, and cleanup; do not introduce duplicate lifecycle logic or privileged helper access.
 
-Next prioritize user-visible project machine management over arbitrary new resource profiles. Existing lifecycle APIs need project machine list/detail and eligible template discovery, create/start/stop/delete controls and clear desired/observed state, runtime freshness, operation progress and actionable errors. Expose only qualified profiles. Verify real browser create→running→stop→cold start→delete, refresh/reconnect and cross-project authorization, preserving idempotency across lost responses. Durable events/SSE and an authenticated CLI should reuse those contracts rather than create alternate lifecycle logic.
+Next deliver durable operation events/SSE with reconnect replay and current authorization. Resolve qualification renewal while active fleet reservations hold the workspace: deferred handling now preserves cleanup, but automatic renewal still needs safe capacity/ownership coordination and expired challenges require explicit recovery. Fresh qualification in a fixture is not a production renewal solution.
 
-Then add generation-bound guest exec/files, persistent PTY/browser terminal and desktop with bounded streams, current authorization and revocation. Keep raw vsock/ADB private. General profile qualification and two-host scheduling follow actual capacity/isolation evidence and available authorized hosts.
-
-M1 packaging, clean-host reboot persistence, upgrade/recovery, authentication and retention gaps remain. Original M0 dedicated hardware/off-host storage, Android full-VM cycles and active-I/O gates remain open, as do snapshots/forks, fenced resume, Android product workflows and M7 recovery/soak. The next user path does not narrow the full objective.
+Guest exec/files, persistent terminal and desktop remain separate capabilities with generation-bound authorization and revocation. General qualified profiles, two-host scheduling, retention, clean-host installation/upgrade and original M0 independent-hardware/off-host/Android-cycle/active-I/O gates remain open, together with M4–M7 recovery and release acceptance.
 
 ## Evidence and completed increments
 
@@ -145,3 +143,7 @@ Final deletion run `service-split-7bda116df70b` passed with cleanup and217 exact
 Cold restart final8e8d3c5138c9 evidence exported and235 hashes matched. Root/data markers survive generations2/3; compute release/reuse, capacity conflict disk preservation, stable old start snapshot and stale stop/observation fencing verified. Parent immediate containers/services/firewall all unchanged. Report finalized; review/PR pending, broader gates open.
 
 Running-delete final8400aeb18dbc passed cleanup with237 exact hashes, focusedrace/vet/fourbuilds. Parent containers/firewall unchanged; one Askio validationservice stopped, inactive/dead success fields do not establish cause. No parentwrites or fullpreservation claim. Review/PRpending; docs frozen. Concurrent networked machines remains proposed next work, no implementation credit.
+
+Qualification renewal remains an explicit follow-up gate: renewal begins about one minute before expiry, but a fleet holding the workspace prevents the new smoke. Deferred handling preserves cleanup; expired challenges still require explicit recovery/drain. Fresh UI-fixture qualification is bounded test preparation, not a production renewal solution. Implement safe renewal with active fleet/reservations after current UI/CLI work or before higher milestone promotion, preventing periodically stuck new starts.
+
+Project machine UI final `9cf7909a5d43` passed with cleanup and 254 matching hashes. Lifecycle, authorization, retry, mobile layout and deletion during deferred renewal were verified. Explicit recovery while empty restored qualification; automatic active-fleet renewal remains open. The normal QGA channel was restored and ping passed. Browser, tunnel and password file were cleaned up. The fresh parent comparison preserved seven containers, 54 services and firewall rules. CLI, durable events and wider milestone gates remain open.

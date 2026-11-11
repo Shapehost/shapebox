@@ -150,6 +150,10 @@ func run(args []string) error {
 		if err == nil {
 			err = client.Heartbeat(ctx)
 		}
+		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
+			fmt.Fprintln(os.Stderr, "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation")
+			err = nil
+		}
 		if err == nil && args[0] == "run" {
 			var reconcileErr error
 			if cfg.LifecycleReconciliation {
