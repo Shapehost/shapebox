@@ -27,8 +27,8 @@ func run(args []string) error {
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-reconcile") {
-		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command, runtime-start/runtime-inspect/runtime-stop --operation ID or run --config FILE")
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-reconcile" && args[0] != "runtime-delete") {
+		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command, runtime-start/runtime-inspect/runtime-stop/runtime-delete --operation ID or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
@@ -37,7 +37,7 @@ func run(args []string) error {
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *operation != "" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" {
+	if *operation != "" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-delete" {
 		return errors.New("operation only valid for runtime commands")
 	}
 	if *path == "" || flags.NArg() != 0 || (*ensure && args[0] != "run") {
@@ -78,8 +78,18 @@ func run(args []string) error {
 	client.SetRuntimeHelpers(func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
 		return localhelper.RuntimeStart(ctx, path, localhelper.RuntimeStartRequest{Command: c, Grant: g})
 	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
+	client.SetRuntimeDelete(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, deletion string) (hostruntime.DeleteReceipt, error) {
+		return localhelper.RuntimeDelete(ctx, path, localhelper.RuntimeDeleteRequest{Command: command, Grant: grant, DeleteOperationID: deletion})
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "runtime-delete" {
+		receipt, e := client.DeleteRuntime(ctx, *operation)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
 	if args[0] == "runtime-reconcile" {
 		return client.ReconcileRuntimes(ctx)
 	}

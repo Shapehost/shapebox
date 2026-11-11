@@ -53,6 +53,7 @@ type state struct {
 }
 type Client struct {
 	runtimeLookup       RuntimeLookup
+	runtimeDelete       RuntimeDelete
 	runtimeStart        RuntimeStart
 	runtimeInspect      RuntimeOperation
 	runtimeStop         RuntimeOperation

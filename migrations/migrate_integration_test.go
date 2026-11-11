@@ -74,7 +74,7 @@ func TestConcurrentApplyAndReplay(t *testing.T) {
 	}
 	var count int
 	var checksum string
-	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=11) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 11 || checksum != SHA256 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*), (SELECT sha256 FROM schema_migrations WHERE version=12) FROM schema_migrations").Scan(&count, &checksum); err != nil || count != 12 || checksum != SHA256 {
 		t.Fatalf("migration ledger: %d %s %v", count, checksum, err)
 	}
 	if _, err := db.ExecContext(ctx, "SELECT 1 FROM operations; SELECT 1 FROM outbox_events"); err != nil {

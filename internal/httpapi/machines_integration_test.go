@@ -75,6 +75,15 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		return response.StatusCode
 	}
 	path := "/v1/projects/" + project + "/machines"
+	deletePath := path + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/delete"
+	for _, test := range []struct {
+		session, csrf string
+		want          int
+	}{{"", "", 401}, {admin.SessionToken, "", 403}, {viewer.SessionToken, viewer.CSRFToken, 403}} {
+		if status := request("POST", deletePath, map[string]string{"key": "delete"}, test.session, test.csrf); status != test.want {
+			t.Fatal("delete authorization", status, test.want)
+		}
+	}
 	create := map[string]string{"key": "request", "template_id": "missing"}
 	if status := request("POST", path, create, "", ""); status != 401 {
 		t.Fatal(status)

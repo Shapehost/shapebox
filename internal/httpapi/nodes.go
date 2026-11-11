@@ -58,6 +58,41 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Path == "/v1/nodes/commands/authorize-delete" || r.URL.Path == "/v1/nodes/commands/deleted" {
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		if r.URL.Path == "/v1/nodes/commands/authorize-delete" {
+			var input struct {
+				OperationID   string `json:"operation_id"`
+				CommandSHA256 string `json:"command_sha256"`
+			}
+			if !decode(w, r, &input) {
+				return
+			}
+			grant, e := h.machines.AuthorizeDelete(r.Context(), r.TLS.PeerCertificates[0], input.OperationID, input.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+				return
+			}
+			writeJSON(w, 200, grant)
+			return
+		}
+		var input struct {
+			Receipt hostruntime.DeleteReceipt `json:"receipt"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		receipt, replayed, e := h.machines.CompleteDelete(r.Context(), r.TLS.PeerCertificates[0], input.Receipt)
+		if e != nil {
+			machineError(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"receipt": receipt, "replayed": replayed})
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/observe" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")

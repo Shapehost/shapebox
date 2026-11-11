@@ -98,7 +98,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND node_id=$2 AND released_at IS NULL)`, m.ID, node).Scan(&held); e != nil {
 		return empty, false, e
 	}
-	if !held {
+	if !held && m.ObservedState != "deleted" {
 		return empty, false, ErrConflict
 	}
 	var now time.Time
@@ -145,7 +145,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
-	applied := m.ObservedState != "stopped" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
+	applied := m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
 	if applied {
 		if m.ObservedRevision == math.MaxInt64 {
 			return empty, false, ErrConflict
@@ -194,7 +194,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 		}
 		operationRevision = next
 	}
-	receipt := ObservationReceipt{ReportKey: input.ReportKey, OperationID: c.OperationID, MachineID: m.ID, NodeID: node, CommandSHA: input.CommandSHA256, ReportedState: input.Status.State, ObservedState: m.ObservedState, Applied: applied, ReceivedAt: now, ReservationsHeld: true}
+	receipt := ObservationReceipt{ReportKey: input.ReportKey, OperationID: c.OperationID, MachineID: m.ID, NodeID: node, CommandSHA: input.CommandSHA256, ReportedState: input.Status.State, ObservedState: m.ObservedState, Applied: applied, ReceivedAt: now, ReservationsHeld: held}
 	var appliedRevision any
 	if applied {
 		appliedRevision = m.ObservedRevision
