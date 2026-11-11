@@ -1,6 +1,6 @@
 # Automatic lifecycle controller verification — 11 November 2026
 
-Final [run service-split-a8d4b5f05557](evidence/m2-lifecycle-controller/service-split-a8d4b5f05557.json) passed with verified cleanup and all 228 [source-manifest hashes](evidence/m2-lifecycle-controller/tested-source-sha256.json) matching. Review/PR remain pending. This verifies the bounded automatic lifecycle, not complete M2.
+Final [run service-split-a8d4b5f05557](evidence/m2-lifecycle-controller/service-split-a8d4b5f05557.json) passed with verified cleanup and all 228 [source-manifest hashes](evidence/m2-lifecycle-controller/tested-source-sha256.json) matching. [PR #35](https://github.com/ccycv/agents-cloud/pull/35) merged `5e3c358a3dbf33b09955e8075b51c280e6160372`, reviewed `64992732292685106ea52e06b62a2e6b7145327c`. This verifies the bounded automatic lifecycle, not complete M2.
 
 Actual desired-state reconciliation reached running, stopped and deleted. Node restart preserved the same child PID while new heartbeats were recorded. Browser/API stop completed, and lost stop acknowledgement was recovered across restart. The controller used fresh signed start/stop authority and existing verified deletion, with durable exact proof delivery.
 

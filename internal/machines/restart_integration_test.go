@@ -1,0 +1,277 @@
+//go:build integration
+
+package machines
+
+import (
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestColdRestartIncarnationsComputeAndHistoricalIsolation(t *testing.T) {
+	s, db, ctx, cert, first, prior := deletionFixture(t)
+	stop, _, e := s.Stop(ctx, "operator", "project", first.MachineID, "first-stop")
+	if e != nil {
+		t.Fatal(e)
+	}
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: first.SHA256(), Status: prior.Status}
+	completed, _, e := s.CompleteStop(ctx, cert, input)
+	if e != nil || !completed.ComputeReleased {
+		t.Fatal(completed, e)
+	}
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	u, e := usage(ctx, tx, "project_id", "project")
+	tx.Rollback()
+	if e != nil || u.VCPUs != 0 || u.MemoryMiB != 0 || u.DiskMiB == 0 || u.Machines != 1 {
+		t.Fatal(u, e)
+	}
+	// Occupy compute without releasing the stopped machine's retained disks.
+	if _, e = db.ExecContext(ctx, `UPDATE project_quotas SET vcpus=1,memory_mib=768 WHERE project_id='project'`); e != nil {
+		t.Fatal(e)
+	}
+	var template string
+	if e = db.QueryRowContext(ctx, `SELECT template_id FROM machines WHERE id=$1`, first.MachineID).Scan(&template); e != nil {
+		t.Fatal(e)
+	}
+	other, _, e := s.Create(ctx, "operator", "project", "other", template)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Start(ctx, "operator", "project", first.MachineID, "blocked"); !errors.Is(e, ErrQuotaExceeded) {
+		t.Fatal("quota reacquisition", e)
+	}
+	otherCommand, e := s.NextCommand(ctx, cert)
+	if e != nil || otherCommand == nil || otherCommand.MachineID != other.ID {
+		t.Fatal(otherCommand, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, otherCommand.OperationID, otherCommand.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, other.ID); e != nil {
+		t.Fatal(e)
+	}
+	m, replay, e := s.Start(ctx, "operator", "project", first.MachineID, "restart")
+	if e != nil || replay || m.Generation != 2 || m.OperationID != first.OperationID || m.CurrentOperationID == first.OperationID {
+		t.Fatal(m, e)
+	}
+	again, replay, e := s.Start(ctx, "operator", "project", first.MachineID, "restart")
+	if e != nil || !replay || again.CurrentOperationID != m.CurrentOperationID {
+		t.Fatal(again, e)
+	}
+	next, e := s.NextCommand(ctx, cert)
+	if e != nil || next == nil || next.OperationID != m.CurrentOperationID || next.PreviousOperationID != first.OperationID || next.PreviousCommandSHA256 != first.SHA256() || next.DiskOwnerOperationID != first.OperationID || next.Generation != 2 || !next.Valid() {
+		t.Fatal(next, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, next.OperationID, next.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeStart(ctx, cert, first.OperationID, first.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("old start authorized", e)
+	}
+	if _, e = s.AuthorizeStart(ctx, cert, next.OperationID, next.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	desired, e := s.Desired(ctx, cert, first.OperationID, first.SHA256())
+	if e != nil || desired.DesiredState != "superseded" || desired.CurrentOperationID != next.OperationID {
+		t.Fatal(desired, e)
+	}
+	late := prior
+	late.ReportKey = strings.Repeat("f", 32)
+	late.ObservedAt = time.Now().UTC()
+	receipt, _, e := s.ObserveRuntime(ctx, cert, late)
+	if e != nil || receipt.Applied || receipt.ObservedState != "pending" {
+		t.Fatal(receipt, e)
+	}
+	if _, replay, e = s.CompleteStop(ctx, cert, input); e != nil || !replay {
+		t.Fatal("historical stop replay", e)
+	}
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, first.MachineID).Scan(&held); e != nil || !held {
+		t.Fatal("old stop released new compute", e)
+	}
+	running := runtimeReport(*next, "running", true)
+	if _, _, e = s.ObserveRuntime(ctx, cert, running); e != nil {
+		t.Fatal(e)
+	}
+	stop2, _, e := s.Stop(ctx, "operator", "project", first.MachineID, "second-stop")
+	if e != nil {
+		t.Fatal(e)
+	}
+	stopped := running
+	stopped.ReportKey = strings.Repeat("e", 32)
+	stopped.Status.State = "stopped"
+	end := time.Now().UTC()
+	stopped.Status.StoppedAt = &end
+	stopped.Status.Evidence.CleanupVerified = true
+	stopped.ObservedAt = end
+	if _, _, e = s.ObserveRuntime(ctx, cert, stopped); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop2.OperationID, CommandSHA256: next.SHA256(), Status: stopped.Status}); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Start(ctx, "operator", "project", first.MachineID, "third"); e != nil {
+		t.Fatal("third incarnation", e)
+	}
+	historical, replayed, e := s.Start(ctx, "operator", "project", first.MachineID, "restart")
+	if e != nil || !replayed || historical.CurrentOperationID != m.CurrentOperationID || historical.Generation != 2 {
+		t.Fatal("start replay changed admission identity", historical, e)
+	}
+	created, replayed, e := s.Create(ctx, "operator", "project", strings.Repeat("2", 32), template)
+	if e != nil || !replayed || created.CurrentOperationID != first.OperationID || created.Generation != 1 {
+		t.Fatal("create replay changed admission identity", created, e)
+	}
+}
+
+func TestConcurrentRestartKeysAndHeadIdentity(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	stop, _, e := s.Stop(ctx, "operator", "project", c.MachineID, "stop")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: prior.Status}); e != nil {
+		t.Fatal(e)
+	}
+	type result struct {
+		machine Machine
+		key     string
+		err     error
+	}
+	results := make(chan result, 2)
+	var wg sync.WaitGroup
+	for _, key := range []string{"concurrent-a", "concurrent-b"} {
+		wg.Add(1)
+		go func(key string) {
+			defer wg.Done()
+			m, _, e := s.Start(ctx, "operator", "project", c.MachineID, key)
+			results <- result{m, key, e}
+		}(key)
+	}
+	wg.Wait()
+	close(results)
+	var winner result
+	success, conflicts := 0, 0
+	for r := range results {
+		if r.err == nil {
+			success++
+			winner = r
+		} else if errors.Is(r.err, ErrConflict) {
+			conflicts++
+		} else {
+			t.Fatal(r.err)
+		}
+	}
+	if success != 1 || conflicts != 1 {
+		t.Fatal(success, conflicts)
+	}
+	replay, replayed, e := s.Start(ctx, "operator", "project", c.MachineID, winner.key)
+	if e != nil || !replayed || replay.CurrentOperationID != winner.machine.CurrentOperationID {
+		t.Fatal(replay, e)
+	}
+	var template string
+	if e = db.QueryRowContext(ctx, `SELECT template_id FROM machines WHERE id=$1`, c.MachineID).Scan(&template); e != nil {
+		t.Fatal(e)
+	}
+	other, _, e := s.Create(ctx, "operator", "project", "other-head", template)
+	if e != nil {
+		t.Fatal(e)
+	}
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET current_operation_id=$2,assignment_id=$3 WHERE id=$1`, c.MachineID, other.CurrentOperationID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); e == nil {
+		t.Fatal("cross-machine current incarnation accepted")
+	}
+}
+
+func TestFailedStartupReleasesOnlyCurrentCompute(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	failed := runtimeReport(c, "stopped", false)
+	if _, _, e := s.ObserveRuntime(ctx, cert, failed); e != nil {
+		t.Fatal(e)
+	}
+	var released, disks bool
+	if e := db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL,released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&released, &disks); e != nil || !released || !disks {
+		t.Fatal(released, disks, e)
+	}
+	stop, _, e := s.Stop(ctx, "operator", "project", c.MachineID, "failed-stop")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: failed.Status}); e != nil {
+		t.Fatal(e)
+	}
+	m, _, e := s.Start(ctx, "operator", "project", c.MachineID, "retry")
+	if e != nil {
+		t.Fatal(e)
+	}
+	late := failed
+	late.ReportKey = strings.Repeat("9", 32)
+	late.ObservedAt = time.Now().UTC()
+	r, _, e := s.ObserveRuntime(ctx, cert, late)
+	if e != nil || r.Applied || r.ObservedState != "pending" {
+		t.Fatal(r, e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&released); e != nil || !released {
+		t.Fatal("old failed proof released new compute", e)
+	}
+	command, e := s.NextCommand(ctx, cert)
+	if e != nil || command == nil || command.OperationID != m.CurrentOperationID {
+		t.Fatal(command, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, command.OperationID, command.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.ObserveRuntime(ctx, cert, runtimeReport(*command, "stopped", false)); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL AND released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&released); e != nil || !released {
+		t.Fatal("failed restart compute retained", e)
+	}
+}
+
+func TestRestartGenerationBoundDoesNotReacquireCompute(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	stop, _, e := s.Stop(ctx, "operator", "project", c.MachineID, "stop-bound")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: prior.Status}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE machines SET generation=1024 WHERE id=$1`, c.MachineID); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Start(ctx, "operator", "project", c.MachineID, "over-bound"); !errors.Is(e, ErrConflict) {
+		t.Fatal("unsupported generation admitted", e)
+	}
+	var intact bool
+	if e = db.QueryRowContext(ctx, `SELECT m.generation=1024 AND m.current_operation_id=$2 AND m.desired_state='stopped' AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL AND NOT EXISTS(SELECT 1 FROM operations WHERE action='machine.start' AND idempotency_key='over-bound') FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`, c.MachineID, c.OperationID).Scan(&intact); e != nil || !intact {
+		t.Fatal("rejected generation changed admission", intact, e)
+	}
+	command := c
+	command.Version = 2
+	command.Action = "machine.start"
+	command.OperationID = strings.Repeat("d", 32)
+	command.PreviousOperationID = c.OperationID
+	command.PreviousCommandSHA256 = c.SHA256()
+	command.DiskOwnerOperationID = c.OperationID
+	command.Generation = 1024
+	if !command.Valid() {
+		t.Fatal("maximum supported generation rejected")
+	}
+	command.Generation = 1025
+	if command.Valid() {
+		t.Fatal("unsupported generation command accepted")
+	}
+}

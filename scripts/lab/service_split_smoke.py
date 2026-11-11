@@ -42,7 +42,9 @@ def main():
     parser.add_argument('--runtime-reconciliation',action='store_true')
     parser.add_argument('--machine-deletion',action='store_true')
     parser.add_argument('--lifecycle-controller',action='store_true')
+    parser.add_argument('--cold-restart',action='store_true')
     options=parser.parse_args()
+    if options.cold_restart and not options.lifecycle_controller:parser.error('--cold-restart requires lifecycle controller')
     if options.lifecycle_controller and not options.machine_deletion:parser.error('--lifecycle-controller requires machine deletion')
     if options.machine_deletion and not options.runtime_reconciliation:parser.error('--machine-deletion requires runtime reconciliation')
     if options.runtime_reconciliation and not options.persistent_runtime:parser.error('--runtime-reconciliation requires persistent runtime')
@@ -570,11 +572,11 @@ def main():
                         cfg=json.loads(original_cfg);cfg['lifecycle_reconciliation']=True
                         cfg_path.write_text(json.dumps(cfg));cfg_path.chmod(0o600)
                         target=replacement['machine'];target_op=target['operation_id']
-                        def await_machine(wanted):
+                        def await_machine(wanted,machine_id=None):
                             deadline=time.monotonic()+75
                             while time.monotonic()<deadline:
                                 code,listing=request(machines_endpoint)
-                                match=next(m for m in listing['machines'] if m['id']==target['id'])
+                                match=next(m for m in listing['machines'] if m['id']==(machine_id or target['id']))
                                 if code==200 and match['observed_state']==wanted:return match
                                 time.sleep(.2)
                             raise RuntimeError('Automatic lifecycle did not reach '+wanted)
@@ -583,6 +585,17 @@ def main():
                             automatically_running=await_machine('running')
                             target_cgroup=persistent_cgroup/target_op
                             original_pids=(target_cgroup/'cgroup.procs').read_text().split()
+                            if options.cold_restart:
+                                from boot_smoke import guest_request
+                                marker=secrets.token_hex(16)
+                                def guest_exec(op,argv):
+                                    pids=(persistent_cgroup/op/'cgroup.procs').read_text().split();require(len(pids)==1,'Guest PID ownership ambiguous')
+                                    response=guest_request('/proc/'+pids[0]+'/root/vsock.sock',{'version':1,'id':secrets.token_hex(8),'op':'exec','exec':{'argv':argv,'uid':0,'gid':0,'env':[],'cwd':'/','timeout_ms':5000,'max_output_bytes':4096}})
+                                    require(not response.get('error') and response['exec']['exit_code']==0 and not response['exec']['timed_out'],'Guest persistence command failed')
+                                    return base64.b64decode(response['exec'].get('stdout','')).decode()
+                                guest_exec(target_op,['/bin/sh','-c','printf "root:%s\n" "$1" > /cold-root-marker; printf "data:%s\n" "$1" > /data/cold-data-marker; /bin/busybox sync','sh',marker])
+                                original_boot=json.loads((runtime_dir/(target_op+'.started.json')).read_text())['guest_boot_id']
+
                             code,before_restart=request('/v1/nodes');require(code==200,'Restart baseline unavailable')
                             command('systemctl','restart','agents-cloud-node.service')
                             wait_inventory(before_restart['nodes'][0]['sequence']+1)
@@ -612,6 +625,79 @@ def main():
                                 time.sleep(.1)
                             else:raise RuntimeError('Automatic lost stop ACK recovery failed')
                             await_machine('stopped')
+                            if options.cold_restart:
+                                require(original_completion.get('compute_released') is True,'Stop did not release compute')
+                                expanded=dict(reduced);expanded['disk_mib']=1536
+                                require(request('/v1/node-capacities/'+node_id,expanded,admin=True)[0]==204,'Retained disk capacity expansion failed')
+                                code,competitor=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)
+                                require(code==202,'Released compute could not admit competitor')
+                                competing=competitor['machine'];competing_op=competing['current_operation_id']
+                                await_machine('running',competing['id'])
+                                start_path=machines_endpoint+'/'+target['id']+'/start';start_input={'key':secrets.token_hex(16)}
+                                require(request(start_path,start_input,admin=True,omit_csrf=True)[0]==403,'Restart bypassed CSRF')
+                                code,denied_restart=request(start_path,start_input,admin=True)
+                                require(code==409,'Restart overcommitted occupied compute')
+                                still_stopped=await_machine('stopped');require(still_stopped['generation']==1 and retained.exists(),'Rejected restart changed disk owner')
+                                require(request(machines_endpoint+'/'+competing['id']+'/stop',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Competitor stop request failed')
+                                await_machine('stopped',competing['id'])
+                                competing_stop=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(competing_op+'.json')
+                                deadline=time.monotonic()+15
+                                while time.monotonic()<deadline:
+                                    if competing_stop.exists() and json.loads(competing_stop.read_text()).get('completion'):break
+                                    time.sleep(.1)
+                                else:raise RuntimeError('Competitor stop completion missing')
+                                require(request(machines_endpoint+'/'+competing['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Competitor delete request failed')
+                                await_machine('deleted',competing['id'])
+                                code,restarted=request(start_path,start_input,admin=True);require(code==202,'Cold restart admission failed')
+                                next_machine=restarted['machine'];next_op=next_machine['current_operation_id']
+                                require(next_machine['id']==target['id'] and next_machine['operation_id']==target['operation_id'] and next_op!=target_op and next_machine['generation']==2,'Restart identity did not advance')
+                                code,replayed_start=request(start_path,start_input,admin=True);require(code==202 and replayed_start['replayed'] and replayed_start['machine']==next_machine,'Restart admission replay changed')
+                                after_restart=await_machine('running')
+                                restarted_status=json.loads((runtime_dir/(next_op+'.started.json')).read_text())
+                                require(restarted_status['guest_boot_id']!=original_boot,'Cold restart retained old process identity')
+                                actual=guest_exec(next_op,['/bin/busybox','cat','/cold-root-marker','/data/cold-data-marker'])
+                                require(actual=='root:'+marker+'\ndata:'+marker+'\n','Cold restart lost root or data marker')
+                                require(not retained.exists(),'Predecessor retained workspace not retired')
+                                # Old launch authority is historical and cannot start a second child.
+                                old_command=json.loads((inbox/(target_op+'.command.json')).read_text())
+                                require(request('/v1/nodes/commands/authorize-start',{'operation_id':target_op,'command_sha256':old_command and json.loads((inbox/(target_op+'.receipt.json')).read_text())['command_sha256']},opener=delivery_client)[0]==409,'Superseded start received fresh authority')
+                                require(request(machines_endpoint+'/'+target['id']+'/stop',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Restarted stop request failed')
+                                await_machine('stopped')
+                                next_stop=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(next_op+'.json')
+                                deadline=time.monotonic()+15
+                                while time.monotonic()<deadline:
+                                    if next_stop.exists() and json.loads(next_stop.read_text()).get('completion'):break
+                                    time.sleep(.1)
+                                else:raise RuntimeError('Restarted stop completion missing')
+                                result['cold_restart']={'initial_operation_id':target_op,'restart':restarted,'running':after_restart,'old_boot_id':original_boot,'new_boot_id':restarted_status['guest_boot_id'],'root_and_data_markers_retained':True,'compute_released_and_reused':True,'capacity_conflict_preserved_stopped_disks':True,'predecessor_workspace_retired':True,'stale_start_authority_denied':True}
+                                # Exercise another real generation and historical acknowledgements.
+                                code,third=request(start_path,{'key':secrets.token_hex(16)},admin=True);require(code==202 and third['machine']['generation']==3,'Third generation admission failed')
+                                third_op=third['machine']['current_operation_id'];await_machine('running')
+                                third_status=json.loads((runtime_dir/(third_op+'.started.json')).read_text())
+                                require({p.name for p in (Path(runtime_fixture.profile['workspace'])/'persistent-disks').iterdir()}=={third_op},'Historical generations accumulated retained workspaces')
+                                require(third_status['guest_boot_id']!=restarted_status['guest_boot_id'],'Third generation reused guest boot')
+                                require(guest_exec(third_op,['/bin/busybox','cat','/cold-root-marker','/data/cold-data-marker'])=='root:'+marker+'\ndata:'+marker+'\n','Third generation lost retained markers')
+                                code,old_admission=request(start_path,start_input,admin=True)
+                                require(code==202 and old_admission['replayed'] and old_admission['machine']==next_machine,'Old restart key changed after later generation')
+                                historical_stop=json.loads(next_stop.read_text())
+                                code,old_stop_ack=request('/v1/nodes/commands/stopped',{'stop_operation_id':historical_stop['stop_operation_id'],'command_sha256':historical_stop['command_sha256'],'status':historical_stop['status']},opener=delivery_client)
+                                require(code==200 and old_stop_ack['replayed'],'Historical stop acknowledgement did not replay')
+                                require(request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)[0]==409,'Old stop acknowledgement released new compute')
+                                late=json.loads((Path('/var/lib/agents-cloud/service-agent/runtime-reports')/(target_op+'.json')).read_text())['report'];late['report_key']=secrets.token_hex(16)
+                                code,late_ack=request('/v1/nodes/commands/observe',late,opener=delivery_client)
+                                require(code==200 and not late_ack['receipt']['applied'] and late_ack['receipt']['observed_state']=='running','Old observation changed current runtime')
+                                require(request(machines_endpoint+'/'+target['id']+'/stop',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Third generation stop request failed')
+                                await_machine('stopped')
+                                third_stop=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(third_op+'.json')
+                                deadline=time.monotonic()+15
+                                while time.monotonic()<deadline:
+                                    if third_stop.exists() and json.loads(third_stop.read_text()).get('completion'):break
+                                    time.sleep(.1)
+                                else:raise RuntimeError('Third generation stop completion missing')
+                                result['cold_restart'].update(third_generation=third,third_boot_id=third_status['guest_boot_id'],third_generation_markers_retained=True,historical_start_key_stable=True,historical_stop_did_not_release_current_compute=True,late_observation_did_not_change_current_runtime=True)
+                                next_op=third_op
+                                target_op=next_op;target_cgroup=persistent_cgroup/target_op
+                                retained=Path(runtime_fixture.profile['workspace'])/'persistent-disks'/target_op
                             code,delete_request=request(machines_endpoint+'/'+target['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)
                             require(code==202,'Automatic deletion request failed')
                             automatically_deleted=await_machine('deleted')
