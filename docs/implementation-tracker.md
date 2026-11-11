@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0, M1 and M2 remain IN_PROGRESS. PRs #26–34 are merged: scoped readiness/recovery, admission, command delivery, explicit persistent Linux lifecycle, observed-state reconciliation and stopped-only deletion/reservation release are verified. Automatic desired-state lifecycle merged in PR #35; cold restart and compute release/reacquire remain open. Fixed one-active/no-NIC limits and all original milestone gates still apply.**
+Status: **M0, M1 and M2 remain IN_PROGRESS. PRs #26–34 are merged: scoped readiness/recovery, admission, command delivery, explicit persistent Linux lifecycle, observed-state reconciliation and stopped-only deletion/reservation release are verified. Automatic desired-state lifecycle merged in PR #35; cold restart and compute release/reacquire merged in PR #36; persistent tenant networking and user access remain open. Fixed one-active/no-NIC limits and all original milestone gates still apply.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -381,3 +381,9 @@ M1-06 remains IN_PROGRESS. Scheduler admission/reconciliation, qualification rec
 2026-11-11: Cold restart final [8e8d3c5138c9](reports/m2-cold-restart-2026-11-11.md) evidence finalized with235 exact hashes, three-generation root/data persistence, new boots, compute release/reuse and stale proof/snapshot checks. Fresh parent containers/services/firewall unchanged. Final race/vet/fourbuilds passed; review/PR pending. No full milestone closure.
 
 2026-11-11: Cold restart submitted as [PR #36](https://github.com/ccycv/agents-cloud/pull/36). Code review found no blocking issues; exact final commit review and merge state are recorded on the PR. Source-bound lab evidence is complete for this bounded increment; M0–M7 remain open.
+
+2026-11-11: [PR #36](https://github.com/ccycv/agents-cloud/pull/36) merged `95cea499`, reviewed `9a54a6f`. Current fixed-profile lifecycle includes cold restart and correct compute accounting. Proposed next persistent-runtime network ownership/isolation, then authenticated machine access/UI and broader concurrency/two-host evidence. Original M0–M7 gates unchanged. SSH clarification: user requested “check now”; subsequent strict SSH passed existing known_hosts with no modification, not a supplied fingerprint verification.
+
+2026-11-11 selected next increment: `codex/running-delete` closes source-plan Delete semantics through durable running-machine stop→delete orchestration and current-head fenced proofs. Pending/unknown ownership stays fail-closed; no disk removal or reservation release before exact verified completion. Networking/access remain subsequent work, full goal unchanged.
+
+2026-11-11: Running-delete [8400aeb18dbc](reports/m2-running-delete-2026-11-11.md) passed cleanup and237 exact hashes. Race machines37.847/node8.674/HTTP5.063 s, vet/fourbuilds passed. Parent containers/firewall unchanged; Askio validationservice ea83c2abc96b stopped with inactive/dead/success read-only fields, cause not inferred. No parentwrites/fullpreservationclaim. Review/PR pending; proposed concurrent networked machines unimplemented and broad gates open.

@@ -1,6 +1,6 @@
-# Cold restart and reservation accounting — proposed acceptance
+# Cold restart and reservation accounting — verified bounded profile
 
-The source plan defines Stop as ending execution, releasing compute and retaining disks; the next Start is a cold boot (§§5–6). PR #35 delivered automatic create/stop/delete while conservatively retaining compute after stop. This increment must close that accounting gap without weakening ownership or disk persistence. Final live run `service-split-8e8d3c5138c9` passed with cleanup; all 235 hashes matched and final review/PR remain pending.
+The source plan defines Stop as ending execution, releasing compute and retaining disks; the next Start is a cold boot (§§5–6). PR #35 delivered automatic create/stop/delete while conservatively retaining compute after stop. This increment must close that accounting gap without weakening ownership or disk persistence. Final live run `service-split-8e8d3c5138c9` passed with cleanup; all 235 hashes matched and PR #36 merged `95cea499`, reviewed `9a54a6f`.
 
 Release only CPU and guest-memory-plus-overhead reservations after exact authenticated stopped proof verifies VMM exit. Keep disk and snapshot-growth headroom reserved until verified deletion. A stale heartbeat, lease expiry or requested stop is insufficient. Duplicate stopped proofs cannot double-release; old-generation stopped reports cannot release compute reacquired by a newer generation.
 
@@ -16,7 +16,7 @@ Race concurrent starts, duplicate stop proofs and delayed old-generation running
 
 The first slice remains fixed-profile, no-NIC and same-node. General networking/resource profiles, two-host scheduling, full M0 qualification and remaining M1/M3–M7 work remain open. Reservations reflect enforceable budgets and measured overhead only within the qualified profile; no memory overcommit is authorized.
 
-## Implemented handoff, pending final verification
+## Verified handoff
 
 The control plane now uses immutable incarnation records with a separate current head, immutable create/start response snapshots, compute release/reacquisition and historical-proof fencing. Runtime handoff reflinks both retained writable images rather than cloning templates. It seals/fsyncs ownership, records one durable successor and retires predecessor work before successor launch under the same profile. This is a persistent-data handoff, not RAM restore. Records are retained with a 1,024-entry bound; retention/GC remains separate.
 

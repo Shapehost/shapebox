@@ -43,7 +43,9 @@ def main():
     parser.add_argument('--machine-deletion',action='store_true')
     parser.add_argument('--lifecycle-controller',action='store_true')
     parser.add_argument('--cold-restart',action='store_true')
+    parser.add_argument('--running-delete',action='store_true')
     options=parser.parse_args()
+    if options.running_delete and not options.cold_restart:parser.error('--running-delete requires cold restart')
     if options.cold_restart and not options.lifecycle_controller:parser.error('--cold-restart requires lifecycle controller')
     if options.lifecycle_controller and not options.machine_deletion:parser.error('--lifecycle-controller requires machine deletion')
     if options.machine_deletion and not options.runtime_reconciliation:parser.error('--machine-deletion requires runtime reconciliation')
@@ -686,21 +688,43 @@ def main():
                                 late=json.loads((Path('/var/lib/agents-cloud/service-agent/runtime-reports')/(target_op+'.json')).read_text())['report'];late['report_key']=secrets.token_hex(16)
                                 code,late_ack=request('/v1/nodes/commands/observe',late,opener=delivery_client)
                                 require(code==200 and not late_ack['receipt']['applied'] and late_ack['receipt']['observed_state']=='running','Old observation changed current runtime')
-                                require(request(machines_endpoint+'/'+target['id']+'/stop',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Third generation stop request failed')
-                                await_machine('stopped')
-                                third_stop=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(third_op+'.json')
-                                deadline=time.monotonic()+15
-                                while time.monotonic()<deadline:
-                                    if third_stop.exists() and json.loads(third_stop.read_text()).get('completion'):break
-                                    time.sleep(.1)
-                                else:raise RuntimeError('Third generation stop completion missing')
+                                if not options.running_delete:
+                                    require(request(machines_endpoint+'/'+target['id']+'/stop',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Third generation stop request failed')
+                                    await_machine('stopped')
+                                    third_stop=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(third_op+'.json')
+                                    deadline=time.monotonic()+15
+                                    while time.monotonic()<deadline:
+                                        if third_stop.exists() and json.loads(third_stop.read_text()).get('completion'):break
+                                        time.sleep(.1)
+                                    else:raise RuntimeError('Third generation stop completion missing')
                                 result['cold_restart'].update(third_generation=third,third_boot_id=third_status['guest_boot_id'],third_generation_markers_retained=True,historical_start_key_stable=True,historical_stop_did_not_release_current_compute=True,late_observation_did_not_change_current_runtime=True)
                                 next_op=third_op
                                 target_op=next_op;target_cgroup=persistent_cgroup/target_op
                                 retained=Path(runtime_fixture.profile['workspace'])/'persistent-disks'/target_op
-                            code,delete_request=request(machines_endpoint+'/'+target['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)
+                            delete_path=machines_endpoint+'/'+target['id']+'/delete';delete_input={'key':secrets.token_hex(16)}
+                            if options.running_delete:
+                                # Persist desired deletion while the actual child is still running.
+                                command('systemctl','stop','agents-cloud-node.service')
+                                require(target_cgroup.exists() and retained.exists(),'Running deletion fixture not alive')
+                                require(request(delete_path,delete_input,admin=True,omit_csrf=True)[0]==403,'Running delete bypassed CSRF')
+                            code,delete_request=request(delete_path,delete_input,admin=True)
                             require(code==202,'Automatic deletion request failed')
+                            if options.running_delete:
+                                code,replay_delete=request(delete_path,delete_input,admin=True)
+                                require(code==202 and replay_delete['replayed'] and replay_delete['deletion']==delete_request['deletion'],'Running delete replay changed identity')
+                                current_hash=json.loads((inbox/(target_op+'.receipt.json')).read_text())['command_sha256']
+                                require(request('/v1/nodes/commands/authorize-delete',{'operation_id':target_op,'command_sha256':current_hash},opener=delivery_client)[0]==409,'Delete authorized before stop proof')
+                                require(request(machines_endpoint+'/'+target['id']+'/start',{'key':secrets.token_hex(16)},admin=True)[0]==409,'Restart overtook pending deletion')
+                                stop();launch()
+                                command('systemctl','start','agents-cloud-node.service')
                             automatically_deleted=await_machine('deleted')
+                            if options.running_delete:
+                                terminal_stop=json.loads((Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(target_op+'.json')).read_text())
+                                require(terminal_stop.get('completion',{}).get('compute_released') is True,'Running deletion lacks completed compute-release proof')
+                                require(not target_cgroup.exists(),'Running deletion left live resources')
+                                code,terminal_replay=request(delete_path,delete_input,admin=True)
+                                require(code==202 and terminal_replay['replayed'] and terminal_replay['deletion']==delete_request['deletion'],'Completed running delete replay changed')
+                                result['running_delete']={'generation':automatically_deleted['generation'],'stop_completion':terminal_stop['completion'],'deletion':delete_request['deletion'],'replay_stable':True,'delete_authority_blocked_before_stop':True,'restart_blocked_during_delete':True,'controller_restart_recovered':True,'runtime_and_disks_removed':True}
                             command('systemctl','stop','agents-cloud-node.service')
                             require(not retained.exists(),'Automatic deletion retained disks')
                             code,before_restart=request('/v1/nodes');require(code==200,'Deletion restart baseline unavailable')

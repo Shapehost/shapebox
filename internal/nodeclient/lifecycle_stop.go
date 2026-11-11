@@ -97,10 +97,17 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	return s, true, syncQualificationDir(dir)
 }
 func (c *Client) stopRuntimeLocked(ctx context.Context, command machines.Command) (hostruntime.PersistentStatus, error) {
+	return c.stopRuntimeLockedFor(ctx, command, "")
+}
+
+func (c *Client) stopRuntimeLockedFor(ctx context.Context, command machines.Command, expectedStop string) (hostruntime.PersistentStatus, error) {
 	var empty hostruntime.PersistentStatus
 	s, exists, e := c.readStop(command)
 	if e != nil {
 		return empty, e
+	}
+	if exists && expectedStop != "" && s.StopOperationID != expectedStop {
+		return empty, errors.New("desired stop operation changed")
 	}
 	if exists && s.Completion != nil {
 		return *s.Status, nil
@@ -111,7 +118,7 @@ func (c *Client) stopRuntimeLocked(ctx context.Context, command machines.Command
 			return empty, e
 		}
 		p := auth.Grant.Payload
-		if !qualificationHex32.MatchString(auth.StopOperationID) || (exists && s.StopOperationID != auth.StopOperationID) || p.Scope != executiongrant.StopScope || p.StopOperationID != auth.StopOperationID || p.OperationID != command.OperationID || p.CommandSHA256 != command.SHA256() || p.NodeID != command.NodeID || p.NodeGenerationSHA256 != command.NodeGeneration || p.DeleteOperationID != "" {
+		if (expectedStop != "" && auth.StopOperationID != expectedStop) || !qualificationHex32.MatchString(auth.StopOperationID) || (exists && s.StopOperationID != auth.StopOperationID) || p.Scope != executiongrant.StopScope || p.StopOperationID != auth.StopOperationID || p.OperationID != command.OperationID || p.CommandSHA256 != command.SHA256() || p.NodeID != command.NodeID || p.NodeGenerationSHA256 != command.NodeGeneration || p.DeleteOperationID != "" {
 			return empty, errors.New("invalid stop authorization binding")
 		}
 		if !exists {

@@ -100,7 +100,7 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 		if !qualificationHex32.MatchString(desired.DeleteOperationID) {
 			return errors.New("missing desired deletion operation")
 		}
-		_, e = c.DeleteRuntime(ctx, command.OperationID)
+		e = c.reconcileDesiredDeletion(ctx, command, desired)
 	default:
 		return errors.New("unknown desired machine state")
 	}
@@ -128,9 +128,19 @@ func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.
 	if r, ok := receipts[command.OperationID]; !ok || !validCommandReceipt(r, command) {
 		return errors.New("durable assignment receipt missing")
 	}
-	// A durable stopped proof is already terminal ownership evidence. Recover
-	// its control-plane ACK before consulting helper liveness or desired state;
-	// an unavailable helper must not strand a completed stop transaction.
+	// Existing deletion work already crossed the control-plane stop gate.
+	// Replay it before stop recovery: disks may already be gone, and neither a
+	// lost deletion reply nor a completed tombstone requires another helper stop.
+	deletions, e := c.readDeletions(commands)
+	if e != nil {
+		return e
+	}
+	if deletion, ok := deletions[command.OperationID]; ok {
+		_, e = c.flushDeletion(ctx, deletion, command)
+		return e
+	}
+	// Otherwise recover terminal stop proof before helper lookup or desired
+	// polling, so an unavailable helper cannot strand its acknowledgement.
 	stopped, exists, e := c.readStop(command)
 	if e != nil {
 		return e
@@ -139,14 +149,6 @@ func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.
 		if _, e = c.stopRuntimeLocked(ctx, command); e != nil {
 			return e
 		}
-	}
-	deletions, e := c.readDeletions(commands)
-	if e != nil {
-		return e
-	}
-	if deletion, ok := deletions[command.OperationID]; ok {
-		_, e = c.flushDeletion(ctx, deletion, command)
-		return e
 	}
 	if exists {
 		return nil
@@ -168,4 +170,49 @@ func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.
 		return nil
 	}
 	return c.reportRuntime(ctx, *actual, command)
+}
+
+// A running-machine delete is a stop transaction followed by a deletion
+// transaction. The root deletion receipt is never requested before the exact
+// required stop has a durable control-plane completion acknowledgement.
+func (c *Client) reconcileDesiredDeletion(ctx context.Context, command machines.Command, desired machines.DesiredState) error {
+	c.mu.Lock()
+	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
+	if e != nil {
+		c.mu.Unlock()
+		return e
+	}
+	persisted, exists := commands[command.OperationID]
+	if receipt, received := receipts[command.OperationID]; c.lock == nil || !exists || !received || persisted.SHA256() != command.SHA256() || !validCommandReceipt(receipt, command) {
+		c.mu.Unlock()
+		return errors.New("durably received deletion assignment required")
+	}
+	deletions, e := c.readDeletions(commands)
+	if e != nil {
+		c.mu.Unlock()
+		return e
+	}
+	if previous, exists := deletions[command.OperationID]; exists {
+		if previous.DeleteOperationID != desired.DeleteOperationID {
+			c.mu.Unlock()
+			return errors.New("desired deletion operation changed")
+		}
+		c.mu.Unlock()
+		_, e = c.DeleteRuntime(ctx, command.OperationID)
+		return e
+	}
+	if desired.StopOperationID != "" {
+		if !qualificationHex32.MatchString(desired.StopOperationID) || c.runtimeAuthorizedStop == nil {
+			c.mu.Unlock()
+			return errors.New("required deletion stop unavailable")
+		}
+		_, e = c.stopRuntimeLockedFor(ctx, command, desired.StopOperationID)
+		if e != nil {
+			c.mu.Unlock()
+			return e
+		}
+	}
+	c.mu.Unlock()
+	_, e = c.DeleteRuntime(ctx, command.OperationID)
+	return e
 }
