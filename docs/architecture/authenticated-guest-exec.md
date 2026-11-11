@@ -1,6 +1,6 @@
 # Authenticated bounded guest execution
 
-Status: proposed contract, not implemented or verified as an authenticated end-to-end capability. The first increment is limited to a shared command, dedicated grant, durable owned host executor and helper boundary. Control-plane admission, node delivery, HTTP access and CLI integration are a subsequent vertical slice. Neither phase includes PTY, files, desktop or arbitrary host access.
+Status: the shared command/grant and owned helper foundation passed bounded actual acceptance; the authenticated end-to-end capability remains proposed and unverified. See the [helper report](../reports/m3-guest-exec-helper-2026-11-11.md). The first increment is limited to a shared command, dedicated grant, durable owned host executor and helper boundary. Control-plane admission, node delivery, HTTP access and CLI integration are a subsequent vertical slice. Neither phase includes PTY, files, desktop or arbitrary host access.
 
 ## Existing foundations
 
@@ -25,7 +25,7 @@ The dedicated grant binds its lifecycle owner OperationID to StartOperationID, E
 
 ## Durable uncertainty and lifecycle concurrency
 
-Persist and fsync immutable execution intent before the first vsock send. Persist and fsync the validated result before acknowledging delivery. A completed exact replay returns the stored result without sending again. Rejected means the request was definitely not sent. Once sending may have occurred, an interrupted response or recovery from intent without a durable result becomes UNKNOWN and must never automatically rerun. The guest protocol cannot promise exactly-once effects. A user may deliberately submit a new key after inspecting that uncertainty, with the risk of repeated effects made explicit.
+Persist and fsync immutable execution intent before the first vsock send. Persist and fsync the validated result before acknowledging delivery. A completed exact replay returns the stored result without sending again. A pre-send rejection means the request was definitely not sent. The `rejected` result with `error_code: result_expired` is different: retrieval has expired, and the command may already have produced side effects. It must never be interpreted as permission to rerun. Once sending may have occurred, an interrupted response or recovery from intent without a durable result becomes UNKNOWN and must never automatically rerun. The guest protocol cannot promise exactly-once effects. A user may deliberately submit a new key after inspecting that uncertainty, with the risk of repeated effects made explicit.
 
 Results bind Version, ExecID and CommandSHA256 and distinguish completed, unknown and rejected. Completed results may have nonzero exit status, timeout or cancellation; unknown/rejected cannot fabricate output or an exit code. StartedAt records the host attempt boundary, not proof that the guest process began. Error codes are a fixed whitelist rather than arbitrary host diagnostics.
 

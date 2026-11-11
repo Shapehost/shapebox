@@ -1,0 +1,46 @@
+ok  	github.com/ccycv/agents-cloud/internal/guestexec	1.022s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.027s
+--- FAIL: TestGuestExecDurableReplayAndCommandBinding (0.00s)
+    guest_exec_test.go:73: {0    <nil> false false [] [] false 0001-01-01 00:00:00 +0000 UTC 0001-01-01 00:00:00 +0000 UTC } root-owned protected namespace required 0
+--- FAIL: TestGuestExecOrphanIntentAndLostTransportNeverResend (0.00s)
+    --- FAIL: TestGuestExecOrphanIntentAndLostTransportNeverResend/orphan (0.00s)
+        guest_exec_test.go:106: root-owned protected namespace required
+    --- FAIL: TestGuestExecOrphanIntentAndLostTransportNeverResend/transport (0.00s)
+        guest_exec_test.go:115: {0    <nil> false false [] [] false 0001-01-01 00:00:00 +0000 UTC 0001-01-01 00:00:00 +0000 UTC } root-owned protected namespace required
+--- FAIL: TestGuestExecExpiredOutputBecomesPermanentTombstone (0.00s)
+    guest_exec_test.go:135: root-owned protected namespace required
+panic: test timed out after 3m0s
+	running tests:
+		TestGuestExecStopCancelsWithoutLifecycleMutexDeadlock (2m58s)
+
+goroutine 109 [running]:
+testing.(*M).startAlarm.func1()
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2961 +0x605
+created by time.goFunc
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/time/sleep.go:182 +0x45
+
+goroutine 1 [chan receive, 2 minutes]:
+testing.(*T).Run(0xc0000b0248, {0xb06483, 0x35}, 0xf7fd98)
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2268 +0xb3e
+testing.runTests.func1(0xc0000b0248)
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2744 +0x85
+testing.tRunner(0xc0000b0248, 0xc00015fa40)
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2195 +0x21d
+testing.runTests({0xaf8021, 0x1d}, {0xb0546b, 0x32}, 0xc000016168, {0xfe2450, 0x62, 0x62}, {0xc2b539c7d1b23b68, 0x29e90751ea, ...})
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2742 +0x9ea
+testing.(*M).Run(0xc00007b2c0)
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2602 +0xf45
+main.main()
+	_testmain.go:240 +0x165
+
+goroutine 107 [chan receive, 2 minutes]:
+github.com/ccycv/agents-cloud/internal/hostruntime.TestGuestExecStopCancelsWithoutLifecycleMutexDeadlock(0xc000344488)
+	/opt/agents-cloud-lab/guest-exec-source/internal/hostruntime/guest_exec_test.go:165 +0x665
+testing.tRunner(0xc000344488, 0xf7fd98)
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2195 +0x21d
+created by testing.(*T).Run in goroutine 1
+	/opt/agents-cloud-lab/toolchains/go1.27.3/src/testing/testing.go:2260 +0xb13
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	180.026s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.365s
+FAIL
+

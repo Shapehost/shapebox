@@ -1,0 +1,9 @@
+{
+  "service": "askio-phase1-original500-domain-validation-d20b46ea1a5c-v1.service",
+  "active_state": "failed",
+  "sub_state": "failed",
+  "result": "exit-code",
+  "exec_main_status": 1,
+  "cause_established": false,
+  "task_parent_mutations": false
+}

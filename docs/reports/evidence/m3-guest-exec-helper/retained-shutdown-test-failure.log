@@ -1,0 +1,6 @@
+--- FAIL: TestRuntimeExecHTTPBoundDoesNotStarveLifecycleAndShutdown (0.01s)
+    runtime_exec_concurrency_test.go:149: Post "http://helper/v1/linux-runtime/exec": EOF
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/localhelper	0.028s
+FAIL
+
