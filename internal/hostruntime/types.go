@@ -11,6 +11,9 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Profile struct {
+	PersistentNetworkMode string `json:"persistent_network_mode,omitempty"`
+	networkWorkspace      string
+
 	RestrictedNetwork bool     `json:"restricted_network,omitempty"`
 	Version           int      `json:"version"`
 	Workspace         string   `json:"workspace"`

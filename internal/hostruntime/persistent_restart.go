@@ -389,7 +389,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if e = writeRestartPhase(m.p.Workspace, spec.OperationID+".launch.json", phase.Record); e != nil {
 		return empty, e
 	}
-	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", NetworkMode: "isolated_no_nic", OperationID: spec.OperationID, CommandSHA256: spec.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
+	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", NetworkMode: persistentNetworkMode(m.p), OperationID: spec.OperationID, CommandSHA256: spec.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
 	dir := filepath.Join(m.p.Workspace, "persistent")
 	if e = writeExclusive(dir, spec.OperationID+".intent.json", status); e != nil {
 		return empty, e

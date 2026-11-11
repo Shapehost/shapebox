@@ -1,0 +1,38 @@
+Diagnostic-only serial capture; no production source change retained.
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	4.739s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.329s
+original-peer-probe RuntimeError Guest closed an incomplete frame
+ready-after-probe ConnectionRefusedError [Errno 111] Connection refused
+cgroup-after 49999
+[   23.267604] Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000
+[   23.269625] CPU: 0 PID: 1 Comm: init Not tainted 6.1.155+ #1
+[   23.271242] Call Trace:
+[   23.271303]  <TASK>
+[   23.271303]  show_stack+0x3d/0x43
+[   23.271303]  dump_stack_lvl+0x38/0x4d
+[   23.271303]  dump_stack+0x10/0x16
+[   23.271303]  panic+0x102/0x2a0
+[   23.271303]  ? vfs_read+0x206/0x2e0
+[   23.271303]  do_exit.cold+0x15/0x15
+[   23.271303]  do_group_exit+0x30/0x90
+[   23.271303]  __x64_sys_exit_group+0x13/0x20
+[   23.271303]  x64_sys_call+0xd84/0x1fd0
+[   23.271303]  do_syscall_64+0x35/0x80
+[   23.271303]  entry_SYSCALL_64_after_hwframe+0x6e/0xd8
+[   23.271303] RIP: 0033:0x4474cd
+[   23.271303] Code: 66 2e 0f 1f 84 00 00 00 00 00 0f 1f 00 f3 0f 1e fa 48 c7 c6 e0 ff ff ff ba e7 00 00 00 eb 07 66 0f 1f 44 00 00 f4 89 d0 0f 05 <48> 3d 00 f0 ff ff 76 f3 f7 d8 64 89 06 eb ec 0f 1f 40 00 f3 0f 1e
+[   23.271303] RSP: 002b:00007ffeac2a1dc8 EFLAGS: 00000246 ORIG_RAX: 00000000000000e7
+[   23.271303] RAX: ffffffffffffffda RBX: 000000002acf3920 RCX: 00000000004474cd
+[   23.271303] RDX: 00000000000000e7 RSI: ffffffffffffffe0 RDI: 0000000000000000
+[   23.271303] RBP: 00007ffeac2a1ec0 R08: 0000000000000000 R09: 0000000000000007
+[   23.271303] R10: 000000002acf4a80 R11: 0000000000000246 R12: 00007ffeac2a21d8
+[   23.271303] R13: 00007ffeac2a21d0 R14: 00000000005fc848 R15: 0000000000000000
+[   23.271303]  </TASK>
+[   23.271303] Kernel Offset: disabled
+[   23.271303] Rebooting in 1 seconds..
+2026-11-11T10:23:05.751624993 [aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:main] Vmm is stopping.
+2026-11-11T10:23:05.751915486 [aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:main] Killing vCPU threads
+2026-11-11T10:23:05.770377072 [aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:main] Firecracker exiting successfully. exit_code=0
+close: <nil>
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-587a32e5a15c

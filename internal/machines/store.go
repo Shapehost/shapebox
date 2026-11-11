@@ -117,18 +117,18 @@ func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quo
 	return tx.Commit()
 }
 
-const templateColumns = "id,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,created_at"
+const templateColumns = "id,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,created_at,network_mode"
 
 type scanner interface{ Scan(...any) error }
 
 func scanTemplate(row scanner) (Template, error) {
 	var t Template
-	e := row.Scan(&t.ID, &t.Spec.Name, &t.Spec.Pool, &t.Spec.ArtifactPolicyID, &t.Spec.VCPUs, &t.Spec.MemoryMiB, &t.Spec.OverheadMiB, &t.Spec.DiskMiB, &t.Spec.SnapshotMiB, &t.CreatedAt)
+	e := row.Scan(&t.ID, &t.Spec.Name, &t.Spec.Pool, &t.Spec.ArtifactPolicyID, &t.Spec.VCPUs, &t.Spec.MemoryMiB, &t.Spec.OverheadMiB, &t.Spec.DiskMiB, &t.Spec.SnapshotMiB, &t.CreatedAt, &t.Spec.NetworkMode)
 	return t, e
 }
 func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec TemplateSpec) (Template, bool, error) {
 	var empty Template
-	if !text(actor, 128) || !text(key, 256) || !text(spec.Name, 128) || !text(spec.Pool, 128) || !text(spec.ArtifactPolicyID, 128) || spec.VCPUs < 1 || spec.VCPUs > 1024 || spec.MemoryMiB < 1 || spec.MemoryMiB > 1<<30 || spec.OverheadMiB <= 0 || spec.OverheadMiB > 1<<30 || spec.DiskMiB < 1 || spec.DiskMiB > 1<<40 || spec.SnapshotMiB <= 0 || spec.SnapshotMiB > 1<<40 {
+	if !validNetworkMode(spec.NetworkMode) || !text(actor, 128) || !text(key, 256) || !text(spec.Name, 128) || !text(spec.Pool, 128) || !text(spec.ArtifactPolicyID, 128) || spec.VCPUs < 1 || spec.VCPUs > 1024 || spec.MemoryMiB < 1 || spec.MemoryMiB > 1<<30 || spec.OverheadMiB <= 0 || spec.OverheadMiB > 1<<30 || spec.DiskMiB < 1 || spec.DiskMiB > 1<<40 || spec.SnapshotMiB <= 0 || spec.SnapshotMiB > 1<<40 {
 		return empty, false, ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -171,7 +171,7 @@ func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec Te
 	if e != nil {
 		return empty, false, e
 	}
-	t, e := scanTemplate(tx.QueryRowContext(ctx, `INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING `+templateColumns, identifier, actor, key, hash[:], spec.Name, spec.Pool, spec.ArtifactPolicyID, spec.VCPUs, spec.MemoryMiB, spec.OverheadMiB, spec.DiskMiB, spec.SnapshotMiB))
+	t, e := scanTemplate(tx.QueryRowContext(ctx, `INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,network_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+templateColumns, identifier, actor, key, hash[:], spec.Name, spec.Pool, spec.ArtifactPolicyID, spec.VCPUs, spec.MemoryMiB, spec.OverheadMiB, spec.DiskMiB, spec.SnapshotMiB, spec.NetworkMode))
 	if e != nil {
 		return empty, false, e
 	}

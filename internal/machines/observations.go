@@ -76,6 +76,9 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if c.SHA256() != input.CommandSHA256 {
 		return empty, false, ErrConflict
 	}
+	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() {
+		return empty, false, ErrConflict
+	}
 	spec := c.Template
 	if spec.VCPUs != 1 || spec.MemoryMiB != 256 || spec.OverheadMiB != 512 || spec.DiskMiB != 256 || spec.SnapshotMiB != 512 {
 		return empty, false, ErrInvalid

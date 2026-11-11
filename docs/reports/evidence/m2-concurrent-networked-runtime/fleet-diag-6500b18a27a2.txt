@@ -1,0 +1,10 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	5.069s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.324s
+{"command_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","profile_sha256":"4f918f6f93eac94918c4ca4ab640d54e0b47381942fc90e26e6be848ab819ead","state":"stopped","guest_boot_id":"","evidence":{"guest_ready":false,"block_probe_verified":false,"cleanup_verified":true,"vm_state":"","guest_boot_id":"","runtime_uid":0,"seccomp_mode":0,"cgroup_verified":false,"network_namespace_verified":false,"chroot_verified":false},"started_at":"2026-11-11T09:53:59.900220977Z","stopped_at":"2026-11-11T09:54:01.806757526Z"}
+start: persistent network qualification failed at net-config
+guest execution failed
+close: <nil>
+
+
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-6500b18a27a2

@@ -1,0 +1,23 @@
+Validation for concurrent networked persistent runtimes, 2026-11-11
+
+Go 1.27.3 on the isolated Ubuntu 24.04 lab, GOMAXPROCS=2.
+The final 249-file manifest differs from full run 5 only in scripts/lab/managed_smoke.py.
+The following Go checks and binaries therefore cover the final Go revision:
+
+go test -p 2 -race -tags=integration -count=1 ./internal/hostruntime ./internal/localhelper ./internal/machines
+PASS hostruntime 4.749s; localhelper 6.336s; machines 34.920s (real PostgreSQL integration).
+
+go vet -tags=integration ./internal/executiongrant ./internal/machines ./migrations ./internal/nodeclient ./internal/localhelper ./internal/hostruntime ./internal/httpapi ./cmd/node-agent ./internal/serviceinstall
+PASS (exit 0).
+
+CGO_ENABLED=0 go build for ./cmd/node-agent, ./cmd/vmctl, ./cmd/control-plane, ./cmd/guest-agent
+PASS all four builds (exit 0).
+
+python3 -m py_compile scripts/lab/managed_smoke.py scripts/lab/service_split_smoke.py
+PASS.
+
+python3 scripts/lab/service_split_smoke.py --runtime-smoke --restricted-network --auto-qualification --readiness-policy --machine-admission --command-delivery --persistent-runtime --runtime-reconciliation --machine-deletion --lifecycle-controller --cold-restart --running-delete --concurrent-runtime
+Final run service-split-d8c326387dbc: passed=true, cleanup_verified=true.
+249 source hashes match local files. Full receipt and manifest are adjacent.
+
+Earlier failures are retained separately and do not qualify the final revision.

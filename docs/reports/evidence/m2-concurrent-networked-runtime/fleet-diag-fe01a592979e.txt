@@ -1,0 +1,11 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	5.394s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.332s
+{"command_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","profile_sha256":"3792efc5944fe2da856ab37050764e67e9e0a4324de31a6b16baa50e0ae870f2","state":"running","guest_boot_id":"275128c3-89be-4f3a-afd5-a683a5209015","evidence":{"cgroup_limits":{"cpu.max":"100000 100000","memory.max":"805306368","pids.max":"64"},"network":{"tcp_443":true,"ipv6_denied":true,"mode":"restricted_ipv4_egress","dns":true,"http":true,"private_denied":true,"metadata_denied":true,"gateway_denied":true,"other_port_denied":true,"spoofed_ip_denied":true,"spoofed_mac_denied":true,"counters":{"host_drops":1,"inter_vm_drops":1,"ip_spoof_drops":1,"ipv6_drops":11,"mac_spoof_drops":1,"other_drops":1,"private_drops":3}},"guest_ready":true,"block_probe_verified":true,"cleanup_verified":false,"vm_state":"Running","guest_boot_id":"275128c3-89be-4f3a-afd5-a683a5209015","runtime_uid":200000,"seccomp_mode":2,"cgroup_verified":true,"network_namespace_verified":true,"chroot_verified":true},"started_at":"2026-11-11T09:47:32.875536812Z"}
+start: <nil>
+{"command_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","profile_sha256":"42d2c040d2196f7ea35bcc308eb0c44691a0a55601ca3c671d62f8af05ec3aad","state":"stopped","guest_boot_id":"","evidence":{"guest_ready":false,"block_probe_verified":false,"cleanup_verified":true,"vm_state":"","guest_boot_id":"","runtime_uid":0,"seccomp_mode":0,"cgroup_verified":false,"network_namespace_verified":false,"chroot_verified":false},"started_at":"2026-11-11T09:47:42.294899551Z","stopped_at":"2026-11-11T09:47:42.526888482Z"}
+start: persistent network setup: persistent network setup preflight: persistent network preflight owned-interface-identity: smoke recovery required
+close: <nil>
+
+
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-fe01a592979e

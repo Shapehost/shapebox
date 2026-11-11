@@ -156,7 +156,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	} else if !os.IsExist(e) {
 		return PersistentStatus{}, e
 	}
-	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: "isolated_no_nic", Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
+	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: persistentNetworkMode(m.p), Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
 	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}
@@ -166,8 +166,9 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 			m.session = session
 			m.active = status
 			keep = true
+			return status, e
 		}
-		return status, e
+		return m.failedCleanStart(status, e)
 	}
 	m.session = session
 	m.active = status
@@ -342,7 +343,7 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 		}
 		raw, e := readJournalMode(filepath.Join(dir, n), false)
 		var r PersistentStatus
-		if e != nil || decode(raw, &r) != nil || r.NetworkMode != "isolated_no_nic" || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
+		if e != nil || decode(raw, &r) != nil || r.NetworkMode != persistentNetworkMode(m.p) || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
 			return nil, ErrRecoveryRequired
 		}
 		if old, ok := all[id]; ok && (old.ProfileSHA256 != r.ProfileSHA256 || old.CommandSHA256 != r.CommandSHA256 || !old.StartedAt.Equal(r.StartedAt)) {
@@ -412,4 +413,17 @@ func (m *PersistentManager) checkRetained(records map[string]PersistentStatus) e
 		}
 	}
 	return nil
+}
+
+// failedCleanStart is used only after a backend returned no live ownership and
+// completed cleanup. A terminal journal is published before compute can be freed.
+func (m *PersistentManager) failedCleanStart(status PersistentStatus, launchErr error) (PersistentStatus, error) {
+	if check := persistentDeleteResourcesAbsent(status.OperationID); check != nil {
+		return status, errors.Join(launchErr, check)
+	}
+	now := time.Now().UTC()
+	status.State = "stopped"
+	status.StoppedAt = &now
+	status.Evidence.CleanupVerified = true
+	return status, errors.Join(launchErr, writeExclusive(filepath.Join(m.p.Workspace, "persistent"), status.OperationID+".stopped.json", status))
 }

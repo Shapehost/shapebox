@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"time"
@@ -111,7 +112,16 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
-		if c.Version == 2 {
+		if fleet, ok := h.manager.(*hostruntime.PersistentFleet); ok {
+			if c.Version == 2 {
+				status, e = fleet.RestartNetwork(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation}, c.Template.EffectiveNetworkMode())
+			} else {
+				status, e = fleet.StartNetwork(startCtx, c.OperationID, c.SHA256(), c.Template.EffectiveNetworkMode())
+			}
+		} else if c.Template.EffectiveNetworkMode() != "isolated_no_nic" {
+			http.Error(w, "networked runtime capacity not configured", 409)
+			return
+		} else if c.Version == 2 {
 			manager, ok := h.manager.(interface {
 				Restart(context.Context, hostruntime.RestartSpec) (hostruntime.PersistentStatus, error)
 			})
@@ -155,6 +165,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e != nil {
+		log.Printf("local runtime %s failed: %v", r.URL.Path, e)
 		http.Error(w, "runtime unavailable; inspect owned journal", 409)
 		return
 	}

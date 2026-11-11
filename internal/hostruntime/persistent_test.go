@@ -169,3 +169,17 @@ func TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns(t *testing.T)
 		})
 	}
 }
+
+func TestCleanFailedStartPersistsTerminalProofWithoutRelaunch(t *testing.T) {
+	m := persistentFixture(t)
+	intent := historyFixture(t, m, false)
+	failure := errors.New("network setup failed")
+	stopped, e := m.failedCleanStart(intent, failure)
+	if !errors.Is(e, failure) || !stopped.ValidObservation() || stopped.StartedSuccessfully() {
+		t.Fatal(stopped, e)
+	}
+	replay, e := m.Start(context.Background(), intent.OperationID, intent.CommandSHA256)
+	if e != nil || !reflect.DeepEqual(replay, stopped) {
+		t.Fatal("failed startup not terminal", replay, e)
+	}
+}

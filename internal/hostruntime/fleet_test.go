@@ -1,0 +1,246 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fleetTestFixture(t *testing.T) *PersistentFleet {
+	t.Helper()
+	p, _ := fixture(t)
+	dir := filepath.Join(p.Workspace, "fleet")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	return &PersistentFleet{ctx: context.Background(), p: p, dir: dir, limits: FleetLimits{UIDBase: 200000, GIDBase: 300000, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 1536}, managers: map[string]*PersistentManager{}}
+}
+func fleetTestRoute(t *testing.T, f *PersistentFleet, owner, id string) fleetEntry {
+	t.Helper()
+	if f.managers[owner] == nil {
+		p := f.p
+		p.UID = f.limits.UIDBase + uint32(len(f.managers))
+		p.GID = f.limits.GIDBase + uint32(len(f.managers))
+		p.Workspace = filepath.Join(f.dir, owner)
+		p.PersistentNetworkMode = "isolated_no_nic"
+		p.networkWorkspace = f.p.Workspace
+		if e := os.Mkdir(p.Workspace, 0700); e != nil {
+			t.Fatal(e)
+		}
+		f.managers[owner] = &PersistentManager{ctx: context.Background(), p: p}
+	}
+	v := fleetEntry{RuntimeUID: f.managers[owner].p.UID, RuntimeGID: f.managers[owner].p.GID, Version: 1, Owner: owner, OperationID: id, CommandSHA256: strings.Repeat("a", 64), NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(f.p)}
+	if e := writeExclusive(f.dir, id+".json", v); e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
+func fleetTestTerminal(t *testing.T, m *PersistentManager, v fleetEntry, complete bool) PersistentStatus {
+	t.Helper()
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		t.Fatal(e)
+	}
+	s := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", NetworkMode: "isolated_no_nic", StartedAt: time.Now().UTC().Add(-time.Minute)}
+	if e := writeExclusive(dir, v.OperationID+".intent.json", s); e != nil {
+		t.Fatal(e)
+	}
+	if complete {
+		end := s.StartedAt.Add(time.Second)
+		s.State = "stopped"
+		s.StoppedAt = &end
+		s.Evidence.CleanupVerified = true
+		if e := writeExclusive(dir, v.OperationID+".stopped.json", s); e != nil {
+			t.Fatal(e)
+		}
+	}
+	return s
+}
+func TestFleetRoutesReserveUntilTerminalProof(t *testing.T) {
+	f := fleetTestFixture(t)
+	a := strings.Repeat("1", 32)
+	b := strings.Repeat("2", 32)
+	va := fleetTestRoute(t, f, a, a)
+	vb := fleetTestRoute(t, f, b, b)
+	entries, e := f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	active, retained, e := f.usage(entries)
+	if e != nil || active != 2 || retained != 2 {
+		t.Fatal(active, retained, e)
+	}
+	// Exact replay of an unstarted route reserves its existing slot only once.
+	activeAgain, retainedAgain, e := f.usage(entries)
+	if e != nil || activeAgain != active || retainedAgain != retained {
+		t.Fatal(activeAgain, retainedAgain, e)
+	}
+	fleetTestTerminal(t, f.managers[a], va, true)
+	active, retained, e = f.usage(entries)
+	if e != nil || active != 1 || retained != 2 {
+		t.Fatal("stop released wrong dimension", active, retained, e)
+	}
+	if !fleetFits(f.limits, 2, 2) || fleetFits(f.limits, 2, 3) {
+		t.Fatal("compute/disk accounting boundary")
+	}
+	fleetTestTerminal(t, f.managers[b], vb, false)
+	if _, _, e = f.usage(entries); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("uncertain intent counted as free", e)
+	}
+}
+func TestFleetUncertaintyRetainsBaseLock(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("1", 32)
+	v := fleetTestRoute(t, f, owner, owner)
+	fleetTestTerminal(t, f.managers[owner], v, false)
+	if e := f.acquireRuntime(); e != nil {
+		t.Fatal(e)
+	}
+	defer f.runtimeLock.Close()
+	f.releaseIdle()
+	if lock, e := persistentLock(f.p.Workspace); !errors.Is(e, ErrBusy) {
+		if lock != nil {
+			lock.Close()
+		}
+		t.Fatal("uncertainty released base runtime fence", e)
+	}
+}
+func TestFleetLegacyOwnershipMustBeRetired(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		t.Run(map[bool]string{false: "uncertain", true: "stopped-retained"}[complete], func(t *testing.T) {
+			m := persistentFixture(t)
+			historyFixture(t, m, complete)
+			if e := fleetLegacyClear(m.p); !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatal("legacy ownership hidden", e)
+			}
+		})
+	}
+	m := persistentFixture(t)
+	if e := fleetLegacyClear(m.p); e != nil {
+		t.Fatal("empty legacy workspace rejected", e)
+	}
+}
+func TestFleetRouteIdentityAndOrphanDirectoryFailClosed(t *testing.T) {
+	for _, kind := range []string{"orphan", "nonhex-operation", "mode-mismatch"} {
+		t.Run(kind, func(t *testing.T) {
+			f := fleetTestFixture(t)
+			owner := strings.Repeat("1", 32)
+			switch kind {
+			case "orphan":
+				if e := os.Mkdir(filepath.Join(f.dir, owner), 0700); e != nil {
+					t.Fatal(e)
+				}
+			case "nonhex-operation":
+				v := fleetTestRoute(t, f, owner, owner)
+				v.OperationID = strings.Repeat("z", 32)
+				if e := writeExclusive(f.dir, v.OperationID+".json", v); e != nil {
+					t.Fatal(e)
+				}
+			case "mode-mismatch":
+				v := fleetTestRoute(t, f, owner, owner)
+				v.OperationID = strings.Repeat("2", 32)
+				v.NetworkMode = "restricted_ipv4_egress"
+				if e := writeExclusive(f.dir, v.OperationID+".json", v); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if _, e := f.entries(); !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatal("unsafe route accepted", kind, e)
+			}
+		})
+	}
+}
+func TestFleetSuccessorAccountingChargesOneOwner(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("1", 32)
+	first := fleetTestRoute(t, f, owner, owner)
+	fleetTestTerminal(t, f.managers[owner], first, true)
+	next := fleetTestRoute(t, f, owner, strings.Repeat("2", 32))
+	entries, e := f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	active, retained, e := f.usage(entries)
+	if e != nil || active != 1 || retained != 1 {
+		t.Fatal("successor double charged owner", active, retained, e)
+	}
+	fleetTestTerminal(t, f.managers[owner], next, true)
+	active, retained, e = f.usage(entries)
+	if e != nil || active != 0 || retained != 1 {
+		t.Fatal(active, retained, e)
+	}
+}
+func TestFleetDeletionProofReleasesOnlyBoundOwner(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("1", 32)
+	v := fleetTestRoute(t, f, owner, owner)
+	m := f.managers[owner]
+	fleetTestTerminal(t, m, v, true)
+	dir := filepath.Join(m.p.Workspace, "persistent-deletions")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	r := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: v.OperationID, CommandSHA256: v.CommandSHA256, DeleteOperationID: strings.Repeat("f", 32), ProfileSHA256: profileHash(m.p), DeletedAt: time.Now().UTC(), RuntimeStopped: true, DisksRemoved: true}
+	if e := writeExclusive(dir, v.OperationID+".receipt.json", r); e != nil {
+		t.Fatal(e)
+	}
+	other := strings.Repeat("2", 32)
+	fleetTestRoute(t, f, other, other)
+	entries, e := f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	active, retained, e := f.usage(entries)
+	if e != nil || active != 1 || retained != 1 {
+		t.Fatal("deletion released unrelated owner", active, retained, e)
+	}
+	altered := entries[v.OperationID]
+	altered.CommandSHA256 = strings.Repeat("b", 64)
+	entries[v.OperationID] = altered
+	if _, _, e = f.usage(entries); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("mismatched deletion proof released reservation", e)
+	}
+}
+
+func TestFleetRejectsDuplicateOwnerUID(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("1", 32)
+	first := fleetTestRoute(t, f, owner, owner)
+	other := strings.Repeat("2", 32)
+	duplicate := first
+	duplicate.Owner = other
+	duplicate.OperationID = other
+	if e := writeExclusive(f.dir, other+".json", duplicate); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.entries(); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("distinct owners share UID", e)
+	}
+}
+
+func TestIdleFleetRechecksLegacyOwnershipUnderLock(t *testing.T) {
+	f := fleetTestFixture(t)
+	if e := f.acquireRuntime(); e != nil {
+		t.Fatal(e)
+	}
+	f.releaseIdle()
+	legacy := &PersistentManager{ctx: context.Background(), p: f.p}
+	historyFixture(t, legacy, true)
+	if e := f.acquireRuntime(); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("legacy disks admitted outside fleet accounting", e)
+	}
+	if f.runtimeLock != nil {
+		t.Fatal("rejected acquisition retained lock")
+	}
+	lock, e := persistentLock(f.p.Workspace)
+	if e != nil {
+		t.Fatal(e)
+	}
+	lock.Close()
+}

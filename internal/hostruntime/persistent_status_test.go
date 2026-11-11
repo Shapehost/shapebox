@@ -91,3 +91,26 @@ func TestPersistentObservationRejectsMalformedAndPartialProof(t *testing.T) {
 		t.Fatal("partial failed startup accepted")
 	}
 }
+
+func TestPersistentRestrictedNetworkRequiresCompleteProof(t *testing.T) {
+	s := observationFixture()
+	s.NetworkMode = "restricted_ipv4_egress"
+	if s.ValidObservation() {
+		t.Fatal("missing network proof accepted")
+	}
+	s.Evidence.Network = &NetworkEvidence{Mode: "restricted_ipv4_egress", DNS: true, HTTP: true, TCP443: true, PrivateDenied: true, MetadataDenied: true, GatewayDenied: true, OtherPortDenied: true, SpoofedIPDenied: true, SpoofedMACDenied: true, IPv6Denied: true, Counters: map[string]uint64{"private_drops": 2, "host_drops": 1, "other_drops": 1, "ip_spoof_drops": 1, "mac_spoof_drops": 1, "mac_spoof_ipv4_drops": 1, "inter_vm_drops": 1, "ipv6_drops": 1}}
+	if !s.ValidObservation() || !stoppedObservation(s).ValidObservation() {
+		t.Fatal("complete network proof rejected")
+	}
+	for _, counter := range []string{"mac_spoof_ipv4_drops", "inter_vm_drops"} {
+		delete(s.Evidence.Network.Counters, counter)
+		if s.ValidObservation() {
+			t.Fatal("missing persistent network counter accepted", counter)
+		}
+		s.Evidence.Network.Counters[counter] = 1
+	}
+	s.Evidence.Network.SpoofedMACDenied = false
+	if s.ValidObservation() {
+		t.Fatal("partial network proof accepted")
+	}
+}

@@ -69,6 +69,12 @@ func LoadProfile(path string) (Profile, error) {
 	return p, validateProfile(context.Background(), p)
 }
 func validateProfile(ctx context.Context, p Profile) error {
+	if p.PersistentNetworkMode != "" && p.PersistentNetworkMode != "isolated_no_nic" && p.PersistentNetworkMode != "restricted_ipv4_egress" {
+		return ErrInvalid
+	}
+	if p.PersistentNetworkMode == "restricted_ipv4_egress" && (!p.RestrictedNetwork || p.networkWorkspace == "") {
+		return ErrInvalid
+	}
 	if p.Version != 1 || p.UID == 0 || p.GID == 0 {
 		return errors.New("version1 and reserved nonzero UID/GID required")
 	}
@@ -148,4 +154,11 @@ func profileHash(p Profile) string {
 	b, _ := json.Marshal(p)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+func persistentNetworkMode(p Profile) string {
+	if p.PersistentNetworkMode == "restricted_ipv4_egress" {
+		return p.PersistentNetworkMode
+	}
+	return "isolated_no_nic"
 }

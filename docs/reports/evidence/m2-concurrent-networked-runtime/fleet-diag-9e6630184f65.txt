@@ -1,0 +1,11 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	4.823s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.327s
+{"command_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","profile_sha256":"83fdd3f5645bbc0e7e59b53a03eae8c5d3c849ea3780ce06322f7aaec4a5cf72","state":"running","guest_boot_id":"04063ff8-0931-4314-9a80-2cc195607810","evidence":{"cgroup_limits":{"cpu.max":"100000 100000","memory.max":"805306368","pids.max":"64"},"network":{"tcp_443":true,"ipv6_denied":true,"mode":"restricted_ipv4_egress","dns":true,"http":true,"private_denied":true,"metadata_denied":true,"gateway_denied":true,"other_port_denied":true,"spoofed_ip_denied":true,"spoofed_mac_denied":true,"counters":{"host_drops":1,"inter_vm_drops":1,"ip_spoof_drops":1,"ipv6_drops":11,"mac_spoof_drops":1,"other_drops":1,"private_drops":3}},"guest_ready":true,"block_probe_verified":true,"cleanup_verified":false,"vm_state":"Running","guest_boot_id":"04063ff8-0931-4314-9a80-2cc195607810","runtime_uid":200000,"seccomp_mode":2,"cgroup_verified":true,"network_namespace_verified":true,"chroot_verified":true},"started_at":"2026-11-11T09:40:51.339881001Z"}
+start: <nil>
+{"command_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","profile_sha256":"8b165da72c7ab86d60196554981cdb7edc8f232227d395fc55b7cbc8ca7a0e4f","state":"stopped","guest_boot_id":"","evidence":{"guest_ready":false,"block_probe_verified":false,"cleanup_verified":true,"vm_state":"","guest_boot_id":"","runtime_uid":0,"seccomp_mode":0,"cgroup_verified":false,"network_namespace_verified":false,"chroot_verified":false},"started_at":"2026-11-11T09:41:00.738991132Z","stopped_at":"2026-11-11T09:41:00.983752283Z"}
+start: smoke recovery required
+close: <nil>
+
+
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-9e6630184f65

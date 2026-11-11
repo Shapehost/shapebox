@@ -1,0 +1,19 @@
+//go:build !linux
+
+package hostruntime
+
+import "context"
+
+type PersistentNetwork struct{}
+
+func NewPersistentNetwork(string, string, string) (*PersistentNetwork, error) {
+	return nil, ErrRecoveryRequired
+}
+func (*PersistentNetwork) Setup(context.Context, uint32) error  { return ErrRecoveryRequired }
+func (*PersistentNetwork) Close(context.Context) error          { return ErrRecoveryRequired }
+func (*PersistentNetwork) VerifyGone(context.Context) error     { return ErrRecoveryRequired }
+func (*PersistentNetwork) GuestConfig() PersistentNetworkConfig { return PersistentNetworkConfig{} }
+func (*PersistentNetwork) Slot() int                            { return 0 }
+func (*PersistentNetwork) Probe(context.Context, string) (*NetworkEvidence, error) {
+	return nil, ErrRecoveryRequired
+}
