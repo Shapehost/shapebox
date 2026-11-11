@@ -429,9 +429,9 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}
 	if c.cfg.AutoQualification {
 		if generationErr != nil {
-			return &RequestError{Retryable: true}
+			return qualificationHeartbeatError(&RequestError{Retryable: true})
 		}
-		return c.qualifyLocked(ctx, generation, result.LinuxSmokeCurrent)
+		return qualificationHeartbeatError(c.qualifyLocked(ctx, generation, result.LinuxSmokeCurrent))
 	}
 	return nil
 }
