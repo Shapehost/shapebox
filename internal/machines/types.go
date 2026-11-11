@@ -35,6 +35,7 @@ type Quota struct {
 	DiskMiB   int64  `json:"disk_mib"`
 }
 type TemplateSpec struct {
+	NetworkMode      string `json:"network_mode,omitempty"`
 	Name             string `json:"name"`
 	Pool             string `json:"pool"`
 	ArtifactPolicyID string `json:"artifact_policy_id"`

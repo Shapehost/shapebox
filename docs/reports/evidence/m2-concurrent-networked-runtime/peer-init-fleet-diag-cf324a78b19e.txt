@@ -1,0 +1,14 @@
+original-peer-probe {"version": 1, "id": "8e4c748aa2b5b431", "exec": {"stderr": "VGVybWluYXRlZAo=", "exit_code": 0, "timed_out": false, "canceled": false, "truncated": false}}
+ready-after-probe {"version": 1, "id": "4a9231be6f46cbb0", "exec": {"stdout": "c3RpbGwtYWxpdmUK", "exit_code": 0, "timed_out": false, "canceled": false, "truncated": false}}
+cgroup-after 50337
+
+{"command_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","profile_sha256":"77e80b160820d3f99e807e9282ee048d544031fd6fa635a0d85676ea8f50f784","state":"running","guest_boot_id":"cd4a6575-201e-4ed7-b58d-655d24cb3099","evidence":{"cgroup_limits":{"cpu.max":"100000 100000","memory.max":"805306368","pids.max":"64"},"network":{"tcp_443":true,"ipv6_denied":true,"mode":"restricted_ipv4_egress","dns":true,"http":true,"private_denied":true,"metadata_denied":true,"gateway_denied":true,"other_port_denied":true,"spoofed_ip_denied":true,"spoofed_mac_denied":true,"counters":{"host_drops":1,"inter_vm_drops":1,"ip_spoof_drops":1,"ipv6_drops":12,"mac_spoof_drops":4,"mac_spoof_ipv4_drops":1,"other_drops":1,"private_drops":3}},"guest_ready":true,"block_probe_verified":true,"cleanup_verified":false,"vm_state":"Running","guest_boot_id":"cd4a6575-201e-4ed7-b58d-655d24cb3099","runtime_uid":200000,"seccomp_mode":2,"cgroup_verified":true,"network_namespace_verified":true,"chroot_verified":true},"started_at":"2026-11-11T10:25:49.930978693Z"}
+start: <nil>
+{"command_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","profile_sha256":"3e62d3ecc19923f467f405738b994cd66ebf4dcd278296c48a74dfe827f94b49","state":"running","guest_boot_id":"b02c6e59-b4b1-450d-b5a8-81af357c8cbf","evidence":{"cgroup_limits":{"cpu.max":"100000 100000","memory.max":"805306368","pids.max":"64"},"network":{"tcp_443":true,"ipv6_denied":true,"mode":"restricted_ipv4_egress","dns":true,"http":true,"private_denied":true,"metadata_denied":true,"gateway_denied":true,"other_port_denied":true,"spoofed_ip_denied":true,"spoofed_mac_denied":true,"counters":{"host_drops":1,"inter_vm_drops":1,"ip_spoof_drops":1,"ipv6_drops":11,"mac_spoof_drops":4,"mac_spoof_ipv4_drops":1,"other_drops":1,"private_drops":3}},"guest_ready":true,"block_probe_verified":true,"cleanup_verified":false,"vm_state":"Running","guest_boot_id":"b02c6e59-b4b1-450d-b5a8-81af357c8cbf","runtime_uid":200001,"seccomp_mode":2,"cgroup_verified":true,"network_namespace_verified":true,"chroot_verified":true},"started_at":"2026-11-11T10:26:00.334189683Z"}
+start: <nil>
+close: <nil>
+
+
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-cf324a78b19e
+

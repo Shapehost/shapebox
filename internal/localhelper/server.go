@@ -79,12 +79,21 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 			if e != nil {
 				return e
 			}
-			manager, e := hostruntime.NewPersistentManager(ctx, profile)
-			if e != nil {
-				return e
+			if c.RuntimeCapacity != nil {
+				manager, e := hostruntime.NewPersistentFleet(ctx, profile, *c.RuntimeCapacity)
+				if e != nil {
+					return e
+				}
+				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
+				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
+			} else {
+				manager, e := hostruntime.NewPersistentManager(ctx, profile)
+				if e != nil {
+					return e
+				}
+				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
+				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
 			}
-			defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
-			runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
 		}
 		smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
 			return hostruntime.RunWithPolicy(ctx, profile, id, policy)

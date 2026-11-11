@@ -1,0 +1,11 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	4.726s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.334s
+{"command_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","profile_sha256":"85850298fd4edf460b5ebe43d6ce154a963793eb604e84288b0e97e219525e83","state":"stopped","guest_boot_id":"","evidence":{"guest_ready":false,"block_probe_verified":false,"cleanup_verified":true,"vm_state":"","guest_boot_id":"","runtime_uid":0,"seccomp_mode":0,"cgroup_verified":false,"network_namespace_verified":false,"chroot_verified":false},"started_at":"2026-11-11T09:39:13.599286123Z","stopped_at":"2026-11-11T09:39:21.830577611Z"}
+start: persistent network qualification failed at spoof-ip-deny
+negative network probe lacks enforced drop evidence
+close: <nil>
+
+
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-bd7eee7a2f0a
+

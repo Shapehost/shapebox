@@ -1,0 +1,78 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"fmt"
+	"golang.org/x/sys/unix"
+	"os"
+	"strings"
+)
+
+func fleetHostCapacity(workspace string, active, retained int64) error {
+	b, e := os.ReadFile("/proc/meminfo")
+	if e != nil {
+		return e
+	}
+	var available int64
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "MemAvailable:") {
+			if _, e = fmt.Sscanf(line, "MemAvailable: %d kB", &available); e != nil {
+				return e
+			}
+		}
+	}
+	// Conservatively cover all reservations even when existing resident pages are
+	// already subtracted from MemAvailable; guest lazy allocation cannot overcommit.
+	if available < (active*768+256)*1024 {
+		return ErrBusy
+	}
+	var st unix.Statfs_t
+	if e = unix.Statfs(workspace, &st); e != nil {
+		return e
+	}
+	if st.Type != 0x58465342 || st.Flags&unix.ST_RDONLY != 0 || st.Bavail*uint64(st.Bsize) < uint64(retained*768+768)<<20 {
+		return ErrBusy
+	}
+	return nil
+}
+
+func fleetIdentityLock(l FleetLimits) (*os.File, error) {
+	for _, spec := range []struct {
+		path string
+		base uint32
+	}{{"/etc/passwd", l.UIDBase}, {"/etc/group", l.GIDBase}} {
+		raw, e := os.ReadFile(spec.path)
+		if e != nil {
+			return nil, e
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Split(line, ":")
+			if len(fields) < 3 {
+				continue
+			}
+			var id uint32
+			if _, e = fmt.Sscanf(fields[2], "%d", &id); e != nil {
+				return nil, ErrRecoveryRequired
+			}
+			if id >= spec.base && id < spec.base+1024 {
+				return nil, ErrProfileConflict
+			}
+		}
+	}
+	fd, e := unix.Open("/run/agents-cloud-fleet-identity.lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), "fleet identity lease")
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ownedByCurrentUser(st) {
+		f.Close()
+		return nil, ErrRecoveryRequired
+	}
+	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
+		f.Close()
+		return nil, ErrBusy
+	}
+	return f, nil
+}

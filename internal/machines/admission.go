@@ -154,6 +154,11 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 		if e != nil {
 			return empty, false, e
 		}
+		if e = qualifiedNetwork(ctx, tx, candidate, spec.NetworkMode); errors.Is(e, ErrNoCapacity) {
+			continue
+		} else if e != nil {
+			return empty, false, e
+		}
 		u, e := usage(ctx, tx, "node_id", candidate)
 		if e != nil {
 			return empty, false, e

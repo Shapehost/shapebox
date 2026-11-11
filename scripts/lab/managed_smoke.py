@@ -40,7 +40,10 @@ class ManagedSmoke:
         shutil.copyfile('/usr/bin/busybox',tree/'bin/busybox');(tree/'bin/busybox').chmod(0o755)
         for name in ['sh','mount','sleep']:(tree/'bin'/name).symlink_to('busybox')
         shutil.copyfile(self.guest,tree/'bin/guest-agent');(tree/'bin/guest-agent').chmod(0o755)
-        (tree/'init').write_text('#!/bin/sh\nset -eu\nexport PATH=/bin\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount /dev/vdb /data\n/bin/guest-agent --port=1024 &\nsleep 300\n');(tree/'init').chmod(0o755)
+        (tree/'init').write_text('#!/bin/sh\nset -eu\nexport PATH=/bin\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount /dev/vdb /data\nexec /bin/busybox init\n');(tree/'init').chmod(0o755)
+        # A real PID 1 reaps orphaned probe children and never exits on a timer.
+        # Run the agent once so a crash remains observable rather than auto-restarted.
+        (tree/'etc'/'inittab').write_text('::once:/bin/guest-agent --port=1024\n')
         for name,size in [('root.ext4',64),('data.ext4',32)]:
             with (self.root/name).open('wb') as stream:stream.truncate(size*1024**2)
             args=['mkfs.ext4','-q','-F']+(['-d',str(tree)] if name=='root.ext4' else [])+[str(self.root/name)]

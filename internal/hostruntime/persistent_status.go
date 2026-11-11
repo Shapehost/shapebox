@@ -5,7 +5,7 @@ package hostruntime
 // retain the same proof after its process and isolation resources are removed.
 func (s PersistentStatus) StartedSuccessfully() bool {
 	e := s.Evidence
-	return bootIDPattern.MatchString(s.GuestBootID) && s.GuestBootID == e.GuestBootID && e.GuestReady && e.BlockProbeVerified && e.VMState == "Running" && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.CgroupVerified && e.NetworkNamespaceVerified && e.ChrootVerified && len(e.CgroupLimits) == 3 && e.CgroupLimits["memory.max"] == "805306368" && e.CgroupLimits["cpu.max"] == "100000 100000" && e.CgroupLimits["pids.max"] == "64" && e.Network == nil && e.Storage == nil
+	return bootIDPattern.MatchString(s.GuestBootID) && s.GuestBootID == e.GuestBootID && e.GuestReady && e.BlockProbeVerified && e.VMState == "Running" && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.CgroupVerified && e.NetworkNamespaceVerified && e.ChrootVerified && len(e.CgroupLimits) == 3 && e.CgroupLimits["memory.max"] == "805306368" && e.CgroupLimits["cpu.max"] == "100000 100000" && e.CgroupLimits["pids.max"] == "64" && ((s.NetworkMode == "isolated_no_nic" && e.Network == nil) || (s.NetworkMode == "restricted_ipv4_egress" && persistentNetworkPassed(e.Network))) && e.Storage == nil
 }
 
 // ValidObservation checks the fixed, isolated persistent-runtime evidence
@@ -13,7 +13,7 @@ func (s PersistentStatus) StartedSuccessfully() bool {
 // be checked by the recipient. Cleaned failed startup is a valid terminal
 // observation but must never be interpreted as a successful create operation.
 func (s PersistentStatus) ValidObservation() bool {
-	if s.Version != 1 || s.Scope != "persistent_linux_runtime" || s.NetworkMode != "isolated_no_nic" || !operationPattern.MatchString(s.OperationID) || !digestPattern.MatchString(s.CommandSHA256) || !digestPattern.MatchString(s.ProfileSHA256) || s.StartedAt.IsZero() {
+	if s.Version != 1 || s.Scope != "persistent_linux_runtime" || (s.NetworkMode != "isolated_no_nic" && s.NetworkMode != "restricted_ipv4_egress") || !operationPattern.MatchString(s.OperationID) || !digestPattern.MatchString(s.CommandSHA256) || !digestPattern.MatchString(s.ProfileSHA256) || s.StartedAt.IsZero() {
 		return false
 	}
 	switch s.State {
@@ -33,4 +33,10 @@ func (s PersistentStatus) ValidObservation() bool {
 	default:
 		return false
 	}
+}
+
+// Persistent networking additionally proves inter-slot isolation and IPv4 MAC
+// enforcement; unsolicited IPv6 traffic cannot satisfy the MAC probe.
+func persistentNetworkPassed(n *NetworkEvidence) bool {
+	return n.Passed() && n.Counters["inter_vm_drops"] > 0 && n.Counters["mac_spoof_ipv4_drops"] > 0
 }

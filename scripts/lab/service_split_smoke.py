@@ -44,7 +44,9 @@ def main():
     parser.add_argument('--lifecycle-controller',action='store_true')
     parser.add_argument('--cold-restart',action='store_true')
     parser.add_argument('--running-delete',action='store_true')
+    parser.add_argument('--concurrent-runtime',action='store_true')
     options=parser.parse_args()
+    if options.concurrent_runtime and not options.running_delete:parser.error('--concurrent-runtime requires running delete')
     if options.running_delete and not options.cold_restart:parser.error('--running-delete requires cold restart')
     if options.cold_restart and not options.lifecycle_controller:parser.error('--cold-restart requires lifecycle controller')
     if options.lifecycle_controller and not options.machine_deletion:parser.error('--lifecycle-controller requires machine deletion')
@@ -736,6 +738,85 @@ def main():
                             require(not retained.exists() and not target_cgroup.exists(),'Restart recreated deleted runtime')
                             code,current_nodes=request('/v1/nodes');require(code==200,'Final controller inventory failed')
                             result['lifecycle_controller']={'automatic_running':automatically_running,'automatic_stopped':automatically_stopped,'automatic_deleted':automatically_deleted,'stop_request':stop_request,'delete_request':delete_request,'same_child_after_agent_restart':True,'stopped_disks_retained':True,'deleted_restart_no_relaunch':True,'lost_stop_ack_recovered':True,'final_sequence':current_nodes['nodes'][0]['sequence']}
+                            if options.concurrent_runtime:
+                                helper_cfg['runtime_capacity']={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':1536,'disk_mib':3072}
+                                persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
+                                command('systemctl','restart','agents-cloud-helper.service')
+                                require(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':1536,'disk_mib':3072,'maintenance':False},admin=True)[0]==204,'Concurrent capacity failed')
+                                network_spec=dict(spec);network_spec.update(name='lab-networked-linux',network_mode='restricted_ipv4_egress')
+                                code,network_template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':network_spec},admin=True)
+                                require(code==200,'Networked template rejected')
+                                pair=[]
+                                for _ in range(2):
+                                    code,item=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':network_template['template']['id']},admin=True)
+                                    require(code==202,'Concurrent network admission failed');pair.append(item['machine'])
+                                require(request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':network_template['template']['id']},admin=True)[0]==409,'Concurrent compute overcommitted')
+                                command('systemctl','start','agents-cloud-node.service')
+                                for vm in pair:await_machine('running',vm['id'])
+                                roots=Path(runtime_fixture.profile['workspace'])/'fleet'
+                                def fleet_status(vm):return json.loads((roots/vm['operation_id']/'persistent'/(vm['current_operation_id']+'.started.json')).read_text())
+                                statuses=[fleet_status(vm) for vm in pair]
+                                require(len({st['evidence']['runtime_uid'] for st in statuses})==2,'Concurrent guests share jailer UID')
+                                for st in statuses:
+                                    require(st['network_mode']=='restricted_ipv4_egress' and st['evidence']['network']['dns'] and st['evidence']['network']['tcp_443'] and st['evidence']['network']['counters'].get('inter_vm_drops',0)>0,'Persistent network proof incomplete')
+                                peer=pair[1];peer_op=peer['current_operation_id'];peer_pids=(persistent_cgroup/peer_op/'cgroup.procs').read_text()
+                                peer_marker=secrets.token_hex(16)
+                                guest_exec(peer_op,['/bin/sh','-c','printf "%s" "$1" > /data/peer-marker; sync','sh',peer_marker])
+                                addresses=[guest_exec(vm['current_operation_id'],['/bin/busybox','ip','-4','-o','addr','show','eth0']).split('inet ')[1].split('/')[0] for vm in pair]
+                                require(addresses[0]!=addresses[1],'Concurrent guests share address')
+                                for vm,other in zip(pair,reversed(addresses)):
+                                    guest_exec(vm['current_operation_id'],['/bin/sh','-c','if /bin/busybox timeout 3 /bin/busybox wget -q -O /dev/null "http://$1"; then exit 1; fi','sh',other])
+                                first_vm=pair[0];first_op=first_vm['current_operation_id']
+                                guest_exec(first_op,['/bin/sh','-c','printf "%s" "$1" > /data/fleet-marker; sync','sh',peer_marker])
+                                require(request(machines_endpoint+'/'+first_vm['id']+'/stop',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Concurrent stop failed')
+                                await_machine('stopped',first_vm['id'])
+                                fleet_stop=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(first_op+'.json')
+                                deadline=time.monotonic()+15
+                                while time.monotonic()<deadline:
+                                    if fleet_stop.exists() and json.loads(fleet_stop.read_text()).get('completion'):break
+                                    time.sleep(.1)
+                                else:raise RuntimeError('Concurrent stop completion missing')
+                                require((persistent_cgroup/peer_op/'cgroup.procs').read_text()==peer_pids,'Stopping peer changed surviving PID')
+                                code,new_first=request(machines_endpoint+'/'+first_vm['id']+'/start',{'key':secrets.token_hex(16)},admin=True)
+                                require(code==202,'Concurrent cold restart failed');first_vm=new_first['machine'];pair[0]=first_vm
+                                await_machine('running',first_vm['id'])
+                                require(guest_exec(first_vm['current_operation_id'],['/bin/busybox','cat','/data/fleet-marker'])==peer_marker,'Concurrent restart lost data')
+                                def verify_peer():
+                                    require((persistent_cgroup/peer_op/'cgroup.procs').read_text()==peer_pids,'Peer runtime changed')
+                                    require(guest_exec(peer_op,['/bin/busybox','cat','/data/peer-marker'])==peer_marker,'Peer data changed')
+                                    guest_exec(peer_op,['/bin/busybox','wget','-T','5','-q','-O','/dev/null','http://example.com'])
+                                verify_peer()
+                                require(request(machines_endpoint+'/'+first_vm['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Concurrent running delete failed')
+                                await_machine('deleted',first_vm['id']);verify_peer()
+                                code,peer_before=request('/v1/nodes');command('systemctl','restart','agents-cloud-node.service');wait_inventory(peer_before['nodes'][0]['sequence']+1);verify_peer()
+                                require(request(machines_endpoint+'/'+peer['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Surviving guest delete failed')
+                                await_machine('deleted',peer['id']);command('systemctl','stop','agents-cloud-node.service')
+                                for vm in pair:require(not (persistent_cgroup/vm['current_operation_id']).exists(),'Concurrent runtime residue')
+                                code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
+                                result['concurrent_runtime']={'initial_statuses':statuses,'guest_addresses':addresses,'two_running':True,'third_admission_denied':True,'inter_vm_access_denied':True,'cold_restart_preserved_data':True,'peer_pid_network_data_preserved':True,'agent_restart_preserved_peer':True,'both_deleted':True}
+                                shutdown_pair=[]
+                                for _ in range(2):
+                                    code,item=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':network_template['template']['id']},admin=True)
+                                    require(code==202,'Shutdown pair admission failed');shutdown_pair.append(item['machine'])
+                                command('systemctl','start','agents-cloud-node.service')
+                                for vm in shutdown_pair:await_machine('running',vm['id'])
+                                command('systemctl','stop','agents-cloud-node.service')
+                                command('systemctl','stop','agents-cloud-helper.service')
+                                for vm in shutdown_pair:
+                                    require(not (persistent_cgroup/vm['current_operation_id']).exists(),'Helper shutdown left concurrent child')
+                                    require((roots/vm['operation_id']/'persistent-disks'/vm['current_operation_id']).exists(),'Helper shutdown removed retained disks')
+                                command('systemctl','start','agents-cloud-helper.service')
+                                command('systemctl','start','agents-cloud-node.service')
+                                for vm in shutdown_pair:await_machine('stopped',vm['id'])
+                                for vm in shutdown_pair:
+                                    require(not (persistent_cgroup/vm['current_operation_id']).exists(),'Helper restart resurrected stopped child')
+                                    require(request(machines_endpoint+'/'+vm['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Shutdown pair deletion request failed')
+                                for vm in shutdown_pair:await_machine('deleted',vm['id'])
+                                command('systemctl','stop','agents-cloud-node.service')
+                                code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
+                                result['concurrent_runtime']['helper_shutdown_two_children_cleaned']=True
+                                result['concurrent_runtime']['helper_restart_no_resurrection']=True
+                                shutil.copytree(roots,report/'fleet-journal')
                         finally:
                             command('systemctl','stop','agents-cloud-node.service',check=False)
                             cfg_path.write_bytes(original_cfg)
@@ -912,6 +993,12 @@ def main():
                 command('systemctl','daemon-reload')
                 command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
             except BaseException as error:failures.append(str(error))
+        if runtime_fixture is not None:
+            diagnostic_root=Path(runtime_fixture.profile['workspace'])
+            for pattern in ('fleet/*/persistent/*.json','persistent-network/*.json','fleet/*.json'):
+                for source in diagnostic_root.glob(pattern):
+                    destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
+                    destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
         if persistent_cgroup is not None:
             try:
                 require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')

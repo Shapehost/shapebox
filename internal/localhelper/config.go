@@ -5,18 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	protected "github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"io"
 	"os"
 	"path/filepath"
 )
 
 type Config struct {
-	RuntimeTrustFile    string  `json:"runtime_trust_file,omitempty"`
-	SmokeProfileFile    string  `json:"smoke_profile_file,omitempty"`
-	SocketPath          string  `json:"socket_path"`
-	AllowedUID          *uint32 `json:"allowed_uid"`
-	SocketGID           uint32  `json:"socket_gid"`
-	PreflightConfigFile string  `json:"preflight_config_file"`
+	RuntimeCapacity     *hostruntime.FleetLimits `json:"runtime_capacity,omitempty"`
+	RuntimeTrustFile    string                   `json:"runtime_trust_file,omitempty"`
+	SmokeProfileFile    string                   `json:"smoke_profile_file,omitempty"`
+	SocketPath          string                   `json:"socket_path"`
+	AllowedUID          *uint32                  `json:"allowed_uid"`
+	SocketGID           uint32                   `json:"socket_gid"`
+	PreflightConfigFile string                   `json:"preflight_config_file"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -39,6 +41,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
+	if c.RuntimeCapacity != nil && (!c.RuntimeCapacity.Valid() || c.RuntimeTrustFile == "") {
+		return errors.New("runtime capacity requires valid limits and runtime trust")
+	}
 	if c.AllowedUID == nil {
 		return errors.New("allowed_uid must be explicitly configured")
 	}

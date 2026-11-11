@@ -1,0 +1,487 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+)
+
+// FleetLimits are trusted administrator budgets, including overhead/headroom.
+// Each currently qualified machine reserves 1 CPU, 768 MiB RAM, 768 MiB disk.
+type FleetLimits struct {
+	UIDBase   uint32 `json:"uid_base"`
+	GIDBase   uint32 `json:"gid_base"`
+	VCPUs     int64  `json:"vcpus"`
+	MemoryMiB int64  `json:"memory_mib"`
+	DiskMiB   int64  `json:"disk_mib"`
+}
+
+func (l FleetLimits) Valid() bool {
+	return l.UIDBase >= 65536 && l.GIDBase >= 65536 && l.UIDBase <= 1<<30 && l.GIDBase <= 1<<30 && l.VCPUs > 0 && l.VCPUs <= 16 && l.MemoryMiB >= 768 && l.MemoryMiB <= 1<<20 && l.DiskMiB >= 768 && l.DiskMiB <= 1<<30
+}
+
+type fleetEntry struct {
+	RuntimeUID    uint32 `json:"runtime_uid"`
+	RuntimeGID    uint32 `json:"runtime_gid"`
+	Version       int    `json:"version"`
+	Owner         string `json:"owner"`
+	OperationID   string `json:"operation_id"`
+	CommandSHA256 string `json:"command_sha256"`
+	NetworkMode   string `json:"network_mode"`
+	ProfileSHA256 string `json:"profile_sha256"`
+}
+type PersistentFleet struct {
+	mu                              sync.Mutex
+	ctx                             context.Context
+	cancel                          context.CancelFunc
+	p                               Profile
+	limits                          FleetLimits
+	dir                             string
+	lock, runtimeLock, identityLock *os.File
+	managers                        map[string]*PersistentManager
+	closed                          bool
+}
+
+func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
+	if !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
+		return nil, ErrInvalid
+	}
+	if e := validateProfile(ctx, p); e != nil {
+		return nil, e
+	}
+	if e := fleetLegacyClear(p); e != nil {
+		return nil, e
+	}
+	dir := filepath.Join(p.Workspace, "fleet")
+	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return nil, e
+	}
+	if e := trusted(dir, true); e != nil {
+		return nil, e
+	}
+	st, e := os.Stat(dir)
+	if e != nil || st.Mode().Perm() != 0700 {
+		return nil, ErrRecoveryRequired
+	}
+	if e = syncDir(p.Workspace); e != nil {
+		return nil, e
+	}
+	identity, e := fleetIdentityLock(limits)
+	if e != nil {
+		return nil, e
+	}
+	lock, e := persistentLock(dir)
+	if e != nil {
+		identity.Close()
+		return nil, e
+	}
+	service, cancel := context.WithCancel(ctx)
+	f := &PersistentFleet{ctx: service, cancel: cancel, p: p, limits: limits, dir: dir, lock: lock, identityLock: identity, managers: map[string]*PersistentManager{}}
+	entries, e := f.entries()
+	if e != nil {
+		lock.Close()
+		identity.Close()
+		cancel()
+		return nil, e
+	}
+	active, _, uncertain := f.usage(entries)
+	if uncertain != nil || active > 0 {
+		if e = f.acquireRuntime(); e != nil {
+			f.Close()
+			return nil, e
+		}
+	}
+	return f, nil
+}
+func fleetMode(mode string) string {
+	if mode == "" {
+		return "isolated_no_nic"
+	}
+	return mode
+}
+func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
+	result := map[string]fleetEntry{}
+	files, e := os.ReadDir(f.dir)
+	if e != nil || len(files) > 2048 {
+		return nil, ErrRecoveryRequired
+	}
+	for _, file := range files {
+		if file.IsDir() {
+			if !operationPattern.MatchString(file.Name()) {
+				return nil, ErrRecoveryRequired
+			}
+			continue
+		}
+		name := file.Name()
+		if len(name) != 37 || name[32:] != ".json" {
+			return nil, ErrRecoveryRequired
+		}
+		raw, e := readJournalMode(filepath.Join(f.dir, name), true)
+		var v fleetEntry
+		if e != nil || decode(raw, &v) != nil || v.Version != 1 || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
+			return nil, ErrRecoveryRequired
+		}
+		result[v.OperationID] = v
+	}
+	for _, file := range files {
+		if file.IsDir() {
+			owner, ok := result[file.Name()]
+			if !ok || owner.Owner != file.Name() {
+				return nil, ErrRecoveryRequired
+			}
+		}
+	}
+	uids := map[uint32]string{}
+	for _, v := range result {
+		owner, ok := result[v.Owner]
+		if !ok || owner.Owner != v.Owner || owner.NetworkMode != v.NetworkMode || owner.RuntimeUID != v.RuntimeUID || owner.RuntimeGID != v.RuntimeGID {
+			return nil, ErrRecoveryRequired
+		}
+		if other, ok := uids[v.RuntimeUID]; ok && other != v.Owner {
+			return nil, ErrRecoveryRequired
+		}
+		uids[v.RuntimeUID] = v.Owner
+	}
+	return result, nil
+}
+func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
+	if m := f.managers[v.Owner]; m != nil {
+		return m, nil
+	}
+	p := f.p
+	p.Workspace = filepath.Join(f.dir, v.Owner)
+	p.UID = v.RuntimeUID
+	p.GID = v.RuntimeGID
+	p.PersistentNetworkMode = v.NetworkMode
+	p.networkWorkspace = f.p.Workspace
+	if e := os.Mkdir(p.Workspace, 0700); e != nil && !os.IsExist(e) {
+		return nil, e
+	}
+	if e := syncDir(f.dir); e != nil {
+		return nil, e
+	}
+	m, e := NewPersistentManager(f.ctx, p)
+	if e != nil {
+		return nil, e
+	}
+	f.managers[v.Owner] = m
+	return m, nil
+}
+
+// Accounting is reconstructed from immutable routing records and exact root
+// terminal/deletion proofs. Missing or ambiguous history reserves resources.
+func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, error) {
+	active := map[string]bool{}
+	retained := map[string]bool{}
+	deleted := map[string]bool{}
+	for _, v := range entries {
+		m, e := f.manager(v)
+		if e != nil {
+			return 0, 0, e
+		}
+		retained[v.Owner] = true
+		raw, e := readJournalMode(filepath.Join(m.p.Workspace, "persistent-deletions", v.OperationID+".receipt.json"), true)
+		if e == nil {
+			var r DeleteReceipt
+			if decode(raw, &r) != nil || !r.Valid() || r.OriginalOperationID != v.OperationID || r.CommandSHA256 != v.CommandSHA256 || r.ProfileSHA256 != profileHash(m.p) {
+				return 0, 0, ErrRecoveryRequired
+			}
+			deleted[v.Owner] = true
+			continue
+		}
+		if !os.IsNotExist(e) {
+			return 0, 0, e
+		}
+		s, e := m.Inspect(f.ctx, v.OperationID)
+		if e != nil {
+			if errors.Is(e, ErrNotFound) {
+				active[v.Owner] = true
+				continue
+			}
+			return 0, 0, e
+		}
+		if s.CommandSHA256 != v.CommandSHA256 || s.ProfileSHA256 != profileHash(m.p) || !s.ValidObservation() {
+			return 0, 0, ErrRecoveryRequired
+		}
+		if s.State != "stopped" {
+			active[v.Owner] = true
+		}
+	}
+	for owner := range deleted {
+		if active[owner] {
+			return 0, 0, ErrRecoveryRequired
+		}
+		delete(retained, owner)
+	}
+	return int64(len(active)), int64(len(retained)), nil
+}
+func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool) error {
+	active, retained, e := f.usage(entries)
+	if e != nil {
+		return e
+	}
+	// A previously published but not started route already reserves a slot.
+	already := false
+	for _, v := range entries {
+		if v.Owner == owner {
+			m, e := f.manager(v)
+			if e != nil {
+				return e
+			}
+			s, e := m.Inspect(f.ctx, v.OperationID)
+			if errors.Is(e, ErrNotFound) || (e == nil && s.State == "running") {
+				already = true
+			}
+			if e != nil && !errors.Is(e, ErrNotFound) {
+				return e
+			}
+		}
+	}
+	if !already {
+		active++
+	}
+	if newOwner {
+		retained++
+	}
+	if !fleetFits(f.limits, active, retained) {
+		return ErrBusy
+	}
+	return fleetHostCapacity(f.p.Workspace, active, retained)
+}
+func (f *PersistentFleet) acquireRuntime() error {
+	if f.runtimeLock != nil {
+		return nil
+	}
+	lock, e := persistentLock(f.p.Workspace)
+	if e != nil {
+		return e
+	}
+	if e = fleetLegacyClear(f.p); e != nil {
+		lock.Close()
+		return e
+	}
+	f.runtimeLock = lock
+	return nil
+}
+func (f *PersistentFleet) releaseIdle() {
+	entries, e := f.entries()
+	if e != nil {
+		return
+	}
+	active, _, e := f.usage(entries)
+	if e == nil && active == 0 && f.runtimeLock != nil {
+		f.runtimeLock.Close()
+		f.runtimeLock = nil
+	}
+}
+func (f *PersistentFleet) Start(ctx context.Context, id, hash string) (PersistentStatus, error) {
+	return f.StartNetwork(ctx, id, hash, "isolated_no_nic")
+}
+func (f *PersistentFleet) StartNetwork(ctx context.Context, id, hash, mode string) (PersistentStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var zero PersistentStatus
+	mode = fleetMode(mode)
+	if f.closed || !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) || (mode != "isolated_no_nic" && mode != "restricted_ipv4_egress") || mode == "restricted_ipv4_egress" && !f.p.RestrictedNetwork {
+		return zero, ErrInvalid
+	}
+	entries, e := f.entries()
+	if e != nil {
+		return zero, e
+	}
+	v, exists := entries[id]
+	uid := f.limits.UIDBase
+	for _, r := range entries {
+		if r.RuntimeUID >= uid {
+			uid = r.RuntimeUID + 1
+		}
+	}
+	if exists {
+		uid = v.RuntimeUID
+	}
+	if uid >= f.limits.UIDBase+1024 {
+		return zero, ErrRecoveryRequired
+	}
+	want := fleetEntry{RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + (uid - f.limits.UIDBase), Version: 1, Owner: id, OperationID: id, CommandSHA256: hash, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
+	if exists && v != want {
+		return zero, ErrProfileConflict
+	}
+	if exists {
+		m, e := f.manager(v)
+		if e != nil {
+			return zero, e
+		}
+		s, e := m.Inspect(ctx, id)
+		if e == nil {
+			return s, nil
+		}
+		if !errors.Is(e, ErrNotFound) {
+			return zero, e
+		}
+	}
+	if e = f.acquireRuntime(); e != nil {
+		return zero, e
+	}
+	defer f.releaseIdle()
+	if e = f.admission(entries, id, !exists); e != nil {
+		return zero, e
+	}
+	if !exists {
+		v = want
+		if e = writeExclusive(f.dir, id+".json", v); e != nil {
+			return zero, e
+		}
+	}
+	m, e := f.manager(v)
+	if e != nil {
+		return zero, e
+	}
+	return m.Start(ctx, id, hash)
+}
+func (f *PersistentFleet) Restart(ctx context.Context, s RestartSpec) (PersistentStatus, error) {
+	return f.RestartNetwork(ctx, s, "isolated_no_nic")
+}
+func (f *PersistentFleet) RestartNetwork(ctx context.Context, s RestartSpec, mode string) (PersistentStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var zero PersistentStatus
+	mode = fleetMode(mode)
+	if f.closed || !s.valid() {
+		return zero, ErrInvalid
+	}
+	entries, e := f.entries()
+	if e != nil {
+		return zero, e
+	}
+	previous, ok := entries[s.PreviousOperationID]
+	if !ok || previous.Owner != s.DiskOwnerOperationID || previous.CommandSHA256 != s.PreviousCommandSHA256 || previous.NetworkMode != mode {
+		return zero, ErrProfileConflict
+	}
+	want := fleetEntry{RuntimeUID: previous.RuntimeUID, RuntimeGID: previous.RuntimeGID, Version: 1, Owner: previous.Owner, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
+	existing, exists := entries[s.OperationID]
+	if exists && existing != want {
+		return zero, ErrProfileConflict
+	}
+	m, e := f.manager(previous)
+	if e != nil {
+		return zero, e
+	}
+	if exists {
+		_, e := m.Inspect(ctx, s.OperationID)
+		if e == nil {
+			return m.Restart(ctx, s)
+		}
+		if !errors.Is(e, ErrNotFound) {
+			return zero, e
+		}
+	}
+	if e = f.acquireRuntime(); e != nil {
+		return zero, e
+	}
+	defer f.releaseIdle()
+	if e = f.admission(entries, previous.Owner, false); e != nil {
+		return zero, e
+	}
+	if !exists {
+		if e = writeExclusive(f.dir, s.OperationID+".json", want); e != nil {
+			return zero, e
+		}
+	}
+	return m.Restart(ctx, s)
+}
+func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, error) {
+	var zero fleetEntry
+	if !operationPattern.MatchString(id) {
+		return nil, zero, ErrInvalid
+	}
+	entries, e := f.entries()
+	if e != nil {
+		return nil, zero, e
+	}
+	v, ok := entries[id]
+	if !ok {
+		return nil, zero, ErrNotFound
+	}
+	m, e := f.manager(v)
+	return m, v, e
+}
+func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, _, e := f.lookup(id)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	return m.Inspect(ctx, id)
+}
+func (f *PersistentFleet) Stop(ctx context.Context, id string) (PersistentStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, _, e := f.lookup(id)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	defer f.releaseIdle()
+	return m.Stop(ctx, id)
+}
+func (f *PersistentFleet) Delete(ctx context.Context, id, hash, deleteID string) (DeleteReceipt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, v, e := f.lookup(id)
+	if e != nil {
+		return DeleteReceipt{}, e
+	}
+	if v.CommandSHA256 != hash {
+		return DeleteReceipt{}, ErrProfileConflict
+	}
+	defer f.releaseIdle()
+	return m.Delete(ctx, id, hash, deleteID)
+}
+func (f *PersistentFleet) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	f.cancel()
+	var result error
+	for _, m := range f.managers {
+		result = errors.Join(result, m.Close())
+	}
+	if result == nil {
+		if f.runtimeLock != nil {
+			f.runtimeLock.Close()
+			f.runtimeLock = nil
+		}
+		if f.lock != nil {
+			f.lock.Close()
+			f.lock = nil
+		}
+		if f.identityLock != nil {
+			f.identityLock.Close()
+			f.identityLock = nil
+		}
+	}
+	return result
+}
+
+func fleetFits(l FleetLimits, active, retained int64) bool {
+	return l.Valid() && active >= 0 && retained >= active && active <= l.VCPUs && active <= l.MemoryMiB/768 && retained <= l.DiskMiB/768
+}
+
+// Switching an existing workspace to fleet mode must not hide legacy ownership.
+// Fully retired/deleted historical journals remain readable; retained disks or
+// incomplete runtime intent require explicit migration/recovery instead.
+func fleetLegacyClear(p Profile) error {
+	m := &PersistentManager{ctx: context.Background(), p: p}
+	history, e := m.history()
+	if e != nil {
+		return e
+	}
+	count, e := m.retainedCount(history)
+	if e != nil || count != 0 {
+		return ErrRecoveryRequired
+	}
+	return nil
+}

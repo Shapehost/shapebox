@@ -1,0 +1,36 @@
+package hostruntime
+
+import (
+	"fmt"
+	"path/filepath"
+)
+
+const persistentNetworkSlots = 32
+const persistentNetworkRecords = 1024
+
+type PersistentNetworkConfig struct {
+	TapName   string `json:"tap_name"`
+	GuestIP   string `json:"guest_ip"`
+	Gateway   string `json:"gateway"`
+	GuestCIDR string `json:"guest_cidr"`
+	MAC       string `json:"mac"`
+	DNSServer string `json:"dns_server"`
+}
+type poolAddresses struct {
+	PersistentNetworkConfig
+	GuestSubnet, TransitSubnet, HostIP, PeerIP string
+}
+
+func persistentPoolAddresses(slot int) poolAddresses {
+	offset := slot * 4
+	return poolAddresses{PersistentNetworkConfig: PersistentNetworkConfig{TapName: "tap0", GuestIP: fmt.Sprintf("10.252.0.%d", offset+2), Gateway: fmt.Sprintf("10.252.0.%d", offset+1), GuestCIDR: fmt.Sprintf("10.252.0.%d/30", offset+2), MAC: fmt.Sprintf("06:00:fc:00:%02x:02", slot), DNSServer: "1.1.1.1"}, GuestSubnet: fmt.Sprintf("10.252.0.%d/30", offset), TransitSubnet: fmt.Sprintf("10.253.0.%d/30", offset), HostIP: fmt.Sprintf("10.253.0.%d", offset+1), PeerIP: fmt.Sprintf("10.253.0.%d", offset+2)}
+}
+func validPoolIdentity(workspace, id, namespace string) bool {
+	return filepath.IsAbs(workspace) && filepath.Clean(workspace) == workspace && operationPattern.MatchString(id) && namespace == "ac-persistent-"+id
+}
+
+// Use a valid host address outside this guest's /30. Its own broadcast address
+// can be discarded by routing before reaching the firewall's spoof counter.
+func persistentSpoofIP(slot int) string {
+	return persistentPoolAddresses(slot%persistentNetworkSlots + 1).GuestIP
+}

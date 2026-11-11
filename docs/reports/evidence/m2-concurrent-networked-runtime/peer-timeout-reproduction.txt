@@ -1,0 +1,16 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	4.640s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.333s
+original-peer-probe RuntimeError Guest closed an incomplete frame
+ready-after-probe ConnectionRefusedError [Errno 111] Connection refused
+cgroup-after 49220
+
+{"command_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","profile_sha256":"a7727443ffda885ea72d11ad44357daca44ad4edca821fb60f62a5842591c005","state":"running","guest_boot_id":"e067acba-136a-4303-87d2-b0b1d021683f","evidence":{"cgroup_limits":{"cpu.max":"100000 100000","memory.max":"805306368","pids.max":"64"},"network":{"tcp_443":true,"ipv6_denied":true,"mode":"restricted_ipv4_egress","dns":true,"http":true,"private_denied":true,"metadata_denied":true,"gateway_denied":true,"other_port_denied":true,"spoofed_ip_denied":true,"spoofed_mac_denied":true,"counters":{"host_drops":1,"inter_vm_drops":1,"ip_spoof_drops":1,"ipv6_drops":11,"mac_spoof_drops":4,"mac_spoof_ipv4_drops":1,"other_drops":1,"private_drops":3}},"guest_ready":true,"block_probe_verified":true,"cleanup_verified":false,"vm_state":"Running","guest_boot_id":"e067acba-136a-4303-87d2-b0b1d021683f","runtime_uid":200000,"seccomp_mode":2,"cgroup_verified":true,"network_namespace_verified":true,"chroot_verified":true},"started_at":"2026-11-11T10:17:56.249176751Z"}
+start: <nil>
+{"command_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network_mode":"restricted_ipv4_egress","version":1,"scope":"persistent_linux_runtime","operation_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","profile_sha256":"e916244475afe9bf21790c5019904960adb8eee5e9af83142e5347fed9459571","state":"running","guest_boot_id":"75423873-7263-4a81-a620-0435e111b706","evidence":{"cgroup_limits":{"cpu.max":"100000 100000","memory.max":"805306368","pids.max":"64"},"network":{"tcp_443":true,"ipv6_denied":true,"mode":"restricted_ipv4_egress","dns":true,"http":true,"private_denied":true,"metadata_denied":true,"gateway_denied":true,"other_port_denied":true,"spoofed_ip_denied":true,"spoofed_mac_denied":true,"counters":{"host_drops":1,"inter_vm_drops":1,"ip_spoof_drops":1,"ipv6_drops":11,"mac_spoof_drops":4,"mac_spoof_ipv4_drops":1,"other_drops":1,"private_drops":3}},"guest_ready":true,"block_probe_verified":true,"cleanup_verified":false,"vm_state":"Running","guest_boot_id":"75423873-7263-4a81-a620-0435e111b706","runtime_uid":200001,"seccomp_mode":2,"cgroup_verified":true,"network_namespace_verified":true,"chroot_verified":true},"started_at":"2026-11-11T10:18:06.738070262Z"}
+start: <nil>
+close: <nil>
+
+
+cleanup {"network_preserved": true, "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"}
+report fleet-diag-49ce08cdf466
+

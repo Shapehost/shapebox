@@ -76,6 +76,7 @@ func persistentAdmission(p Profile, retained int) error {
 }
 
 type persistentSession struct {
+	network                                        *PersistentNetwork
 	p                                              Profile
 	id, work, jail, cg, namespace, ns, proc, vsock string
 	command                                        *exec.Cmd
@@ -186,6 +187,15 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 		return nil, e
 	}
 	s.netCreated = true
+	if persistentNetworkMode(p) == "restricted_ipv4_egress" {
+		s.network, e = NewPersistentNetwork(p.networkWorkspace, id, s.namespace)
+		if e != nil {
+			return nil, e
+		}
+		if e = s.network.Setup(ctx, p.UID); e != nil {
+			return nil, fmt.Errorf("persistent network setup: %w", e)
+		}
+	}
 	s.command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", base, "--netns", s.ns, "--cgroup-version", "2", "--parent-cgroup", "agents-cloud-helper-persistent", "--cgroup", "memory.max=805306368", "--cgroup", "cpu.max=100000 100000", "--cgroup", "pids.max=64", "--", "--api-sock", "/api.socket")
 	s.command.Env = []string{}
 	s.command.Stdout = s.serial
@@ -233,6 +243,12 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 	if e = s.client.ConfigureVsock(ctx, firecracker.Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}); e != nil {
 		return nil, e
 	}
+	if s.network != nil {
+		cfg := s.network.GuestConfig()
+		if e = s.client.ConfigureNetwork(ctx, firecracker.NetworkInterface{IfaceID: "eth0", HostDevName: cfg.TapName, GuestMAC: cfg.MAC}); e != nil {
+			return nil, e
+		}
+	}
 	if e = s.client.Start(ctx); e != nil {
 		return nil, e
 	}
@@ -258,6 +274,16 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 		return nil, errors.New("persistent block probe failed")
 	}
 	s.evidence.BlockProbeVerified = true
+	if s.network != nil {
+		s.evidence.Network, e = s.network.Probe(ctx, s.vsock)
+		if e != nil || !persistentNetworkPassed(s.evidence.Network) {
+			stage := "network"
+			if s.evidence.Network != nil {
+				stage = s.evidence.Network.FailedStage
+			}
+			return nil, errors.Join(fmt.Errorf("persistent network qualification failed at %s", stage), e)
+		}
+	}
 	if _, e = s.Inspect(ctx); e != nil {
 		return nil, e
 	}
@@ -331,6 +357,11 @@ func (s *persistentSession) Stop() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	if s.network != nil {
+		if e := s.network.Close(ctx); e != nil {
+			return e
+		}
+	}
 	if s.netCreated {
 		if e := fixedCommand(ctx, "netns", "delete", s.namespace); e != nil {
 			return e
@@ -340,6 +371,11 @@ func (s *persistentSession) Stop() error {
 		return ErrRecoveryRequired
 	} else if !os.IsNotExist(e) {
 		return e
+	}
+	if s.network != nil {
+		if e := s.network.VerifyGone(ctx); e != nil {
+			return e
+		}
 	}
 	if e := os.Remove(s.cg); e != nil && !os.IsNotExist(e) {
 		return e
