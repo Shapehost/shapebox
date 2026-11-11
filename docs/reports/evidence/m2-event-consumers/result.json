@@ -1,0 +1,39 @@
+{
+  "id": "operation-events-b693bc9101a4",
+  "passed": true,
+  "scope": "actual control-plane TLS SSE protocol with synthetic transactional operation fixtures; no microVM/runtime proof",
+  "source_sha256": "83ef4377769040e532a444c1aa5ce5cdfdcf0cc3de33cd727585fc2fbcf15b24",
+  "binary_sha256": {
+    "control-plane": "72a6da01e3b03932ca684e4f14da8cbb3fa42e408a71aad50fd2a336b351d7be",
+    "vmctl": "788b3efe16e10e1a33b7abd1fd97c9062a9116abcc8000e900607092bc367057"
+  },
+  "actual_process_restart": true,
+  "exact_resume_revisions": [
+    0,
+    1,
+    2
+  ],
+  "terminal_eof": true,
+  "duplicate_and_cross_scope_denied": true,
+  "rollback_invisible": true,
+  "pending_stream_seconds": 60.0,
+  "pending_heartbeats": 10,
+  "production_write_timeout_extended": true,
+  "user_cli": {
+    "passed": true,
+    "scope": "actual vmctl process over verified TLS; synthetic operations only",
+    "same_process_control_plane_crash_recovery": true,
+    "fresh_snapshot_states": [
+      "pending",
+      "running",
+      "succeeded"
+    ],
+    "terminal_revision": 2,
+    "history_gap_rejected_without_reset": true,
+    "private_state_verified": true
+  },
+  "auth_revocation_closed": true,
+  "outbox_dispatch_unchanged": true,
+  "cleanup_verified": true,
+  "total_seconds": 66.178
+}
