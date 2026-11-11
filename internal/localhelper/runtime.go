@@ -60,6 +60,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/authorized-stop" {
+		h.serveAuthorizedStop(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/linux-runtime/delete" {
 		h.serveDelete(w, r)
 		return

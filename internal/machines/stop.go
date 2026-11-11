@@ -1,0 +1,276 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"math"
+	"time"
+)
+
+type StopRequest = Deletion
+type StopAuthorization struct {
+	Grant           executiongrant.Grant `json:"grant"`
+	StopOperationID string               `json:"stop_operation_id"`
+}
+type StopCompletion struct {
+	MachineID         string    `json:"machine_id"`
+	OperationID       string    `json:"operation_id"`
+	CreateOperationID string    `json:"create_operation_id"`
+	NodeID            string    `json:"node_id"`
+	CommandSHA256     string    `json:"command_sha256"`
+	ObservedState     string    `json:"observed_state"`
+	ReservationsHeld  bool      `json:"reservations_held"`
+	CompletedAt       time.Time `json:"completed_at"`
+}
+type StopResult struct {
+	StopOperationID string                       `json:"stop_operation_id"`
+	CommandSHA256   string                       `json:"command_sha256"`
+	Status          hostruntime.PersistentStatus `json:"status"`
+}
+
+const stopColumns = deletionColumns
+
+func scanStop(row scanner) (StopRequest, error) { return scanDeletion(row) }
+func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (StopRequest, bool, error) {
+	var empty StopRequest
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	hash := sha256.Sum256(raw)
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-stop:"+project+":"+key); e != nil {
+		return empty, false, e
+	}
+	var op string
+	var previous []byte
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM operations WHERE project_id=$1 AND action='machine.stop' AND idempotency_key=$2`, project, key).Scan(&op, &previous)
+	if e == nil {
+		if !bytes.Equal(previous, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE operation_id=$1`, op))
+		if e != nil {
+			return empty, false, e
+		}
+		return d, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrUnauthorized
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if (m.ObservedState != "running" && m.ObservedState != "stopped") || m.DesiredState != "running" {
+		return empty, false, ErrConflict
+	}
+	c, e := loadCommand(ctx, tx, m.NodeID, m.OperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	var held bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL)`, machine).Scan(&held); e != nil {
+		return empty, false, e
+	}
+	if !held {
+		return empty, false, ErrConflict
+	}
+	op, e = id()
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.stop',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
+		return empty, false, e
+	}
+	d, e := scanStop(tx.QueryRowContext(ctx, `INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+stopColumns, machine, op, m.OperationID, m.NodeID, c.SHA256()))
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='stopped',desired_revision=desired_revision+1 WHERE id=$1`, machine); e != nil {
+		return empty, false, e
+	}
+	payload, _ := json.Marshal(d)
+	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
+		return empty, false, e
+	}
+	return d, false, tx.Commit()
+}
+func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, operation, hash string) (StopAuthorization, error) {
+	var empty StopAuthorization
+	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
+		return empty, ErrInvalid
+	}
+	if s.signer == nil {
+		return empty, ErrNoCapacity
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return empty, e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, e
+	}
+	c, e := loadCommand(ctx, tx, node, operation)
+	if e != nil {
+		return empty, e
+	}
+	if c.SHA256() != hash {
+		return empty, ErrConflict
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
+	if e != nil {
+		return empty, e
+	}
+	if m.DesiredState != "stopped" || (m.ObservedState != "running" && m.ObservedState != "stopped") {
+		return empty, ErrConflict
+	}
+	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
+	if e != nil {
+		return empty, e
+	}
+	if d.CommandSHA256 != hash {
+		return empty, ErrConflict
+	}
+	var status string
+	if e = tx.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1 FOR UPDATE`, d.OperationID).Scan(&status); e != nil {
+		return empty, e
+	}
+	if status != "pending" && !(status == "succeeded" && m.ObservedState == "stopped") {
+		return empty, ErrConflict
+	}
+	g, e := s.signer.SignStop(hash, node, c.NodeGeneration, operation, d.OperationID, time.Now())
+	if e != nil {
+		return empty, e
+	}
+	return StopAuthorization{Grant: g, StopOperationID: d.OperationID}, tx.Commit()
+}
+func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r StopResult) (StopCompletion, bool, error) {
+	var empty StopCompletion
+	if !commandID.MatchString(r.StopOperationID) || !commandHash.MatchString(r.CommandSHA256) || !r.Status.ValidObservation() || r.Status.State != "stopped" || r.Status.CommandSHA256 != r.CommandSHA256 {
+		return empty, false, ErrInvalid
+	}
+	raw, _ := json.Marshal(r)
+	hash := sha256.Sum256(raw)
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return empty, false, e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, false, e
+	}
+	c, e := loadCommand(ctx, tx, node, r.Status.OperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	if c.SHA256() != r.CommandSHA256 {
+		return empty, false, ErrConflict
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
+	if e != nil {
+		return empty, false, e
+	}
+	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND operation_id=$2 AND create_operation_id=$3 AND node_id=$4`, m.ID, r.StopOperationID, c.OperationID, node))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if d.CommandSHA256 != r.CommandSHA256 {
+		return empty, false, ErrConflict
+	}
+	var previousHash, previousCompletion []byte
+	if e = tx.QueryRowContext(ctx, `SELECT receipt_sha256,completion FROM machine_stops WHERE machine_id=$1`, m.ID).Scan(&previousHash, &previousCompletion); e != nil {
+		return empty, false, e
+	}
+	if previousHash != nil {
+		if !bytes.Equal(previousHash, hash[:]) || json.Unmarshal(previousCompletion, &empty) != nil {
+			return empty, false, ErrConflict
+		}
+		return empty, true, tx.Commit()
+	}
+	if m.DesiredState != "stopped" || m.ObservedState != "stopped" {
+		return empty, false, ErrConflict
+	}
+	var priorJSON []byte
+	if e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE machine_id=$1 AND applied_revision=$2`, m.ID, m.ObservedRevision).Scan(&priorJSON); e != nil {
+		return empty, false, e
+	}
+	var prior RuntimeObservation
+	if json.Unmarshal(priorJSON, &prior) != nil {
+		return empty, false, ErrConflict
+	}
+	a, _ := json.Marshal(prior.Status)
+	b, _ := json.Marshal(r.Status)
+	if !bytes.Equal(a, b) {
+		return empty, false, ErrConflict
+	}
+	var held bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND node_id=$2 AND released_at IS NULL)`, m.ID, node).Scan(&held); e != nil {
+		return empty, false, e
+	}
+	if !held {
+		return empty, false, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	var state string
+	var revision int64
+	if e = tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR UPDATE`, d.OperationID).Scan(&state, &revision); e != nil {
+		return empty, false, e
+	}
+	if state != "pending" || revision > math.MaxInt64-2 {
+		return empty, false, ErrConflict
+	}
+	for _, target := range []string{"running", "succeeded"} {
+		next := revision + 1
+		if _, e = tx.ExecContext(ctx, `UPDATE operations SET status=$2,revision=$3,observed_state=$4 WHERE id=$1`, d.OperationID, target, next, string(raw)); e != nil {
+			return empty, false, e
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status,observed_state) VALUES($1,$2,$3,$4,$5,$6,$7)`, d.OperationID, "stop:"+target, hash[:], revision, next, target, string(raw)); e != nil {
+			return empty, false, e
+		}
+		payload, _ := json.Marshal(map[string]any{"operation_id": d.OperationID, "revision": next, "status": target})
+		if e = observationEvent(ctx, tx, d.OperationID, "operation.transitioned", next, payload); e != nil {
+			return empty, false, e
+		}
+		revision = next
+	}
+	result := StopCompletion{MachineID: m.ID, OperationID: d.OperationID, CreateOperationID: c.OperationID, NodeID: node, CommandSHA256: r.CommandSHA256, ObservedState: "stopped", ReservationsHeld: true, CompletedAt: now}
+	encoded, _ := json.Marshal(result)
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_stops SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE machine_id=$1`, m.ID, now, hash[:], string(raw), string(encoded)); e != nil {
+		return empty, false, e
+	}
+	return result, false, tx.Commit()
+}

@@ -10,6 +10,14 @@ import (
 	"time"
 )
 
+type RuntimeAuthorizedStop func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error)
+
+func (c *Client) SetRuntimeAuthorizedStop(stop RuntimeAuthorizedStop) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.runtimeAuthorizedStop = stop
+}
+
 type RuntimeStart func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PersistentStatus, error)
 type RuntimeOperation func(context.Context, string, string) (hostruntime.PersistentStatus, error)
 

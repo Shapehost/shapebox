@@ -27,8 +27,8 @@ func run(args []string) error {
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-reconcile" && args[0] != "runtime-delete") {
-		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command, runtime-start/runtime-inspect/runtime-stop/runtime-delete --operation ID or run --config FILE")
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-reconcile" && args[0] != "runtime-delete" && args[0] != "lifecycle-reconcile") {
+		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command, runtime-start/runtime-inspect/runtime-stop/runtime-delete --operation ID, lifecycle-reconcile or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
 	path := flags.String("config", "", "protected node configuration")
@@ -78,6 +78,9 @@ func run(args []string) error {
 	client.SetRuntimeHelpers(func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
 		return localhelper.RuntimeStart(ctx, path, localhelper.RuntimeStartRequest{Command: c, Grant: g})
 	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
+	client.SetRuntimeAuthorizedStop(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, stopID string) (hostruntime.PersistentStatus, error) {
+		return localhelper.RuntimeAuthorizedStop(ctx, path, localhelper.RuntimeStopRequest{Command: command, Grant: grant, StopOperationID: stopID})
+	})
 	client.SetRuntimeDelete(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, deletion string) (hostruntime.DeleteReceipt, error) {
 		return localhelper.RuntimeDelete(ctx, path, localhelper.RuntimeDeleteRequest{Command: command, Grant: grant, DeleteOperationID: deletion})
 	})
@@ -89,6 +92,9 @@ func run(args []string) error {
 			return e
 		}
 		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
+	if args[0] == "lifecycle-reconcile" {
+		return client.ReconcileLifecycle(ctx)
 	}
 	if args[0] == "runtime-reconcile" {
 		return client.ReconcileRuntimes(ctx)
@@ -144,8 +150,18 @@ func run(args []string) error {
 		if err == nil {
 			err = client.Heartbeat(ctx)
 		}
-		if err == nil && args[0] == "run" && cfg.RuntimeReconciliation {
-			err = client.ReconcileRuntimes(ctx)
+		if err == nil && args[0] == "run" {
+			var reconcileErr error
+			if cfg.LifecycleReconciliation {
+				reconcileErr = client.ReconcileLifecycle(ctx)
+			} else if cfg.RuntimeReconciliation {
+				reconcileErr = client.ReconcileRuntimes(ctx)
+			}
+			if reconcileErr != nil && ctx.Err() == nil {
+				// Helper contention or one damaged assignment must not kill
+				// node identity/heartbeats. Durable work retries next tick.
+				fmt.Fprintln(os.Stderr, "Runtime reconciliation incomplete; retaining durable work for the next iteration:", reconcileErr)
+			}
 		}
 		if ctx.Err() != nil {
 			return nil

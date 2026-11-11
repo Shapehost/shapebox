@@ -41,7 +41,9 @@ def main():
     parser.add_argument('--persistent-runtime',action='store_true')
     parser.add_argument('--runtime-reconciliation',action='store_true')
     parser.add_argument('--machine-deletion',action='store_true')
+    parser.add_argument('--lifecycle-controller',action='store_true')
     options=parser.parse_args()
+    if options.lifecycle_controller and not options.machine_deletion:parser.error('--lifecycle-controller requires machine deletion')
     if options.machine_deletion and not options.runtime_reconciliation:parser.error('--machine-deletion requires runtime reconciliation')
     if options.runtime_reconciliation and not options.persistent_runtime:parser.error('--runtime-reconciliation requires persistent runtime')
     if options.persistent_runtime and not options.command_delivery:parser.error('--persistent-runtime requires command delivery')
@@ -563,6 +565,70 @@ def main():
                     code,replacement=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']},admin=True)
                     require(code==202,'Released capacity cannot be reused')
                     result['machine_deletion']={'deleted':deleted,'inventory':deleted_inventory,'capacity_reused':True,'replacement':replacement,'terminal_start_replay_no_relaunch':True,'lost_completion_ack_recovered':True}
+                    if options.lifecycle_controller:
+                        cfg_path=Path('/etc/agents-cloud-services/node.json');original_cfg=cfg_path.read_bytes()
+                        cfg=json.loads(original_cfg);cfg['lifecycle_reconciliation']=True
+                        cfg_path.write_text(json.dumps(cfg));cfg_path.chmod(0o600)
+                        target=replacement['machine'];target_op=target['operation_id']
+                        def await_machine(wanted):
+                            deadline=time.monotonic()+75
+                            while time.monotonic()<deadline:
+                                code,listing=request(machines_endpoint)
+                                match=next(m for m in listing['machines'] if m['id']==target['id'])
+                                if code==200 and match['observed_state']==wanted:return match
+                                time.sleep(.2)
+                            raise RuntimeError('Automatic lifecycle did not reach '+wanted)
+                        try:
+                            command('systemctl','start','agents-cloud-node.service')
+                            automatically_running=await_machine('running')
+                            target_cgroup=persistent_cgroup/target_op
+                            original_pids=(target_cgroup/'cgroup.procs').read_text().split()
+                            code,before_restart=request('/v1/nodes');require(code==200,'Restart baseline unavailable')
+                            command('systemctl','restart','agents-cloud-node.service')
+                            wait_inventory(before_restart['nodes'][0]['sequence']+1)
+                            await_machine('running')
+                            require((target_cgroup/'cgroup.procs').read_text().split()==original_pids,'Controller restart duplicated runtime')
+                            stop_path=machines_endpoint+'/'+target['id']+'/stop';stop_input={'key':secrets.token_hex(16)}
+                            require(request(stop_path,stop_input,admin=True,omit_csrf=True)[0]==403,'Stop bypassed CSRF')
+                            code,stop_request=request(stop_path,stop_input,admin=True);require(code==202,'Stop request failed')
+                            automatically_stopped=await_machine('stopped')
+                            require(not target_cgroup.exists(),'Stopped controller child remains')
+                            retained=Path(runtime_fixture.profile['workspace'])/'persistent-disks'/target_op
+                            require(retained.exists(),'Automatic stop deleted retained disks')
+                            stop_file=Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(target_op+'.json')
+                            deadline=time.monotonic()+15
+                            while time.monotonic()<deadline:
+                                if stop_file.exists() and json.loads(stop_file.read_text()).get('completion'):break
+                                time.sleep(.1)
+                            else:raise RuntimeError('Automatic stop completion missing')
+                            command('systemctl','stop','agents-cloud-node.service')
+                            stop_state=json.loads(stop_file.read_text());original_completion=stop_state.pop('completion')
+                            stop_file.write_text(json.dumps(stop_state));stop_file.chmod(0o600);os.chown(stop_file,61002,61002)
+                            stop();launch()
+                            command('systemctl','start','agents-cloud-node.service')
+                            deadline=time.monotonic()+15
+                            while time.monotonic()<deadline:
+                                if json.loads(stop_file.read_text()).get('completion')==original_completion:break
+                                time.sleep(.1)
+                            else:raise RuntimeError('Automatic lost stop ACK recovery failed')
+                            await_machine('stopped')
+                            code,delete_request=request(machines_endpoint+'/'+target['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)
+                            require(code==202,'Automatic deletion request failed')
+                            automatically_deleted=await_machine('deleted')
+                            command('systemctl','stop','agents-cloud-node.service')
+                            require(not retained.exists(),'Automatic deletion retained disks')
+                            code,before_restart=request('/v1/nodes');require(code==200,'Deletion restart baseline unavailable')
+                            stop();launch()
+                            command('systemctl','start','agents-cloud-node.service')
+                            wait_inventory(before_restart['nodes'][0]['sequence']+1)
+                            await_machine('deleted')
+                            command('systemctl','stop','agents-cloud-node.service')
+                            require(not retained.exists() and not target_cgroup.exists(),'Restart recreated deleted runtime')
+                            code,current_nodes=request('/v1/nodes');require(code==200,'Final controller inventory failed')
+                            result['lifecycle_controller']={'automatic_running':automatically_running,'automatic_stopped':automatically_stopped,'automatic_deleted':automatically_deleted,'stop_request':stop_request,'delete_request':delete_request,'same_child_after_agent_restart':True,'stopped_disks_retained':True,'deleted_restart_no_relaunch':True,'lost_stop_ack_recovered':True,'final_sequence':current_nodes['nodes'][0]['sequence']}
+                        finally:
+                            command('systemctl','stop','agents-cloud-node.service',check=False)
+                            cfg_path.write_bytes(original_cfg)
                     shutil.copytree(Path(runtime_fixture.profile['workspace'])/'persistent-deletions',report/'persistent-deletion-journal')
                 shutil.copytree(runtime_dir,report/'persistent-runtime-journal')
                 persistent_helper_config.write_bytes(persistent_helper_original)
@@ -592,6 +658,7 @@ def main():
         node_context.load_cert_chain(str(work / 'node-cert.pem'), str(work / 'node-key.pem'))
         revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
         expected_sequence=4 if options.runtime_reconciliation else (3 if options.readiness_policy else 2)
+        if options.lifecycle_controller:expected_sequence=result['lifecycle_controller']['final_sequence']
         if options.qualification_recovery:
             state_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
             progress=json.loads(state_path.read_text())

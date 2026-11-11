@@ -86,7 +86,14 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
-	if m.ObservedState != "stopped" || m.DesiredState != "running" {
+	if m.ObservedState != "stopped" || (m.DesiredState != "running" && m.DesiredState != "stopped") {
+		return empty, false, ErrConflict
+	}
+	var unfinishedStop bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL)`, machine).Scan(&unfinishedStop); e != nil {
+		return empty, false, e
+	}
+	if unfinishedStop {
 		return empty, false, ErrConflict
 	}
 	c, e := loadCommand(ctx, tx, m.NodeID, m.OperationID)
@@ -111,7 +118,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='deleted' WHERE id=$1`, machine); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='deleted',desired_revision=desired_revision+1 WHERE id=$1`, machine); e != nil {
 		return empty, false, e
 	}
 	payload, _ := json.Marshal(d)

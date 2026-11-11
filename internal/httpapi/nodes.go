@@ -58,6 +58,49 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" {
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		if r.URL.Path == "/v1/nodes/commands/stopped" {
+			var input machines.StopResult
+			if !decode(w, r, &input) {
+				return
+			}
+			receipt, replayed, e := h.machines.CompleteStop(r.Context(), r.TLS.PeerCertificates[0], input)
+			if e != nil {
+				machineError(w, e)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"receipt": receipt, "replayed": replayed})
+			return
+		}
+		var input struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if r.URL.Path == "/v1/nodes/commands/desired" {
+			result, e := h.machines.Desired(r.Context(), r.TLS.PeerCertificates[0], input.OperationID, input.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+				return
+			}
+			writeJSON(w, 200, result)
+			return
+		}
+		result, e := h.machines.AuthorizeStop(r.Context(), r.TLS.PeerCertificates[0], input.OperationID, input.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+			return
+		}
+		writeJSON(w, 200, result)
+		return
+	}
+
 	if r.URL.Path == "/v1/nodes/commands/authorize-delete" || r.URL.Path == "/v1/nodes/commands/deleted" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")

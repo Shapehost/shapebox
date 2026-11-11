@@ -229,15 +229,18 @@ func (c *Client) drainDeletions(ctx context.Context, commands map[string]machine
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	var failures []error
 	for _, id := range ids {
 		if r, ok := receipts[id]; !ok || !validCommandReceipt(r, commands[id]) {
-			return nil, errors.New("deletion assignment receipt missing")
+			failures = append(failures, errors.New("deletion assignment receipt missing"))
+			continue
 		}
 		s, e := c.flushDeletion(ctx, records[id], commands[id])
 		if e != nil {
-			return nil, e
+			failures = append(failures, e)
+			continue
 		}
 		records[id] = s
 	}
-	return records, nil
+	return records, errors.Join(failures...)
 }
