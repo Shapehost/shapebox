@@ -1,0 +1,194 @@
+{
+  "accepted_machine_id": "3eff92b89550386228719c05cc1433a0",
+  "accepted_operation_id": "1ba457480555103210dd01fac2ce053e",
+  "all_created_deleted": true,
+  "binary_sha256": "28438602c4e526149bb068d3718e7b077c563f81c9185fd6860975869d8817b0",
+  "cold_restart_root_data_preserved": true,
+  "commands": [
+    {
+      "command": "login",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "session",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "projects",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "templates",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "create",
+      "exit_code": 1,
+      "viewer": false
+    },
+    {
+      "command": "create",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "create",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "create",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "watch",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "watch",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "stop",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "watch",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "operation",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "start",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "watch",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "delete",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "watch",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "login",
+      "exit_code": 0,
+      "viewer": true
+    },
+    {
+      "command": "templates",
+      "exit_code": 0,
+      "viewer": true
+    },
+    {
+      "command": "stop",
+      "exit_code": 1,
+      "viewer": true
+    },
+    {
+      "command": "machines",
+      "exit_code": 1,
+      "viewer": true
+    },
+    {
+      "command": "delete",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "watch",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "machines",
+      "exit_code": 0,
+      "viewer": false
+    },
+    {
+      "command": "logout",
+      "exit_code": 0,
+      "viewer": true
+    },
+    {
+      "command": "logout",
+      "exit_code": 0,
+      "viewer": false
+    }
+  ],
+  "completed": true,
+  "fixture_sha256": "78ac15e3ba674028b692a0d1766ea4e44652a75694f4c2fb11518b465cda1098",
+  "harness_sha256": "d10fd4f8c8b3b45921c362a3442240e1b7bdb3216f19189d6486f45881425ac8",
+  "lost_accepted_reply_exact_replay": true,
+  "machine_ids": [
+    "3eff92b89550386228719c05cc1433a0",
+    "aa393910b89c80a1c4d304a653424ea0"
+  ],
+  "proxy_closed": true,
+  "request_sha256": "20712e4aaf18b92e41375885f5fcc94adbb2225ede73ad915048a823e2eb5f7d",
+  "reservations_released": true,
+  "running_delete_peer_preserved": true,
+  "transport": "verified_loopback_tls_fault_proxy",
+  "two_running": true,
+  "viewer_and_crossproject_denied": true
+}
