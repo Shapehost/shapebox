@@ -1,0 +1,242 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type runtimeReportState struct {
+	Version int                          `json:"version"`
+	Report  machines.RuntimeObservation  `json:"report"`
+	Receipt *machines.ObservationReceipt `json:"receipt,omitempty"`
+}
+type RuntimeLookup func(context.Context, string, string) (*hostruntime.PersistentStatus, error)
+
+func (c *Client) SetRuntimeLookup(lookup RuntimeLookup) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.runtimeLookup = lookup
+}
+func (c *Client) runtimeReportsDir() string {
+	return filepath.Join(c.cfg.StateDirectory, "runtime-reports")
+}
+func validReportReceipt(r machines.ObservationReceipt, in machines.RuntimeObservation, command machines.Command) bool {
+	return r.ReportKey == in.ReportKey && r.OperationID == in.OperationID && r.NodeID == command.NodeID && r.CommandSHA == in.CommandSHA256 && r.ReportedState == in.Status.State && (r.ObservedState == "pending" || r.ObservedState == "running" || r.ObservedState == "stopped") && r.MachineID == command.MachineID && !r.ReceivedAt.IsZero() && r.ReservationsHeld
+}
+func (c *Client) readRuntimeReports(commands map[string]machines.Command) (map[string]runtimeReportState, error) {
+	dir := c.runtimeReportsDir()
+	records := map[string]runtimeReportState{}
+	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+		return records, nil
+	} else if e != nil {
+		return nil, e
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return nil, e
+	}
+	if len(entries) > 2048 {
+		return nil, errors.New("runtime report directory exceeds bound")
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".pending-") {
+			// These are unpublished local replacements: no HTTP request is sent until
+			// rename and directory fsync complete. Removing them cannot lose an ACK.
+			if _, e := readCommandFile(filepath.Join(dir, name)); e != nil {
+				return nil, e
+			}
+			if e := os.Remove(filepath.Join(dir, name)); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
+			return nil, errors.New("unknown runtime report entry")
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if !qualificationHex32.MatchString(id) {
+			return nil, errors.New("invalid runtime report name")
+		}
+		raw, e := readCommandFile(filepath.Join(dir, name))
+		if e != nil {
+			return nil, e
+		}
+		var r runtimeReportState
+		if decodeCommandFile(raw, &r) != nil || r.Version != 1 || r.Report.OperationID != id || !qualificationHex32.MatchString(r.Report.ReportKey) || r.Report.ObservedAt.IsZero() || !r.Report.Status.ValidObservation() || r.Report.Status.OperationID != id || r.Report.Status.CommandSHA256 != r.Report.CommandSHA256 {
+			return nil, errors.New("invalid runtime report")
+		}
+		c, ok := commands[id]
+		if !ok || r.Report.CommandSHA256 != c.SHA256() || r.Report.Status.CommandSHA256 != c.SHA256() {
+			return nil, errors.New("runtime report assignment changed")
+		}
+		if r.Receipt != nil && !validReportReceipt(*r.Receipt, r.Report, c) {
+			return nil, errors.New("invalid runtime report receipt")
+		}
+		records[id] = r
+	}
+	if len(records) > 1024 {
+		return nil, errors.New("runtime report retention required")
+	}
+	return records, syncQualificationDir(dir)
+}
+func (c *Client) saveRuntimeReport(record runtimeReportState) error {
+	dir := c.runtimeReportsDir()
+	if e := c.ensureCommandInbox(dir); e != nil {
+		return e
+	}
+	raw, e := json.Marshal(record)
+	if e != nil || len(raw) > 65536 {
+		return errors.New("runtime report exceeds bound")
+	}
+	f, e := os.CreateTemp(dir, ".pending-")
+	if e != nil {
+		return e
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if e = f.Chmod(0600); e != nil {
+		f.Close()
+		return e
+	}
+	if _, e = f.Write(raw); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	if e = os.Rename(name, filepath.Join(dir, record.Report.OperationID+".json")); e != nil {
+		return e
+	}
+	return syncQualificationDir(dir)
+}
+func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, command machines.Command) (runtimeReportState, error) {
+	if r.Receipt != nil {
+		return r, nil
+	}
+	// Re-publish an interrupted rename durably before an external acknowledgement.
+	if e := c.saveRuntimeReport(r); e != nil {
+		return r, e
+	}
+	var response struct {
+		Receipt  machines.ObservationReceipt `json:"receipt"`
+		Replayed bool                        `json:"replayed"`
+	}
+	if e := c.post(ctx, "/v1/nodes/commands/observe", r.Report, &response, true); e != nil {
+		return r, e
+	}
+	if !validReportReceipt(response.Receipt, r.Report, command) {
+		return r, errors.New("invalid runtime observation receipt")
+	}
+	response.Receipt.ReceivedAt = response.Receipt.ReceivedAt.UTC()
+	r.Receipt = &response.Receipt
+	return r, c.saveRuntimeReport(r)
+}
+func (c *Client) reportRuntime(ctx context.Context, status hostruntime.PersistentStatus, command machines.Command) error {
+	capturedAt := time.Now().UTC()
+	if !status.ValidObservation() || status.CommandSHA256 != command.SHA256() || status.OperationID != command.OperationID {
+		return errors.New("invalid runtime evidence")
+	}
+	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
+	if e != nil {
+		return e
+	}
+	if r, ok := receipts[command.OperationID]; !ok || !validCommandReceipt(r, command) {
+		return errors.New("received assignment required")
+	}
+	records, e := c.readRuntimeReports(commands)
+	if e != nil {
+		return e
+	}
+	if old, ok := records[command.OperationID]; ok {
+		if old.Receipt == nil {
+			old, e = c.flushRuntimeReport(ctx, old, command)
+			if e != nil {
+				return e
+			}
+		}
+		a, _ := json.Marshal(old.Report.Status)
+		b, _ := json.Marshal(status)
+		if bytes.Equal(a, b) && (status.State == "stopped" || (time.Since(old.Report.ObservedAt) >= 0 && time.Since(old.Report.ObservedAt) < 15*time.Second)) {
+			return nil
+		}
+	} else if len(records) >= 1024 {
+		return errors.New("runtime report retention required")
+	}
+	var key [16]byte
+	if _, e = rand.Read(key[:]); e != nil {
+		return e
+	}
+	r := runtimeReportState{Version: 1, Report: machines.RuntimeObservation{ReportKey: hex.EncodeToString(key[:]), OperationID: command.OperationID, CommandSHA256: command.SHA256(), ObservedAt: capturedAt, Status: status}}
+	if e = c.saveRuntimeReport(r); e != nil {
+		return e
+	}
+	_, e = c.flushRuntimeReport(ctx, r, command)
+	return e
+}
+
+// ReconcileRuntimes drains saved reports before asking the helper for actual
+// current ownership. It never interprets a saved startup receipt as liveness.
+func (c *Client) ReconcileRuntimes(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil || c.cfg.HelperSocket == "" || c.runtimeLookup == nil {
+		return errors.New("runtime reconciliation unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
+	if e != nil {
+		return e
+	}
+	records, e := c.readRuntimeReports(commands)
+	if e != nil {
+		return e
+	}
+	ids := make([]string, 0, len(records))
+	for id := range records {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if _, e = c.flushRuntimeReport(ctx, records[id], commands[id]); e != nil {
+			return e
+		}
+	}
+	ids = ids[:0]
+	for id := range commands {
+		if _, ok := receipts[id]; ok {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		status, e := c.runtimeLookup(ctx, c.cfg.HelperSocket, id)
+		if e != nil {
+			return e
+		}
+		if status == nil {
+			continue
+		}
+		if e = c.reportRuntime(ctx, *status, commands[id]); e != nil {
+			return e
+		}
+	}
+	return nil
+}

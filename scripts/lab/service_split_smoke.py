@@ -39,7 +39,9 @@ def main():
     parser.add_argument('--machine-admission',action='store_true')
     parser.add_argument('--command-delivery',action='store_true')
     parser.add_argument('--persistent-runtime',action='store_true')
+    parser.add_argument('--runtime-reconciliation',action='store_true')
     options=parser.parse_args()
+    if options.runtime_reconciliation and not options.persistent_runtime:parser.error('--runtime-reconciliation requires persistent runtime')
     if options.persistent_runtime and not options.command_delivery:parser.error('--persistent-runtime requires command delivery')
     if options.command_delivery and not options.machine_admission:parser.error('--command-delivery requires machine admission')
     if options.auto_qualification and not (options.runtime_smoke and options.restricted_network):parser.error('--auto-qualification requires restricted runtime smoke')
@@ -207,6 +209,7 @@ def main():
         node_cfg = {'server_url': origin, 'server_ca_file': str(work / 'tls.pem'),
                     'node_ca_file': str(work / 'issuer/ca.pem'), 'ticket_file': str(work / 'ticket'),
                     'state_directory': '/var/lib/agents-cloud/service-agent'}
+        if options.runtime_reconciliation:node_cfg['runtime_reconciliation']=True
         if options.auto_qualification:node_cfg.update({'auto_qualification':True,'helper_socket':'/run/agents-cloud-helper/helper.sock'})
         private('node.json', json.dumps(node_cfg))
         install_cfg = {'data_dir': '/var/lib/agents-cloud', 'artifacts': [
@@ -434,12 +437,30 @@ def main():
                         unit_path.write_text(original_unit);command('systemctl','daemon-reload')
                 operation=first_command['operation_id']
                 runtime_once('start',operation)
+                status,running_inventory=request(machines_endpoint)
+                current=next(m for m in running_inventory['machines'] if m['operation_id']==operation)
+                require(status==200 and current['observed_state']=='running' and current['runtime_current'],'Control plane did not reconcile running guest')
                 runtime_dir=Path(runtime_fixture.profile['workspace'])/'persistent'
                 started_runtime=json.loads((runtime_dir/(operation+'.started.json')).read_text())
                 require(started_runtime['state']=='running' and started_runtime['network_mode']=='isolated_no_nic','Persistent start not running')
                 cgroup=persistent_cgroup/operation
                 pids_before=(cgroup/'cgroup.procs').read_text().split()
                 require(len(pids_before)==1,'Unexpected persistent runtime process membership')
+                if options.runtime_reconciliation:
+                    report_file=Path('/var/lib/agents-cloud/service-agent/runtime-reports')/(operation+'.json')
+                    saved_report=json.loads(report_file.read_text());old_receipt=saved_report.pop('receipt')
+                    report_file.write_text(json.dumps(saved_report));report_file.chmod(0o600);os.chown(report_file,61002,61002)
+                    stop();launch()
+                    reconcile_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-reconcile ').replace('Restart=on-failure','Restart=no')
+                    try:
+                        unit_path.write_text(reconcile_unit);command('systemctl','daemon-reload')
+                        command('systemctl','start','agents-cloud-node.service')
+                    finally:
+                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                        unit_path.write_text(original_unit);command('systemctl','daemon-reload')
+                    replay_status,replayed_report=request('/v1/nodes/commands/observe',saved_report['report'],opener=delivery_client)
+                    require(replay_status==200 and replayed_report['replayed'] and replayed_report['receipt']==old_receipt,'Lost observation acknowledgement changed after restart')
+                    result['runtime_observation_lost_reply']={'exact_receipt_replayed':True,'server_and_client_restart':True,'report_key':old_receipt['report_key']}
                 runtime_once('inspect',operation)
                 runtime_once('start',operation)
                 require((cgroup/'cgroup.procs').read_text().split()==pids_before,'Start replay changed child identity')
@@ -476,7 +497,21 @@ def main():
                     if (runtime_dir/(other['operation_id']+'.started.json')).exists():break
                     time.sleep(.05)
                 else:raise RuntimeError('Client interruption canceled admitted runtime startup')
-                runtime_once('inspect',other['operation_id'])
+                if options.runtime_reconciliation:
+                    stop();launch()
+                    command('systemctl','start','agents-cloud-node.service')
+                    wait_inventory(4)
+                    deadline=time.monotonic()+20
+                    while time.monotonic()<deadline:
+                        status,reconciled=request(machines_endpoint)
+                        by_operation={m['operation_id']:m for m in reconciled['machines']}
+                        if status==200 and by_operation[other['operation_id']]['observed_state']=='running' and by_operation[other['operation_id']]['runtime_current'] and by_operation[operation]['observed_state']=='stopped':break
+                        time.sleep(.05)
+                    else:raise RuntimeError('Automatic restart reconciliation did not recover live ownership')
+                    command('systemctl','stop','agents-cloud-node.service')
+                    result['runtime_reconciliation']={'automatic_after_server_and_agent_restart':True,'stopped_history_while_other_runtime_active':True,'running_inventory':reconciled}
+                else:
+                    runtime_once('inspect',other['operation_id'])
                 command('systemctl','stop','agents-cloud-helper.service')
                 shutdown_status=json.loads((runtime_dir/(other['operation_id']+'.stopped.json')).read_text())
                 require(shutdown_status['state']=='stopped' and shutdown_status['evidence']['cleanup_verified'],'Helper shutdown abandoned child')
@@ -484,7 +519,12 @@ def main():
                 runtime_once('inspect',other['operation_id'])
                 runtime_once('start',other['operation_id'])
                 require(not (persistent_cgroup/other['operation_id']).exists(),'Restart adopted or relaunched terminal guest')
-                result['persistent_runtime']={'started':started_runtime,'stopped':stopped_runtime,'helper_shutdown_stopped':shutdown_status,'client_exit_preserved_running':True,'client_interrupted_after_durable_intent':disconnected_before_started,'same_child_start_replay':True,'stopped_disks_retained':True,'synced_guest_write_retained':True,'terminal_replay_no_relaunch':True,'helper_restart_historical_inspection':True,'control_plane_observed_state':'pending','network_mode':'isolated_no_nic'}
+                result['persistent_runtime']={'started':started_runtime,'stopped':stopped_runtime,'helper_shutdown_stopped':shutdown_status,'client_exit_preserved_running':True,'client_interrupted_after_durable_intent':disconnected_before_started,'same_child_start_replay':True,'stopped_disks_retained':True,'synced_guest_write_retained':True,'terminal_replay_no_relaunch':True,'helper_restart_historical_inspection':True,'control_plane_observed_state':'stopped','network_mode':'isolated_no_nic'}
+                status,stopped_inventory=request(machines_endpoint)
+                require(status==200 and all(m['observed_state']=='stopped' and m['runtime_current'] for m in stopped_inventory['machines']),'Terminal observations not reconciled')
+                if options.runtime_reconciliation:
+                    result['runtime_reconciliation']['stopped_inventory']=stopped_inventory
+                    result['runtime_reconciliation']['durable_report_files']={p.name:json.loads(p.read_text()) for p in Path('/var/lib/agents-cloud/service-agent/runtime-reports').glob('*.json')}
                 shutil.copytree(runtime_dir,report/'persistent-runtime-journal')
                 persistent_helper_config.write_bytes(persistent_helper_original)
                 command('systemctl','restart','agents-cloud-helper.service')
@@ -512,7 +552,7 @@ def main():
         node_context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
         node_context.load_cert_chain(str(work / 'node-cert.pem'), str(work / 'node-key.pem'))
         revoked = urllib.request.build_opener(urllib.request.HTTPSHandler(context=node_context))
-        expected_sequence=3 if options.readiness_policy else 2
+        expected_sequence=4 if options.runtime_reconciliation else (3 if options.readiness_policy else 2)
         if options.qualification_recovery:
             state_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
             progress=json.loads(state_path.read_text())

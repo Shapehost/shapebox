@@ -1,6 +1,6 @@
 # Persistent build execution
 
-Updated 7 November 2026. The user requested a subagent swarm to build the documented project through a working solution, with a coordinator keeping progress and gates explicit. This queue complements the [milestone tracker](implementation-tracker.md); it does not replace the source plan or declare the product ready.
+Updated 11 November 2026. The user requested a subagent swarm to build the documented project through a working solution, with a coordinator keeping progress and gates explicit. This queue complements the [milestone tracker](implementation-tracker.md); it does not replace the source plan or declare the product ready.
 
 ## Current verified state
 
@@ -8,9 +8,9 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current branch: `codex/persistent-linux-runtime`. Command delivery merged in [PR #31](https://github.com/ccycv/agents-cloud/pull/31) as `f2c5fd8d1844e5c290b262f50e0d7abf09657312`, reviewed `f74543d9a256b79e15eeda9d4e3ed1f726d7281f`; all 183 final hashes matched. The active increment is persistent Linux start/inspect/stop with fresh trusted execution authorization, local capacity checks, service-owned lifetime and retained disks. [Integration contract](architecture/persistent-linux-runtime.md); final runtime `service-split-c07c74805135` passed cleanup and 196 hashes; exact-commit review/PR pending.
+Current increment: runtime reconciliation, building on [PR #32](https://github.com/ccycv/agents-cloud/pull/32), merged `d0b07244edae38b3978f934dd717ee5e9bd32b80`, reviewed `44513466459feaa8e85cd1b56d5b76a182613ac8`. Actual helper status will flow through a durable node outbox to monotonic control-plane observed state and atomic operation/events. Reservations remain held even after stop until verified deletion. Historical startup is not current liveness; [contract](architecture/runtime-reconciliation.md). Final run `service-split-eb9c81f5efd9` passed cleanup and 205 matching VM/local hashes; fresh race/vet passed, final review/PR pending.
 
-**The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. Latest parent observation retained all 8 containers and normalized firewall rules, but 54/55 baseline services were running: rtkit-daemon stopped cleanly with cause unknown. No parent service mutation was performed; see the network report.
+**The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The 11 November parent comparison differs from the 6 November baseline: five of eight baseline containers and 52 of 55 services running; firewall rules differ. Cause is not attributed. This increment performed no parent application/firewall writes; see the reconciliation report.
 
 ## Ownership
 
@@ -27,7 +27,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — verified scope, review pending | Persistent Linux lifecycle | Final no-NIC fixed-profile start/inspect/stop, disconnect survival, same-child replay and shutdown/history passed; CP pending/reservations held; controller reconciliation next |
+| 1 — verified, review pending | Runtime observation reconciliation | Final source-bound run passed with cleanup/205 hashes and fresh race/vet; reservations held; broader lifecycle gates open |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
 | 3 — next | Runtime reconciliation and admission | Transactional capacity and current readiness checks, generation/assignment fencing, restart rediscovery and explicit ambiguous-runtime recovery |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
@@ -129,3 +129,13 @@ Final explicit recovery `service-split-5505895f4a3a` passed with cleanup and 162
 Fencing final run `service-split-c4390aa3e763` passed cleanup with 167 hashes; focused race/vet passed. [Report](reports/m1-qualification-fencing-2026-11-07.md) retains initial and diagnostic wrong-socket harness failures on the same product source. Parent 08:29:03Z eight containers/firewall preserved, existing 54/55 rtkit discrepancy. Documentation frozen for review. Safe retention remains necessary before prolonged unattended qualification: current limits are 1,024 qualification rows/node and 2,048 helper journal entries; no ad hoc journal deletion.
 
 Final admission run `service-split-e31048288c15` passed cleanup and 174 matching hashes. [Report](reports/m2-machine-admission-2026-11-07.md) preserves initial pre-pool-boundary run `33d7c7571089`. Final focused race/vet passed; parent 08:38:37Z eight containers/firewall preserved with existing 54/55 rtkit discrepancy. Docs frozen for review. Next: immutable command delivery plus persistent Linux start/inspect/stop and reconciliation.
+
+## Resumption — 11 November 2026
+
+Runtime reconciliation's earlier final-run outcome is unknown because its temporary logs/process were unavailable on resumption. Changed lab SSH host identity requires trusted verification requested from the user; remote actions are suspended. [Pending report](reports/m2-runtime-reconciliation-2026-11-07.md) records the evidence boundary. Continue independent local source/test review; after identity verification inspect owned journals/runtime state before rerunning. Prior parent preservation observations are historical, not current health evidence. The full M0–M7 objective remains active.
+
+11 November follow-up: strict SSH access restored after trusted user verification. Existing VM UUID was verified and the same stopped VM started; guest service units were not found. Historical `service-split-cfd36c1a2464` was recovered with pass/cleanup, resolving its unknown outcome. Current receipt-ordering fix uses applied revisions instead of wall-clock ordering, with inverted-timestamp regression coverage; fresh full race/live validation is running and remains pending. Historical success does not qualify this revised source.
+
+11 November validation update: fresh focused race suites and vet passed. Live attempts `64587293342c` (missing post-boot cgroup delegation) and `f92c962e30f9` (qualification not ready with forwarding reset to 0) failed with verified cleanup. Root restored required cgroup controllers and IPv4 forwarding only inside the isolated VM; no parent changes. These are explicit reboot prerequisites, not delivered installer persistence. Third run is active; final runtime acceptance remains pending. See the reconciliation report for timings and retained attempts.
+
+Final reconciliation `service-split-eb9c81f5efd9` passed cleanup with205 VM/local hashes matching and fresh race/vet. Final review/PR pending; documentation frozen. Current parent comparison at2026-11-11T07:44:44Z shows historical baseline drift (5/8containers,52/55services,firewall differences), not full preservation; no cause inferred or parentapp/firewallwrites performed. Full objective remains open.

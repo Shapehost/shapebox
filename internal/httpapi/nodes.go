@@ -10,6 +10,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
 // Machine endpoints accept no browser session identity. Redemption uses a one-use
@@ -57,6 +58,23 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Path == "/v1/nodes/commands/observe" {
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		var input machines.RuntimeObservation
+		if !decode(w, r, &input) {
+			return
+		}
+		receipt, replayed, err := h.machines.ObserveRuntime(r.Context(), r.TLS.PeerCertificates[0], input)
+		if err != nil {
+			machineError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"receipt": receipt, "replayed": replayed})
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")

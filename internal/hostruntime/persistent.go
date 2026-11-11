@@ -178,7 +178,7 @@ func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentS
 	}
 	if m.session != nil {
 		if m.active.OperationID != id {
-			return PersistentStatus{}, ErrBusy
+			return m.historicalLocked(id)
 		}
 		return m.inspectLocked(ctx)
 	}
@@ -232,10 +232,26 @@ func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStat
 		return r, nil
 	}
 	if id != m.active.OperationID {
-		return PersistentStatus{}, ErrBusy
+		return m.historicalLocked(id)
 	}
 	e := m.stopLocked()
 	return m.active, e
+}
+
+// historicalLocked uses the workspace flock already held by the active owner.
+func (m *PersistentManager) historicalLocked(id string) (PersistentStatus, error) {
+	if m.lock == nil {
+		return PersistentStatus{}, ErrRecoveryRequired
+	}
+	records, e := m.history()
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	r, ok := records[id]
+	if !ok {
+		return r, ErrNotFound
+	}
+	return r, nil
 }
 func (m *PersistentManager) stopLocked() error {
 	if m.session == nil {
@@ -278,6 +294,9 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 	records := map[string]PersistentStatus{}
 	st, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
+		if m.session != nil {
+			return nil, ErrRecoveryRequired
+		}
 		return records, nil
 	}
 	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
@@ -324,7 +343,21 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 			records[id] = r
 		}
 	}
+	ownedActive := ""
+	if m.session != nil && m.lock != nil {
+		i, ok := intents[m.active.OperationID]
+		if !ok || i.ProfileSHA256 != m.active.ProfileSHA256 || i.CommandSHA256 != m.active.CommandSHA256 || !i.StartedAt.Equal(m.active.StartedAt) {
+			return nil, ErrRecoveryRequired
+		}
+		if _, terminal := records[m.active.OperationID]; terminal {
+			return nil, ErrRecoveryRequired
+		}
+		ownedActive = m.active.OperationID
+	}
 	for id, i := range intents {
+		if id == ownedActive {
+			continue
+		}
 		r, ok := records[id]
 		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) {
 			return nil, ErrRecoveryRequired
@@ -334,7 +367,7 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 		if _, ok := intents[id]; !ok {
 			return nil, ErrRecoveryRequired
 		}
-		if _, ok := records[id]; !ok {
+		if _, ok := records[id]; !ok && id != ownedActive {
 			return nil, ErrRecoveryRequired
 		}
 	}

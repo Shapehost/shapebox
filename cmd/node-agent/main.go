@@ -27,7 +27,7 @@ func run(args []string) error {
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
-	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop") {
+	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-reconcile") {
 		return errors.New("use enroll, heartbeat, rotate, qualification-recover, receive-command, runtime-start/runtime-inspect/runtime-stop --operation ID or run --config FILE")
 	}
 	flags := flag.NewFlagSet("node-agent", flag.ContinueOnError)
@@ -74,11 +74,15 @@ func run(args []string) error {
 		return *r.Receipt, r.Found, nil
 	})
 	client.SetQualificationFence(localhelper.Fence)
+	client.SetRuntimeLookup(localhelper.RuntimeLookup)
 	client.SetRuntimeHelpers(func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
 		return localhelper.RuntimeStart(ctx, path, localhelper.RuntimeStartRequest{Command: c, Grant: g})
 	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "runtime-reconcile" {
+		return client.ReconcileRuntimes(ctx)
+	}
 	if args[0] == "runtime-start" || args[0] == "runtime-inspect" || args[0] == "runtime-stop" {
 		action := args[0][len("runtime-"):]
 		status, e := client.RuntimeCommand(ctx, *operation, action)
@@ -129,6 +133,9 @@ func run(args []string) error {
 		}
 		if err == nil {
 			err = client.Heartbeat(ctx)
+		}
+		if err == nil && args[0] == "run" && cfg.RuntimeReconciliation {
+			err = client.ReconcileRuntimes(ctx)
 		}
 		if ctx.Err() != nil {
 			return nil

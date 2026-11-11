@@ -26,6 +26,10 @@ func TestRuntimeRequiresReceiptAndFreshAuthorization(t *testing.T) {
 		t.Fatal(e)
 	}
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/nodes/commands/observe" {
+			acceptRuntimeReport(t, w, r, command)
+			return
+		}
 		if r.URL.Path != "/v1/nodes/commands/authorize-start" {
 			t.Error("unexpected request", r.URL.Path)
 			http.Error(w, "bad", 500)
@@ -50,7 +54,7 @@ func TestRuntimeRequiresReceiptAndFreshAuthorization(t *testing.T) {
 	defer c.Close()
 	c.cfg.HelperSocket = "/fake/helper.sock"
 	starts, inspects, stops := 0, 0, 0
-	status := hostruntime.PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: command.OperationID, CommandSHA256: command.SHA256()}
+	status := runtimeStatusFixture(command)
 	c.SetRuntimeHelpers(func(_ context.Context, socket string, cmd machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
 		starts++
 		if calls.Load() != int32(starts) || socket != c.cfg.HelperSocket || executiongrant.VerifyFor(signer.PublicKey(), g, cmd.SHA256(), cmd.NodeID, cmd.NodeGeneration, cmd.OperationID, time.Now()) != nil {

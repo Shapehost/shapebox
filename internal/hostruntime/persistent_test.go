@@ -111,3 +111,61 @@ func TestPersistentOrphanStartedReceiptBlocks(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns(t *testing.T) {
+	for _, reason := range []string{"valid", "unowned intent", "active mismatch"} {
+		t.Run(reason, func(t *testing.T) {
+			m := persistentFixture(t)
+			historical := historyFixture(t, m, true)
+			active := historical
+			active.OperationID = strings.Repeat("b", 32)
+			active.State = "starting"
+			active.StoppedAt = nil
+			active.Evidence = Evidence{}
+			dir := filepath.Join(m.p.Workspace, "persistent")
+			if e := writeExclusive(dir, active.OperationID+".intent.json", active); e != nil {
+				t.Fatal(e)
+			}
+			lock, e := persistentLock(m.p.Workspace)
+			if e != nil {
+				t.Fatal(e)
+			}
+			m.lock = lock
+			defer m.releaseLock()
+			backend := &fakePersistent{}
+			m.session = backend
+			m.active = active
+			if reason == "unowned intent" {
+				other := active
+				other.OperationID = strings.Repeat("c", 32)
+				if e = writeExclusive(dir, other.OperationID+".intent.json", other); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if reason == "active mismatch" {
+				m.active.CommandSHA256 = strings.Repeat("d", 64)
+			}
+			for _, call := range []func(context.Context, string) (PersistentStatus, error){m.Inspect, m.Stop} {
+				r, e := call(context.Background(), historical.OperationID)
+				if reason == "valid" {
+					if e != nil || !reflect.DeepEqual(r, historical) {
+						t.Fatal(r, e)
+					}
+				} else if !errors.Is(e, ErrRecoveryRequired) {
+					t.Fatal("unknown ownership did not block", e)
+				}
+			}
+			if backend.stops != 0 || m.session != backend || m.active.OperationID != active.OperationID {
+				t.Fatal("historical operation changed live owner")
+			}
+			if reason == "valid" {
+				if _, e = m.Inspect(context.Background(), strings.Repeat("d", 32)); !errors.Is(e, ErrNotFound) {
+					t.Fatal(e)
+				}
+				if _, e = m.Inspect(context.Background(), active.OperationID); e != nil {
+					t.Fatal(e)
+				}
+			}
+		})
+	}
+}

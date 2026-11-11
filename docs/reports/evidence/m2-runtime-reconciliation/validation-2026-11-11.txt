@@ -1,0 +1,33 @@
+ok  	github.com/ccycv/agents-cloud/internal/machines	27.346s
+ok  	github.com/ccycv/agents-cloud/migrations	15.356s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	4.493s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.284s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	3.210s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	3.950s
+ok  	github.com/ccycv/agents-cloud/internal/operations	6.549s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.012s
+{"id": "service-split-64587293342c", "passed": false, "cleanup_verified": true}
+
+FileNotFoundError: [Errno 2] No such file or directory
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/opt/agents-cloud-lab/m1-source/scripts/lab/service_split_smoke.py", line 746, in <module>
+    main()
+  File "/opt/agents-cloud-lab/m1-source/scripts/lab/service_split_smoke.py", line 225, in main
+    split_config['smoke_profile_file']=runtime_fixture.prepare()
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/m1-source/scripts/lab/managed_smoke.py", line 37, in prepare
+    (self.cgroup/'cgroup.subtree_control').write_text('+cpu +memory +pids')
+  File "/usr/lib/python3.12/pathlib.py", line 1049, in write_text
+    with self.open(mode='w', encoding=encoding, errors=errors, newline=newline) as f:
+FileNotFoundError: [Errno 2] No such file or directory
+
+
+Final live rerun after restoring isolated VM cgroup CPU delegation and IPv4 forwarding:
+net.ipv4.ip_forward = 1
+{"id": "service-split-eb9c81f5efd9", "passed": true, "cleanup_verified": true}
+
+
+205 VM/local source hashes matched.

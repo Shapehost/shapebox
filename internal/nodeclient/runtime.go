@@ -47,6 +47,18 @@ func (c *Client) RuntimeCommand(ctx context.Context, operation, action string) (
 	var status hostruntime.PersistentStatus
 	switch action {
 	case "start":
+		// A current owned runtime or immutable terminal receipt is an inspect
+		// replay, not a new launch; no fresh start capability is needed.
+		if c.runtimeLookup != nil {
+			existing, lookupErr := c.runtimeLookup(ctx, c.cfg.HelperSocket, operation)
+			if lookupErr != nil {
+				return empty, lookupErr
+			}
+			if existing != nil {
+				status = *existing
+				break
+			}
+		}
 		var grant executiongrant.Grant
 		if e = c.post(ctx, "/v1/nodes/commands/authorize-start", map[string]string{"operation_id": operation, "command_sha256": command.SHA256()}, &grant, true); e != nil {
 			return empty, e
@@ -71,6 +83,9 @@ func (c *Client) RuntimeCommand(ctx context.Context, operation, action string) (
 	}
 	if status.OperationID != operation || status.CommandSHA256 != command.SHA256() || status.Version != 1 || status.Scope != "persistent_linux_runtime" {
 		return empty, errors.New("invalid runtime observation binding")
+	}
+	if e = c.reportRuntime(ctx, status, command); e != nil {
+		return status, e
 	}
 	return status, nil
 }

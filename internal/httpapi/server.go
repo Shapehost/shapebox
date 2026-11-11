@@ -96,7 +96,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" || r.URL.Path == "/v1/nodes/qualification/challenge" || r.URL.Path == "/v1/nodes/qualification/result" || r.URL.Path == "/v1/nodes/qualification/status" || r.URL.Path == "/v1/nodes/qualification/retire" {
+	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/commands/observe" || r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" || r.URL.Path == "/v1/nodes/qualification/challenge" || r.URL.Path == "/v1/nodes/qualification/result" || r.URL.Path == "/v1/nodes/qualification/status" || r.URL.Path == "/v1/nodes/qualification/retire" {
 		h.machineRequest(w, r)
 		return
 	}
