@@ -1,0 +1,1168 @@
+{
+  "id": "service-split-125402677c8b",
+  "passed": true,
+  "scope": "isolated VM Linux microVM artifact policy readiness",
+  "harness_sha256": "8de6bebb77ca8761423acb46c409878572b2d9acc01c5559a267321309c03037",
+  "binary_sha256": {
+    "control-plane": "0120fecf1cd7318d4ab8f8d9e43ecd2174f6d7c22eaf42fe59c508a8f8868dde",
+    "vmctl": "aa6e528dafaee7e41afa0d2882415bb1deb6a5a77e07d57b9c8fd797d9d5029c",
+    "node-agent": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "plan_sha256": "f02d8128837ebe34ae7e4adb865c291597ecff9c10a536e5f3fb84c361022ccb",
+  "unit_sha256": "a500b798dd1baa8bad48af66412a6139141bd0d9d05784cf80a3e617fc5d2a00",
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 13595,
+  "enable_policy_preserved": true,
+  "automatic_qualification": {
+    "key": "f991a4b75fc571acb564c95b3e2bafcd",
+    "generation": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+    "challenge": {
+      "id": "14a8108933f59ec968498ea57496b7f0",
+      "node_id": "b2a585f66274a1914d4531f50dde7af9",
+      "epoch": 1,
+      "generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "issued_at": "2026-11-11T08:11:30.680494Z",
+      "expires_at": "2026-11-11T08:16:30.680494Z"
+    },
+    "started": true,
+    "receipt": {
+      "host_generation": {
+        "artifacts": {
+          "architecture": "amd64",
+          "helper": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+          "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+          "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+          "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+          "rootfs": "779dac1c29d168f7d936823653e74378b2915d3c1bbfa8c643772b4814f02bc3",
+          "data_disk": "99030b342ea49148c5290138ae3d905069dff1272fbe6e735d06b89a6f8b9b06"
+        },
+        "preflight_policy_sha256": "b125e27e0aabf9657591f5b901d9be8082f2fea480c4c85317ec94e189e81aba",
+        "version": 1,
+        "boot_id": "f2f2c161-87c1-44fb-a2d3-5a5cffec7e6b",
+        "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+        "architecture": "amd64",
+        "kernel": "6.8.0-147-generic #147-Ubuntu SMP PREEMPT_DYNAMIC Thu Sep 24 11:33:16 UTC 2026",
+        "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+        "helper_sha256": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+        "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+        "workspace_device": 64784,
+        "workspace_inode": 103316686,
+        "filesystem_type": 1481003842
+      },
+      "generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "version": 2,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "operation_id": "14a8108933f59ec968498ea57496b7f0",
+      "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+      "started_at": "2026-11-11T08:11:30.782257902Z",
+      "completed_at": "2026-11-11T08:11:38.986224214Z",
+      "success": true,
+      "evidence": {
+        "storage": {
+          "source_images_unchanged": true,
+          "mode": "xfs_reflink_v1",
+          "probe_bytes": 1048576,
+          "clone_verified": true,
+          "independent_writes": true,
+          "reopened_verified": true,
+          "root_image_cloned": true,
+          "data_image_cloned": true
+        },
+        "cgroup_limits": {
+          "cpu.max": "100000 100000",
+          "memory.max": "805306368",
+          "pids.max": "64"
+        },
+        "network": {
+          "tcp_443": true,
+          "ipv6_denied": true,
+          "mode": "restricted_ipv4_egress",
+          "dns": true,
+          "http": true,
+          "private_denied": true,
+          "metadata_denied": true,
+          "gateway_denied": true,
+          "other_port_denied": true,
+          "spoofed_ip_denied": true,
+          "spoofed_mac_denied": true,
+          "counters": {
+            "host_drops": 1,
+            "ip_spoof_drops": 1,
+            "ipv6_drops": 12,
+            "mac_spoof_drops": 1,
+            "other_drops": 1,
+            "private_drops": 2
+          }
+        },
+        "guest_ready": true,
+        "block_probe_verified": true,
+        "cleanup_verified": true,
+        "vm_state": "Running",
+        "guest_boot_id": "f99eaf43-4a43-490e-a97e-82cfea9f6e49",
+        "runtime_uid": 61001,
+        "seccomp_mode": 2,
+        "cgroup_verified": true,
+        "network_namespace_verified": true,
+        "chroot_verified": true
+      }
+    },
+    "accepted": {
+      "challenge_id": "14a8108933f59ec968498ea57496b7f0",
+      "epoch": 1,
+      "generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "receipt_sha256": "d640f59961c243fa0cab2b9e3134b11df52301f0f9ce79dad2fe297487cb897e",
+      "accepted_at": "2026-11-11T08:11:38.999753Z",
+      "valid_until": "2026-11-11T08:26:38.999753Z",
+      "scope": "linux_smoke_only",
+      "ready": false
+    }
+  },
+  "same_csr_exact_certificate_replay": true,
+  "missing_client_certificate_denied": true,
+  "first_heartbeat": {
+    "artifact_policy_approved": false,
+    "linux_smoke_current": true,
+    "id": "b2a585f66274a1914d4531f50dde7af9",
+    "pool": "lab",
+    "state": "Validating",
+    "sequence": 1,
+    "capabilities": {
+      "os": "linux",
+      "arch": "amd64",
+      "logical_cpus": 4,
+      "reported_only": true,
+      "helper_observation": {
+        "ready": false,
+        "scope": "observation_only",
+        "status": "available",
+        "reported_only": true,
+        "preflight_status": "PreflightPassed"
+      },
+      "kvm_device_present": false,
+      "host_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af"
+    },
+    "last_heartbeat": "2026-11-11T08:11:30.668989Z",
+    "certificate_expires_at": "2026-11-11T09:11:30Z"
+  },
+  "helper_observation": {
+    "ready": false,
+    "scope": "observation_only",
+    "status": "available",
+    "reported_only": true,
+    "preflight_status": "PreflightPassed"
+  },
+  "server_restart": {
+    "old_pid": 13487,
+    "new_pid": 13718
+  },
+  "service_restart": {
+    "old_pid": 13595,
+    "new_pid": 13731
+  },
+  "agent_identity_and_sequence_survived_restart": true,
+  "automatic_qualification_restart_preserved": true,
+  "machine_admission": {
+    "template": {
+      "replayed": false,
+      "template": {
+        "id": "226e76342da9099ce96ae124426630c2",
+        "spec": {
+          "name": "lab-linux",
+          "pool": "lab",
+          "artifact_policy_id": "2857a10b59129c4c53e7f112a1a6e317",
+          "vcpus": 1,
+          "memory_mib": 256,
+          "overhead_mib": 512,
+          "disk_mib": 256,
+          "snapshot_mib": 512
+        },
+        "created_at": "2026-11-11T08:11:39.682934Z"
+      }
+    },
+    "first": {
+      "machine": {
+        "observed_revision": 0,
+        "runtime_current": false,
+        "id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+        "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+        "template_id": "226e76342da9099ce96ae124426630c2",
+        "operation_id": "3f4db143093a2b4750ad0530b8864066",
+        "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+        "node_id": "b2a585f66274a1914d4531f50dde7af9",
+        "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+        "generation": 1,
+        "assignment_epoch": 1,
+        "desired_state": "running",
+        "observed_state": "pending",
+        "created_at": "2026-11-11T08:11:39.690655Z"
+      },
+      "replayed": false
+    },
+    "second": {
+      "machine": {
+        "observed_revision": 0,
+        "runtime_current": false,
+        "id": "b48cb6fc5e990c4635a3346f4e02e61c",
+        "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+        "template_id": "226e76342da9099ce96ae124426630c2",
+        "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+        "assignment_id": "540738ededff3cd3eda45d3a4c638120",
+        "node_id": "b2a585f66274a1914d4531f50dde7af9",
+        "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+        "generation": 1,
+        "assignment_epoch": 1,
+        "desired_state": "running",
+        "observed_state": "pending",
+        "created_at": "2026-11-11T08:11:39.700998Z"
+      },
+      "replayed": false
+    },
+    "inventory": {
+      "machines": [
+        {
+          "observed_revision": 0,
+          "runtime_current": false,
+          "id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "running",
+          "observed_state": "pending",
+          "created_at": "2026-11-11T08:11:39.690655Z"
+        },
+        {
+          "observed_revision": 0,
+          "runtime_current": false,
+          "id": "b48cb6fc5e990c4635a3346f4e02e61c",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "assignment_id": "540738ededff3cd3eda45d3a4c638120",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "running",
+          "observed_state": "pending",
+          "created_at": "2026-11-11T08:11:39.700998Z"
+        }
+      ]
+    },
+    "capacity_denied": true,
+    "maintenance_denied": true,
+    "budget_lowering_denied": true,
+    "csrf_required": true,
+    "revoked_policy_denied": true
+  },
+  "command_delivery": {
+    "first_command": {
+      "action": "machine.create",
+      "artifacts": {
+        "architecture": "amd64",
+        "data_disk": "99030b342ea49148c5290138ae3d905069dff1272fbe6e735d06b89a6f8b9b06",
+        "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+        "helper": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+        "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+        "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+        "rootfs": "779dac1c29d168f7d936823653e74378b2915d3c1bbfa8c643772b4814f02bc3"
+      },
+      "assignment_epoch": 1,
+      "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+      "generation": 1,
+      "machine_id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+      "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "node_id": "b2a585f66274a1914d4531f50dde7af9",
+      "operation_id": "3f4db143093a2b4750ad0530b8864066",
+      "reserved_disk_mib": 768,
+      "reserved_memory_mib": 768,
+      "reserved_vcpus": 1,
+      "template": {
+        "artifact_policy_id": "2857a10b59129c4c53e7f112a1a6e317",
+        "disk_mib": 256,
+        "memory_mib": 256,
+        "name": "lab-linux",
+        "overhead_mib": 512,
+        "pool": "lab",
+        "snapshot_mib": 512,
+        "vcpus": 1
+      },
+      "version": 1
+    },
+    "first_receipt": {
+      "operation_id": "3f4db143093a2b4750ad0530b8864066",
+      "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+      "node_id": "b2a585f66274a1914d4531f50dde7af9",
+      "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+      "received_at": "2026-11-11T08:11:39.953201Z",
+      "scope": "assignment_received",
+      "executed": false
+    },
+    "commands_received": 2,
+    "lost_poll_reply_replayed": true,
+    "lost_ack_reply_recovered": true,
+    "server_and_client_restart_preserved": true,
+    "empty_poll_preserved_inbox": true,
+    "observed_pending": true,
+    "executed": false,
+    "historical_ack_after_policy_revoke": true
+  },
+  "runtime_observation_lost_reply": {
+    "exact_receipt_replayed": true,
+    "server_and_client_restart": true,
+    "report_key": "7a8d1dc75225798b3f63b7dc846348d4"
+  },
+  "runtime_reconciliation": {
+    "automatic_after_server_and_agent_restart": true,
+    "stopped_history_while_other_runtime_active": true,
+    "running_inventory": {
+      "machines": [
+        {
+          "observed_at": "2026-11-11T08:11:44.827962Z",
+          "observed_revision": 2,
+          "runtime_started_at": "2026-11-11T08:11:41.637368Z",
+          "runtime_stopped_at": "2026-11-11T08:11:44.823197Z",
+          "runtime_current": true,
+          "id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "running",
+          "observed_state": "stopped",
+          "created_at": "2026-11-11T08:11:39.690655Z"
+        },
+        {
+          "observed_at": "2026-11-11T08:11:47.920156Z",
+          "observed_revision": 1,
+          "runtime_started_at": "2026-11-11T08:11:45.96113Z",
+          "runtime_current": true,
+          "id": "b48cb6fc5e990c4635a3346f4e02e61c",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "assignment_id": "540738ededff3cd3eda45d3a4c638120",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "running",
+          "observed_state": "running",
+          "created_at": "2026-11-11T08:11:39.700998Z"
+        }
+      ]
+    },
+    "stopped_inventory": {
+      "machines": [
+        {
+          "observed_at": "2026-11-11T08:11:44.827962Z",
+          "observed_revision": 2,
+          "runtime_started_at": "2026-11-11T08:11:41.637368Z",
+          "runtime_stopped_at": "2026-11-11T08:11:44.823197Z",
+          "runtime_current": true,
+          "id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "running",
+          "observed_state": "stopped",
+          "created_at": "2026-11-11T08:11:39.690655Z"
+        },
+        {
+          "observed_at": "2026-11-11T08:11:48.382092Z",
+          "observed_revision": 2,
+          "runtime_started_at": "2026-11-11T08:11:45.96113Z",
+          "runtime_stopped_at": "2026-11-11T08:11:48.123256Z",
+          "runtime_current": true,
+          "id": "b48cb6fc5e990c4635a3346f4e02e61c",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "assignment_id": "540738ededff3cd3eda45d3a4c638120",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "running",
+          "observed_state": "stopped",
+          "created_at": "2026-11-11T08:11:39.700998Z"
+        }
+      ]
+    },
+    "durable_report_files": {
+      "3f4db143093a2b4750ad0530b8864066.json": {
+        "version": 1,
+        "report": {
+          "report_key": "86ce8b77107c4c86b61c07a5d6a241b5",
+          "operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+          "observed_at": "2026-11-11T08:11:44.82796282Z",
+          "status": {
+            "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+            "network_mode": "isolated_no_nic",
+            "version": 1,
+            "scope": "persistent_linux_runtime",
+            "operation_id": "3f4db143093a2b4750ad0530b8864066",
+            "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+            "state": "stopped",
+            "guest_boot_id": "23ca04af-24c1-4d35-b948-ba0d5292602b",
+            "evidence": {
+              "cgroup_limits": {
+                "cpu.max": "100000 100000",
+                "memory.max": "805306368",
+                "pids.max": "64"
+              },
+              "guest_ready": true,
+              "block_probe_verified": true,
+              "cleanup_verified": true,
+              "vm_state": "Running",
+              "guest_boot_id": "23ca04af-24c1-4d35-b948-ba0d5292602b",
+              "runtime_uid": 61001,
+              "seccomp_mode": 2,
+              "cgroup_verified": true,
+              "network_namespace_verified": true,
+              "chroot_verified": true
+            },
+            "started_at": "2026-11-11T08:11:41.637368436Z",
+            "stopped_at": "2026-11-11T08:11:44.823197392Z"
+          }
+        },
+        "receipt": {
+          "report_key": "86ce8b77107c4c86b61c07a5d6a241b5",
+          "operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "machine_id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+          "reported_state": "stopped",
+          "observed_state": "stopped",
+          "applied": true,
+          "received_at": "2026-11-11T08:11:44.844551Z",
+          "reservations_held": true
+        }
+      },
+      "38a498d1a8de0b49179e3766df0987ab.json": {
+        "version": 1,
+        "report": {
+          "report_key": "9464358281d35938740c38bfcd940a73",
+          "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+          "observed_at": "2026-11-11T08:11:48.382092018Z",
+          "status": {
+            "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+            "network_mode": "isolated_no_nic",
+            "version": 1,
+            "scope": "persistent_linux_runtime",
+            "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+            "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+            "state": "stopped",
+            "guest_boot_id": "e5359ab4-a0db-493a-bae9-8ce4636c0c21",
+            "evidence": {
+              "cgroup_limits": {
+                "cpu.max": "100000 100000",
+                "memory.max": "805306368",
+                "pids.max": "64"
+              },
+              "guest_ready": true,
+              "block_probe_verified": true,
+              "cleanup_verified": true,
+              "vm_state": "Running",
+              "guest_boot_id": "e5359ab4-a0db-493a-bae9-8ce4636c0c21",
+              "runtime_uid": 61001,
+              "seccomp_mode": 2,
+              "cgroup_verified": true,
+              "network_namespace_verified": true,
+              "chroot_verified": true
+            },
+            "started_at": "2026-11-11T08:11:45.961130769Z",
+            "stopped_at": "2026-11-11T08:11:48.12325672Z"
+          }
+        },
+        "receipt": {
+          "report_key": "9464358281d35938740c38bfcd940a73",
+          "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "machine_id": "b48cb6fc5e990c4635a3346f4e02e61c",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+          "reported_state": "stopped",
+          "observed_state": "stopped",
+          "applied": true,
+          "received_at": "2026-11-11T08:11:48.39762Z",
+          "reservations_held": true
+        }
+      }
+    }
+  },
+  "persistent_runtime": {
+    "started": {
+      "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+      "network_mode": "isolated_no_nic",
+      "version": 1,
+      "scope": "persistent_linux_runtime",
+      "operation_id": "3f4db143093a2b4750ad0530b8864066",
+      "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+      "state": "running",
+      "guest_boot_id": "23ca04af-24c1-4d35-b948-ba0d5292602b",
+      "evidence": {
+        "cgroup_limits": {
+          "cpu.max": "100000 100000",
+          "memory.max": "805306368",
+          "pids.max": "64"
+        },
+        "guest_ready": true,
+        "block_probe_verified": true,
+        "cleanup_verified": false,
+        "vm_state": "Running",
+        "guest_boot_id": "23ca04af-24c1-4d35-b948-ba0d5292602b",
+        "runtime_uid": 61001,
+        "seccomp_mode": 2,
+        "cgroup_verified": true,
+        "network_namespace_verified": true,
+        "chroot_verified": true
+      },
+      "started_at": "2026-11-11T08:11:41.637368436Z"
+    },
+    "stopped": {
+      "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+      "network_mode": "isolated_no_nic",
+      "version": 1,
+      "scope": "persistent_linux_runtime",
+      "operation_id": "3f4db143093a2b4750ad0530b8864066",
+      "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+      "state": "stopped",
+      "guest_boot_id": "23ca04af-24c1-4d35-b948-ba0d5292602b",
+      "evidence": {
+        "cgroup_limits": {
+          "cpu.max": "100000 100000",
+          "memory.max": "805306368",
+          "pids.max": "64"
+        },
+        "guest_ready": true,
+        "block_probe_verified": true,
+        "cleanup_verified": true,
+        "vm_state": "Running",
+        "guest_boot_id": "23ca04af-24c1-4d35-b948-ba0d5292602b",
+        "runtime_uid": 61001,
+        "seccomp_mode": 2,
+        "cgroup_verified": true,
+        "network_namespace_verified": true,
+        "chroot_verified": true
+      },
+      "started_at": "2026-11-11T08:11:41.637368436Z",
+      "stopped_at": "2026-11-11T08:11:44.823197392Z"
+    },
+    "helper_shutdown_stopped": {
+      "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+      "network_mode": "isolated_no_nic",
+      "version": 1,
+      "scope": "persistent_linux_runtime",
+      "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+      "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+      "state": "stopped",
+      "guest_boot_id": "e5359ab4-a0db-493a-bae9-8ce4636c0c21",
+      "evidence": {
+        "cgroup_limits": {
+          "cpu.max": "100000 100000",
+          "memory.max": "805306368",
+          "pids.max": "64"
+        },
+        "guest_ready": true,
+        "block_probe_verified": true,
+        "cleanup_verified": true,
+        "vm_state": "Running",
+        "guest_boot_id": "e5359ab4-a0db-493a-bae9-8ce4636c0c21",
+        "runtime_uid": 61001,
+        "seccomp_mode": 2,
+        "cgroup_verified": true,
+        "network_namespace_verified": true,
+        "chroot_verified": true
+      },
+      "started_at": "2026-11-11T08:11:45.961130769Z",
+      "stopped_at": "2026-11-11T08:11:48.12325672Z"
+    },
+    "client_exit_preserved_running": true,
+    "client_interrupted_after_durable_intent": true,
+    "same_child_start_replay": true,
+    "stopped_disks_retained": true,
+    "synced_guest_write_retained": true,
+    "terminal_replay_no_relaunch": true,
+    "helper_restart_historical_inspection": true,
+    "control_plane_observed_state": "stopped",
+    "network_mode": "isolated_no_nic"
+  },
+  "deletion_retained_layout": {
+    "3f4db143093a2b4750ad0530b8864066": [
+      "firecracker",
+      "jailer",
+      "jails",
+      "jails/firecracker",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/api.socket",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/data.ext4",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/dev",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/dev/kvm",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/dev/net",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/dev/net/tun",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/dev/urandom",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/dev/userfaultfd",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/firecracker",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/firecracker.pid",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/root.ext4",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/run",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/vmlinux",
+      "jails/firecracker/3f4db143093a2b4750ad0530b8864066/root/vsock.sock"
+    ],
+    "38a498d1a8de0b49179e3766df0987ab": [
+      "firecracker",
+      "jailer",
+      "jails",
+      "jails/firecracker",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/api.socket",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/data.ext4",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/dev",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/dev/kvm",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/dev/net",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/dev/net/tun",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/dev/urandom",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/dev/userfaultfd",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/firecracker",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/firecracker.pid",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/root.ext4",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/run",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/vmlinux",
+      "jails/firecracker/38a498d1a8de0b49179e3766df0987ab/root/vsock.sock"
+    ]
+  },
+  "machine_deletion": {
+    "deleted": [
+      {
+        "request": {
+          "deletion": {
+            "machine_id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+            "operation_id": "466b0f6efa028e8648388fd1c4fbb9dd",
+            "create_operation_id": "3f4db143093a2b4750ad0530b8864066",
+            "node_id": "b2a585f66274a1914d4531f50dde7af9",
+            "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+            "requested_at": "2026-11-11T08:11:48.888296Z"
+          },
+          "replayed": false
+        },
+        "receipt": {
+          "version": 1,
+          "scope": "persistent_linux_delete",
+          "original_operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+          "delete_operation_id": "466b0f6efa028e8648388fd1c4fbb9dd",
+          "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+          "deleted_at": "2026-11-11T08:11:49.105380848Z",
+          "runtime_stopped": true,
+          "disks_removed": true
+        },
+        "completion": {
+          "receipt": {
+            "machine_id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+            "operation_id": "466b0f6efa028e8648388fd1c4fbb9dd",
+            "create_operation_id": "3f4db143093a2b4750ad0530b8864066",
+            "node_id": "b2a585f66274a1914d4531f50dde7af9",
+            "command_sha256": "4b2bb73862d72ac2337b000288497bd9d46bfed68b9a6c9d8e17625dd9ab9fa7",
+            "observed_state": "deleted",
+            "resources_released": true,
+            "completed_at": "2026-11-11T08:11:49.139345Z"
+          },
+          "replayed": true
+        }
+      },
+      {
+        "request": {
+          "deletion": {
+            "machine_id": "b48cb6fc5e990c4635a3346f4e02e61c",
+            "operation_id": "c0554611a0f8d2a743762103e82beac1",
+            "create_operation_id": "38a498d1a8de0b49179e3766df0987ab",
+            "node_id": "b2a585f66274a1914d4531f50dde7af9",
+            "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+            "requested_at": "2026-11-11T08:11:50.060653Z"
+          },
+          "replayed": false
+        },
+        "receipt": {
+          "version": 1,
+          "scope": "persistent_linux_delete",
+          "original_operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+          "delete_operation_id": "c0554611a0f8d2a743762103e82beac1",
+          "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+          "deleted_at": "2026-11-11T08:11:50.288942067Z",
+          "runtime_stopped": true,
+          "disks_removed": true
+        },
+        "completion": {
+          "receipt": {
+            "machine_id": "b48cb6fc5e990c4635a3346f4e02e61c",
+            "operation_id": "c0554611a0f8d2a743762103e82beac1",
+            "create_operation_id": "38a498d1a8de0b49179e3766df0987ab",
+            "node_id": "b2a585f66274a1914d4531f50dde7af9",
+            "command_sha256": "6c7d86b342d2b6fd80cd26551143391ca1d1ab72261f18552a586908f4d1b549",
+            "observed_state": "deleted",
+            "resources_released": true,
+            "completed_at": "2026-11-11T08:11:50.322917Z"
+          },
+          "replayed": true
+        }
+      }
+    ],
+    "inventory": {
+      "machines": [
+        {
+          "observed_at": "2026-11-11T08:11:49.10538Z",
+          "observed_revision": 3,
+          "runtime_started_at": "2026-11-11T08:11:41.637368Z",
+          "runtime_stopped_at": "2026-11-11T08:11:44.823197Z",
+          "runtime_current": true,
+          "id": "322dd3e93ebb08f7fe88ecc299dbdd30",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "3f4db143093a2b4750ad0530b8864066",
+          "assignment_id": "40f2f203de81dd5bc756aebfe1571d7f",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "deleted",
+          "observed_state": "deleted",
+          "created_at": "2026-11-11T08:11:39.690655Z"
+        },
+        {
+          "observed_at": "2026-11-11T08:11:50.288942Z",
+          "observed_revision": 3,
+          "runtime_started_at": "2026-11-11T08:11:45.96113Z",
+          "runtime_stopped_at": "2026-11-11T08:11:48.123256Z",
+          "runtime_current": true,
+          "id": "b48cb6fc5e990c4635a3346f4e02e61c",
+          "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+          "template_id": "226e76342da9099ce96ae124426630c2",
+          "operation_id": "38a498d1a8de0b49179e3766df0987ab",
+          "assignment_id": "540738ededff3cd3eda45d3a4c638120",
+          "node_id": "b2a585f66274a1914d4531f50dde7af9",
+          "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+          "generation": 1,
+          "assignment_epoch": 1,
+          "desired_state": "deleted",
+          "observed_state": "deleted",
+          "created_at": "2026-11-11T08:11:39.700998Z"
+        }
+      ]
+    },
+    "capacity_reused": true,
+    "replacement": {
+      "machine": {
+        "observed_revision": 0,
+        "runtime_current": false,
+        "id": "cb11511d1805ec547977daacd5739604",
+        "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+        "template_id": "226e76342da9099ce96ae124426630c2",
+        "operation_id": "0addb50536684d2b5adf5d2d8ad69d65",
+        "assignment_id": "f1ce5042e9475af5acad2adf171655c2",
+        "node_id": "b2a585f66274a1914d4531f50dde7af9",
+        "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+        "generation": 1,
+        "assignment_epoch": 1,
+        "desired_state": "running",
+        "observed_state": "pending",
+        "created_at": "2026-11-11T08:11:51.264896Z"
+      },
+      "replayed": false
+    },
+    "terminal_start_replay_no_relaunch": true,
+    "lost_completion_ack_recovered": true
+  },
+  "lifecycle_controller": {
+    "automatic_running": {
+      "observed_at": "2026-11-11T08:11:53.268776Z",
+      "observed_revision": 1,
+      "runtime_started_at": "2026-11-11T08:11:51.597118Z",
+      "runtime_current": true,
+      "id": "cb11511d1805ec547977daacd5739604",
+      "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+      "template_id": "226e76342da9099ce96ae124426630c2",
+      "operation_id": "0addb50536684d2b5adf5d2d8ad69d65",
+      "assignment_id": "f1ce5042e9475af5acad2adf171655c2",
+      "node_id": "b2a585f66274a1914d4531f50dde7af9",
+      "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "generation": 1,
+      "assignment_epoch": 1,
+      "desired_state": "running",
+      "observed_state": "running",
+      "created_at": "2026-11-11T08:11:51.264896Z"
+    },
+    "automatic_stopped": {
+      "observed_at": "2026-11-11T08:11:53.663436Z",
+      "observed_revision": 2,
+      "runtime_started_at": "2026-11-11T08:11:51.597118Z",
+      "runtime_stopped_at": "2026-11-11T08:11:53.65059Z",
+      "runtime_current": true,
+      "id": "cb11511d1805ec547977daacd5739604",
+      "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+      "template_id": "226e76342da9099ce96ae124426630c2",
+      "operation_id": "0addb50536684d2b5adf5d2d8ad69d65",
+      "assignment_id": "f1ce5042e9475af5acad2adf171655c2",
+      "node_id": "b2a585f66274a1914d4531f50dde7af9",
+      "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "generation": 1,
+      "assignment_epoch": 1,
+      "desired_state": "stopped",
+      "observed_state": "stopped",
+      "created_at": "2026-11-11T08:11:51.264896Z"
+    },
+    "automatic_deleted": {
+      "observed_at": "2026-11-11T08:12:24.313381Z",
+      "observed_revision": 3,
+      "runtime_started_at": "2026-11-11T08:11:51.597118Z",
+      "runtime_stopped_at": "2026-11-11T08:11:53.65059Z",
+      "runtime_current": true,
+      "id": "cb11511d1805ec547977daacd5739604",
+      "project_id": "a62f554130e64bdb7bf59f1bf92642a1",
+      "template_id": "226e76342da9099ce96ae124426630c2",
+      "operation_id": "0addb50536684d2b5adf5d2d8ad69d65",
+      "assignment_id": "f1ce5042e9475af5acad2adf171655c2",
+      "node_id": "b2a585f66274a1914d4531f50dde7af9",
+      "node_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "generation": 1,
+      "assignment_epoch": 1,
+      "desired_state": "deleted",
+      "observed_state": "deleted",
+      "created_at": "2026-11-11T08:11:51.264896Z"
+    },
+    "stop_request": {
+      "replayed": false,
+      "stop": {
+        "machine_id": "cb11511d1805ec547977daacd5739604",
+        "operation_id": "ade3e966de77f8b6c02df5475a7758e4",
+        "create_operation_id": "0addb50536684d2b5adf5d2d8ad69d65",
+        "node_id": "b2a585f66274a1914d4531f50dde7af9",
+        "command_sha256": "1db412b53e514ee138a31af18725c25194957b7e912d34cc62ba892e386dad27",
+        "requested_at": "2026-11-11T08:11:53.432448Z"
+      }
+    },
+    "delete_request": {
+      "deletion": {
+        "machine_id": "cb11511d1805ec547977daacd5739604",
+        "operation_id": "cedf35233f0ae10045439d4bc5acaf5d",
+        "create_operation_id": "0addb50536684d2b5adf5d2d8ad69d65",
+        "node_id": "b2a585f66274a1914d4531f50dde7af9",
+        "command_sha256": "1db412b53e514ee138a31af18725c25194957b7e912d34cc62ba892e386dad27",
+        "requested_at": "2026-11-11T08:11:54.199402Z"
+      },
+      "replayed": false
+    },
+    "same_child_after_agent_restart": true,
+    "stopped_disks_retained": true,
+    "deleted_restart_no_relaunch": true,
+    "lost_stop_ack_recovered": true,
+    "final_sequence": 8
+  },
+  "artifact_policy": {
+    "approval": {
+      "id": "2857a10b59129c4c53e7f112a1a6e317",
+      "pool": "lab",
+      "artifacts": {
+        "architecture": "amd64",
+        "helper": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+        "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+        "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+        "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+        "rootfs": "779dac1c29d168f7d936823653e74378b2915d3c1bbfa8c643772b4814f02bc3",
+        "data_disk": "99030b342ea49148c5290138ae3d905069dff1272fbe6e735d06b89a6f8b9b06"
+      },
+      "manifest_sha256": "040b40239995ccae08057ec71a8d5156ffabf18174cd98b603fa35aa69257a8a",
+      "created_at": "2026-11-11T08:11:39.429183Z"
+    },
+    "ready": {
+      "artifact_policy_approved": true,
+      "readiness_scope": "linux_microvm",
+      "linux_smoke_current": true,
+      "id": "b2a585f66274a1914d4531f50dde7af9",
+      "pool": "lab",
+      "state": "Ready",
+      "sequence": 3,
+      "capabilities": {
+        "os": "linux",
+        "arch": "amd64",
+        "logical_cpus": 4,
+        "reported_only": true,
+        "helper_observation": {
+          "ready": false,
+          "scope": "observation_only",
+          "status": "available",
+          "reported_only": true,
+          "preflight_status": "PreflightPassed"
+        },
+        "kvm_device_present": false,
+        "host_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af"
+      },
+      "last_heartbeat": "2026-11-11T08:11:39.577614Z",
+      "certificate_expires_at": "2026-11-11T09:11:30Z"
+    },
+    "demoted": {
+      "artifact_policy_approved": false,
+      "linux_smoke_current": true,
+      "id": "b2a585f66274a1914d4531f50dde7af9",
+      "pool": "lab",
+      "state": "Validating",
+      "sequence": 8,
+      "capabilities": {
+        "os": "linux",
+        "arch": "amd64",
+        "logical_cpus": 4,
+        "reported_only": true,
+        "helper_observation": {
+          "ready": false,
+          "scope": "observation_only",
+          "status": "available",
+          "reported_only": true,
+          "preflight_status": "PreflightPassed"
+        },
+        "kvm_device_present": false,
+        "host_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af"
+      },
+      "last_heartbeat": "2026-11-11T08:12:24.272294Z",
+      "certificate_expires_at": "2026-11-11T09:11:30Z"
+    },
+    "csrf_required": true,
+    "machine_approval_denied": true,
+    "replay_did_not_reactivate": true
+  },
+  "service_stopped_before_revocation_probe": true,
+  "managed_runtime": {
+    "inspection": {},
+    "success": {
+      "version": 1,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "receipt": {
+        "host_generation": {
+          "artifacts": {
+            "architecture": "amd64",
+            "helper": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+            "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+            "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+            "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+            "rootfs": "779dac1c29d168f7d936823653e74378b2915d3c1bbfa8c643772b4814f02bc3",
+            "data_disk": "99030b342ea49148c5290138ae3d905069dff1272fbe6e735d06b89a6f8b9b06"
+          },
+          "preflight_policy_sha256": "b125e27e0aabf9657591f5b901d9be8082f2fea480c4c85317ec94e189e81aba",
+          "version": 1,
+          "boot_id": "f2f2c161-87c1-44fb-a2d3-5a5cffec7e6b",
+          "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+          "architecture": "amd64",
+          "kernel": "6.8.0-147-generic #147-Ubuntu SMP PREEMPT_DYNAMIC Thu Sep 24 11:33:16 UTC 2026",
+          "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+          "helper_sha256": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+          "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+          "workspace_device": 64784,
+          "workspace_inode": 103316686,
+          "filesystem_type": 1481003842
+        },
+        "generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+        "version": 2,
+        "scope": "linux_smoke_only",
+        "ready": false,
+        "operation_id": "3441024692c9317c2b047178e0626c7d",
+        "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+        "started_at": "2026-11-11T08:12:24.848829518Z",
+        "completed_at": "2026-11-11T08:12:33.112913838Z",
+        "success": true,
+        "evidence": {
+          "storage": {
+            "source_images_unchanged": true,
+            "mode": "xfs_reflink_v1",
+            "probe_bytes": 1048576,
+            "clone_verified": true,
+            "independent_writes": true,
+            "reopened_verified": true,
+            "root_image_cloned": true,
+            "data_image_cloned": true
+          },
+          "cgroup_limits": {
+            "cpu.max": "100000 100000",
+            "memory.max": "805306368",
+            "pids.max": "64"
+          },
+          "network": {
+            "tcp_443": true,
+            "ipv6_denied": true,
+            "mode": "restricted_ipv4_egress",
+            "dns": true,
+            "http": true,
+            "private_denied": true,
+            "metadata_denied": true,
+            "gateway_denied": true,
+            "other_port_denied": true,
+            "spoofed_ip_denied": true,
+            "spoofed_mac_denied": true,
+            "counters": {
+              "host_drops": 1,
+              "ip_spoof_drops": 1,
+              "ipv6_drops": 11,
+              "mac_spoof_drops": 1,
+              "other_drops": 1,
+              "private_drops": 2
+            }
+          },
+          "guest_ready": true,
+          "block_probe_verified": true,
+          "cleanup_verified": true,
+          "vm_state": "Running",
+          "guest_boot_id": "1d371802-2b5e-4e78-b928-492365b864b7",
+          "runtime_uid": 61001,
+          "seccomp_mode": 2,
+          "cgroup_verified": true,
+          "network_namespace_verified": true,
+          "chroot_verified": true
+        }
+      }
+    },
+    "canceled": {
+      "host_generation": {
+        "artifacts": {
+          "architecture": "amd64",
+          "helper": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+          "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+          "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+          "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+          "rootfs": "779dac1c29d168f7d936823653e74378b2915d3c1bbfa8c643772b4814f02bc3",
+          "data_disk": "99030b342ea49148c5290138ae3d905069dff1272fbe6e735d06b89a6f8b9b06"
+        },
+        "preflight_policy_sha256": "b125e27e0aabf9657591f5b901d9be8082f2fea480c4c85317ec94e189e81aba",
+        "version": 1,
+        "boot_id": "f2f2c161-87c1-44fb-a2d3-5a5cffec7e6b",
+        "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+        "architecture": "amd64",
+        "kernel": "6.8.0-147-generic #147-Ubuntu SMP PREEMPT_DYNAMIC Thu Sep 24 11:33:16 UTC 2026",
+        "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+        "helper_sha256": "69537b41a8744f6e82711187c01c5337101d3ac4ca3ad091eabf1b127b6921e3",
+        "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+        "workspace_device": 64784,
+        "workspace_inode": 103316686,
+        "filesystem_type": 1481003842
+      },
+      "generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af",
+      "version": 2,
+      "scope": "linux_smoke_only",
+      "ready": false,
+      "operation_id": "2f64e9af9ea00d15ad5fb336488a3f95",
+      "profile_sha256": "ec35704db6bec7304b3dcf9c5c6c3754002b2fd8defbe1b8090213f41855f57c",
+      "started_at": "2026-11-11T08:12:33.314925868Z",
+      "completed_at": "2026-11-11T08:12:33.58196952Z",
+      "success": false,
+      "evidence": {
+        "storage": {
+          "source_images_unchanged": true,
+          "mode": "xfs_reflink_v1",
+          "probe_bytes": 1048576,
+          "clone_verified": true,
+          "independent_writes": true,
+          "reopened_verified": true,
+          "root_image_cloned": true,
+          "data_image_cloned": true
+        },
+        "guest_ready": false,
+        "block_probe_verified": false,
+        "cleanup_verified": true,
+        "vm_state": "",
+        "guest_boot_id": "",
+        "runtime_uid": 0,
+        "seccomp_mode": 0,
+        "cgroup_verified": false,
+        "network_namespace_verified": false,
+        "chroot_verified": false
+      },
+      "error_code": "smoke_failed"
+    },
+    "service_stop_cleanup_verified": true,
+    "restart_replay_verified": true,
+    "profile": {
+      "version": 1,
+      "workspace": "/var/lib/agents-cloud/runs/managed-service-split-125402677c8b/runtime",
+      "uid": 61001,
+      "gid": 61001,
+      "firecracker": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-125402677c8b/firecracker-v1.16.0-x86_64",
+        "sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+      },
+      "jailer": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-125402677c8b/jailer-v1.16.0-x86_64",
+        "sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+      },
+      "kernel": {
+        "path": "/var/lib/agents-cloud/artifacts/vmlinux-6.1.155",
+        "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+      },
+      "rootfs": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-125402677c8b/root.ext4",
+        "sha256": "779dac1c29d168f7d936823653e74378b2915d3c1bbfa8c643772b4814f02bc3"
+      },
+      "data_disk": {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-125402677c8b/data.ext4",
+        "sha256": "99030b342ea49148c5290138ae3d905069dff1272fbe6e735d06b89a6f8b9b06"
+      },
+      "restricted_network": true
+    },
+    "guest_agent_sha256": "58c2b290475f9fbdb9c346b53d2f7f1cab3280b5a41de214d399e30dc15fd967",
+    "fixture_sha256": "40a910fe84e0631eb435c3b66308cfaf03ab0325d9b4ca60af5e5dabb337f528"
+  },
+  "revoked_heartbeat_http_status": 403,
+  "revoked_inventory": {
+    "artifact_policy_approved": false,
+    "linux_smoke_current": false,
+    "id": "b2a585f66274a1914d4531f50dde7af9",
+    "pool": "lab",
+    "state": "Revoked",
+    "sequence": 8,
+    "capabilities": {
+      "os": "linux",
+      "arch": "amd64",
+      "logical_cpus": 4,
+      "reported_only": true,
+      "helper_observation": {
+        "ready": false,
+        "scope": "observation_only",
+        "status": "available",
+        "reported_only": true,
+        "preflight_status": "PreflightPassed"
+      },
+      "kvm_device_present": false,
+      "host_generation_sha256": "fb6580b98f5bac191e696dceba6691bbef6bd7d265beefa730dad5a8460f56af"
+    },
+    "last_heartbeat": "2026-11-11T08:12:24.272294Z",
+    "certificate_expires_at": "2026-11-11T09:11:30Z"
+  },
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 64.936419
+}

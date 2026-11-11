@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Runtime reconciliation and full milestone acceptance remain incomplete.
 
-Current branch: `codex/machine-deletion`, building on [PR #33](https://github.com/ccycv/agents-cloud/pull/33), merged `1ac16cb`, reviewed `6669943`. The active draft contract adds authorized desired-deleted state, a distinct durable delete operation/grant, root-verified stopped cleanup, permanent no-relaunch tombstone and authenticated exact-proof reservation release. Unknown ownership blocks deletion; journals remain retained. [Design](architecture/machine-deletion.md) and [verification report](reports/m2-machine-deletion-2026-11-11.md): final `service-split-7bda116df70b` passed cleanup and 217 matching hashes; review/PR pending.
+Current increment: automatic desired-state lifecycle, building on merged PR #34. Opt-in `lifecycle_reconciliation` polls bounded current-mTLS desired work and drives create/stop/delete through signed authority and durable proofs. Stop frees process RAM but retains compute/disk reservations; cold restart is not included. [Architecture](architecture/lifecycle-controller.md) and [verification report](reports/m2-lifecycle-controller-2026-11-11.md). Final a8d4b5f05557 passed cleanup and 228 matching hashes after the stop-outbox ordering fix; review/PR pending.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The 11 November parent comparison differs from the 6 November baseline: five of eight baseline containers and 52 of 55 services running; firewall rules differ. Cause is not attributed. This increment performed no parent application/firewall writes; see the reconciliation report.
 
@@ -27,7 +27,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 
 | Order | Work package | Acceptance before credit |
 |---|---|---|
-| 1 — verified, review pending | Machine deletion and reservation release | Both machines deleted, exact/lost-ACK replay, old-start denial and new capacity reuse passed; 217 hashes and cleanup verified; stopped-only scope |
+| 1 — verified, review pending | Automatic desired-state lifecycle | User create/stop/delete reaches node execution with durable identity, grant revalidation, restart/lost-reply replay and exact cleanup; no manual runtime CLI |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
 | 3 — next | Runtime reconciliation and admission | Transactional capacity and current readiness checks, generation/assignment fencing, restart rediscovery and explicit ambiguous-runtime recovery |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
@@ -42,19 +42,15 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-For readiness policy, verify administrator-only approval/revocation, exact request replay and conflict behavior, same-pool exact manifest matching, and immediate demotion on revoked policy, stale heartbeat, expired qualification/certificate, changed generation or revoked node. Verify migration behavior for existing nodes and historical receipts. The policy API passed final source-bound tests and corrected live verification; review and merge remain pending. A rendered Ready state must state its Linux scope and must not imply scheduler availability, Android qualification or full host security.
+Prioritize automatic desired-state reconciliation across create, stop and delete using the existing durable command inbox, fresh grants and authenticated observation/completion paths. Deliver a user request through actual node execution without manual runtime CLI intervention. Keep each operation identity immutable, serialize machine transitions, persist progress before side effects, and resume lost-reply/restart work without duplicate launch. Delete must explicitly orchestrate stop and verified cleanup rather than bypass the existing stopped-only helper boundary.
 
-Then connect durable desired/observed state to runtime reconciliation and transactional capacity admission. Future scheduling must evaluate current effective readiness at admission rather than trust a previously rendered inventory response. Explicit recovery/retention, supported clean installation, upgrades, packaging/signing, authentication recovery and original M0 gates remain open.
+Follow with cold restart using a new machine generation and fresh start operation while retaining the stopped root/data disks. An old generation or delete tombstone must never authorize restart. Prove persisted data survives and capacity accounting remains correct; no implicit re-clone that discards guest state. Running uncertainty still blocks automatic reassignment or destructive cleanup.
 
-## Readiness increment verified, review pending
-
-Final source-bound run `service-split-9346a9e7b64e` passed and cleaned up; 151 hashes match. Final HTTP and migrations race suites passed in 2.962 and 5.183 seconds respectively, other focused race suites and vet passed, and all six UI tests passed. See the [readiness report](reports/m1-node-readiness-policy-2026-11-07.md) for exact evidence and scope. Review and merge remain pending.
-
-The earlier live attempt `b43b99ab0790` is retained as a failed harness expectation: origin enforcement returned 403 where the harness expected 401; cleanup passed. It is superseded for final-source acceptance, not erased. The 08:08:31Z parent observation preserved eight baseline container identities and normalized firewall rules, with the existing rtkit discrepancy leaving 54/55 baseline services running.
+M1 packaging, supported installation/recovery/upgrade and authentication gaps remain; M0 dedicated-host/off-host, Android full-VM cycles and active-I/O gates remain open. General resource profiles, tenant networking, two-host scheduling and later M3–M7 acceptance are separate. Qualification/history retention also remains a bounded-capacity operational requirement.
 
 ## Evidence and completed increments
 
-Merged qualification foundations, independently scoped from the pending readiness increment:
+Merged qualification foundations, independently scoped from later lifecycle increments:
 
 | PR | Merged commit | Verified evidence |
 | --- | --- | --- |
@@ -82,7 +78,9 @@ The [pinned Firecracker I/O review](architecture/checkpoint-io-drain.md) explain
 
 Authenticated artifact manifests, remote transfer/fencing, long-duration growth/leak observations, clock/session behavior across varied workloads and production image provenance remain separate gates. Named agent ownership is execution responsibility, not human production sign-off. The complete build goal remains active through M7.
 
-## Current increment handoff
+## Historical handoffs and validation chronology
+
+The entries below preserve what was pending at each point; they are not current status. PRs #26–34 are now merged. Refer to the current verified delivery and next acceptance sections above.
 
 PR #10 merged as `1a98829` after exact review of `f5724e4437f500843fc16039c0ea764fe4959bfa`; the [auth report](reports/m1-browser-bootstrap-auth-2026-11-06.md) records actual tests/browser flow and cleanup. Enrollment actual-process smoke passed and PR #11 merged; rotation is now active. Guest worker owns store/tests, VMM worker owns PKI/migration 4, root owns HTTP/config/node agent/lab, coordinator owns documentation. Original M0 hardware/Android checkpoint-cycle and broader OIDC/recovery/rotation/installer gates remain open.
 

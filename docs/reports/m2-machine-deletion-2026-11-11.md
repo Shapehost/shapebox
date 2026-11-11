@@ -1,6 +1,6 @@
 # Machine deletion verification — 11 November 2026
 
-Final [run service-split-7bda116df70b](evidence/m2-machine-deletion/service-split-7bda116df70b.json) passed with verified cleanup. All 217 entries in the [tested-source manifest](evidence/m2-machine-deletion/tested-source-sha256.json) matched exactly. Review/PR remain pending; this verifies explicit stopped-only deletion, not complete M2.
+Final [run service-split-7bda116df70b](evidence/m2-machine-deletion/service-split-7bda116df70b.json) passed with verified cleanup. All 217 entries in the [tested-source manifest](evidence/m2-machine-deletion/tested-source-sha256.json) matched exactly. [PR #34](https://github.com/ccycv/agents-cloud/pull/34) merged `1b46c1efe2efb0977a915b9f72caa5c97a9e6fd3`, reviewed `f57deeab2a8f246c46ade12147d4ea7f5aef7b4e`; this verifies explicit stopped-only deletion, not complete M2.
 
 Both tested machines reached deleted state with exact receipt replay. Lost acknowledgement followed by restart recovered the original completion. Old start requests could not relaunch deleted runtimes, and a new admission reused the released capacity. Reservations were released only after exact authenticated deletion completion. Permanent tombstones and journals remain retained; no garbage collection is implemented.
 

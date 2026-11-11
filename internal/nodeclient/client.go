@@ -30,14 +30,15 @@ import (
 )
 
 type Config struct {
-	RuntimeReconciliation bool   `json:"runtime_reconciliation,omitempty"`
-	AutoQualification     bool   `json:"auto_qualification,omitempty"`
-	HelperSocket          string `json:"helper_socket,omitempty"`
-	ServerURL             string `json:"server_url"`
-	ServerCAFile          string `json:"server_ca_file"`
-	NodeCAFile            string `json:"node_ca_file"`
-	TicketFile            string `json:"ticket_file"`
-	StateDirectory        string `json:"state_directory"`
+	LifecycleReconciliation bool   `json:"lifecycle_reconciliation,omitempty"`
+	RuntimeReconciliation   bool   `json:"runtime_reconciliation,omitempty"`
+	AutoQualification       bool   `json:"auto_qualification,omitempty"`
+	HelperSocket            string `json:"helper_socket,omitempty"`
+	ServerURL               string `json:"server_url"`
+	ServerCAFile            string `json:"server_ca_file"`
+	NodeCAFile              string `json:"node_ca_file"`
+	TicketFile              string `json:"ticket_file"`
+	StateDirectory          string `json:"state_directory"`
 }
 type state struct {
 	Qualification  *qualificationProgress `json:"qualification,omitempty"`
@@ -52,21 +53,23 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
-	runtimeLookup       RuntimeLookup
-	runtimeDelete       RuntimeDelete
-	runtimeStart        RuntimeStart
-	runtimeInspect      RuntimeOperation
-	runtimeStop         RuntimeOperation
-	generationProbe     GenerationProbe
-	qualificationSmoke  QualificationSmoke
-	qualificationLookup QualificationLookup
-	qualificationFence  QualificationFence
-	helperProbe         HelperProbe
-	mu                  sync.Mutex
-	cfg                 Config
-	state               state
-	rootPEM, nodeCA     []byte
-	lock                *os.File
+	lifecycleCursor       string
+	runtimeAuthorizedStop RuntimeAuthorizedStop
+	runtimeLookup         RuntimeLookup
+	runtimeDelete         RuntimeDelete
+	runtimeStart          RuntimeStart
+	runtimeInspect        RuntimeOperation
+	runtimeStop           RuntimeOperation
+	generationProbe       GenerationProbe
+	qualificationSmoke    QualificationSmoke
+	qualificationLookup   QualificationLookup
+	qualificationFence    QualificationFence
+	helperProbe           HelperProbe
+	mu                    sync.Mutex
+	cfg                   Config
+	state                 state
+	rootPEM, nodeCA       []byte
+	lock                  *os.File
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -86,8 +89,8 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
-	if (c.AutoQualification || c.RuntimeReconciliation) && c.HelperSocket == "" {
-		return errors.New("automatic qualification requires helper socket")
+	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation) && c.HelperSocket == "" {
+		return errors.New("automatic qualification or reconciliation requires helper socket")
 	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {
 		return errors.New("invalid helper socket path")

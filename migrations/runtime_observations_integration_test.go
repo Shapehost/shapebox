@@ -31,7 +31,7 @@ func TestRuntimeObservationUpgradePreservesPendingAdmissions(t *testing.T) {
 		t.Helper()
 		var result [5]string
 		for i, table := range []string{"machines", "operations", "outbox_events", "machine_reservations", "machine_command_receipts"} {
-			if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'observed_at'-'observed_revision'-'runtime_started_at'-'runtime_stopped_at')::text FROM `+table+` r`).Scan(&result[i]); e != nil {
+			if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'desired_revision'-'observed_at'-'observed_revision'-'runtime_started_at'-'runtime_stopped_at')::text FROM `+table+` r`).Scan(&result[i]); e != nil {
 				t.Fatal(e)
 			}
 		}

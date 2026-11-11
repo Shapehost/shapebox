@@ -206,8 +206,12 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 		return e
 	}
 	deletions, e := c.drainDeletions(ctx, commands, receipts)
+	var failures []error
 	if e != nil {
-		return e
+		failures = append(failures, e)
+		if deletions == nil {
+			return e
+		}
 	}
 	records, e := c.readRuntimeReports(commands)
 	if e != nil {
@@ -220,7 +224,8 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		if _, e = c.flushRuntimeReport(ctx, records[id], commands[id]); e != nil {
-			return e
+			failures = append(failures, e)
+			continue
 		}
 	}
 	ids = ids[:0]
@@ -236,14 +241,16 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 		}
 		status, e := c.runtimeLookup(ctx, c.cfg.HelperSocket, id)
 		if e != nil {
-			return e
+			failures = append(failures, e)
+			continue
 		}
 		if status == nil {
 			continue
 		}
 		if e = c.reportRuntime(ctx, *status, commands[id]); e != nil {
-			return e
+			failures = append(failures, e)
+			continue
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
