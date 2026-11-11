@@ -1,0 +1,17 @@
+{
+  "id": "service-split-226212ec929a",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "7914d05d784951503ad6eaf3992dcebaef9cb09bceef1be15e2e8df7e17d8653",
+  "binary_sha256": {
+    "control-plane": "7156b78d2b974fdf253df626acb841ea2651ea0df598df057864a04dd1e942e4",
+    "vmctl": "2dfadb9bb551c7e61052fd4ccba76301a9d41dd8dccc352737d8fcc6f4485c3e",
+    "node-agent": "a7e9b0d3f98ea704c8f7a5d567b6effc3426ec4a66716dfcb26d051ca7aebe0c"
+  },
+  "ticket_metadata_replay": true,
+  "error": "VM parent cgroup controllers require prior provisioning",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": null,
+  "cleanup_verified": true,
+  "total_seconds": 1.001012
+}

@@ -61,18 +61,19 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 		lookup = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
 			return hostruntime.Lookup(ctx, profile, id)
 		}
+		qualificationProfile := profile
 		policy := func(ctx context.Context) (string, error) {
 			snapshot, e := installer.Observe(ctx, config)
 			if e != nil {
 				return "", e
 			}
-			if e = installer.ValidateRuntimeWorkspace(snapshot, profile.Workspace); e != nil {
+			if e = installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace); e != nil {
 				return "", e
 			}
 			return preflightPolicy(config, snapshot)
 		}
 		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
-			return hostruntime.ObserveGenerationWithPolicy(ctx, profile, policy)
+			return hostruntime.ObserveGenerationWithPolicy(ctx, qualificationProfile, policy)
 		}
 		if c.RuntimeTrustFile != "" {
 			trust, e := loadRuntimeTrust(c.RuntimeTrustFile)
@@ -85,6 +86,20 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 					return e
 				}
 				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
+				if c.QualificationReserve != nil {
+					if profile.UID == *c.AllowedUID || profile.GID == c.SocketGID {
+						return hostruntime.ErrInvalid
+					}
+					qualificationProfile, e = manager.EnableQualificationLane(*c.QualificationReserve)
+					if e != nil {
+						return e
+					}
+					smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
+						return manager.RunQualification(ctx, id, policy)
+					}
+					lookup = manager.LookupQualification
+					fence = manager.FenceQualification
+				}
 				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
 			} else {
 				manager, e := hostruntime.NewPersistentManager(ctx, profile)
@@ -95,8 +110,10 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
 			}
 		}
-		smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
-			return hostruntime.RunWithPolicy(ctx, profile, id, policy)
+		if smoke == nil {
+			smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
+				return hostruntime.RunWithPolicy(ctx, profile, id, policy)
+			}
 		}
 	}
 	return serveWithOperations(ctx, c, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup, fence, runtime)
@@ -148,6 +165,10 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 	shuttingDown := false
 	slots := make(chan struct{}, 4)
 	smokeSlots := make(chan struct{}, 1)
+	runtimeSlots := smokeSlots
+	if c.QualificationReserve != nil {
+		runtimeSlots = make(chan struct{}, 4)
+	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		admission.Lock()
 		if shuttingDown {
@@ -165,8 +186,8 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 				runtime = runtimes[0]
 			}
 			select {
-			case smokeSlots <- struct{}{}:
-				defer func() { <-smokeSlots }()
+			case runtimeSlots <- struct{}{}:
+				defer func() { <-runtimeSlots }()
 			default:
 				http.Error(w, "runtime busy", 503)
 				return

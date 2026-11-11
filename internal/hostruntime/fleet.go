@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 )
 
 // FleetLimits are trusted administrator budgets, including overhead/headroom.
@@ -34,6 +35,7 @@ type fleetEntry struct {
 	ProfileSHA256 string `json:"profile_sha256"`
 }
 type PersistentFleet struct {
+	qualification                   *qualificationLane
 	mu                              sync.Mutex
 	ctx                             context.Context
 	cancel                          context.CancelFunc
@@ -249,7 +251,7 @@ func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string,
 	if !fleetFits(f.limits, active, retained) {
 		return ErrBusy
 	}
-	return fleetHostCapacity(f.p.Workspace, active, retained)
+	return f.qualificationCapacity(active, retained)
 }
 func (f *PersistentFleet) acquireRuntime() error {
 	if f.runtimeLock != nil {
@@ -267,6 +269,9 @@ func (f *PersistentFleet) acquireRuntime() error {
 	return nil
 }
 func (f *PersistentFleet) releaseIdle() {
+	if f.qualification != nil {
+		return
+	}
 	entries, e := f.entries()
 	if e != nil {
 		return
@@ -442,12 +447,28 @@ func (f *PersistentFleet) Delete(ctx context.Context, id, hash, deleteID string)
 }
 func (f *PersistentFleet) Close() error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.closed = true
 	f.cancel()
+	var laneDone chan struct{}
+	if f.qualification != nil {
+		laneDone = f.qualification.done
+	}
+	f.mu.Unlock()
+	if laneDone != nil {
+		select {
+		case <-laneDone:
+		case <-time.After(30 * time.Second):
+			return ErrRecoveryRequired
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var result error
 	for _, m := range f.managers {
 		result = errors.Join(result, m.Close())
+	}
+	if f.qualification != nil && f.qualification.blocked {
+		result = errors.Join(result, ErrRecoveryRequired)
 	}
 	if result == nil {
 		if f.runtimeLock != nil {

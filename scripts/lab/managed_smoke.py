@@ -30,6 +30,7 @@ class ManagedSmoke:
         self.guest=guest
     def prepare(self):
         require(not self.root.exists() and not self.cgroup.exists(),'Runtime fixture already exists')
+        require({'cpu','memory','pids'}.issubset(set(Path('/sys/fs/cgroup/cgroup.subtree_control').read_text().split())),'VM parent cgroup controllers require prior provisioning')
         require(shutil.disk_usage(self.root.parent).free>4*1024**3,'Insufficient runtime space')
         require(digest('/usr/bin/busybox')==BUSYBOX_SHA,'BusyBox pin mismatch')
         self.root.mkdir(mode=0o700);self.owned=True
@@ -134,11 +135,12 @@ class ManagedSmoke:
         if not self.owned:return
         operations=self.root/'runtime/operations'
         if operations.exists():shutil.copytree(operations,report/'runtime-operations')
-        runs=self.root/'runtime/runs'
-        require(not runs.exists() or not list(runs.iterdir()),'Runtime ownership unresolved; retaining fixture')
+        for runs in (self.root/'runtime/runs',self.root/'runtime/qualification/runs'):
+            require(not runs.exists() or not list(runs.iterdir()),'Runtime ownership unresolved; retaining fixture')
         if self.cg_owned:self.cgroup.rmdir()
+        if self.network_before is not None:
+            require(network_state()==self.network_before,"Lab networking changed after runtime cleanup; retaining fixture")
         shutil.rmtree(self.root)
         if self.network_before is not None:
-            require(network_state()==self.network_before,"Lab networking changed after runtime cleanup")
             return {"network_preserved":True,"baseline_sha256":hashlib.sha256(json.dumps(self.network_before,sort_keys=True).encode()).hexdigest()}
         return {"network_preserved":None}

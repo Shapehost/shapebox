@@ -1,0 +1,10 @@
+--- FAIL: TestQualificationKernelInventoryRejectsMetadataFreeResidue (0.06s)
+    --- FAIL: TestQualificationKernelInventoryRejectsMetadataFreeResidue/orphan-table (0.03s)
+        qualification_lane_test.go:213: owned live tenant rejected persistent network preflight new-namespace-firewall: smoke recovery required
+    --- FAIL: TestQualificationKernelInventoryRejectsMetadataFreeResidue/addressless-veth (0.03s)
+        qualification_lane_test.go:213: owned live tenant rejected persistent network preflight new-namespace-firewall: smoke recovery required
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	4.261s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.325s
+FAIL
+

@@ -1,0 +1,84 @@
+{
+  "host_generation": {
+    "artifacts": {
+      "architecture": "amd64",
+      "helper": "a7e9b0d3f98ea704c8f7a5d567b6effc3426ec4a66716dfcb26d051ca7aebe0c",
+      "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+      "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+      "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+      "rootfs": "a617aca85660e7877c32f8df178ed33b611a6d41cced3334aec85a6c1f41620d",
+      "data_disk": "daa290b4c3f7a509b8fabd6874b81d0688d8050b92b5b58d0e97954cb23f00a0"
+    },
+    "preflight_policy_sha256": "1c47f22c02637c183cd0ee85f4c201455becc57eefe1af61a0257dc25e5314f1",
+    "version": 1,
+    "boot_id": "f2f2c161-87c1-44fb-a2d3-5a5cffec7e6b",
+    "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+    "architecture": "amd64",
+    "kernel": "6.8.0-147-generic #147-Ubuntu SMP PREEMPT_DYNAMIC Thu Sep 24 11:33:16 UTC 2026",
+    "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+    "helper_sha256": "a7e9b0d3f98ea704c8f7a5d567b6effc3426ec4a66716dfcb26d051ca7aebe0c",
+    "profile_sha256": "de70522f4d00ab93d9dff620b4c0bf2e1541d5695835707aeb50f3c064b16288",
+    "workspace_device": 64784,
+    "workspace_inode": 74911048,
+    "filesystem_type": 1481003842
+  },
+  "generation_sha256": "6df3cf366a16201fdec16cc9da3d6141984d90b74e6b6497aeebe0758de9d483",
+  "version": 2,
+  "scope": "linux_smoke_only",
+  "ready": false,
+  "operation_id": "c7d0dc9779dd1a612a8fd80247bceda9",
+  "profile_sha256": "de70522f4d00ab93d9dff620b4c0bf2e1541d5695835707aeb50f3c064b16288",
+  "started_at": "2026-11-11T13:31:02.054372299Z",
+  "completed_at": "2026-11-11T13:31:12.520063872Z",
+  "success": true,
+  "evidence": {
+    "storage": {
+      "source_images_unchanged": true,
+      "mode": "xfs_reflink_v1",
+      "probe_bytes": 1048576,
+      "clone_verified": true,
+      "independent_writes": true,
+      "reopened_verified": true,
+      "root_image_cloned": true,
+      "data_image_cloned": true
+    },
+    "cgroup_limits": {
+      "cpu.max": "100000 100000",
+      "memory.max": "805306368",
+      "pids.max": "64"
+    },
+    "network": {
+      "tcp_443": true,
+      "ipv6_denied": true,
+      "mode": "restricted_ipv4_egress",
+      "dns": true,
+      "http": true,
+      "private_denied": true,
+      "metadata_denied": true,
+      "gateway_denied": true,
+      "other_port_denied": true,
+      "spoofed_ip_denied": true,
+      "spoofed_mac_denied": true,
+      "counters": {
+        "host_drops": 1,
+        "inter_vm_drops": 1,
+        "ip_spoof_drops": 1,
+        "ipv6_drops": 12,
+        "mac_spoof_drops": 4,
+        "mac_spoof_ipv4_drops": 1,
+        "other_drops": 1,
+        "private_drops": 3
+      }
+    },
+    "guest_ready": true,
+    "block_probe_verified": true,
+    "cleanup_verified": true,
+    "vm_state": "Running",
+    "guest_boot_id": "94b3ef95-e186-4968-ae9b-f191ec006e38",
+    "runtime_uid": 61001,
+    "seccomp_mode": 2,
+    "cgroup_verified": true,
+    "network_namespace_verified": true,
+    "chroot_verified": true
+  }
+}

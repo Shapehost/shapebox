@@ -13,6 +13,7 @@ type Artifact struct {
 type Profile struct {
 	PersistentNetworkMode string `json:"persistent_network_mode,omitempty"`
 	networkWorkspace      string
+	qualificationNetwork  bool
 
 	RestrictedNetwork bool     `json:"restricted_network,omitempty"`
 	Version           int      `json:"version"`

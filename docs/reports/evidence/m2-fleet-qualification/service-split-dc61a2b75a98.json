@@ -1,0 +1,10 @@
+{
+  "id": "service-split-dc61a2b75a98",
+  "passed": false,
+  "error": "CPU controller absent from VM root delegation; preparation failed before microVM launch. Diagnostic cleanup then accessed an unavailable profile.",
+  "cleanup_verified": true,
+  "cleanup_method": "explicit scoped recovery after verifying exact control-plane command, empty owned cgroup/workspace and disposable database schema",
+  "microvm_booted": false,
+  "parent_mutations": false,
+  "owned_service_account_removed": true
+}
