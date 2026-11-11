@@ -21,6 +21,8 @@ import (
 )
 
 type Handler struct {
+	eventStreams         int
+	eventSessions        map[[32]byte]int
 	machines             *machines.Store
 	service              *auth.Service
 	enrollment           *enrollment.Store
@@ -91,6 +93,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != h.origin {
 		failure(w, http.StatusForbidden, "invalid_origin")
+		return
+	}
+	if project, operation, ok := operationEventRoute(r.URL.Path); ok {
+		h.operationEvents(w, r, project, operation)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
