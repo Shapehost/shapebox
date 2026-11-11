@@ -50,6 +50,7 @@ type Template struct {
 	CreatedAt time.Time    `json:"created_at"`
 }
 type Machine struct {
+	CurrentOperationID   string     `json:"current_operation_id"`
 	ObservedAt           *time.Time `json:"observed_at,omitempty"`
 	ObservedRevision     int64      `json:"observed_revision"`
 	RuntimeStartedAt     *time.Time `json:"runtime_started_at,omitempty"`

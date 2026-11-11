@@ -9,11 +9,11 @@ import (
 	"errors"
 )
 
-const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at"
+const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at,current_operation_id"
 
 func scanMachine(row scanner, current ...bool) (Machine, error) {
 	var m Machine
-	dest := []any{&m.ID, &m.ProjectID, &m.TemplateID, &m.OperationID, &m.AssignmentID, &m.NodeID, &m.NodeGenerationSHA256, &m.Generation, &m.AssignmentEpoch, &m.DesiredState, &m.ObservedState, &m.CreatedAt, &m.ObservedAt, &m.ObservedRevision, &m.RuntimeStartedAt, &m.RuntimeStoppedAt}
+	dest := []any{&m.ID, &m.ProjectID, &m.TemplateID, &m.OperationID, &m.AssignmentID, &m.NodeID, &m.NodeGenerationSHA256, &m.Generation, &m.AssignmentEpoch, &m.DesiredState, &m.ObservedState, &m.CreatedAt, &m.ObservedAt, &m.ObservedRevision, &m.RuntimeStartedAt, &m.RuntimeStoppedAt, &m.CurrentOperationID}
 	if len(current) > 0 && current[0] {
 		dest = append(dest, &m.RuntimeCurrent)
 	}
@@ -46,6 +46,16 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 	if e == nil {
 		if !bytes.Equal(old, hash[:]) {
 			return empty, false, ErrConflict
+		}
+		var result []byte
+		if e = tx.QueryRowContext(ctx, `SELECT admission_result FROM machine_incarnations WHERE operation_id=$1`, operation).Scan(&result); e != nil {
+			return empty, false, e
+		}
+		if len(result) > 0 {
+			if json.Unmarshal(result, &empty) != nil {
+				return empty, false, ErrConflict
+			}
+			return empty, true, tx.Commit()
 		}
 		m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE operation_id=$1 AND project_id=$2`, operation, project))
 		if errors.Is(e, sql.ErrNoRows) {
@@ -169,7 +179,7 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 	if e != nil {
 		return empty, false, e
 	}
-	m, e := scanMachine(tx.QueryRowContext(ctx, `INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state) VALUES($1,$2,$3,$4,$5,$6,$7,1,1,'running','pending') RETURNING `+machineColumns, machineID, project, templateID, operationID, assignmentID, node, generation))
+	m, e := scanMachine(tx.QueryRowContext(ctx, `INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,current_operation_id) VALUES($1,$2,$3,$4,$5,$6,$7,1,1,'running','pending',$4) RETURNING `+machineColumns, machineID, project, templateID, operationID, assignmentID, node, generation))
 	if e != nil {
 		return empty, false, e
 	}
@@ -177,9 +187,16 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 	if e != nil {
 		return empty, false, e
 	}
-	payload, _ := json.Marshal(Command{1, "machine.create", machineID, operationID, assignmentID, node, generation, 1, 1, spec, json.RawMessage(manifest), spec.VCPUs, memory, disk})
+	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES($1,$2,$3,$4,1,1,$5)`, operationID, machineID, node, assignmentID, generation); e != nil {
+		return empty, false, e
+	}
+	payload, _ := json.Marshal(Command{Version: 1, Action: "machine.create", MachineID: machineID, OperationID: operationID, AssignmentID: assignmentID, NodeID: node, NodeGeneration: generation, Epoch: 1, Generation: 1, Template: spec, Artifacts: json.RawMessage(manifest), ReservedVCPUs: spec.VCPUs, ReservedMemoryMiB: memory, ReservedDiskMiB: disk})
 	_, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, eventID, operationID, string(payload))
 	if e != nil {
+		return empty, false, e
+	}
+	result, _ := json.Marshal(m)
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operationID, string(result)); e != nil {
 		return empty, false, e
 	}
 	return m, false, tx.Commit()

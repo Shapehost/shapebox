@@ -18,3 +18,14 @@ func startPersistentSession(context.Context, Profile, string) (persistentBackend
 func persistentDeleteResourcesAbsent(string) error { return ErrRecoveryRequired }
 func persistentDeletedAbsent(string, string) error { return ErrRecoveryRequired }
 func removePersistentOwned(string, string) error   { return ErrRecoveryRequired }
+
+func sealRetainedPair(context.Context, Profile, string) (retainedDiskSeal, retainedDiskSeal, error) {
+	return retainedDiskSeal{}, retainedDiskSeal{}, ErrRecoveryRequired
+}
+func prepareRestartHandoff(context.Context, Profile, restartPhase) error { return ErrRecoveryRequired }
+func startPreparedPersistentSession(context.Context, Profile, string) (persistentBackend, error) {
+	return nil, ErrRecoveryRequired
+}
+func retiredRestartCount(string, map[string]PersistentStatus) (int, error) {
+	return 0, ErrRecoveryRequired
+}

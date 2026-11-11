@@ -111,7 +111,18 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
-		status, e = h.manager.Start(startCtx, c.OperationID, c.SHA256())
+		if c.Version == 2 {
+			manager, ok := h.manager.(interface {
+				Restart(context.Context, hostruntime.RestartSpec) (hostruntime.PersistentStatus, error)
+			})
+			if !ok {
+				http.Error(w, "cold restart unavailable", 409)
+				return
+			}
+			status, e = manager.Restart(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation})
+		} else {
+			status, e = h.manager.Start(startCtx, c.OperationID, c.SHA256())
+		}
 	case "/v1/linux-runtime/inspect", "/v1/linux-runtime/stop", "/v1/linux-runtime/lookup":
 		var in struct {
 			OperationID string `json:"operation_id"`

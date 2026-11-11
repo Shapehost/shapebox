@@ -85,6 +85,8 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 		return errors.New("invalid desired assignment binding")
 	}
 	switch desired.DesiredState {
+	case "superseded":
+		return nil
 	case "running":
 		// RuntimeCommand consults current helper ownership first and replays terminal
 		// history instead of resurrecting a stopped or deleted create operation.

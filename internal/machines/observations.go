@@ -87,11 +87,11 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if !acknowledged {
 		return empty, false, ErrConflict
 	}
-	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 AND operation_id=$3 FOR UPDATE`, c.MachineID, node, c.OperationID))
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
 	if e != nil {
 		return empty, false, e
 	}
-	if m.AssignmentID != c.AssignmentID || m.AssignmentEpoch != c.Epoch || m.Generation != c.Generation || m.NodeGenerationSHA256 != c.NodeGeneration {
+	if m.CurrentOperationID == c.OperationID && (m.AssignmentID != c.AssignmentID || m.AssignmentEpoch != c.Epoch || m.Generation != c.Generation || m.NodeGenerationSHA256 != c.NodeGeneration) {
 		return empty, false, ErrConflict
 	}
 	var held bool
@@ -133,6 +133,16 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, e
 		}
 	}
+	// Historical incarnations may acknowledge late evidence but can never mutate
+	// the current head or its compute reservation.
+	if m.CurrentOperationID != c.OperationID {
+		receipt := ObservationReceipt{ReportKey: input.ReportKey, OperationID: c.OperationID, MachineID: m.ID, NodeID: node, CommandSHA: input.CommandSHA256, ReportedState: input.Status.State, ObservedState: m.ObservedState, Applied: false, ReceivedAt: now, ReservationsHeld: held}
+		encoded, _ := json.Marshal(receipt)
+		if _, e = tx.ExecContext(ctx, `INSERT INTO machine_runtime_observations(operation_id,report_key,machine_id,node_id,request_sha256,report,receipt,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, c.OperationID, input.ReportKey, m.ID, node, hash[:], string(raw), string(encoded), now); e != nil {
+			return empty, false, e
+		}
+		return receipt, false, tx.Commit()
+	}
 	previousObserved := m.ObservedAt
 	var priorAppliedJSON []byte
 	e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 AND applied_revision=$2`, c.OperationID, m.ObservedRevision).Scan(&priorAppliedJSON)
@@ -154,6 +164,13 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 		m.ObservedState = input.Status.State
 		_, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state=$2,observed_at=$3,observed_revision=$4,runtime_started_at=$5,runtime_stopped_at=$6 WHERE id=$1`, m.ID, m.ObservedState, input.ObservedAt, m.ObservedRevision, input.Status.StartedAt, input.Status.StoppedAt)
 		if e != nil {
+			return empty, false, e
+		}
+	}
+	// Verified cleanup after a failed boot releases only this current
+	// incarnation's compute. Disk ownership remains until explicit deletion.
+	if applied && input.Status.State == "stopped" && !input.Status.StartedSuccessfully() {
+		if _, e = tx.ExecContext(ctx, `UPDATE machine_reservations r SET compute_released_at=COALESCE(r.compute_released_at,$2) FROM machines m WHERE r.machine_id=$1 AND m.id=r.machine_id AND m.current_operation_id=$3 AND r.released_at IS NULL`, m.ID, now, c.OperationID); e != nil {
 			return empty, false, e
 		}
 	}

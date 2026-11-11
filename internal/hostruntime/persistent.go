@@ -114,6 +114,18 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 		}
 		return old, nil
 	}
+	lineage, e := readRestartLineage(m.p.Workspace)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	if _, claimed := lineage.Records[id]; claimed {
+		return PersistentStatus{}, ErrProfileConflict
+	}
+	for operation, phase := range lineage.Records {
+		if _, complete := history[operation]; !complete || !phase.Launch {
+			return PersistentStatus{}, ErrRecoveryRequired
+		}
+	}
 	if len(history) >= 1024 {
 		return PersistentStatus{}, ErrRecoveryRequired
 	}

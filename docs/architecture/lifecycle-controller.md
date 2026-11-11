@@ -1,6 +1,6 @@
 # Automatic desired-state lifecycle — verification pending
 
-The opt-in `lifecycle_reconciliation` node run loop polls desired work using current node mTLS. A bounded round-robin batch of at most 32 items prevents one machine from monopolizing progress. This increment implements automatic desired-state create, stop and delete using existing trusted runtime boundaries; final source-bound run `service-split-a8d4b5f05557` passed cleanup with 228 matching hashes; review/PR pending.
+The opt-in `lifecycle_reconciliation` node run loop polls desired work using current node mTLS. A bounded round-robin batch of at most 32 items prevents one machine from monopolizing progress. This increment implements automatic desired-state create, stop and delete using existing trusted runtime boundaries; final source-bound run `service-split-a8d4b5f05557` passed cleanup with 228 matching hashes; PR #35 merged `5e3c358a3dbf33b09955e8075b51c280e6160372`, reviewed `64992732292685106ea52e06b62a2e6b7145327c`.
 
 Create obtains fresh signed start authority and consumes the immutable admitted assignment. Stop has a separate durable operation and signed scope, with a durable node outbox delivering exact stopped proof. Delete uses the existing stopped-only deletion and tombstone path. Every side effect and report must remain bound to its operation, assignment and generation; retries cannot invent replacement identities or revive a terminal operation.
 

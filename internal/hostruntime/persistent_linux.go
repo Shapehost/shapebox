@@ -90,7 +90,13 @@ type persistentSession struct {
 	waitStarted                                    bool
 }
 
-func startPersistentSession(ctx context.Context, p Profile, id string) (result persistentBackend, err error) {
+func startPersistentSession(ctx context.Context, p Profile, id string) (persistentBackend, error) {
+	return startPersistentSessionMode(ctx, p, id, false)
+}
+func startPreparedPersistentSession(ctx context.Context, p Profile, id string) (persistentBackend, error) {
+	return startPersistentSessionMode(ctx, p, id, true)
+}
+func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepared bool) (result persistentBackend, err error) {
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
@@ -111,13 +117,21 @@ func startPersistentSession(ctx context.Context, p Profile, id string) (result p
 	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
 		return nil, ErrRecoveryRequired
 	}
-	for _, path := range []string{s.work, s.cg, s.ns} {
+	paths := []string{s.cg, s.ns}
+	if !prepared {
+		paths = append(paths, s.work)
+	} else if e = preparedWorkSafe(p, id); e != nil {
+		return nil, e
+	}
+	for _, path := range paths {
 		if e = absent(path); e != nil {
 			return nil, e
 		}
 	}
-	if e = os.Mkdir(s.work, 0700); e != nil {
-		return nil, e
+	if !prepared {
+		if e = os.Mkdir(s.work, 0700); e != nil {
+			return nil, e
+		}
 	}
 	defer func() {
 		if err != nil {
@@ -149,7 +163,7 @@ func startPersistentSession(ctx context.Context, p Profile, id string) (result p
 		dest := filepath.Join(s.jail, item.name)
 		if item.name == "vmlinux" {
 			e = copyPinned(ctx, item.a, dest, 0600, p.UID, p.GID)
-		} else {
+		} else if !prepared {
 			e = reflinkPinned(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone)
 		}
 		if e != nil {

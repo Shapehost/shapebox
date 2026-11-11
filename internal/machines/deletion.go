@@ -96,7 +96,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if unfinishedStop {
 		return empty, false, ErrConflict
 	}
-	c, e := loadCommand(ctx, tx, m.NodeID, m.OperationID)
+	c, e := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
 	if e != nil {
 		return empty, false, e
 	}
@@ -114,7 +114,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.delete',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
 	}
-	d, e := scanDeletion(tx.QueryRowContext(ctx, `INSERT INTO machine_deletions(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+deletionColumns, machine, op, m.OperationID, m.NodeID, c.SHA256()))
+	d, e := scanDeletion(tx.QueryRowContext(ctx, `INSERT INTO machine_deletions(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+deletionColumns, machine, op, m.CurrentOperationID, m.NodeID, c.SHA256()))
 	if e != nil {
 		return empty, false, e
 	}
@@ -158,7 +158,7 @@ func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, ope
 	if e != nil {
 		return empty, e
 	}
-	if m.DesiredState != "deleted" || (m.ObservedState != "stopped" && m.ObservedState != "deleted") {
+	if m.CurrentOperationID != operation || m.DesiredState != "deleted" || (m.ObservedState != "stopped" && m.ObservedState != "deleted") {
 		return empty, ErrConflict
 	}
 	d, e := scanDeletion(tx.QueryRowContext(ctx, `SELECT `+deletionColumns+` FROM machine_deletions WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
@@ -234,7 +234,7 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		}
 		return empty, true, tx.Commit()
 	}
-	if m.DesiredState != "deleted" || m.ObservedState != "stopped" || m.RuntimeStoppedAt == nil || m.ObservedRevision == math.MaxInt64 {
+	if m.CurrentOperationID != c.OperationID || m.DesiredState != "deleted" || m.ObservedState != "stopped" || m.RuntimeStoppedAt == nil || m.ObservedRevision == math.MaxInt64 {
 		return empty, false, ErrConflict
 	}
 	var priorJSON []byte
@@ -275,7 +275,7 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		}
 		revision = next
 	}
-	updated, e := tx.ExecContext(ctx, `UPDATE machine_reservations SET released_at=$2 WHERE machine_id=$1 AND node_id=$3 AND released_at IS NULL`, m.ID, now, node)
+	updated, e := tx.ExecContext(ctx, `UPDATE machine_reservations SET released_at=$2,compute_released_at=COALESCE(compute_released_at,$2) WHERE machine_id=$1 AND node_id=$3 AND released_at IS NULL`, m.ID, now, node)
 	if e != nil {
 		return empty, false, e
 	}

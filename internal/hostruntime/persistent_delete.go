@@ -67,6 +67,30 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 	if stopped.CommandSHA256 != commandHash || stopped.ProfileSHA256 != profileHash(m.p) {
 		return empty, ErrProfileConflict
 	}
+	lineage, e := readRestartLineage(m.p.Workspace)
+	if e != nil {
+		return empty, e
+	}
+	members, e := lineage.members(originalID)
+	if e != nil {
+		return empty, e
+	}
+	for _, id := range members {
+		historical, ok := history[id]
+		if !ok || historical.State != "stopped" || !historical.ValidObservation() || historical.ProfileSHA256 != profileHash(m.p) {
+			return empty, ErrRecoveryRequired
+		}
+		if phase, linked := lineage.Records[id]; linked {
+			spec := phase.Record.Spec
+			parent, ok := history[spec.PreviousOperationID]
+			if !phase.Launch || !phase.Retired || !ok || historical.CommandSHA256 != spec.CommandSHA256 || parent.CommandSHA256 != spec.PreviousCommandSHA256 || phase.Record.ProfileSHA256 != historical.ProfileSHA256 || parent.ProfileSHA256 != historical.ProfileSHA256 {
+				return empty, ErrRecoveryRequired
+			}
+			if e = persistentDeletedAbsent(m.p.Workspace, spec.PreviousOperationID); e != nil {
+				return empty, e
+			}
+		}
+	}
 	dir := filepath.Join(m.p.Workspace, "persistent-deletions")
 	if e = os.Mkdir(dir, 0700); e == nil {
 		if e = syncDir(m.p.Workspace); e != nil {
@@ -98,7 +122,7 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 		if _, e = os.Lstat(filepath.Join(dir, originalID+".receipt.json")); !os.IsNotExist(e) {
 			return empty, ErrRecoveryRequired
 		}
-		if e = persistentDeleteResourcesAbsent(originalID); e != nil {
+		if e = persistentChainResourcesAbsent(members); e != nil {
 			return empty, e
 		}
 		if e = writeExclusive(dir, originalID+".intent.json", r); e != nil {
@@ -119,7 +143,7 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 		if decode(b, &receipt) != nil || receipt != r {
 			return empty, ErrRecoveryRequired
 		}
-		if e = persistentDeletedAbsent(m.p.Workspace, originalID); e != nil {
+		if e = persistentChainAbsent(m.p.Workspace, members); e != nil {
 			return empty, e
 		}
 		if e = syncDir(dir); e != nil {
@@ -130,13 +154,13 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 	if !os.IsNotExist(e) {
 		return empty, e
 	}
-	if e = persistentDeleteResourcesAbsent(originalID); e != nil {
+	if e = persistentChainResourcesAbsent(members); e != nil {
 		return empty, e
 	}
-	if e = removePersistentOwned(m.p.Workspace, originalID); e != nil {
+	if e = removePersistentChain(m.p.Workspace, members); e != nil {
 		return empty, e
 	}
-	if e = persistentDeletedAbsent(m.p.Workspace, originalID); e != nil {
+	if e = persistentChainAbsent(m.p.Workspace, members); e != nil {
 		return empty, e
 	}
 	if e = writeExclusive(dir, originalID+".receipt.json", r); e != nil {
@@ -151,7 +175,8 @@ func (m *PersistentManager) retainedCount(history map[string]PersistentStatus) (
 	dir := filepath.Join(m.p.Workspace, "persistent-deletions")
 	st, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
-		return len(history), nil
+		retired, e := retiredRestartCount(m.p.Workspace, history)
+		return len(history) - retired, e
 	}
 	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
 		return 0, ErrRecoveryRequired
@@ -204,5 +229,41 @@ func (m *PersistentManager) retainedCount(history map[string]PersistentStatus) (
 			return 0, e
 		}
 	}
-	return len(history) - len(receipts), nil
+	retired, e := retiredRestartCount(m.p.Workspace, history)
+	if e != nil {
+		return 0, e
+	}
+	retained := len(history) - len(receipts) - retired
+	if retained < 0 {
+		return 0, ErrRecoveryRequired
+	}
+	return retained, nil
+}
+
+func persistentChainResourcesAbsent(ids []string) error {
+	for _, id := range ids {
+		if e := persistentDeleteResourcesAbsent(id); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func persistentChainAbsent(workspace string, ids []string) error {
+	for _, id := range ids {
+		if e := persistentDeletedAbsent(workspace, id); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func removePersistentChain(workspace string, ids []string) error {
+	if e := persistentChainResourcesAbsent(ids); e != nil {
+		return e
+	}
+	for _, id := range ids {
+		if e := removePersistentOwned(workspace, id); e != nil {
+			return e
+		}
+	}
+	return nil
 }
