@@ -145,6 +145,9 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	}
 	response, e := c.http.Do(req)
 	if e != nil {
+		if method == "GET" {
+			return nil, nil, errReadTransport
+		}
 		return nil, nil, errors.New("API transport failed; mutation outcome may be unknown")
 	}
 	defer response.Body.Close()
@@ -154,6 +157,9 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		}
 	}
 	data, e := io.ReadAll(io.LimitReader(response.Body, maxDocument+1))
+	if e != nil && method == "GET" {
+		return nil, nil, errReadTransport
+	}
 	if e != nil || len(data) > maxDocument {
 		return nil, nil, errors.New("API response incomplete or exceeds bound")
 	}
@@ -369,43 +375,4 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 		return nil, errors.New("response received but persistence failed; retry the same request name")
 	}
 	return data, nil
-}
-func (c *Client) Watch(ctx context.Context, project, operation string, interval time.Duration, emit func(json.RawMessage) error) error {
-	if interval < time.Second || interval > 30*time.Second {
-		return errors.New("watch interval must be 1..30 seconds")
-	}
-	if _, ok := ctx.Deadline(); !ok {
-		return errors.New("watch requires a bounded context")
-	}
-	for {
-		data, e := c.Get(ctx, project, "operation", operation)
-		if e != nil {
-			return e
-		}
-		var op struct{ Status string }
-		if json.Unmarshal(data, &op) != nil {
-			return errors.New("invalid operation")
-		}
-		switch op.Status {
-		case "pending", "running", "succeeded", "failed", "canceled":
-		default:
-			return errors.New("unknown operation status")
-		}
-		if e = emit(data); e != nil {
-			return e
-		}
-		if op.Status == "succeeded" {
-			return nil
-		}
-		if op.Status == "failed" || op.Status == "canceled" {
-			return errors.New("operation ended: " + op.Status)
-		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
 }

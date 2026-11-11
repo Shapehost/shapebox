@@ -2,7 +2,7 @@
 
 Actual run `service-split-07a97dc1f24f` passed with verified cleanup in 2,335.508244 seconds. The renewal phase lasted 1,811.523 seconds and completed two real automatic renewal windows while two networked guests retained their PID, boot identity, root/data markers and network behavior. Both guests were subsequently deleted. Neither the clock nor qualification expiry was modified. This verifies the reserved maintenance lane in the nested lab; it does not close full M2 or M0–M7 acceptance.
 
-[Final receipt](evidence/m2-fleet-qualification/service-split-07a97dc1f24f.json) and [tested-source manifest](evidence/m2-fleet-qualification/tested-source-sha256.json) bind 272 matching VM/local source files. The receipt distinguishes control-plane rejection of a third tenant from separate focused tests of helper reserve accounting.
+[Final receipt](evidence/m2-fleet-qualification/service-split-07a97dc1f24f.json) and [tested-source manifest](evidence/m2-fleet-qualification/tested-source-sha256.json) bind 272 matching VM/local source files at tested implementation `0f4a89d` (the subsequent evidence commit changes documentation only). PR #42 consumer changes were integrated afterward; its independently tested UI/CLI files differ from that live manifest. Qualification runtime, helper and harness files remain byte-identical to the live-tested source. The receipt distinguishes control-plane rejection of a third tenant from separate focused tests of helper reserve accounting.
 
 | Acceptance | Accepted at (UTC) | Valid until (UTC) |
 | --- | --- | --- |

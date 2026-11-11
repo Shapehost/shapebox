@@ -1,0 +1,25 @@
+{
+  "scope": "native browser client against synthetic loopback API/SSE fixture, not actual control-plane or guest-runtime proof",
+  "assets_sha256": "aff7fcd8aac746f2155c28857ea994fc97a7b5f7cc7ac4f7bccf88484e6bade0",
+  "fixture_sha256": "048045bc435cf97d3618b9c9fede95c6ce8487b59d1622ea929e7f501cfbefed",
+  "pending_running_succeeded_snapshot_updates": true,
+  "single_stream_survived_duplicate_initial_event": true,
+  "terminal_stream_closed": true,
+  "project_switch_closed_active_stream": true,
+  "logout_closed_stream_and_displayed_login": true,
+  "revocation_cleared_project_data_and_closed_stream": true,
+  "mobile_viewport": {
+    "width": 390,
+    "height": 844,
+    "document_client_width": 375,
+    "document_scroll_width": 375
+  },
+  "screenshots_visually_reviewed": true,
+  "browser_closed": true,
+  "fixture_exited_zero": true,
+  "known_browser_messages": [
+    "Synthetic fixture favicon route returned 404 on first navigation",
+    "Expected API401 on session revocation"
+  ],
+  "transport_note": "npx wrapper encountered local ENOSPC; reused existing cached Playwright CLI, no cache or unrelated files deleted"
+}

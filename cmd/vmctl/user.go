@@ -41,7 +41,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	email := flags.String("email", "", "login email")
 	passwordStdin := flags.Bool("password-stdin", false, "read password from redirected standard input, never arguments")
 	timeout := flags.Duration("timeout", 2*time.Minute, "bounded command duration, maximum 30m")
-	interval := flags.Duration("interval", 3*time.Second, "operation watch polling interval 1s..30s")
+	interval := flags.Duration("interval", 3*time.Second, "operation event reconnect delay 1s..30s")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 		return errors.New("invalid user command flags")
 	}
