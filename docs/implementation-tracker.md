@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. PR #51 owned guest-file transport is merged as `e9e1a1e31953b7b5aaca9d2d9b4ccceb2877e87e`. The [authenticated file slice](reports/m3-authenticated-guest-files-2026-11-13.md) passed scoped PostgreSQL/race/vet/build checks; rebuilt-agent Ubuntu qualification and actual API/CLI acceptance are pending. Streaming, PTYs, desktop and broader milestone gates remain open.**
+Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. PR #51 owned guest-file transport is merged as `e9e1a1e31953b7b5aaca9d2d9b4ccceb2877e87e`. The [authenticated file slice](reports/m3-authenticated-guest-files-2026-11-13.md) passed scoped PostgreSQL/race/vet/build checks; two rebuilt Ubuntu images have identical root/data bytes. First actual file assertions passed, but the full fixture later timed out during package update; cleanup passed and a same-source rerun is active. Streaming, PTYs, desktop and broader milestone gates remain open.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 

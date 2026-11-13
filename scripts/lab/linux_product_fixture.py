@@ -140,7 +140,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     exec_ids=[]
     progress['exec_ids']=exec_ids
     progress['exec_attempts']=[]
-    def execute(argv, timeout=30000, machine_id=mid):
+    def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
         request_key='candidate-'+secrets.token_hex(8)
@@ -151,6 +151,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         check(done.returncode==0,'Candidate CLI exec failed; no automatic retry')
         row=json.loads(done.stdout);r=row.get('result') or {}
         attempt.update(exec_id=row.get('id'),status=row.get('status'),exit_code=r.get('exit_code'),timed_out=r.get('timed_out'),truncated=r.get('truncated'))
+        if package_diagnostics:
+            attempt['package_stdout']=base64.b64decode(r.get('stdout',''),validate=True).decode(errors='replace')
+            attempt['package_stderr']=base64.b64decode(r.get('stderr',''),validate=True).decode(errors='replace')
         check(row.get('machine_id')==machine_id and row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'),'Candidate command incomplete or unknown; no automatic retry')
         exec_ids.append(row['id']);return base64.b64decode(r.get('stdout',''),validate=True).decode()
     before_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
@@ -192,8 +195,14 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         check(execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()==peer_boot,'Peer rebooted during first guest lifecycle')
         check(execute(read_markers,machine_id=peer_id)==peer_marker*2,'Peer markers changed during first guest lifecycle')
         progress.setdefault('peer_preserved_after',[]).append(milestone)
-    execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi; apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::https::Timeout=8 update >/tmp/candidate-apt-update.log 2>&1'])
-    package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >/tmp/candidate-apt-install.log 2>&1; dpkg-query -W -f=\'${Version}\' hello']).strip()
+    # Keep each signed index update within the existing 30s guest exec bound.
+    # Preserve other suites' lists; do not alter the image's configured sources.
+    execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
+    for suite in ('noble','noble-updates','noble-security'):
+        for component in ('main','universe'):
+            source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
+            execute(['/bin/sh','-c','set -eu; printf "%s\\n" "$1" >/tmp/candidate-apt-source.list; apt-get -o Dir::Etc::sourcelist=/tmp/candidate-apt-source.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 update','sh',source],package_diagnostics=True)
+    package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >&2; dpkg-query -W -f=\'${Version}\' hello'],package_diagnostics=True).strip()
     execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
     progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
     execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
