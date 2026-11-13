@@ -367,7 +367,7 @@
   "scripts/lab/helper_linux_smoke.py": "9a1fe626dc2d21b22f1b8ddad7e7024701a3372344235c2c633015346abe83ac",
   "scripts/lab/installer_apply_smoke.py": "faec51a0b6be8aa35e8e358bd4cb430e9711f37d278b9cba7798b6da85bd2123",
   "scripts/lab/installer_preflight_smoke.py": "b81d7cf447ca191071886adf514c450c0df53ee4434d317c4ce7ba226f7e546a",
-  "scripts/lab/linux_product_fixture.py": "a0cba0307736fb36a3304a4844057f060574f4fb87723c73dbdc387cf9db34e4",
+  "scripts/lab/linux_product_fixture.py": "f0105ebc1049c07c5df1ab6e0bdf100484290a8a934900f12951eed225d6f3aa",
   "scripts/lab/local_helper_smoke.py": "8020833881022d16ad31149f3d2904905f2420f4b06cb44db93ba2dd9f70ff90",
   "scripts/lab/managed_forwarding_reboot.py": "1bd0694696c0fceef3d526ea9c3a28caefba2bcb9598293ddbec291ab25615a7",
   "scripts/lab/managed_smoke.py": "4788cbd09e9199a4e6d26f125c9c49210d9a14ce1d75d61d56315fa34e1f45cf",
