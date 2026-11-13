@@ -104,7 +104,7 @@ class ManagedSmoke:
         journal=self.root/'runtime/operations'
         restart_journal={p.name:digest(p) for p in journal.iterdir()}
         failed=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',canceled)
-        require(failed.returncode!=0 and not failed.stdout.strip() and 'helper probe rejected' in failed.stderr,'Stale-generation smoke run returned execution evidence')
+        require(failed.returncode!=0 and not failed.stdout.strip() and b'helper probe rejected' in failed.stderr,'Stale-generation smoke run returned execution evidence')
         historical=as_agent(str(binary),'smoke-inspect','--helper-socket',endpoint,'--operation-id',canceled)
         require(historical.returncode==0,'Historical canceled receipt inspection failed')
         require(json.loads(historical.stdout)['receipt']==canceled_receipt,'Historical canceled receipt changed after delegated restart')
