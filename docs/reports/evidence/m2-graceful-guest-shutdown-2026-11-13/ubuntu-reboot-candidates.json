@@ -1,0 +1,26 @@
+{
+  "observed_at": "2026-11-13T17:41:21.086038+00:00",
+  "scope": "two unqualified Firecracker graceful-reboot Ubuntu candidates",
+  "same_root_and_data_bytes_by_sha256": true,
+  "images": [
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-lEaDrOm5",
+      "unqualified": true,
+      "root.ext4": "e3fb2dc336ef511373c8e683d2b70e41aeb5c7c48bb2f4015b46bff22562c009",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "c5361260c4d71e79955a94090dc0da28b453f7125e49d55a2db56ff54cbbaedc",
+      "build-script.sh": "4c22a4d9f0b4a2e326151aeb89f5ae12b7a44bdff7539f52416f6baa5f3c0198",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72"
+    },
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-kphnfne4",
+      "unqualified": true,
+      "root.ext4": "e3fb2dc336ef511373c8e683d2b70e41aeb5c7c48bb2f4015b46bff22562c009",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "c5361260c4d71e79955a94090dc0da28b453f7125e49d55a2db56ff54cbbaedc",
+      "build-script.sh": "4c22a4d9f0b4a2e326151aeb89f5ae12b7a44bdff7539f52416f6baa5f3c0198",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72"
+    }
+  ]
+}
+
