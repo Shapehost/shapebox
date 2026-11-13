@@ -140,6 +140,14 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 		if !old.ValidFor(s) {
 			return z, ErrProfileConflict
 		}
+		if old.State == "receiving" {
+			if e = snapshotWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+				return z, e
+			}
+			if e = allocatePublicationPair(ctx, m.p, s); e != nil {
+				return z, e
+			}
+		}
 		return old, nil
 	}
 	if !os.IsNotExist(e) {

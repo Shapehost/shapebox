@@ -494,7 +494,13 @@ def main():
             return dict(line.split(':',1) for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if ':' in line)
         fields=proc_fields(first_agent_pid)
         require(set(fields['Uid'].split())=={'61002'} and int(fields['CapEff'].strip(),16)==0,'Agent retained privileges')
-        require(set(proc_fields(helper_pid)['Uid'].split())=={'0'},'Helper not root')
+        helper_fields=proc_fields(helper_pid)
+        require(set(helper_fields['Uid'].split())=={'0'},'Helper not root')
+        result['helper_process_context']={'effective_capabilities':helper_fields['CapEff'].strip(),'bounding_capabilities':helper_fields['CapBnd'].strip(),'seccomp':helper_fields.get('Seccomp','').strip(),'mount_namespace':os.readlink('/proc/'+str(helper_pid)+'/ns/mnt'),'kernel':os.uname().release}
+        if options.publication_managed_restore:
+            require(int(helper_fields['CapEff'].strip(),16)&(1<<2),'Managed restore helper lacks direct unnamed-link capability')
+            result['helper_process_context']['cap_dac_read_search']=True
+
         require(Path('/var/lib/agents-cloud').stat().st_mode&0o777==0o700,'Data root permissions widened')
         result['agent_uid']=61002;result['agent_effective_capabilities']=0;result['helper_uid']=0;result['data_root_mode']='0700'
         def as_agent(*args):

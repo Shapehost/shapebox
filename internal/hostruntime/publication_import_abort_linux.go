@@ -41,7 +41,7 @@ func removePublicationImportPair(ctx context.Context, p Profile, s PublicationRe
 	}
 	raw, e := readJournalMode(filepath.Join(p.Workspace, "publication-import-disks.json"), true)
 	if os.IsNotExist(e) {
-		return publicationImportPairAbsent(p, s)
+		return removePublicationAllocation(ctx, p, s)
 	}
 	if e != nil {
 		return e
@@ -62,6 +62,19 @@ func removePublicationImportPair(ctx context.Context, p Profile, s PublicationRe
 		return e
 	}
 	defer unix.Close(fd)
+	states, e := readPublicationAllocations(p, s)
+	if e != nil {
+		return e
+	}
+	if len(states) > 0 {
+		last := states[len(states)-1]
+		if last.Retired || last.Record.Pair != expected {
+			return ErrRecoveryRequired
+		}
+		if e = allocationCheckDirectory(fd, last.Record); e != nil {
+			return e
+		}
+	}
 	handle, e := os.Open(filepath.Join("/proc/self/fd", strconv.Itoa(fd)))
 	if e != nil {
 		return e
