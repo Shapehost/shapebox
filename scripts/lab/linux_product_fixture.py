@@ -63,11 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash and node crash modes are mutually exclusive')
+    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash and node crash modes are mutually exclusive')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash else 900)
+    deadline=time.monotonic()+(2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -88,7 +88,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     command('systemctl','restart','agents-cloud-helper.service')
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
     if guest_files_api:ncfg['file_reconciliation']=True
-    if terminal_relay or browser_terminal or terminal_gateway_crash or terminal_node_crash:ncfg['terminal_relay']=True
+    if terminal_relay or browser_terminal or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash:ncfg['terminal_relay']=True
     npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
     command('systemctl','start','agents-cloud-node.service')
     def qualified():
@@ -175,7 +175,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     exec_ids=[]
     progress['exec_ids']=exec_ids
     progress['exec_attempts']=[]
-    def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False):
+    def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False, allow_owner_loss=False):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
         request_key='candidate-'+secrets.token_hex(8)
@@ -189,6 +189,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         if package_diagnostics:
             attempt['package_stdout']=base64.b64decode(r.get('stdout',''),validate=True).decode(errors='replace')
             attempt['package_stderr']=base64.b64decode(r.get('stderr',''),validate=True).decode(errors='replace')
+        if allow_owner_loss:
+            check(row.get('machine_id')==machine_id and (row.get('status')=='unknown' or (row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'))),'Owner-loss command rejected or failed; never retry')
+            return row
         check(row.get('machine_id')==machine_id and row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'),'Candidate command incomplete or unknown; no automatic retry')
         exec_ids.append(row['id']);return base64.b64decode(r.get('stdout',''),validate=True).decode()
     before_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
@@ -250,6 +253,25 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress[progress_key],parent_deadline=deadline,sql=sql,gateway_crash=terminal_gateway_crash,restart_gateway=checked_process_restart if terminal_gateway_crash else None,node_crash=terminal_node_crash,restart_node=checked_process_restart if terminal_node_crash else None)
         fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
         progress['stage']='package_installation'
+    if terminal_guest_crash:
+        from guest_agent_crash_fixture import restart as restart_guest_agent
+        from terminal_relay_fixture import run as run_terminal_relay
+        check(callable(host_process_identity),'Host identity observer absent')
+        def checked_guest_restart(probe_path):
+            host_before=host_process_identity()
+            receipt=restart_guest_agent(execute,probe_path,digest(fixture.guest))
+            probe=['/bin/cat','/proc/sys/kernel/random/boot_id','/candidate-root-marker','/data/candidate-data-marker']
+            check(execute(probe)==before_boot+'\n'+marker*2,'Guest boot or data changed during agent crash')
+            check(execute(probe,machine_id=peer_id)==peer_boot+'\n'+peer_marker*2,'Peer boot or data changed during agent crash')
+            check(host_process_identity()==host_before,'Host process changed during guest agent crash')
+            progress.setdefault('peer_preserved_after',[]).append('guest_agent_crash')
+            receipt.update(guest_boots_preserved=True,peer_data_preserved=True,host_processes_preserved=True)
+            return receipt
+        progress['stage']='terminal_guest_crash'
+        progress['terminal_guest_crash']={}
+        verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress['terminal_guest_crash'],parent_deadline=deadline,sql=sql,guest_crash=True,restart_guest=checked_guest_restart)
+        fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
+        progress['stage']='package_installation'
     # Keep each signed index update within the existing 30s guest exec bound.
     # Preserve other suites' lists; do not alter the image's configured sources.
     execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
@@ -273,7 +295,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if guest_files_api:
         progress['stage']='guest_file_api_cold_restart'
         verify_guest_files_restart(second)
-    if terminal_relay or terminal_gateway_crash or terminal_node_crash:
+    if terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash:
         progress['stage']='terminal_relay_cold_restart'
         verify_terminal_restart(second)
     if guest_pty:
