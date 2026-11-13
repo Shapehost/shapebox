@@ -155,3 +155,7 @@ Authenticated CLI final12e4e511fc13 passed with 260 matching hashes and cleanup.
 Operation SSE endpoint verification passed with exact replay, terminal EOF, bounded60-second stream, revocation and unchanged dispatcher state. Parent current interval containers/services/firewall identical. This is synthetic operation evidence, not guest runtime or UI/CLI consumer integration. Safe active-fleet qualification renewal is the next correctness gate; broader goal remains open.
 
 Current consumer continuation: native loopback browser SSE/snapshot behavior and31JS tests passed against synthetic fixtures; actual TLS CLI smoke b693bc9101a4 passed in 66.178 seconds with cleanup and 265 matching hashes after race/vet/build checks. [Report](reports/m2-event-consumers-2026-11-11.md). No guest-runtime claim for the consumer fixtures. Active-fleet renewal subsequently passed its separate two-window acceptance; see the qualification report.
+
+## Next product-image implementation boundary
+
+The [minimal Linux product-image proposal](linux-product-image-plan.md) is an unqualified candidate, not delivered image support. After delegated installation and authenticated exec acceptance, first implement exact trusted resource profiles and durable mixed-profile reservation accounting, then a reproducible Ubuntu minimal builder and actual package-install/cold-restart persistence acceptance. File transfer and persistent PTYs follow. Current delegated replay and public exec live gates remain open; this proposal does not bypass them.
