@@ -180,8 +180,12 @@ cat /etc/hostname
         evidence = verify_published_after_delete(published)
         check(isinstance(evidence, dict) and evidence.get('completed') is True,
               'Published pair reconstruction was not verified')
-        progress['publication'].update(remote_reconstruction_verified=True,
-                                       reconstruction=evidence)
+        if published.get('state') == 'canceled_dispatched':
+            check(evidence.get('cleanup_completed') is True and evidence.get('remote_reconstruction_verified') is False,
+                  'Canceled fixture cleanup or evidence scope differs')
+            progress['publication'].update(cancellation_cleanup=evidence)
+        else:
+            progress['publication'].update(remote_reconstruction_verified=True, reconstruction=evidence)
     check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Snapshot deletion changed restored disks')
     for machine in (rid,peer_id):
         check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')

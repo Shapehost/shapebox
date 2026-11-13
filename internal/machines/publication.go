@@ -37,21 +37,22 @@ type PublicationQuota struct {
 	PendingLimit int64 `json:"pending_limit"`
 }
 type SnapshotPublication struct {
-	ID                   string                    `json:"id"`
-	OperationID          string                    `json:"operation_id"`
-	ProjectID            string                    `json:"project_id"`
-	SnapshotID           string                    `json:"snapshot_id"`
-	NodeID               string                    `json:"node_id"`
-	Backend              PublicationBackend        `json:"backend"`
-	SourceManifestSHA256 string                    `json:"source_manifest_sha256"`
-	Source               snapshotexport.SourceSpec `json:"source"`
-	RemoteMiB            int64                     `json:"remote_mib"`
-	StagingMiB           int64                     `json:"staging_mib"`
-	State                string                    `json:"state"`
-	DispatchStartedAt    *time.Time                `json:"dispatch_started_at,omitempty"`
-	CreatedAt            time.Time                 `json:"created_at"`
-	CanceledAt           *time.Time                `json:"canceled_at,omitempty"`
-	CancelOperationID    string                    `json:"cancel_operation_id,omitempty"`
+	ID                    string                    `json:"id"`
+	OperationID           string                    `json:"operation_id"`
+	ProjectID             string                    `json:"project_id"`
+	SnapshotID            string                    `json:"snapshot_id"`
+	NodeID                string                    `json:"node_id"`
+	Backend               PublicationBackend        `json:"backend"`
+	SourceManifestSHA256  string                    `json:"source_manifest_sha256"`
+	Source                snapshotexport.SourceSpec `json:"source"`
+	RemoteMiB             int64                     `json:"remote_mib"`
+	StagingMiB            int64                     `json:"staging_mib"`
+	RemoteCleanupRequired bool                      `json:"remote_cleanup_required,omitempty"`
+	State                 string                    `json:"state"`
+	DispatchStartedAt     *time.Time                `json:"dispatch_started_at,omitempty"`
+	CreatedAt             time.Time                 `json:"created_at"`
+	CanceledAt            *time.Time                `json:"canceled_at,omitempty"`
+	CancelOperationID     string                    `json:"cancel_operation_id,omitempty"`
 }
 
 const publicationColumns = `id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,created_at,canceled_at,COALESCE(cancel_operation_id,'')`
@@ -72,6 +73,11 @@ func scanPublication(row scanner) (SnapshotPublication, error) {
 		if p.CanceledAt != nil || p.CancelOperationID != "" || (p.State != "pending" && p.DispatchStartedAt == nil) {
 			return SnapshotPublication{}, ErrConflict
 		}
+	} else if p.State == "canceling" || p.State == "canceled_dispatched" {
+		if p.DispatchStartedAt == nil || !commandID.MatchString(p.CancelOperationID) || (p.State == "canceling" && p.CanceledAt != nil) || (p.State == "canceled_dispatched" && (p.CanceledAt == nil || p.CanceledAt.Before(p.CreatedAt))) {
+			return SnapshotPublication{}, ErrConflict
+		}
+		p.RemoteCleanupRequired = true
 	} else if p.State != "canceled" || p.CanceledAt == nil || p.CanceledAt.Before(p.CreatedAt) || !commandID.MatchString(p.CancelOperationID) || p.DispatchStartedAt != nil {
 		return SnapshotPublication{}, ErrConflict
 	}

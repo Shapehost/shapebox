@@ -110,6 +110,8 @@ func TestPublicationWorkerRecoversLostManifestAndAcknowledgements(t *testing.T) 
 			var dir string
 			open, stateDir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get":
+					json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
 				case "/v1/nodes/publications/next":
 					json.NewEncoder(w).Encode(map[string]any{"command": command})
 				case "/v1/nodes/publications/authorize":
@@ -336,7 +338,14 @@ func TestPublicationJournalRejectsRegressionAndUnsafeRecords(t *testing.T) {
 func TestPublicationBackendMismatchAndDisabledWorkerDoNotPerformIO(t *testing.T) {
 	command := nodePublicationCommand()
 	var requests atomic.Int32
-	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); http.Error(w, "unexpected", 500) }))
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/cancellation-next") || strings.HasSuffix(r.URL.Path, "/cancellation-get") {
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+			return
+		}
+		requests.Add(1)
+		http.Error(w, "unexpected", 500)
+	}))
 	c := open()
 	defer c.Close()
 	if e := c.ReconcilePublications(context.Background()); e != nil {
@@ -372,7 +381,13 @@ func TestPublicationBackendMismatchAndDisabledWorkerDoNotPerformIO(t *testing.T)
 }
 func TestPublicationWorkerDoesNotHoldClientMutexDuringBackendAndCancels(t *testing.T) {
 	command := nodePublicationCommand()
-	open, _ := commandClientFixture(t, http.NotFoundHandler())
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/cancellation-next") || strings.HasSuffix(r.URL.Path, "/cancellation-get") {
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+			return
+		}
+		http.NotFound(w, r)
+	}))
 	c := open()
 	defer c.Close()
 	c.mu.Lock()

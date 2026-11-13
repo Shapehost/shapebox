@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "command": {
+    "version": 1,
+    "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+    "operation_id": "afca857ed676ac4b8e8b059f01322782",
+    "project_id": "78f0fd1658b858e694b5b7f540ec2ef6",
+    "snapshot_id": "35200da9707e93e26ce102933017d52a",
+    "snapshot_manifest_sha256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+    "node_id": "26dc8c943c5f1255ea703852f277f1b5",
+    "node_generation_sha256": "84838c3182e86927d7e9ff9970128318b27fce4ee118e70bd512b33a903bbc07",
+    "qualified_profile_sha256": "094ec09cfeed1a7e70ff3c32c4e21b229476afe194f3f6f4bdc38dc4dfccc423",
+    "backend_id": "local-lab-service-split-7aa0a1af0fc3",
+    "backend_config_sha256": "32da4349d45ea97623b4f770ff7134688169894baf9e5b0f99406dd43ae0978b",
+    "backend_scope": "local",
+    "source": {
+      "ProjectID": "78f0fd1658b858e694b5b7f540ec2ef6",
+      "SnapshotID": "35200da9707e93e26ce102933017d52a",
+      "SourceManifestSHA256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+      "Root": {
+        "Bytes": 2147483648,
+        "SHA256": "a76168f9cdc7899b6babd6514309f09be548ef6e9087458c8752ace09f9d5a6d"
+      },
+      "Data": {
+        "Bytes": 1073741824,
+        "SHA256": "f554b8f5e1ad168f6dc998947defea4eddbe8e750a660c504fa27d0b40b8f12c"
+      }
+    },
+    "staging_mib": 40,
+    "remote_mib": 3072
+  },
+  "command_sha256": "ee11dc21b0dfac302996c70eee27a5f51304ba1fb18faa06dc52fc6208a5153a",
+  "intent": true,
+  "prepared": {
+    "version": 1,
+    "command": {
+      "version": 1,
+      "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+      "operation_id": "afca857ed676ac4b8e8b059f01322782",
+      "project_id": "78f0fd1658b858e694b5b7f540ec2ef6",
+      "snapshot_id": "35200da9707e93e26ce102933017d52a",
+      "snapshot_manifest_sha256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+      "node_id": "26dc8c943c5f1255ea703852f277f1b5",
+      "node_generation_sha256": "84838c3182e86927d7e9ff9970128318b27fce4ee118e70bd512b33a903bbc07",
+      "qualified_profile_sha256": "094ec09cfeed1a7e70ff3c32c4e21b229476afe194f3f6f4bdc38dc4dfccc423",
+      "backend_id": "local-lab-service-split-7aa0a1af0fc3",
+      "backend_config_sha256": "32da4349d45ea97623b4f770ff7134688169894baf9e5b0f99406dd43ae0978b",
+      "backend_scope": "local",
+      "source": {
+        "ProjectID": "78f0fd1658b858e694b5b7f540ec2ef6",
+        "SnapshotID": "35200da9707e93e26ce102933017d52a",
+        "SourceManifestSHA256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+        "Root": {
+          "Bytes": 2147483648,
+          "SHA256": "a76168f9cdc7899b6babd6514309f09be548ef6e9087458c8752ace09f9d5a6d"
+        },
+        "Data": {
+          "Bytes": 1073741824,
+          "SHA256": "f554b8f5e1ad168f6dc998947defea4eddbe8e750a660c504fa27d0b40b8f12c"
+        }
+      },
+      "staging_mib": 40,
+      "remote_mib": 3072
+    },
+    "command_sha256": "ee11dc21b0dfac302996c70eee27a5f51304ba1fb18faa06dc52fc6208a5153a",
+    "state": "prepared"
+  },
+  "cancellation": {
+    "command": {
+      "version": 1,
+      "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+      "operation_id": "afca857ed676ac4b8e8b059f01322782",
+      "project_id": "78f0fd1658b858e694b5b7f540ec2ef6",
+      "snapshot_id": "35200da9707e93e26ce102933017d52a",
+      "snapshot_manifest_sha256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+      "node_id": "26dc8c943c5f1255ea703852f277f1b5",
+      "node_generation_sha256": "84838c3182e86927d7e9ff9970128318b27fce4ee118e70bd512b33a903bbc07",
+      "qualified_profile_sha256": "094ec09cfeed1a7e70ff3c32c4e21b229476afe194f3f6f4bdc38dc4dfccc423",
+      "backend_id": "local-lab-service-split-7aa0a1af0fc3",
+      "backend_config_sha256": "32da4349d45ea97623b4f770ff7134688169894baf9e5b0f99406dd43ae0978b",
+      "backend_scope": "local",
+      "source": {
+        "ProjectID": "78f0fd1658b858e694b5b7f540ec2ef6",
+        "SnapshotID": "35200da9707e93e26ce102933017d52a",
+        "SourceManifestSHA256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+        "Root": {
+          "Bytes": 2147483648,
+          "SHA256": "a76168f9cdc7899b6babd6514309f09be548ef6e9087458c8752ace09f9d5a6d"
+        },
+        "Data": {
+          "Bytes": 1073741824,
+          "SHA256": "f554b8f5e1ad168f6dc998947defea4eddbe8e750a660c504fa27d0b40b8f12c"
+        }
+      },
+      "staging_mib": 40,
+      "remote_mib": 3072
+    },
+    "cancel_operation_id": "5a0900be2dfd0b524b8f906e1dcb1a5d",
+    "requested_at": "2026-11-13T21:55:09.129094Z"
+  },
+  "drained": true,
+  "cancel_completion": {
+    "cancellation": {
+      "command": {
+        "version": 1,
+        "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+        "operation_id": "afca857ed676ac4b8e8b059f01322782",
+        "project_id": "78f0fd1658b858e694b5b7f540ec2ef6",
+        "snapshot_id": "35200da9707e93e26ce102933017d52a",
+        "snapshot_manifest_sha256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+        "node_id": "26dc8c943c5f1255ea703852f277f1b5",
+        "node_generation_sha256": "84838c3182e86927d7e9ff9970128318b27fce4ee118e70bd512b33a903bbc07",
+        "qualified_profile_sha256": "094ec09cfeed1a7e70ff3c32c4e21b229476afe194f3f6f4bdc38dc4dfccc423",
+        "backend_id": "local-lab-service-split-7aa0a1af0fc3",
+        "backend_config_sha256": "32da4349d45ea97623b4f770ff7134688169894baf9e5b0f99406dd43ae0978b",
+        "backend_scope": "local",
+        "source": {
+          "ProjectID": "78f0fd1658b858e694b5b7f540ec2ef6",
+          "SnapshotID": "35200da9707e93e26ce102933017d52a",
+          "SourceManifestSHA256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+          "Root": {
+            "Bytes": 2147483648,
+            "SHA256": "a76168f9cdc7899b6babd6514309f09be548ef6e9087458c8752ace09f9d5a6d"
+          },
+          "Data": {
+            "Bytes": 1073741824,
+            "SHA256": "f554b8f5e1ad168f6dc998947defea4eddbe8e750a660c504fa27d0b40b8f12c"
+          }
+        },
+        "staging_mib": 40,
+        "remote_mib": 3072
+      },
+      "cancel_operation_id": "5a0900be2dfd0b524b8f906e1dcb1a5d",
+      "requested_at": "2026-11-13T21:55:09.129094Z"
+    },
+    "decision": {
+      "version": 1,
+      "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+      "operation_id": "afca857ed676ac4b8e8b059f01322782",
+      "command_sha256": "ee11dc21b0dfac302996c70eee27a5f51304ba1fb18faa06dc52fc6208a5153a",
+      "outcome": "canceled"
+    },
+    "state": "drained",
+    "drained_at": "2026-11-13T21:55:09.24296Z"
+  },
+  "cancel_helper_released": {
+    "version": 1,
+    "command": {
+      "version": 1,
+      "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+      "operation_id": "afca857ed676ac4b8e8b059f01322782",
+      "project_id": "78f0fd1658b858e694b5b7f540ec2ef6",
+      "snapshot_id": "35200da9707e93e26ce102933017d52a",
+      "snapshot_manifest_sha256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+      "node_id": "26dc8c943c5f1255ea703852f277f1b5",
+      "node_generation_sha256": "84838c3182e86927d7e9ff9970128318b27fce4ee118e70bd512b33a903bbc07",
+      "qualified_profile_sha256": "094ec09cfeed1a7e70ff3c32c4e21b229476afe194f3f6f4bdc38dc4dfccc423",
+      "backend_id": "local-lab-service-split-7aa0a1af0fc3",
+      "backend_config_sha256": "32da4349d45ea97623b4f770ff7134688169894baf9e5b0f99406dd43ae0978b",
+      "backend_scope": "local",
+      "source": {
+        "ProjectID": "78f0fd1658b858e694b5b7f540ec2ef6",
+        "SnapshotID": "35200da9707e93e26ce102933017d52a",
+        "SourceManifestSHA256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+        "Root": {
+          "Bytes": 2147483648,
+          "SHA256": "a76168f9cdc7899b6babd6514309f09be548ef6e9087458c8752ace09f9d5a6d"
+        },
+        "Data": {
+          "Bytes": 1073741824,
+          "SHA256": "f554b8f5e1ad168f6dc998947defea4eddbe8e750a660c504fa27d0b40b8f12c"
+        }
+      },
+      "staging_mib": 40,
+      "remote_mib": 3072
+    },
+    "command_sha256": "ee11dc21b0dfac302996c70eee27a5f51304ba1fb18faa06dc52fc6208a5153a",
+    "state": "released",
+    "decision": {
+      "version": 1,
+      "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+      "operation_id": "afca857ed676ac4b8e8b059f01322782",
+      "command_sha256": "ee11dc21b0dfac302996c70eee27a5f51304ba1fb18faa06dc52fc6208a5153a",
+      "outcome": "canceled"
+    }
+  },
+  "cancel_released": {
+    "cancellation": {
+      "command": {
+        "version": 1,
+        "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+        "operation_id": "afca857ed676ac4b8e8b059f01322782",
+        "project_id": "78f0fd1658b858e694b5b7f540ec2ef6",
+        "snapshot_id": "35200da9707e93e26ce102933017d52a",
+        "snapshot_manifest_sha256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+        "node_id": "26dc8c943c5f1255ea703852f277f1b5",
+        "node_generation_sha256": "84838c3182e86927d7e9ff9970128318b27fce4ee118e70bd512b33a903bbc07",
+        "qualified_profile_sha256": "094ec09cfeed1a7e70ff3c32c4e21b229476afe194f3f6f4bdc38dc4dfccc423",
+        "backend_id": "local-lab-service-split-7aa0a1af0fc3",
+        "backend_config_sha256": "32da4349d45ea97623b4f770ff7134688169894baf9e5b0f99406dd43ae0978b",
+        "backend_scope": "local",
+        "source": {
+          "ProjectID": "78f0fd1658b858e694b5b7f540ec2ef6",
+          "SnapshotID": "35200da9707e93e26ce102933017d52a",
+          "SourceManifestSHA256": "b82066637c07eee3049c94037b31491158d2e6ce6043b667907995ae4a8e8358",
+          "Root": {
+            "Bytes": 2147483648,
+            "SHA256": "a76168f9cdc7899b6babd6514309f09be548ef6e9087458c8752ace09f9d5a6d"
+          },
+          "Data": {
+            "Bytes": 1073741824,
+            "SHA256": "f554b8f5e1ad168f6dc998947defea4eddbe8e750a660c504fa27d0b40b8f12c"
+          }
+        },
+        "staging_mib": 40,
+        "remote_mib": 3072
+      },
+      "cancel_operation_id": "5a0900be2dfd0b524b8f906e1dcb1a5d",
+      "requested_at": "2026-11-13T21:55:09.129094Z"
+    },
+    "decision": {
+      "version": 1,
+      "publication_id": "6f5e4b56fe33e37387afc16a0dd0a7d6",
+      "operation_id": "afca857ed676ac4b8e8b059f01322782",
+      "command_sha256": "ee11dc21b0dfac302996c70eee27a5f51304ba1fb18faa06dc52fc6208a5153a",
+      "outcome": "canceled"
+    },
+    "state": "released",
+    "drained_at": "2026-11-13T21:55:09.24296Z",
+    "released_at": "2026-11-13T21:55:09.277572Z"
+  }
+}

@@ -321,14 +321,22 @@ func (s *Store) AuthorizePublication(ctx context.Context, leaf *x509.Certificate
 			return z, e
 		}
 	} else {
-		if p.State != "verified" && p.State != "released" {
-			return z, ErrConflict
+		if p.State == "canceling" || p.State == "canceled_dispatched" {
+			completion, e := loadPublicationCancellationCompletion(ctx, tx, p, c, false)
+			if e != nil {
+				return z, e
+			}
+			signedHash = completion.Decision.SHA256()
+		} else {
+			if p.State != "verified" && p.State != "released" {
+				return z, ErrConflict
+			}
+			completion, e := loadPublicationCompletion(ctx, tx, p, c, false)
+			if e != nil {
+				return z, e
+			}
+			signedHash = completion.Decision.SHA256()
 		}
-		completion, e := loadPublicationCompletion(ctx, tx, p, c, false)
-		if e != nil {
-			return z, e
-		}
-		signedHash = completion.Decision.SHA256()
 	}
 	g, e := s.signer.SignSnapshotExport(scope, signedHash, c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	if e != nil {

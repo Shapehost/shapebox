@@ -50,7 +50,7 @@ def _publication(value, ready, project):
 
 
 def run(*, ready, request, wait, sql, command, project, progress,
-        interrupt_upload=None, timeout_seconds=600):
+        interrupt_upload=None, cancel_upload=None, timeout_seconds=600):
     """Publish the exact captured pair, holding the node before admission.
 
     interrupt_upload, when supplied, is called after node start with the admitted
@@ -59,6 +59,7 @@ def run(*, ready, request, wait, sql, command, project, progress,
     time alone is not an interruption receipt. Without it this run claims only
     normal managed publication, never worker crash recovery.
     """
+    check(not (interrupt_upload and cancel_upload), 'Publication interruption modes conflict')
     check(isinstance(ready, dict) and HEX32.fullmatch(ready.get('id', '')) is not None and
           HEX64.fullmatch(ready.get('manifest_sha256', '')) is not None,
           'Ready snapshot identity invalid')
@@ -115,6 +116,19 @@ def run(*, ready, request, wait, sql, command, project, progress,
         check(isinstance(evidence, dict) and evidence.get('completed') is True,
               'Publication interruption callback did not verify completion')
         progress.update(worker_interruption_tested=True, interruption=evidence)
+    if cancel_upload is not None:
+        evidence = cancel_upload(publication)
+        check(isinstance(evidence, dict) and evidence.get('completed') is True,
+              'Publication cancellation did not verify drainage')
+        result = _publication(evidence.get('publication'), ready, project)
+        check(result['id'] == pid and result['operation_id'] == publication['operation_id'] and
+              result.get('state') == 'canceled_dispatched' and result.get('remote_cleanup_required') is True,
+              'Canceled publication identity or cleanup debt differs')
+        progress.update(completed=True, stage='canceled_dispatched', cancellation=evidence,
+                        cancellation_tested=True, source_reference_released=True, staging_released=True,
+                        remote_charge_retained=True, remote_cleanup_required=True,
+                        remote_reconstruction_verified=False)
+        return result
     path = '/v1/projects/'+project+'/publications/'+pid
     def released():
         status, value = request(path)

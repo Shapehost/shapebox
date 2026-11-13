@@ -16,15 +16,20 @@ import (
 const publicationInboxLimit = 1024
 
 type publicationState struct {
-	Version        int                             `json:"version"`
-	Command        hostruntime.ExportCommand       `json:"command"`
-	CommandSHA256  string                          `json:"command_sha256"`
-	Intent         bool                            `json:"intent"`
-	Prepared       *hostruntime.ExportStatus       `json:"prepared,omitempty"`
-	Result         *machines.PublicationResult     `json:"result,omitempty"`
-	Completion     *machines.PublicationCompletion `json:"completion,omitempty"`
-	HelperReleased *hostruntime.ExportStatus       `json:"helper_released,omitempty"`
-	Released       *machines.PublicationCompletion `json:"released,omitempty"`
+	Version              int                                         `json:"version"`
+	Command              hostruntime.ExportCommand                   `json:"command"`
+	CommandSHA256        string                                      `json:"command_sha256"`
+	Intent               bool                                        `json:"intent"`
+	Prepared             *hostruntime.ExportStatus                   `json:"prepared,omitempty"`
+	Result               *machines.PublicationResult                 `json:"result,omitempty"`
+	Completion           *machines.PublicationCompletion             `json:"completion,omitempty"`
+	HelperReleased       *hostruntime.ExportStatus                   `json:"helper_released,omitempty"`
+	Released             *machines.PublicationCompletion             `json:"released,omitempty"`
+	Cancellation         *machines.PublicationCancellation           `json:"cancellation,omitempty"`
+	Drained              bool                                        `json:"drained,omitempty"`
+	CancelCompletion     *machines.PublicationCancellationCompletion `json:"cancel_completion,omitempty"`
+	CancelHelperReleased *hostruntime.ExportStatus                   `json:"cancel_helper_released,omitempty"`
+	CancelReleased       *machines.PublicationCancellationCompletion `json:"cancel_released,omitempty"`
 }
 
 func validPublicationCompletion(v machines.PublicationCompletion, s publicationState, released bool) bool {
@@ -38,6 +43,22 @@ func validPublicationCompletion(v machines.PublicationCompletion, s publicationS
 }
 func validPublicationState(s publicationState) bool {
 	if s.Version != 1 || !s.Command.Valid() || s.CommandSHA256 != s.Command.SHA256() {
+		return false
+	}
+	if s.Cancellation != nil {
+		if !s.Cancellation.ValidFor(s.Command) || s.Completion != nil || s.HelperReleased != nil || s.Released != nil {
+			return false
+		}
+	} else if s.Drained || s.CancelCompletion != nil || s.CancelHelperReleased != nil || s.CancelReleased != nil {
+		return false
+	}
+	if s.CancelCompletion != nil && !validPublicationCancellationCompletion(*s.CancelCompletion, s, false) {
+		return false
+	}
+	if s.CancelHelperReleased != nil && (s.CancelCompletion == nil || !s.CancelHelperReleased.ValidFor(s.Command) || s.CancelHelperReleased.State != "released" || s.CancelHelperReleased.Decision == nil || s.CancelHelperReleased.Decision.SHA256() != s.CancelCompletion.Decision.SHA256()) {
+		return false
+	}
+	if s.CancelReleased != nil && !validPublicationCancellationCompletion(*s.CancelReleased, s, true) {
 		return false
 	}
 	if s.Prepared != nil && (!s.Intent || !s.Prepared.ValidFor(s.Command) || s.Prepared.State != "prepared") {
@@ -55,11 +76,11 @@ func validPublicationState(s publicationState) bool {
 	return s.Released == nil || validPublicationCompletion(*s.Released, s, true)
 }
 func publicationAdvance(old, next publicationState) bool {
-	if old.CommandSHA256 != next.CommandSHA256 || old.Intent && !next.Intent {
+	if old.CommandSHA256 != next.CommandSHA256 || old.Intent && !next.Intent || old.Drained && !next.Drained {
 		return false
 	}
 	// Persisted receipts are immutable. Retry may only append later proof layers.
-	for _, pair := range [][2]any{{old.Prepared, next.Prepared}, {old.Result, next.Result}, {old.Completion, next.Completion}, {old.HelperReleased, next.HelperReleased}, {old.Released, next.Released}} {
+	for _, pair := range [][2]any{{old.Prepared, next.Prepared}, {old.Result, next.Result}, {old.Completion, next.Completion}, {old.HelperReleased, next.HelperReleased}, {old.Released, next.Released}, {old.Cancellation, next.Cancellation}, {old.CancelCompletion, next.CancelCompletion}, {old.CancelHelperReleased, next.CancelHelperReleased}, {old.CancelReleased, next.CancelReleased}} {
 		a, _ := json.Marshal(pair[0])
 		if string(a) == "null" {
 			continue

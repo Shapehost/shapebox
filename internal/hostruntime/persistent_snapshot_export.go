@@ -145,6 +145,20 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 			seals[id] = seal
 			continue
 		}
+		// A cancellation before Begin is one atomic terminal record. A preparing
+		// intermediate would allow a delayed Begin to reopen after a crash.
+		if n[32:] == ".canceled-before-begin.json" {
+			raw, err := readJournalMode(filepath.Join(dir, n), true)
+			var terminal ExportStatus
+			if err != nil || decode(raw, &terminal) != nil || !terminal.ValidFor(terminal.Command) || terminal.Command.PublicationID != id || terminal.State != "released" || terminal.Decision == nil || terminal.Decision.Outcome != "canceled" {
+				return nil, ErrRecoveryRequired
+			}
+			if records[id] == nil {
+				records[id] = map[string]ExportStatus{}
+			}
+			records[id]["canceled-before-begin"] = terminal
+			continue
+		}
 		if n[32] != '.' || n != id+"."+state+".json" || (state != "preparing" && state != "prepared" && state != "closing" && state != "released") {
 			return nil, ErrRecoveryRequired
 		}
@@ -168,6 +182,18 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 	}
 	ops := map[string]string{}
 	for id, rs := range records {
+		if terminal, ok := rs["canceled-before-begin"]; ok {
+			_, sealed := seals[id]
+			if len(rs) != 1 || sealed {
+				return nil, ErrRecoveryRequired
+			}
+			if old := ops[terminal.Command.OperationID]; old != "" && old != id {
+				return nil, ErrRecoveryRequired
+			}
+			ops[terminal.Command.OperationID] = id
+			out[id] = terminal
+			continue
+		}
 		base, ok := rs["preparing"]
 		if !ok {
 			return nil, ErrRecoveryRequired
@@ -369,7 +395,35 @@ func (f *PersistentFleet) ReleaseSnapshotExport(ctx context.Context, c ExportCom
 		return z, e
 	}
 	if !ok {
-		return z, ErrRecoveryRequired
+		if d.Outcome != "canceled" {
+			return z, ErrRecoveryRequired
+		}
+		records, err := readExports(f.p.Workspace)
+		if err != nil {
+			return z, err
+		}
+		if len(records) >= 1024 {
+			return z, ErrRecoveryRequired
+		}
+		for _, old := range records {
+			if old.Command.OperationID == c.OperationID {
+				return z, ErrProfileConflict
+			}
+		}
+		if err = ctx.Err(); err != nil {
+			return z, err
+		}
+		dir, err := exportDirectory(f.p.Workspace, true)
+		if err != nil {
+			return z, err
+		}
+		s = ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &d}
+		// No source was ever opened for this absent identity. A global lease
+		// belonging to another export is untouched and need not be drained.
+		if err = snapshotWrite(dir, c.PublicationID+".canceled-before-begin.json", s); err != nil {
+			return z, err
+		}
+		return s, nil
 	}
 	if s.Decision != nil && s.Decision.SHA256() != d.SHA256() {
 		return z, ErrProfileConflict

@@ -98,13 +98,14 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json'
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
-    check(not publication_worker_crash or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
+    check(not (publication_worker_crash and publication_cancellation),'Publication crash and cancellation conflict')
+    check(not (publication_worker_crash or publication_cancellation) or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(3600 if publication_worker_crash else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(3600 if publication_worker_crash or publication_cancellation else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -379,12 +380,26 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         if publication_destination is not None:
             from publication_fixture import run as run_publication
             interruption=None
+            cancellation=None
             if publication_worker_crash:
                 from publication_crash_fixture import make_callback
                 interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_crash',{}))
+            if publication_cancellation:
+                from publication_cancel_fixture import make_callback
+                cancellation=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,wait=wait,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_cancellation',{}))
             def publication(**kwargs):
-                return run_publication(**kwargs,interrupt_upload=interruption,timeout_seconds=1800 if publication_worker_crash else 600)
+                return run_publication(**kwargs,interrupt_upload=interruption,cancel_upload=cancellation,timeout_seconds=1800 if publication_worker_crash else 600)
             def verify_after_delete(published):
+                if publication_cancellation:
+                    record=work/'publication-cancel-cleanup.json'
+                    completed=subprocess.run([str(vmctl.parent/'lab-publication-cancel-cleanup'),'--record',str(record)],capture_output=True,text=True,timeout=1000)
+                    check(completed.returncode==0,'Canceled publication exact-key cleanup failed')
+                    evidence=json.loads(completed.stdout)
+                    check(evidence.get('completed') and evidence.get('cleanup_completed') and evidence.get('publication_id')==published['id'] and evidence.get('remote_reconstruction_verified') is False,'Canceled cleanup evidence mismatch')
+                    sql("DO $$ BEGIN UPDATE snapshot_publication_reservations SET remote_released_at=clock_timestamp() WHERE publication_id='"+published['id']+"' AND remote_released_at IS NULL AND staging_released_at IS NOT NULL; IF NOT FOUND THEN RAISE EXCEPTION 'Canceled fixture remote charge release mismatch'; END IF; END $$;")
+                    evidence['remote_charge_released_by_disposable_fixture']=True
+                    progress['paired_snapshots']['publication'].update(remote_charge_retained=False,remote_charge_released_by_disposable_fixture=True)
+                    return evidence
                 record=work/'publication-verification.json'
                 fd=os.open(record,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
                 with os.fdopen(fd,'w') as stream:
