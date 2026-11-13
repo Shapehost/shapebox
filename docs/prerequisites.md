@@ -131,6 +131,6 @@ These items do not block the first M0 Linux experiment. They block the correspon
 
 The build starts with a lab harness, not an assertion that the orchestrator already exists. Production deployment, new infrastructure purchases and device erasure remain separate decisions.
 
-## Installed runtime controller delegation (implementation pending validation)
+## Installed runtime controller delegation (bounded acceptance verified)
 
-The supported service path uses systemd `Delegate=cpu memory pids` and the explicit profile cgroup root `/sys/fs/cgroup/system.slice/agents-cloud-helper.service`. Do not treat a one-time root controller write as persistent installation acceptance. Product startup must verify/provision only its delegated subtree; planning occurs before that subtree exists. [Contract and required repeated-run evidence](architecture/delegated-runtime-cgroups.md). Two consecutive runs and separate reboot acceptance remain unverified.
+The supported service path uses systemd `Delegate=cpu memory pids` and the explicit profile cgroup root `/sys/fs/cgroup/system.slice/agents-cloud-helper.service`. Do not treat a one-time root controller write as persistent installation acceptance. Product startup must verify/provision only its delegated subtree; planning occurs before that subtree exists. [Contract and required repeated-run evidence](architecture/delegated-runtime-cgroups.md). Two consecutive full runs passed with cleanup and matching source hashes. Separate reboot/forwarding acceptance remains unverified.
