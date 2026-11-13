@@ -208,6 +208,9 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 		if s.Deleted {
 			return snapshotResult(c, s.Intent.Manifest, "deleted"), nil
 		}
+		if e = snapshotExportReferencesAbsent(f.p.Workspace, c.SnapshotID); e != nil {
+			return SnapshotResult{}, e
+		}
 		if e = snapshotRestoreReferencesAbsent(f.p.Workspace, c.SnapshotID); e != nil {
 			return zero, e
 		}
