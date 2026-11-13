@@ -165,6 +165,24 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 			t.Fatalf("private exec boundary %s got %d want %d", test.method, got, test.want)
 		}
 	}
+	filePath := "/v1/projects/" + project + "/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/files"
+	fileBody := map[string]any{"key": "file-request", "action": "get", "name": "data.bin", "timeout_ms": 1000}
+	for _, test := range []struct {
+		method, path, session, csrf string
+		body                        any
+		want                        int
+	}{
+		{"POST", filePath, "", "", fileBody, 401},
+		{"POST", filePath, admin.SessionToken, "", fileBody, 403},
+		{"POST", filePath, viewer.SessionToken, viewer.CSRFToken, fileBody, 403},
+		{"GET", filePath + "/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", viewer.SessionToken, "", nil, 403},
+		{"POST", "/v1/projects/foreign/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/files", admin.SessionToken, admin.CSRFToken, fileBody, 403},
+		{"POST", filePath, admin.SessionToken, admin.CSRFToken, map[string]any{"key": "bad", "socket": "/foreign"}, 400},
+	} {
+		if got := request(test.method, test.path, test.body, test.session, test.csrf); got != test.want {
+			t.Fatalf("private file boundary %s got %d want %d", test.method, got, test.want)
+		}
+	}
 	var count int
 	if e = db.QueryRowContext(ctx, "SELECT count(*) FROM machines").Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)

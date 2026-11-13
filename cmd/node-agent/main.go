@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -98,6 +99,9 @@ func run(args []string) error {
 	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
 		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
 	})
+	client.SetRuntimeFile(func(ctx context.Context, path string, command guestfile.Command, grant executiongrant.Grant) (guestfile.Result, error) {
+		return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if args[0] == "runtime-delete" {
@@ -152,6 +156,17 @@ func run(args []string) error {
 			defer close(workerDone)
 			client.RunExecWorker(workerCtx, func() {
 				fmt.Fprintln(os.Stderr, "Guest execution reconciliation incomplete; retaining durable work for retry")
+			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.FileReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunFileWorker(workerCtx, func() {
+				fmt.Fprintln(os.Stderr, "Guest file reconciliation incomplete; retaining durable work for retry")
 			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()

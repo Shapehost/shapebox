@@ -187,7 +187,7 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 		return empty, false, e
 	}
 	var total, projectPending, nodePending, machinePending int
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_execs WHERE project_id=$1),(SELECT count(*) FROM machine_execs WHERE project_id=$1 AND completion IS NULL AND expires_at>clock_timestamp()),(SELECT count(*) FROM machine_execs WHERE node_id=$2 AND completion IS NULL AND expires_at>clock_timestamp()),(SELECT count(*) FROM machine_execs WHERE start_operation_id=$3 AND completion IS NULL AND expires_at>clock_timestamp())`, project, c.NodeID, c.OperationID).Scan(&total, &projectPending, &nodePending, &machinePending)
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_execs WHERE project_id=$1),((SELECT count(*) FROM machine_execs WHERE project_id=$1 AND completion IS NULL AND expires_at>clock_timestamp())+(SELECT count(*) FROM machine_files WHERE project_id=$1 AND completion IS NULL AND expires_at>clock_timestamp())),((SELECT count(*) FROM machine_execs WHERE node_id=$2 AND completion IS NULL AND expires_at>clock_timestamp())+(SELECT count(*) FROM machine_files WHERE node_id=$2 AND completion IS NULL AND expires_at>clock_timestamp())),((SELECT count(*) FROM machine_execs WHERE start_operation_id=$3 AND completion IS NULL AND expires_at>clock_timestamp())+(SELECT count(*) FROM machine_files WHERE start_operation_id=$3 AND completion IS NULL AND expires_at>clock_timestamp()))`, project, c.NodeID, c.OperationID).Scan(&total, &projectPending, &nodePending, &machinePending)
 	if e != nil {
 		return empty, false, e
 	}

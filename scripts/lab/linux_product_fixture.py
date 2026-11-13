@@ -62,9 +62,9 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    deadline=time.monotonic()+900
+    deadline=time.monotonic()+(1500 if guest_files_api else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -84,6 +84,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     cfgpath.write_text(json.dumps(cfg));cfgpath.chmod(0o600)
     command('systemctl','restart','agents-cloud-helper.service')
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+    if guest_files_api:ncfg['file_reconciliation']=True
     npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
     command('systemctl','start','agents-cloud-node.service')
     def qualified():
@@ -131,6 +132,11 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     common=['--origin',origin,'--ca-file',str(ca_file),'--state-dir',str(state_dir)]
     login=subprocess.run([str(vmctl),'user','login',*common,'--email','node-lab@example.test','--password-stdin'],input=(password+'\n').encode(),capture_output=True,timeout=20)
     check(login.returncode==0,'Candidate CLI login failed')
+    if guest_files_api:
+        from guest_file_api_fixture import run as run_guest_file_api
+        progress['guest_files_api']={}
+        progress['stage']='guest_file_api_transfers'
+        verify_guest_files_restart=run_guest_file_api(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,admin_state_dir=state_dir,project_id=project,machines=[first,peer_first],request=request,sql=sql,password=password,progress=progress['guest_files_api'],parent_deadline=deadline)
     exec_ids=[]
     progress['exec_ids']=exec_ids
     progress['exec_attempts']=[]
@@ -200,6 +206,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
     check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
     verify_peer('first_cold_restart')
+    if guest_files_api:
+        progress['stage']='guest_file_api_cold_restart'
+        verify_guest_files_restart(second)
     progress.update(second_generation=second['generation'],boot_changed=True,root_data_preserved=True,package_preserved=True,stage='first_deletion')
     check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
     verify_peer('first_deletion')
