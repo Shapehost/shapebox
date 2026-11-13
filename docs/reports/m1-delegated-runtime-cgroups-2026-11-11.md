@@ -5,3 +5,9 @@ The implementation targets supported systemd-owned controller delegation for the
 Python compilation passed for `scripts/lab/managed_smoke.py` and `scripts/lab/service_split_smoke.py`. The final mechanism uses helper-written/read-back leaf limits and atomic `UseCgroupFD`/`clone3` placement, with all jailer cgroup flags removed; unsupported placement fails closed. Systemd may enable ancestor controllers, while application/jailer ancestor writes are forbidden. Product tests and two consecutive complete fixture passes, helper restart/cleanup, source-bound receipts and parent comparison remain pending. See the [contract](../architecture/delegated-runtime-cgroups.md).
 
 The repeated missing-CPU-delegation setup failures are motivation, not proof this change resolves them. Existing guests and parent applications must remain untouched outside the owned fixture. Full milestones remain open.
+
+## Retained first live attempt and generation correction
+
+Run `service-split-69146b05d79d` failed at the first persistent runtime start with verified cleanup. The harness had admitted immutable start commands and then restarted the helper to add runtime trust. Systemd recreated the delegated cgroup, changing the inode bound into the node generation; the helper correctly rejected the stale command generation.
+
+The corrected harness configures runtime trust before admission, explicitly retires old qualification through the existing recovery protocol, and obtains a fresh challenged receipt for the replacement delegation. Empty-fleet helper restarts for capacity configuration and restoration likewise recover qualification before new admissions. Historical stopped runtime inspection remains tested separately. No generation check, clock, expiry or database state is bypassed. Revised actual acceptance is pending.
