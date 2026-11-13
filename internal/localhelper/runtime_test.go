@@ -9,6 +9,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -40,11 +41,23 @@ func runtimeObservation() hostruntime.GenerationObservation {
 }
 
 func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
-	for _, reason := range []string{"valid", "node", "resources", "hash", "expired", "generation", "artifacts"} {
+	for _, reason := range []string{"valid", "valid_profile", "node", "resources", "hash", "expired", "generation", "artifacts", "unqualified_profile", "profile_mismatch", "explicit_profile_without_fleet"} {
 		t.Run(reason, func(t *testing.T) {
 			g := runtimeObservation()
 			a, _ := json.Marshal(g.Generation.Artifacts)
 			c := machines.Command{Version: 1, Action: "machine.create", MachineID: strings.Repeat("1", 32), OperationID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), NodeID: "node-a", NodeGeneration: g.SHA256, Epoch: 1, Generation: 1, Template: machines.TemplateSpec{Name: "baseline", Pool: "lab", ArtifactPolicyID: strings.Repeat("5", 32), VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}, Artifacts: a, ReservedVCPUs: 1, ReservedMemoryMiB: 768, ReservedDiskMiB: 768}
+
+			if reason == "valid_profile" || reason == "unqualified_profile" || reason == "profile_mismatch" || reason == "explicit_profile_without_fleet" {
+				shape := runtimeprofile.Legacy()
+				if reason == "unqualified_profile" {
+					shape.PidsMax = 128
+				}
+				c.Template.RuntimeProfile = &shape
+				c.Template.RuntimeProfileSHA256 = shape.SHA256()
+				if reason == "profile_mismatch" {
+					c.Template.RuntimeProfileSHA256 = strings.Repeat("f", 64)
+				}
+			}
 			if reason == "node" {
 				c.NodeID = "node-b"
 			}
@@ -81,15 +94,23 @@ func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
 				t.Fatal(e)
 			}
 			f := &runtimeFake{}
-			h := runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: "node-a", PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return g, nil }}
+			var manager persistentRuntime = f
+			profiled := &profileRuntimeFake{runtimeFake: f}
+			if reason == "valid_profile" {
+				manager = profiled
+			}
+			h := runtimeHandler{manager: manager, trust: RuntimeTrust{NodeID: "node-a", PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return g, nil }}
 			body, _ := json.Marshal(RuntimeStartRequest{Command: c, Grant: grant})
 			r := httptest.NewRequest("POST", "/v1/linux-runtime/start", bytes.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
-			if reason == "valid" {
+			if reason == "valid" || reason == "valid_profile" {
 				if w.Code != 200 || f.starts != 1 {
 					t.Fatal(w.Code, w.Body.String(), f.starts)
+				}
+				if reason == "valid_profile" && (profiled.shape == nil || *profiled.shape != runtimeprofile.Legacy()) {
+					t.Fatal("explicit profile was not carried to runtime")
 				}
 			} else if w.Code == 200 || f.starts != 0 {
 				t.Fatal("invalid authority reached manager", reason, w.Code, f.starts)
@@ -119,4 +140,19 @@ func TestRuntimeInspectStopPreserveOperationScope(t *testing.T) {
 	if f.inspected != id || f.stopped != id || f.starts != 0 {
 		t.Fatal(f)
 	}
+}
+
+// The helper passes the signed immutable shape to a supporting backend only.
+type profileRuntimeFake struct {
+	*runtimeFake
+	shape *runtimeprofile.Shape
+}
+
+func (f *profileRuntimeFake) StartProfile(ctx context.Context, id, hash, mode string, shape *runtimeprofile.Shape) (hostruntime.PersistentStatus, error) {
+	f.shape = shape
+	return f.Start(ctx, id, hash)
+}
+func (f *profileRuntimeFake) RestartProfile(ctx context.Context, spec hostruntime.RestartSpec, mode string, shape *runtimeprofile.Shape) (hostruntime.PersistentStatus, error) {
+	f.shape = shape
+	return f.Start(ctx, spec.OperationID, spec.CommandSHA256)
 }

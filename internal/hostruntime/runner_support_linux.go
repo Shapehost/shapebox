@@ -186,7 +186,7 @@ func verifyRuntime(proc, jail, cg, ns string, p Profile, e *Evidence) error {
 	}
 	e.NetworkNamespaceVerified = true
 	e.CgroupLimits = map[string]string{}
-	for name, want := range map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"} {
+	for name, want := range runtimeCgroupLimits(p.RuntimeShape()) {
 		data, err := os.ReadFile(cg + "/" + name)
 		if err != nil || strings.TrimSpace(string(data)) != want {
 			return errors.New("runtime cgroup limit mismatch")

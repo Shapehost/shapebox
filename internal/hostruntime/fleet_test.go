@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,10 +22,14 @@ func fleetTestFixture(t *testing.T) *PersistentFleet {
 	}
 	return &PersistentFleet{ctx: context.Background(), p: p, dir: dir, limits: FleetLimits{UIDBase: 200000, GIDBase: 300000, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 1536}, managers: map[string]*PersistentManager{}}
 }
-func fleetTestRoute(t *testing.T, f *PersistentFleet, owner, id string) fleetEntry {
+func fleetTestRoute(t *testing.T, f *PersistentFleet, owner, id string, shapes ...*runtimeprofile.Shape) fleetEntry {
 	t.Helper()
 	if f.managers[owner] == nil {
 		p := f.p
+		if len(shapes) > 0 {
+			p.RuntimeProfile = cloneRuntimeProfile(shapes[0])
+			p.RuntimeProfileSHA256 = profileRuntimeHash(shapes[0])
+		}
 		p.UID = f.limits.UIDBase + uint32(len(f.managers))
 		p.GID = f.limits.GIDBase + uint32(len(f.managers))
 		p.Workspace = filepath.Join(f.dir, owner)
@@ -35,7 +40,7 @@ func fleetTestRoute(t *testing.T, f *PersistentFleet, owner, id string) fleetEnt
 		}
 		f.managers[owner] = &PersistentManager{ctx: context.Background(), p: p}
 	}
-	v := fleetEntry{RuntimeUID: f.managers[owner].p.UID, RuntimeGID: f.managers[owner].p.GID, Version: 1, Owner: owner, OperationID: id, CommandSHA256: strings.Repeat("a", 64), NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(f.p)}
+	v := fleetEntry{RuntimeProfile: cloneRuntimeProfile(f.managers[owner].p.RuntimeProfile), RuntimeProfileSHA256: f.managers[owner].p.RuntimeProfileSHA256, RuntimeUID: f.managers[owner].p.UID, RuntimeGID: f.managers[owner].p.GID, Version: 1, Owner: owner, OperationID: id, CommandSHA256: strings.Repeat("a", 64), NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(f.p)}
 	if e := writeExclusive(f.dir, id+".json", v); e != nil {
 		t.Fatal(e)
 	}
@@ -47,7 +52,7 @@ func fleetTestTerminal(t *testing.T, m *PersistentManager, v fleetEntry, complet
 	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
 		t.Fatal(e)
 	}
-	s := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", NetworkMode: "isolated_no_nic", StartedAt: time.Now().UTC().Add(-time.Minute)}
+	s := PersistentStatus{RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", NetworkMode: "isolated_no_nic", StartedAt: time.Now().UTC().Add(-time.Minute)}
 	if e := writeExclusive(dir, v.OperationID+".intent.json", s); e != nil {
 		t.Fatal(e)
 	}
@@ -243,4 +248,109 @@ func TestIdleFleetRechecksLegacyOwnershipUnderLock(t *testing.T) {
 		t.Fatal(e)
 	}
 	lock.Close()
+}
+
+func TestFleetDurableProfileAccountingAndRestartBinding(t *testing.T) {
+	f := fleetTestFixture(t)
+	a := strings.Repeat("1", 32)
+	b := strings.Repeat("2", 32)
+	next := strings.Repeat("3", 32)
+	large := runtimeprofile.Legacy()
+	large.VCPUs = 2
+	large.MemoryMiB = 1024
+	large.DiskMiB = 512
+	va := fleetTestRoute(t, f, a, a)
+	vb := fleetTestRoute(t, f, b, b, &large)
+	entries, e := f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, r, e := f.resourceUsage(entries)
+	if e != nil || r != (fleetResources{3, 2304, 1792}) {
+		t.Fatal(r, e)
+	}
+	fleetTestTerminal(t, f.managers[a], va, true)
+	fleetTestTerminal(t, f.managers[b], vb, true)
+	entries, e = f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, r, e = f.resourceUsage(entries)
+	if e != nil || r != (fleetResources{0, 0, 1792}) {
+		t.Fatal(r, e)
+	}
+	// Replay the exact explicit create through separately decoded route pointers.
+	got, e := f.StartProfile(context.Background(), b, vb.CommandSHA256, vb.NetworkMode, &large)
+	if e != nil || got.State != "stopped" {
+		t.Fatal(got, e)
+	}
+	changed := large
+	changed.PidsMax++
+	if _, e = f.StartProfile(context.Background(), b, vb.CommandSHA256, vb.NetworkMode, &changed); !errors.Is(e, ErrProfileConflict) {
+		t.Fatal("changed create shape accepted", e)
+	}
+	spec := RestartSpec{OperationID: next, CommandSHA256: strings.Repeat("b", 64), PreviousOperationID: b, PreviousCommandSHA256: vb.CommandSHA256, DiskOwnerOperationID: b, Generation: 2}
+	if _, e = f.RestartProfile(context.Background(), spec, vb.NetworkMode, &changed); !errors.Is(e, ErrProfileConflict) {
+		t.Fatal("restart resize accepted", e)
+	}
+	if _, e = os.Lstat(filepath.Join(f.dir, next+".json")); !os.IsNotExist(e) {
+		t.Fatal("rejected restart published route", e)
+	}
+	// A pending successor reserves the existing owner's compute and disk once.
+	fleetTestRoute(t, f, b, next, &large)
+	entries, e = f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, r, e = f.resourceUsage(entries)
+	if e != nil || r != (fleetResources{2, 1536, 1792}) {
+		t.Fatal(r, e)
+	}
+	// A restart cache mismatch cannot reinterpret trusted durable reservations.
+	f.managers[b].p.RuntimeProfile = &changed
+	if _, _, _, e = f.resourceUsage(entries); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("cached owner mismatch accepted", e)
+	}
+}
+func TestFleetDurableSuccessorShapeMismatchFailsClosed(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("1", 32)
+	shape := runtimeprofile.Legacy()
+	v := fleetTestRoute(t, f, owner, owner, &shape)
+	v.OperationID = strings.Repeat("2", 32)
+	shape.PidsMax++
+	v.RuntimeProfile = &shape
+	v.RuntimeProfileSHA256 = shape.SHA256()
+	if e := writeExclusive(f.dir, v.OperationID+".json", v); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.entries(); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("successor shape mutation accepted", e)
+	}
+}
+func TestFleetExplicitProfileDeletionReleasesBoundReservation(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("1", 32)
+	shape := runtimeprofile.Legacy()
+	shape.MemoryMiB = 1024
+	shape.DiskMiB = 512
+	v := fleetTestRoute(t, f, owner, owner, &shape)
+	m := f.managers[owner]
+	fleetTestTerminal(t, m, v, true)
+	dir := filepath.Join(m.p.Workspace, "persistent-deletions")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	receipt := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: owner, CommandSHA256: v.CommandSHA256, DeleteOperationID: strings.Repeat("f", 32), ProfileSHA256: profileHash(m.p), DeletedAt: time.Now().UTC(), RuntimeStopped: true, DisksRemoved: true}
+	if e := writeExclusive(dir, owner+".receipt.json", receipt); e != nil {
+		t.Fatal(e)
+	}
+	entries, e := f.entries()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, resources, e := f.resourceUsage(entries)
+	if e != nil || resources != (fleetResources{}) {
+		t.Fatal("explicit owner reservation not released", resources, e)
+	}
 }

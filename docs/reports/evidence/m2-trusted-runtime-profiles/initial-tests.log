@@ -1,0 +1,15 @@
+ok  	github.com/ccycv/agents-cloud/internal/runtimeprofile	1.012s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	10.087s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.360s
+--- FAIL: TestAdmissionAdministrativeCapacityAndQuotaCannotUndercutClaims (0.50s)
+    store_integration_test.go:384: machines rows=2 want=1
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	51.663s
+ok  	github.com/ccycv/agents-cloud/migrations	9.606s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	15.743s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	7.689s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	4.568s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.014s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.066s
+FAIL
+

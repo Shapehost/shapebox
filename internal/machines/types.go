@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"time"
 )
 
@@ -35,15 +36,17 @@ type Quota struct {
 	DiskMiB   int64  `json:"disk_mib"`
 }
 type TemplateSpec struct {
-	NetworkMode      string `json:"network_mode,omitempty"`
-	Name             string `json:"name"`
-	Pool             string `json:"pool"`
-	ArtifactPolicyID string `json:"artifact_policy_id"`
-	VCPUs            int64  `json:"vcpus"`
-	MemoryMiB        int64  `json:"memory_mib"`
-	OverheadMiB      int64  `json:"overhead_mib"`
-	DiskMiB          int64  `json:"disk_mib"`
-	SnapshotMiB      int64  `json:"snapshot_mib"`
+	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
+	NetworkMode          string                `json:"network_mode,omitempty"`
+	Name                 string                `json:"name"`
+	Pool                 string                `json:"pool"`
+	ArtifactPolicyID     string                `json:"artifact_policy_id"`
+	VCPUs                int64                 `json:"vcpus"`
+	MemoryMiB            int64                 `json:"memory_mib"`
+	OverheadMiB          int64                 `json:"overhead_mib"`
+	DiskMiB              int64                 `json:"disk_mib"`
+	SnapshotMiB          int64                 `json:"snapshot_mib"`
 }
 type Template struct {
 	ID        string       `json:"id"`
@@ -74,4 +77,26 @@ type Machine struct {
 
 func NewStoreWithSigner(db *sql.DB, signer *executiongrant.Signer) *Store {
 	return &Store{db: db, signer: signer}
+}
+
+// Legacy absent fields preserve historical command JSON and hashes.
+func (s TemplateSpec) ValidRuntimeProfile() bool {
+	if s.RuntimeProfile == nil {
+		return s.RuntimeProfileSHA256 == ""
+	}
+	p := *s.RuntimeProfile
+	return p.Valid() && s.RuntimeProfileSHA256 == p.SHA256() && s.VCPUs == p.VCPUs && s.MemoryMiB == p.MemoryMiB && s.OverheadMiB == p.OverheadMiB && s.DiskMiB == p.DiskMiB && s.SnapshotMiB == p.SnapshotMiB
+}
+func (s TemplateSpec) EffectiveRuntimeProfile() runtimeprofile.Shape {
+	if s.RuntimeProfile == nil {
+		return runtimeprofile.Legacy()
+	}
+	return *s.RuntimeProfile
+}
+
+// Candidate registration is not qualification. Only the fixed existing shape
+// is executable until a separately qualified registry is introduced.
+func (s TemplateSpec) QualifiedRuntimeProfile() bool {
+	p := runtimeprofile.Legacy()
+	return s.ValidRuntimeProfile() && s.VCPUs == p.VCPUs && s.MemoryMiB == p.MemoryMiB && s.OverheadMiB == p.OverheadMiB && s.DiskMiB == p.DiskMiB && s.SnapshotMiB == p.SnapshotMiB && (s.RuntimeProfile == nil || *s.RuntimeProfile == p)
 }

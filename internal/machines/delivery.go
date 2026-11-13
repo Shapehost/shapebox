@@ -103,6 +103,9 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 	if e != nil {
 		return e
 	}
+	if e = qualifiedRuntimeProfile(ctx, tx, c.NodeID, c.Template); e != nil {
+		return e
+	}
 	if e = qualifiedNetwork(ctx, tx, c.NodeID, c.Template.NetworkMode); e != nil {
 		return e
 	}

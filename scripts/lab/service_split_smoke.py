@@ -50,8 +50,10 @@ def main():
     parser.add_argument('--fleet-qualification',action='store_true')
     parser.add_argument('--guest-exec',action='store_true')
     parser.add_argument('--guest-exec-api',action='store_true')
+    parser.add_argument('--explicit-runtime-profile',action='store_true')
     options=parser.parse_args()
     if options.fleet_qualification and (not options.concurrent_runtime or options.browser_machine_ui or options.user_cli):parser.error('--fleet-qualification requires concurrent runtime and excludes UI/CLI fixtures')
+    if options.explicit_runtime_profile and not options.concurrent_runtime:parser.error('--explicit-runtime-profile requires concurrent runtime')
     if options.guest_exec_api and not options.concurrent_runtime:parser.error('--guest-exec-api requires concurrent runtime')
     if options.guest_exec and not options.concurrent_runtime:parser.error('--guest-exec requires concurrent runtime')
     if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
@@ -434,7 +436,7 @@ def main():
                 quota={'pool':'lab','machines':3,'vcpus':3,'memory_mib':2304,'disk_mib':2304}
                 require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Capacity configuration failed')
                 require(request('/v1/project-quotas/'+project,quota,admin=True)[0]==204,'Quota configuration failed')
-                spec={'name':'lab-linux','pool':policy['pool'],'artifact_policy_id':policy['id'],'vcpus':1,'memory_mib':512,'overhead_mib':256,'disk_mib':256,'snapshot_mib':512}
+                spec={'name':'lab-linux','pool':policy['pool'],'artifact_policy_id':policy['id'],'vcpus':1,'memory_mib':256,'overhead_mib':512,'disk_mib':256,'snapshot_mib':512}
                 if options.persistent_runtime:spec.update(memory_mib=256,overhead_mib=512)
                 status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec},admin=True)
                 require(status==200,'Template registration failed')
@@ -814,6 +816,10 @@ def main():
                                 recover_delegated_qualification('fleet capacity configuration while empty')
                                 require(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':1536,'disk_mib':3072,'maintenance':False},admin=True)[0]==204,'Concurrent capacity failed')
                                 network_spec=dict(spec);network_spec.update(name='lab-networked-linux',network_mode='restricted_ipv4_egress')
+                                if options.explicit_runtime_profile:
+                                    shape={'version':1,'vcpus':1,'memory_mib':256,'overhead_mib':512,'disk_mib':256,'snapshot_mib':512,'pids_max':64}
+                                    shape_hash=hashlib.sha256(json.dumps(shape,separators=(',',':')).encode()).hexdigest()
+                                    network_spec.update(runtime_profile=shape,runtime_profile_sha256=shape_hash)
                                 code,network_template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':network_spec},admin=True)
                                 require(code==200,'Networked template rejected')
                                 pair=[]
@@ -826,6 +832,10 @@ def main():
                                 roots=Path(runtime_fixture.profile['workspace'])/'fleet'
                                 def fleet_status(vm):return json.loads((roots/vm['operation_id']/'persistent'/(vm['current_operation_id']+'.started.json')).read_text())
                                 statuses=[fleet_status(vm) for vm in pair]
+                                if options.explicit_runtime_profile:
+                                    require(all(item.get('runtime_profile')==shape and item.get('runtime_profile_sha256')==shape_hash for item in statuses),'Explicit runtime profile not retained in started receipts')
+                                    result['explicit_runtime_profile']={'shape':shape,'sha256':shape_hash,'two_started_receipts_bound':True,'legacy_initial_lifecycle_also_tested':True}
+
                                 if options.guest_exec_api:
                                     from guest_exec_api_fixture import run as run_guest_exec_api
                                     viewer_exec_id,outsider_exec_id,outsider_exec_project=secrets.token_hex(16),secrets.token_hex(16),secrets.token_hex(16)
@@ -1125,6 +1135,13 @@ def main():
             require(status==200 and not inventory['nodes'][0]['linux_smoke_current'],'Old qualification remained current')
             expected_sequence=5
             result['qualification']={'challenge':challenge,'receipt':qualified_receipt,'accepted':accepted,'restart_replay_verified':True,'generation_reversion_invalidated':True}
+        # Requalification can legitimately advance inventory after the earlier
+        # lifecycle checkpoint. The agent is stopped; bind the denial probe to
+        # its current server-side sequence, then require no subsequent change.
+        status, before_revoke = request('/v1/nodes')
+        require(status == 200 and len(before_revoke.get('nodes', [])) == 1 and before_revoke['nodes'][0]['id'] == node_id and before_revoke['nodes'][0]['state'] != 'Revoked', 'Pre-revocation inventory unavailable')
+        expected_sequence = before_revoke['nodes'][0]['sequence']
+        result['pre_revocation_sequence'] = expected_sequence
         require(request('/v1/nodes/' + node_id + '/revoke', {}, admin=True)[0] == 204, 'Node revoke failed')
         status, _ = request('/v1/nodes/heartbeat', {'sequence': expected_sequence+1, 'capabilities': {}}, opener=revoked)
         require(status == 403, 'Revoked certificate was not denied by database policy')

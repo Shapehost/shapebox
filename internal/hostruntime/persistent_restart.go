@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,17 +33,19 @@ type retainedDiskSeal struct {
 	Inode  uint64 `json:"inode"`
 }
 type restartRecord struct {
-	Version       int              `json:"version"`
-	Scope         string           `json:"scope"`
-	Spec          RestartSpec      `json:"spec"`
-	ProfileSHA256 string           `json:"profile_sha256"`
-	Root          retainedDiskSeal `json:"root"`
-	Data          retainedDiskSeal `json:"data"`
-	PreparedAt    time.Time        `json:"prepared_at"`
+	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
+	Version              int                   `json:"version"`
+	Scope                string                `json:"scope"`
+	Spec                 RestartSpec           `json:"spec"`
+	ProfileSHA256        string                `json:"profile_sha256"`
+	Root                 retainedDiskSeal      `json:"root"`
+	Data                 retainedDiskSeal      `json:"data"`
+	PreparedAt           time.Time             `json:"prepared_at"`
 }
 
 func (r restartRecord) valid() bool {
-	return r.Version == 1 && r.Scope == "persistent_linux_restart" && r.Spec.valid() && digestPattern.MatchString(r.ProfileSHA256) && !r.PreparedAt.IsZero() && digestPattern.MatchString(r.Root.SHA256) && digestPattern.MatchString(r.Data.SHA256) && r.Root.Bytes > 0 && r.Data.Bytes > 0 && r.Root.Bytes+r.Data.Bytes <= 256<<20
+	return validRuntimeProfile(r.RuntimeProfile, r.RuntimeProfileSHA256) && r.Version == 1 && r.Scope == "persistent_linux_restart" && r.Spec.valid() && digestPattern.MatchString(r.ProfileSHA256) && !r.PreparedAt.IsZero() && digestPattern.MatchString(r.Root.SHA256) && digestPattern.MatchString(r.Data.SHA256) && r.Root.Bytes > 0 && r.Data.Bytes > 0 && r.Root.Bytes+r.Data.Bytes <= effectiveRuntimeProfile(r.RuntimeProfile).DiskMiB<<20
 }
 
 type restartPhase struct {
@@ -133,7 +136,7 @@ func readRestartLineage(workspace string) (restartLineage, error) {
 			return out, ErrRecoveryRequired
 		}
 		for _, r := range parts {
-			if r != intent {
+			if !sameRestartRecord(r, intent) {
 				return out, ErrRecoveryRequired
 			}
 		}
@@ -161,7 +164,7 @@ func readRestartLineage(workspace string) (restartLineage, error) {
 			continue
 		}
 		previous, ok := out.Records[s.PreviousOperationID]
-		if !ok || !previous.Launch || previous.Record.Spec.Generation+1 != s.Generation || previous.Record.Spec.DiskOwnerOperationID != s.DiskOwnerOperationID || previous.Record.Spec.CommandSHA256 != s.PreviousCommandSHA256 || previous.Record.ProfileSHA256 != p.Record.ProfileSHA256 {
+		if !ok || !previous.Launch || previous.Record.Spec.Generation+1 != s.Generation || previous.Record.Spec.DiskOwnerOperationID != s.DiskOwnerOperationID || previous.Record.Spec.CommandSHA256 != s.PreviousCommandSHA256 || previous.Record.ProfileSHA256 != p.Record.ProfileSHA256 || !sameRuntimeProfile(previous.Record.RuntimeProfile, p.Record.RuntimeProfile) {
 			return out, ErrRecoveryRequired
 		}
 	}
@@ -178,7 +181,7 @@ func writeRestartPhase(workspace, name string, r restartRecord) error {
 	path := filepath.Join(dir, name)
 	if b, e := readJournalMode(path, true); e == nil {
 		var old restartRecord
-		if decode(b, &old) != nil || old != r {
+		if decode(b, &old) != nil || !sameRestartRecord(old, r) {
 			return ErrProfileConflict
 		}
 		return syncDir(dir)
@@ -278,7 +281,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		return empty, e
 	}
 	phase, exists := lineage.Records[spec.OperationID]
-	if exists && (phase.Record.Spec != spec || phase.Record.ProfileSHA256 != profileHash(m.p)) {
+	if exists && (phase.Record.Spec != spec || phase.Record.ProfileSHA256 != profileHash(m.p) || !sameRuntimeProfile(phase.Record.RuntimeProfile, m.p.RuntimeProfile)) {
 		return empty, ErrProfileConflict
 	}
 	if old, ok := history[spec.OperationID]; ok {
@@ -379,7 +382,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		if e != nil {
 			return empty, e
 		}
-		phase.Record = restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: spec, ProfileSHA256: profileHash(m.p), Root: root, Data: data, PreparedAt: time.Now().UTC()}
+		phase.Record = restartRecord{RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_restart", Spec: spec, ProfileSHA256: profileHash(m.p), Root: root, Data: data, PreparedAt: time.Now().UTC()}
 		if e = writeRestartPhase(m.p.Workspace, spec.OperationID+".intent.json", phase.Record); e != nil {
 			return empty, e
 		}
@@ -392,7 +395,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if e = writeRestartPhase(m.p.Workspace, spec.OperationID+".launch.json", phase.Record); e != nil {
 		return empty, e
 	}
-	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", NetworkMode: persistentNetworkMode(m.p), OperationID: spec.OperationID, CommandSHA256: spec.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
+	status := PersistentStatus{RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", NetworkMode: persistentNetworkMode(m.p), OperationID: spec.OperationID, CommandSHA256: spec.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
 	dir := filepath.Join(m.p.Workspace, "persistent")
 	if e = writeExclusive(dir, spec.OperationID+".intent.json", status); e != nil {
 		return empty, e
@@ -431,4 +434,13 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		return m.active, e
 	}
 	return m.active, nil
+}
+
+func sameRestartRecord(a, b restartRecord) bool {
+	if !sameRuntimeProfile(a.RuntimeProfile, b.RuntimeProfile) {
+		return false
+	}
+	a.RuntimeProfile = nil
+	b.RuntimeProfile = nil
+	return a == b
 }

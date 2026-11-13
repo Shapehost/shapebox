@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,17 +11,19 @@ import (
 )
 
 type PersistentStatus struct {
-	CommandSHA256 string     `json:"command_sha256"`
-	NetworkMode   string     `json:"network_mode"`
-	Version       int        `json:"version"`
-	Scope         string     `json:"scope"`
-	OperationID   string     `json:"operation_id"`
-	ProfileSHA256 string     `json:"profile_sha256"`
-	State         string     `json:"state"`
-	GuestBootID   string     `json:"guest_boot_id"`
-	Evidence      Evidence   `json:"evidence"`
-	StartedAt     time.Time  `json:"started_at"`
-	StoppedAt     *time.Time `json:"stopped_at,omitempty"`
+	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
+	CommandSHA256        string                `json:"command_sha256"`
+	NetworkMode          string                `json:"network_mode"`
+	Version              int                   `json:"version"`
+	Scope                string                `json:"scope"`
+	OperationID          string                `json:"operation_id"`
+	ProfileSHA256        string                `json:"profile_sha256"`
+	State                string                `json:"state"`
+	GuestBootID          string                `json:"guest_boot_id"`
+	Evidence             Evidence              `json:"evidence"`
+	StartedAt            time.Time             `json:"started_at"`
+	StoppedAt            *time.Time            `json:"stopped_at,omitempty"`
 }
 type persistentBackend interface {
 	Inspect(context.Context) (Evidence, error)
@@ -161,7 +164,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	} else if !os.IsExist(e) {
 		return PersistentStatus{}, e
 	}
-	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: persistentNetworkMode(m.p), Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
+	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: persistentNetworkMode(m.p), RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
 	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}
@@ -351,7 +354,7 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 		}
 		raw, e := readJournalMode(filepath.Join(dir, n), false)
 		var r PersistentStatus
-		if e != nil || decode(raw, &r) != nil || r.NetworkMode != persistentNetworkMode(m.p) || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
+		if e != nil || decode(raw, &r) != nil || !validRuntimeProfile(r.RuntimeProfile, r.RuntimeProfileSHA256) || !sameRuntimeProfile(r.RuntimeProfile, m.p.RuntimeProfile) || r.NetworkMode != persistentNetworkMode(m.p) || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
 			return nil, ErrRecoveryRequired
 		}
 		if old, ok := all[id]; ok && (old.ProfileSHA256 != r.ProfileSHA256 || old.CommandSHA256 != r.CommandSHA256 || !old.StartedAt.Equal(r.StartedAt)) {
