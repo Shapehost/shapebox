@@ -22,6 +22,7 @@ import (
 )
 
 type Handler struct {
+	publicationBackend   machines.PublicationBackend
 	terminalBroker       *terminalrelay.Broker
 	terminalContext      context.Context
 	terminalSlots        chan struct{}
@@ -76,6 +77,7 @@ func NewWithMachines(service *auth.Service, cfg config.Config, nodes *enrollment
 		return nil, err
 	}
 	handler.(*Handler).machines = store
+	handler.(*Handler).publicationBackend = machines.PublicationBackend{ID: cfg.PublicationBackendID, ConfigSHA256: cfg.PublicationBackendSHA256, Scope: cfg.PublicationBackendScope, Enabled: cfg.PublicationBackendID != ""}
 	return handler, nil
 }
 
@@ -111,7 +113,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	if isNodeSnapshotRoute(r.URL.Path) || isNodeFileRoute(r.URL.Path) || isNodeExecRoute(r.URL.Path) || r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" || r.URL.Path == "/v1/nodes/commands/authorize-delete" || r.URL.Path == "/v1/nodes/commands/deleted" || r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/commands/observe" || r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" || r.URL.Path == "/v1/nodes/qualification/challenge" || r.URL.Path == "/v1/nodes/qualification/result" || r.URL.Path == "/v1/nodes/qualification/status" || r.URL.Path == "/v1/nodes/qualification/retire" {
+	if isNodePublicationRoute(r.URL.Path) || isNodeSnapshotRoute(r.URL.Path) || isNodeFileRoute(r.URL.Path) || isNodeExecRoute(r.URL.Path) || r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" || r.URL.Path == "/v1/nodes/commands/authorize-delete" || r.URL.Path == "/v1/nodes/commands/deleted" || r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/nodes/commands/observe" || r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" || r.URL.Path == "/v1/nodes/qualification/challenge" || r.URL.Path == "/v1/nodes/qualification/result" || r.URL.Path == "/v1/nodes/qualification/status" || r.URL.Path == "/v1/nodes/qualification/retire" {
 		h.machineRequest(w, r)
 		return
 	}
@@ -207,7 +209,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.snapshotRequest(w, r, principal.User.ID) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {

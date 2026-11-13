@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M4 have bounded work in progress; the original M0–M7 exit gates remain open.** Current work is publication admission and source-reference accounting after merged PR #67. Local snapshot/fork and local storage contract traces passed; full M3/M4 and off-host acceptance remain open.
+Status: **M0–M4 have bounded work in progress; the original M0–M7 exit gates remain open.** Current work is managed publication dispatch, node recovery and local-store reconstruction after merged PR #69. Local snapshot/fork and local storage contract traces passed; full M3/M4 and off-host acceptance remain open.
 
 ## Recent merged qualifications
 
@@ -19,7 +19,7 @@ Prior product work: [local paired offline snapshots](reports/m4-local-paired-sna
 
 Current storage work: [publication engine, S3 adapter and local fixture](reports/m4-snapshot-publication-engine-2026-11-13.md) passed focused race/vet checks and actual SeaweedFS contract tests at source `41e37cbc14ff87cd35973ec691abe18a2651ba0b`. The isolated VM has a bounded 2 GiB loopback-only store; interrupted upload/replay, checksum and conditional-create rejection, corruption/missing-object detection, restart persistence and cleanup passed. User selected local storage first; independent P0-11 storage remains pending. The [publication admission increment](reports/m4-publication-admission-2026-11-13.md) adds CP transfer references, separate remote/staging quota accounting and never-dispatched cancellation; source race/migration/regression validation passed at `6bb6bf8`. Helper references, node journals and real-provider qualification remain open. No snapshot is marked remotely durable.
 
-Current helper work: [persistent sealed export references and bounded reads](reports/m4-snapshot-export-helper-2026-11-13.md) passed source race/vet/build checks at `af9ece1`, with 533 matching hashes. Helper references fence source deletion and retain staging; scoped Unix binary reads connect to the publication engine in software tests. Control-plane dispatch and the managed upload worker remain unimplemented; no off-host durability claim.
+Current helper work: [persistent sealed export references and bounded reads](reports/m4-snapshot-export-helper-2026-11-13.md) passed source race/vet/build checks at `af9ece1`, with 533 matching hashes. Helper references fence source deletion and retain staging; scoped Unix binary reads connect to the publication engine in software tests. Control-plane dispatch and the managed upload worker are now under source validation on `codex/snapshot-publication-worker`; actual managed publication acceptance remains pending. No off-host durability claim.
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 

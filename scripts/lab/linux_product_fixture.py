@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import stat
 import subprocess
 import time
 
@@ -63,9 +64,44 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False):
+def prepare_publication_backend(destination, state_directory, work):
+    """Copy fixture credentials only into the owned node's private service bind."""
+    source=Path('/opt/agents-cloud-lab/secrets/local-object-store.env')
+    fd=os.open(source,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        metadata=os.fstat(fd)
+        check(stat.S_ISREG(metadata.st_mode) and metadata.st_uid==0 and metadata.st_mode & 0o077==0 and metadata.st_size<=16384,'Unsafe local storage credential file')
+        raw=os.read(fd,16385).decode()
+    finally:os.close(fd)
+    values={}
+    for line in raw.splitlines():
+        key,separator,value=line.partition('=')
+        check(separator and key in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','S3_BUCKET') and key not in values,'Invalid local storage credential format')
+        values[key]=value
+    check(values.get('S3_BUCKET')==destination['bucket'] and values.get('AWS_ACCESS_KEY_ID') and values.get('AWS_SECRET_ACCESS_KEY'),'Local storage credential binding missing')
+    check(state_directory.is_dir() and not state_directory.is_symlink() and state_directory.stat().st_uid==61002,'Unexpected node private state directory')
+    records={'publication-credentials.json':{'access_key_id':values['AWS_ACCESS_KEY_ID'],'secret_access_key':values['AWS_SECRET_ACCESS_KEY']},
+             'publication-backend.json':{'destination':destination,'credentials_file':'/var/lib/agents-cloud-node/publication-credentials.json'}}
+    for name,value in records.items():
+        fd=os.open(state_directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:
+            os.fchown(fd,61002,61002)
+            with os.fdopen(fd,'w',closefd=False) as stream:
+                json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(fd)
+        finally:os.close(fd)
+    # The verifier runs as root after source deletion, outside the node bind.
+    records['publication-backend.json']['credentials_file']=str(work/'publication-credentials.json')
+    for name,value in records.items():
+        fd=os.open(work/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'w') as stream:
+            json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(stream.fileno())
+    return '/var/lib/agents-cloud-node/publication-backend.json'
+
+
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None):
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
+    check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
     deadline=time.monotonic()+(2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
@@ -87,6 +123,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     cfgpath.write_text(json.dumps(cfg));cfgpath.chmod(0o600)
     command('systemctl','restart','agents-cloud-helper.service')
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+    if publication_destination is not None:
+        ncfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,identity_path.parent,work))
     if guest_files_api:ncfg['file_reconciliation']=True
     if terminal_relay or browser_terminal or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash:ncfg['terminal_relay']=True
     npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
@@ -333,9 +371,32 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if paired_snapshots:
         from paired_snapshot_fixture import run as run_paired_snapshots
         progress['paired_snapshots']={}
-        run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'])
+        publication=None
+        verify_after_delete=None
+        if publication_destination is not None:
+            from publication_fixture import run as publication
+            def verify_after_delete(published):
+                record=work/'publication-verification.json'
+                fd=os.open(record,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                with os.fdopen(fd,'w') as stream:
+                    json.dump({'backend_file':str(work/'publication-backend.json'),'publication':published},stream);stream.flush();os.fsync(stream.fileno())
+                progress['paired_snapshots']['publication']['verification_record']=str(record)
+                completed=subprocess.run([str(vmctl.parent/'lab-publication-verify'),'--record',str(record),'--cleanup'],capture_output=True,text=True,timeout=1000)
+                check(completed.returncode==0,'Publication reconstruction or exact-key cleanup failed')
+                evidence=json.loads(completed.stdout)
+                check(evidence.get('completed') and evidence.get('cleanup_completed') and evidence.get('publication_id')==published['id'],'Publication reconstruction evidence mismatch')
+                # This disposable fixture owns one publication in a unique prefix.
+                # Exact object absence was verified; this is not a product GC API.
+                check(len(published['id'])==32 and all(c in '0123456789abcdef' for c in published['id']),'Invalid cleanup publication ID')
+                sql("DO $$ BEGIN UPDATE snapshot_publication_reservations SET remote_released_at=clock_timestamp() WHERE publication_id='"+published['id']+"' AND remote_released_at IS NULL AND staging_released_at IS NOT NULL; IF NOT FOUND THEN RAISE EXCEPTION 'Fixture remote charge release mismatch'; END IF; END $$;")
+                evidence['remote_charge_released_by_disposable_fixture']=True
+                progress['paired_snapshots']['publication'].update(remote_charge_retained=False,remote_charge_released_by_disposable_fixture=True)
+                return evidence
+        run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'],publication=publication,verify_published_after_delete=verify_after_delete)
+        if publication_destination is not None:
+            progress['paired_snapshots'].update(all_reservations_released=True,publication_remote_charge_retained=False,disposable_remote_objects_deleted=True)
         check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
-        progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,deleted=True)
+        progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,local_machine_snapshot_reservations_released=True,publication_remote_charge_retained=False,deleted=True)
         return progress
     graceful=None
     if graceful_shutdown:

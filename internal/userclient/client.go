@@ -266,6 +266,13 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 			path += "machine-templates"
 		case "machines":
 			path += "machines"
+		case "publications":
+			path += "publications"
+		case "publication":
+			if !identifier.MatchString(id) {
+				return nil, errors.New("publication ID required")
+			}
+			path += "publications/" + url.PathEscape(id)
 		case "snapshots":
 			path += "snapshots"
 		case "snapshot":
@@ -307,7 +314,7 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" {
+	if action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -363,7 +370,11 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 		return p.Response, nil
 	}
 	path := "/v1/projects/" + project + "/machines"
-	if action == "snapshot-create" {
+	if action == "snapshot-publish" {
+		path = "/v1/projects/" + url.PathEscape(project) + "/snapshots/" + url.PathEscape(target) + "/publications"
+	} else if action == "publication-cancel" {
+		path = "/v1/projects/" + url.PathEscape(project) + "/publications/" + url.PathEscape(target) + "/cancel"
+	} else if action == "snapshot-create" {
 		path += "/" + target + "/snapshots"
 	} else if action == "snapshot-delete" || action == "snapshot-restore" {
 		path = "/v1/projects/" + project + "/snapshots/" + target + "/" + strings.TrimPrefix(action, "snapshot-")

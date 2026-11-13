@@ -68,8 +68,8 @@ func scanPublication(row scanner) (SnapshotPublication, error) {
 	if len(raw) > 65536 || d.Decode(&p.Source) != nil || p.Source.Validate() != nil || !p.Backend.valid() || !commandID.MatchString(p.ID) || !commandID.MatchString(p.OperationID) || !text(p.NodeID, 128) || p.Source.ProjectID != p.ProjectID || p.Source.SnapshotID != p.SnapshotID || p.Source.SourceManifestSHA256 != p.SourceManifestSHA256 || p.RemoteMiB != (p.Source.Root.Bytes+p.Source.Data.Bytes+(1<<20)-1)>>20 || p.StagingMiB != PublicationStagingMiB || p.CreatedAt.IsZero() {
 		return SnapshotPublication{}, ErrConflict
 	}
-	if p.State == "pending" {
-		if p.CanceledAt != nil || p.CancelOperationID != "" {
+	if p.State == "pending" || p.State == "verified" || p.State == "released" {
+		if p.CanceledAt != nil || p.CancelOperationID != "" || (p.State != "pending" && p.DispatchStartedAt == nil) {
 			return SnapshotPublication{}, ErrConflict
 		}
 	} else if p.State != "canceled" || p.CanceledAt == nil || p.CanceledAt.Before(p.CreatedAt) || !commandID.MatchString(p.CancelOperationID) || p.DispatchStartedAt != nil {

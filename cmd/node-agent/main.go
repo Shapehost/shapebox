@@ -14,7 +14,10 @@ import (
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/ccycv/agents-cloud/internal/publicationconfig"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -101,6 +104,40 @@ func run(args []string) error {
 		return localhelper.RuntimeSnapshot(ctx, path, localhelper.RuntimeSnapshotRequest{Command: command, Grant: grant})
 	})
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
+	if cfg.PublicationReconciliation {
+		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
+		if e != nil {
+			return e
+		}
+		if e = client.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
+			actual, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
+			if err != nil {
+				return nil, nil, err
+			}
+			if actual != identity {
+				store.Close()
+				return nil, nil, errors.New("publication destination identity changed")
+			}
+			return store, func() { store.Close() }, nil
+		}); e != nil {
+			return e
+		}
+		if e = client.SetPublicationRuntime(nodeclient.PublicationRuntime{
+			Begin: func(ctx context.Context, path string, c hostruntime.ExportCommand, g executiongrant.Grant) (hostruntime.ExportStatus, error) {
+				return localhelper.RuntimeSnapshotExportBegin(ctx, path, localhelper.RuntimeSnapshotExportRequest{Command: c, Grant: g})
+			},
+			Lookup: localhelper.RuntimeSnapshotExportLookup,
+			Reader: func(ctx context.Context, path string, c hostruntime.ExportCommand, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error) {
+				return localhelper.NewSnapshotExportReader(ctx, path, c, role, refresh)
+			},
+			Release: func(ctx context.Context, path string, c hostruntime.ExportCommand, d hostruntime.ExportDecision, g executiongrant.Grant) (hostruntime.ExportStatus, error) {
+				return localhelper.RuntimeSnapshotExportRelease(ctx, path, localhelper.RuntimeSnapshotExportReleaseRequest{Command: c, Decision: d, Grant: g})
+			},
+		}); e != nil {
+			return e
+		}
+	}
+
 	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
 		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
 	})
@@ -159,6 +196,17 @@ func run(args []string) error {
 	}
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
+	}
+	if args[0] == "run" && cfg.PublicationReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunPublicationWorker(workerCtx, func() {
+				fmt.Fprintln(os.Stderr, "Publication incomplete; retaining identity and reservations for retry")
+			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
 	}
 	if args[0] == "run" && cfg.LifecycleReconciliation {
 		workerCtx, cancelWorker := context.WithCancel(ctx)

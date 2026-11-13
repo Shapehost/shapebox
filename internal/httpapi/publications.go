@@ -1,0 +1,158 @@
+package httpapi
+
+import (
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"net/http"
+	"strings"
+)
+
+func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
+	if strings.HasPrefix(r.URL.Path, "/v1/publication-quotas/") {
+		id := strings.TrimPrefix(r.URL.Path, "/v1/publication-quotas/")
+		if h.machines == nil || id == "" || strings.Contains(id, "/") {
+			failure(w, 404, "not_found")
+			return true
+		}
+		if r.Method != http.MethodPost {
+			failure(w, 405, "method_not_allowed")
+			return true
+		}
+		var in machines.PublicationQuota
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		if e := h.machines.ConfigurePublicationQuota(r.Context(), actor, id, in); e != nil {
+			machineError(w, e)
+		} else {
+			w.WriteHeader(204)
+		}
+		return true
+	}
+
+	if !strings.HasPrefix(r.URL.Path, "/v1/projects/") {
+		return false
+	}
+	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
+	create := len(p) == 4 && p[0] != "" && p[1] == "snapshots" && p[2] != "" && p[3] == "publications"
+	catalog := len(p) >= 2 && len(p) <= 4 && p[0] != "" && p[1] == "publications"
+	if !create && !catalog {
+		return false
+	}
+	if h.machines == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if catalog && len(p) >= 3 && p[2] == "" {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if catalog && r.Method == http.MethodGet {
+		if len(p) == 2 {
+			v, e := h.machines.ListPublications(r.Context(), actor, p[0])
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"publications": v})
+			}
+			return true
+		}
+		if len(p) == 3 {
+			v, e := h.machines.GetPublication(r.Context(), actor, p[0], p[2])
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, v)
+			}
+			return true
+		}
+	}
+	if r.Method == http.MethodPost && (create || (catalog && len(p) == 4 && p[3] == "cancel")) {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		var v machines.SnapshotPublication
+		var replay bool
+		var e error
+		if create {
+			v, replay, e = h.machines.CreatePublication(r.Context(), actor, p[0], p[2], in.Key, h.publicationBackend)
+		} else {
+			v, replay, e = h.machines.CancelPublication(r.Context(), actor, p[0], p[2], in.Key)
+		}
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"publication": v, "replayed": replay})
+		}
+		return true
+	}
+	failure(w, 405, "method_not_allowed")
+	return true
+}
+func isNodePublicationRoute(path string) bool {
+	return path == "/v1/nodes/publications/next" || path == "/v1/nodes/publications/authorize" || path == "/v1/nodes/publications/complete" || path == "/v1/nodes/publications/released"
+}
+func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !isNodePublicationRoute(r.URL.Path) {
+		return false
+	}
+	if h.machines == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	switch r.URL.Path {
+	case "/v1/nodes/publications/next":
+		var in struct{}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.NextPublication(r.Context(), leaf, h.publicationBackend)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"command": v})
+		}
+	case "/v1/nodes/publications/authorize":
+		var in struct {
+			PublicationID string `json:"publication_id"`
+			CommandSHA256 string `json:"command_sha256"`
+			Scope         string `json:"scope"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.AuthorizePublication(r.Context(), leaf, in.PublicationID, in.CommandSHA256, in.Scope, h.publicationBackend)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
+	case "/v1/nodes/publications/complete":
+		var in machines.PublicationResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompletePublication(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
+		}
+	case "/v1/nodes/publications/released":
+		var in hostruntime.ExportStatus
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompletePublicationRelease(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
+		}
+	}
+	return true
+}

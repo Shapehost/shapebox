@@ -204,6 +204,27 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 			t.Fatalf("snapshot boundary %s %s got %d want %d", test.method, test.path, got, test.want)
 		}
 	}
+	publicationPath := "/v1/projects/" + project + "/publications"
+	publishPath := snapshotPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/publications"
+	for _, test := range []struct {
+		method, path, session, csrf string
+		body                        any
+		want                        int
+	}{
+		{"GET", publicationPath, "", "", nil, 401},
+		{"GET", publicationPath, viewer.SessionToken, "", nil, 403},
+		{"GET", publicationPath, admin.SessionToken, "", nil, 200},
+		{"GET", "/v1/projects/foreign/publications", admin.SessionToken, "", nil, 403},
+		{"POST", publishPath, admin.SessionToken, "", map[string]any{"key": "pub"}, 403},
+		{"POST", publishPath, admin.SessionToken, admin.CSRFToken, map[string]any{"key": "pub", "endpoint": "http://foreign"}, 400},
+		{"POST", publicationPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/cancel", viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "cancel"}, 403},
+		{"POST", "/v1/publication-quotas/" + project, viewer.SessionToken, viewer.CSRFToken, map[string]any{"remote_mib": 10, "pending_limit": 1}, 403},
+		{"POST", "/v1/publication-quotas/" + project, admin.SessionToken, "", map[string]any{"remote_mib": 10, "pending_limit": 1}, 403},
+	} {
+		if got := request(test.method, test.path, test.body, test.session, test.csrf); got != test.want {
+			t.Fatalf("publication boundary %s got%d want%d", test.path, got, test.want)
+		}
+	}
 	var count int
 	if e = db.QueryRowContext(ctx, "SELECT count(*) FROM machines").Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)

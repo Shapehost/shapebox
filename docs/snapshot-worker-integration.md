@@ -1,6 +1,6 @@
 # Snapshot publication worker integration contract
 
-Status: design for the next implementation. The publication engine, S3 adapter and local storage-contract fixture do not yet connect a managed snapshot to a public publication operation. Control-plane publication admission remains disabled at the HTTP/worker boundary until the complete sequence below exists and passes its acceptance checks. This document proposes interfaces; it does not claim they already exist.
+Status: the initial successful-publication path is implemented on `codex/snapshot-publication-worker`; managed runtime acceptance is pending. The interface sketches below preserve the broader design. Actual APIs are `hostruntime.ExportCommand`, `NextPublication`, `AuthorizePublication`, `CompletePublication` and `CompletePublicationRelease`. Cancellation is restricted to never-dispatched admissions; dispatched cancellation, product retention/GC and independent-host qualification remain unimplemented. Neither publication state `verified` nor `released` means off-host durable.
 
 ## Existing components and missing connection
 
