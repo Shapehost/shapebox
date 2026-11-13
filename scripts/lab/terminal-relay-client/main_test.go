@@ -43,3 +43,25 @@ func TestCrashSignalIsExactAndContextBounded(t *testing.T) {
 		waitSignal(ctx, bufio.NewScanner(strings.NewReader("")), "gateway-restarted")
 	}()
 }
+
+func TestCrashModesRemainExclusiveAndPreserveLegacyDefault(t *testing.T) {
+	for _, tc := range []struct {
+		cfg     config
+		want    string
+		invalid bool
+	}{{config{}, "", false}, {config{GatewayCrash: true}, "gateway", false}, {config{NodeCrash: true}, "node", false}, {config{GatewayCrash: true, NodeCrash: true}, "", true}} {
+		mode, e := crashMode(tc.cfg)
+		if mode != tc.want || (e != nil) != tc.invalid {
+			t.Fatal("crash mode selection", mode, e)
+		}
+	}
+}
+func TestNodeRestartSignalCannotBeSubstitutedForGateway(t *testing.T) {
+	waitSignal(context.Background(), bufio.NewScanner(strings.NewReader("node-restarted\n")), "node-restarted")
+	defer func() {
+		if recover() == nil {
+			t.Fatal("gateway signal accepted for node crash")
+		}
+	}()
+	waitSignal(context.Background(), bufio.NewScanner(strings.NewReader("gateway-restarted\n")), "node-restarted")
+}
