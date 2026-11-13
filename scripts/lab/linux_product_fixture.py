@@ -98,12 +98,13 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json'
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None):
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
+    check(not publication_worker_crash or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(3600 if publication_worker_crash else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -376,7 +377,13 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         publication=None
         verify_after_delete=None
         if publication_destination is not None:
-            from publication_fixture import run as publication
+            from publication_fixture import run as run_publication
+            interruption=None
+            if publication_worker_crash:
+                from publication_crash_fixture import make_callback
+                interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_crash',{}))
+            def publication(**kwargs):
+                return run_publication(**kwargs,interrupt_upload=interruption,timeout_seconds=1800 if publication_worker_crash else 600)
             def verify_after_delete(published):
                 record=work/'publication-verification.json'
                 fd=os.open(record,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
