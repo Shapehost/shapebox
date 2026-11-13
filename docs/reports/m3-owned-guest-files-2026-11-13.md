@@ -1,6 +1,6 @@
 # Owned guest-file transport — 13 November 2026
 
-The shared file foundation is merged in PR #50 (`92d46a4`). The current branch, `codex/owned-guest-file-transport`, connects that foundation to a typed guest wire operation and the owned runtime/helper boundary. Source and fixture are frozen before actual jailed-guest acceptance. No public file API, CLI or complete M3 acceptance is claimed.
+The shared file foundation is merged in PR #50 (`92d46a4`). The current branch, `codex/owned-guest-file-transport`, connects that foundation to a typed guest wire operation and the owned runtime/helper boundary. Actual jailed-guest run `service-split-67c8dc2d922f` passed in 568.740327 seconds with verified cleanup; all 368 source hashes match tested revision `f147766`. No public file API, CLI or complete M3 acceptance is claimed.
 
 ## Implemented scope
 
@@ -14,8 +14,10 @@ Cancellation is checked between journal operations. Host periodic file sweeps us
 
 ## Validation
 
-The root integrator reported Linux race checks passing: execution grants 1.035 seconds, shared file contract 1.019 seconds, guest protocol 4.013 seconds, host runtime 5.468 seconds and local helper 6.420 seconds. Vet, four Linux binary builds and the Darwin CLI build passed. These are source-level checks; the actual jailed-guest fixture is pending.
+The root integrator reported Linux race checks passing: execution grants 1.035 seconds, shared file contract 1.019 seconds, guest protocol 4.013 seconds, host runtime 5.468 seconds and local helper 6.420 seconds. Vet, four Linux binary builds and the Darwin CLI build passed. The [test log](evidence/m3-owned-guest-files/race-vet-build.log) records the source checks. The [live receipt](evidence/m3-owned-guest-files/service-split-67c8dc2d922f.json) and [source manifest](evidence/m3-owned-guest-files/service-split-67c8dc2d922f-source-sha256.json) record the separate actual acceptance.
 
-The current live fixture targets binary put/get, exact replay, create conflicts, peer isolation, dedicated-grant negatives, stale-incarnation rejection through a changed start binding, cold-restart persistence and verified cleanup with source-bound evidence. Live crash and lost-response injection remain separate open qualification: the fixture explicitly reports `lost_reply_crash_verified_live=false`. Current fault handling is covered by unit tests, not claimed as a live fault experiment. The next vertical slice adds project-authorized control-plane storage/delivery and HTTP/CLI access. Larger streaming, PTYs, desktop access and all broader M0–M7 exit gates remain open.
+The live fixture passed empty and 32 KiB binary transfers across two guests, exact replay, create conflicts, peer isolation, dedicated-grant negatives, unsafe path/symlink/FIFO rejection, cold-restart persistence with the peer preserved, and stale-incarnation rejection through a changed start binding. `public_api_verified=false` remains explicit. Live crash and lost-response injection remain separate open qualification: the fixture explicitly reports `lost_reply_crash_verified_live=false`. Current fault handling is covered by unit tests, not claimed as a live fault experiment. The next vertical slice adds project-authorized control-plane storage/delivery and HTTP/CLI access. Larger streaming, PTYs, desktop access and all broader M0–M7 exit gates remain open.
 
 The fixture does not claim rejection of a newly signed command solely because a scalar generation field differs; that would require an independent stored identity comparison which this helper slice does not implement.
+
+The current parent observation interval, 10:45:42.095812–10:56:58.959522 UTC, preserved containers, services and firewall exactly; see [before](evidence/m3-owned-guest-files/parent-before.json) and [after](evidence/m3-owned-guest-files/parent-after.json). This does not imply restoration of any older historical baseline. Authenticated public API/CLI implementation has started in a separate worktree; its tests and actual acceptance are separate gates.
