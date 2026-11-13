@@ -332,7 +332,8 @@ def main():
         if options.linux_product_candidate:
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
-            result['linux_product_candidate']=run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None:request(path,body,admin=True),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement))
+            result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None:request(path,body,admin=True),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'])
             result['passed']=True
             return
         if options.auto_qualification:

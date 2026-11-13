@@ -2,7 +2,7 @@
 
 The current branch, `codex/qualified-linux-base-profile`, implements one configured base image/resource shape bound into host-generation and accepted qualification evidence. PR #47's bounded legacy profile support is merged as `84ca97e`. This increment does not introduce a mutable image registry or qualify a new product image merely through template registration.
 
-**Actual image build, boot qualification, package installation, cold-restart persistence and reproducibility remain unverified.** The Ubuntu 24.04.5 candidate uses one vCPU, 1,024 MiB guest RAM, 512 MiB overhead, a 3,072 MiB combined root/data logical budget, 3,072 MiB disk headroom and PID limit 64. Qualification receives a separate reservation of one vCPU, 1,536 MiB memory and 6,144 MiB disk. Existing workspaces and historical owners must not be adopted into a changed base configuration.
+**Two initial image builds succeeded. Full candidate lifecycle acceptance and reproducibility remain unverified.** The Ubuntu 24.04.5 candidate uses one vCPU, 1,024 MiB guest RAM, 512 MiB overhead, a 3,072 MiB combined root/data logical budget, 3,072 MiB disk headroom and PID limit 64. Qualification receives a separate reservation of one vCPU, 1,536 MiB memory and 6,144 MiB disk. Existing workspaces and historical owners must not be adopted into a changed base configuration.
 
 ## Implemented boundaries
 
@@ -20,9 +20,30 @@ Source review findings were resolved for receipt production, explicit-versus-nil
 
 The latest isolated VM observation before building reported about 43 GiB free disk and 15 GiB MemAvailable, with the managed test units inactive. This is a point-in-time preparation observation, not a sustained resource guarantee or a parent-preservation interval.
 
+## Initial image builds and comparison
+
+Both initial builds exited successfully: [candidate-y47TkbGH inputs and image hashes](evidence/m2-qualified-linux-base/candidate-y47TkbGH/SHA256SUMS) and [candidate-cR2tRxzc inputs and image hashes](evidence/m2-qualified-linux-base/candidate-cR2tRxzc/SHA256SUMS). Their installed package sets match. Both data images have SHA-256 `93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17`.
+
+The root images differ:
+
+- First: `0ca05f341f956a5348790b508507f392b1c3fd7c77794acdb9ee44e41b7d2109`.
+- Second: `fd63037b0468f5664aea5a0b6bdd362f4d0e46c468c366054836fd48ebe87c03`.
+
+Comparison of 5,082 source-tree entries found content/mode differences only in `var/cache/ldconfig/aux-cache`. Image inspection also found build-time ctime differences on `/etc/os-release` inode 126, despite fixed atime, mtime and creation time. These observations explain concrete differences to investigate; they do not prove that these are the only differing image bytes. A normalizer is under implementation. Reproducibility is not established.
+
+Actual fixture [service-split-37393c00ff32](evidence/m2-qualified-linux-base/service-split-37393c00ff32.json) failed with verified cleanup after qualification and guest boot. The control plane's runtime-observation validator still required legacy cgroup limits and rejected the candidate receipt. That production defect is being corrected; package installation, cold restart and deletion acceptance were not reached. The [failed-run source manifest](evidence/m2-qualified-linux-base/service-split-37393c00ff32-source-sha256.json) is retained separately.
+
+The corrected full machines race/integration suite passed in 56.243 seconds, followed by vet, four Linux builds and the Darwin CLI build. Its regression covers candidate runtime observations, stop, restart and cleanup after artifact-policy revocation. The failed actual run remains bound to the earlier `05dda9c` revision through 346 source hashes; these later checks do not retroactively change that failure.
+
+The fresh parent comparison from 09:09:47 to 09:13:35 UTC found unchanged containers, running services and firewall: [before](evidence/m2-qualified-linux-base/parent-first-runtime-before.json), [after](evidence/m2-qualified-linux-base/parent-first-runtime-after.json).
+
+The normalizer's read-only code review found no blockers. Its first fresh normalized build is running; neither a completed normalized build nor matching independent images is claimed yet. Full actual candidate acceptance remains pending.
+
+The harness previously returned candidate evidence only on success, losing intermediate steps on an exception. It now records completed milestones into the outer result by reference, including qualification, admission, observed Running, package installation, restart and deletion. A partial milestone record never sets the overall pass flag. This reporting correction has syntax validation only until the next actual run.
+
 ## Remaining acceptance
 
-Run the bounded builder with pinned dependencies and retain its provenance and any failed attempts. Then run the focused candidate fixture against the exact built inputs, retain source/binary hashes and cleanup evidence, and compare a fresh parent observation interval. Compare two independent builds before claiming reproducibility; normalized image settings alone are insufficient.
+Rerun the focused candidate fixture after correcting runtime-observation validation against its exact built inputs, retain source/binary hashes and cleanup evidence, and compare a fresh parent observation interval. Validate the normalizer and repeat independent builds before reassessing reproducibility. Compare two independent builds before claiming reproducibility; normalized image settings alone are insufficient.
 
 Persistent forwarding after reboot, complete clean-host installation, two-host scheduling, files/PTY/desktop access and all remaining M0–M7 gates remain open. This report does not close a full milestone.
 

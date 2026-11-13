@@ -1,0 +1,53 @@
+{
+  "id": "service-split-37393c00ff32",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "ae39f7a3e9c127b019d9c46641f940a3ae56961a249e6dbb76b959fe5f7cc232",
+  "binary_sha256": {
+    "control-plane": "2889bbdf1bbfeaaa41d8da948629f463e6c7e4224ec1835bd4aa59642d8e7c16",
+    "vmctl": "ac1eae9e93df4ae0b1563e1849a23f18ed263eb66f03e288dbbbd62a5278bea8",
+    "node-agent": "5f0b8fcc817cf3a4d7b9f2973bf4430ad14a46290ba53c3f345ef81536409338"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "delegated_cgroups": {
+    "root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "controllers": {
+      "root": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "smoke": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "persistent": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "control_group": "/system.slice/agents-cloud-helper.service",
+    "harness_root_controller_writes": false
+  },
+  "plan_sha256": "488332ce3ed746f5fb847ddf7607aec36a5b66d2af51958da54b7a940399f2a5",
+  "unit_sha256": "7ed05539787d686b83b5a59d64cfe1336471183f24dc0d85712509d687867c8e",
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 50638,
+  "enable_policy_preserved": true,
+  "error": "Candidate did not run",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 178.137998
+}

@@ -61,7 +61,8 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress):
+    progress.update(provenance=provenance, completed=False, stage="configuration")
     deadline=time.monotonic()+600
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
@@ -88,9 +89,11 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         value=json.loads(identity_path.read_text()).get('qualification',{})
         return value if value.get('accepted') else None
     qualification=wait(qualified,'Candidate qualification failed')
+    progress.update(stage='qualification_validation', qualification=qualification)
     generation=qualification['receipt']['host_generation']
     check(generation['runtime_profile']==SHAPE and generation['runtime_profile_sha256']==SHAPE_SHA,'Qualification did not bind candidate shape')
     check(generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Qualification artifact mismatch')
+    progress.update(qualification_validated=True,stage='artifact_approval')
     status,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(status==200,'Candidate artifact approval failed')
     status,projects=request('/v1/projects');check(status==200 and len(projects['projects'])==1,'Project unavailable');project=projects['projects'][0]['id']
     check(request('/v1/node-capacities/'+node_id,{'vcpus':1,'memory_mib':1536,'disk_mib':6144,'maintenance':False})[0]==204,'Candidate capacity failed')
@@ -107,17 +110,21 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     code,bad=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':dict(spec,name='unqualified-artifacts',artifact_policy_id=wrongpolicy['id'])});check(code==200,'Artifact negative template registration failed')
     check(request(endpoint,{'key':secrets.token_hex(16),'template_id':bad['template']['id']})[0]==409,'Unqualified artifacts admitted')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations) THEN RAISE EXCEPTION 'negative admission allocated reservation'; END IF; END $$")
+    progress.update(unqualified_shape_and_artifacts_denied=True,negative_admission_reserved_nothing=True,stage='admission')
     status,created=request(endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']});check(status==202,'Candidate admission failed');mid=created['machine']['id']
+    progress.update(machine_id=mid,stage='await_running')
     def state(expected):
         code,listing=request(endpoint)
         item=next((v for v in listing.get('machines',[]) if v['id']==mid),None)
         return item if code==200 and item and item.get('observed_state')==expected else None
     first=wait(lambda:state('running'),'Candidate did not run')
+    progress.update(first_generation=first['generation'],machine_running=True,stage='package_installation')
     state_dir=work/'candidate-user-state'
     common=['--origin',origin,'--ca-file',str(ca_file),'--state-dir',str(state_dir)]
     login=subprocess.run([str(vmctl),'user','login',*common,'--email','node-lab@example.test','--password-stdin'],input=(password+'\n').encode(),capture_output=True,timeout=20)
     check(login.returncode==0,'Candidate CLI login failed')
     exec_ids=[]
+    progress['exec_ids']=exec_ids
     def execute(argv, timeout=30000):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
@@ -128,15 +135,19 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     before_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
     execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi; apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::https::Timeout=8 update >/tmp/candidate-apt-update.log 2>&1'])
     package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >/tmp/candidate-apt-install.log 2>&1; dpkg-query -W -f=\'${Version}\' hello']).strip()
+    progress.update(package='hello',package_version=package,package_installed=True,stage='write_markers')
     marker=secrets.token_hex(16)
     execute(['/bin/sh','-c','set -eu; hello >/dev/null; printf %s "$1" >/candidate-root-marker; printf %s "$1" >/data/candidate-data-marker; sync','sh',marker])
+    progress.update(markers_written=True,stage='cold_restart')
     check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
     check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Candidate restart rejected');second=wait(lambda:state('running'),'Candidate did not restart')
     check(second['generation']==first['generation']+1,'Cold restart generation unchanged')
     after_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip();check(after_boot!=before_boot,'Cold restart reused boot')
     check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
     check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
+    progress.update(second_generation=second['generation'],boot_changed=True,root_data_preserved=True,package_preserved=True,stage='deletion')
     check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
     check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
-    return {'provenance':provenance,'qualification':qualification,'machine_id':mid,'first_generation':first['generation'],'second_generation':second['generation'],'boot_changed':True,'root_data_preserved':True,'package':'hello','package_version':package,'exec_ids':exec_ids,'deleted':True,'source_images_unchanged':True,'unqualified_shape_and_artifacts_denied':True,'reservations_released':True}
+    progress.update({'provenance':provenance,'qualification':qualification,'machine_id':mid,'first_generation':first['generation'],'second_generation':second['generation'],'boot_changed':True,'root_data_preserved':True,'package':'hello','package_version':package,'exec_ids':exec_ids,'deleted':True,'source_images_unchanged':True,'unqualified_shape_and_artifacts_denied':True,'reservations_released':True,'completed':True,'stage':'complete'})
+    return progress

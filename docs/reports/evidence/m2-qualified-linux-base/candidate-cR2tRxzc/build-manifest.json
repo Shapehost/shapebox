@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "base_url": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz",
+  "snapshot_url": "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z",
+  "source_date_epoch": 1794355200,
+  "root_bytes": 2147483648,
+  "data_bytes": 1073741824,
+  "inputs": {
+    "packages.tsv": "bea66769283b76c9b61b2566768327d8bdf20925a3478853418938fb53fc0c07",
+    "guest-agent": "c544e120d35b4c927c4ec1f64657cb4447948a94e9d965e21d1954404ff829e5",
+    "busybox": "dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14",
+    "build-script.sh": "8246429da1832be783b3907eb4a7ae86619a66b02ef7cb73ab95db00d28db571",
+    "requested-package-pins.txt": "3f42505d74bcec8a93f5fcd7902ce2e3c1dd5919f61e7ba7c15fac5ba7cff815",
+    "build-inputs.sha256": "370b02c92505ef674b92faf9320c1086330828c19ce130924c2682b3d26f09d5",
+    "mke2fs-version.txt": "cb4f8159708288f3f4939b5a29518180279137a4757641df983e47792c936476",
+    "mke2fs-ldd.txt": "7a8bfc30d16c18174b836802093c38460bd08bf795d77a78ee754cf331a91c9b",
+    "mke2fs-libraries.json": "f206dca1d3bb17dd026a2ea531b222cb5de337677d77c5442bb8d849d84ab6fa",
+    "mke2fs-libraries.sha256": "b464fcb40d1fb73a1018fc797a560c2891f1541e48a642cca84477f334dd9d3d",
+    "mke2fs-host-packages.tsv": "3914c376036f5df6587acbbe6ac3385740aa294a2c2b769c6ecba420eb5ad569"
+  },
+  "qualified": false,
+  "reproducibility_verified": false
+}
