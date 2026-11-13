@@ -266,10 +266,18 @@ def main():
         end=time.monotonic()+45
         while time.monotonic()<end:
             after=inspect_node()
-            if after['ActiveState']=='active' and after['SubState']=='running' and int(after['MainPID']) not in (0,old_pid):break
+            if after['ActiveState']=='active' and after['SubState']=='running' and int(after['MainPID']) not in (0,old_pid):
+                # Type=simple may publish the child PID before exec/credential
+                # setup completes. Readiness still requires every identity guard.
+                try:
+                    new_pid=verify_owned(after)
+                except (RuntimeError,FileNotFoundError,ProcessLookupError):
+                    pass
+                else:
+                    break
             time.sleep(.1)
-        else:raise RuntimeError('Owned node did not restart automatically')
-        new_pid=verify_owned(after);restarts_after=int(after['NRestarts'])
+        else:raise RuntimeError('Owned node did not restart with its verified identity')
+        restarts_after=int(after['NRestarts'])
         attempt.update(new_pid=new_pid,restarts_after=restarts_after)
         require(restarts_after==restarts_before+1,'Unexpected automatic restart count')
         require(process.poll() is None and process.pid==gateway_before,'Gateway changed during node crash')
