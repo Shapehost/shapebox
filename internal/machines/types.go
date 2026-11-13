@@ -113,16 +113,3 @@ func (s TemplateSpec) Equal(other TemplateSpec) bool {
 	other.RuntimeProfile = nil
 	return s == other
 }
-
-// Equal compares immutable values while preserving nil versus explicit profiles.
-func (s TemplateSpec) Equal(other TemplateSpec) bool {
-	if (s.RuntimeProfile == nil) != (other.RuntimeProfile == nil) {
-		return false
-	}
-	if s.RuntimeProfile != nil && *s.RuntimeProfile != *other.RuntimeProfile {
-		return false
-	}
-	s.RuntimeProfile = nil
-	other.RuntimeProfile = nil
-	return s == other
-}
