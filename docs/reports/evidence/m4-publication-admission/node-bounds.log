@@ -1,0 +1,8 @@
+=== RUN   TestPublicationNodeBoundsAcrossProjects
+=== RUN   TestPublicationNodeBoundsAcrossProjects/pending
+=== RUN   TestPublicationNodeBoundsAcrossProjects/lifetime
+--- PASS: TestPublicationNodeBoundsAcrossProjects (2.37s)
+    --- PASS: TestPublicationNodeBoundsAcrossProjects/pending (0.93s)
+    --- PASS: TestPublicationNodeBoundsAcrossProjects/lifetime (1.44s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	3.385s

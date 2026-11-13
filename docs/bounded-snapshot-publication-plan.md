@@ -1,6 +1,6 @@
 # Bounded snapshot publication proposal
 
-Status: publication integration remains proposed. The pure manifest and streaming format foundation is implemented and source-tested as described in the [format report](reports/m4-snapshot-publication-format-2026-11-13.md). Local paired snapshots passed bounded actual acceptance and merged in [PR #65](reports/m4-local-paired-snapshots-2026-11-13.md). Their `local_ready` state must remain distinct from remote durability. P0-11 in [prerequisites](prerequisites.md) still lacks a qualified isolated object-store namespace; this proposal authorizes no purchase, production deployment or use of unrelated storage.
+Status: the bounded format, publication engine, S3 adapter and same-VM fixture are implemented and verified in [PR #67](https://github.com/ccycv/agents-cloud/pull/67); see the [acceptance report](reports/m4-snapshot-publication-engine-2026-11-13.md). Local paired snapshots passed bounded actual acceptance in PR #65. Durable admission and source-reference accounting are the current implementation work. Worker/helper integration remains proposed below; no snapshot is marked off-host durable. P0-11 still lacks a qualified independent namespace. This proposal authorizes no purchase, production deployment or use of unrelated storage.
 
 ## Source boundary and first deliverable
 

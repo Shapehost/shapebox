@@ -52,6 +52,11 @@ func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
 		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(disk_mib),0) FROM snapshot_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&snapshots)
 		q.DiskMiB += snapshots
 	}
+	if e == nil {
+		var staging int64
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(staging_mib),0) FROM snapshot_publication_reservations WHERE `+column+`=$1 AND staging_released_at IS NULL`, key).Scan(&staging)
+		q.DiskMiB += staging
+	}
 	return q, e
 }
 func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Capacity) error {

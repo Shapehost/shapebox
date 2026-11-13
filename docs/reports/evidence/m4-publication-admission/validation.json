@@ -1,0 +1,21 @@
+{
+  "product_revision": "6bb6bf8c98f4cf74d3eb3f8cd2a47460e9e2f11f",
+  "go_version": "1.27.3",
+  "postgresql_version": "16.15",
+  "focused_publication_snapshot_race_seconds": 18.964,
+  "migration_race_seconds": 14.291,
+  "remaining_lifecycle_test_functions": 80,
+  "remaining_lifecycle_race_seconds": 116.491,
+  "cross_project_node_bounds_race_seconds": 3.385,
+  "final_all_publication_race_seconds": 14.479,
+  "vet": "passed",
+  "linux_cmd_builds": "passed",
+  "matching_source_files": 521,
+  "parent_current_comparison": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  },
+  "runtime_upload_enabled": false,
+  "schema_scope": "disposable PostgreSQL schemas only"
+}
