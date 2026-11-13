@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "epoch": 1794355200,
+  "allocated_inodes": 5090,
+  "normalized_inodes": 5081,
+  "image_before_sha256": "bc519842c1abda68dfa433b2db90844f8bfb961036d4c1ebeb0cea7e845d2b42",
+  "image_after_sha256": "5bdde407ffd714aec06ee502fba7f1fb2364b6610410bdaf558430de76a5496a",
+  "preserved_bytes_sha256": "c752febb663acec280686c46103fc6b4997491deea0906fb0077e9349b1df4a0",
+  "tools": {
+    "debugfs": "1e83118cc9582afcad2711fbb7f40f56668adccb386d988cb6d9ad5c2d001049",
+    "e2fsck": "c69c6315f602d389821b3a1dab1308618616259400f2cf5d997243c4a83c284c"
+  },
+  "fsck_clean": true,
+  "kbytes_written_before": 153537,
+  "kbytes_written_after": 154781,
+  "reproducibility_verified": false
+}
