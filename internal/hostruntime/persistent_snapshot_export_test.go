@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 	"os"
 	"path/filepath"
@@ -104,7 +105,7 @@ func TestSnapshotExportLookupAndMissingReleaseDoNotMutate(t *testing.T) {
 	if _, ok, e := f.LookupSnapshotExport(ctx, c); ok || e != nil {
 		t.Fatal(ok, e)
 	}
-	d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "canceled"}
+	d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "verified", ManifestSHA256: strings.Repeat("e", 64)}
 	if _, e := f.ReleaseSnapshotExport(ctx, c, d); e == nil {
 		t.Fatal("missing release")
 	}
@@ -192,5 +193,131 @@ func TestSnapshotExportCorruptJournalsKeepDeletionFenced(t *testing.T) {
 				t.Fatal("corruption released deletion fence", err)
 			}
 		})
+	}
+}
+
+func TestSnapshotExportAbsentCancellationIsAtomicTerminalAcrossRestart(t *testing.T) {
+	c := exportTestCommand()
+	workspace := t.TempDir()
+	f := &PersistentFleet{p: Profile{Workspace: workspace}}
+	d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "canceled"}
+	// Another export's active reader must remain untouched: this identity has
+	// never held a source lease and its terminal tombstone cannot release one.
+	lease := make(chan struct{})
+	f.exportLease = lease
+	got, err := f.ReleaseSnapshotExport(context.Background(), c, d)
+	if err != nil || got.State != "released" || f.exportLease != lease {
+		t.Fatal(got, err)
+	}
+	select {
+	case <-lease:
+		t.Fatal("closed another export lease")
+	default:
+	}
+	entries, err := os.ReadDir(filepath.Join(workspace, "snapshot-exports"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != c.PublicationID+".canceled-before-begin.json" {
+		t.Fatal(entries, err)
+	}
+	if _, err = os.Stat(filepath.Join(workspace, "paired-snapshots")); !os.IsNotExist(err) {
+		t.Fatal("created source state", err)
+	}
+	restarted := &PersistentFleet{p: f.p}
+	replay, err := restarted.ReleaseSnapshotExport(context.Background(), c, d)
+	if err != nil || replay.Decision.SHA256() != d.SHA256() {
+		t.Fatal(replay, err)
+	}
+	if _, err = restarted.BeginSnapshotExport(context.Background(), c); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("late Begin", err)
+	}
+	if _, err = restarted.AcquireSnapshotExportChunk(context.Background(), c, "root", 0); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("late read", err)
+	}
+	if err = snapshotExportReferencesAbsent(workspace, c.SnapshotID); err != nil {
+		t.Fatal("tombstone retained source ref", err)
+	}
+	if used, err := restarted.exportUsage(); err != nil || used != 0 {
+		t.Fatal(used, err)
+	}
+	changed := c
+	changed.BackendID = "different"
+	if _, _, err = restarted.LookupSnapshotExport(context.Background(), changed); !errors.Is(err, ErrProfileConflict) {
+		t.Fatal("changed command", err)
+	}
+	verified := d
+	verified.Outcome = "verified"
+	verified.ManifestSHA256 = strings.Repeat("e", 64)
+	if _, err = restarted.ReleaseSnapshotExport(context.Background(), c, verified); !errors.Is(err, ErrProfileConflict) {
+		t.Fatal("changed decision", err)
+	}
+}
+
+func TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState(t *testing.T) {
+	for _, kind := range []string{"expired", "unsafe-directory", "operation-collision", "mixed-history"} {
+		t.Run(kind, func(t *testing.T) {
+			c := exportTestCommand()
+			workspace := t.TempDir()
+			f := &PersistentFleet{p: Profile{Workspace: workspace}}
+			d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "canceled"}
+			ctx := context.Background()
+			switch kind {
+			case "expired":
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			case "unsafe-directory":
+				if err := os.Mkdir(filepath.Join(workspace, "snapshot-exports"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "operation-collision":
+				other := c
+				other.PublicationID = strings.Repeat("f", 32)
+				if err := writeExport(workspace, ExportStatus{Version: 1, Command: other, CommandSHA256: other.SHA256(), State: "preparing"}); err != nil {
+					t.Fatal(err)
+				}
+			case "mixed-history":
+				if _, err := f.ReleaseSnapshotExport(ctx, c, d); err != nil {
+					t.Fatal(err)
+				}
+				if err := writeExport(workspace, ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "preparing"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.ReleaseSnapshotExport(ctx, c, d); err == nil {
+				t.Fatal("accepted", kind)
+			}
+			if kind == "expired" {
+				if _, err := os.Stat(filepath.Join(workspace, "snapshot-exports")); !os.IsNotExist(err) {
+					t.Fatal("expired call mutated", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSnapshotExportAbsentCancellationRetainedIdentityBound(t *testing.T) {
+	workspace := t.TempDir()
+	f := &PersistentFleet{p: Profile{Workspace: workspace}}
+	dir, err := exportDirectory(workspace, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1024; i++ {
+		c := exportTestCommand()
+		c.PublicationID = fmt.Sprintf("%032x", i)
+		c.OperationID = fmt.Sprintf("%032x", i+2048)
+		d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "canceled"}
+		s := ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &d}
+		if err = snapshotWrite(dir, c.PublicationID+".canceled-before-begin.json", s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := exportTestCommand()
+	d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "canceled"}
+	if _, err = f.ReleaseSnapshotExport(context.Background(), c, d); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("bound bypass", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1024 {
+		t.Fatal(len(entries), err)
 	}
 }

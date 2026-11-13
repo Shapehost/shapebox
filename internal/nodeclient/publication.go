@@ -78,7 +78,7 @@ func (c *Client) publicationLookup(ctx context.Context, runtime PublicationRunti
 	defer cancel()
 	return runtime.Lookup(call, socket, command)
 }
-func (c *Client) flushPublication(ctx context.Context, s publicationState, settings publicationBackendSettings, runtime PublicationRuntime, socket string) error {
+func (c *Client) flushPublicationSuccess(ctx context.Context, s publicationState, settings publicationBackendSettings, runtime PublicationRuntime, socket string) error {
 	if s.Released != nil {
 		return nil
 	}
@@ -277,6 +277,9 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	if handled, err := c.nextPublicationCancellation(ctx, records, node, runtime, socket); err != nil || handled {
+		return err
+	}
 	ids := make([]string, 0, len(records))
 	for id := range records {
 		ids = append(ids, id)
@@ -288,7 +291,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 			if s.Command.NodeID != node {
 				return errors.New("publication node identity changed")
 			}
-			if s.Released == nil && (s.Result != nil) == resultFirst {
+			if s.Released == nil && s.CancelReleased == nil && (s.Result != nil) == resultFirst {
 				return c.flushPublication(ctx, s, settings, runtime, socket)
 			}
 		}

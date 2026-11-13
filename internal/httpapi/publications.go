@@ -93,7 +93,11 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 	return true
 }
 func isNodePublicationRoute(path string) bool {
-	return path == "/v1/nodes/publications/next" || path == "/v1/nodes/publications/authorize" || path == "/v1/nodes/publications/complete" || path == "/v1/nodes/publications/released"
+	switch path {
+	case "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released":
+		return true
+	}
+	return false
 }
 func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request) bool {
 	if !isNodePublicationRoute(r.URL.Path) {
@@ -105,6 +109,60 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 	}
 	leaf := r.TLS.PeerCertificates[0]
 	switch r.URL.Path {
+	case "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get":
+		var v machines.PublicationCancellation
+		var found bool
+		var e error
+		if r.URL.Path == "/v1/nodes/publications/cancellation-next" {
+			var in struct{}
+			if !decodeFile(w, r, &in) {
+				return true
+			}
+			v, found, e = h.machines.NextPublicationCancellation(r.Context(), leaf)
+		} else {
+			var in struct {
+				PublicationID string `json:"publication_id"`
+				CommandSHA256 string `json:"command_sha256"`
+			}
+			if !decodeFile(w, r, &in) {
+				return true
+			}
+			v, found, e = h.machines.GetPublicationCancellation(r.Context(), leaf, in.PublicationID, in.CommandSHA256)
+		}
+		if e != nil {
+			machineError(w, e)
+		} else {
+			var cancellation *machines.PublicationCancellation
+			if found {
+				cancellation = &v
+			}
+			writeJSON(w, 200, map[string]any{"cancellation": cancellation})
+		}
+	case "/v1/nodes/publications/drained":
+		var in machines.PublicationCancellation
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompletePublicationDrain(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
+		}
+	case "/v1/nodes/publications/cancellation-released":
+		var in struct {
+			Cancellation machines.PublicationCancellation `json:"cancellation"`
+			Receipt      hostruntime.ExportStatus         `json:"receipt"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompletePublicationCancellationRelease(r.Context(), leaf, in.Cancellation, in.Receipt)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
+		}
 	case "/v1/nodes/publications/next":
 		var in struct{}
 		if !decodeFile(w, r, &in) {

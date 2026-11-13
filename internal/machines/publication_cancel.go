@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// CancelPublication can release only an admission that has NEVER dispatched.
-// Future dispatch must atomically set dispatch_started_at under the same node,
-// snapshot and publication locks before handing any authority to a worker.
+// CancelPublication releases undispatched admissions synchronously. Dispatched
+// admissions are fenced and retain their holds until drain and helper release.
 func (s *Store) CancelPublication(ctx context.Context, actor, project, publication, key string) (SnapshotPublication, bool, error) {
 	var empty SnapshotPublication
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
@@ -59,7 +58,7 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 	if e != nil {
 		return empty, false, e
 	}
-	if p.State != "pending" || p.DispatchStartedAt != nil {
+	if p.State != "pending" {
 		return empty, false, ErrConflict
 	}
 	var operationState string
@@ -67,7 +66,7 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 	if e = tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR UPDATE`, p.OperationID).Scan(&operationState, &revision); e != nil {
 		return empty, false, e
 	}
-	if operationState != "pending" || revision != 0 {
+	if (p.DispatchStartedAt == nil && (operationState != "pending" || revision != 0)) || (p.DispatchStartedAt != nil && (operationState != "running" || revision != 1)) {
 		return empty, false, ErrConflict
 	}
 	op, e := id()
@@ -79,6 +78,13 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 		return empty, false, e
 	}
 	now = now.UTC()
+	if p.DispatchStartedAt != nil {
+		p, e = requestPublicationCancellation(ctx, tx, p, op, key, raw, h, now)
+		if e != nil {
+			return empty, false, e
+		}
+		return p, false, tx.Commit()
+	}
 	p.State = "canceled"
 	p.CanceledAt = &now
 	p.CancelOperationID = op

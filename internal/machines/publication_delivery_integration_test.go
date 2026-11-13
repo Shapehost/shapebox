@@ -31,9 +31,6 @@ func TestPublicationDispatchVerifiedReleaseRetainsRemoteCharge(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT p.dispatch_started_at IS NOT NULL,o.revision FROM snapshot_publications p JOIN operations o ON o.id=p.operation_id WHERE p.id=$1`, p.ID).Scan(&marker, &revision); e != nil || !marker || revision != 1 {
 		t.Fatal("dispatch not durable", marker, revision, e)
 	}
-	if _, _, e = s.CancelPublication(ctx, "operator", "project", p.ID, "late-cancel"); !errors.Is(e, ErrConflict) {
-		t.Fatal("dispatched cancel", e)
-	}
 	for _, scope := range []string{executiongrant.SnapshotExportBeginScope, executiongrant.SnapshotExportReadScope} {
 		a, e := s.AuthorizePublication(ctx, cert, p.ID, c.SHA256(), scope, backend)
 		if e != nil {
@@ -62,6 +59,9 @@ func TestPublicationDispatchVerifiedReleaseRetainsRemoteCharge(t *testing.T) {
 	v, replayed, e := s.CompletePublication(ctx, cert, result)
 	if e != nil || replayed || v.State != "verified" || !v.ValidFor(*c) {
 		t.Fatal("verified", v, e)
+	}
+	if _, _, e = s.CancelPublication(ctx, "operator", "project", p.ID, "late-cancel"); !errors.Is(e, ErrConflict) {
+		t.Fatal("verified result overridden by cancellation", e)
 	}
 	if _, replayed, e = s.CompletePublication(ctx, cert, result); e != nil || !replayed {
 		t.Fatal("result replay", e)
