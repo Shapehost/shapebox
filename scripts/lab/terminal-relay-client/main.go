@@ -5,8 +5,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +21,10 @@ import (
 	"time"
 )
 
-type config struct{ Origin, CA, Password, Project, Machine, Email string }
+type config struct {
+	Origin, CA, Password, Project, Machine, Email string
+	GatewayCrash                                  bool
+}
 type client struct {
 	cfg  config
 	http *http.Client
@@ -122,6 +127,10 @@ func main() {
 	defer cancel()
 	fixtureStage = "login"
 	c := login(cfg, ctx)
+	if cfg.GatewayCrash {
+		gatewayCrash(ctx, c, scan)
+		return
+	}
 	fixtureStage = "create"
 	base := "/v1/projects/" + cfg.Project + "/machines/" + cfg.Machine + "/terminals"
 	created := c.request(base, map[string]any{"key": "lab-terminal-relay", "open_spec": map[string]int{"rows": 24, "cols": 80, "idle_timeout_ms": 60000, "max_lifetime_ms": 600000}}, 202)
@@ -233,4 +242,137 @@ func main() {
 		must(errors.New("old incarnation accepted"))
 	}
 	fmt.Println(`{"stage":"after_restart","completed":true,"old_incarnation_denied":true}`)
+}
+
+func waitSignal(ctx context.Context, scan *bufio.Scanner, want string) {
+	done := make(chan bool, 1)
+	go func() { done <- scan.Scan() && scan.Text() == want }()
+	select {
+	case ok := <-done:
+		if !ok {
+			panic("unexpected fixture signal")
+		}
+	case <-ctx.Done():
+		panic("fixture signal timeout")
+	}
+}
+func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
+	fixtureStage = "gateway_create"
+	base := "/v1/projects/" + c.cfg.Project + "/machines/" + c.cfg.Machine + "/terminals"
+	var random [16]byte
+	_, e := rand.Read(random[:])
+	must(e)
+	nonce := hex.EncodeToString(random[:])
+	marker := "gateway-crash-" + nonce
+	created := c.request(base, map[string]any{"key": nonce, "open_spec": map[string]int{"rows": 24, "cols": 80, "idle_timeout_ms": 600000, "max_lifetime_ms": 900000}}, 202)
+	id := created["terminal"].(map[string]any)["id"].(string)
+	path := base + "/" + id
+	ticket := func() string {
+		return c.request(path+"/tickets", map[string]string{"mode": "control"}, 201)["ticket"].(string)
+	}
+	w := c.attach(path, ticket())
+	defer func() { w.CloseNow() }()
+	opened := read(ctx, w)
+	if opened["status"] != "running" || opened["session_id"] != id {
+		panic("original shell unavailable")
+	}
+	epoch := opened["agent_epoch"].(string)
+	seq := uint64(opened["next_sequence"].(float64))
+	cursor := uint64(0)
+	exchange := func(frame any) map[string]any { send(ctx, w, frame); return read(ctx, w) }
+	input := func(command string) {
+		r := exchange(map[string]any{"op": "input", "sequence": seq, "data": []byte(command)})
+		if r["status"] != "running" || r["next_sequence"] != float64(seq+1) {
+			panic("input not acknowledged")
+		}
+		seq++
+	}
+	await := func(marker string) {
+		deadline := time.Now().Add(15 * time.Second)
+		var output []byte
+		for time.Now().Before(deadline) {
+			r := exchange(map[string]any{"op": "read", "cursor": cursor, "max_bytes": 4096})
+			if r["status"] != "running" {
+				panic("shell stopped")
+			}
+			cursor = uint64(r["next_offset"].(float64))
+			if raw, ok := r["data"].(string); ok {
+				b, _ := json.Marshal(raw)
+				var data []byte
+				must(json.Unmarshal(b, &data))
+				output = append(output, data...)
+			}
+			if bytes.Contains(bytes.ReplaceAll(output, []byte("\r\n"), []byte("\n")), []byte(marker)) {
+				return
+			}
+			if len(output) > 65536 {
+				panic("output exceeded bound")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		panic("marker absent")
+	}
+	fixtureStage = "gateway_setup"
+	input("stty -echo; cd /data; export GATEWAY_CRASH_TEST=preserved; test ! -e " + marker + " && printf '\\122\\105\\101\\104\\131\\012'\n")
+	await("READY\n")
+	pending := map[string]any{"op": "input", "sequence": seq, "data": []byte("printf x >> " + marker + "\n")}
+	fixtureStage = "gateway_send"
+	send(ctx, w, pending) // Deliberately do not consume this mutation's response.
+	fmt.Println(`{"stage":"mutation_sent_unacknowledged","completed":true}`)
+	fixtureStage = "gateway_wait_restart"
+	waitSignal(ctx, scan, "gateway-restarted")
+	w.CloseNow()
+	fixtureStage = "gateway_reconnect"
+	w = c.attach(path, ticket())
+	opened = read(ctx, w)
+	if opened["status"] != "running" || opened["session_id"] != id || opened["agent_epoch"] != epoch {
+		panic("original identity not recovered")
+	}
+	if !recoverySequence(opened["next_sequence"], seq) {
+		panic("pending sequence cannot recover")
+	}
+	fixtureStage = "gateway_exact_replay"
+	replayed := exchange(pending)
+	if replayed["session_id"] != id || replayed["agent_epoch"] != epoch {
+		panic("replay identity mismatch")
+	}
+	outcome := "unknown"
+	confirmed := false
+	if replayed["status"] == "running" {
+		if replayed["next_sequence"] != float64(seq+1) {
+			panic("replay sequence mismatch")
+		}
+		seq++
+		fixtureStage = "gateway_marker"
+		input("test \"$PWD\" = /data && test \"$GATEWAY_CRASH_TEST\" = preserved && test \"$(wc -c < " + marker + ")\" = 1 && printf '\\117\\116\\103\\105\\012'\n")
+		await("ONCE\n")
+		outcome = "exactly_once"
+		confirmed = true
+		r := exchange(map[string]any{"op": "close"})
+		if r["status"] != "closed" {
+			panic("close unconfirmed")
+		}
+	} else if replayed["status"] != "unknown" || replayed["error_code"] != "outcome_unknown" {
+		panic("unexpected replay outcome")
+	}
+	w.CloseNow()
+	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"stage": "gateway_recovery", "completed": true, "outcome": outcome, "same_epoch": true, "same_shell": confirmed, "exact_replay_once": true, "no_replacement": true, "marker_exactly_once": confirmed}))
+	fixtureStage = "gateway_wait_cold"
+	waitSignal(ctx, scan, "restart-complete")
+	fixtureStage = "gateway_cold_incarnation"
+	r, e := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.Origin+path, nil)
+	must(e)
+	r.Header.Set("Origin", c.cfg.Origin)
+	response, e := c.http.Do(r)
+	must(e)
+	defer response.Body.Close()
+	if response.StatusCode != 409 {
+		panic("stale incarnation accepted")
+	}
+	fmt.Println(`{"stage":"after_restart","completed":true,"old_incarnation_denied":true}`)
+}
+
+func recoverySequence(value any, pending uint64) bool {
+	n, ok := value.(float64)
+	return ok && pending > 0 && pending < 1<<53 && (n == float64(pending) || n == float64(pending+1))
 }
