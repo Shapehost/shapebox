@@ -55,17 +55,18 @@ def main():
     parser.add_argument('--guest-pty',action='store_true')
     parser.add_argument('--terminal-relay',action='store_true')
     parser.add_argument('--browser-terminal',action='store_true')
+    parser.add_argument('--terminal-gateway-crash',action='store_true')
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
     parser.add_argument('--checkpoint')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay or --browser-terminal')
+        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal or --terminal-gateway-crash')
         options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
-    if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay and --browser-terminal are mutually exclusive')
-    if (options.terminal_relay or options.browser_terminal) and not options.linux_product_candidate:parser.error('--terminal-relay/--browser-terminal requires --linux-product-candidate')
+    if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal and --terminal-gateway-crash are mutually exclusive')
+    if (options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash) and not options.linux_product_candidate:parser.error('--terminal-relay/--browser-terminal/--terminal-gateway-crash requires --linux-product-candidate')
     if options.guest_files_api and not options.linux_product_candidate:parser.error('--guest-files-api requires --linux-product-candidate')
     if options.managed_forwarding_reboot=='resume':
         require(options.checkpoint,'Resume requires an owned checkpoint')
@@ -173,7 +174,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal else []),
+        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash else []),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -185,6 +186,36 @@ def main():
                 pass
             time.sleep(.1)
         raise RuntimeError('Control plane readiness timeout')
+
+    def restart_gateway():
+        # Only this fixture's live Popen child is eligible for the crash. Never
+        # locate a target by name, kill a process group, or restart a host unit.
+        require(options.terminal_gateway_crash, 'Gateway crash mode is not enabled')
+        require('gateway_crash_process' not in result, 'Owned gateway crash already attempted')
+        require(process is not None and process.poll() is None, 'Owned gateway is not live')
+        before_config=hashlib.sha256((work/'server.json').read_bytes()).digest()
+        def owned_pid(unit):
+            value=int(subprocess.check_output(['systemctl','show',unit,'--property=MainPID','--value'],text=True,timeout=5))
+            require(value>0, 'Owned runtime service is absent')
+            return value
+        before_node=owned_pid('agents-cloud-node.service')
+        before_helper=owned_pid('agents-cloud-helper.service')
+        old_pid=process.pid
+        attempt={'old_pid':old_pid,'stage':'killing_owned_gateway','completed':False}
+        result['gateway_crash_process']=attempt
+        process.kill()
+        old_exit=process.wait(timeout=5)
+        attempt.update(old_exit_code=old_exit,stage='starting_replacement')
+        require(old_exit==-9, 'Owned gateway did not exit from SIGKILL')
+        launch()
+        attempt['new_pid']=process.pid
+        require(process.pid!=old_pid and process.poll() is None, 'Gateway replacement identity invalid')
+        require(hashlib.sha256((work/'server.json').read_bytes()).digest()==before_config, 'Gateway configuration changed')
+        require(owned_pid('agents-cloud-node.service')==before_node and owned_pid('agents-cloud-helper.service')==before_helper, 'Runtime services restarted during gateway crash')
+        attempt.update(completed=True,stage='replacement_ready')
+        return dict(old_pid=old_pid,new_pid=process.pid,old_exit_code=old_exit,
+                    old_process_killed=True,replacement_ready=True,same_config=True,
+                    node_process_preserved=True,helper_process_preserved=True)
 
     def stop():
         if process is not None and process.poll() is None:
@@ -370,7 +401,7 @@ def main():
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None)
             result['passed']=True
             return
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
