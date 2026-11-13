@@ -1,14 +1,28 @@
 # Local paired offline snapshots — 13 November 2026
 
-The local snapshot and restore slice is implemented on `codex/local-paired-snapshots`. Focused and full machines source checks, historical-receipt recovery checks, vet, binary builds and deterministic initrd comparison passed as listed below. **The first actual run failed during capture; snapshot/restore acceptance remains open.** This report grants no completed M4 milestone or off-host durability credit.
+The local snapshot and restore slice is implemented on `codex/local-paired-snapshots`. Focused and full machines source checks, historical-receipt recovery checks, vet, binary builds and deterministic initrd comparison passed as listed below. **Three actual attempts failed: two distinct profile-identity checks blocked capture, and one intervening attempt failed a pre-capture package download. Snapshot/restore acceptance remains open.** This report grants no completed M4 milestone or off-host durability credit.
 
 The prerequisite graceful shutdown increment merged in [PR #64](https://github.com/ccycv/agents-cloud/pull/64) as `fe6a849`. Its corrected run `b273ea63c04b` passed with cleanup, 468 matching source hashes, unforced exit-0 shutdown, paired ext4 clean-state evidence and cold-start readback. See the [graceful shutdown report](m2-graceful-guest-shutdown-2026-11-13.md), which retains the earlier failed attempt. Filesystem clean-state evidence does not establish application transaction consistency.
 
 ## First actual attempt: capture timeout
 
-Run [`service-split-91fb04d89214`](evidence/m4-local-paired-snapshots/service-split-91fb04d89214.json), source `beae4e3`, failed in 500.760553 seconds with `Snapshot did not become ready`. Cleanup was verified, and [500 source hashes](evidence/m4-local-paired-snapshots/service-split-91fb04d89214-source-sha256.json) were collected. The run established clean source shutdown with exit 0 and both filesystem proofs, with the peer preserved. It did **not** establish a ready snapshot, fork, identity-reset acceptance or restored data. Review confirmed an authority-digest mismatch: control-plane `snapshot.go` populated `QualifiedProfileSHA256` from the stopped owner profile (`3b1b316…`) rather than the qualified base profile (`27fa0161…`). The helper therefore rejected dispatch before the snapshot manager. A correction and regression are in progress; the failed run is retained.
+Run [`service-split-91fb04d89214`](evidence/m4-local-paired-snapshots/service-split-91fb04d89214.json), source `beae4e3`, failed in 500.760553 seconds with `Snapshot did not become ready`. Cleanup was verified, and [500 source hashes](evidence/m4-local-paired-snapshots/service-split-91fb04d89214-source-sha256.json) were collected. The run established clean source shutdown with exit 0 and both filesystem proofs, with the peer preserved. It did **not** establish a ready snapshot, fork, identity-reset acceptance or restored data. Review confirmed an authority-digest mismatch: control-plane `snapshot.go` populated `QualifiedProfileSHA256` from the stopped owner profile (`3b1b316…`) rather than the qualification-lane profile (`27fa0161…`). The helper therefore rejected dispatch before the snapshot manager. A correction and regression are in progress; the failed run is retained.
 
 The current parent comparison from 18:22:22.400304 to 18:31:01.365601 UTC found identical containers, services and firewall digest. The [comparison receipt](evidence/m4-local-paired-snapshots/service-split-91fb04d89214-parent-preservation.json) retains both compared values. This is current-interval preservation, not restoration of older historical baselines.
+
+## Second actual attempt: package download timeout
+
+Run [`service-split-e2eb7eba7ed2`](evidence/m4-local-paired-snapshots/service-split-e2eb7eba7ed2.json), corrected source `6905cd1`, failed before capture after 221.504436 seconds. Exec 15 timed out downloading the roughly 15 MB noble/universe index at its 30-second bound; its result was completed with exit code -1. The preceding main-index update succeeded in approximately 12 seconds. Cleanup and 500 source hashes were verified. This attempt does not qualify the profile-digest correction at runtime.
+
+The [parent comparison](evidence/m4-local-paired-snapshots/service-split-e2eb7eba7ed2-parent-preservation.json) found identical current containers, services and firewall digest. A fresh same-source fixture run is planned for the bounded download failure; this is not automatic retry of an uncertain guest command. Both failed attempts remain evidence, and snapshot/fork acceptance remains open.
+
+## Third actual attempt: host qualification-lane mismatch
+
+Run [`service-split-b61023837b55`](evidence/m4-local-paired-snapshots/service-split-b61023837b55.json) failed capture readiness after 533.697162 seconds, with cleanup and 500 source hashes verified. The corrected command carried the qualification-lane digest and passed helper authorization. Host snapshot validation then incorrectly compared that digest with the fleet base profile. These are distinct from the stopped owner's profile digest involved in the first failure.
+
+The [live diagnostic](evidence/m4-local-paired-snapshots/service-split-b61023837b55-live-diagnostic.json) checked entries/history, stop digest, absent resources, lineage and sealed 2 GiB root/1 GiB data successfully in 1.411 seconds, isolating the profile comparison mismatch. It is not ready-snapshot or fork evidence. The host qualification-lane regression passed in 3.368 seconds with vet in the diagnostic copy; full affected host/helper tests and three binary builds are running before another actual attempt.
+
+The [third parent comparison](evidence/m4-local-paired-snapshots/service-split-b61023837b55-parent-preservation.json) found identical current containers, services and firewall digest. No snapshot-ready, restore or identity-reset runtime qualification is credited yet.
 
 ## Implemented scope
 
@@ -60,3 +74,5 @@ Off-host object upload, checksum verification and manifest-last publication, ind
 ## Capture correction under validation
 
 The corrected control-plane command reads the qualified base profile from the exact current node generation before admission. Fresh authorization rechecks that binding; historical receipt completion still does not require fresh qualification. Regression fixtures now use distinct base and owner profiles and cover missing or changed qualification profiles. The same correction adds a node-wide lifetime admission bound of 512 snapshot identities, including deleted tombstones, under the node lock. Concurrent admissions from different projects cannot oversubscribe the final slot, and exact replay and authorization of the admitted final slot remain possible. Focused PostgreSQL snapshot race tests passed in 7.687 s; integration-tag vet and the control-plane rebuild passed. Another actual attempt remains required.
+
+The qualification-lane correction passed the full host runtime and helper race suites in 6.694 s and 6.496 s, respectively. Vet passed and node-agent, vmctl and control-plane binaries rebuilt. The next actual run will use that corrected revision.

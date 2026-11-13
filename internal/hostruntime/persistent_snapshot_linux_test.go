@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -213,5 +214,52 @@ func TestSnapshotLookupHistoricalExactTerminalOnly(t *testing.T) {
 	}
 	if _, _, e = f.LookupSnapshot(ctx, del); e == nil {
 		t.Fatal("resurrected disk accepted as deleted")
+	}
+}
+
+func TestSnapshotCaptureUsesQualificationLaneProfile(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "qualification-lane"}[enabled], func(t *testing.T) {
+			f := fleetTestFixture(t)
+			if enabled {
+				p := f.p
+				p.Workspace = filepath.Join(f.p.Workspace, "qualification")
+				p.PersistentNetworkMode = "restricted_ipv4_egress"
+				f.qualification = &qualificationLane{profile: p}
+			}
+			id := strings.Repeat("1", 32)
+			entry := fleetTestRoute(t, f, id, id)
+			owner := f.managers[id]
+			fleetTestTerminal(t, owner, entry, true)
+			c := snapshotTestRecord().Command
+			c.SourceStartOperationID = id
+			c.DiskOwnerOperationID = id
+			c.SourceStartCommandSHA256 = entry.CommandSHA256
+			c.KernelSHA256 = f.p.Kernel.SHA256
+			c.RootFSSHA256 = f.p.RootFS.SHA256
+			c.DataDiskSHA256 = f.p.DataDisk.SHA256
+			c.InitrdSHA256 = profileInitrdHash(f.p)
+			want := profileHash(f.p)
+			wrong := []string{profileHash(owner.p)}
+			if enabled {
+				want = profileHash(f.qualification.profile)
+				wrong = append(wrong, profileHash(f.p))
+			}
+			for _, hash := range wrong {
+				if hash == want {
+					t.Fatal("fixture profiles must differ")
+				}
+				c.QualifiedProfileSHA256 = hash
+				if _, e := f.Snapshot(context.Background(), c); !errors.Is(e, ErrProfileConflict) {
+					t.Fatal("non-qualified profile accepted", e)
+				}
+			}
+			c.QualifiedProfileSHA256 = want
+			// Correct qualification must pass the profile gate. The intentionally
+			// proofless terminal owner is then refused by the shutdown safety gate.
+			if _, e := f.Snapshot(context.Background(), c); !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatal("qualified profile did not reach shutdown validation", e)
+			}
+		})
 	}
 }

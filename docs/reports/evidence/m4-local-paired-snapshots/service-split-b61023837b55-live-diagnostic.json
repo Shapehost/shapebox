@@ -1,0 +1,25 @@
+{
+  "scope": "focused diagnostic, not snapshot acceptance",
+  "source_revision": "6905cd1",
+  "source_copy": "separate diagnostic checkout; active fixture source unchanged",
+  "elapsed_seconds": 1.411,
+  "checks": {
+    "fleet_entries_valid": true,
+    "command_qualified_profile_differs_from_fleet_base": true,
+    "source_stopped_observation_valid": true,
+    "shutdown_digest_matches_command": true,
+    "source_runtime_resources_absent": true,
+    "source_not_deleted": true,
+    "restart_lineage_valid": true,
+    "source_pair_ownership_clean_filesystems_and_hashes_valid": true
+  },
+  "root": {
+    "bytes": 2147483648,
+    "sha256": "d40f2d9c8558d7eee5f689b69fbd38e0063758ddb0bb3c694ff222b9ace5d1f7"
+  },
+  "data": {
+    "bytes": 1073741824,
+    "sha256": "ff744f9448f3162fcd5dae4ebc5d81f21f00eeaa612b20aa89b695c775ca6b2b"
+  },
+  "mutations": "read-only opens and fsync of exact stopped source files; no capture, process action, or active source edits"
+}

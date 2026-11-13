@@ -242,8 +242,14 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	if e != nil {
 		return zero, e
 	}
+	// Service-split qualification runs in its own smoke lane. Its profile
+	// differs from both the fleet routing profile and each tenant owner profile.
+	qualifiedProfile := f.p
+	if f.qualification != nil {
+		qualifiedProfile = f.qualification.profile
+	}
 	entry, ok := entries[c.SourceStartOperationID]
-	if !ok || entry.Owner != c.DiskOwnerOperationID || entry.CommandSHA256 != c.SourceStartCommandSHA256 || !sameRuntimeProfile(entry.RuntimeProfile, c.RuntimeProfile) || entry.RuntimeProfileSHA256 != c.RuntimeProfileSHA256 || c.KernelSHA256 != f.p.Kernel.SHA256 || c.RootFSSHA256 != f.p.RootFS.SHA256 || c.DataDiskSHA256 != f.p.DataDisk.SHA256 || c.InitrdSHA256 != profileInitrdHash(f.p) || c.QualifiedProfileSHA256 != profileHash(f.p) {
+	if !ok || entry.Owner != c.DiskOwnerOperationID || entry.CommandSHA256 != c.SourceStartCommandSHA256 || !sameRuntimeProfile(entry.RuntimeProfile, c.RuntimeProfile) || entry.RuntimeProfileSHA256 != c.RuntimeProfileSHA256 || c.KernelSHA256 != f.p.Kernel.SHA256 || c.RootFSSHA256 != f.p.RootFS.SHA256 || c.DataDiskSHA256 != f.p.DataDisk.SHA256 || c.InitrdSHA256 != profileInitrdHash(f.p) || c.QualifiedProfileSHA256 != profileHash(qualifiedProfile) {
 		return zero, ErrProfileConflict
 	}
 	_, _, resources, e := f.resourceUsage(entries)
