@@ -1,3 +1,3 @@
 # Local paired snapshot evidence
 
-The first actual attempt `service-split-91fb04d89214` failed capture readiness with cleanup verified. Its result, 500 source hashes and exact current parent comparison are retained here. No ready snapshot or fork acceptance is credited. See the [report](../../m4-local-paired-snapshots-2026-11-13.md) for passing source checks and remaining gates.
+Final run `service-split-80ec2c1870a1` at `42dbda5` passed in 635.491263 seconds with cleanup, 500 source hashes and unchanged current parent containers/services/firewall. Three failed attempts remain retained separately. The [report](../../m4-local-paired-snapshots-2026-11-13.md) defines the bounded local-ready scope; this is not off-host durability or full milestone acceptance.
