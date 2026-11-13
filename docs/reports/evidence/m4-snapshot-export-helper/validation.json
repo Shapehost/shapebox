@@ -1,0 +1,19 @@
+{
+  "source_commit": "af9ece1b260595aebb1c0ecd5e73fe77d0d46c50",
+  "go_version": "1.27.3",
+  "race_seconds": {
+    "hostruntime": 6.598,
+    "executiongrant": 1.093,
+    "localhelper": 6.749
+  },
+  "late_real_pair_test_seconds": 1.185,
+  "source_files_matched": 533,
+  "vet": "passed",
+  "linux_cmd_builds": "passed",
+  "parent_current_comparison": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  },
+  "managed_microvm_upload_tested": false
+}

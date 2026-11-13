@@ -25,7 +25,7 @@ func TestSnapshotGrantsBindActionAndExactCommand(t *testing.T) {
 		if err := VerifySnapshotFor(s.PublicKey(), g, scope, hash, "node", generation, operation, now); err != nil {
 			t.Fatal(err)
 		}
-		for _, other := range []string{Scope, StopScope, DeleteScope, ExecScope, FileScope, PTYScope, PTYDiscoveryScope, SnapshotCreateScope, SnapshotDeleteScope} {
+		for _, other := range []string{Scope, StopScope, DeleteScope, ExecScope, FileScope, PTYScope, PTYDiscoveryScope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope} {
 			if other == scope {
 				continue
 			}

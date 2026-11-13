@@ -1,0 +1,6 @@
+--- FAIL: TestSnapshotExportBoundedReadPinsOriginalInode (0.02s)
+    persistent_snapshot_export_linux_test.go:35: root-owned protected namespace required
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	0.067s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	0.004s
+FAIL

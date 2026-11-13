@@ -15,6 +15,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -89,6 +90,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/linux-runtime/delete" {
 		h.serveDelete(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, snapshotExportPrefix) {
+		h.serveSnapshotExport(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/linux-runtime/snapshot" {

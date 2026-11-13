@@ -48,6 +48,7 @@ type PersistentFleet struct {
 	dir                             string
 	lock, runtimeLock, identityLock *os.File
 	managers                        map[string]*PersistentManager
+	exportLease                     chan struct{}
 	closed                          bool
 }
 
@@ -241,7 +242,11 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	if err != nil {
 		return 0, 0, fleetResources{}, err
 	}
-	resources.DiskMiB += snapshots
+	exports, err := f.exportUsage()
+	if err != nil {
+		return 0, 0, fleetResources{}, err
+	}
+	resources.DiskMiB += snapshots + exports
 	return int64(len(active)), int64(len(retained)), resources, nil
 }
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
@@ -500,11 +505,19 @@ func (f *PersistentFleet) Close() error {
 	f.mu.Lock()
 	f.closed = true
 	f.cancel()
+	exportDone := f.exportLease
 	var laneDone chan struct{}
 	if f.qualification != nil {
 		laneDone = f.qualification.done
 	}
 	f.mu.Unlock()
+	if exportDone != nil {
+		select {
+		case <-exportDone:
+		case <-time.After(30 * time.Second):
+			return ErrExportBusy
+		}
+	}
 	if laneDone != nil {
 		select {
 		case <-laneDone:
