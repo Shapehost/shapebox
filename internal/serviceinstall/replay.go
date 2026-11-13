@@ -94,6 +94,10 @@ func replay(ctx context.Context, p Plan, journal, state string) (Result, error) 
 		return result, ErrRecoveryRequired
 	}
 	expected := map[string]bool{releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent": true, configRoot + "/node.json": true, configRoot + "/ticket": true, configRoot + "/server-ca.pem": true, configRoot + "/node-ca.pem": true, configRoot + "/preflight.json": true, configRoot + "/helper.json": true, unitPath(nodeUnitName): true, unitPath(helperUnitName): true}
+	if p.Forwarding != nil {
+		expected[networkConfigPath] = true
+		expected[unitPath(networkUnitName)] = true
+	}
 	if p.SmokeProfile != nil {
 		expected[configRoot+"/smoke-profile.json"] = true
 	}
@@ -141,6 +145,19 @@ func healthy(ctx context.Context, p Plan, journal string) (Result, error) {
 }
 func inspectHealthy(ctx context.Context, p Plan, journal string) (Result, error) {
 	r := Result{Status: "Incomplete", PlanDigest: p.Digest, JournalPath: journal}
+	if p.Forwarding != nil {
+		state, e := inspect(ctx, networkUnitName)
+		if e != nil {
+			return r, e
+		}
+		if state.ActiveState != "active" || state.SubState != "exited" || state.FragmentPath != unitPath(networkUnitName) || state.DropInPaths != "" {
+			return r, errors.New("owned forwarding unit not healthy")
+		}
+		if e = verifyForwardingCompletion(ctx, networkConfigPath); e != nil {
+			return r, e
+		}
+	}
+
 	for _, item := range []struct {
 		name   string
 		uid    uint32

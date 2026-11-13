@@ -65,6 +65,9 @@ TimeoutStopSec=40s
 [Install]
 WantedBy=multi-user.target
 `
+	if p.Forwarding != nil {
+		helper = strings.Replace(helper, "After=local-fs.target", "After=local-fs.target "+networkUnitName+"\nRequires="+networkUnitName, 1)
+	}
 	node = strings.ReplaceAll(node, "BINARY", binary)
 	node = strings.ReplaceAll(node, "STATE", p.Config.Installer.DataDir+"/service-agent")
 	return node, strings.ReplaceAll(helper, "BINARY", binary)

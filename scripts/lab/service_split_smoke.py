@@ -51,7 +51,18 @@ def main():
     parser.add_argument('--guest-exec',action='store_true')
     parser.add_argument('--guest-exec-api',action='store_true')
     parser.add_argument('--explicit-runtime-profile',action='store_true')
+    parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
+    parser.add_argument('--checkpoint')
     options=parser.parse_args()
+    if options.managed_forwarding_reboot=='resume':
+        require(options.checkpoint,'Resume requires an owned checkpoint')
+        from managed_forwarding_reboot import resume
+        return resume(options.checkpoint,BIN)
+    if options.checkpoint:parser.error('--checkpoint is only for reboot resume')
+    if options.managed_forwarding_reboot=='prepare':
+        if any((options.concurrent_runtime,options.browser_machine_ui,options.user_cli,options.qualification)):parser.error('Reboot acceptance excludes unrelated fixture extensions')
+        for flag in ('runtime_smoke','restricted_network','auto_qualification','readiness_policy','machine_admission','command_delivery','persistent_runtime','runtime_reconciliation'):
+            setattr(options,flag,True)
     if options.fleet_qualification and (not options.concurrent_runtime or options.browser_machine_ui or options.user_cli):parser.error('--fleet-qualification requires concurrent runtime and excludes UI/CLI fixtures')
     if options.explicit_runtime_profile and not options.concurrent_runtime:parser.error('--explicit-runtime-profile requires concurrent runtime')
     if options.guest_exec_api and not options.concurrent_runtime:parser.error('--guest-exec-api requires concurrent runtime')
@@ -92,6 +103,8 @@ def main():
     before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
                                  capture_output=True, timeout=10)
     require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
+    deferred_cleanup=False
+    forwarding_original=None
     applied = False
     account_created = False
     group_created = False
@@ -241,14 +254,18 @@ def main():
             {'kind': 'node-agent', 'path': str(BIN / 'node-agent'),
              'sha256': hashlib.sha256((BIN / 'node-agent').read_bytes()).hexdigest()}],
             'node_config_file': str(work / 'node.json'), 'min_memory_bytes': 1024**3,
-            'min_disk_bytes': 4 * 1024**3, 'enable_service': False}
+            'min_disk_bytes': 4 * 1024**3, 'enable_service': options.managed_forwarding_reboot=='prepare'}
         private('preflight.json', json.dumps(install_cfg))
         split_config={'installer':install_cfg,'helper_preflight_file':str(work/'preflight.json')}
         if options.runtime_smoke:
             from managed_smoke import ManagedSmoke
             runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent',options.restricted_network)
             split_config['smoke_profile_file']=runtime_fixture.prepare()
+        if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
         private('installer.json',json.dumps(split_config))
+        if options.managed_forwarding_reboot=='prepare':
+            from managed_forwarding_reboot import establish_zero
+            forwarding_original=establish_zero(dict(globals(),**locals()))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
         # A foreign fixed root must be rejected before recording or applying changes.
@@ -320,7 +337,7 @@ def main():
         require(unit_pid() == first_agent_pid, 'Repeated apply restarted healthy node')
         result['repeat_apply_preserved_service_pid'] = first_agent_pid
         enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
-        require(enabled.stdout.strip() == b'disabled', 'Service enabled despite false plan flag')
+        require(enabled.stdout.strip() == (b'enabled' if options.managed_forwarding_reboot=='prepare' else b'disabled'), 'Service enablement differs from plan')
         result['enable_policy_preserved'] = True
         if options.auto_qualification:
             deadline=time.monotonic()+40
@@ -409,10 +426,19 @@ def main():
             persistent_helper_config=Path('/etc/agents-cloud-services/helper.json')
             persistent_helper_original=persistent_helper_config.read_bytes()
             helper_cfg=json.loads(persistent_helper_original);helper_cfg['runtime_trust_file']=str(work/'runtime-trust.json')
+            if options.managed_forwarding_reboot=='prepare':
+                helper_cfg['runtime_capacity']={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':1536,'disk_mib':1536}
+                helper_cfg['qualification_reserve']={'vcpus':1,'memory_mib':768,'disk_mib':768}
             persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
             command('systemctl','stop','agents-cloud-node.service')
             command('systemctl','restart','agents-cloud-helper.service')
             identity=recover_delegated_qualification('runtime trust configuration before admission')
+
+        if options.managed_forwarding_reboot=='prepare':
+            from managed_forwarding_reboot import prepare_checkpoint
+            prepare_checkpoint(dict(globals(),**locals()))
+            deferred_cleanup=True
+            return
 
         if options.readiness_policy:
             approval={'pool':inventory['nodes'][0]['pool'],'key':secrets.token_hex(16),
@@ -1154,87 +1180,99 @@ def main():
         result['error'] = str(error)
         raise
     finally:
-        failures = []
-        if applied:
-            for unit in ['agents-cloud-node.service','agents-cloud-helper.service']:
-                logs=subprocess.run(['journalctl','-u',unit,'-n','80','--no-pager','-o','cat'],capture_output=True,timeout=10)
-                (report/(unit+'.log')).write_bytes(logs.stdout)
-            journal=Path('/var/lib/agents-cloud/service-install')
-            if journal.exists():shutil.copytree(journal,report/'install-journal')
+        if options.managed_forwarding_reboot=='prepare' and not deferred_cleanup:
+            from managed_forwarding_reboot import before_cleanup
+            try:before_cleanup(dict(globals(),**locals()))
+            except BaseException as cleanup_error:
+                stop()
+                if service_log:service_log.close()
+                result.update(passed=False,cleanup_verified=False,retained_for_recovery=True,cleanup_error=str(cleanup_error))
+                (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+                raise
+        if deferred_cleanup:
+            if service_log:service_log.close()
+        else:
+            failures = []
+            if applied:
+                for unit in ['agents-cloud-node.service','agents-cloud-helper.service']:
+                    logs=subprocess.run(['journalctl','-u',unit,'-n','80','--no-pager','-o','cat'],capture_output=True,timeout=10)
+                    (report/(unit+'.log')).write_bytes(logs.stdout)
+                journal=Path('/var/lib/agents-cloud/service-install')
+                if journal.exists():shutil.copytree(journal,report/'install-journal')
+                try:
+                    command('systemctl','stop','agents-cloud-node.service',check=False)
+                    if result.get('passed') and runtime_fixture is not None:
+                        for name in ('smoke','persistent'):
+                            path=runtime_fixture.cgroup_root/name
+                            require(path.is_dir() and not any(p.is_dir() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
+                        result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
+                    command('systemctl','stop','agents-cloud-helper.service',check=False)
+                    if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
+                    for unit in [unit_path,helper_unit]:
+                        if unit.exists():
+                            require(unit.is_file() and not unit.is_symlink(),'Unexpected unit during cleanup')
+                            expected=plan['node_unit'] if unit==unit_path else plan['helper_unit']
+                            require(unit.read_text()==expected,'Managed unit changed before cleanup')
+                            unit.unlink()
+                    for path in owned_paths:
+                        if path.exists():
+                            require(path.is_dir() and not path.is_symlink(),'Unexpected managed path during cleanup')
+                            shutil.rmtree(path)
+                    command('systemctl','daemon-reload')
+                    command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
+                except BaseException as error:failures.append(str(error))
+            if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
+                try:
+                    diagnostic_root=Path(runtime_fixture.profile['workspace'])
+                    for pattern in ('fleet/*/persistent/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
+                        for source in diagnostic_root.glob(pattern):
+                            destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
+                            destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
+                except BaseException as error:failures.append(str(error))
+            if persistent_cgroup is not None:
+                try:
+                    require(not persistent_cgroup.exists() or not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
+                    require(not any(p.name.startswith(('ac-persistent-','ac-qualification-')) for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
+                    # The delegated unit subtree is owned and removed by systemd, never this fixture.
+                except BaseException as error:
+                    persistent_runtime_safe=False;failures.append(str(error))
+            if runtime_fixture is not None:
+                if 'managed_runtime' not in result:result['managed_runtime_attempt']=runtime_fixture.evidence
+                try:
+                    require(persistent_runtime_safe,'Persistent ownership unresolved; retaining fixture')
+                    result['runtime_cleanup']=runtime_fixture.cleanup(report)
+                except BaseException as error:failures.append(str(error))
+            if account_created:
+                try:command('userdel','agents-cloud')
+                except BaseException as error:failures.append(str(error))
+            if group_created:
+                try:
+                    try:grp.getgrnam('agents-cloud')
+                    except KeyError:pass
+                    else:command('groupdel','agents-cloud')
+                except BaseException as error:failures.append(str(error))
             try:
-                command('systemctl','stop','agents-cloud-node.service',check=False)
-                if result.get('passed') and runtime_fixture is not None:
-                    for name in ('smoke','persistent'):
-                        path=runtime_fixture.cgroup_root/name
-                        require(path.is_dir() and not any(p.is_dir() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
-                    result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
-                command('systemctl','stop','agents-cloud-helper.service',check=False)
-                if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
-                for unit in [unit_path,helper_unit]:
-                    if unit.exists():
-                        require(unit.is_file() and not unit.is_symlink(),'Unexpected unit during cleanup')
-                        expected=plan['node_unit'] if unit==unit_path else plan['helper_unit']
-                        require(unit.read_text()==expected,'Managed unit changed before cleanup')
-                        unit.unlink()
-                for path in owned_paths:
-                    if path.exists():
-                        require(path.is_dir() and not path.is_symlink(),'Unexpected managed path during cleanup')
-                        shutil.rmtree(path)
-                command('systemctl','daemon-reload')
-                command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
-            except BaseException as error:failures.append(str(error))
-        if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
-            try:
-                diagnostic_root=Path(runtime_fixture.profile['workspace'])
-                for pattern in ('fleet/*/persistent/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
-                    for source in diagnostic_root.glob(pattern):
-                        destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
-                        destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
-            except BaseException as error:failures.append(str(error))
-        if persistent_cgroup is not None:
-            try:
-                require(not persistent_cgroup.exists() or not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
-                require(not any(p.name.startswith(('ac-persistent-','ac-qualification-')) for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
-                # The delegated unit subtree is owned and removed by systemd, never this fixture.
-            except BaseException as error:
-                persistent_runtime_safe=False;failures.append(str(error))
-        if runtime_fixture is not None:
-            if 'managed_runtime' not in result:result['managed_runtime_attempt']=runtime_fixture.evidence
-            try:
-                require(persistent_runtime_safe,'Persistent ownership unresolved; retaining fixture')
-                result['runtime_cleanup']=runtime_fixture.cleanup(report)
-            except BaseException as error:failures.append(str(error))
-        if account_created:
-            try:command('userdel','agents-cloud')
-            except BaseException as error:failures.append(str(error))
-        if group_created:
-            try:
-                try:grp.getgrnam('agents-cloud')
-                except KeyError:pass
-                else:command('groupdel','agents-cloud')
-            except BaseException as error:failures.append(str(error))
-        try:
-            stop()
-        except BaseException as error:
-            failures.append(str(error))
-        if service_log:
-            service_log.close()
-        if created:
-            try:
-                sql('DROP SCHEMA ' + schema + ' CASCADE')
+                stop()
             except BaseException as error:
                 failures.append(str(error))
-        try:
-            shutil.rmtree(work)
-        except BaseException as error:
-            failures.append(str(error))
-        result['cleanup_verified'] = not failures and not work.exists() and not unit_path.exists() and not any(p.exists() for p in owned_paths)
-        if failures:
-            result.update(passed=False, cleanup_errors=failures)
-        result['total_seconds'] = round(time.monotonic() - started, 6)
-        (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
-        print(json.dumps({'id': ident, 'passed': result['passed'], 'cleanup_verified': result['cleanup_verified']}), flush=True)
-        require(not failures, 'Lab cleanup incomplete')
+            if service_log:
+                service_log.close()
+            if created:
+                try:
+                    sql('DROP SCHEMA ' + schema + ' CASCADE')
+                except BaseException as error:
+                    failures.append(str(error))
+            try:
+                shutil.rmtree(work)
+            except BaseException as error:
+                failures.append(str(error))
+            result['cleanup_verified'] = not failures and not work.exists() and not unit_path.exists() and not any(p.exists() for p in owned_paths)
+            if failures:
+                result.update(passed=False, cleanup_errors=failures)
+            result['total_seconds'] = round(time.monotonic() - started, 6)
+            (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+            print(json.dumps({'id': ident, 'passed': result['passed'], 'cleanup_verified': result['cleanup_verified']}), flush=True)
+            require(not failures, 'Lab cleanup incomplete')
 
 
 if __name__ == '__main__':

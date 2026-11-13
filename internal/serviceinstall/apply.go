@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ type completion struct {
 
 func inspect(ctx context.Context, unit string) (ServiceState, error) {
 	var s ServiceState
-	if unit != nodeUnitName && unit != helperUnitName {
+	if unit != nodeUnitName && unit != helperUnitName && unit != networkUnitName {
 		return s, errors.New("invalid service")
 	}
 	b, e := command(ctx, "/usr/bin/systemctl", "show", unit, "--no-pager", "--property=LoadState,ActiveState,SubState,FragmentPath,DropInPaths,MainPID,UnitFileState")
@@ -87,7 +88,7 @@ func runSystemctl(ctx context.Context, action string, units ...string) error {
 		return errors.New("unsupported service action")
 	}
 	for _, u := range units {
-		if u != nodeUnitName && u != helperUnitName {
+		if u != nodeUnitName && u != helperUnitName && u != networkUnitName {
 			return errors.New("unsupported service")
 		}
 	}
@@ -138,6 +139,31 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 		return replay(ctx, p, journal, state)
 	} else if !os.IsNotExist(e) {
 		return result, e
+	}
+	if p.Forwarding != nil {
+		io, err := newForwardingIO()
+		if err != nil {
+			return result, err
+		}
+		now, err := io.Observe(ctx)
+		if err != nil {
+			return result, err
+		}
+		if !reflect.DeepEqual(now, p.Forwarding.Before) {
+			return result, errors.New("forwarding observation changed since plan")
+		}
+		for _, path := range []string{unitPath(networkUnitName), filepath.Join(p.Config.Installer.DataDir, "service-network")} {
+			if _, err = os.Lstat(path); !os.IsNotExist(err) {
+				return result, errors.New("foreign managed forwarding path")
+			}
+		}
+		state, err := inspect(ctx, networkUnitName)
+		if err != nil {
+			return result, err
+		}
+		if state.LoadState != "not-found" || state.DropInPaths != "" || state.UnitFileState != "" {
+			return result, errors.New("foreign forwarding service")
+		}
 	}
 	for _, path := range []string{configRoot, releaseRoot, state, unitPath(nodeUnitName), unitPath(helperUnitName), filepath.Join(p.Config.Installer.DataDir, "install-journal"), filepath.Join(p.Config.Installer.DataDir, "node-agent"), "/opt/agents-cloud-node", "/etc/agents-cloud-node", "/run/agents-cloud-helper", "/var/lib/agents-cloud-node"} {
 		if _, e = os.Lstat(path); !os.IsNotExist(e) {
@@ -219,7 +245,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e != nil {
 		return result, e
 	}
-	for _, unit := range []string{helperUnitName, nodeUnitName} {
+	for _, unit := range installationUnits(p) {
 		if _, e = command(ctx, "/usr/bin/systemd-analyze", "verify", unitPath(unit)); e != nil {
 			return result, e
 		}
@@ -227,7 +253,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e = runSystemctl(ctx, "daemon-reload"); e != nil {
 		return result, e
 	}
-	for _, unit := range []string{helperUnitName, nodeUnitName} {
+	for _, unit := range installationUnits(p) {
 		s, e := inspect(ctx, unit)
 		if e != nil {
 			return result, e
@@ -378,6 +404,17 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	if p.SmokeProfile != nil {
 		helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"
 	}
+	if p.Forwarding != nil {
+		cfg, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
+		files = append(files, inputFile{networkConfigPath, cfg, 0600, false}, inputFile{unitPath(networkUnitName), []byte(p.Forwarding.Unit), 0644, false})
+	}
 	hb, _ := json.MarshalIndent(helper, "", "  ")
 	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, inputFile{configRoot + "/ticket", ticket, 0600, true}, inputFile{configRoot + "/helper.json", hb, 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
+}
+
+func installationUnits(p Plan) []string {
+	if p.Forwarding != nil {
+		return []string{networkUnitName, helperUnitName, nodeUnitName}
+	}
+	return []string{helperUnitName, nodeUnitName}
 }

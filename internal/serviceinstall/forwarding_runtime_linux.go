@@ -1,0 +1,240 @@
+//go:build linux
+
+package serviceinstall
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+)
+
+// Conservative drain verification: unsupported historical restart journals are
+// retained for explicit investigation, never interpreted as proof of no runtime.
+func forwardingRuntimeDrained(ctx context.Context) error {
+	for _, root := range forwardingCgroupRoots {
+		if _, e := os.Lstat(root); os.IsNotExist(e) {
+			continue
+		} else if e != nil {
+			return e
+		}
+		count := 0
+		e := filepath.WalkDir(root, func(path string, d os.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if !d.IsDir() {
+				return nil
+			}
+			count++
+			if count > 8 {
+				return ErrRecoveryRequired
+			}
+			rel, _ := filepath.Rel(root, path)
+			if rel != "." && rel != "supervisor" && rel != "smoke" && rel != "persistent" {
+				return ErrRecoveryRequired
+			}
+			b, e := os.ReadFile(filepath.Join(path, "cgroup.procs"))
+			if e != nil || strings.TrimSpace(string(b)) != "" {
+				return ErrRecoveryRequired
+			}
+			return ctx.Err()
+		})
+		if e != nil {
+			return errors.New("runtime cgroup residue blocks forwarding recovery")
+		}
+	}
+	entries, e := os.ReadDir("/run/netns")
+	if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	if len(entries) > 1024 {
+		return ErrRecoveryRequired
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "ac-") {
+			return errors.New("owned runtime namespace blocks forwarding recovery")
+		}
+	}
+	path := configRoot + "/smoke-profile.json"
+	if _, e = os.Lstat(path); os.IsNotExist(e) {
+		return nil
+	} else if e != nil {
+		return e
+	}
+	p, e := hostruntime.LoadProfileForInspection(path)
+	if e != nil {
+		return e
+	}
+	return drainedWorkspace(ctx, p.Workspace)
+}
+func drainedWorkspace(ctx context.Context, workspace string) error {
+	if e := rootPath(workspace, true); e != nil {
+		return e
+	}
+	// Bound the traversal and never descend into retained disk trees.
+	count := 0
+	return filepath.WalkDir(workspace, func(path string, d os.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		count++
+		if count > 16384 {
+			return ErrRecoveryRequired
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return ErrRecoveryRequired
+		}
+		rel, _ := filepath.Rel(workspace, path)
+		if len(strings.Split(rel, string(os.PathSeparator))) > 7 {
+			return ErrRecoveryRequired
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case "runs":
+				entries, e := os.ReadDir(path)
+				if e != nil || len(entries) != 0 {
+					return ErrRecoveryRequired
+				}
+				return filepath.SkipDir
+			case "persistent-disks":
+				disks, e := os.ReadDir(path)
+				if e != nil || len(disks) > 1024 {
+					return ErrRecoveryRequired
+				}
+				for _, disk := range disks {
+					if !disk.IsDir() || !regexpOperation.MatchString(disk.Name()) {
+						return ErrRecoveryRequired
+					}
+					terminal := filepath.Join(filepath.Dir(path), "persistent", disk.Name()+".stopped.json")
+					if e = rootPath(terminal, false); e != nil {
+						return e
+					}
+					st, e := os.Stat(terminal)
+					if e != nil || st.Size() > 1<<20 {
+						return ErrRecoveryRequired
+					}
+					b, e := os.ReadFile(terminal)
+					if e != nil {
+						return e
+					}
+					var stopped hostruntime.PersistentStatus
+					if json.Unmarshal(b, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != disk.Name() {
+						return ErrRecoveryRequired
+					}
+				}
+				return filepath.SkipDir
+			case "persistent-restarts":
+				entries, e := os.ReadDir(path)
+				if e != nil || len(entries) != 0 {
+					return errors.New("restart ownership requires explicit reconciliation before network rollback")
+				}
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if filepath.Base(filepath.Dir(path)) == "fleet" && strings.HasSuffix(d.Name(), ".json") {
+			if e := rootPath(path, false); e != nil {
+				return e
+			}
+			st, e := os.Stat(path)
+			if e != nil || st.Size() > 1<<20 {
+				return ErrRecoveryRequired
+			}
+			b, e := os.ReadFile(path)
+			if e != nil {
+				return e
+			}
+			var route struct {
+				Owner         string `json:"owner"`
+				OperationID   string `json:"operation_id"`
+				CommandSHA256 string `json:"command_sha256"`
+			}
+			if json.Unmarshal(b, &route) != nil || !regexpOperation.MatchString(route.Owner) || !regexpOperation.MatchString(route.OperationID) {
+				return ErrRecoveryRequired
+			}
+			terminal := filepath.Join(filepath.Dir(path), route.Owner, "persistent", route.OperationID+".stopped.json")
+			if e = rootPath(terminal, false); e != nil {
+				return e
+			}
+			st, e = os.Stat(terminal)
+			if e != nil || st.Size() > 1<<20 {
+				return ErrRecoveryRequired
+			}
+			b, e = os.ReadFile(terminal)
+			if e != nil {
+				return e
+			}
+			var stopped hostruntime.PersistentStatus
+			if json.Unmarshal(b, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != route.OperationID || stopped.CommandSHA256 != route.CommandSHA256 {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".intent.json") && !strings.HasSuffix(d.Name(), ".started.json") && !strings.HasSuffix(d.Name(), ".stop-intent.json") {
+			return nil
+		}
+		parent := filepath.Base(filepath.Dir(path))
+		name := d.Name()
+		id := strings.Split(name, ".")[0]
+		if !regexpOperation.MatchString(id) {
+			return ErrRecoveryRequired
+		}
+		read := func(file string, value any) error {
+			if e := rootPath(file, false); e != nil {
+				return e
+			}
+			st, e := os.Stat(file)
+			if e != nil || st.Size() > 1<<20 {
+				return ErrRecoveryRequired
+			}
+			b, e := os.ReadFile(file)
+			if e != nil {
+				return e
+			}
+			return json.Unmarshal(b, value)
+		}
+		if parent == "persistent" {
+			var original, stopped hostruntime.PersistentStatus
+			if read(path, &original) != nil || read(filepath.Join(filepath.Dir(path), id+".stopped.json"), &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != id || original.OperationID != id || stopped.CommandSHA256 != original.CommandSHA256 || stopped.ProfileSHA256 != original.ProfileSHA256 {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		if parent == "persistent-deletions" {
+			var intent, receipt hostruntime.DeleteReceipt
+			if read(path, &intent) != nil || read(filepath.Join(filepath.Dir(path), id+".receipt.json"), &receipt) != nil || !receipt.Valid() || !reflect.DeepEqual(intent, receipt) || receipt.OriginalOperationID != id {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		if parent == "persistent-network" {
+			var intent, released map[string]any
+			if read(path, &intent) != nil || read(filepath.Join(filepath.Dir(path), id+".released.json"), &released) != nil || intent["id"] != id || released["id"] != id || intent["namespace"] != released["namespace"] || intent["owner"] != released["owner"] || intent["slot"] != released["slot"] {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		if parent == "operations" {
+			var r hostruntime.Receipt
+			if read(filepath.Join(filepath.Dir(path), id+".receipt.json"), &r) != nil || r.OperationID != id || !r.Evidence.CleanupVerified || r.Scope != "linux_smoke_only" || r.CompletedAt.IsZero() {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		// Deletion/restart/unknown intents are not treated as terminal by suffix alone.
+		return ErrRecoveryRequired
+	})
+}
+
+var regexpOperation = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+var forwardingCgroupRoots = []string{hostruntime.DelegatedCgroupRoot, "/sys/fs/cgroup/agents-cloud-m0", "/sys/fs/cgroup/agents-cloud-helper-smoke", "/sys/fs/cgroup/agents-cloud-helper-persistent"}

@@ -12,6 +12,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 	"os"
 	"os/signal"
 	"syscall"
@@ -25,6 +26,15 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "network-prepare" {
+		if len(args) != 3 || args[1] != "--config" {
+			return errors.New("network-prepare requires --config FILE")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		return serviceinstall.PrepareIPv4Forwarding(ctx, args[2])
+	}
+
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
