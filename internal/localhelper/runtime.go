@@ -67,6 +67,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/file" {
+		h.serveFile(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/linux-runtime/exec" {
 		h.serveExec(w, r)
 		return

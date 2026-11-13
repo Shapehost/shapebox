@@ -358,17 +358,25 @@ func (m *PersistentManager) guestExecSweep() {
 		case <-ticker.C:
 			m.mu.Lock()
 			if !m.guestExecPending() {
-				dir := filepath.Join(m.p.Workspace, "guest-exec")
-				if _, e := os.Lstat(dir); e == nil {
-					var lock *os.File
-					if m.lock == nil {
-						lock, e = persistentLock(m.p.Workspace)
-					}
-					if e == nil {
-						_, _ = execInventory(dir, time.Now().UTC())
-					}
-					if lock != nil {
-						lock.Close()
+				for _, journal := range []string{"guest-exec", "guest-files"} {
+					dir := filepath.Join(m.p.Workspace, journal)
+					if _, e := os.Lstat(dir); e == nil {
+						var lock *os.File
+						if m.lock == nil {
+							lock, e = persistentLock(m.p.Workspace)
+						}
+						if e == nil {
+							if journal == "guest-exec" {
+								_, _ = execInventory(dir, time.Now().UTC())
+							} else {
+								sweep, cancel := context.WithTimeout(m.ctx, 2*time.Second)
+								_, _ = fileInventory(sweep, dir, time.Now().UTC())
+								cancel()
+							}
+						}
+						if lock != nil {
+							lock.Close()
+						}
 					}
 				}
 			}

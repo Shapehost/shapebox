@@ -24,6 +24,7 @@ const Scope = "linux_machine_start"
 const StopScope = "linux_machine_stop"
 const DeleteScope = "linux_machine_delete"
 const ExecScope = "linux_guest_exec"
+const FileScope = "linux_guest_file"
 const MaxLifetime = 90 * time.Second
 const domain = "agents-cloud/execution-grant/v1\x00"
 
@@ -33,6 +34,7 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	FileOperationID      string    `json:"file_operation_id,omitempty"`
 	ExecOperationID      string    `json:"exec_operation_id,omitempty"`
 	StopOperationID      string    `json:"stop_operation_id,omitempty"`
 	DeleteOperationID    string    `json:"delete_operation_id,omitempty"`
@@ -100,7 +102,20 @@ func keyID(public ed25519.PublicKey) string {
 }
 func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([]byte(domain), raw...) }
 func validPayload(p Payload) bool {
-	return p.Version == 1 && ((p.Scope == Scope && p.DeleteOperationID == "" && p.StopOperationID == "" && p.ExecOperationID == "") || (p.Scope == DeleteScope && hex32.MatchString(p.DeleteOperationID) && p.StopOperationID == "" && p.ExecOperationID == "") || (p.Scope == StopScope && hex32.MatchString(p.StopOperationID) && p.DeleteOperationID == "" && p.ExecOperationID == "") || (p.Scope == ExecScope && hex32.MatchString(p.ExecOperationID) && p.StopOperationID == "" && p.DeleteOperationID == "")) && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
+	scoped := false
+	switch p.Scope {
+	case Scope:
+		scoped = p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+	case StopScope:
+		scoped = hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""
+	case DeleteScope:
+		scoped = hex32.MatchString(p.DeleteOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == ""
+	case ExecScope:
+		scoped = hex32.MatchString(p.ExecOperationID) && p.FileOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+	case FileScope:
+		scoped = hex32.MatchString(p.FileOperationID) && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+	}
+	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
 }
 func (s *Signer) Sign(commandHash, node, nodeGeneration, operation string, now time.Time) (Grant, error) {
 	var empty Grant
@@ -210,6 +225,30 @@ func VerifyExecFor(public string, g Grant, hash, node, generation, operation, ex
 	}
 	p := g.Payload
 	if p.Scope != ExecScope || p.ExecOperationID != execID || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func (s *Signer) SignFile(hash, node, generation, operation, fileID string, now time.Time) (Grant, error) {
+	g, e := s.Sign(hash, node, generation, operation, now)
+	if e != nil {
+		return g, e
+	}
+	g.Payload.Scope = FileScope
+	g.Payload.FileOperationID = fileID
+	if !validPayload(g.Payload) {
+		return Grant{}, ErrInvalid
+	}
+	g.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(g.Payload)))
+	return g, nil
+}
+func VerifyFileFor(public string, g Grant, hash, node, generation, operation, fileID string, now time.Time) error {
+	if e := Verify(public, g, now); e != nil {
+		return e
+	}
+	p := g.Payload
+	if p.Scope != FileScope || p.FileOperationID != fileID || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
 		return ErrInvalid
 	}
 	return nil

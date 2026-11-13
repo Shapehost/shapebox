@@ -26,7 +26,9 @@ func TestShutdownCancelsAndReapsActiveExec(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, listener) }()
+	go func() {
+		done <- serveWithMaintenance(ctx, listener, HandleContext, func(context.Context, time.Time) error { return nil }, time.Minute, time.Second)
+	}()
 	conn, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
