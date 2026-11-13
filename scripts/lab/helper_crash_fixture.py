@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import select
@@ -140,7 +141,9 @@ def recover(*,workspace,proofs,expected_executable,gateway_pid,vmctl,progress,pa
 
 def requalify(*,command,identity_path,wait,request,progress):
     unit=Path('/etc/systemd/system')/NODE
-    prior=json.loads(identity_path.read_text()).get('qualification',{})
+    identity=json.loads(identity_path.read_text())
+    node_id=identity['node_id']
+    prior=identity.get('qualification',{})
     original=unit.read_text()
     replacement=original.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
     check(replacement!=original and ' qualification-recover ' in replacement,'Qualification recovery unit transformation failed')
@@ -157,8 +160,46 @@ def requalify(*,command,identity_path,wait,request,progress):
         q=json.loads(identity_path.read_text()).get('qualification',{})
         if not q.get('accepted'):return None
         code,nodes=request('/v1/nodes')
-        return q if code==200 and any(n.get('linux_smoke_current') for n in nodes.get('nodes',[])) else None
+        return q if code==200 and ready_node(nodes,node_id,q) else None
     qualification=wait(accepted,'Fresh qualification after helper crash failed',seconds=150)
     check(qualification['key']!=prior.get('key'),'Helper crash reused qualification challenge identity')
-    progress.update(fresh_qualification=True,old_qualification_generation=prior.get('generation'),new_qualification_generation=qualification['generation'],delegated_generation_changed=qualification['generation']!=prior.get('generation'))
+    progress.update(fresh_qualification=True,pre_recovery_qualification_generation=prior.get('generation'),new_qualification_generation=qualification['generation'],delegated_generation_changed=qualification['generation']!=progress['original_candidate_generation'])
     return qualification
+
+
+def ready_node(listing,node_id,qualification):
+    matching=[node for node in listing.get('nodes',[]) if node.get('id')==node_id]
+    if len(matching)!=1:return False
+    node=matching[0];caps=node.get('capabilities') or {}
+    generation=qualification.get('generation')
+    shape=qualification.get('receipt',{}).get('host_generation',{}).get('runtime_profile_sha256')
+    return bool(generation and shape and node.get('state')=='Ready' and node.get('readiness_scope')=='linux_microvm' and node.get('linux_smoke_current') is True and node.get('artifact_policy_approved') is True and caps.get('host_generation_sha256')==generation and caps.get('runtime_profiles_generation_sha256')==generation and isinstance(caps.get('runtime_profiles'),list) and shape in caps['runtime_profiles'])
+
+
+def stop_completions(state_directory,machines,proofs,node_id):
+    completions=[]
+    for machine,proof in zip(machines,proofs):
+        operation=machine['current_operation_id'];prepared=proof['prepared']
+        check(re.fullmatch('[0-9a-f]{32}',operation) is not None and operation==prepared['operation_id'],'Stop operation binding invalid')
+        path=Path(state_directory)/'runtime-stops'/(operation+'.json')
+        try:metadata=path.lstat()
+        except FileNotFoundError:return None
+        check(stat.S_ISREG(metadata.st_mode) and metadata.st_uid==61002 and stat.S_IMODE(metadata.st_mode)==0o600 and metadata.st_nlink==1 and 0<metadata.st_size<=65536,'Unsafe stop completion journal')
+        record=json.loads(path.read_bytes());completion=record.get('completion')
+        if not completion:return None
+        check(record.get('version')==1 and record.get('operation_id')==operation and record.get('command_sha256')==prepared['command_sha256'],'Stop journal identity differs')
+        check(re.fullmatch('[0-9a-f]{32}',record.get('stop_operation_id','')) is not None,'Stop identity invalid')
+        expected={'operation_id':record['stop_operation_id'],'create_operation_id':operation,'machine_id':machine['id'],'node_id':node_id,'command_sha256':prepared['command_sha256'],'observed_state':'stopped','compute_released':True,'reservations_held':True}
+        check(all(completion.get(key)==value for key,value in expected.items()) and bool(completion.get('completed_at')),'Stop server acknowledgement differs')
+        completions.append(completion)
+    return completions if len(completions)==2 else None
+
+
+def start_capture(request,path,machine_id,progress):
+    key=secrets.token_hex(16)
+    attempt={'machine_id':machine_id,'request_key':key}
+    progress.setdefault('cold_start_attempts',[]).append(attempt)
+    code,body=request(path,{'key':key})
+    encoded=json.dumps(body,separators=(',',':'))
+    attempt.update(http_status=code,response=body if len(encoded)<=8192 else encoded[:8192],response_truncated=len(encoded)>8192)
+    check(code==202,'Explicit recovered cold start rejected; inspect retained response')

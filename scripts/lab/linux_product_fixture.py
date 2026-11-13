@@ -289,6 +289,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         check(callable(recover_helper),'Owned helper crash callback missing')
         progress.update(stage='helper_crash_recovery',helper_crash_recovery={'completed':False,'stage':'stop_intents'})
         recovery=progress['helper_crash_recovery']
+        recovery['original_candidate_generation']=progress['qualification']['generation']
+        recovery['original_machine_generations']=[machine['node_generation_sha256'] for machine in (first,peer_first)]
+        check(all(value==recovery['original_candidate_generation'] for value in recovery['original_machine_generations']),'Initial candidate generation binding differs')
         command('systemctl','stop','agents-cloud-node.service')
         for machine_id in (mid,peer_id):
             check(request(endpoint+'/'+machine_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Pre-crash stop intent rejected')
@@ -301,13 +304,17 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         stopped_first=wait(lambda:state('stopped'),'Recovered first stop did not reconcile')
         stopped_peer=wait(lambda:state('stopped',peer_id),'Recovered peer stop did not reconcile')
         check(stopped_first['generation']==first['generation'] and stopped_peer['generation']==peer_first['generation'],'Recovery changed machine generation before explicit start')
-        recovery['stop_intents_completed']=True
-        from helper_crash_fixture import requalify
+        from helper_crash_fixture import requalify, stop_completions, start_capture
+        completions=wait(lambda:stop_completions(identity_path.parent,(first,peer_first),progress['runtime_ownership'][:2],node_id),'Recovered Stop server acknowledgements did not become durable')
+        for completion in completions:
+            stop_id=completion['operation_id'];create_id=completion['create_operation_id']
+            sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id JOIN operations o ON o.id=s.operation_id WHERE s.operation_id='"+stop_id+"' AND s.create_operation_id='"+create_id+"' AND s.completed_at IS NOT NULL AND o.status='succeeded' AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL) THEN RAISE EXCEPTION 'stop authority incomplete'; END IF; END $$")
+        recovery.update(stop_intents_completed=True,stop_completions=completions)
         qualification=requalify(command=command,identity_path=identity_path,wait=wait,request=request,progress=recovery)
         generation=qualification['receipt']['host_generation']
         check(generation['runtime_profile_sha256']==SHAPE_SHA and generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Recovered qualification changed candidate artifact tuple')
         for machine_id in (mid,peer_id):
-            check(request(endpoint+'/'+machine_id+'/start',{'key':secrets.token_hex(16)})[0]==202,'Explicit recovered cold start rejected')
+            start_capture(request,endpoint+'/'+machine_id+'/start',machine_id,recovery)
         recovered_first=wait(lambda:state('running'),'Recovered first guest did not cold start')
         recovered_peer=wait(lambda:state('running',peer_id),'Recovered peer did not cold start')
         check(recovered_first['generation']==first['generation']+1 and recovered_peer['generation']==peer_first['generation']+1,'Recovered explicit start generation differs')

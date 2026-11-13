@@ -96,8 +96,8 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if e != nil {
 		return empty, false, e
 	}
-	if generation != old.NodeGeneration {
-		return empty, false, ErrNoCapacity
+	if e = authorizeRestartGeneration(ctx, tx, old, generation); e != nil {
+		return empty, false, e
 	}
 	if e = qualifiedRuntimeProfile(ctx, tx, node, spec); e != nil {
 		return empty, false, e

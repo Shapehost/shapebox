@@ -55,6 +55,48 @@ class HelperCrashTests(unittest.TestCase):
             self.assertEqual(commands,[('systemctl','stop','agents-cloud-node.service')]);self.assertEqual(stopped,[True])
             self.assertTrue(sentinel.exists());self.assertTrue((report/'result.json').exists())
 
+    def test_ready_requires_exact_node_scope_and_generation_bound_capability(self):
+        qualification={'generation':'g','receipt':{'host_generation':{'runtime_profile_sha256':'shape'}}}
+        node={'id':'node','state':'Ready','readiness_scope':'linux_microvm','linux_smoke_current':True,'artifact_policy_approved':True,'capabilities':{'host_generation_sha256':'g','runtime_profiles_generation_sha256':'g','runtime_profiles':['shape']}}
+        self.assertTrue(fixture.ready_node({'nodes':[node]},'node',qualification))
+        for key,value in (('id','other'),('state','Validating'),('readiness_scope','other'),('artifact_policy_approved',False)):
+            bad=dict(node);bad[key]=value
+            self.assertFalse(fixture.ready_node({'nodes':[bad]},'node',qualification))
+        bad=dict(node,capabilities=dict(node['capabilities'],runtime_profiles_generation_sha256='stale'))
+        self.assertFalse(fixture.ready_node({'nodes':[bad]},'node',qualification))
+        self.assertFalse(fixture.ready_node({'nodes':[node,node]},'node',qualification))
+
+    def test_start_failure_retains_exact_key_and_bounded_response(self):
+        progress={};calls=[]
+        def request(path,body):calls.append((path,body));return 409,{'error':'no_capacity','details':'x'*9000}
+        with self.assertRaises(RuntimeError):fixture.start_capture(request,'/start','machine',progress)
+        self.assertEqual(len(calls),1)
+        attempt=progress['cold_start_attempts'][0]
+        self.assertEqual(attempt['request_key'],calls[0][1]['key']);self.assertEqual(attempt['http_status'],409)
+        self.assertTrue(attempt['response_truncated']);self.assertEqual(len(attempt['response']),8192)
+
+    def test_stop_observation_without_server_completion_is_not_enough(self):
+        proofs=[proof('a'*32,{}),proof('c'*32,{})]
+        machines=[{'id':'machine1','current_operation_id':'a'*32},{'id':'machine2','current_operation_id':'c'*32}]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)/'runtime-stops';directory.mkdir()
+            records=[]
+            for index,(machine,p) in enumerate(zip(machines,proofs)):
+                operation=machine['current_operation_id'];stop=('e' if index==0 else 'f')*32
+                completion={'operation_id':stop,'create_operation_id':operation,'machine_id':machine['id'],'node_id':'node','command_sha256':p['prepared']['command_sha256'],'observed_state':'stopped','compute_released':True,'reservations_held':True,'completed_at':'2026-11-13T12:00:00Z'}
+                record={'version':1,'operation_id':operation,'command_sha256':p['prepared']['command_sha256'],'stop_operation_id':stop,'completion':completion}
+                path=directory/(operation+'.json');path.write_text(json.dumps(record));path.chmod(0o600);records.append((path,record))
+            original=Path.lstat
+            def metadata(path):
+                st=original(path)
+                return types.SimpleNamespace(st_mode=st.st_mode,st_uid=61002,st_nlink=st.st_nlink,st_size=st.st_size)
+            with patch.object(Path,'lstat',metadata):
+                self.assertEqual(len(fixture.stop_completions(temporary,machines,proofs,'node')),2)
+                path,record=records[0];saved=record.pop('completion');path.write_text(json.dumps(record))
+                self.assertIsNone(fixture.stop_completions(temporary,machines,proofs,'node'))
+                record['completion']=dict(saved,compute_released=False);path.write_text(json.dumps(record))
+                with self.assertRaises(RuntimeError):fixture.stop_completions(temporary,machines,proofs,'node')
+
     def mocked_recovery(self,changed_before_signal=False,failed_recovery=False):
         old={'pid':123,'start_ticks':45};new={'pid':124,'start_ticks':46}
         proofs=[proof('a'*32,old),proof('c'*32,old)]

@@ -1,6 +1,6 @@
 # Explicit dead-owner recovery — 13 November 2026
 
-Status: implementation pending validation on `codex/runtime-dead-owner-recovery`, based on merged [PR #62](https://github.com/ccycv/agents-cloud/pull/62), commit `31e7c269`, reviewed at `c543a8e`. No source-check or actual helper-crash qualification is claimed yet.
+Status: [PR #63](https://github.com/ccycv/agents-cloud/pull/63) is draft; source `0516086` failed actual qualifier `17b492888579` during post-recovery cold start; correction is in progress on `codex/runtime-dead-owner-recovery`, based on merged [PR #62](https://github.com/ccycv/agents-cloud/pull/62), commit `31e7c269`, reviewed at `c543a8e`. Focused source checks are recorded below; final combined helper-crash qualification remains pending; the failed attempt and completed fixture cleanup are recorded below.
 
 ## Planned boundary
 
@@ -31,3 +31,17 @@ vmctl node runtime-recover --helper-config /etc/agents-cloud-services/helper.jso
 Use the exact original operation and command digest, with one stable recovery ID. The CLI checks the recovery socket's root ownership, Unix-socket type and mode 0600. The helper must independently prove dead ownership and exact resource identity; the operator invocation does not bypass those checks. If the response is lost or uncertain, inspect or retry the same recovery identity. Do not substitute a new ID or infer that cleanup did not happen.
 
 A successful receipt records bounded cleanup and preserved disks. It does not release disk reservations, delete guest data, signal or adopt a process, or start a replacement VM. Control-plane stopped-state reconciliation and any later explicit cold start are separate actions. If startup or identity proof fails, retain the records and resources; do not manually remove them to make the qualifier pass.
+
+## Retained failed actual attempt
+
+Run `17b492888579` at source `0516086` failed after 281.377032 seconds with 450 matching source hashes. The owned helper restarted from PID 61300 to 61920 following SIGKILL (systemd code 2/status 9), with `NRestarts` advancing from 0 to 1. Both recorded VMMs were dead. Explicit root recovery produced replayable receipts and preserved disk seals. Control-plane Stop completed, compute reservations were released, and fresh qualification passed.
+
+Cold start then returned `no_capacity`. The original machine generation was `41dd69a72ad646756e5215f319e2440ac60607f51685d8d5047a1cf4fb2bd700`, whereas the current qualified generation was `8562d3f7f2e0a7cf08d5f5f5c507e1de9590c311f4b3c496e809df2664a161ea`. The harness initially compared generations only after automatic renewal; it is being corrected to retain the original generation before the crash. A separate authenticated CLI diagnosis after full readiness also returned `no_capacity`. A timing race is not established as the root cause.
+
+Separate maintenance through the authenticated CLI deleted both machines successfully and completed all owned fixture cleanup. The original run remains failed; these follow-up actions do not convert it into a pass. The retained `service-split-17b492888579-parent-preservation.json` compares 16:36:49.517153–16:54:46.515132 UTC and records unchanged current containers, services and firewall. Source-code acceptance remains failed despite successful separate maintenance cleanup. The narrowly constrained control-plane generation rebind correction passed source validation below; corrected actual acceptance remains pending.
+
+## Corrected source validation
+
+The control-plane inode-only generation rebind correction was implemented and reviewed with no blocking findings. `go test -p 1 -race -count=1 -timeout=5m ./internal/machines ./internal/localhelper ./cmd/vmctl` passed: machines 1.019 seconds, localhelper 6.471 seconds and vmctl 1.093 seconds. Vet passed for the same packages. Linux node-agent, control-plane and vmctl builds and Darwin vmctl passed.
+
+`go test -p 1 -race -tags=integration -count=1 -timeout=5m ./internal/machines` passed in 91.669 seconds, including ten new cases. Nine Python tests passed in 0.018 seconds. These checks do not convert the earlier failed attempt into a pass; the corrected actual run remains pending.
