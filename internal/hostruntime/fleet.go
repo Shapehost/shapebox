@@ -51,7 +51,7 @@ type PersistentFleet struct {
 }
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
-	if p.RuntimeProfile != nil || p.RuntimeProfileSHA256 != "" || !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
+	if !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
 		return nil, ErrInvalid
 	}
 	if e := validateProfile(ctx, p); e != nil {
@@ -80,6 +80,11 @@ func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*Pe
 	}
 	lock, e := persistentLock(dir)
 	if e != nil {
+		identity.Close()
+		return nil, e
+	}
+	if e = bindFleetWorkspace(p); e != nil {
+		lock.Close()
 		identity.Close()
 		return nil, e
 	}
@@ -347,6 +352,9 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 			return zero, e
 		}
 	}
+	if !f.p.supportsRuntimeProfile(shape) {
+		return zero, ErrProfileConflict
+	}
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
@@ -405,6 +413,9 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 		if !errors.Is(e, ErrNotFound) {
 			return zero, e
 		}
+	}
+	if !f.p.supportsRuntimeProfile(shape) {
+		return zero, ErrProfileConflict
 	}
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e

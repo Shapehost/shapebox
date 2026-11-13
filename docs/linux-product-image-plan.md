@@ -1,6 +1,6 @@
 # Minimal Linux product image and trusted resource profiles
 
-Status: design proposal only. No image has been built or qualified under this proposal. The current BusyBox guest proves runtime primitives, not the source plan's software-installation workflow. Delegated-service acceptance and authenticated exec live acceptance remain pending separately.
+Status: the bounded base-profile implementation, single-guest Ubuntu lifecycle and two-build byte reproducibility are verified in the [acceptance report](reports/m2-qualified-linux-base-2026-11-13.md). Two concurrent Ubuntu peers also passed source-bound lifecycle, isolation and cleanup acceptance. The design sections below preserve the original proposal; desktop, mixed-image registry and full milestone gates remain open.
 
 ## Distribution and reproducible inputs
 
@@ -12,9 +12,9 @@ Require a signed-metadata-verified immutable base digest, fixed repository snaps
 
 ## Candidate resource shape
 
-Propose one vCPU, 1,024 MiB guest memory plus 512 MiB host overhead, a 2,048 MiB root disk and 1,024 MiB data disk, with separately declared snapshot/clone headroom. These are candidate budgets, not measured minimums. Qualify a bounded PID limit for systemd and package installation. Retain the pinned guest kernel initially, subject to actual boot and package-workload qualification. Restricted networking must support the selected repository transport and prove TLS where HTTPS is claimed.
+Propose one vCPU, 1,024 MiB guest memory plus 512 MiB host overhead, a 2,048 MiB root disk and 1,024 MiB data disk, with separately declared snapshot/clone headroom. These are candidate budgets, not measured minimums. The host VMM cgroup PID/thread limit is 64; it is not a limit on guest systemd or package processes. Retain the pinned guest kernel initially, subject to actual boot and package-workload qualification. Restricted networking must support the selected repository transport and prove TLS where HTTPS is claimed.
 
-## Required source changes
+## Original source-change plan
 
 - `internal/hostruntime/profile.go` currently caps artifact reads at 512 MiB. Introduce artifact-kind-specific limits and bounded streaming hashes for larger images.
 - `internal/hostruntime/persistent_linux.go` caps combined disks and individual retained image reads at 256 MiB, configures one vCPU/256 MiB guest RAM and checks fixed memory/disk headroom. Derive all these values from the same trusted immutable profile, including cold restart validation.
@@ -45,4 +45,4 @@ Acceptance must reject mismatches before allocation, prevent overflow/concurrent
 
 ## First implementation boundary — 13 November 2026
 
-The [trusted runtime-profile increment](reports/m2-trusted-runtime-profiles-2026-11-13.md) is implemented and under validation. It permits actual execution only for the existing qualified legacy shape, preserves historical omitted-field encoding and binds explicit shapes into runtime ownership/accounting. Candidate registration is not admission or qualification. No mutable registry, new image or multiple artifact tuple is enabled. The Ubuntu builder and actual package-installation acceptance above remain future work.
+The [trusted runtime-profile increment](reports/m2-trusted-runtime-profiles-2026-11-13.md) is merged as PR #47. It permits actual execution only for the existing qualified legacy shape, preserves historical omitted-field encoding and binds explicit shapes into runtime ownership/accounting. Candidate registration is not admission or qualification. No mutable registry, new image or multiple artifact tuple is enabled. The later Ubuntu increment now has a signed-input builder, two byte-identical builds on the pinned lab toolchain, and successful single-guest package/cold-restart acceptance. Two concurrent Ubuntu peers subsequently passed; see the current acceptance report.

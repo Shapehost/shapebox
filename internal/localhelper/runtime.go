@@ -97,10 +97,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c := in.Command
 		s := c.Template
-		// The first explicit profile is the already-qualified lab shape. Larger
-		// candidate shapes remain unavailable until their separate qualification.
-		qualified := runtimeprofile.Legacy()
-		if c.NodeID != h.trust.NodeID || !s.ValidRuntimeProfile() || s.EffectiveRuntimeProfile() != qualified || s.VCPUs != qualified.VCPUs || s.MemoryMiB != qualified.MemoryMiB || s.OverheadMiB != qualified.OverheadMiB || s.DiskMiB != qualified.DiskMiB || s.SnapshotMiB != qualified.SnapshotMiB {
+		if c.NodeID != h.trust.NodeID || !s.QualifiedRuntimeProfile() {
 			http.Error(w, "unsupported runtime identity or resource profile", 403)
 			return
 		}
@@ -116,6 +113,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var artifacts hostruntime.RuntimeArtifacts
 		if err != nil || !g.Valid() || g.SHA256 != c.NodeGeneration || json.Unmarshal(c.Artifacts, &artifacts) != nil || g.Generation.Artifacts == nil || artifacts != *g.Generation.Artifacts {
 			http.Error(w, "runtime generation changed", 409)
+			return
+		}
+		if (g.Generation.RuntimeProfile != nil && s.RuntimeProfile == nil) || s.EffectiveRuntimeProfile() != g.Generation.EffectiveRuntimeProfile() {
+			http.Error(w, "runtime base profile changed", 409)
 			return
 		}
 		// Recheck expiry after potentially expensive local artifact/preflight verification.

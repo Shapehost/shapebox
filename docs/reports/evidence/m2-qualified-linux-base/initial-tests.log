@@ -1,0 +1,12 @@
+ok  	github.com/ccycv/agents-cloud/internal/runtimeprofile	1.013s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	5.512s
+--- FAIL: TestQualificationReserveRequiresExplicitFleetBudget (0.00s)
+    qualification_config_test.go:13: implicit or oversized reserve accepted runtime capacity requires valid limits and runtime trust
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/localhelper	5.404s
+ok  	github.com/ccycv/agents-cloud/internal/machines	56.936s
+ok  	github.com/ccycv/agents-cloud/migrations	9.822s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	7.732s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	16.023s
+FAIL
+

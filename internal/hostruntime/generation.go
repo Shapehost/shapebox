@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"regexp"
 )
 
@@ -12,25 +13,27 @@ var bootIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 // HostGeneration binds a smoke to the execution environment. It is not a
 // migration compatibility guarantee, a capacity reservation, or a Ready grant.
 type HostGeneration struct {
-	CgroupDevice          uint64            `json:"cgroup_device,omitempty"`
-	CgroupInode           uint64            `json:"cgroup_inode,omitempty"`
-	Artifacts             *RuntimeArtifacts `json:"artifacts,omitempty"`
-	PreflightPolicySHA256 string            `json:"preflight_policy_sha256,omitempty"`
-	Version               int               `json:"version"`
-	BootID                string            `json:"boot_id"`
-	MachineIDHash         string            `json:"machine_id_hash"`
-	Architecture          string            `json:"architecture"`
-	Kernel                string            `json:"kernel"`
-	CPUIdentitySHA256     string            `json:"cpu_identity_sha256"`
-	HelperSHA256          string            `json:"helper_sha256"`
-	ProfileSHA256         string            `json:"profile_sha256"`
-	WorkspaceDevice       uint64            `json:"workspace_device"`
-	WorkspaceInode        uint64            `json:"workspace_inode"`
-	FilesystemType        int64             `json:"filesystem_type"`
+	RuntimeProfile        *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256  string                `json:"runtime_profile_sha256,omitempty"`
+	CgroupDevice          uint64                `json:"cgroup_device,omitempty"`
+	CgroupInode           uint64                `json:"cgroup_inode,omitempty"`
+	Artifacts             *RuntimeArtifacts     `json:"artifacts,omitempty"`
+	PreflightPolicySHA256 string                `json:"preflight_policy_sha256,omitempty"`
+	Version               int                   `json:"version"`
+	BootID                string                `json:"boot_id"`
+	MachineIDHash         string                `json:"machine_id_hash"`
+	Architecture          string                `json:"architecture"`
+	Kernel                string                `json:"kernel"`
+	CPUIdentitySHA256     string                `json:"cpu_identity_sha256"`
+	HelperSHA256          string                `json:"helper_sha256"`
+	ProfileSHA256         string                `json:"profile_sha256"`
+	WorkspaceDevice       uint64                `json:"workspace_device"`
+	WorkspaceInode        uint64                `json:"workspace_inode"`
+	FilesystemType        int64                 `json:"filesystem_type"`
 }
 
 func (g HostGeneration) valid() bool {
-	return ((g.CgroupDevice == 0 && g.CgroupInode == 0) || (g.CgroupDevice != 0 && g.CgroupInode != 0)) && (g.Artifacts == nil || (g.Artifacts.Valid() && g.Artifacts.Architecture == g.Architecture && g.Artifacts.Helper == g.HelperSHA256)) && (g.PreflightPolicySHA256 == "" || digestPattern.MatchString(g.PreflightPolicySHA256)) && g.Version == 1 && bootIDPattern.MatchString(g.BootID) && digestPattern.MatchString(g.MachineIDHash) && g.Architecture != "" && len(g.Architecture) <= 32 && g.Kernel != "" && len(g.Kernel) <= 512 && digestPattern.MatchString(g.CPUIdentitySHA256) && digestPattern.MatchString(g.HelperSHA256) && digestPattern.MatchString(g.ProfileSHA256) && g.WorkspaceInode != 0 && g.FilesystemType != 0
+	return g.ValidRuntimeProfile() && ((g.CgroupDevice == 0 && g.CgroupInode == 0) || (g.CgroupDevice != 0 && g.CgroupInode != 0)) && (g.Artifacts == nil || (g.Artifacts.Valid() && g.Artifacts.Architecture == g.Architecture && g.Artifacts.Helper == g.HelperSHA256)) && (g.PreflightPolicySHA256 == "" || digestPattern.MatchString(g.PreflightPolicySHA256)) && g.Version == 1 && bootIDPattern.MatchString(g.BootID) && digestPattern.MatchString(g.MachineIDHash) && g.Architecture != "" && len(g.Architecture) <= 32 && g.Kernel != "" && len(g.Kernel) <= 512 && digestPattern.MatchString(g.CPUIdentitySHA256) && digestPattern.MatchString(g.HelperSHA256) && digestPattern.MatchString(g.ProfileSHA256) && g.WorkspaceInode != 0 && g.FilesystemType != 0
 }
 func (g HostGeneration) hash() string {
 	b, _ := json.Marshal(g)
@@ -43,7 +46,11 @@ func (g HostGeneration) hash() string {
 // separate control-plane checks; this predicate alone cannot grant Ready.
 func (r Receipt) ValidSmokeEvidence() bool {
 	e := r.Evidence
-	return r.Version == 2 && r.Scope == "linux_smoke_only" && !r.Ready && r.Success && r.ErrorCode == "" && operationPattern.MatchString(r.OperationID) && r.HostGeneration != nil && r.HostGeneration.valid() && r.HostGeneration.Architecture == "amd64" && r.GenerationSHA256 == r.HostGeneration.hash() && r.ProfileSHA256 == r.HostGeneration.ProfileSHA256 && !r.StartedAt.IsZero() && r.CompletedAt.After(r.StartedAt) && e.Network.Passed() && e.CgroupLimits["memory.max"] == "805306368" && e.CgroupLimits["cpu.max"] == "100000 100000" && e.CgroupLimits["pids.max"] == "64" && e.CgroupVerified && e.CleanupVerified && e.ChrootVerified && e.NetworkNamespaceVerified && e.GuestReady && e.BlockProbeVerified && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.VMState == "Running" && bootIDPattern.MatchString(e.GuestBootID)
+	if r.HostGeneration == nil {
+		return false
+	}
+	limits := runtimeCgroupLimits(r.HostGeneration.EffectiveRuntimeProfile())
+	return r.Version == 2 && r.Scope == "linux_smoke_only" && !r.Ready && r.Success && r.ErrorCode == "" && operationPattern.MatchString(r.OperationID) && r.HostGeneration != nil && r.HostGeneration.valid() && r.HostGeneration.Architecture == "amd64" && r.GenerationSHA256 == r.HostGeneration.hash() && r.ProfileSHA256 == r.HostGeneration.ProfileSHA256 && !r.StartedAt.IsZero() && r.CompletedAt.After(r.StartedAt) && e.Network.Passed() && e.CgroupLimits["memory.max"] == limits["memory.max"] && e.CgroupLimits["cpu.max"] == limits["cpu.max"] && e.CgroupLimits["pids.max"] == limits["pids.max"] && e.CgroupVerified && e.CleanupVerified && e.ChrootVerified && e.NetworkNamespaceVerified && e.GuestReady && e.BlockProbeVerified && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.VMState == "Running" && bootIDPattern.MatchString(e.GuestBootID)
 }
 
 // GenerationObservation is a fresh read-only observation, never readiness.
@@ -76,4 +83,11 @@ func (g GenerationObservation) Valid() bool {
 // ValidQualificationEvidence requires the current policy-bound evidence format.
 func (r Receipt) ValidQualificationEvidence() bool {
 	return r.ValidSmokeEvidence() && r.Evidence.Storage.Passed() && r.HostGeneration.Artifacts.Valid() && digestPattern.MatchString(r.HostGeneration.PreflightPolicySHA256)
+}
+
+func (g HostGeneration) ValidRuntimeProfile() bool {
+	return validRuntimeProfile(g.RuntimeProfile, g.RuntimeProfileSHA256)
+}
+func (g HostGeneration) EffectiveRuntimeProfile() runtimeprofile.Shape {
+	return effectiveRuntimeProfile(g.RuntimeProfile)
 }

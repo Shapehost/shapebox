@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Subsequent bounded M2 increments include lifecycle reconciliation, cold restart, running deletion, two concurrent networked guests and authenticated browser/CLI access. Full milestone acceptance remains incomplete.
 
-Current branch: `codex/trusted-runtime-profiles`. Authenticated exec PR #45 and delegated installation PR #46 are merged. PR #47's corrected `9db9300` product revision passed actual run `service-split-4ffde3975fc2` in 567.131281 seconds with cleanup and 341 matching source hashes. Final review and merge remain pending. The [profile report](reports/m2-trusted-runtime-profiles-2026-11-13.md) retains the prior failed pointer-comparison attempt separately. Candidate Ubuntu base-profile implementation is underway and remains unqualified.
+Current branch: `codex/qualified-linux-base-profile`. PR #47 trusted legacy profiles is merged as `84ca97e`. The Ubuntu base-profile increment now has scoped two-build byte reproducibility, successful single-guest acceptance and two-peer run `service-split-1e3c159eceb7`: 342.61008 seconds, cleanup, 348 source hashes and 25 completed execs. See the [acceptance report](reports/m2-qualified-linux-base-2026-11-13.md). Final review/merge remain pending; this does not close full M2.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The earlier reconciliation comparison at 11 November 07:44:44Z observed five of eight historical baseline containers, 52 of 55 services and differing firewall rules; cause was not attributed. The later concurrent-runtime comparison at 09:15–10:36 preserved its current seven containers, 53 baseline services and firewall. These are separate observation windows, not a claim that the older baseline was restored.
 
@@ -29,7 +29,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 |---|---|---|
 | 1 — verified bounded scope | Active-fleet qualification renewal | Two real renewal boundaries with both peers preserved, reserved capacity, honest generation binding, recovery, cleanup and source-bound evidence |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
-| 3 — verified bounded scope | Explicit trusted runtime profiles, PR #47 | Actual explicit-profile delivery and concurrent lifecycle passed with cleanup; final review/merge pending |
+| 3 — verified bounded scope | One qualification-bound Ubuntu base profile | Two reproducible builds, single-guest and two-peer package/cold-restart workflows passed; final review/merge pending |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
 | Parallel qualification | Android input/app persistence, full checkpoint and100cycles | Real input effect and persistent app data, matching root/data/RAM/device generations, clock/ADB/display recovery, every attempt counted and failures retained |
 | Parallel qualification | Active-writer/checkpoint and network failure matrix | Explicit cache mode, application quiesce/all writable FS freeze, checked fsync, fault injection, corruption rejection, IPv6/spoofing/restore-network tests |
@@ -42,13 +42,11 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-Finish final revision review and merge for PR #47. The corrected actual run passed; preserve the earlier failed attempt and its cleanup evidence as history.
+Finish final revision review and merge for the verified Ubuntu base-profile increment. Preserve failed attempts, single-guest and two-peer results, and the two-build reproducibility scope separately.
 
-Next, qualify one immutable Ubuntu base image and its exact resource shape. Bind the shape into accepted host-generation evidence, require the same artifact tuple at admission and execution, and verify package installation plus root/data persistence through cold restart. Candidate registration alone must not make an image executable. Existing BusyBox evidence does not qualify the package-manager image.
+Next close opt-in managed forwarding apply/recovery and isolated-VM reboot acceptance, including a real networked guest and parent preservation. Its source tests do not establish reboot readiness. Then implement bounded guest files and persistent PTYs using the qualified package-manager image.
 
-Close the supported forwarding prerequisite with explicit ownership and reboot acceptance inside the isolated VM. Delegated cgroup installation is merged; persistent forwarding and complete clean-host installation remain distinct gates. Then advance guest-mediated files and persistent PTYs.
-
-Two-host scheduling, signed packaging/upgrades, desktop/private previews, the original M0 independent hardware/object-store/Android-cycle/active-I/O gates, and M4–M7 recovery and release acceptance remain open. These increments do not close any full milestone.
+Full clean-host delivery, two-host scheduling, desktop/private previews, original M0 independent hardware/object-store/Android-cycle/active-I/O requirements and M4–M7 recovery/release acceptance remain open.
 
 ## Evidence and completed increments
 

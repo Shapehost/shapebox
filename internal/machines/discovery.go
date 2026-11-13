@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 )
@@ -40,7 +41,22 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE pool=$1 AND vcpus=1 AND memory_mib=256 AND overhead_mib=512 AND disk_mib=256 AND snapshot_mib=512 AND (runtime_profile IS NULL OR runtime_profile_sha256=$2) AND network_mode IN ('','restricted_ipv4_egress') AND EXISTS(SELECT 1 FROM node_artifact_policies p WHERE p.id=artifact_policy_id AND p.pool=$1 AND p.revoked_at IS NULL) ORDER BY name,id LIMIT 1001`, pool, runtimeprofile.Legacy().SHA256())
+	legacyJSON, _ := json.Marshal(runtimeprofile.Legacy())
+	rows, e := tx.QueryContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE pool=$1
+ AND network_mode IN ('','restricted_ipv4_egress')
+ AND EXISTS(SELECT 1 FROM node_artifact_policies p WHERE p.id=artifact_policy_id AND p.pool=$1 AND p.revoked_at IS NULL)
+ AND ((runtime_profile IS NULL AND vcpus=1 AND memory_mib=256 AND overhead_mib=512 AND disk_mib=256 AND snapshot_mib=512)
+ OR (runtime_profile IS NOT NULL AND EXISTS(
+ SELECT 1 FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_artifact_policies p ON p.id=machine_templates.artifact_policy_id
+ WHERE n.pool=machine_templates.pool AND v.state='Ready' AND v.readiness_scope='linux_microvm'
+ AND n.reported_generation=q.generation_sha256
+ AND q.receipt->'host_generation'->'artifacts'=p.manifest
+ AND COALESCE(q.receipt->'host_generation'->'runtime_profile',$3::jsonb)=machine_templates.runtime_profile
+ AND COALESCE(q.receipt->'host_generation'->>'runtime_profile_sha256',$2)=machine_templates.runtime_profile_sha256
+ AND n.capabilities->>'runtime_profiles_generation_sha256'=n.reported_generation
+ AND jsonb_typeof(n.capabilities->'runtime_profiles')='array'
+ AND n.capabilities->'runtime_profiles' @> jsonb_build_array(machine_templates.runtime_profile_sha256)
+ ))) ORDER BY name,id LIMIT 1001`, pool, runtimeprofile.Legacy().SHA256(), string(legacyJSON))
 	if e != nil {
 		return out, e
 	}

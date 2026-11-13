@@ -80,7 +80,9 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 		return empty, false, ErrConflict
 	}
 	spec := c.Template
-	if spec.VCPUs != 1 || spec.MemoryMiB != 256 || spec.OverheadMiB != 512 || spec.DiskMiB != 256 || spec.SnapshotMiB != 512 {
+	// Historical runtime reports validate the immutable command shape, not fresh
+	// qualification: cleanup must remain reportable after authority is withdrawn.
+	if !spec.QualifiedRuntimeProfile() {
 		return empty, false, ErrInvalid
 	}
 	var acknowledged bool

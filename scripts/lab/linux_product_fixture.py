@@ -1,0 +1,213 @@
+"""One fresh, qualification-bound Linux candidate; no historical workspace adoption."""
+import base64
+import hashlib
+import ipaddress
+import json
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import time
+
+SHAPE = dict(version=1,vcpus=1,memory_mib=1024,overhead_mib=512,disk_mib=3072,snapshot_mib=3072,pids_max=64)
+SHAPE_SHA = hashlib.sha256(json.dumps(SHAPE,separators=(',',':')).encode()).hexdigest()
+
+def check(value, message):
+    if not value: raise RuntimeError(message)
+
+def digest(path):
+    with open(path,'rb') as stream: return hashlib.file_digest(stream,'sha256').hexdigest()
+
+def prepare(fixture, directory):
+    check(shutil.disk_usage('/var/lib/agents-cloud').free>=24*1024**3,'Candidate acceptance requires 24 GiB free')
+    candidate=Path(directory)
+    check(candidate.is_absolute() and candidate.parent==Path('/var/lib/agents-cloud/linux-images') and candidate.name.startswith('candidate-') and not candidate.is_symlink(),'Invalid candidate directory')
+    check(candidate.stat().st_uid==0 and candidate.stat().st_mode&0o777==0o700,'Candidate directory is not private root owned')
+    manifest=json.loads((candidate/'build-manifest.json').read_text())
+    check(manifest['root_bytes']==2147483648 and manifest['data_bytes']==1073741824 and manifest['qualified'] is False,'Unexpected candidate manifest')
+    check('snapshot.ubuntu.com/ubuntu/20261111T000000Z'==manifest['snapshot_url'].removeprefix('https://'),'Unpinned package snapshot')
+    rows={line.split()[1].lstrip('*'):line.split()[0] for line in (candidate/'SHA256SUMS').read_text().splitlines()}
+    for name in ('root.ext4','data.ext4','ubuntu-SHA256SUMS','ubuntu-SHA256SUMS.gpg','guest-agent','base.tar.gz'):
+        p=candidate/name
+        check(p.is_file() and not p.is_symlink() and digest(p)==rows[name],'Candidate digest mismatch: '+name)
+    check(digest(candidate/'guest-agent')==digest(fixture.guest),'Candidate guest-agent differs from tested binary')
+    check(rows['base.tar.gz']=='e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86','Unexpected Ubuntu Base input')
+    # Revalidate distribution signatures, rather than trusting a prior log alone.
+    keyrings=[]
+    for name in ('ubuntu-archive-keyring.gpg','ubuntu-cloudimage-keyring.gpg','ubuntu-cdimage-keyring.gpg'):
+        key=Path('/usr/share/keyrings')/name
+        if key.is_file() and not key.is_symlink():
+            check(key.stat().st_uid==0 and key.stat().st_mode&0o022==0,'Writable distribution keyring')
+            keyrings.extend(['--keyring',str(key)])
+    check(keyrings,'Trusted distribution keyring absent')
+    verified=subprocess.run(['gpgv',*keyrings,str(candidate/'ubuntu-SHA256SUMS.gpg'),str(candidate/'ubuntu-SHA256SUMS')],capture_output=True,timeout=10)
+    check(verified.returncode==0,'Base signature revalidation failed')
+    signed=[line.split() for line in (candidate/'ubuntu-SHA256SUMS').read_text().splitlines()]
+    check(any(len(row)==2 and row[0]==rows['base.tar.gz'] and row[1].lstrip('*')=='ubuntu-base-24.04.5-base-amd64.tar.gz' for row in signed),'Signed base filename/checksum mismatch')
+    keyring='/usr/share/keyrings/ubuntu-archive-keyring.gpg' 
+    for metadata in sorted((candidate/'apt-metadata').glob('*_InRelease')):
+        done=subprocess.run(['gpgv','--keyring',keyring,str(metadata)],capture_output=True,timeout=10)
+        check(done.returncode==0,'Snapshot metadata signature failed')
+    check(len(list((candidate/'apt-metadata').glob('*_InRelease')))==3,'Signed snapshot suites missing')
+    check(digest(candidate/'apt-inputs.sha256')==rows['apt-inputs.sha256'],'Snapshot input manifest changed')
+    for line in (candidate/'apt-inputs.sha256').read_text().splitlines():
+        sha,name=line.split(maxsplit=1);relative=Path(name.lstrip('*'))
+        check(not relative.is_absolute() and '..' not in relative.parts and relative.parts[0] in ('apt-metadata','package-archives'),'Unexpected snapshot input path')
+        check(digest(candidate/relative)==sha,'Snapshot package input changed')
+    check('[GNUPG:] VALIDSIG ' in (candidate/'ubuntu-signature-status.txt').read_text(),'Candidate base signature receipt absent')
+    check(not any(Path(fixture.profile['workspace']).iterdir()),'Candidate workspace is not fresh')
+    fixture.profile.update(runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA)
+    fixture.profile['rootfs']={'path':str(candidate/'root.ext4'),'sha256':rows['root.ext4']}
+    fixture.profile['data_disk']={'path':str(candidate/'data.ext4'),'sha256':rows['data.ext4']}
+    (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
+    return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
+
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress):
+    progress.update(provenance=provenance, completed=False, stage="configuration")
+    deadline=time.monotonic()+900
+    def wait(fn,message,seconds=150):
+        end=min(deadline,time.monotonic()+seconds)
+        while time.monotonic()<end:
+            value=fn()
+            if value:return value
+            time.sleep(.5)
+        raise RuntimeError(message)
+    command('systemctl','stop','agents-cloud-node.service')
+    identity_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
+    identity=json.loads(identity_path.read_text());check(not identity.get('qualification'),'Candidate adopted prior qualification')
+    node_id=identity['node_id']
+    pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'],timeout=10)
+    check(len(pub)==44,'Unexpected execution key')
+    trust=work/'candidate-trust.json';trust.write_text(json.dumps({'node_id':node_id,'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}));trust.chmod(0o600)
+    cfgpath=Path('/etc/agents-cloud-services/helper.json');cfg=json.loads(cfgpath.read_text())
+    cfg.update(runtime_trust_file=str(trust),runtime_capacity={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':12288},qualification_reserve={'vcpus':1,'memory_mib':1536,'disk_mib':6144})
+    cfgpath.write_text(json.dumps(cfg));cfgpath.chmod(0o600)
+    command('systemctl','restart','agents-cloud-helper.service')
+    npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+    npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
+    command('systemctl','start','agents-cloud-node.service')
+    def qualified():
+        value=json.loads(identity_path.read_text()).get('qualification',{})
+        return value if value.get('accepted') else None
+    qualification=wait(qualified,'Candidate qualification failed')
+    progress.update(stage='qualification_validation', qualification=qualification)
+    generation=qualification['receipt']['host_generation']
+    check(generation['runtime_profile']==SHAPE and generation['runtime_profile_sha256']==SHAPE_SHA,'Qualification did not bind candidate shape')
+    check(generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Qualification artifact mismatch')
+    progress.update(qualification_validated=True,stage='artifact_approval')
+    status,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(status==200,'Candidate artifact approval failed')
+    status,projects=request('/v1/projects');check(status==200 and len(projects['projects'])==1,'Project unavailable');project=projects['projects'][0]['id']
+    check(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':3072,'disk_mib':12288,'maintenance':False})[0]==204,'Candidate capacity failed')
+    check(request('/v1/project-quotas/'+project,{'pool':'lab','machines':2,'vcpus':2,'memory_mib':3072,'disk_mib':12288})[0]==204,'Candidate quota failed')
+    spec=dict(name='ubuntu-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='restricted_ipv4_egress',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
+    status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec});check(status==200,'Candidate template failed')
+    endpoint='/v1/projects/'+project+'/machines'
+    badshape=dict(SHAPE);badshape['pids_max']=128
+    badspec=dict(spec,runtime_profile=badshape,runtime_profile_sha256=hashlib.sha256(json.dumps(badshape,separators=(',',':')).encode()).hexdigest(),name='unqualified-shape')
+    code,bad=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':badspec});check(code==200,'Candidate negative template registration failed')
+    check(request(endpoint,{'key':secrets.token_hex(16),'template_id':bad['template']['id']})[0]==409,'Unqualified shape admitted')
+    wrong_artifacts=dict(generation['artifacts'],rootfs='0'*64)
+    code,wrongpolicy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':wrong_artifacts});check(code==200,'Negative artifact policy registration failed')
+    code,bad=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':dict(spec,name='unqualified-artifacts',artifact_policy_id=wrongpolicy['id'])});check(code==200,'Artifact negative template registration failed')
+    check(request(endpoint,{'key':secrets.token_hex(16),'template_id':bad['template']['id']})[0]==409,'Unqualified artifacts admitted')
+    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations) THEN RAISE EXCEPTION 'negative admission allocated reservation'; END IF; END $$")
+    progress.update(unqualified_shape_and_artifacts_denied=True,negative_admission_reserved_nothing=True,stage='admission')
+    status,created=request(endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']});check(status==202,'Candidate admission failed');mid=created['machine']['id']
+    progress.update(machine_id=mid,machine_ids=[mid],stage='peer_admission')
+    status,peer_created=request(endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']})
+    check(status==202,'Peer candidate admission failed');peer_id=peer_created['machine']['id']
+    check(peer_id!=mid,'Duplicate candidate machine identity')
+    progress['machine_ids'].append(peer_id)
+    check(request(endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']})[0]==409,'Third candidate overcommitted capacity')
+    progress.update(third_admission_denied=True,stage='await_running')
+    def state(expected, machine_id=mid):
+        code,listing=request(endpoint)
+        item=next((v for v in listing.get('machines',[]) if v['id']==machine_id),None)
+        return item if code==200 and item and item.get('observed_state')==expected else None
+    first=wait(lambda:state('running'),'Candidate did not run')
+    peer_first=wait(lambda:state('running',peer_id),'Peer candidate did not run')
+    progress.update(first_generation=first['generation'],peer_generation=peer_first['generation'],machine_running=True,two_guests_running=True,stage='guest_isolation')
+    state_dir=work/'candidate-user-state'
+    common=['--origin',origin,'--ca-file',str(ca_file),'--state-dir',str(state_dir)]
+    login=subprocess.run([str(vmctl),'user','login',*common,'--email','node-lab@example.test','--password-stdin'],input=(password+'\n').encode(),capture_output=True,timeout=20)
+    check(login.returncode==0,'Candidate CLI login failed')
+    exec_ids=[]
+    progress['exec_ids']=exec_ids
+    progress['exec_attempts']=[]
+    def execute(argv, timeout=30000, machine_id=mid):
+        check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
+        payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
+        request_key='candidate-'+secrets.token_hex(8)
+        attempt={'sequence':len(progress['exec_attempts'])+1,'request_key':request_key,'machine_id':machine_id}
+        progress['exec_attempts'].append(attempt)
+        done=subprocess.run([str(vmctl),'user','exec',*common,'--project',project,'--machine',machine_id,'--command-stdin','--request',request_key,'--wait=true','--interval','1s','--timeout','120s'],input=json.dumps(payload).encode(),capture_output=True,timeout=125)
+        attempt['cli_exit_code']=done.returncode
+        check(done.returncode==0,'Candidate CLI exec failed; no automatic retry')
+        row=json.loads(done.stdout);r=row.get('result') or {}
+        attempt.update(exec_id=row.get('id'),status=row.get('status'),exit_code=r.get('exit_code'),timed_out=r.get('timed_out'),truncated=r.get('truncated'))
+        check(row.get('machine_id')==machine_id and row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'),'Candidate command incomplete or unknown; no automatic retry')
+        exec_ids.append(row['id']);return base64.b64decode(r.get('stdout',''),validate=True).decode()
+    before_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
+    peer_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()
+    check(before_boot and peer_boot and before_boot!=peer_boot,'Candidates share guest boot identity')
+    # Validate public results against each owned helper started receipt, including
+    # distinct jailer UIDs. These receipts do not expose a GuestIP field.
+    roots=Path(fixture.profile['workspace'])/'fleet'
+    started=[]
+    for machine,boot in ((first,before_boot),(peer_first,peer_boot)):
+        record=json.loads((roots/machine['operation_id']/'persistent'/(machine['current_operation_id']+'.started.json')).read_text())
+        check(record['guest_boot_id']==boot and record['runtime_profile']==SHAPE and record['runtime_profile_sha256']==SHAPE_SHA,'Candidate started receipt identity mismatch')
+        started.append(record)
+    check(started[0]['evidence']['runtime_uid']!=started[1]['evidence']['runtime_uid'],'Candidates share jailer UID')
+    progress.update(distinct_boot_ids=True,distinct_runtime_uids=True,stage='peer_marker_isolation')
+    marker,peer_marker=secrets.token_hex(16),secrets.token_hex(16)
+    write_markers=['/bin/sh','-c','set -eu; printf %s "$1" >/candidate-root-marker; printf %s "$1" >/data/candidate-data-marker; sync','sh']
+    execute(write_markers+[marker])
+    execute(write_markers+[peer_marker],machine_id=peer_id)
+    read_markers=['/bin/cat','/candidate-root-marker','/data/candidate-data-marker']
+    check(execute(read_markers)==marker*2,'First guest marker isolation failed')
+    check(execute(read_markers,machine_id=peer_id)==peer_marker*2,'Peer guest marker isolation failed')
+    progress.update(root_data_peer_isolation=True,markers_written=True,stage='peer_network_isolation')
+    # Obtain each target's address through the authenticated exec path, validate
+    # the fixed private pool, and require local ping success before peer denial.
+    addresses=[]
+    for machine_id in (mid,peer_id):
+        interfaces=json.loads(execute(['/usr/sbin/ip','-j','-4','addr','show','dev','eth0'],machine_id=machine_id))
+        found=[item['local'] for interface in interfaces for item in interface.get('addr_info',[]) if item.get('family')=='inet']
+        check(len(found)==1 and ipaddress.ip_address(found[0]) in ipaddress.ip_network('10.252.0.0/24'),'Unexpected guest network identity')
+        addresses.append(found[0])
+    check(addresses[0]!=addresses[1],'Candidates share guest IPv4 address')
+    for index,machine_id in enumerate((mid,peer_id)):
+        execute(['/usr/bin/busybox','ping','-c','1','-W','1',addresses[index]],timeout=5000,machine_id=machine_id)
+        execute(['/bin/sh','-c','set -eu; if /usr/bin/busybox ping -c 1 -W 1 "$1" >/dev/null 2>&1; then exit 1; fi','sh',addresses[1-index]],timeout=5000,machine_id=machine_id)
+    progress.update(distinct_boot_ids=True,distinct_runtime_uids=True,root_data_peer_isolation=True,bidirectional_peer_ping_denied=True,markers_written=True,stage='package_installation')
+    def verify_peer(milestone):
+        check(state('running',peer_id) is not None,'Peer left running state')
+        check(execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()==peer_boot,'Peer rebooted during first guest lifecycle')
+        check(execute(read_markers,machine_id=peer_id)==peer_marker*2,'Peer markers changed during first guest lifecycle')
+        progress.setdefault('peer_preserved_after',[]).append(milestone)
+    execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi; apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::https::Timeout=8 update >/tmp/candidate-apt-update.log 2>&1'])
+    package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >/tmp/candidate-apt-install.log 2>&1; dpkg-query -W -f=\'${Version}\' hello']).strip()
+    execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
+    progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
+    execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
+    progress.update(markers_written=True,stage='cold_restart')
+    check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
+    verify_peer('first_stop')
+    check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Candidate restart rejected');second=wait(lambda:state('running'),'Candidate did not restart')
+    check(second['generation']==first['generation']+1,'Cold restart generation unchanged')
+    after_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip();check(after_boot!=before_boot,'Cold restart reused boot')
+    check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
+    check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
+    verify_peer('first_cold_restart')
+    progress.update(second_generation=second['generation'],boot_changed=True,root_data_preserved=True,package_preserved=True,stage='first_deletion')
+    check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
+    verify_peer('first_deletion')
+    progress.update(first_deleted=True,stage='peer_deletion')
+    check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer running deletion rejected')
+    wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
+    progress.update(peer_deleted=True,stage='reservation_and_source_checks')
+    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
+    check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
+    progress.update({'provenance':provenance,'qualification':qualification,'machine_id':mid,'first_generation':first['generation'],'second_generation':second['generation'],'boot_changed':True,'root_data_preserved':True,'package':'hello','package_version':package,'exec_ids':exec_ids,'deleted':True,'source_images_unchanged':True,'unqualified_shape_and_artifacts_denied':True,'reservations_released':True,'completed':True,'stage':'complete'})
+    return progress
