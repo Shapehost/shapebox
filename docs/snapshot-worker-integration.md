@@ -1,6 +1,6 @@
 # Snapshot publication worker integration contract
 
-Status: the initial successful-publication path is implemented on `codex/snapshot-publication-worker`; managed runtime acceptance is pending. The interface sketches below preserve the broader design. Actual APIs are `hostruntime.ExportCommand`, `NextPublication`, `AuthorizePublication`, `CompletePublication` and `CompletePublicationRelease`. Cancellation is restricted to never-dispatched admissions; dispatched cancellation, product retention/GC and independent-host qualification remain unimplemented. Neither publication state `verified` nor `released` means off-host durable.
+Status: the initial successful-publication path is implemented on `codex/snapshot-publication-worker` and passed [managed local acceptance](reports/m4-managed-snapshot-publication-2026-11-13.md). Live worker-crash and independent-host acceptance remain pending. The interface sketches below preserve the broader design. Actual APIs are `hostruntime.ExportCommand`, `NextPublication`, `AuthorizePublication`, `CompletePublication` and `CompletePublicationRelease`. Cancellation is restricted to never-dispatched admissions; dispatched cancellation, product retention/GC and independent-host qualification remain unimplemented. Neither publication state `verified` nor `released` means off-host durable.
 
 ## Existing components and missing connection
 

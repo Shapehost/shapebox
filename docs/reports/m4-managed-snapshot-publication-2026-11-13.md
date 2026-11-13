@@ -1,6 +1,6 @@
 # Managed snapshot publication — 13 November 2026
 
-The initial managed publication worker is implemented at `1305742416ac14dbf199ebeaa49319c8087ed21a`. Source validation passed and 545 transferred source files match. Actual local-store acceptance is running; no runtime pass or independent-host durability is claimed yet.
+Managed local publication passed actual run `service-split-5da53d8df206` in **1235.337350 seconds**, with cleanup and unchanged current parent containers/services/firewall. The Go implementation is based on `1305742416ac14dbf199ebeaa49319c8087ed21a`; corrected fixture source `b3c28cbf74714325adaad47cf2840bacb1f31d8c` matched all **546 source files** before and after execution. [PR #70](https://github.com/ccycv/agents-cloud/pull/70) contains this increment. This is same-VM local-store acceptance; independent-host durability remains unqualified.
 
 ## Behavior
 
@@ -33,7 +33,7 @@ The recovery tests cover ambiguous manifest writes, lost completion replies, los
 
 The opt-in paired-snapshot fixture uses the existing loopback-only SeaweedFS store in the isolated VM. Candidate preflight counted 268,435,456 bytes of nonzero 8 MiB chunks, with 1,915,432,960 storage bytes available before workload changes. This is a capacity observation, not a guarantee for arbitrary snapshots.
 
-The trace will check admission replay and deletion exclusion, managed upload and release, retained remote charge, local source-pair deletion and reconstruction from stored objects. A root-only verifier restricts itself to the exact VM and a unique fixture namespace; it reconstructs at most 3 GiB onto exclusive XFS scratch files, fsyncs and independently hashes both disks. Disposable cleanup deletes only the verified manifest and its exact known chunk keys, checks absence and releases the fixture's remote charge. This cleanup is not a product GC API.
+The passing trace checked admission replay and deletion exclusion, managed upload and release, retained remote charge, local source-pair deletion and reconstruction from stored objects. A root-only verifier restricts itself to the exact VM and a unique fixture namespace; it reconstructs at most 3 GiB onto exclusive XFS scratch files, fsyncs and independently hashes both disks. Disposable cleanup deletes only the verified manifest and its exact known chunk keys, checks absence and releases the fixture's remote charge. This cleanup is not a product GC API.
 
 The trace does not inject a worker process crash and does not boot remotely reconstructed disks. Independent-storage durability, independent-node restore, interrupted upload cleanup and full M0–M7 exit gates remain open.
 
@@ -51,4 +51,18 @@ Run `service-split-c21587dfcaba` passed qualification and managed guest starts b
 
 Run `service-split-81dc15467ac9` reached a ready paired snapshot and publication admission, then its fixture assertion failed in 266.411807 seconds. `snapshotexport.SourceSpec` uses established Go field names (`Root.Bytes`, `Data.SHA256`, etc.); the Python assertion incorrectly expected lowercase fields. The fixture now checks the complete actual wire shape, including nested project/snapshot/manifest identity. Historical Go serialization and command hashes are unchanged. Nine combined Python tests passed, including regressions that reject changed pair bytes/digests and the invented lowercase response. Runtime installation cleanup passed; this failed attempt does not qualify publication completion.
 
-The read-only inventory of the third attempt's exact storage prefix found it empty. Current parent containers, running services and firewall digest were equal across that attempt. Corrected source `b3c28cbf74714325adaad47cf2840bacb1f31d8c` matches all 546 transferred source files. The macOS ARM64 CLI cross-build also passed. Fourth actual trace `service-split-5da53d8df206` is running; its outcome is not yet credited.
+The read-only inventory of the third attempt's exact storage prefix found it empty. Current parent containers, running services and firewall digest were equal across that attempt. Corrected source `b3c28cbf74714325adaad47cf2840bacb1f31d8c` matches all 546 transferred source files. The macOS ARM64 CLI cross-build also passed. Fourth actual trace `service-split-5da53d8df206` subsequently passed as recorded below.
+
+## Passing managed trace
+
+[Run 5da53d8df206](evidence/m4-managed-snapshot-publication/service-split-5da53d8df206.json) published a 2 GiB root disk plus 1 GiB data disk under publication `3ee1d336ea141a00cb2a7e15a899f42b`. The [durable node journal](evidence/m4-managed-snapshot-publication/managed-publication-journal.json) records the exact verified result, control-plane acknowledgement, helper release and final release acknowledgement. The artifact manifest digest is `7c6379640da28fe36c33d533c54f5e032420bc1c1eb8068c84f2e870816af553`.
+
+The source reference blocked deletion while publication held it. Completion released source/staging holds while retaining 3072 MiB remote charge. After the original source and local snapshot pair were deleted, the verifier reconstructed both disks from stored objects, fsynced them and independently matched their full hashes. It removed scratch and verified deletion of exactly **41 objects** in this unique disposable namespace. Only then did fixture-only SQL release the remote charge. The final receipt therefore reports `remote_charge_retained=false`; this is explicit test disposal, not product automatic GC. Normal machine and snapshot reservations were also released, and installation cleanup passed.
+
+The [parent comparison](evidence/m4-managed-snapshot-publication/fourth-parent-preservation.json) found equal current containers, running services and normalized firewall digest. Historical installation-baseline differences are preserved in the raw observations and are not attributed to, or claimed repaired by, this run. The [post-run source comparison](evidence/m4-managed-snapshot-publication/source-comparison-after-live.json) found no mismatches across 546 files.
+
+## Performance and remaining gates
+
+Publication was slow: the observed prepared-journal modification time was `1794602603.390125`, and CP verification completed at `2026-11-13T20:53:05.478519Z`, approximately **582.1 seconds** later. This is a preparation-to-verification observation, not an instrumented end-to-end latency metric. Source inspection explains the dominant cost: each 8 MiB read performs fresh generation validation that hashes all qualified artifacts. A 3 GiB source needs 384 reads; hashing the 3 GiB disk artifacts for each implies approximately 1.125 TiB of repeated hashing, excluding other artifacts and validations. That volume is inferred from code, not measured I/O.
+
+The next work is to make generation validation efficient without hiding artifact/profile/generation changes, followed by live worker-crash recovery. A time-based digest cache alone is insufficient. The current result qualifies one explicitly enabled local 3 GiB functional trace, not general throughput or all supported sizes. Independent storage/source-unavailable second-host restore, reconstructed-disk boot, dispatched cancellation, retention/GC, compression and full M0–M7 gates remain open.
