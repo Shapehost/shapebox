@@ -1,0 +1,10 @@
+{
+  "run": "service-split-182c6da4c02c",
+  "revision": "c882a24ef481502fb11b2aaacb28c6cd1acbcf92",
+  "observation": "After explicit close, detached exit, and five natural exits; one idle-test shell remains detached",
+  "terminal_phase_counts": {
+    "closed": 7,
+    "open": 1
+  },
+  "read_only_owned_database_query": true
+}
