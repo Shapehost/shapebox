@@ -100,3 +100,16 @@ func (s TemplateSpec) QualifiedRuntimeProfile() bool {
 	p := runtimeprofile.Legacy()
 	return s.ValidRuntimeProfile() && s.VCPUs == p.VCPUs && s.MemoryMiB == p.MemoryMiB && s.OverheadMiB == p.OverheadMiB && s.DiskMiB == p.DiskMiB && s.SnapshotMiB == p.SnapshotMiB && (s.RuntimeProfile == nil || *s.RuntimeProfile == p)
 }
+
+// Equal compares immutable values while preserving nil versus explicit profiles.
+func (s TemplateSpec) Equal(other TemplateSpec) bool {
+	if (s.RuntimeProfile == nil) != (other.RuntimeProfile == nil) {
+		return false
+	}
+	if s.RuntimeProfile != nil && *s.RuntimeProfile != *other.RuntimeProfile {
+		return false
+	}
+	s.RuntimeProfile = nil
+	other.RuntimeProfile = nil
+	return s == other
+}
