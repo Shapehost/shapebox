@@ -22,3 +22,7 @@ Source review findings were resolved for orphan runtime detection, the omitted `
 - Upstream Linux 6.8 inspection informs the supported contract; the actual Ubuntu kernel and boot sequence still require isolated validation.
 
 The next acceptance fixture must exercise opt-in apply/replay, explicit recovery negatives, reboot persistence through the owned unit, actual restricted guest networking, cleanup and a fresh parent-preservation interval. The root integrator owns all remote execution. No parent application or firewall mutation is authorized by this report. Full M0, M1 and the remaining M0–M7 exit gates remain open.
+
+## First actual attempt
+
+Run `service-split-361138fbd201` at revision `eb8e3e1` failed during repeated service-apply after the initial managed installation succeeded. The forwarding systemd unit was missing from the replay validator's unit-file mode cases, so its correct 0644 mode was rejected as if it were a private 0600 configuration file. The run reported verified cleanup and restored original global forwarding to 1; no reboot was attempted. All 355 tracked source hashes matched. Fresh parent containers, services and firewall were identical between `parent-before.json` and `parent-first-after.json`. The failed run remains separate from the subsequent correction and future acceptance.

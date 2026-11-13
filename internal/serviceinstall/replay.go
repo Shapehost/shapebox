@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	protected "github.com/ccycv/agents-cloud/internal/config"
 	"os"
@@ -253,6 +254,21 @@ func validateFileRecord(p Plan, r record) error {
 	case unitPath(helperUnitName):
 		mode = 0644
 		expectedHash = hash([]byte(p.HelperUnit))
+	case unitPath(networkUnitName):
+		if p.Forwarding == nil {
+			return ErrRecoveryRequired
+		}
+		mode = 0644
+		expectedHash = hash([]byte(p.Forwarding.Unit))
+	case networkConfigPath:
+		if p.Forwarding == nil {
+			return ErrRecoveryRequired
+		}
+		b, err := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		expectedHash = hash(b)
 	case configRoot + "/server-ca.pem":
 		expectedHash = p.ServerCA.SHA256
 	case configRoot + "/node-ca.pem":

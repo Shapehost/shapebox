@@ -1,0 +1,58 @@
+{
+  "id": "service-split-361138fbd201",
+  "passed": false,
+  "scope": "isolated VM Linux microVM artifact policy readiness",
+  "harness_sha256": "d81a35320ea35a192299ab0246d12ff84f24b2d5fc9d644f34f71529e58d0202",
+  "binary_sha256": {
+    "control-plane": "611c4d198d3369acbea090ed2ead37b9070290321998199043edc6b3aa0e47da",
+    "vmctl": "cd10364df04163c7db53ebfa1739ad54f98d0714df67a0c54d90d238dcb8bffd",
+    "node-agent": "974956c87de79a0d706b4a48ddbe06a7949336d562cbda6e749547b5dead3374"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "delegated_cgroups": {
+    "root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "controllers": {
+      "root": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "smoke": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "persistent": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "control_group": "/system.slice/agents-cloud-helper.service",
+    "harness_root_controller_writes": false
+  },
+  "plan_sha256": "87250d288126a51a4fd838092d0793c9fb436fb146a9169dc42691404ff10309",
+  "unit_sha256": "6cdc2ad73c80ba5fae66e831c2739ab72251fff1a31a50c24506e48c18a79473",
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "command_failures": [
+    {
+      "program": "vmctl",
+      "exit_code": 1,
+      "stderr": "split service installation requires explicit recovery\n"
+    }
+  ],
+  "error": "Scoped command failed: vmctl",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 3.113308
+}

@@ -340,6 +340,15 @@ def main():
         require(denied.returncode!=0,'Other UID with socket group was accepted')
         result['exact_helper_peer_uid_verified']=True
 
+        # Qualification removes its transient interfaces before strict forwarding replay.
+        if options.auto_qualification:
+            deadline=time.monotonic()+40
+            while time.monotonic()<deadline:
+                current=json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
+                if current.get('qualification',{}).get('accepted'):break
+                time.sleep(.1)
+            else:raise RuntimeError('Automatic qualification did not complete')
+            result['automatic_qualification']=current['qualification']
         require(first_agent_pid > 0, 'No managed agent PID')
         command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
         require(unit_pid() == first_agent_pid, 'Repeated apply restarted healthy node')
@@ -354,14 +363,6 @@ def main():
             run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None:request(path,body,admin=True),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'])
             result['passed']=True
             return
-        if options.auto_qualification:
-            deadline=time.monotonic()+40
-            while time.monotonic()<deadline:
-                current=json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
-                if current.get('qualification',{}).get('accepted'):break
-                time.sleep(.1)
-            else:raise RuntimeError('Automatic qualification did not complete')
-            result['automatic_qualification']=current['qualification']
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
         import base64
         status, retried = request('/v1/node-enrollments/redeem', {'token': ticket['token'],
