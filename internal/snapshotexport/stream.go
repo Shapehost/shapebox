@@ -41,7 +41,8 @@ type EmitRaw func(ctx context.Context, chunk Chunk, data []byte) error
 // callbacks cannot replace that byte verification with backend metadata.
 type FetchRaw func(ctx context.Context, chunk Chunk) (io.ReadCloser, error)
 
-func (s SourceSpec) validate() error {
+// Validate rejects unbounded or malformed trusted source bindings before I/O.
+func (s SourceSpec) Validate() error {
 	if !projectPattern.MatchString(s.ProjectID) || !snapshotPattern.MatchString(s.SnapshotID) || !digestPattern.MatchString(s.SourceManifestSHA256) || !digestPattern.MatchString(s.Root.SHA256) || !digestPattern.MatchString(s.Data.SHA256) || s.Root.Bytes <= 0 || s.Root.Bytes > MaxLogicalBytes || s.Data.Bytes <= 0 || s.Data.Bytes > MaxLogicalBytes-s.Root.Bytes {
 		return ErrInvalid
 	}
@@ -61,7 +62,7 @@ func Scan(ctx context.Context, spec SourceSpec, root, data io.ReaderAt, emit Emi
 	if ctx == nil || root == nil || data == nil || emit == nil {
 		return empty, ErrInvalid
 	}
-	if err := spec.validate(); err != nil {
+	if err := spec.Validate(); err != nil {
 		return empty, err
 	}
 	if err := ctx.Err(); err != nil {

@@ -1,0 +1,15 @@
+{
+  "tested_source_commit": "41e37cbc14ff87cd35973ec691abe18a2651ba0b",
+  "go_version": "1.27.3",
+  "race_tests_seconds": {
+    "snapshotexport": 3.977,
+    "snapshotpublication": 1.341,
+    "snapshotstore": 1.411
+  },
+  "go_vet": "passed",
+  "lab_storage_contract_build": "passed",
+  "python_unittests": 4,
+  "actual_contract": "passed",
+  "source_files_match": 512,
+  "parent_current_containers_services_firewall_equal": true
+}
