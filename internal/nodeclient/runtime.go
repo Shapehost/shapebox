@@ -55,6 +55,15 @@ func (c *Client) RuntimeCommand(ctx context.Context, operation, action string) (
 	var status hostruntime.PersistentStatus
 	switch action {
 	case "start":
+		if command.Version == 4 && command.Action == "machine.restore.publication" {
+			journal, _, err := c.readPublicationRestore(command)
+			if err != nil {
+				return empty, err
+			}
+			if journal.Abort != nil {
+				return empty, errors.New("publication restore was aborted")
+			}
+		}
 		// A current owned runtime or immutable terminal receipt is an inspect
 		// replay, not a new launch; no fresh start capability is needed.
 		if c.runtimeLookup != nil {

@@ -20,8 +20,12 @@ A completed Begin can be retried under the same command. Chunk reconstruction ca
 
 Import staging and the publication reference are released only after an exact accepted initial successful runtime observation, or verified explicit machine deletion. Failure and uncertainty retain holds. The remote publication charge remains independent of successful restore.
 
-Interrupted initial allocation is not fully recoverable yet: a crash after durable intent but before the complete disk ownership record can retain an unbootable import. Replay does not adopt uncertain files or free its resources. An explicit import-abort/recovery protocol is still required. This implementation must not be described as covering every import crash point.
+Interrupted initial allocation is not fully recoverable yet: a crash after durable intent but before the complete disk ownership record can retain an unbootable import. Replay does not adopt uncertain files or free its resources. The [import abort increment](reports/m4-publication-import-abort-2026-11-14.md) cleans up exact owned partial pairs or provably empty allocations. Materialized files without ownership records still require explicit recovery. This implementation must not be described as covering every import crash point.
 
 ## Acceptance boundaries
 
 Source tests cover target selection with source-node unavailability and deleted local snapshot metadata state, immutable command/replay binding, grant scopes and revocation, quota/reference retention, missing/corrupt objects, pinned manifest changes, helper ownership, prepared recovery and cold starts. [Live managed restore](reports/m4-publication-managed-restore-2026-11-14.md) passed after local source-pair deletion, including fresh identity, retained markers, cold restart and cleanup. A successful same-VM local-store test does not establish independent-host or off-host durability, RAM/session restoration, application-consistent capture or general remote garbage collection.
+
+## Abort protocol
+
+Use `vmctl user publication-restore-abort --machine ... --request ...` or the project machine abort endpoint while an initial publication restore has not started. The durable request fences new grants; node drainage and an exact helper receipt precede reservation/reference release. The publication remains intact. A superseded result means runtime execution won and the normal machine lifecycle/deletion path applies.

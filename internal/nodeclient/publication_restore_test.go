@@ -109,6 +109,10 @@ func TestPublicationRestorePinnedImportRecoveryAndStartGate(t *testing.T) {
 			signer, _ := executiongrant.NewSigner(raw)
 			var grants, begins, seals, writes, opens atomic.Int32
 			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/nodes/publication-restores/abort-get" {
+					json.NewEncoder(w).Encode(map[string]any{"abort": nil})
+					return
+				}
 				if r.URL.Path != "/v1/nodes/publication-restores/authorize" {
 					t.Error("unexpected early runtime request", r.URL.Path)
 					http.Error(w, "bad", 400)
@@ -253,6 +257,10 @@ func (*publicationRestoreBlockedBackend) PutIfAbsent(context.Context, string, io
 func TestPublicationRestoreWorkerDoesNotHoldClientMutexAndJoinsCancellation(t *testing.T) {
 	command, _ := publicationRestoreFixture(t)
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/nodes/publication-restores/abort-get" {
+			json.NewEncoder(w).Encode(map[string]any{"abort": nil})
+			return
+		}
 		t.Error("download fetched authority before manifest")
 		http.Error(w, "bad", 400)
 	}))

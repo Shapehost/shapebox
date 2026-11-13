@@ -98,10 +98,11 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json'
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
+    check(not publication_import_abort or (publication_managed_restore and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Import abort requires managed restore and owned gateway')
     check(not publication_managed_restore or (paired_snapshots and publication_destination is not None and not publication_worker_crash and not publication_cancellation),'Managed restore requires paired publication and excludes crash/cancellation')
     check(not (publication_worker_crash and publication_cancellation),'Publication crash and cancellation conflict')
     check(not (publication_worker_crash or publication_cancellation) or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
@@ -417,7 +418,11 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
                 evidence['remote_charge_released_by_disposable_fixture']=True
                 progress['paired_snapshots']['publication'].update(remote_charge_retained=False,remote_charge_released_by_disposable_fixture=True)
                 return evidence
-        run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'],publication=publication,verify_published_after_delete=verify_after_delete,managed_publication_restore=publication_managed_restore)
+        abort_import=None
+        if publication_import_abort:
+            from publication_import_abort_fixture import make_callback
+            abort_import=make_callback(work=work,workspace=Path(fixture.profile['workspace']),gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),request=request,wait=wait,state=state,sql=sql)
+        run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'],publication=publication,verify_published_after_delete=verify_after_delete,managed_publication_restore=publication_managed_restore,abort_import=abort_import)
         if publication_destination is not None:
             progress['paired_snapshots'].update(all_reservations_released=True,publication_remote_charge_retained=False,disposable_remote_objects_deleted=True)
         check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')

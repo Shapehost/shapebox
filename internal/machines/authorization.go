@@ -47,6 +47,9 @@ func (s *Store) AuthorizeStart(ctx context.Context, leaf *x509.Certificate, oper
 		}
 		return empty, e
 	}
+	if e = publicationRestoreAbortAbsent(ctx, tx, c); e != nil {
+		return empty, e
+	}
 	var receivedHash string
 	e = tx.QueryRowContext(ctx, `SELECT command_sha256 FROM machine_command_receipts WHERE operation_id=$1 AND assignment_id=$2 AND node_id=$3`, operation, c.AssignmentID, node).Scan(&receivedHash)
 	if errors.Is(e, sql.ErrNoRows) {

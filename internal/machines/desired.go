@@ -54,5 +54,14 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	if out.CommandSHA256 != hash || out.AssignmentID != c.AssignmentID {
 		return out, ErrConflict
 	}
+	if c.Version == 4 {
+		var aborted bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_restore_aborts WHERE operation_id=$1 AND machine_id=$2 AND released_at IS NOT NULL)`, c.OperationID, c.MachineID).Scan(&aborted); e != nil {
+			return out, e
+		}
+		if aborted {
+			out.DesiredState = "superseded"
+		}
+	}
 	return out, tx.Commit()
 }

@@ -50,6 +50,9 @@ type PersistentFleet struct {
 	managers                        map[string]*PersistentManager
 	exportLease                     chan struct{}
 	publicationImportLease          chan struct{}
+	publicationImportOwner          string
+	publicationImportCommand        string
+	publicationImportCancel         context.CancelFunc
 	closed                          bool
 }
 
@@ -196,15 +199,34 @@ func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, er
 	return a, r, e
 }
 func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, int64, fleetResources, error) {
+	aborts, abortErr := readPublicationImportAborts(f.p.Workspace)
+	if abortErr != nil {
+		return 0, 0, fleetResources{}, abortErr
+	}
 	active := map[string]bool{}
 	retained := map[string]bool{}
 	deleted := map[string]bool{}
 	for _, v := range entries {
+		retained[v.Owner] = true
+		if aborted, ok := aborts[v.Owner]; ok && aborted.Receipt != nil {
+			spec := aborted.Abort.Spec
+			if v.Owner != v.OperationID || spec.Restore.OperationID != v.Owner || spec.Restore.CommandSHA256 != v.CommandSHA256 || spec.Restore.ManifestSHA256 != v.RestoreManifestSHA256 {
+				return 0, 0, fleetResources{}, ErrRecoveryRequired
+			}
+			p := f.publicationAbortProfile(v)
+			if e := publicationNeverStarted(p.Workspace); e != nil {
+				return 0, 0, fleetResources{}, e
+			}
+			if e := publicationImportPairAbsent(p, spec); e != nil {
+				return 0, 0, fleetResources{}, e
+			}
+			deleted[v.Owner] = true
+			continue
+		}
 		m, e := f.manager(v)
 		if e != nil {
 			return 0, 0, fleetResources{}, e
 		}
-		retained[v.Owner] = true
 		raw, e := readJournalMode(filepath.Join(m.p.Workspace, "persistent-deletions", v.OperationID+".receipt.json"), true)
 		if e == nil {
 			var r DeleteReceipt
@@ -251,6 +273,13 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	return int64(len(active)), int64(len(retained)), resources, nil
 }
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	aborts, err := readPublicationImportAborts(f.p.Workspace)
+	if err != nil {
+		return err
+	}
+	if _, aborted := aborts[owner]; aborted {
+		return ErrProfileConflict
+	}
 	if pending, err := f.snapshotOwnerPending(owner); err != nil {
 		return err
 	} else if pending {

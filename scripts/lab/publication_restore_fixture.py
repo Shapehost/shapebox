@@ -51,7 +51,7 @@ def assert_pair_absent(pair):
 
 def run(*, published, ready, request, wait, state, execute, endpoint, project,
         source_id, peer_id, prior_machine_id, source_identity, prior_values,
-        graceful, verify_peer, sql, command, state_directory, pair_directory, progress):
+        graceful, verify_peer, sql, command, state_directory, pair_directory, progress, abort_import=None, expected_import_chunk=None):
     from graceful_shutdown_fixture import private_record
     pid = published.get('id', '')
     sid = ready.get('id', '')
@@ -89,6 +89,12 @@ def run(*, published, ready, request, wait, state, execute, endpoint, project,
         progress['initial_import_staging_and_reference_held'] = True
     finally:
         command('systemctl', 'start', 'agents-cloud-node.service')
+    if abort_import is not None:
+        check(expected_import_chunk is not None, 'Import abort lacks captured chunk evidence')
+        abort_import(admitted=admitted,published=published,expected=expected_import_chunk,progress=progress)
+        verify_peer('managed_publication_import_aborted')
+        assert_pair_absent(pair_directory)
+        return progress
     restored = wait(lambda: state('running', rid), 'Managed publication restore did not run', seconds=1800)
     check(restored.get('operation_id') == operation and restored.get('generation') == 1,
           'Managed restore initial incarnation differs')

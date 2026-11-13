@@ -18,10 +18,12 @@ import (
 )
 
 type PublicationRestoreRuntime struct {
-	Begin  func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error)
-	Lookup func(context.Context, string, machines.Command) (hostruntime.PublicationImportStatus, bool, error)
-	Writer func(context.Context, string, machines.Command, string, func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error)
-	Seal   func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error)
+	Abort       func(context.Context, string, machines.Command, hostruntime.PublicationImportAbort, executiongrant.Grant) (hostruntime.PublicationImportAbortReceipt, error)
+	AbortLookup func(context.Context, string, machines.Command, hostruntime.PublicationImportAbort) (hostruntime.PublicationImportAbortReceipt, bool, error)
+	Begin       func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error)
+	Lookup      func(context.Context, string, machines.Command) (hostruntime.PublicationImportStatus, bool, error)
+	Writer      func(context.Context, string, machines.Command, string, func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error)
+	Seal        func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error)
 }
 
 func (c *Client) SetPublicationRestoreRuntime(runtime PublicationRestoreRuntime) error {
@@ -37,12 +39,37 @@ func (c *Client) SetPublicationRestoreRuntime(runtime PublicationRestoreRuntime)
 }
 
 type publicationRestoreState struct {
-	Version  int                                  `json:"version"`
-	Spec     hostruntime.PublicationRestoreSpec   `json:"spec"`
-	Prepared *hostruntime.PublicationImportStatus `json:"prepared,omitempty"`
+	AbortSuperseded *machines.PublicationRestoreAbort          `json:"abort_superseded,omitempty"`
+	Abort           *hostruntime.PublicationImportAbort        `json:"abort,omitempty"`
+	Drained         bool                                       `json:"drained,omitempty"`
+	AbortCompletion *machines.PublicationRestoreAbort          `json:"abort_completion,omitempty"`
+	AbortReceipt    *hostruntime.PublicationImportAbortReceipt `json:"abort_receipt,omitempty"`
+	AbortReleased   *machines.PublicationRestoreAbort          `json:"abort_released,omitempty"`
+	Version         int                                        `json:"version"`
+	Spec            hostruntime.PublicationRestoreSpec         `json:"spec"`
+	Prepared        *hostruntime.PublicationImportStatus       `json:"prepared,omitempty"`
 }
 
 func (s publicationRestoreState) valid() bool {
+	if s.AbortSuperseded != nil && (s.AbortReleased != nil || s.Abort == nil || !validPublicationRestoreAbortSuperseded(*s.AbortSuperseded, s)) {
+		return false
+	}
+	if s.Abort != nil {
+		if !s.Abort.ValidFor(s.Spec) {
+			return false
+		}
+	} else if s.Drained || s.AbortCompletion != nil || s.AbortReceipt != nil || s.AbortReleased != nil || s.AbortSuperseded != nil {
+		return false
+	}
+	if s.AbortCompletion != nil && !validPublicationRestoreAbortCompletion(*s.AbortCompletion, s, false) {
+		return false
+	}
+	if s.AbortReceipt != nil && (s.AbortCompletion == nil || !s.AbortReceipt.ValidFor(*s.Abort)) {
+		return false
+	}
+	if s.AbortReleased != nil && !validPublicationRestoreAbortCompletion(*s.AbortReleased, s, true) {
+		return false
+	}
 	return s.Version == 1 && s.Spec.Valid() && (s.Prepared == nil || s.Prepared.ValidFor(s.Spec) && s.Prepared.State == "prepared")
 }
 func (c *Client) readPublicationRestore(command machines.Command) (publicationRestoreState, bool, error) {
@@ -95,6 +122,21 @@ func (c *Client) savePublicationRestore(command machines.Command, s publicationR
 			return errors.New("publication restore receipt changed")
 		}
 	}
+	if found {
+		if old.Drained && !s.Drained {
+			return errors.New("publication restore drain regressed")
+		}
+		for _, pair := range [][2]any{{old.Abort, s.Abort}, {old.AbortCompletion, s.AbortCompletion}, {old.AbortReceipt, s.AbortReceipt}, {old.AbortReleased, s.AbortReleased}, {old.AbortSuperseded, s.AbortSuperseded}} {
+			a, _ := json.Marshal(pair[0])
+			if string(a) == "null" {
+				continue
+			}
+			b, _ := json.Marshal(pair[1])
+			if string(a) != string(b) {
+				return errors.New("publication restore abort receipt changed")
+			}
+		}
+	}
 	dir := filepath.Join(c.cfg.StateDirectory, "publication-restores")
 	if err = c.ensureCommandInbox(dir); err != nil {
 		return err
@@ -132,7 +174,7 @@ func (c *Client) publicationRestorePrepared(command machines.Command) (bool, err
 		return true, nil
 	}
 	s, found, err := c.readPublicationRestore(command)
-	return found && s.Prepared != nil, err
+	return found && s.Prepared != nil && s.Abort == nil, err
 }
 func (c *Client) publicationRestoreGrant(ctx context.Context, command machines.Command, scope string) (executiongrant.Grant, error) {
 	var grant executiongrant.Grant
@@ -148,7 +190,7 @@ func (c *Client) publicationRestoreGrant(ctx context.Context, command machines.C
 	}
 	return grant, nil
 }
-func (c *Client) importPublication(ctx context.Context, command machines.Command, settings publicationBackendSettings, runtime PublicationRestoreRuntime, socket string) error {
+func (c *Client) importPublicationBytes(ctx context.Context, command machines.Command, settings publicationBackendSettings, runtime PublicationRestoreRuntime, socket string) error {
 	spec, err := command.PublicationRestoreSpec()
 	if err != nil {
 		return err
@@ -338,6 +380,16 @@ func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 		}
 		if !command.Valid() || command.NodeID != node || !validCommandReceipt(receipts[id], command) {
 			return errors.New("invalid received publication restore")
+		}
+		state, found, err := c.readPublicationRestore(command)
+		if err != nil {
+			return err
+		}
+		if found && (state.AbortReleased != nil || state.AbortSuperseded != nil) {
+			continue
+		}
+		if handled, err := c.reconcilePublicationRestoreAbort(ctx, command, runtime, socket); err != nil || handled {
+			return err
 		}
 		prepared, err := c.publicationRestorePrepared(command)
 		if err != nil {
