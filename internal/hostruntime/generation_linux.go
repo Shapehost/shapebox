@@ -132,7 +132,7 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 	if e = unix.Statfs(p.Workspace, &fs); e != nil {
 		return g, e
 	}
-	g = HostGeneration{Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: generationDigest(executable), ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
+	g = HostGeneration{RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: generationDigest(executable), ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
 	g.CgroupDevice, g.CgroupInode, e = verify(ctx, p)
 	if e != nil {
 		return HostGeneration{}, e

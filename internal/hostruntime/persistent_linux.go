@@ -57,7 +57,7 @@ func persistentAdmission(p Profile, retained int) error {
 		}
 	}
 	if available < uint64(p.RuntimeShape().MemoryMiB+p.RuntimeShape().OverheadMiB+256)*1024 {
-		return errors.New("persistent runtime requires 1024MiB available memory")
+		return fmt.Errorf("persistent runtime requires %dMiB available memory", p.RuntimeShape().MemoryBudgetMiB()+256)
 	}
 	var diskBytes int64
 	for _, a := range []Artifact{p.RootFS, p.DataDisk} {
@@ -167,7 +167,7 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 		if item.name == "vmlinux" {
 			e = copyPinned(ctx, item.a, dest, 0600, p.UID, p.GID)
 		} else if !prepared {
-			e = reflinkPinned(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone)
+			e = reflinkPinned(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone, artifactLimit(p, item.a))
 		}
 		if e != nil {
 			return nil, e
@@ -406,7 +406,7 @@ func (s *persistentSession) Stop() error {
 		}
 	}
 	for _, artifact := range []Artifact{s.p.RootFS, s.p.DataDisk} {
-		if e := verifyArtifact(ctx, artifact); e != nil {
+		if e := verifyArtifact(ctx, artifact, artifactLimit(s.p, artifact)); e != nil {
 			return errors.New("persistent source image changed or verification failed")
 		}
 	}

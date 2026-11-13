@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M3 remain IN_PROGRESS within bounded, evidenced scopes; full M0–M7 acceptance remains open. Authenticated public guest execution PR #45 and delegated runtime installation PR #46 are merged. PR #47 trusted runtime profiles passed corrected actual run `service-split-4ffde3975fc2` at product revision `9db9300`, with cleanup and 341 matching source hashes; final review/merge remain pending. The prior pointer-comparison failure remains recorded separately. Next work is one qualification-bound Ubuntu base image/resource shape and supported persistent forwarding after reboot. No candidate image or full milestone is qualified by this status.**
+Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. The Ubuntu base-profile increment passed scoped two-build reproducibility, single-guest and two-peer lifecycle acceptance. Latest run `service-split-1e3c159eceb7` completed with cleanup, 348 matching source hashes and 25 successful authenticated execs. Final PR review/merge remain pending. Managed forwarding reboot acceptance, files/PTY/desktop and broader milestone gates remain open.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -32,7 +32,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
 | M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm | PRs #22–25 verify challenge/automatic qualification, preflight binding and runtime reflink checks; [storage report](reports/m1-runtime-storage-2026-11-07.md). Artifact policy/Linux readiness and explicit recovery merged through PR #29; full M1 exit remains open |
 | M2: Linux management | 2–3 weeks | M1 | IN_PROGRESS — bounded preparation | Root integrator + swarm | Automatic lifecycle, cold restart, running deletion, two restricted-network peers, browser/CLI and SSE passed scoped acceptance; general profiles and two-host exit gate remain open |
-| M3: browser/persistence | 2–3 weeks | M2 | IN_PROGRESS — bounded guest execution | Root integrator + swarm | PR #44 helper and PR #45 authenticated guest execution merged; files, PTY and desktop exit gates remain open |
+| M3: browser/persistence | 2–3 weeks | M2 | IN_PROGRESS — helper foundation | Root integrator + swarm | PR #44 helper and PR #45 authenticated execution merged; files/PTY/desktop exit gates remain open |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
 | M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | Not started | Unassigned | Pending |
 | M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | Not started | Unassigned | Pending |
@@ -85,7 +85,7 @@ Source: §§5–8, 12, 15–17.
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
 | M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | IN_PROGRESS |
-| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | TODO |
+| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | IN_PROGRESS — [minimal Ubuntu acceptance](reports/m2-qualified-linux-base-2026-11-13.md); desktop pending |
 | M2-03 | Implement create/start/stop/delete with idempotency, generation/assignment/command checks, durable operations, bounded cancellation and serial diagnostics. | IN_PROGRESS |
 | M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | IN_PROGRESS |
 | M2-05 | Deliver machines UI, CLI, API errors and durable SSE operation events; validate restart/replay, concurrent capacity claims, crash cleanup and two-host scheduling. | IN_PROGRESS |

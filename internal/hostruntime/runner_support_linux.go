@@ -49,7 +49,11 @@ func fixedCommand(ctx context.Context, args ...string) error {
 	}
 	return nil
 }
-func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, uid, gid uint32) error {
+func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, uid, gid uint32, limits ...int64) error {
+	maximum, err := artifactBound(limits)
+	if err != nil {
+		return err
+	}
 	fd, err := unix.Open(a.Path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -57,7 +61,7 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	source := os.NewFile(uintptr(fd), a.Path)
 	defer source.Close()
 	info, err := source.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 512<<20 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maximum {
 		return errors.New("invalid template")
 	}
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

@@ -18,7 +18,7 @@ type QualificationReserve struct {
 }
 
 func (r QualificationReserve) Valid() bool {
-	return r.VCPUs == 1 && r.MemoryMiB == 768 && r.DiskMiB == 768
+	return r.VCPUs >= 1 && r.VCPUs <= 16 && r.MemoryMiB >= 256 && r.MemoryMiB <= 131072 && r.DiskMiB >= 2 && r.DiskMiB <= 2097152
 }
 
 type qualificationLane struct {
@@ -109,7 +109,7 @@ func qualificationArtifactsFit(p Profile, diskMiB int64) error {
 	total := int64(160 << 20) // bounded journal (128MiB), probe files and metadata.
 	for _, a := range []Artifact{p.Firecracker, p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
 		st, e := os.Stat(a.Path)
-		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 512<<20 {
+		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > artifactLimit(p, a) {
 			return ErrRecoveryRequired
 		}
 		total += st.Size()
@@ -136,8 +136,8 @@ func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64
 				return e
 			}
 		}
-		memoryMiB += 768
-		diskMiB += 768
+		memoryMiB += f.qualification.reserve.MemoryMiB
+		diskMiB += f.qualification.reserve.DiskMiB
 	}
 	check := fleetHostResourceCapacity
 	if f.qualification != nil && f.qualification.capacity != nil {
@@ -308,5 +308,5 @@ func (l *qualificationLane) clean(ctx context.Context) error {
 }
 
 func qualificationConfigurationFits(p Profile, limits FleetLimits, reserve QualificationReserve, cpus int64) bool {
-	return reserve.Valid() && limits.Valid() && p.RestrictedNetwork && limits.VCPUs+reserve.VCPUs <= cpus && !(p.UID >= limits.UIDBase && p.UID < limits.UIDBase+1024) && !(p.GID >= limits.GIDBase && p.GID < limits.GIDBase+1024)
+	return reserve.Valid() && reserve.VCPUs == p.RuntimeShape().VCPUs && reserve.MemoryMiB == p.RuntimeShape().MemoryBudgetMiB() && reserve.DiskMiB == p.RuntimeShape().DiskBudgetMiB() && limits.Valid() && p.RestrictedNetwork && limits.VCPUs+reserve.VCPUs <= cpus && !(p.UID >= limits.UIDBase && p.UID < limits.UIDBase+1024) && !(p.GID >= limits.GIDBase && p.GID < limits.GIDBase+1024)
 }

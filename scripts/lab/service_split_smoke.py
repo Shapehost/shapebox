@@ -53,14 +53,19 @@ def main():
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
     parser.add_argument('--checkpoint')
+    parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
+    if options.linux_product_candidate:
+        if any(value for name,value in vars(options).items() if name!='linux_product_candidate'):parser.error('--linux-product-candidate is a standalone focused mode')
+        options.runtime_smoke=True;options.restricted_network=True
     if options.managed_forwarding_reboot=='resume':
         require(options.checkpoint,'Resume requires an owned checkpoint')
+        if any(value for name,value in vars(options).items() if name not in ('managed_forwarding_reboot','checkpoint')):parser.error('Reboot resume is a standalone mode')
         from managed_forwarding_reboot import resume
         return resume(options.checkpoint,BIN)
     if options.checkpoint:parser.error('--checkpoint is only for reboot resume')
     if options.managed_forwarding_reboot=='prepare':
-        if any((options.concurrent_runtime,options.browser_machine_ui,options.user_cli,options.qualification)):parser.error('Reboot acceptance excludes unrelated fixture extensions')
+        if any(value for name,value in vars(options).items() if name!='managed_forwarding_reboot'):parser.error('Reboot prepare is a standalone mode')
         for flag in ('runtime_smoke','restricted_network','auto_qualification','readiness_policy','machine_admission','command_delivery','persistent_runtime','runtime_reconciliation'):
             setattr(options,flag,True)
     if options.fleet_qualification and (not options.concurrent_runtime or options.browser_machine_ui or options.user_cli):parser.error('--fleet-qualification requires concurrent runtime and excludes UI/CLI fixtures')
@@ -198,7 +203,7 @@ def main():
                'database_url_file': str(work / 'database.url'), 'tls_cert_file': str(work / 'tls.pem'),
                'tls_key_file': str(work / 'tls-key.pem'), 'node_ca_cert_file': str(work / 'issuer/ca.pem'),
                'node_ca_key_file': str(work / 'issuer/ca-key.pem')}
-        if options.persistent_runtime:
+        if options.persistent_runtime or options.linux_product_candidate:
             command('openssl','genpkey','-algorithm','ED25519','-out',str(work/'execution-key.pem'))
             (work/'execution-key.pem').chmod(0o600)
             cfg['execution_signing_key_file']=str(work/'execution-key.pem')
@@ -261,6 +266,9 @@ def main():
             from managed_smoke import ManagedSmoke
             runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent',options.restricted_network)
             split_config['smoke_profile_file']=runtime_fixture.prepare()
+            if options.linux_product_candidate:
+                from linux_product_fixture import prepare as prepare_linux_product
+                candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
         private('installer.json',json.dumps(split_config))
         if options.managed_forwarding_reboot=='prepare':
@@ -339,6 +347,13 @@ def main():
         enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
         require(enabled.stdout.strip() == (b'enabled' if options.managed_forwarding_reboot=='prepare' else b'disabled'), 'Service enablement differs from plan')
         result['enable_policy_preserved'] = True
+        if options.linux_product_candidate:
+            from linux_product_fixture import run as run_linux_product
+            persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
+            result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None:request(path,body,admin=True),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'])
+            result['passed']=True
+            return
         if options.auto_qualification:
             deadline=time.monotonic()+40
             while time.monotonic()<deadline:

@@ -145,7 +145,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			if clean && evidence.Storage != nil && evidence.Storage.RootImageCloned && evidence.Storage.DataImageCloned {
 				unchanged := true
 				for _, artifact := range []Artifact{p.RootFS, p.DataDisk} {
-					if e := verifyArtifact(cleanupCtx, artifact); e != nil {
+					if e := verifyArtifact(cleanupCtx, artifact, artifactLimit(p, artifact)); e != nil {
 						unchanged = false
 						runErr = errors.Join(runErr, errors.New("source image changed or could not be verified"))
 					}
@@ -198,7 +198,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		if item.name == "vmlinux" {
 			err = copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID)
 		} else {
-			err = reflinkPinned(ctx, item.a, filepath.Join(jail, item.name), p.UID, p.GID, unix.IoctlFileClone)
+			err = reflinkPinned(ctx, item.a, filepath.Join(jail, item.name), p.UID, p.GID, unix.IoctlFileClone, artifactLimit(p, item.a))
 		}
 		if err != nil {
 			return evidence, err
@@ -229,7 +229,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	command.Stderr = serial
 	command.Env = []string{}
 	command.WaitDelay = time.Second
-	cgFile, created, e := createRuntimeCgroup(cgroupParent, id)
+	cgFile, created, e := createRuntimeCgroup(cgroupParent, id, p.RuntimeShape())
 	cgOwned = created
 	if e != nil {
 		return evidence, e
@@ -269,7 +269,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			return evidence, errors.New("VMM API readiness deadline")
 		}
 	}
-	if err = client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: 1, MemSizeMiB: 256}); err != nil {
+	if err = client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); err != nil {
 		return evidence, err
 	}
 	if err = client.ConfigureBoot(ctx, firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}); err != nil {

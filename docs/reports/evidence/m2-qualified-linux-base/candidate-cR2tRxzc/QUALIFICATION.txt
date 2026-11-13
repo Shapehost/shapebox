@@ -1,0 +1,2 @@
+UNQUALIFIED: boot, packages, HTTPS, persistence and cleanup require actual acceptance.
+Reproducibility NOT established: compare two independent builds; inode ctime and package-generated content may differ. No unverified inode rewriting is performed.

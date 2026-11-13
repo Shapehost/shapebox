@@ -11,7 +11,11 @@ import (
 	"path/filepath"
 )
 
-func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error) error {
+func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error, limits ...int64) error {
+	maximum, e := artifactBound(limits)
+	if e != nil {
+		return e
+	}
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -22,7 +26,7 @@ func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32
 	src := os.NewFile(uintptr(fd), a.Path)
 	defer src.Close()
 	info, e := src.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 512<<20 {
+	if e != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maximum {
 		return errors.New("invalid reflink source")
 	}
 	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -37,7 +41,7 @@ func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32
 	if e = out.Sync(); e != nil {
 		return e
 	}
-	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}); e != nil {
+	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}, maximum); e != nil {
 		return e
 	}
 	if e = out.Chown(int(uid), int(gid)); e != nil {

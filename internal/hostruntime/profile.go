@@ -103,7 +103,12 @@ func validateProfile(ctx context.Context, p Profile) error {
 		if e := trusted(a.Path, false); e != nil {
 			return e
 		}
-		if e := verifyArtifact(ctx, a); e != nil {
+		if e := verifyArtifact(ctx, a, artifactLimit(p, a)); e != nil {
+			return e
+		}
+	}
+	if p.RuntimeProfile != nil {
+		if e := validateDiskArtifactBudget(p); e != nil {
 			return e
 		}
 	}
@@ -117,7 +122,11 @@ func validateProfile(ctx context.Context, p Profile) error {
 const firecrackerSHA = "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
 const jailerSHA = "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
 
-func verifyArtifact(ctx context.Context, a Artifact) error {
+func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) error {
+	maximum, e := artifactBound(limits)
+	if e != nil {
+		return e
+	}
 	fd, e := syscall.Open(a.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if e != nil {
 		return e
@@ -128,7 +137,7 @@ func verifyArtifact(ctx context.Context, a Artifact) error {
 	if e != nil {
 		return e
 	}
-	if !s.Mode().IsRegular() || s.Size() < 1 || s.Size() > 512<<20 {
+	if !s.Mode().IsRegular() || s.Size() < 1 || s.Size() > maximum {
 		return errors.New("artifact size outside bounds")
 	}
 	h := sha256.New()
@@ -140,7 +149,7 @@ func verifyArtifact(ctx context.Context, a Artifact) error {
 		}
 		n, e := f.Read(buf)
 		total += int64(n)
-		if total > 512<<20 {
+		if total > maximum {
 			return errors.New("artifact exceeds bound")
 		}
 		h.Write(buf[:n])
