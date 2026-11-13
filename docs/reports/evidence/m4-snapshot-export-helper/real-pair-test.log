@@ -1,0 +1,4 @@
+=== RUN   TestSnapshotExportBeginReadsReplaysAndReleasesRealPair
+--- PASS: TestSnapshotExportBeginReadsReplaysAndReleasesRealPair (0.17s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	1.185s
