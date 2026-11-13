@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-11-13T21:20:59.921942+00:00",
+  "publication_id": "820aff61764ff49447afd667178bebf8",
+  "chunk": {
+    "role": "root",
+    "index": 0,
+    "bytes": 8388608,
+    "sha256": "b991ed3576c0acff835a0e1e85ddea50113946fd4b356ffcfd8e5effeb77308d"
+  },
+  "command_sha256": "29480b8e0ad7fbe9092428817ce5870725f5d1cfdbd58c8e55437a0d08a1251f",
+  "prepared": true,
+  "result": false,
+  "released": false,
+  "node": "MainPID=122685\nNRestarts=1\nActiveState=active\n"
+}
