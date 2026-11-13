@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0, M1 and M2 remain IN_PROGRESS. PRs #26–34 are merged: scoped readiness/recovery, admission, command delivery, explicit persistent Linux lifecycle, observed-state reconciliation and stopped-only deletion/reservation release are verified. Automatic desired-state lifecycle merged in PR #35; cold restart and compute release/reacquire merged in PR #36; persistent tenant networking and user access remain open. Fixed one-active/no-NIC limits and all original milestone gates still apply.**
+Status: **M0–M3 remain IN_PROGRESS within bounded, evidenced scopes; full M0–M7 acceptance remains open. Merged work includes automatic lifecycle, cold restart, running deletion, two concurrent restricted-network guests, browser/CLI management, durable operation events, two active-fleet renewals and PR #44's owned helper guest exec. Public exec PR #45 is draft with local tests and code review completed, but actual acceptance pending. Delegated-service run `42345` failed a late historical-receipt harness check with cleanup verified; corrected run `64b609d87f82` is active. No success is inferred from that active run.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -31,8 +31,8 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 |---|---|---|---|---|---|
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
 | M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm | PRs #22–25 verify challenge/automatic qualification, preflight binding and runtime reflink checks; [storage report](reports/m1-runtime-storage-2026-11-07.md). Artifact policy/Linux readiness and explicit recovery merged through PR #29; full M1 exit remains open |
-| M2: Linux management | 2–3 weeks | M1 | IN_PROGRESS — bounded preparation | Root integrator + swarm | PRs #30–34 verify admission, delivery, explicit runtime/reconciliation and deletion; automatic desired lifecycle/cold restart/networking/two-host gates remain open |
-| M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
+| M2: Linux management | 2–3 weeks | M1 | IN_PROGRESS — bounded preparation | Root integrator + swarm | Automatic lifecycle, cold restart, running deletion, two restricted-network peers, browser/CLI and SSE passed scoped acceptance; general profiles and two-host exit gate remain open |
+| M3: browser/persistence | 2–3 weeks | M2 | IN_PROGRESS — helper foundation | Root integrator + swarm | PR #44 helper guest exec verified; draft PR #45 public exec live acceptance and files/PTY/desktop exit gate pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
 | M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | Not started | Unassigned | Pending |
 | M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | Not started | Unassigned | Pending |
