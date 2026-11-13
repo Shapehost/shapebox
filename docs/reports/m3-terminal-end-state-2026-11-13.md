@@ -1,12 +1,12 @@
 # Terminal end-state and idle UX — 13 November 2026
 
-Final product `c882a24ef481502fb11b2aaacb28c6cd1acbcf92` passed reviewed source checks and bounded browser end-state acceptance in run `182c6da4c02c`. The surrounding post-browser runtime is still pending; no full-run pass or final runtime cleanup is claimed. Branch `codex/terminal-end-state` follows merged PR #57 (`3a7fa56`). Full M0–M7 acceptance remains open.
+Final product `c882a24ef481502fb11b2aaacb28c6cd1acbcf92` passed reviewed source checks and bounded browser end-state acceptance in run `182c6da4c02c`. The combined run passed in 688.382777 seconds with final cleanup verified and 428 matching source hashes. PR #58 is ready for final review of this bounded scope. Branch `codex/terminal-end-state` follows merged PR #57 (`3a7fa56`). Full M0–M7 acceptance remains open.
 
 ## Current bounded result
 
 The [final browser receipt](evidence/m3-terminal-end-state/final-browser-assertions.json) records all 15 checks passing. Additional checks confirmed detached exit status 23 without automatic replacement, five consecutive natural-exit-17 cycles, and closed proof after 91.7 seconds detached beyond the configured idle limit. No shell was automatically created. The [metadata observation](evidence/m3-terminal-end-state/final-natural-exit-metadata.json) found seven closed sessions and one open session, the current idle-test shell, after the natural-exit cycles.
 
-Typing completed in 4.531 seconds as a functional observation, not a latency SLO. The expired-state screenshot was visually reviewed. Console output contained expected 401/403 responses and a verbose form hint only. Browser, tunnel and private credentials were cleaned up; this is separate from the still-running surrounding runtime fixture.
+Typing completed in 4.531 seconds as a functional observation, not a latency SLO. The expired-state screenshot was visually reviewed. Console output contained expected 401/403 responses and a verbose form hint only. Browser, tunnel and private credentials were cleaned up; the surrounding runtime also completed successfully as recorded below.
 
 Only valid identity-bound closed/exited evidence establishes an ended shell. UNKNOWN, disconnect and denied authorization do not. Metadata closes after an empty ended read has been successfully delivered, preserving final buffered output and releasing live-session quota. New terminal creation remains explicit. Authorization closure is distinct from process-cleanup proof.
 
@@ -31,11 +31,17 @@ The actual lab harness uses the existing isolated two-guest candidate/browser wo
 python3 /opt/agents-cloud-lab/terminal-end-state-source/scripts/lab/service_split_smoke.py --linux-product-candidate /var/lib/agents-cloud/linux-images/candidate-HNV89aZ3 --browser-terminal
 ```
 
-Its final runtime receipt remains pending. No package-download result or process-crash result is inferred from browser assertions.
+The combined runtime receipt passed; process-crash qualification is not inferred from browser assertions.
+
+## Combined runtime result
+
+Final run `182c6da4c02c` passed in 688.382777 seconds. All 15 browser assertions and 31 execs passed. Package installation and root/data state survived cold restart; peer state was preserved, both guests were deleted, reservations were released and source images remained unchanged. Cleanup was verified with 428 matching source hashes.
+
+The [final parent comparison](evidence/m3-terminal-end-state/final-parent-preservation.json) covers 14:19:57.463846–14:34:24.208060 UTC and records unchanged current containers, services and firewall. This final combined success does not erase the earlier package-download failure retained below. The browser idle and natural-exit checks do not establish browser absolute-lifetime expiry behavior.
 
 ## Remaining gates
 
-Complete and record the surrounding runtime result. Then qualify owned gateway, node-relay, guest-agent and helper crashes separately, with exact identity, UNKNOWN/no-duplicate input, cleanup and resurrection checks. Native IME, latency SLOs, desktop and full milestone acceptance remain open. Guest-shell idle and future machine-idle accounting are separate; passive viewing must not implicitly extend machine lifetime.
+Next qualify an owned control-plane crash, followed by node-relay, guest-agent and helper crashes separately, with exact identity, UNKNOWN/no-duplicate input, cleanup and resurrection checks. Actual browser absolute-lifetime expiry, native IME, latency SLOs, desktop and full milestone acceptance remain open. Guest-shell idle and future machine-idle accounting are separate; passive viewing must not implicitly extend machine lifetime.
 
 ## Historical validation and attempt 1
 
