@@ -1,0 +1,208 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/coder/websocket"
+)
+
+const terminalRelayRequestTimeout = 10 * time.Second
+
+type RuntimePTY func(context.Context, string, guestpty.Request, executiongrant.Grant) (guestpty.Result, error)
+type RuntimePTYDiscovery func(context.Context, string, guestpty.Discovery, executiongrant.Grant) (guestpty.DiscoveryResult, error)
+
+func (c *Client) SetRuntimePTY(f RuntimePTY) { c.mu.Lock(); defer c.mu.Unlock(); c.runtimePTY = f }
+func (c *Client) SetRuntimePTYDiscovery(f RuntimePTYDiscovery) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.runtimePTYDiscovery = f
+}
+
+type terminalRelayHelper struct {
+	discovery func(context.Context, guestpty.Discovery, terminalrelay.Request) (guestpty.DiscoveryResult, error)
+	pty       func(context.Context, guestpty.Request, terminalrelay.Request) (guestpty.Result, error)
+}
+
+func terminalRelayNode(req terminalrelay.Request) string {
+	if req.Discovery != nil {
+		return req.Discovery.NodeID
+	}
+	if req.PTY != nil {
+		return req.PTY.Identity.NodeID
+	}
+	return ""
+}
+
+// terminalRelaySession owns only in-memory correlations. Disconnect cancels all
+// helper calls and discards responses; it never journals or resends a mutation.
+func terminalRelaySession(parent context.Context, conn *websocket.Conn, node string, helper terminalRelayHelper, current func() bool) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	var wg sync.WaitGroup
+	defer func() { cancel(); conn.CloseNow(); wg.Wait() }()
+	slots := make(chan struct{}, 2)
+	var sequence uint64
+	for {
+		req, e := terminalrelay.ReadRequest(ctx, conn)
+		if e != nil {
+			return errors.New("terminal relay disconnected")
+		}
+		if current != nil && !current() {
+			return errors.New("terminal relay identity changed")
+		}
+		if terminalRelayNode(req) != node {
+			return errors.New("terminal relay node mismatch")
+		}
+		if sequence == ^uint64(0) || req.Sequence != sequence+1 {
+			return errors.New("terminal relay sequence mismatch")
+		}
+		sequence = req.Sequence
+
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return errors.New("terminal relay canceled")
+		}
+		wg.Add(1)
+		go func(req terminalrelay.Request) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			callCtx, stop := context.WithTimeout(ctx, terminalRelayRequestTimeout)
+			defer stop()
+			out := terminalrelay.Response{Version: 1, ID: req.ID}
+			if req.Discovery != nil {
+				result, e := helper.discovery(callCtx, *req.Discovery, req)
+				if e != nil || result.ValidateFor(*req.Discovery) != nil {
+					out.ErrorCode = "unavailable"
+				} else {
+					out.Discovery = &result
+				}
+			} else {
+				result, e := helper.pty(callCtx, *req.PTY, req)
+				if e != nil || result.ValidateFor(*req.PTY) != nil {
+					out.ErrorCode = "unknown"
+				} else {
+					out.PTY = &result
+				}
+			}
+			if callCtx.Err() != nil {
+				out.Discovery = nil
+				out.PTY = nil
+				out.ErrorCode = "unknown"
+			}
+			writeCtx, done := context.WithTimeout(ctx, 5*time.Second)
+			defer done()
+			if terminalrelay.WriteResponse(writeCtx, conn, out) != nil {
+				cancel()
+			}
+		}(req)
+	}
+}
+
+func (c *Client) terminalRelayOnce(parent context.Context) error {
+	c.mu.Lock()
+	if !c.cfg.TerminalRelay || c.cfg.HelperSocket == "" {
+		c.mu.Unlock()
+		return errors.New("terminal relay disabled")
+	}
+	node := c.state.NodeID
+	cert := append([]byte(nil), c.state.CertificatePEM...)
+	socket := c.cfg.HelperSocket
+	origin := c.cfg.ServerURL
+	pty, discovery := c.runtimePTY, c.runtimePTYDiscovery
+	client, transport, e := c.httpClient(true)
+	c.mu.Unlock()
+	if e != nil {
+		return errors.New("terminal relay identity unavailable")
+	}
+	defer transport.CloseIdleConnections()
+	block, _ := pem.Decode(cert)
+	if block == nil {
+		return errors.New("terminal relay identity unavailable")
+	}
+	leaf, e := x509.ParseCertificate(block.Bytes)
+	if e != nil || !time.Now().Before(leaf.NotAfter) || time.Now().Before(leaf.NotBefore) {
+		return errors.New("terminal relay identity unavailable")
+	}
+	// Server-side live identity validation handles revocation. Local rotation
+	// cancels this connection; certificate expiry remains a hard upper bound.
+	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
+	defer cancel()
+	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/terminal-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{"agents-cloud-node-terminal-v1"}, CompressionMode: websocket.CompressionDisabled})
+	if e != nil {
+		return errors.New("terminal relay connection unavailable")
+	}
+	defer conn.CloseNow()
+	if conn.Subprotocol() != "agents-cloud-node-terminal-v1" {
+		return errors.New("terminal relay protocol unavailable")
+	}
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				c.mu.Lock()
+				same := c.state.NodeID == node && bytes.Equal(cert, c.state.CertificatePEM)
+				c.mu.Unlock()
+				if !same {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-monitorDone }()
+	if pty == nil || discovery == nil {
+		return errors.New("terminal helper unavailable")
+	}
+	helper := terminalRelayHelper{
+		discovery: func(ctx context.Context, d guestpty.Discovery, r terminalrelay.Request) (guestpty.DiscoveryResult, error) {
+			return discovery(ctx, socket, d, r.Grant)
+		},
+		pty: func(ctx context.Context, q guestpty.Request, r terminalrelay.Request) (guestpty.Result, error) {
+			return pty(ctx, socket, q, r.Grant)
+		},
+	}
+	return terminalRelaySession(ctx, conn, node, helper, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.state.NodeID == node && bytes.Equal(cert, c.state.CertificatePEM)
+	})
+}
+
+// RunTerminalRelay is opt-in and independent of enrollment/heartbeat and durable
+// command workers. Failure notifications intentionally contain no peer payload.
+func (c *Client) RunTerminalRelay(ctx context.Context, onRetry func()) {
+	c.mu.Lock()
+	enabled := c.cfg.TerminalRelay
+	c.mu.Unlock()
+	if !enabled {
+		return
+	}
+	for ctx.Err() == nil {
+		if e := c.terminalRelayOnce(ctx); e != nil && ctx.Err() == nil && onRetry != nil {
+			onRetry()
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}

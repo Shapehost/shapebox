@@ -1,0 +1,16 @@
+# github.com/ccycv/agents-cloud/internal/nodeclient
+package github.com/ccycv/agents-cloud/internal/nodeclient
+	imports github.com/ccycv/agents-cloud/internal/localhelper from terminal_relay.go
+	imports github.com/ccycv/agents-cloud/internal/installer from policy.go
+	imports github.com/ccycv/agents-cloud/internal/nodeclient from apply.go: import cycle not allowed
+FAIL	github.com/ccycv/agents-cloud/internal/nodeclient [setup failed]
+ok  	github.com/ccycv/agents-cloud/internal/terminalrelay	1.032s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.078s
+# github.com/ccycv/agents-cloud/internal/httpapi [github.com/ccycv/agents-cloud/internal/httpapi.test]
+internal/httpapi/terminal.go:205:25: undefined: websocket.Subprotocols
+FAIL	github.com/ccycv/agents-cloud/internal/httpapi [build failed]
+ok  	github.com/ccycv/agents-cloud/internal/machines	86.425s
+ok  	github.com/ccycv/agents-cloud/migrations	11.325s
+ok  	github.com/ccycv/agents-cloud/internal/auth	10.051s
+FAIL
+

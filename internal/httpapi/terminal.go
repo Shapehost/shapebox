@@ -1,0 +1,456 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/coder/websocket"
+)
+
+const terminalProtocol = "agents-cloud-terminal-v1"
+
+func NewWithTerminalRelay(service *auth.Service, cfg config.Config, nodes *enrollment.Store, store *machines.Store, broker *terminalrelay.Broker, ctx context.Context) (http.Handler, error) {
+	h, e := NewWithMachines(service, cfg, nodes, store)
+	if e != nil {
+		return nil, e
+	}
+	if broker == nil || ctx == nil || store == nil {
+		return nil, errors.New("terminal relay requires stores and context")
+	}
+	v := h.(*Handler)
+	v.terminalBroker = broker
+	v.terminalContext = ctx
+	v.terminalSlots = make(chan struct{}, 64)
+	return v, nil
+}
+func terminalPath(path string) ([]string, bool) {
+	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
+	return p, strings.HasPrefix(path, "/v1/projects/") && len(p) >= 4 && len(p) <= 6 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "terminals"
+}
+func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
+	parts, ok := terminalPath(r.URL.Path)
+	if !ok {
+		return false
+	}
+	if h.terminalBroker == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if r.Header.Get("Origin") != h.origin {
+		failure(w, 403, "invalid_origin")
+		return true
+	}
+	project, machine := parts[0], parts[2]
+	if len(parts) == 4 && r.Method == http.MethodPost {
+		var in struct {
+			Key      string            `json:"key"`
+			OpenSpec guestpty.OpenSpec `json:"open_spec"`
+		}
+		if !decode(w, r, &in) {
+			return true
+		}
+		rec, replay, e := h.machines.CreateTerminal(r.Context(), p, project, machine, in.Key, in.OpenSpec)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"terminal": rec, "replayed": replay})
+		}
+		return true
+	}
+	if len(parts) == 5 && r.Method == http.MethodGet {
+		rec, e := h.machines.GetTerminal(r.Context(), p, project, machine, parts[4])
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, rec)
+		}
+		return true
+	}
+	if len(parts) == 6 && parts[5] == "tickets" && r.Method == http.MethodPost {
+		var in struct {
+			Mode string `json:"mode"`
+		}
+		if !decode(w, r, &in) {
+			return true
+		}
+		if in.Mode != "control" {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		rec, e := h.machines.GetTerminal(r.Context(), p, project, machine, parts[4])
+		if e != nil {
+			machineError(w, e)
+			return true
+		}
+		if rec.AgentEpoch == "" {
+			d, g, e := h.machines.TerminalDiscovery(r.Context(), p, project, machine, rec.ID)
+			if e != nil {
+				machineError(w, e)
+				return true
+			}
+			response, e := h.terminalBroker.Call(r.Context(), rec.NodeID, terminalrelay.Request{Version: 1, Discovery: &d, Grant: g})
+			if e != nil || response.Discovery == nil || response.Discovery.ValidateFor(d) != nil {
+				failure(w, 503, "terminal_unavailable")
+				return true
+			}
+			if _, e = h.machines.BindTerminalEpoch(r.Context(), p, project, machine, rec.ID, response.Discovery.AgentEpoch); e != nil {
+				machineError(w, e)
+				return true
+			}
+		}
+		ticket, e := h.machines.IssueTerminalTicket(r.Context(), p, project, machine, rec.ID, in.Mode)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 201, map[string]any{"ticket": ticket.Token, "expires_at": ticket.ExpiresAt})
+		}
+		return true
+	}
+	failure(w, 405, "method_not_allowed")
+	return true
+}
+func terminalRead(ctx context.Context, c *websocket.Conn, value any) error {
+	typ, b, e := c.Read(ctx)
+	if e != nil {
+		return e
+	}
+	if typ != websocket.MessageText {
+		return errors.New("text required")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if e = d.Decode(value); e != nil {
+		return e
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		return errors.New("one message required")
+	}
+	return nil
+}
+func terminalWrite(ctx context.Context, c *websocket.Conn, value any) error {
+	b, e := json.Marshal(value)
+	if e != nil {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return c.Write(ctx, websocket.MessageText, b)
+}
+
+type terminalFrame struct {
+	Op       string `json:"op"`
+	Cursor   uint64 `json:"cursor,omitempty"`
+	MaxBytes int    `json:"max_bytes,omitempty"`
+	Sequence uint64 `json:"sequence,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	Rows     int    `json:"rows,omitempty"`
+	Cols     int    `json:"cols,omitempty"`
+}
+
+func (f terminalFrame) request(rec machines.TerminalSession, lease string) (guestpty.Request, error) {
+	q, e := rec.OpenRequest()
+	if e != nil {
+		return q, e
+	}
+	q.Op = f.Op
+	q.Open = nil
+	q.Cursor = f.Cursor
+	q.MaxBytes = f.MaxBytes
+	q.Sequence = f.Sequence
+	q.Data = f.Data
+	q.Rows = f.Rows
+	q.Cols = f.Cols
+	if f.Op == "open" {
+		q.Open = &rec.OpenSpec
+	}
+	if f.Op == "input" || f.Op == "resize" {
+		q.WriterLease = lease
+	}
+	return q, q.Validate()
+}
+
+// Long-lived routes run before the ordinary request timeout. All reads, writes,
+// authority checks and exchanges still carry finite deadlines.
+func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
+	parts, browser := terminalPath(r.URL.Path)
+	browser = browser && len(parts) == 6 && parts[5] == "attach"
+	node := r.URL.Path == "/v1/nodes/terminal-relay"
+	if !browser && !node {
+		return false
+	}
+	if h.terminalBroker == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		failure(w, 400, "invalid_request")
+		return true
+	}
+	protocol := terminalProtocol
+	if node {
+		protocol = "agents-cloud-node-terminal-v1"
+	}
+	protocols := []string{}
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, token := range strings.Split(line, ",") {
+			protocols = append(protocols, strings.TrimSpace(token))
+		}
+	}
+	if len(protocols) != 1 || protocols[0] != protocol {
+		failure(w, 400, "invalid_subprotocol")
+		return true
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(h.terminalContext, cancel)
+	defer stop()
+	if node {
+		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+			failure(w, 401, "node_identity_required")
+			return true
+		}
+		leaf := r.TLS.PeerCertificates[0]
+		checkCtx, done := context.WithTimeout(ctx, 5*time.Second)
+		nodeID, e := h.machines.ValidateTerminalNode(checkCtx, leaf)
+		done()
+		if e != nil {
+			failure(w, 401, "node_identity_required")
+			return true
+		}
+		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+		if e != nil {
+			return true
+		}
+		defer c.CloseNow()
+		h.terminalBroker.ServeNode(ctx, nodeID, c, func(ctx context.Context) error {
+			id, e := h.machines.ValidateTerminalNode(ctx, leaf)
+			if e == nil && id != nodeID {
+				return errors.New("identity changed")
+			}
+			return e
+		})
+		return true
+	}
+	if r.Header.Get("Origin") != h.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		failure(w, 403, "invalid_origin")
+		return true
+	}
+	cookies := r.CookiesNamed(h.cookie)
+	if len(cookies) != 1 {
+		failure(w, 401, "unauthorized")
+		return true
+	}
+	authCtx, done := context.WithTimeout(ctx, 5*time.Second)
+	p, e := h.service.Authenticate(authCtx, cookies[0].Value)
+	if e == nil {
+		_, e = h.machines.GetTerminal(authCtx, p, parts[0], parts[2], parts[4])
+	}
+	done()
+	if e != nil {
+		failure(w, 403, "terminal_denied")
+		return true
+	}
+	select {
+	case h.terminalSlots <- struct{}{}:
+		defer func() { <-h.terminalSlots }()
+	default:
+		failure(w, 429, "terminal_capacity")
+		return true
+	}
+	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+	if e != nil {
+		return true
+	}
+	defer c.CloseNow()
+	c.SetReadLimit(8192)
+	// Cancellation closes the hijacked socket, including on process shutdown.
+	closeStop := context.AfterFunc(ctx, func() { c.CloseNow() })
+	defer closeStop()
+	firstCtx, done := context.WithTimeout(ctx, 5*time.Second)
+	var first struct {
+		Ticket string `json:"ticket"`
+	}
+	e = terminalRead(firstCtx, c, &first)
+	done()
+	if e != nil {
+		return true
+	}
+	callCtx, done := context.WithTimeout(ctx, 5*time.Second)
+	attachment, e := h.machines.ConsumeTerminalTicketFor(callCtx, p, parts[0], parts[2], parts[4], first.Ticket)
+	first.Ticket = ""
+	done()
+	if e != nil {
+		return true
+	}
+	defer func() {
+		cleanup, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		h.machines.ReleaseTerminalAttachment(cleanup, p, parts[0], parts[2], attachment.TerminalID, attachment.ID)
+	}()
+	if attachment.TerminalID != parts[4] {
+		return true
+	}
+	h.terminalAttached(ctx, c, p, parts[0], parts[2], parts[4], attachment.ID)
+	return true
+}
+
+func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p auth.Principal, project, machine, id, attachment string) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Keep lease and revocation work independent from a blocked browser read.
+	maintenanceDone := make(chan struct{})
+	go func() {
+		defer close(maintenanceDone)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		ticks := 0
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				check, done := context.WithTimeout(ctx, 4*time.Second)
+				_, e := h.machines.AuthorizeTerminal(check, p, project, machine, id, attachment, "close")
+				ticks++
+				if e == nil && ticks%3 == 0 {
+					_, e = h.machines.RenewTerminalAttachment(check, p, project, machine, id, attachment)
+				}
+				done()
+				if e != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-maintenanceDone }()
+	dispatched := false
+	call := func(q guestpty.Request) (guestpty.Result, error) {
+		dispatched = false
+		callCtx, done := context.WithTimeout(ctx, 8*time.Second)
+		defer done()
+		g, e := h.machines.AuthorizeTerminalRequest(callCtx, p, project, machine, id, attachment, q)
+		if e != nil {
+			return guestpty.Result{}, e
+		}
+		dispatched = true
+		response, e := h.terminalBroker.Call(callCtx, q.Identity.NodeID, terminalrelay.Request{Version: 1, PTY: &q, Grant: g})
+		if e != nil {
+			if errors.Is(e, terminalrelay.ErrUnavailable) || errors.Is(e, terminalrelay.ErrBusy) {
+				dispatched = false
+			}
+			return guestpty.Result{}, e
+		}
+		if response.PTY == nil || response.PTY.ValidateFor(q) != nil {
+			return guestpty.Result{}, errors.New("invalid response")
+		}
+		if _, e = h.machines.AuthorizeTerminal(callCtx, p, project, machine, id, attachment, q.Op); e != nil {
+			return guestpty.Result{}, e
+		}
+		return *response.PTY, nil
+	}
+	check, done := context.WithTimeout(ctx, 5*time.Second)
+	rec, e := h.machines.GetTerminal(check, p, project, machine, id)
+	done()
+	if e != nil {
+		return
+	}
+	uncertain := func() {
+		if !dispatched {
+			return
+		}
+		check, done := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+		defer done()
+		updated, err := h.machines.RecordTerminalPhase(check, p, project, machine, id, rec.Phase, "uncertain", rec.Revision, nil)
+		if err == nil {
+			rec = updated
+		}
+	}
+	q, e := rec.OpenRequest()
+	if e != nil {
+		return
+	}
+	result, e := call(q)
+	if e != nil {
+		uncertain()
+		return
+	}
+	if result.Status == "unknown" {
+		uncertain()
+		return
+	}
+	if result.Status != "running" || result.WriterLease == "" || result.NextSequence < 1 {
+		return
+	}
+	if rec.Phase != "open" {
+		check, done = context.WithTimeout(ctx, 5*time.Second)
+		rec, e = h.machines.RecordTerminalPhase(check, p, project, machine, id, rec.Phase, "open", rec.Revision, &result)
+		done()
+		if e != nil {
+			return
+		}
+	}
+	lease := result.WriterLease
+	result.WriterLease = ""
+	check, done = context.WithTimeout(ctx, 4*time.Second)
+	_, e = h.machines.AuthorizeTerminal(check, p, project, machine, id, attachment, "open")
+	done()
+	if e != nil {
+		return
+	}
+	if terminalWrite(ctx, c, result) != nil {
+		return
+	}
+	for {
+		readCtx, done := context.WithTimeout(ctx, 60*time.Second)
+		var frame terminalFrame
+		e = terminalRead(readCtx, c, &frame)
+		done()
+		if e != nil {
+			return
+		}
+		q, e = frame.request(rec, lease)
+		if e != nil {
+			return
+		}
+		result, e = call(q)
+		if e != nil {
+			uncertain()
+			return
+		}
+		if result.Status == "unknown" {
+			uncertain()
+			result.WriterLease = ""
+			terminalWrite(ctx, c, result)
+			return
+		}
+		if frame.Op == "open" {
+			if result.WriterLease == "" {
+				return
+			}
+			lease = result.WriterLease
+		}
+		result.WriterLease = ""
+		if terminalWrite(ctx, c, result) != nil {
+			return
+		}
+		if frame.Op == "close" {
+			check, done := context.WithTimeout(ctx, 5*time.Second)
+			h.machines.CloseTerminal(check, p, project, machine, id)
+			done()
+			return
+		}
+	}
+}

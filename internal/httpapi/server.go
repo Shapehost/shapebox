@@ -18,9 +18,13 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
 
 type Handler struct {
+	terminalBroker       *terminalrelay.Broker
+	terminalContext      context.Context
+	terminalSlots        chan struct{}
 	eventStreams         int
 	eventSessions        map[[32]byte]int
 	machines             *machines.Store
@@ -87,12 +91,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusBadRequest, "invalid_origin")
 		return
 	}
-	if r.URL.RawQuery != "" {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != h.origin {
 		failure(w, http.StatusForbidden, "invalid_origin")
+		return
+	}
+	if h.terminalSocket(w, r) {
 		return
 	}
 	if project, operation, ok := operationEventRoute(r.URL.Path); ok {
@@ -195,7 +202,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
