@@ -1,0 +1,164 @@
+(function (root) {
+  "use strict";
+  const MAX_INPUT = 4096, MAX_QUEUE = 32768, MAX_READ = 16384;
+  const hex32 = /^[a-f0-9]{32}$/, hex64 = /^[a-f0-9]{64}$/;
+  const integer = n => Number.isSafeInteger(n) && n >= 0;
+  function encode(bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
+  function decode(s) { if (typeof s !== "string" || s.length > 21848 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) throw Error("Invalid terminal bytes"); const text = atob(s); const b = Uint8Array.from(text, c => c.charCodeAt(0)); if (b.length > MAX_READ || encode(b) !== s) throw Error("Invalid terminal bytes"); return b; }
+  class TerminalController {
+    constructor({api, socketFactory, render, timers = root, socketURL}) {
+      this.api = api; this.socketFactory = socketFactory; this.render = render; this.timers = timers; this.socketURL = socketURL;
+      this.status = "disconnected"; this.generation = 0; this.cursor = 0; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.outstanding = null; this.epoch = null; this.nextSequence = null; this.disposed = false; this.closing = false;
+    }
+    state(status, message = "") { this.status = status; this.render.state({status, terminalID: this.terminalID, creationPending: !!this.pendingCreate && !this.terminalID, message}); }
+    cancelTimer() { if (this.timer !== undefined) this.timers.clearTimeout(this.timer); this.timer = undefined; }
+    detach() { const dropped = this.queue.length; this.queue = []; this.queuedBytes = this.pendingMutation?.bytes || 0; this.generation++; this.cancelTimer(); this.outstanding = null; this.rendering = false; const ws = this.ws; this.ws = null; if (ws) { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } return dropped; }
+    disconnect() { if (this.disposed) return; const dropped = this.detach(); this.state(this.pendingMutation ? "uncertain" : "disconnected", this.pendingCreate && !this.terminalID ? "Creation is unresolved. Retry the same request explicitly." : this.pendingMutation ? "A mutation may have completed. Explicit reconnect preserves its exact sequence. Unsent requests were discarded." : "Disconnected; the existing shell is retained." + (dropped ? " Unsent input and resize requests were discarded." : "")); }
+    dispose() { this.detach(); this.disposed = true; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.pendingCreate = null; }
+    fail(message, uncertain = false) { const dropped = this.detach(); this.state(uncertain || this.pendingMutation ? "uncertain" : "error", message + (dropped ? " Unsent input and resize requests were discarded." : "")); }
+    async connect({project, machine, openSpec, key} = {}) {
+      if (this.disposed || this.terminalID || this.status === "connecting") return false;
+      if (!hex32.test(project) || !hex32.test(machine)) { this.state("error", "Select a valid machine."); return false; }
+      const spec = openSpec || this.pendingCreate?.spec || {rows:24, cols:80, idle_timeout_ms:60000, max_lifetime_ms:3600000};
+      const immutableSpec = {rows:spec.rows,cols:spec.cols,idle_timeout_ms:spec.idle_timeout_ms,max_lifetime_ms:spec.max_lifetime_ms};
+      if (this.pendingCreate) {
+        const previous = this.pendingCreate;
+        if (project !== previous.project || machine !== previous.machine || (key !== undefined && key !== previous.key) || JSON.stringify(immutableSpec) !== JSON.stringify(previous.spec)) {
+          this.state("error", "An earlier create request is unresolved. Retry the same machine and settings or dismiss the panel."); return false;
+        }
+      } else {
+        this.pendingCreate = Object.freeze({project,machine,spec:Object.freeze(immutableSpec),key:key || root.crypto.randomUUID()});
+      }
+      const pending = this.pendingCreate;
+      this.project = project; this.machine = machine; this.state("connecting"); const generation = ++this.generation;
+      try {
+        // A lost create response retains this immutable idempotency key. Only an
+        // explicit user retry repeats it, including after disconnect.
+        const created = await this.api.create(pending.project, pending.machine, pending.spec, pending.key);
+        if (generation !== this.generation || this.disposed) return false;
+        const terminal = created.terminal || created;
+        if (!hex32.test(terminal.id)) throw Error("Invalid terminal identity");
+        this.terminalID = terminal.id; this.pendingCreate = null;
+        return await this.attach(generation);
+      } catch (_) { if (generation === this.generation) this.fail("Terminal creation was not confirmed. Retry the same request explicitly."); return false; }
+    }
+    async reconnect() {
+      if (this.disposed || !this.terminalID || this.status === "closed" || this.status === "connecting") return false;
+      const dropped = this.detach(); this.state("connecting", "Reconnecting to the original terminal." + (dropped ? " Unsent input and resize requests were discarded." : "")); return this.attach(this.generation);
+    }
+    async attach(generation) {
+      try {
+        const issued = await this.api.ticket(this.project, this.machine, this.terminalID);
+        if (generation !== this.generation || this.disposed) return false;
+        if (typeof issued.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(issued.ticket)) throw Error("Invalid ticket");
+        const path = `/v1/projects/${this.project}/machines/${this.machine}/terminals/${this.terminalID}/attach`;
+        const url = this.socketURL ? this.socketURL(this.project, this.machine, this.terminalID) : this.api.socketURL ? this.api.socketURL(this.project, this.machine, this.terminalID) : `${root.location.protocol === "https:" ? "wss:" : "ws:"}//${root.location.host}${path}`;
+        const ws = this.socketFactory(url, "agents-cloud-terminal-v1"); this.ws = ws;
+        this.outstanding = {op:"open", initial:true};
+        const alive = () => generation === this.generation && this.ws === ws && !this.disposed;
+        ws.onopen = () => { if (!alive()) return; try { ws.send(JSON.stringify({ticket:issued.ticket})); issued.ticket = ""; } catch (_) { this.fail("Terminal connection failed."); } };
+        ws.onmessage = event => { if (alive()) this.receive(event.data, generation); };
+        ws.onerror = () => { if (alive()) this.fail("Terminal transport failed; reconnect explicitly."); };
+        ws.onclose = () => { if (alive()) this.disconnect(); };
+        this.armTimeout(generation);
+        return true;
+      } catch (_) { if (generation === this.generation) this.fail("Terminal authorization failed. Sign in again or verify machine access."); return false; }
+    }
+    armTimeout(generation) { this.cancelTimer(); this.timer = this.timers.setTimeout(() => { if (generation === this.generation) this.fail("Terminal response timed out. Reconnect explicitly."); }, 15000); }
+    send(frame) {
+      if (!this.ws || this.outstanding || this.status !== "connected") return false;
+      this.outstanding = frame; this.armTimeout(this.generation);
+      try { this.ws.send(JSON.stringify(frame)); return true; } catch (_) { this.fail("Terminal send failed."); return false; }
+    }
+    input(text) {
+      if (this.status !== "connected" || this.closing || typeof text !== "string") return false;
+      // UTF-8 needs at least one byte per UTF-16 code unit. Reject oversized
+      // pastes before allocating encoded bytes, including the pending mutation.
+      if (text.length > MAX_QUEUE - this.queuedBytes) { this.render.state({status:this.status, terminalID:this.terminalID, message:"Input queue is full; input was not sent."}); return false; }
+      const all = new TextEncoder().encode(text); if (all.length === 0) return true;
+      if (all.length + this.queuedBytes > MAX_QUEUE) { this.render.state({status:this.status, terminalID:this.terminalID, message:"Input queue is full; input was not sent."}); return false; }
+      // Split only between code points; each command carries at most 4KiB UTF-8.
+      let chunk = [], length = 0; const chunks = [];
+      for (const point of text) { const b = new TextEncoder().encode(point); if (length + b.length > MAX_INPUT) { chunks.push(Uint8Array.from(chunk)); chunk = []; length = 0; } chunk.push(...b); length += b.length; }
+      if (length) chunks.push(Uint8Array.from(chunk));
+      // Adjacent unsent keystrokes share a frame. Never alter the in-flight
+      // mutation (whose exact bytes/sequence may already have reached the guest)
+      // or move input across a queued resize boundary.
+      const tail = this.queue.at(-1);
+      let merge = null;
+      if (tail?.op === "input" && chunks.length && tail.bytes + chunks[0].length <= MAX_INPUT) {
+        const previous = decode(tail.data), next = chunks.shift();
+        const joined = new Uint8Array(previous.length + next.length); joined.set(previous); joined.set(next, previous.length);
+        merge = {op:"input",data:encode(joined),bytes:joined.length};
+      }
+      if (this.queue.length + chunks.length > 128) { this.render.state({status:this.status,terminalID:this.terminalID,message:"Input queue is full; input was not sent."}); return false; }
+      if (merge) this.queue[this.queue.length - 1] = merge;
+      for (const bytes of chunks) this.queue.push({op:"input", data:encode(bytes), bytes:bytes.length}); this.queuedBytes += all.length; this.pump(); return true;
+    }
+    resize(rows, cols) {
+      if (this.status !== "connected" || this.closing || !Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 512 || cols > 512) return false;
+      this.queue = this.queue.filter(item => item.op !== "resize");
+      if (this.queue.length >= 128) { this.render.state({status:this.status,terminalID:this.terminalID,message:"Input queue is full; resize was not sent."}); return false; }
+      this.queue.push({op:"resize", rows, cols, bytes:0}); this.pump(); return true;
+    }
+    close() { if (this.status !== "connected") return false; this.closing = true; this.queue = []; this.queuedBytes = this.pendingMutation?.bytes || 0; this.pump(); return true; }
+    pump() {
+      if (this.status !== "connected" || this.outstanding || !this.ws) return;
+      this.cancelTimer();
+      if (this.pendingMutation) { this.send(this.pendingMutation.frame); return; }
+      if (this.closing) { this.send({op:"close"}); return; }
+      if (this.queue.length) {
+        if (!integer(this.nextSequence) || this.nextSequence < 1 || this.nextSequence >= Number.MAX_SAFE_INTEGER) { this.fail("Terminal sequence exhausted."); return; }
+        const item = this.queue.shift(); const {bytes, ...frame} = item; frame.sequence = this.nextSequence;
+        this.pendingMutation = {frame, bytes}; this.send(frame); return;
+      }
+      this.send({op:"read", cursor:this.cursor, max_bytes:MAX_READ});
+    }
+    receive(raw, generation) {
+      try {
+        if (typeof raw !== "string" || raw.length > 32768 || !this.outstanding || this.rendering) throw Error("Unexpected terminal response");
+        const r = JSON.parse(raw), frame = this.outstanding;
+        const fields = new Set(["version","session_id","agent_epoch","request_sha256","status","error_code","writer_lease","next_sequence","first_offset","next_offset","data","rows","cols","exit_code","closed"]);
+        if (r && Object.keys(r).some(k => !fields.has(k))) throw Error("Unexpected response field");
+        if (!r || Array.isArray(r) || r.version !== 1 || r.session_id !== this.terminalID || !hex32.test(r.agent_epoch) || !hex64.test(r.request_sha256) || r.writer_lease) throw Error("Invalid terminal response");
+        if (this.epoch && r.agent_epoch !== this.epoch) throw Error("Terminal epoch changed; shell recovery is unavailable");
+        if (!["running","gap","exited","closed","unknown","rejected"].includes(r.status)) throw Error("Invalid terminal status");
+        const first = r.first_offset, next = r.next_offset, sequence = r.next_sequence || 0;
+        if (!integer(first) || !integer(next) || first > next || !integer(sequence)) throw Error("Invalid terminal offsets");
+        const bytes = r.data === undefined ? new Uint8Array() : decode(r.data);
+        if ((r.rows !== undefined || r.cols !== undefined) && (!Number.isInteger(r.rows) || !Number.isInteger(r.cols) || r.rows<1 || r.rows>512 || r.cols<1 || r.cols>512)) throw Error("Invalid geometry");
+        if (r.status === "running" && (r.error_code || r.closed || r.exit_code !== undefined)) throw Error("Invalid running status");
+        if (r.status === "closed" && r.closed !== true) throw Error("Invalid closed status");
+        if (r.status === "exited" && !Number.isSafeInteger(r.exit_code)) throw Error("Invalid exit status");
+        if (r.status === "unknown" || r.status === "rejected") { if (bytes.length || sequence || first || next) throw Error("Invalid failed terminal response"); this.fail("Terminal outcome is uncertain or access was denied. Reconnect explicitly.", true); return; }
+        this.cancelTimer();
+        if (frame.initial) {
+          if (r.status !== "running" || sequence < 1 || bytes.length) throw Error("Original shell is no longer running");
+          this.epoch = r.agent_epoch;
+          if (this.pendingMutation) { const seq = this.pendingMutation.frame.sequence; if (sequence !== seq && sequence !== seq + 1) throw Error("Pending mutation cannot be safely replayed"); }
+          this.nextSequence = sequence; this.outstanding = null; this.state("connected"); this.pump(); return;
+        }
+        if (frame.op === "input" || frame.op === "resize") {
+          if (bytes.length || r.status !== "running" || sequence !== frame.sequence + 1) throw Error("Mutation acknowledgement mismatch");
+          this.nextSequence = sequence; this.queuedBytes -= this.pendingMutation.bytes; this.pendingMutation = null; this.outstanding = null; this.pump(); return;
+        }
+        if (frame.op === "close") { if (r.status !== "closed" || r.closed !== true || bytes.length) throw Error("Close was not confirmed"); this.pendingMutation = null; this.queue = []; this.queuedBytes = 0; this.detach(); this.state("closed", "Terminal closed."); return; }
+        if (frame.op !== "read") throw Error("Unexpected operation");
+        if (r.status === "gap") {
+          if (bytes.length || r.error_code !== "output_gap" || frame.cursor >= first || first !== next) throw Error("Invalid output gap");
+          this.render.gap({from:this.cursor,to:first,message:"Earlier terminal output is no longer available."}); this.cursor = first; this.outstanding = null; this.pump(); return;
+        }
+        if (first > frame.cursor || next !== frame.cursor + bytes.length) throw Error("Terminal read cursor mismatch");
+        const complete = () => {
+          if (generation !== this.generation || this.disposed) return;
+          this.rendering = false; this.cursor = next; this.outstanding = null;
+          if (!bytes.length && (r.status === "closed" || r.status === "exited")) { this.detach(); this.state("closed", r.exit_code !== undefined ? `Terminal exited with status ${r.exit_code}.` : "Terminal closed."); return; }
+          if (bytes.length || this.queue.length || this.closing) this.pump();
+          else this.timer = this.timers.setTimeout(() => { this.timer = undefined; if (generation === this.generation) this.pump(); }, 100);
+        };
+        if (bytes.length) { this.rendering = true; this.armTimeout(generation); let called = false; this.render.write(bytes, () => { if (!called) { called = true; complete(); } }); } else complete();
+      } catch (_) { this.fail("Terminal response could not be verified. Reconnect explicitly."); }
+    }
+  }
+  root.AgentsTerminalController = TerminalController;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -64,7 +64,13 @@ func TestPublicPageHasNoInlineScripts(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `src="/app.js"`) {
 		t.Fatal("setup page absent")
 	}
-	if strings.Contains(w.Header().Get("Content-Security-Policy"), "unsafe-inline") {
-		t.Fatal("inline script allowed")
+	policy := w.Header().Get("Content-Security-Policy")
+	for _, directive := range strings.Split(policy, ";") {
+		if strings.HasPrefix(strings.TrimSpace(directive), "script-src") && strings.TrimSpace(directive) != "script-src 'self'" {
+			t.Fatal("script policy broadened")
+		}
+	}
+	if !strings.Contains(policy, "script-src 'self';") || !strings.Contains(policy, "style-src 'self'; style-src-elem 'self' 'unsafe-inline';") {
+		t.Fatal("terminal style policy missing or broader than element styles")
 	}
 }

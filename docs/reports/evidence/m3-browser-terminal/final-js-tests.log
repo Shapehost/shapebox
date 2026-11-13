@@ -1,0 +1,340 @@
+TAP version 13
+# Subtest: ticket retry preserves identity and metadata replay never displays a secret
+ok 1 - ticket retry preserves identity and metadata replay never displays a secret
+  ---
+  duration_ms: 14.528125
+  type: 'test'
+  ...
+# Subtest: authorization loss clears sensitive DOM
+ok 2 - authorization loss clears sensitive DOM
+  ---
+  duration_ms: 1.04975
+  type: 'test'
+  ...
+# Subtest: host data remains text and revoke cancellation makes no request
+ok 3 - host data remains text and revoke cancellation makes no request
+  ---
+  duration_ms: 1.15075
+  type: 'test'
+  ...
+# Subtest: late ticket response cannot restore a secret after authorization loss
+ok 4 - late ticket response cannot restore a secret after authorization loss
+  ---
+  duration_ms: 0.758417
+  type: 'test'
+  ...
+# Subtest: new ticket request invalidates an older in-flight retry response
+ok 5 - new ticket request invalidates an older in-flight retry response
+  ---
+  duration_ms: 0.679292
+  type: 'test'
+  ...
+# Subtest: Ready host text limits the claim to Linux microVM checks
+ok 6 - Ready host text limits the claim to Linux microVM checks
+  ---
+  duration_ms: 0.550416
+  type: 'test'
+  ...
+# Subtest: machine lost POST reply locks selectors and retries exact body and key
+ok 7 - machine lost POST reply locks selectors and retries exact body and key
+  ---
+  duration_ms: 1.246458
+  type: 'test'
+  ...
+# Subtest: viewer and refreshed access disable mutations and denial clears project data
+ok 8 - viewer and refreshed access disable mutations and denial clears project data
+  ---
+  duration_ms: 0.862833
+  type: 'test'
+  ...
+# Subtest: late project response cannot replace new project
+ok 9 - late project response cannot replace new project
+  ---
+  duration_ms: 1.217459
+  type: 'test'
+  ...
+# Subtest: logout fences late machine POST and clears rendered state
+ok 10 - logout fences late machine POST and clears rendered state
+  ---
+  duration_ms: 1.237625
+  type: 'test'
+  ...
+# Subtest: hostile machine fields remain text and failed operation is visible
+ok 11 - hostile machine fields remain text and failed operation is visible
+  ---
+  duration_ms: 0.813167
+  type: 'test'
+  ...
+# Subtest: definitive rejection is shown without issuing a new mutation
+ok 12 - definitive rejection is shown without issuing a new mutation
+  ---
+  duration_ms: 1.089833
+  type: 'test'
+  ...
+# Subtest: older concurrent refresh cannot restore management permission
+ok 13 - older concurrent refresh cannot restore management permission
+  ---
+  duration_ms: 0.615042
+  type: 'test'
+  ...
+# Subtest: polling stops at its budget and refresh explicitly renews it
+ok 14 - polling stops at its budget and refresh explicitly renews it
+  ---
+  duration_ms: 0.852792
+  type: 'test'
+  ...
+# Subtest: template summary shows usable resources without opaque policy identifiers
+ok 15 - template summary shows usable resources without opaque policy identifiers
+  ---
+  duration_ms: 0.694542
+  type: 'test'
+  ...
+# Subtest: pending and stale runtime actions are fenced; clean stop enables start
+ok 16 - pending and stale runtime actions are fenced; clean stop enables start
+  ---
+  duration_ms: 0.969584
+  type: 'test'
+  ...
+# Subtest: project denial clears project data without claiming lost administrator access
+ok 17 - project denial clears project data without claiming lost administrator access
+  ---
+  duration_ms: 0.70775
+  type: 'test'
+  ...
+# Subtest: list after reload exposes the lifecycle operation rather than historic create
+ok 18 - list after reload exposes the lifecycle operation rather than historic create
+  ---
+  duration_ms: 0.840875
+  type: 'test'
+  ...
+# Subtest: new incarnation replaces selected operation and fences its late response
+ok 19 - new incarnation replaces selected operation and fences its late response
+  ---
+  duration_ms: 1.160208
+  type: 'test'
+  ...
+# Subtest: confirmed stopped runtime can reconcile desired running through Stop before cold Start
+ok 20 - confirmed stopped runtime can reconcile desired running through Stop before cold Start
+  ---
+  duration_ms: 0.907667
+  type: 'test'
+  ...
+# Subtest: SSE refreshes snapshots without replacing stream or looping on duplicate replay
+ok 21 - SSE refreshes snapshots without replacing stream or looping on duplicate replay
+  ---
+  duration_ms: 1.474542
+  type: 'test'
+  ...
+# Subtest: SSE callbacks are fenced after view change and logout
+ok 22 - SSE callbacks are fenced after view change and logout
+  ---
+  duration_ms: 0.712125
+  type: 'test'
+  ...
+# Subtest: SSE opaque failures resync and stop after bounded retry budget
+ok 23 - SSE opaque failures resync and stop after bounded retry budget
+  ---
+  duration_ms: 0.842875
+  type: 'test'
+  ...
+# Subtest: SSE invalid cursor resyncs instead of inferring event status
+ok 24 - SSE invalid cursor resyncs instead of inferring event status
+  ---
+  duration_ms: 1.234292
+  type: 'test'
+  ...
+# Subtest: SSE watch lifetime stops without restarting on ordinary refresh
+ok 25 - SSE watch lifetime stops without restarting on ordinary refresh
+  ---
+  duration_ms: 0.891167
+  type: 'test'
+  ...
+# Subtest: SSE authorization failure closes stream and cannot restore project data
+ok 26 - SSE authorization failure closes stream and cannot restore project data
+  ---
+  duration_ms: 0.716292
+  type: 'test'
+  ...
+# Subtest: SSE closes on logout and discards old callbacks
+ok 27 - SSE closes on logout and discards old callbacks
+  ---
+  duration_ms: 0.531125
+  type: 'test'
+  ...
+# Subtest: SSE lifecycle replacement closes old stream and opens exactly one successor
+ok 28 - SSE lifecycle replacement closes old stream and opens exactly one successor
+  ---
+  duration_ms: 0.51375
+  type: 'test'
+  ...
+# Subtest: SSE failure at 120 seconds keeps overall 180 second fallback deadline
+ok 29 - SSE failure at 120 seconds keeps overall 180 second fallback deadline
+  ---
+  duration_ms: 0.620125
+  type: 'test'
+  ...
+# Subtest: continuous snapshot refreshes do not extend the shared watch budget
+ok 30 - continuous snapshot refreshes do not extend the shared watch budget
+  ---
+  duration_ms: 1.060875
+  type: 'test'
+  ...
+# Subtest: SSE event types must match their revision domain
+ok 31 - SSE event types must match their revision domain
+  ---
+  duration_ms: 1.016541
+  type: 'test'
+  ...
+# Subtest: terminal action requires manageable current running incarnation
+ok 32 - terminal action requires manageable current running incarnation
+  ---
+  duration_ms: 0.528875
+  type: 'test'
+  ...
+# Subtest: terminal is disposed on generation change, permission loss and project teardown
+ok 33 - terminal is disposed on generation change, permission loss and project teardown
+  ---
+  duration_ms: 0.610708
+  type: 'test'
+  ...
+# Subtest: terminal reveal scrolls and focuses a control without activating a shell
+ok 34 - terminal reveal scrolls and focuses a control without activating a shell
+  ---
+  duration_ms: 0.422291
+  type: 'test'
+  ...
+# Subtest: terminal action stays hidden without explicit server capability
+ok 35 - terminal action stays hidden without explicit server capability
+  ---
+  duration_ms: 0.819292
+  type: 'test'
+  ...
+# Subtest: one frame, renderer acknowledgement controls cursor, empty reads paced
+ok 36 - one frame, renderer acknowledgement controls cursor, empty reads paced
+  ---
+  duration_ms: 2.432417
+  type: 'test'
+  ...
+# Subtest: UTF8 chunks <=4KiB, input+resize explicit same sequence stream and queue bound
+ok 37 - UTF8 chunks <=4KiB, input+resize explicit same sequence stream and queue bound
+  ---
+  duration_ms: 3.189375
+  type: 'test'
+  ...
+# Subtest: explicit reconnect retains exact mutation only after same epoch open proof
+ok 38 - explicit reconnect retains exact mutation only after same epoch open proof
+  ---
+  duration_ms: 0.662542
+  type: 'test'
+  ...
+# Subtest: unknown freezes mutations and does not automatically reconnect or resequence
+ok 39 - unknown freezes mutations and does not automatically reconnect or resequence
+  ---
+  duration_ms: 0.585625
+  type: 'test'
+  ...
+# Subtest: changed epoch, authorization loss and disposal never reopen another shell
+ok 40 - changed epoch, authorization loss and disposal never reopen another shell
+  ---
+  duration_ms: 0.54525
+  type: 'test'
+  ...
+# Subtest: gap is visible, malformed read cannot advance cursor
+ok 41 - gap is visible, malformed read cannot advance cursor
+  ---
+  duration_ms: 0.513041
+  type: 'test'
+  ...
+# Subtest: explicit close waits for pending read and confirms closed result
+ok 42 - explicit close waits for pending read and confirms closed result
+  ---
+  duration_ms: 0.421958
+  type: 'test'
+  ...
+# Subtest: stale renderer and ticket completion callbacks cannot revive disposed controller
+ok 43 - stale renderer and ticket completion callbacks cannot revive disposed controller
+  ---
+  duration_ms: 3.706917
+  type: 'test'
+  ...
+# Subtest: resize storms coalesce and disconnect visibly discards unsent paste
+ok 44 - resize storms coalesce and disconnect visibly discards unsent paste
+  ---
+  duration_ms: 1.331166
+  type: 'test'
+  ...
+# Subtest: queue entry overflow reports rejection and reconnect retains only in-flight mutation
+ok 45 - queue entry overflow reports rejection and reconnect retains only in-flight mutation
+  ---
+  duration_ms: 0.870833
+  type: 'test'
+  ...
+# Subtest: exit status stays visible and a stalled renderer expires without cursor advancement
+ok 46 - exit status stays visible and a stalled renderer expires without cursor advancement
+  ---
+  duration_ms: 1.207708
+  type: 'test'
+  ...
+# Subtest: oversized paste rejects before allocating encoded bytes including remaining capacity
+ok 47 - oversized paste rejects before allocating encoded bytes including remaining capacity
+  ---
+  duration_ms: 13.977167
+  type: 'test'
+  ...
+# Subtest: a duplicate response during rendering is rejected without a second render
+ok 48 - a duplicate response during rendering is rejected without a second render
+  ---
+  duration_ms: 0.516667
+  type: 'test'
+  ...
+# Subtest: lost create response retries immutable key and spec, changed target rejected
+ok 49 - lost create response retries immutable key and spec, changed target rejected
+  ---
+  duration_ms: 0.447125
+  type: 'test'
+  ...
+# Subtest: disconnect during create preserves exact retry and ignores stale response callbacks
+ok 50 - disconnect during create preserves exact retry and ignores stale response callbacks
+  ---
+  duration_ms: 0.308542
+  type: 'test'
+  ...
+# Subtest: terminal only forwards input while connected and dispose suppresses renderer callback
+ok 51 - terminal only forwards input while connected and dispose suppresses renderer callback
+  ---
+  duration_ms: 1.273458
+  type: 'test'
+  ...
+# Subtest: uncertainty offers explicit reconnect without replacement shell
+ok 52 - uncertainty offers explicit reconnect without replacement shell
+  ---
+  duration_ms: 1.197458
+  type: 'test'
+  ...
+# Subtest: new shell after confirmed close creates fresh controller only on explicit click
+ok 53 - new shell after confirmed close creates fresh controller only on explicit click
+  ---
+  duration_ms: 0.344792
+  type: 'test'
+  ...
+# Subtest: safe controller notices are visible and terminal escape integrations are disabled
+ok 54 - safe controller notices are visible and terminal escape integrations are disabled
+  ---
+  duration_ms: 0.339667
+  type: 'test'
+  ...
+# Subtest: ambiguous creation offers explicit same-request retry without automatic action
+ok 55 - ambiguous creation offers explicit same-request retry without automatic action
+  ---
+  duration_ms: 0.296208
+  type: 'test'
+  ...
+1..55
+# tests 55
+# suites 0
+# pass 55
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 81.322833

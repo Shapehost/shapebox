@@ -54,17 +54,18 @@ def main():
     parser.add_argument('--guest-files-api',action='store_true')
     parser.add_argument('--guest-pty',action='store_true')
     parser.add_argument('--terminal-relay',action='store_true')
+    parser.add_argument('--browser-terminal',action='store_true')
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
     parser.add_argument('--checkpoint')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty or --terminal-relay')
+        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay or --browser-terminal')
         options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
-    if sum((options.guest_pty,options.guest_files_api,options.terminal_relay))>1:parser.error('--guest-pty, --guest-files-api and --terminal-relay are mutually exclusive')
-    if options.terminal_relay and not options.linux_product_candidate:parser.error('--terminal-relay requires --linux-product-candidate')
+    if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay and --browser-terminal are mutually exclusive')
+    if (options.terminal_relay or options.browser_terminal) and not options.linux_product_candidate:parser.error('--terminal-relay/--browser-terminal requires --linux-product-candidate')
     if options.guest_files_api and not options.linux_product_candidate:parser.error('--guest-files-api requires --linux-product-candidate')
     if options.managed_forwarding_reboot=='resume':
         require(options.checkpoint,'Resume requires an owned checkpoint')
@@ -172,7 +173,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay else []),
+        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal else []),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -369,7 +370,7 @@ def main():
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal)
             result['passed']=True
             return
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
