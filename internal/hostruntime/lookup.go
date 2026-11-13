@@ -23,7 +23,7 @@ func Lookup(ctx context.Context, p Profile, id string) (Receipt, error) {
 	return lookup(ctx, p, id)
 }
 func validateInspectionProfile(p Profile) error {
-	if !validCgroupProfile(p) {
+	if !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || !validCgroupProfile(p) {
 		return ErrInvalid
 	}
 	if p.Version != 1 || p.UID == 0 || p.GID == 0 {

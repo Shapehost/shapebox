@@ -84,7 +84,7 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 	if e != nil {
 		return e
 	}
-	if t.Spec != c.Template || pool != c.Template.Pool {
+	if !t.Spec.Equal(c.Template) || pool != c.Template.Pool {
 		return ErrNoCapacity
 	}
 	var policy string

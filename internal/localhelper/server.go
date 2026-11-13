@@ -6,7 +6,6 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"net"
 	"net/http"
 	"os"
@@ -330,7 +329,7 @@ func fleetProfileGeneration(observe generationOperation) generationOperation {
 		if !g.Valid() {
 			return hostruntime.GenerationObservation{}, hostruntime.ErrRecoveryRequired
 		}
-		g.RuntimeProfiles = []string{runtimeprofile.Legacy().SHA256()}
+		g.RuntimeProfiles = []string{g.Generation.EffectiveRuntimeProfile().SHA256()}
 		return g, nil
 	}
 }

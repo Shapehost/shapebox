@@ -41,13 +41,27 @@ func runtimeObservation() hostruntime.GenerationObservation {
 }
 
 func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
-	for _, reason := range []string{"valid", "valid_profile", "node", "resources", "hash", "expired", "generation", "artifacts", "unqualified_profile", "profile_mismatch", "explicit_profile_without_fleet"} {
+	for _, reason := range []string{"valid", "valid_profile", "valid_profile_bound", "omitted_profile_bound", "node", "resources", "hash", "expired", "generation", "artifacts", "unqualified_profile", "profile_mismatch", "explicit_profile_without_fleet"} {
 		t.Run(reason, func(t *testing.T) {
 			g := runtimeObservation()
+			if reason == "valid_profile_bound" || reason == "omitted_profile_bound" {
+				base := runtimeprofile.Legacy()
+				g.Generation.RuntimeProfile = &base
+				g.Generation.RuntimeProfileSHA256 = base.SHA256()
+				raw, err := json.Marshal(g.Generation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				digest := sha256.Sum256(raw)
+				g.SHA256 = hex.EncodeToString(digest[:])
+				if !g.Valid() {
+					t.Fatal("invalid explicit base fixture")
+				}
+			}
 			a, _ := json.Marshal(g.Generation.Artifacts)
 			c := machines.Command{Version: 1, Action: "machine.create", MachineID: strings.Repeat("1", 32), OperationID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), NodeID: "node-a", NodeGeneration: g.SHA256, Epoch: 1, Generation: 1, Template: machines.TemplateSpec{Name: "baseline", Pool: "lab", ArtifactPolicyID: strings.Repeat("5", 32), VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}, Artifacts: a, ReservedVCPUs: 1, ReservedMemoryMiB: 768, ReservedDiskMiB: 768}
 
-			if reason == "valid_profile" || reason == "unqualified_profile" || reason == "profile_mismatch" || reason == "explicit_profile_without_fleet" {
+			if reason == "valid_profile" || reason == "valid_profile_bound" || reason == "unqualified_profile" || reason == "profile_mismatch" || reason == "explicit_profile_without_fleet" {
 				shape := runtimeprofile.Legacy()
 				if reason == "unqualified_profile" {
 					shape.PidsMax = 128
@@ -96,7 +110,7 @@ func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
 			f := &runtimeFake{}
 			var manager persistentRuntime = f
 			profiled := &profileRuntimeFake{runtimeFake: f}
-			if reason == "valid_profile" {
+			if reason == "valid_profile" || reason == "valid_profile_bound" || reason == "omitted_profile_bound" {
 				manager = profiled
 			}
 			h := runtimeHandler{manager: manager, trust: RuntimeTrust{NodeID: "node-a", PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return g, nil }}
@@ -105,11 +119,11 @@ func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
-			if reason == "valid" || reason == "valid_profile" {
+			if reason == "valid" || reason == "valid_profile" || reason == "valid_profile_bound" {
 				if w.Code != 200 || f.starts != 1 {
 					t.Fatal(w.Code, w.Body.String(), f.starts)
 				}
-				if reason == "valid_profile" && (profiled.shape == nil || *profiled.shape != runtimeprofile.Legacy()) {
+				if (reason == "valid_profile" || reason == "valid_profile_bound") && (profiled.shape == nil || *profiled.shape != runtimeprofile.Legacy()) {
 					t.Fatal("explicit profile was not carried to runtime")
 				}
 			} else if w.Code == 200 || f.starts != 0 {

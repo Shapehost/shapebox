@@ -94,9 +94,22 @@ func (s TemplateSpec) EffectiveRuntimeProfile() runtimeprofile.Shape {
 	return *s.RuntimeProfile
 }
 
-// Candidate registration is not qualification. Only the fixed existing shape
-// is executable until a separately qualified registry is introduced.
+// Resource fields must match their immutable effective shape. Qualification is
+// checked separately against the selected node's accepted receipt.
 func (s TemplateSpec) QualifiedRuntimeProfile() bool {
-	p := runtimeprofile.Legacy()
-	return s.ValidRuntimeProfile() && s.VCPUs == p.VCPUs && s.MemoryMiB == p.MemoryMiB && s.OverheadMiB == p.OverheadMiB && s.DiskMiB == p.DiskMiB && s.SnapshotMiB == p.SnapshotMiB && (s.RuntimeProfile == nil || *s.RuntimeProfile == p)
+	p := s.EffectiveRuntimeProfile()
+	return s.ValidRuntimeProfile() && p.Valid() && s.VCPUs == p.VCPUs && s.MemoryMiB == p.MemoryMiB && s.OverheadMiB == p.OverheadMiB && s.DiskMiB == p.DiskMiB && s.SnapshotMiB == p.SnapshotMiB
+}
+
+// Equal compares immutable values while preserving nil versus explicit profiles.
+func (s TemplateSpec) Equal(other TemplateSpec) bool {
+	if (s.RuntimeProfile == nil) != (other.RuntimeProfile == nil) {
+		return false
+	}
+	if s.RuntimeProfile != nil && *s.RuntimeProfile != *other.RuntimeProfile {
+		return false
+	}
+	s.RuntimeProfile = nil
+	other.RuntimeProfile = nil
+	return s == other
 }

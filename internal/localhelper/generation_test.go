@@ -2,6 +2,8 @@ package localhelper
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -87,5 +89,25 @@ func TestFleetGenerationCapabilityFailsClosed(t *testing.T) {
 		if e == nil || len(g.RuntimeProfiles) != 0 {
 			t.Fatal("advertised capability without valid generation", g, e)
 		}
+	}
+}
+
+func TestFleetAdvertisesOnlyHashedConfiguredBase(t *testing.T) {
+	base := runtimeObservation()
+	shape := runtimeprofile.Legacy()
+	shape.MemoryMiB = 1024
+	base.Generation.RuntimeProfile = &shape
+	base.Generation.RuntimeProfileSHA256 = shape.SHA256()
+	raw, _ := json.Marshal(base.Generation)
+	sum := sha256.Sum256(raw)
+	base.SHA256 = hex.EncodeToString(sum[:])
+	wrapped := fleetProfileGeneration(func(context.Context) (hostruntime.GenerationObservation, error) { return base, nil })
+	got, e := wrapped(context.Background())
+	if e != nil || len(got.RuntimeProfiles) != 1 || got.RuntimeProfiles[0] != shape.SHA256() || got.SHA256 != base.SHA256 {
+		t.Fatal(got, e)
+	}
+	base.Generation.RuntimeProfileSHA256 = runtimeprofile.Legacy().SHA256()
+	if _, e = wrapped(context.Background()); e == nil {
+		t.Fatal("unbound candidate advertised")
 	}
 }
