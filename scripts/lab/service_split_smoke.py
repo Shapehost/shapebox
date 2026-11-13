@@ -771,8 +771,9 @@ def main():
                                 statuses=[fleet_status(vm) for vm in pair]
                                 if options.guest_exec_api:
                                     from guest_exec_api_fixture import run as run_guest_exec_api
-                                    viewer_exec_id,outsider_exec_id=secrets.token_hex(16),secrets.token_hex(16)
+                                    viewer_exec_id,outsider_exec_id,outsider_exec_project=secrets.token_hex(16),secrets.token_hex(16),secrets.token_hex(16)
                                     sql("INSERT INTO "+schema+".auth_users(id,email,password_hash) SELECT '"+viewer_exec_id+"','exec-viewer@example.test',password_hash FROM "+schema+".auth_users WHERE email='node-lab@example.test'; INSERT INTO "+schema+".auth_users(id,email,password_hash) SELECT '"+outsider_exec_id+"','exec-outsider@example.test',password_hash FROM "+schema+".auth_users WHERE email='node-lab@example.test'; INSERT INTO "+schema+".project_memberships(project_id,user_id,role) VALUES('"+project+"','"+viewer_exec_id+"','viewer')")
+                                    sql("INSERT INTO "+schema+".projects(id,name) VALUES('"+outsider_exec_project+"','Exec outsider project'); INSERT INTO "+schema+".project_memberships(project_id,user_id,role) VALUES('"+outsider_exec_project+"','"+outsider_exec_id+"','owner')")
                                     def exec_identity(email):
                                         identity_jar=http.cookiejar.CookieJar()
                                         identity_opener=urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),urllib.request.HTTPCookieProcessor(identity_jar))

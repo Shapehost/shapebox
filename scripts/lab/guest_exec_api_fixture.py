@@ -20,6 +20,7 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     common = ['--origin', origin, '--ca-file', str(ca_file), '--state-dir',
               str(admin_state_dir), '--project', project_id, '--interval', '1s']
     records, expected = [], []
+    request_names = set()
 
     def check(value, message):
         if not value:
@@ -38,6 +39,8 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
             raise RuntimeError('Authenticated exec CLI deadline exceeded') from None
         # Never export stderr or a subprocess exception carrying private stdin.
         check(done.returncode == 0, 'Authenticated exec CLI failed: '+action)
+        if action == 'exec':
+            request_names.add(flags[flags.index('--request')+1])
         check(len(done.stdout) <= 65536, 'CLI response exceeds bound')
         return json.loads(done.stdout)
 
@@ -103,10 +106,21 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
           result.get('truncated') and len(output(bounded)) <= 64, 'Guest exec output/timeout bound failed')
 
     # Only opaque request metadata/digests may persist in the CLI state.
-    for path in Path(admin_state_dir).glob('request-exec-*.json'):
+    paths = list(Path(admin_state_dir).glob('request-exec-*.json'))
+    check(len(request_names) == 7 and {path.name for path in paths} ==
+          {'request-exec-'+name+'.json' for name in request_names},
+          'CLI request metadata files missing or unexpected')
+    allowed = {'version', 'kind', 'origin', 'user_id', 'project', 'machine', 'key', 'input_sha256'}
+    for path in paths:
         raw = path.read_bytes()
         check(len(raw) <= 65536 and all(marker.encode() not in raw for _, marker in expected),
               'Private command content persisted in CLI request state')
+        metadata = json.loads(raw)
+        check(isinstance(metadata, dict) and set(metadata) == allowed and
+              metadata['version'] == 1 and metadata['kind'] == 'guest_exec' and
+              metadata['origin'] == origin and metadata['project'] == project_id and
+              metadata['machine'] in {machine['id'] for machine in machines},
+              'CLI request state contains unexpected metadata')
     return {'scope': 'authenticated_cli_guest_exec', 'guests': records,
             'viewer_mutation_and_result_denied': True, 'cross_project_mutation_and_result_denied': True,
             'csrf_denied': True, 'output_timeout_verified': True, 'private_cli_metadata_only': True,
