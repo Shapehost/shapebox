@@ -5,29 +5,34 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"regexp"
 	"time"
 )
 
 type Command struct {
-	PreviousOperationID   string          `json:"previous_operation_id,omitempty"`
-	PreviousCommandSHA256 string          `json:"previous_command_sha256,omitempty"`
-	DiskOwnerOperationID  string          `json:"disk_owner_operation_id,omitempty"`
-	Version               int             `json:"version"`
-	Action                string          `json:"action"`
-	MachineID             string          `json:"machine_id"`
-	OperationID           string          `json:"operation_id"`
-	AssignmentID          string          `json:"assignment_id"`
-	NodeID                string          `json:"node_id"`
-	NodeGeneration        string          `json:"node_generation_sha256"`
-	Epoch                 int64           `json:"assignment_epoch"`
-	Generation            int64           `json:"generation"`
-	Template              TemplateSpec    `json:"template"`
-	Artifacts             json.RawMessage `json:"artifacts"`
-	ReservedVCPUs         int64           `json:"reserved_vcpus"`
-	ReservedMemoryMiB     int64           `json:"reserved_memory_mib"`
-	ReservedDiskMiB       int64           `json:"reserved_disk_mib"`
+	RestoreProjectID       string                          `json:"restore_project_id,omitempty"`
+	SnapshotID             string                          `json:"snapshot_id,omitempty"`
+	SnapshotManifestSHA256 string                          `json:"snapshot_manifest_sha256,omitempty"`
+	RestoreIdentity        *guestbootstrap.RestoreIdentity `json:"restore_identity,omitempty"`
+	PreviousOperationID    string                          `json:"previous_operation_id,omitempty"`
+	PreviousCommandSHA256  string                          `json:"previous_command_sha256,omitempty"`
+	DiskOwnerOperationID   string                          `json:"disk_owner_operation_id,omitempty"`
+	Version                int                             `json:"version"`
+	Action                 string                          `json:"action"`
+	MachineID              string                          `json:"machine_id"`
+	OperationID            string                          `json:"operation_id"`
+	AssignmentID           string                          `json:"assignment_id"`
+	NodeID                 string                          `json:"node_id"`
+	NodeGeneration         string                          `json:"node_generation_sha256"`
+	Epoch                  int64                           `json:"assignment_epoch"`
+	Generation             int64                           `json:"generation"`
+	Template               TemplateSpec                    `json:"template"`
+	Artifacts              json.RawMessage                 `json:"artifacts"`
+	ReservedVCPUs          int64                           `json:"reserved_vcpus"`
+	ReservedMemoryMiB      int64                           `json:"reserved_memory_mib"`
+	ReservedDiskMiB        int64                           `json:"reserved_disk_mib"`
 }
 
 var commandID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -38,11 +43,14 @@ func (c Command) Valid() bool {
 	if json.Unmarshal(c.Artifacts, &a) != nil || !a.Valid() {
 		return false
 	}
+	if !c.validRestoreOrigin() {
+		return false
+	}
 	s := c.Template
 	if !s.ValidRuntimeProfile() {
 		return false
 	}
-	return ((c.Version == 1 && c.Action == "machine.create" && c.Generation == 1 && c.PreviousOperationID == "" && c.PreviousCommandSHA256 == "" && c.DiskOwnerOperationID == "") || (c.Version == 2 && c.Action == "machine.start" && c.Generation >= 2 && c.Generation <= 1024 && commandID.MatchString(c.PreviousOperationID) && c.PreviousOperationID != c.OperationID && commandHash.MatchString(c.PreviousCommandSHA256) && commandID.MatchString(c.DiskOwnerOperationID))) && commandID.MatchString(c.MachineID) && commandID.MatchString(c.OperationID) && commandID.MatchString(c.AssignmentID) && text(c.NodeID, 128) && commandHash.MatchString(c.NodeGeneration) && c.Epoch == 1 && validNetworkMode(s.NetworkMode) && text(s.Name, 128) && text(s.Pool, 128) && text(s.ArtifactPolicyID, 128) && s.VCPUs > 0 && s.VCPUs <= 1024 && s.MemoryMiB > 0 && s.MemoryMiB <= 1<<30 && s.OverheadMiB > 0 && s.OverheadMiB <= 1<<30 && s.DiskMiB > 0 && s.DiskMiB <= 1<<40 && s.SnapshotMiB > 0 && s.SnapshotMiB <= 1<<40 && c.ReservedVCPUs == s.VCPUs && c.ReservedMemoryMiB == s.MemoryMiB+s.OverheadMiB && c.ReservedDiskMiB == s.DiskMiB+s.SnapshotMiB
+	return ((c.Version == 3 && c.Action == "machine.restore" && c.Generation == 1 && c.PreviousOperationID == "" && c.PreviousCommandSHA256 == "" && c.DiskOwnerOperationID == "" && c.RestoreIdentity != nil && c.RestoreIdentity.OperationID == c.OperationID && a.Initrd != "") || (c.Version == 1 && c.Action == "machine.create" && c.Generation == 1 && c.PreviousOperationID == "" && c.PreviousCommandSHA256 == "" && c.DiskOwnerOperationID == "") || (c.Version == 2 && c.Action == "machine.start" && c.Generation >= 2 && c.Generation <= 1024 && commandID.MatchString(c.PreviousOperationID) && c.PreviousOperationID != c.OperationID && commandHash.MatchString(c.PreviousCommandSHA256) && commandID.MatchString(c.DiskOwnerOperationID))) && commandID.MatchString(c.MachineID) && commandID.MatchString(c.OperationID) && commandID.MatchString(c.AssignmentID) && text(c.NodeID, 128) && commandHash.MatchString(c.NodeGeneration) && c.Epoch == 1 && validNetworkMode(s.NetworkMode) && text(s.Name, 128) && text(s.Pool, 128) && text(s.ArtifactPolicyID, 128) && s.VCPUs > 0 && s.VCPUs <= 1024 && s.MemoryMiB > 0 && s.MemoryMiB <= 1<<30 && s.OverheadMiB > 0 && s.OverheadMiB <= 1<<30 && s.DiskMiB > 0 && s.DiskMiB <= 1<<40 && s.SnapshotMiB > 0 && s.SnapshotMiB <= 1<<40 && c.ReservedVCPUs == s.VCPUs && c.ReservedMemoryMiB == s.MemoryMiB+s.OverheadMiB && c.ReservedDiskMiB == s.DiskMiB+s.SnapshotMiB
 }
 
 // SHA256 canonicalizes JSON object keys, including the nested artifact manifest.
@@ -67,4 +75,11 @@ type CommandReceipt struct {
 	ReceivedAt    time.Time `json:"received_at"`
 	Scope         string    `json:"scope"`
 	Executed      bool      `json:"executed"`
+}
+
+func (c Command) validRestoreOrigin() bool {
+	if c.RestoreIdentity == nil {
+		return c.RestoreProjectID == "" && c.SnapshotID == "" && c.SnapshotManifestSHA256 == "" && c.Version != 3
+	}
+	return text(c.RestoreProjectID, 128) && c.Version != 1 && c.RestoreIdentity.Validate() == nil && c.RestoreIdentity.SnapshotID == c.SnapshotID && c.RestoreIdentity.MachineID == c.MachineID && commandHash.MatchString(c.SnapshotManifestSHA256)
 }

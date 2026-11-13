@@ -163,12 +163,9 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA s
 	if e = os.MkdirAll(s.jail, 0700); e != nil {
 		return nil, e
 	}
-	for _, item := range []struct {
-		a    Artifact
-		name string
-	}{{p.Kernel, "vmlinux"}, {p.RootFS, "root.ext4"}, {p.DataDisk, "data.ext4"}} {
+	for _, item := range bootArtifacts(p) {
 		dest := filepath.Join(s.jail, item.name)
-		if item.name == "vmlinux" {
+		if item.name == "vmlinux" || item.name == "initrd" {
 			e = copyPinned(ctx, item.a, dest, 0600, p.UID, p.GID)
 		} else if !prepared {
 			e = reflinkPinned(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone, artifactLimit(p, item.a))
@@ -256,7 +253,11 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA s
 	if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); e != nil {
 		return nil, e
 	}
-	if e = s.client.ConfigureBoot(ctx, firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}); e != nil {
+	bootSource, e := persistentBootSource(p)
+	if e != nil {
+		return nil, e
+	}
+	if e = s.client.ConfigureBoot(ctx, bootSource); e != nil {
 		return nil, e
 	}
 	for _, d := range []firecracker.Drive{{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true}, {DriveID: "data", PathOnHost: "/data.ext4"}} {

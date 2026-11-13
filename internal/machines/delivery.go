@@ -112,6 +112,18 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 	if !eligible {
 		return ErrNoCapacity
 	}
+	if c.Version == 3 {
+		if c.RestoreProjectID != project {
+			return ErrConflict
+		}
+		var available bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots s JOIN snapshot_restore_references r ON r.snapshot_id=s.id WHERE s.id=$1 AND s.project_id=$2 AND s.node_id=$3 AND s.state='ready' AND s.manifest_sha256=$4 AND r.operation_id=$5 AND r.machine_id=$6 AND r.released_at IS NULL)`, c.SnapshotID, project, c.NodeID, c.SnapshotManifestSHA256, c.OperationID, c.MachineID).Scan(&available); e != nil {
+			return e
+		}
+		if !available {
+			return ErrConflict
+		}
+	}
 	return nil
 }
 func (s *Store) NextCommand(ctx context.Context, leaf *x509.Certificate) (*Command, error) {

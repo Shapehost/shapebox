@@ -91,6 +91,14 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveDelete(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/snapshot" {
+		h.serveSnapshot(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/linux-runtime/snapshot-lookup" {
+		h.serveSnapshotLookup(w, r)
+		return
+	}
 	media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || e != nil || media != "application/json" {
 		http.Error(w, "invalid runtime request", 400)
@@ -138,7 +146,16 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
-		if fleet, ok := h.manager.(profiledRuntime); ok {
+		if c.Version == 3 {
+			manager, ok := h.manager.(interface {
+				RestoreSnapshot(context.Context, hostruntime.SnapshotRestoreSpec) (hostruntime.PersistentStatus, error)
+			})
+			if !ok || c.RestoreIdentity == nil || c.RestoreIdentity.Validate() != nil || c.RestoreIdentity.MachineID != c.MachineID || c.RestoreIdentity.OperationID != c.OperationID || c.RestoreIdentity.SnapshotID != c.SnapshotID {
+				http.Error(w, "qualified snapshot restore unavailable", 409)
+				return
+			}
+			status, e = manager.RestoreSnapshot(startCtx, hostruntime.SnapshotRestoreSpec{SnapshotID: c.SnapshotID, ManifestSHA256: c.SnapshotManifestSHA256, ProjectID: c.RestoreProjectID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), NetworkMode: c.Template.EffectiveNetworkMode(), RuntimeProfile: c.Template.RuntimeProfile, Identity: *c.RestoreIdentity})
+		} else if fleet, ok := h.manager.(profiledRuntime); ok {
 			if c.Version == 2 {
 				status, e = fleet.RestartProfile(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation}, c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
 			} else {

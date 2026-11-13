@@ -86,6 +86,9 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
+	if e = snapshotCaptureAbsent(ctx, tx, m.ID); e != nil {
+		return empty, false, e
+	}
 	if (m.ObservedState != "running" && m.ObservedState != "stopped") || (m.DesiredState != "running" && m.DesiredState != "stopped") {
 		return empty, false, ErrConflict
 	}
@@ -318,6 +321,9 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		return empty, false, ErrConflict
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=$2,observed_revision=observed_revision+1 WHERE id=$1`, m.ID, r.DeletedAt); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_restore_references SET released_at=COALESCE(released_at,$2) WHERE machine_id=$1`, m.ID, now); e != nil {
 		return empty, false, e
 	}
 	result := DeletionCompletion{MachineID: m.ID, OperationID: d.OperationID, CreateOperationID: r.OriginalOperationID, NodeID: node, CommandSHA256: r.CommandSHA256, ObservedState: "deleted", ResourcesReleased: true, CompletedAt: now}

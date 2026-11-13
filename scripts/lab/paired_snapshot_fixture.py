@@ -1,0 +1,177 @@
+"""Bounded local paired snapshot acceptance; no remote durability claim."""
+import hashlib
+import json
+from pathlib import Path
+import secrets
+import stat
+
+
+def check(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def prepare_initrd(fixture, filename):
+    path = Path(filename)
+    check(path.is_absolute(), 'Initrd must be absolute')
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        check(not stat.S_ISLNK(info.st_mode) and info.st_uid == 0 and info.st_mode & 0o022 == 0, 'Unsafe initrd source path')
+    info = path.lstat()
+    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= 64*1024*1024, 'Invalid initrd source')
+    with path.open('rb') as stream:
+        sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+    fixture.profile['initrd'] = {'path': str(path), 'sha256': sha}
+    (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
+    return {'path': str(path), 'sha256': sha, 'bytes': info.st_size}
+
+
+def validate_manifest(ready, source, initrd_sha):
+    manifest = ready['manifest']
+    check(manifest['consistency'] == 'offline' and manifest['durability'] == 'local_ready', 'Wrong snapshot consistency')
+    check(manifest['command']['source_machine_id'] == source and manifest['command']['initrd_sha256'] == initrd_sha, 'Snapshot authority mismatch')
+    for role, size in (('root', 2147483648), ('data', 1073741824)):
+        disk = manifest[role]
+        check(disk['bytes'] == size and len(disk['sha256']) == 64 and all(c in '0123456789abcdef' for c in disk['sha256']), 'Snapshot disk pair mismatch')
+    return manifest
+
+
+def run(*, execute, request, wait, state, roots, state_directory, node_id, endpoint,
+        project, first, peer_id, verify_peer, sql, command, progress, initrd_sha):
+    from graceful_shutdown_fixture import GracefulShutdownFixture
+    progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
+                    application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
+    source = first['id']
+    def exec_(script, machine=source):
+        return execute(['/bin/sh', '-c', 'set -eu; '+script], machine_id=machine)
+    # This copied tenant service is an observer, not the reset authority. The
+    # pinned host-selected initramfs executes before it or any tenant init.
+    script = """if test ! -e /etc/hostname; then printf 'snapshot-source-fixture\\n' >/etc/hostname; fi
+test -f /etc/hostname
+test ! -L /etc/hostname
+mkdir -p /etc/ssh /etc/systemd/system/guest-agent.service.d
+printf 'snapshot-old-key-fixture\\n' >/etc/ssh/ssh_host_ed25519_key
+chmod 600 /etc/ssh/ssh_host_ed25519_key
+printf 'snapshot-old-public-fixture\\n' >/etc/ssh/ssh_host_ed25519_key.pub
+cat >/usr/local/sbin/snapshot-identity-observer <<'EOF'
+#!/bin/sh
+set -eu
+mkdir -p /data/snapshot-observed
+cat /etc/machine-id >/data/snapshot-observed/machine-id
+cat /etc/hostname >/data/snapshot-observed/hostname
+cat /etc/ssh/ssh_host_ed25519_key.pub >/data/snapshot-observed/ssh.pub
+if test -f /etc/agents-cloud/instance.json; then cat /etc/agents-cloud/instance.json >/data/snapshot-observed/instance.json; else rm -f /data/snapshot-observed/instance.json; fi
+EOF
+chmod 755 /usr/local/sbin/snapshot-identity-observer
+cat >/etc/systemd/system/snapshot-identity-observer.service <<'EOF'
+[Unit]
+RequiresMountsFor=/data
+After=local-fs.target
+Before=guest-agent.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/snapshot-identity-observer
+[Install]
+WantedBy=multi-user.target
+EOF
+cat >/etc/systemd/system/guest-agent.service.d/snapshot-observer.conf <<'EOF'
+[Unit]
+Requires=snapshot-identity-observer.service
+After=snapshot-identity-observer.service
+EOF
+systemctl daemon-reload
+systemctl enable snapshot-identity-observer.service
+printf 'snapshot-old-root\\n' >/snapshot-root
+printf 'snapshot-old-data\\n' >/data/snapshot-data
+cat /etc/machine-id
+cat /etc/hostname
+"""
+    source_identity = exec_(script).splitlines()
+    check(len(source_identity) == 2, 'Source identity unavailable')
+    boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
+    graceful = GracefulShutdownFixture(execute=execute, request=request, wait=wait, state=state,
+        roots=roots, state_directory=state_directory, node_id=node_id, endpoint=endpoint,
+        progress=progress.setdefault('clean_stop', {}))
+    graceful.stop(first, boot, True)
+    verify_peer('snapshot_source_clean_stop')
+    check(request('/v1/node-capacities/'+node_id, {'vcpus':2,'memory_mib':3072,'disk_mib':21504,'maintenance':False})[0] == 204, 'Expanded snapshot capacity rejected')
+    check(request('/v1/project-quotas/'+project, {'pool':'lab','machines':3,'vcpus':2,'memory_mib':3072,'disk_mib':21504})[0] == 204, 'Expanded snapshot quota rejected')
+    progress['stage'] = 'capture'
+    key = secrets.token_hex(16)
+    code, body = request(endpoint+'/'+source+'/snapshots', {'key':key})
+    check(code == 202, 'Snapshot admission rejected')
+    sid = body['snapshot']['id']; progress['snapshot_id'] = sid
+    catalog = '/v1/projects/'+project+'/snapshots/'+sid
+    def snapshot(expected):
+        status, value = request(catalog)
+        return value if status == 200 and value.get('state') == expected else None
+    ready = wait(lambda:snapshot('ready'), 'Snapshot did not become ready', seconds=240)
+    code, replay = request(endpoint+'/'+source+'/snapshots', {'key':key})
+    check(code == 202 and replay.get('replayed') and replay['snapshot']['id'] == sid, 'Capture replay changed identity')
+    manifest = validate_manifest(ready, source, initrd_sha)
+    progress.update(manifest=manifest, manifest_sha256=ready['manifest_sha256'], capture_replay=True, stage='source_divergence')
+    check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0] == 202, 'Source restart rejected')
+    current = wait(lambda:state('running',source), 'Source did not restart')
+    check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
+    exec_("printf 'source-new-root\\n' >/snapshot-root; printf 'source-new-data\\n' >/data/snapshot-data")
+    check(exec_('cat /snapshot-root /data/snapshot-data')=='source-new-root\nsource-new-data\n', 'Source divergence write failed')
+    progress['source_diverged']=True
+    graceful.stop(current, exec_('cat /proc/sys/kernel/random/boot_id').strip(), True)
+    # Hold the worker before restore admission: the durable reference must deny
+    # snapshot deletion before any copying can release that reference.
+    command('systemctl','stop','agents-cloud-node.service')
+    try:
+        restore_key = secrets.token_hex(16)
+        code, body = request(catalog+'/restore', {'key':restore_key})
+        check(code == 202, 'Snapshot restore admission rejected')
+        restored = body['machine']; rid = restored['id']; progress['restored_machine_id'] = rid
+        check(rid not in (source,peer_id), 'Restore reused existing machine')
+        check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0] == 409, 'Referenced snapshot deletion accepted')
+        progress['restore_reference_exclusion'] = True
+    finally:
+        command('systemctl','start','agents-cloud-node.service')
+    restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
+    def identity():
+        instance = json.loads(exec_('cat /etc/agents-cloud/instance.json', rid))
+        observed = json.loads(exec_('cat /data/snapshot-observed/instance.json', rid))
+        check(instance == observed, 'Tenant observer ran before reset metadata')
+        values = exec_('cat /etc/machine-id; cat /etc/hostname; cat /etc/ssh/ssh_host_ed25519_key.pub',rid).splitlines()
+        check(len(values)==3 and values[0]==instance['os_machine_id'] and values[1]==instance['hostname'], 'Restored OS identity differs')
+        check(values[0]!=source_identity[0] and values[1]!=source_identity[1] and values[2].startswith('ssh-ed25519 '), 'OS/SSH identity not replaced')
+        check(instance['restore']['machine_id']==rid and instance['restore']['snapshot_id']==sid, 'Bootstrap authority binding differs')
+        check(exec_('cat /data/snapshot-observed/machine-id; cat /data/snapshot-observed/hostname; cat /data/snapshot-observed/ssh.pub',rid).splitlines()==values, 'Tenant observed stale identity')
+        return instance, values
+    instance, values = identity()
+    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restore did not retain captured pair')
+    verify_peer('snapshot_restore')
+    progress.update(identity_before_guest_agent=True, fresh_os_and_ssh_identity=True, old_pair_restored=True, stage='restored_cold_restart')
+    boot = exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()
+    graceful.stop(restored,boot,True)
+    # Reopen only the stopped source while the fork is stopped: never exceed
+    # the two-running-guest budget, and prove the copies did not rewind it.
+    check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Source verification start rejected')
+    source_current=wait(lambda:state('running',source), 'Source verification start failed')
+    check(exec_('cat /snapshot-root /data/snapshot-data')=='source-new-root\nsource-new-data\n', 'Restore rewound source pair')
+    check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines()==source_identity, 'Restore changed source identity')
+    graceful.stop(source_current,exec_('cat /proc/sys/kernel/random/boot_id').strip(),True)
+    progress['source_divergence_preserved_after_restore']=True
+    verify_peer('source_verified_after_restore')
+    check(request(endpoint+'/'+rid+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Restored cold start rejected')
+    wait(lambda:state('running',rid), 'Restored cold start failed')
+    check(identity()==(instance,values), 'Restored cold start regenerated identities')
+    check(exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()!=boot, 'Restored cold start reused guest')
+    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restored cold start lost pair')
+    progress.update(cold_restart_identity_stable=True, stage='source_delete')
+    check(request(endpoint+'/'+source+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Stopped source delete rejected')
+    wait(lambda:state('deleted',source), 'Source delete failed')
+    sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM snapshot_reservations WHERE snapshot_id='"+sid+"' AND released_at IS NULL AND disk_mib=3072) THEN RAISE EXCEPTION 'snapshot charge missing after source delete'; END IF; END $$")
+    check(snapshot('ready') is not None, 'Source deletion removed snapshot')
+    progress['snapshot_charge_survived_source_delete']=True
+    check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Snapshot delete rejected after restore complete')
+    wait(lambda:snapshot('deleted'), 'Snapshot deletion failed')
+    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Snapshot deletion changed restored disks')
+    for machine in (rid,peer_id):
+        check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')
+        wait(lambda m=machine:state('deleted',m), 'Final machine delete failed')
+    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'snapshot fixture retained charge'; END IF; END $$")
+    progress.update(completed=True, stage='complete', all_machines_deleted=True, snapshot_deleted=True, all_reservations_released=True)

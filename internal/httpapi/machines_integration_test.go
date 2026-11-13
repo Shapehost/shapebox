@@ -183,6 +183,27 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 			t.Fatalf("private file boundary %s got %d want %d", test.method, got, test.want)
 		}
 	}
+	snapshotPath := "/v1/projects/" + project + "/snapshots"
+	capturePath := "/v1/projects/" + project + "/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/snapshots"
+	for _, test := range []struct {
+		method, path, session, csrf string
+		body                        any
+		want                        int
+	}{
+		{"GET", snapshotPath, "", "", nil, 401},
+		{"GET", snapshotPath, viewer.SessionToken, "", nil, 403},
+		{"GET", snapshotPath, admin.SessionToken, "", nil, 200},
+		{"GET", "/v1/projects/foreign/snapshots", admin.SessionToken, "", nil, 403},
+		{"POST", capturePath, admin.SessionToken, "", map[string]any{"key": "snapshot"}, 403},
+		{"POST", capturePath, viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "snapshot"}, 403},
+		{"POST", capturePath, admin.SessionToken, admin.CSRFToken, map[string]any{"key": "snapshot", "path": "/foreign"}, 400},
+		{"POST", snapshotPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/restore", viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "restore"}, 403},
+		{"POST", snapshotPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/delete", viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "delete"}, 403},
+	} {
+		if got := request(test.method, test.path, test.body, test.session, test.csrf); got != test.want {
+			t.Fatalf("snapshot boundary %s %s got %d want %d", test.method, test.path, got, test.want)
+		}
+	}
 	var count int
 	if e = db.QueryRowContext(ctx, "SELECT count(*) FROM machines").Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)

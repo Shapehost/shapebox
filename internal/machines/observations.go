@@ -172,6 +172,13 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, e
 		}
 	}
+	// A successful restored runtime owns a durable private pair. The immutable
+	// snapshot may now be deleted; failed/unknown boots retain their reference.
+	if applied && c.Version == 3 && input.Status.StartedSuccessfully() {
+		if _, e = tx.ExecContext(ctx, `UPDATE snapshot_restore_references SET released_at=COALESCE(released_at,$2) WHERE operation_id=$1`, c.OperationID, now); e != nil {
+			return empty, false, e
+		}
+	}
 	// Verified cleanup after a failed boot releases only this current
 	// incarnation's compute. Disk ownership remains until explicit deletion.
 	if applied && input.Status.State == "stopped" && !input.Status.StartedSuccessfully() {

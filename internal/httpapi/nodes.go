@@ -58,7 +58,7 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.nodeFileRequest(w, r) || h.nodeExecRequest(w, r) {
+	if h.nodeSnapshotRequest(w, r) || h.nodeFileRequest(w, r) || h.nodeExecRequest(w, r) {
 		return
 	}
 

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "scope": "source checks, not runtime acceptance",
+  "initial_revision": "beae4e3891876deb94f222ffd090b38b7e1ba367",
+  "correction_revision": "6905cd1",
+  "checks": [
+    {
+      "command": "go test -p 1 -race -tags=integration -count=1 -timeout=5m ./internal/machines",
+      "result": "passed",
+      "seconds": 108.893,
+      "scope": "initial revision before admission/profile corrections"
+    },
+    {
+      "command": "go test -p 1 -race -tags=integration -count=1 -timeout=5m ./internal/machines -run '^TestSnapshot'",
+      "result": "passed",
+      "seconds": 7.687,
+      "scope": "correction revision"
+    },
+    {
+      "command": "go vet -tags=integration ./internal/machines",
+      "result": "passed",
+      "scope": "correction revision"
+    },
+    {
+      "command": "CGO_ENABLED=0 go build ./cmd/control-plane",
+      "result": "passed",
+      "scope": "correction revision"
+    },
+    {
+      "command": "go test -p 1 -race -count=1 -timeout=5m ./internal/hostruntime ./internal/localhelper",
+      "result": "passed",
+      "seconds_by_package": {
+        "hostruntime": 6.694,
+        "localhelper": 6.496
+      },
+      "scope": "qualification-lane correction"
+    },
+    {
+      "command": "go vet ./internal/hostruntime ./internal/localhelper",
+      "result": "passed",
+      "scope": "qualification-lane correction"
+    },
+    {
+      "command": "CGO_ENABLED=0 go build for node-agent, vmctl and control-plane",
+      "result": "passed",
+      "scope": "qualification-lane correction"
+    }
+  ],
+  "toolchain": "go1.27.3",
+  "environment": "isolated agents-cloud-m0-01; disposable PostgreSQL schemas; GOMAXPROCS=1"
+}

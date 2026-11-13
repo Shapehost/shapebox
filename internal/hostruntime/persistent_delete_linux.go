@@ -59,7 +59,7 @@ func deleteAllowed(path string, mode uint32) bool {
 			return mode == unix.S_IFDIR
 		}
 		switch tail {
-		case "vmlinux", "root.ext4", "data.ext4", "firecracker", "firecracker.pid":
+		case "vmlinux", "initrd", "root.ext4", "data.ext4", "firecracker", "firecracker.pid":
 			return mode == unix.S_IFREG
 		case "api.socket", "vsock.sock", "vsock.sock_52":
 			return mode == unix.S_IFSOCK

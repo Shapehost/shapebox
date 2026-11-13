@@ -57,3 +57,32 @@ Focused validation:
 go test -race ./internal/userclient ./cmd/vmctl
 go vet ./internal/userclient ./cmd/vmctl
 ```
+
+## Local paired disk snapshots
+
+Use `vmctl user snapshot-create --project PROJECT --machine MACHINE --request NAME`
+to capture a cleanly stopped machine. `vmctl user snapshots --project PROJECT`
+lists snapshots, and `vmctl user snapshot --project PROJECT --snapshot SNAPSHOT`
+reads the current state and immutable manifest. These commands use the same
+origin, CA, and private session flags as other user commands.
+
+`vmctl user snapshot-restore --project PROJECT --snapshot SNAPSHOT --request NAME`
+creates a new machine on the snapshot's node. It copies both root and data disks,
+including application credentials saved there. The immutable bootstrap resets
+platform instance metadata, OS machine ID, hostname, and the documented SSH host
+keys before tenant init; it does not sanitize application accounts or credentials.
+Restores remain within the same project. Existing machine and snapshot disks are
+preserved. A later cold start of the restored machine retains its new identity.
+
+Use `vmctl user snapshot-delete --project PROJECT --snapshot SNAPSHOT --request NAME`
+to delete a snapshot after outstanding restore references have cleared. Snapshot
+storage remains charged independently after the source machine is deleted. Reuse
+the same request name and arguments after a lost reply; changing its target or
+action is rejected locally.
+
+Accepted mutations return pending operation metadata. Inspect the snapshot state
+or operation before treating it as ready or deleted. `local_ready` means the pair
+is available on its assigned node; it is not off-host durability. This mode does
+not capture RAM or running sessions and does not promise application transaction
+consistency. Interrupted incomplete copies retain their reservation and require
+recovery rather than silently releasing capacity.

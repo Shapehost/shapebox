@@ -1,0 +1,33 @@
+{
+  "observed_at": "2026-11-13T18:20:51.463665+00:00",
+  "scope": "unqualified snapshot candidate and pinned bootstrap artifacts",
+  "same_root_data_guest_bytes": true,
+  "images": [
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-NbNxKWsV",
+      "unqualified": true,
+      "root.ext4": "20b10e6585e59abe350e11b4eff0d621bfc838eb20cd573366cd3b49d4ca7f73",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "33f5c40959aa4dd693bbae9d82ae4c6026a6fc2d4954a017ed77dd3f416edae5",
+      "build-script.sh": "4c22a4d9f0b4a2e326151aeb89f5ae12b7a44bdff7539f52416f6baa5f3c0198",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72"
+    },
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-dZsVcQVy",
+      "unqualified": true,
+      "root.ext4": "20b10e6585e59abe350e11b4eff0d621bfc838eb20cd573366cd3b49d4ca7f73",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "33f5c40959aa4dd693bbae9d82ae4c6026a6fc2d4954a017ed77dd3f416edae5",
+      "build-script.sh": "4c22a4d9f0b4a2e326151aeb89f5ae12b7a44bdff7539f52416f6baa5f3c0198",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72"
+    }
+  ],
+  "bootstrap": {
+    "binary_sha256": "98ca7b8c3a1b5c4e1711e15fb1c32630bb13ae19643f5e2761ed7e6c0c5baa5b",
+    "initrd_sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+    "bytes": 6469632,
+    "reproducible_archive": true,
+    "builder_sha256": "0c781f4e4a08029721059efa9962af4626739e416d087d54db663a3b9a9aa22d"
+  }
+}
+

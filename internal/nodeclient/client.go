@@ -57,6 +57,9 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	snapshotMu            sync.Mutex
+	runtimeSnapshot       RuntimeSnapshot
+	runtimeSnapshotLookup RuntimeSnapshotLookup
 	runtimePTY            RuntimePTY
 	runtimePTYDiscovery   RuntimePTYDiscovery
 	fileMu                sync.Mutex

@@ -26,16 +26,17 @@ func (l FleetLimits) Valid() bool {
 }
 
 type fleetEntry struct {
-	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
-	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
-	RuntimeUID           uint32                `json:"runtime_uid"`
-	RuntimeGID           uint32                `json:"runtime_gid"`
-	Version              int                   `json:"version"`
-	Owner                string                `json:"owner"`
-	OperationID          string                `json:"operation_id"`
-	CommandSHA256        string                `json:"command_sha256"`
-	NetworkMode          string                `json:"network_mode"`
-	ProfileSHA256        string                `json:"profile_sha256"`
+	RestoreManifestSHA256 string                `json:"restore_manifest_sha256,omitempty"`
+	RuntimeProfile        *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256  string                `json:"runtime_profile_sha256,omitempty"`
+	RuntimeUID            uint32                `json:"runtime_uid"`
+	RuntimeGID            uint32                `json:"runtime_gid"`
+	Version               int                   `json:"version"`
+	Owner                 string                `json:"owner"`
+	OperationID           string                `json:"operation_id"`
+	CommandSHA256         string                `json:"command_sha256"`
+	NetworkMode           string                `json:"network_mode"`
+	ProfileSHA256         string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
 	qualification                   *qualificationLane
@@ -131,7 +132,7 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 		}
 		raw, e := readJournalMode(filepath.Join(f.dir, name), true)
 		var v fleetEntry
-		if e != nil || decode(raw, &v) != nil || v.Version != 1 || !validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
+		if e != nil || decode(raw, &v) != nil || v.Version != 1 || (v.RestoreManifestSHA256 != "" && !digestPattern.MatchString(v.RestoreManifestSHA256)) || !validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
 			return nil, ErrRecoveryRequired
 		}
 		result[v.OperationID] = v
@@ -235,9 +236,20 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 		}
 		delete(retained, owner)
 	}
-	return int64(len(active)), int64(len(retained)), sumFleetResources(entries, active, retained), nil
+	resources := sumFleetResources(entries, active, retained)
+	snapshots, _, err := f.snapshotUsage()
+	if err != nil {
+		return 0, 0, fleetResources{}, err
+	}
+	resources.DiskMiB += snapshots
+	return int64(len(active)), int64(len(retained)), resources, nil
 }
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	if pending, err := f.snapshotOwnerPending(owner); err != nil {
+		return err
+	} else if pending {
+		return ErrRecoveryRequired
+	}
 	var shape *runtimeprofile.Shape
 	if len(shapes) > 0 {
 		shape = shapes[0]
@@ -475,6 +487,11 @@ func (f *PersistentFleet) Delete(ctx context.Context, id, hash, deleteID string)
 	}
 	if v.CommandSHA256 != hash {
 		return DeleteReceipt{}, ErrProfileConflict
+	}
+	if pending, err := f.snapshotOwnerPending(v.Owner); err != nil {
+		return DeleteReceipt{}, err
+	} else if pending {
+		return DeleteReceipt{}, ErrRecoveryRequired
 	}
 	defer f.releaseIdle()
 	return m.Delete(ctx, id, hash, deleteID)

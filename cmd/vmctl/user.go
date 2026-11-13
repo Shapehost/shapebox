@@ -20,14 +20,14 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result [flags]")
+		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore [flags]")
 	}
 	action := args[0]
 	if action == "file-put" || action == "file-get" || action == "file-result" {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result":
+	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -41,6 +41,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	project := flags.String("project", "", "project ID")
 	template := flags.String("template", "", "template ID for create")
 	machine := flags.String("machine", "", "machine ID")
+	snapshot := flags.String("snapshot", "", "snapshot ID")
 	operation := flags.String("operation", "", "operation ID")
 	request := flags.String("request", "", "stable local request name; reuse for exact retries")
 	email := flags.String("email", "", "login email")
@@ -169,8 +170,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		_, e = fmt.Fprintln(out, "Signed out. Local session cleared.")
 		return e
-	case "projects", "templates", "machines", "operation":
-		data, e := c.Get(ctx, *project, action, *operation)
+	case "projects", "templates", "machines", "operation", "snapshots", "snapshot":
+		id := *operation
+		if action == "snapshot" {
+			id = *snapshot
+		}
+		data, e := c.Get(ctx, *project, action, id)
 		if e != nil {
 			return e
 		}
@@ -181,6 +186,8 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		target := *machine
 		if action == "create" {
 			target = *template
+		} else if action == "snapshot-delete" || action == "snapshot-restore" {
+			target = *snapshot
 		}
 		data, e := c.Mutate(ctx, *request, *project, action, target)
 		if e != nil {
