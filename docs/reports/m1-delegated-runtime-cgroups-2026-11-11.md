@@ -1,6 +1,6 @@
 # Delegated runtime cgroups — verification pending, 11 November 2026
 
-The implementation targets supported systemd-owned controller delegation for the installed helper. The adapted fixture declares the exact service cgroup root, waits for product provisioning and verifies effective controllers without manually writing root delegation. Actual attempts are retained below; no complete passing run or reboot acceptance is claimed yet.
+The implementation targets supported systemd-owned controller delegation for the installed helper. The adapted fixture declares the exact service cgroup root, waits for product provisioning and verifies effective controllers without manually writing root delegation. Full run `service-split-3a79cf72f1d2` passed in 568.960334 seconds with verified cleanup and 289 matching source hashes. The second consecutive complete run, `service-split-b556d0514c39`, is active with no result yet. Actual attempts remain below; PR #46 stays draft pending the second pass and final review. No full M1 or reboot/forwarding acceptance is claimed.
 
 Python compilation passed for `scripts/lab/managed_smoke.py` and `scripts/lab/service_split_smoke.py`. The final mechanism uses helper-written/read-back leaf limits and atomic `UseCgroupFD`/`clone3` placement, with all jailer cgroup flags removed; unsupported placement fails closed. Systemd may enable ancestor controllers, while application/jailer ancestor writes are forbidden. Focused race suites passed for hostruntime (5.069 s), localhelper (6.367 s), installer (1.180 s), serviceinstall (1.036 s) and node-agent (1.014 s), along with vet, four Linux builds and the Darwin CLI build. Two consecutive complete fixture passes, helper restart/cleanup and final source-bound acceptance remain pending. See the [contract](../architecture/delegated-runtime-cgroups.md).
 
@@ -24,6 +24,12 @@ The outer VM CPU configuration was read back without mutation: four vCPUs, each 
 
 Run `service-split-64b609d87f82` again reached the final managed smoke restart check, then failed because the new stderr assertion compared text to captured bytes. Cleanup was verified. The bytes assertion is corrected; this attempt is retained and does not count as a passing run. Its 289 source hashes matched, and the fresh parent before/after containers, services and firewall remained identical.
 
-Focused managed restart/history run `service-split-a021e4f80d9f` passed with cleanup after the bytes assertion fix, with 289 matching source hashes. It proves the corrected tail checks, not the complete two-guest fixture. Full run `service-split-aee63466ac92` is active; two complete consecutive passes remain required.
+Focused managed restart/history run `service-split-a021e4f80d9f` passed with cleanup after the bytes assertion fix, with 289 matching source hashes. It proves the corrected tail checks, not the complete two-guest fixture. The subsequent full run `service-split-aee63466ac92` failed as recorded below; this focused pass does not count toward complete-run acceptance.
 
 Full run `service-split-aee63466ac92` completed runtime/restart/history checks, then failed the final revocation assertion because it compared against an earlier lifecycle sequence before later requalification heartbeats. Cleanup was verified and 289 source hashes matched. The corrected assertion captures the stopped agent's current server sequence immediately before revocation and verifies the denied heartbeat cannot change it. This attempt is retained as failed, not a complete pass.
+
+## First complete pass — second consecutive run pending
+
+`service-split-3a79cf72f1d2` completed the full fixture with cleanup in 568.960334 seconds. Its 289-file source binding and actual runtime/restart/history assertions are separate from the focused `a021e4f80d9f` pass. The fresh parent interval from 07:50:45Z to 08:00:38Z preserved containers, running services and firewall exactly. Evidence is retained under [delegated cgroups](evidence/m1-delegated-cgroups/).
+
+The second consecutive full run `service-split-b556d0514c39` remains active; no success or final preservation is inferred. Earlier failed `42345`, `64b609d87f82` and `aee63466ac92` attempts remain failures with cleanup, not successful repetitions. Complete M1 and reboot-forwarding behavior remain open even if the repeated fixture passes.
