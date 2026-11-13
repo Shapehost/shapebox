@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. PRs #45–47 are merged. PR #48 has passing single-guest Ubuntu qualification, authenticated package installation, cold-restart persistence, deletion and cleanup, plus two byte-identical image builds on the pinned lab toolchain. Concurrent Ubuntu-peer acceptance and final review remain pending. Managed forwarding persistence is under separate source review.**
+Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. The Ubuntu base-profile increment passed scoped two-build reproducibility, single-guest and two-peer lifecycle acceptance. Latest run `service-split-1e3c159eceb7` completed with cleanup, 348 matching source hashes and 25 successful authenticated execs. Final PR review/merge remain pending. Managed forwarding reboot acceptance, files/PTY/desktop and broader milestone gates remain open.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
