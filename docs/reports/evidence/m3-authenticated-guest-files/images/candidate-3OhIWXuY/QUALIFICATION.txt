@@ -1,0 +1,2 @@
+UNQUALIFIED: boot, packages, HTTPS, persistence and cleanup require actual acceptance.
+Reproducibility NOT established: compare two independent builds. Allocated ordinary inode times are normalized with pinned checksum-aware tools, readback, preserved-byte verification and clean filesystem checks.

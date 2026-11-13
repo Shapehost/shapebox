@@ -31,6 +31,7 @@ import (
 )
 
 type Config struct {
+	FileReconciliation      bool   `json:"file_reconciliation,omitempty"`
 	ExecReconciliation      bool   `json:"exec_reconciliation,omitempty"`
 	LifecycleReconciliation bool   `json:"lifecycle_reconciliation,omitempty"`
 	RuntimeReconciliation   bool   `json:"runtime_reconciliation,omitempty"`
@@ -55,6 +56,8 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	fileMu                sync.Mutex
+	runtimeFile           RuntimeFile
 	execMu                sync.Mutex
 	runtimeExec           RuntimeExec
 	lifecycleCursor       string
@@ -93,7 +96,7 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
-	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation) && c.HelperSocket == "" {
+	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation) && c.HelperSocket == "" {
 		return errors.New("automatic qualification or reconciliation requires helper socket")
 	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {
