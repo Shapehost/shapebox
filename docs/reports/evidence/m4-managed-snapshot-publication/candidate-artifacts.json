@@ -1,0 +1,22 @@
+{
+  "source_commit": "1305742416ac14dbf199ebeaa49319c8087ed21a",
+  "same_root_data_guest_bytes": true,
+  "images": [
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-Iydp08Y5",
+      "root.ext4": "e8fd83c725e61675fcc4d76cc3b72b3203031531d1a4ecbe91270fd7c4404506",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e",
+      "build-script.sh": "4c22a4d9f0b4a2e326151aeb89f5ae12b7a44bdff7539f52416f6baa5f3c0198",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72"
+    },
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-igYJ4UYp",
+      "root.ext4": "e8fd83c725e61675fcc4d76cc3b72b3203031531d1a4ecbe91270fd7c4404506",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e",
+      "build-script.sh": "4c22a4d9f0b4a2e326151aeb89f5ae12b7a44bdff7539f52416f6baa5f3c0198",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72"
+    }
+  ]
+}

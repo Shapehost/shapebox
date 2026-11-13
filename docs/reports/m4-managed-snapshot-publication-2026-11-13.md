@@ -42,3 +42,7 @@ The trace does not inject a worker process crash and does not boot remotely reco
 Run `service-split-50c9d5520a4e` failed in 2.775886 seconds because the prior Ubuntu candidate guest-agent bytes did not match the newly built binary. Its cleanup passed. The current parent container set, running services and normalized firewall digest were unchanged across the attempt. No publication or guest boot credit is taken from this run; fresh matching candidates are being built. The failure receipt and source validation logs are retained in [the evidence directory](evidence/m4-managed-snapshot-publication/).
 
 Root and coordinator source review of `1305742416ac14dbf199ebeaa49319c8087ed21a` found no blocking issue for the bounded successful-publication path. Actual node process-crash qualification and fairness/backoff across multiple pending jobs remain separate gates.
+
+## Retained second attempt and fixture correction
+
+Run `service-split-c21587dfcaba` passed qualification and managed guest starts but failed in 223.521315 seconds during the unrelated 15 MB universe index download. The guest reported a completed execution with `timed_out=true`; it was not retried. Cleanup passed. The fixture only installs `hello`, which Ubuntu publishes in [main](https://packages.ubuntu.com/noble/hello), so index updates now fetch the three pinned main suites without the unrelated universe indexes. Signature verification, snapshot date, package execution, cold-restart persistence checks and the 30-second guest-command deadline are unchanged.

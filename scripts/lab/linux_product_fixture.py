@@ -317,7 +317,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     # Preserve other suites' lists; do not alter the image's configured sources.
     execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
     for suite in ('noble','noble-updates','noble-security'):
-        for component in ('main','universe'):
+        # The fixture installs hello from main; unrelated universe indexes are
+        # unnecessary and can exceed the bounded guest command deadline.
+        for component in ('main',):
             source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
             execute(['/bin/sh','-c','set -eu; printf "%s\\n" "$1" >/tmp/candidate-apt-source.list; apt-get -o Dir::Etc::sourcelist=/tmp/candidate-apt-source.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 update','sh',source],package_diagnostics=True)
     package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >&2; dpkg-query -W -f=\'${Version}\' hello'],package_diagnostics=True).strip()
