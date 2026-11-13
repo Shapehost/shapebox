@@ -30,8 +30,16 @@ func (f *stopRuntimeFake) Stop(_ context.Context, id string) (hostruntime.Persis
 	f.hash = f.owned.CommandSHA256
 	return f.owned, nil
 }
+func (f *stopRuntimeFake) StopAuthorized(ctx context.Context, id, hash, stopID string) (hostruntime.PersistentStatus, error) {
+	f.stopID = stopID
+	result, e := f.Stop(ctx, id)
+	if hash != f.owned.CommandSHA256 {
+		return hostruntime.PersistentStatus{}, hostruntime.ErrProfileConflict
+	}
+	return result, e
+}
 func TestRuntimeAuthorizedStopChecksAuthorityBeforeManager(t *testing.T) {
-	for _, reason := range []string{"valid", "start-grant", "wrong-stop", "wrong-command", "wrong-node", "expired", "malformed", "unknown-field", "ownership"} {
+	for _, reason := range []string{"valid", "start-grant", "wrong-stop", "wrong-command", "wrong-node", "expired", "malformed", "unknown-field", "ownership", "wrong-evidence-stop"} {
 		t.Run(reason, func(t *testing.T) {
 			observed := runtimeObservation()
 			artifacts, _ := json.Marshal(observed.Generation.Artifacts)
@@ -71,6 +79,12 @@ func TestRuntimeAuthorizedStopChecksAuthorityBeforeManager(t *testing.T) {
 			}
 			stoppedAt := time.Now().UTC()
 			f := &stopRuntimeFake{owned: hostruntime.PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", NetworkMode: "isolated_no_nic", OperationID: c.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: strings.Repeat("a", 64), State: "stopped", StartedAt: stoppedAt.Add(-time.Minute), StoppedAt: &stoppedAt, Evidence: hostruntime.Evidence{CleanupVerified: true}}}
+			if reason == "wrong-evidence-stop" {
+				f.owned = stopEvidenceFixture(f.owned, strings.Repeat("e", 32))
+				if !f.owned.ValidObservation() {
+					t.Fatal("invalid mismatched-stop fixture")
+				}
+			}
 			if reason == "ownership" {
 				f.owned.CommandSHA256 = strings.Repeat("9", 64)
 			}
@@ -91,12 +105,24 @@ func TestRuntimeAuthorizedStopChecksAuthorityBeforeManager(t *testing.T) {
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			if reason == "valid" {
-				if w.Code != 200 || f.calls != 1 || f.original != c.OperationID || f.hash != c.SHA256() {
+				if w.Code != 200 || f.calls != 1 || f.original != c.OperationID || f.hash != c.SHA256() || f.stopID != stopID {
 					t.Fatal(w.Code, w.Body.String(), f)
+				}
+			} else if reason == "wrong-evidence-stop" {
+				if w.Code != 409 || f.calls != 1 {
+					t.Fatal("mismatched stop evidence accepted", w.Code, f.calls)
 				}
 			} else if w.Code == 200 || f.calls != 0 {
 				t.Fatal("invalid authority reached manager", w.Code, w.Body.String(), f.calls)
 			}
 		})
 	}
+}
+
+func stopEvidenceFixture(s hostruntime.PersistentStatus, stopID string) hostruntime.PersistentStatus {
+	boot := "01234567-89ab-cdef-0123-456789abcdef"
+	s.GuestBootID = boot
+	s.Evidence = hostruntime.Evidence{GuestReady: true, BlockProbeVerified: true, VMState: "Running", GuestBootID: boot, RuntimeUID: 61001, SeccompMode: 2, CgroupVerified: true, NetworkNamespaceVerified: true, ChrootVerified: true, CleanupVerified: true, CgroupLimits: map[string]string{"memory.max": "805306368", "cpu.max": "100000 100000", "pids.max": "64"}}
+	s.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: s.OperationID, StartCommandSHA256: s.CommandSHA256, GuestBootID: boot, ProcessExited: true, Outcome: "forced_termination", Forced: true}
+	return s
 }

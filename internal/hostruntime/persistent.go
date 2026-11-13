@@ -11,6 +11,7 @@ import (
 )
 
 type PersistentStatus struct {
+	Shutdown             *ShutdownEvidence     `json:"shutdown,omitempty"`
 	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
 	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
 	CommandSHA256        string                `json:"command_sha256"`
@@ -289,7 +290,9 @@ func (m *PersistentManager) stopLocked() error {
 	path := filepath.Join(dir, m.active.OperationID+".stop-intent.json")
 	var journalErr error
 	if _, e := os.Lstat(path); os.IsNotExist(e) {
-		journalErr = writeExclusive(dir, filepath.Base(path), m.active)
+		intent := m.active
+		intent.Shutdown = nil
+		journalErr = writeExclusive(dir, filepath.Base(path), intent)
 	} else if e != nil {
 		journalErr = e
 	}
@@ -362,6 +365,9 @@ func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]Per
 		if e != nil || decode(raw, &r) != nil || !validRuntimeProfile(r.RuntimeProfile, r.RuntimeProfileSHA256) || !sameRuntimeProfile(r.RuntimeProfile, m.p.RuntimeProfile) || r.NetworkMode != persistentNetworkMode(m.p) || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
 			return nil, ErrRecoveryRequired
 		}
+		if suffix != ".stopped.json" && r.Shutdown != nil {
+			return nil, ErrRecoveryRequired
+		}
 		if old, ok := all[id]; ok && (old.ProfileSHA256 != r.ProfileSHA256 || old.CommandSHA256 != r.CommandSHA256 || !old.StartedAt.Equal(r.StartedAt)) {
 			return nil, ErrRecoveryRequired
 		}
@@ -370,7 +376,7 @@ func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]Per
 			intents[id] = r
 		}
 		if suffix == ".stopped.json" {
-			if r.State != "stopped" || r.StoppedAt == nil || !r.StoppedAt.After(r.StartedAt) || !r.Evidence.CleanupVerified {
+			if r.State != "stopped" || r.StoppedAt == nil || !r.StoppedAt.After(r.StartedAt) || !r.Evidence.CleanupVerified || (r.Shutdown != nil && !r.Shutdown.validFor(r)) {
 				return nil, ErrRecoveryRequired
 			}
 			records[id] = r

@@ -231,9 +231,10 @@ After=local-fs.target data.mount
 Requires=data.mount
 RequiresMountsFor=/data
 [Service]
-ExecStart=/usr/local/bin/guest-agent --port=1024
+ExecStart=/usr/local/bin/guest-agent --port=1024 --firecracker-shutdown
 Restart=on-failure
 RestartSec=1
+TimeoutStopSec=5s
 [Install]
 WantedBy=multi-user.target
 UNIT

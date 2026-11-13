@@ -52,8 +52,15 @@ func (h *runtimeHandler) serveAuthorizedStop(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "stop authority expired", 403)
 		return
 	}
-	receipt, e := h.manager.Stop(ctx, c.OperationID)
-	if e != nil || receipt.OperationID != c.OperationID || receipt.CommandSHA256 != c.SHA256() || receipt.State != "stopped" || !receipt.ValidObservation() {
+	var receipt hostruntime.PersistentStatus
+	if authorized, ok := h.manager.(interface {
+		StopAuthorized(context.Context, string, string, string) (hostruntime.PersistentStatus, error)
+	}); ok {
+		receipt, e = authorized.StopAuthorized(ctx, c.OperationID, c.SHA256(), in.StopOperationID)
+	} else {
+		receipt, e = h.manager.Stop(ctx, c.OperationID)
+	}
+	if e != nil || receipt.OperationID != c.OperationID || receipt.CommandSHA256 != c.SHA256() || receipt.State != "stopped" || !receipt.ValidObservation() || (receipt.Shutdown != nil && receipt.Shutdown.StopOperationID != in.StopOperationID) {
 		http.Error(w, "stop unavailable; inspect owned journal", 409)
 		return
 	}
@@ -69,7 +76,7 @@ func RuntimeAuthorizedStop(ctx context.Context, socket string, in RuntimeStopReq
 	if e = helperRequest(ctx, socket, 0, 95*time.Second, "POST", "/v1/linux-runtime/authorized-stop", bytes.NewReader(raw), &receipt); e != nil {
 		return receipt, e
 	}
-	if !receipt.ValidObservation() || receipt.State != "stopped" || receipt.OperationID != in.Command.OperationID || receipt.CommandSHA256 != in.Command.SHA256() {
+	if !receipt.ValidObservation() || receipt.State != "stopped" || receipt.OperationID != in.Command.OperationID || receipt.CommandSHA256 != in.Command.SHA256() || (receipt.Shutdown != nil && receipt.Shutdown.StopOperationID != in.StopOperationID) {
 		return hostruntime.PersistentStatus{}, errors.New("invalid stop receipt binding")
 	}
 	return receipt, nil

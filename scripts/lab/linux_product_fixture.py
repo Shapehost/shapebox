@@ -63,11 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
+    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(1800 if helper_crash_recovery else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -329,8 +329,21 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         for machine in (first,peer_first):
             record=json.loads((roots/machine['operation_id']/'persistent'/(machine['current_operation_id']+'.started.json')).read_text())
             progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],machine,record))
+    graceful=None
+    if graceful_shutdown:
+        from graceful_shutdown_fixture import GracefulShutdownFixture
+        progress['graceful_shutdown']={}
+        graceful=GracefulShutdownFixture(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,progress=progress['graceful_shutdown'])
+        first,before_boot=graceful.negative(first,before_boot)
+        verify_peer('forced_negative_cold_restart')
+        recovered_record=json.loads((roots/first['operation_id']/'persistent'/(first['current_operation_id']+'.started.json')).read_text())
+        progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],first,recovered_record))
+        graceful.prepare_writes()
     progress.update(markers_written=True,stage='cold_restart')
-    check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
+    if graceful is not None:
+        graceful.stop(first,before_boot,True)
+    else:
+        check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
     verify_peer('first_stop')
     check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Candidate restart rejected');second=wait(lambda:state('running'),'Candidate did not restart')
     check(second['generation']==first['generation']+1,'Cold restart generation unchanged')
@@ -340,6 +353,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
     check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
     verify_peer('first_cold_restart')
+    if graceful is not None:
+        graceful.verify_readback()
     if guest_files_api:
         progress['stage']='guest_file_api_cold_restart'
         verify_guest_files_restart(second)

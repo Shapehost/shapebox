@@ -61,18 +61,20 @@ def main():
     parser.add_argument('--terminal-node-crash',action='store_true')
     parser.add_argument('--terminal-guest-crash',action='store_true')
     parser.add_argument('--helper-crash-recovery',action='store_true')
+    parser.add_argument('--graceful-shutdown',action='store_true')
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
     parser.add_argument('--checkpoint')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery')
+        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
-    if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash,options.terminal_node_crash,options.terminal_guest_crash,options.helper_crash_recovery))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal, --terminal-gateway-crash --terminal-node-crash and --terminal-guest-crash and --helper-crash-recovery are mutually exclusive')
+    if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash,options.terminal_node_crash,options.terminal_guest_crash,options.helper_crash_recovery,options.graceful_shutdown))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal, --terminal-gateway-crash --terminal-node-crash and --terminal-guest-crash and --helper-crash-recovery and --graceful-shutdown are mutually exclusive')
     if (options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash) and not options.linux_product_candidate:parser.error('--terminal-relay/--browser-terminal/--terminal-gateway-crash/--terminal-node-crash/--terminal-guest-crash requires --linux-product-candidate')
     if options.helper_crash_recovery and not options.linux_product_candidate:parser.error('--helper-crash-recovery requires --linux-product-candidate')
+    if options.graceful_shutdown and not options.linux_product_candidate:parser.error('--graceful-shutdown requires --linux-product-candidate')
     if options.guest_files_api and not options.linux_product_candidate:parser.error('--guest-files-api requires --linux-product-candidate')
     if options.managed_forwarding_reboot=='resume':
         require(options.checkpoint,'Resume requires an owned checkpoint')
@@ -499,7 +501,7 @@ def main():
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown)
             result['passed']=True
             return
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
@@ -1361,7 +1363,7 @@ def main():
             try:
                 if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
                     diagnostic_root=Path(runtime_fixture.profile['workspace'])
-                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','fleet/*/persistent-recovery/*.json','persistent-network/*.json','fleet/*.json'):
+                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','fleet/*/persistent-recovery/*.json','fleet/*/persistent-shutdown/*.json','persistent-network/*.json','fleet/*.json'):
                         for source in diagnostic_root.glob(pattern):
                             destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
                             destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
@@ -1417,7 +1419,7 @@ def main():
             if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
                 try:
                     diagnostic_root=Path(runtime_fixture.profile['workspace'])
-                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','fleet/*/persistent-recovery/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
+                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','fleet/*/persistent-recovery/*.json','fleet/*/persistent-shutdown/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
                         for source in diagnostic_root.glob(pattern):
                             destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
                             destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)

@@ -23,7 +23,7 @@ func ServeConn(conn net.Conn) { ServeConnContext(context.Background(), conn) }
 func ServeConnContext(ctx context.Context, conn net.Conn) {
 	serveConnWithHandler(ctx, conn, HandleContext)
 }
-func serveConnWithHandler(ctx context.Context, conn net.Conn, handler func(context.Context, Request) Response) {
+func serveConnWithHandler(ctx context.Context, conn net.Conn, handler func(context.Context, Request) Response, afterReply ...func(Request, Response)) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(35 * time.Second))
 	var req Request
@@ -31,7 +31,10 @@ func serveConnWithHandler(ctx context.Context, conn net.Conn, handler func(conte
 		_ = WriteFrame(conn, Response{Version: Version, Error: "invalid_frame"})
 		return
 	}
-	_ = WriteFrame(conn, handler(ctx, req))
+	response := handler(ctx, req)
+	if WriteFrame(conn, response) == nil && len(afterReply) > 0 && afterReply[0] != nil {
+		afterReply[0](req, response)
+	}
 }
 func Handle(req Request) Response { return HandleContext(context.Background(), req) }
 func HandleContext(ctx context.Context, req Request) Response {
@@ -54,6 +57,10 @@ func handleWithPTY(ctx context.Context, req Request, setter func(ClockRequest) e
 	if req.Version != Version || len(req.ID) == 0 || len(req.ID) > 128 {
 		out.Error = "invalid_request"
 		out.ID = ""
+		return out
+	}
+	if req.Shutdown != nil {
+		out.Error = "invalid_request"
 		return out
 	}
 	if (req.PTY != nil && req.Op != "pty") || (req.Discover != nil && req.Op != "pty_discover") {

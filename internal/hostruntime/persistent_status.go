@@ -20,6 +20,9 @@ func (s PersistentStatus) ValidObservation() bool {
 	if !validRuntimeProfile(s.RuntimeProfile, s.RuntimeProfileSHA256) || s.Version != 1 || s.Scope != "persistent_linux_runtime" || (s.NetworkMode != "isolated_no_nic" && s.NetworkMode != "restricted_ipv4_egress") || !operationPattern.MatchString(s.OperationID) || !digestPattern.MatchString(s.CommandSHA256) || !digestPattern.MatchString(s.ProfileSHA256) || s.StartedAt.IsZero() {
 		return false
 	}
+	if s.Shutdown != nil && (s.State != "stopped" || !s.Shutdown.validFor(s)) {
+		return false
+	}
 	switch s.State {
 	case "running":
 		return s.StoppedAt == nil && !s.Evidence.CleanupVerified && s.StartedSuccessfully()

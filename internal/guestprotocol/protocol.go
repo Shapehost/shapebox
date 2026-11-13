@@ -19,6 +19,7 @@ const MaxFrame = 64 * 1024
 const MaxOutput = 16 * 1024
 
 type Request struct {
+	Shutdown *ShutdownRequest    `json:"shutdown,omitempty"`
 	PTY      *guestpty.Request   `json:"pty,omitempty"`
 	Discover *guestpty.Discovery `json:"discover,omitempty"`
 	Version  int                 `json:"version"`
@@ -43,16 +44,18 @@ type ExecRequest struct {
 	MaxOutputBytes int      `json:"max_output_bytes"`
 }
 type Response struct {
-	PTY           *guestpty.Result          `json:"pty,omitempty"`
-	Discover      *guestpty.DiscoveryResult `json:"discover,omitempty"`
-	PTYAgentEpoch string                    `json:"pty_agent_epoch,omitempty"`
-	Version       int                       `json:"version"`
-	ID            string                    `json:"id,omitempty"`
-	Error         string                    `json:"error,omitempty"`
-	Capabilities  []string                  `json:"capabilities,omitempty"`
-	Exec          *ExecResult               `json:"exec,omitempty"`
-	Clock         *ClockRequest             `json:"clock,omitempty"`
-	File          *guestfile.Result         `json:"file,omitempty"`
+	Shutdown       *ShutdownResult           `json:"shutdown,omitempty"`
+	ShutdownBootID string                    `json:"shutdown_boot_id,omitempty"`
+	PTY            *guestpty.Result          `json:"pty,omitempty"`
+	Discover       *guestpty.DiscoveryResult `json:"discover,omitempty"`
+	PTYAgentEpoch  string                    `json:"pty_agent_epoch,omitempty"`
+	Version        int                       `json:"version"`
+	ID             string                    `json:"id,omitempty"`
+	Error          string                    `json:"error,omitempty"`
+	Capabilities   []string                  `json:"capabilities,omitempty"`
+	Exec           *ExecResult               `json:"exec,omitempty"`
+	Clock          *ClockRequest             `json:"clock,omitempty"`
+	File           *guestfile.Result         `json:"file,omitempty"`
 }
 type ExecResult struct {
 	Stdout    []byte `json:"stdout,omitempty"`

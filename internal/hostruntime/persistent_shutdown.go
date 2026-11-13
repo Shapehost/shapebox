@@ -1,0 +1,195 @@
+package hostruntime
+
+import (
+	"context"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"os"
+	"path/filepath"
+	"reflect"
+)
+
+// ShutdownEvidence distinguishes a guest poweroff from host resource cleanup.
+// Guest acknowledgement and process exit never establish filesystem cleanliness
+// on their own. Historical statuses omit this additive evidence entirely.
+type ShutdownEvidence struct {
+	Version            int                      `json:"version"`
+	StopOperationID    string                   `json:"stop_operation_id"`
+	StartOperationID   string                   `json:"start_operation_id"`
+	StartCommandSHA256 string                   `json:"start_command_sha256"`
+	GuestBootID        string                   `json:"guest_boot_id"`
+	AgentEpoch         string                   `json:"agent_epoch,omitempty"`
+	RequestSHA256      string                   `json:"request_sha256,omitempty"`
+	GuestAccepted      bool                     `json:"guest_accepted"`
+	GuestDrained       bool                     `json:"guest_drained"`
+	GuestSynced        bool                     `json:"guest_synced"`
+	ProcessExited      bool                     `json:"process_exited"`
+	ExitCode           *int                     `json:"exit_code,omitempty"`
+	Outcome            string                   `json:"outcome"`
+	Forced             bool                     `json:"forced"`
+	RootFilesystem     *FilesystemCleanEvidence `json:"root_filesystem,omitempty"`
+	DataFilesystem     *FilesystemCleanEvidence `json:"data_filesystem,omitempty"`
+}
+
+func (e ShutdownEvidence) validFor(s PersistentStatus) bool {
+	if e.Version != 1 || !operationPattern.MatchString(e.StopOperationID) || e.StopOperationID == e.StartOperationID || e.StartOperationID != s.OperationID || e.StartCommandSHA256 != s.CommandSHA256 || e.GuestBootID != s.GuestBootID || !bootIDPattern.MatchString(e.GuestBootID) || !e.ProcessExited {
+		return false
+	}
+	if e.AgentEpoch != "" && !operationPattern.MatchString(e.AgentEpoch) {
+		return false
+	}
+	if e.RequestSHA256 == "" && e.AgentEpoch != "" {
+		return false
+	}
+	if e.RequestSHA256 != "" && (!digestPattern.MatchString(e.RequestSHA256) || e.AgentEpoch == "") {
+		return false
+	}
+	if e.RequestSHA256 != "" {
+		q := guestprotocol.ShutdownRequest{Version: 1, StopOperationID: e.StopOperationID, StartOperationID: e.StartOperationID, StartCommandSHA256: e.StartCommandSHA256, GuestBootID: e.GuestBootID, AgentEpoch: e.AgentEpoch}
+		if !q.Valid() || q.SHA256() != e.RequestSHA256 {
+			return false
+		}
+	}
+	if (e.GuestAccepted || e.GuestDrained || e.GuestSynced) && e.RequestSHA256 == "" {
+		return false
+	}
+	if e.GuestDrained && !e.GuestAccepted || e.GuestSynced && !e.GuestDrained {
+		return false
+	}
+	if (e.RootFilesystem == nil) != (e.DataFilesystem == nil) {
+		return false
+	}
+	if e.RootFilesystem != nil && (e.Outcome != "guest_shutdown_observed" || !e.RootFilesystem.Valid() || !e.DataFilesystem.Valid()) {
+		return false
+	}
+	if e.RootFilesystem != nil {
+		maximum := effectiveRuntimeProfile(s.RuntimeProfile).DiskMiB << 20
+		if e.RootFilesystem.FilesystemBytes > maximum || e.DataFilesystem.FilesystemBytes > maximum-e.RootFilesystem.FilesystemBytes {
+			return false
+		}
+	}
+
+	switch e.Outcome {
+	case "guest_shutdown_observed":
+		return !e.Forced && e.GuestAccepted && e.GuestDrained && e.GuestSynced && e.ExitCode != nil && *e.ExitCode == 0
+	case "forced_termination":
+		return e.Forced
+	case "unconfirmed_exit":
+		return !e.Forced && e.RootFilesystem == nil
+	default:
+		return false
+	}
+}
+
+type shutdownBackend interface {
+	Shutdown(context.Context, ShutdownEvidence, func(string, ShutdownEvidence) error) (ShutdownEvidence, error)
+}
+type shutdownRecord struct {
+	Version  int              `json:"version"`
+	Phase    string           `json:"phase"`
+	Evidence ShutdownEvidence `json:"evidence"`
+}
+
+func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEvidence) error {
+	if phase != "intent" && phase != "request" && phase != "fallback" {
+		return ErrInvalid
+	}
+	dir := filepath.Join(m.p.Workspace, "persistent-shutdown")
+	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	st, e := os.Lstat(dir)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return ErrRecoveryRequired
+	}
+	if e = syncDir(m.p.Workspace); e != nil {
+		return e
+	}
+	record := shutdownRecord{Version: 1, Phase: phase, Evidence: evidence}
+	name := evidence.StartOperationID + "." + phase + ".json"
+	if raw, e := readJournalMode(filepath.Join(dir, name), true); e == nil {
+		var prior shutdownRecord
+		if decode(raw, &prior) != nil || !reflect.DeepEqual(prior, record) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	return writeExclusive(dir, name, record)
+}
+
+// StopAuthorized is entered only after the helper verifies an exact signed stop
+// grant. It does not reuse start authority or require current Ready generation.
+func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, stopID string) (PersistentStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := ctx.Err(); e != nil {
+		return PersistentStatus{}, e
+	}
+	if !operationPattern.MatchString(id) || !operationPattern.MatchString(stopID) || stopID == id || !digestPattern.MatchString(commandSHA) {
+		return PersistentStatus{}, ErrInvalid
+	}
+	if m.session == nil {
+		lock, e := persistentLock(m.p.Workspace)
+		if e != nil {
+			return PersistentStatus{}, e
+		}
+		defer lock.Close()
+		records, e := m.history()
+		if e != nil {
+			return PersistentStatus{}, e
+		}
+		prior, ok := records[id]
+		if !ok {
+			return PersistentStatus{}, ErrNotFound
+		}
+		if prior.CommandSHA256 != commandSHA {
+			return PersistentStatus{}, ErrProfileConflict
+		}
+		if prior.Shutdown != nil && prior.Shutdown.StopOperationID != stopID {
+			return PersistentStatus{}, ErrProfileConflict
+		}
+		return prior, nil
+	}
+	if m.active.OperationID != id || m.active.CommandSHA256 != commandSHA || !m.active.StartedSuccessfully() {
+		return PersistentStatus{}, ErrProfileConflict
+	}
+	if e := m.cancelGuestExec(); e != nil {
+		return m.active, e
+	}
+	evidence := ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: id, StartCommandSHA256: commandSHA, GuestBootID: m.active.GuestBootID}
+	if e := m.recordShutdown("intent", evidence); e != nil {
+		return m.active, e
+	}
+	backend, ok := m.session.(shutdownBackend)
+	if !ok {
+		return m.active, ErrRecoveryRequired
+	}
+	result, e := backend.Shutdown(ctx, evidence, m.recordShutdown)
+	if e != nil {
+		return m.active, e
+	}
+	if !result.validFor(m.active) {
+		return m.active, ErrRecoveryRequired
+	}
+	m.active.Shutdown = &result
+	// The backend has already observed death and cleaned resources. Stop is now
+	// idempotent; the existing durable terminal path and reservation rules remain.
+	if e = m.stopLocked(); e != nil {
+		return m.active, e
+	}
+	return m.active, nil
+}
+func (f *PersistentFleet) StopAuthorized(ctx context.Context, id, hash, stopID string) (PersistentStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, entry, e := f.lookup(id)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	if entry.CommandSHA256 != hash {
+		return PersistentStatus{}, ErrProfileConflict
+	}
+	defer f.releaseIdle()
+	return m.StopAuthorized(ctx, id, hash, stopID)
+}

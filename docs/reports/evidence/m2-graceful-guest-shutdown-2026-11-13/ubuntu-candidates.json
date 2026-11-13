@@ -1,0 +1,25 @@
+{
+  "observed_at": "2026-11-13T17:20:08.393804+00:00",
+  "scope": "two unqualified reproducible Ubuntu shutdown-enabled candidates",
+  "same_root_and_data_bytes_by_sha256": true,
+  "images": [
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-VVCLO5Pu",
+      "root.ext4": "d2c1e98db37714df3e917ce550a184b2de0ecca4de64ece151d60c45fd3be04d",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "d4bb165e98d5591245b8bd5ab89779e263ceaf9935f7eff049d758668a1a0d1c",
+      "build-script.sh": "f9a7588370b6a686d3ba0ac8ea9f0db1dd069c9fa8bac22bed3ce05713c4cf3c",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72",
+      "unqualified": true
+    },
+    {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-ldaTDOTi",
+      "root.ext4": "d2c1e98db37714df3e917ce550a184b2de0ecca4de64ece151d60c45fd3be04d",
+      "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "guest-agent": "d4bb165e98d5591245b8bd5ab89779e263ceaf9935f7eff049d758668a1a0d1c",
+      "build-script.sh": "f9a7588370b6a686d3ba0ac8ea9f0db1dd069c9fa8bac22bed3ce05713c4cf3c",
+      "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72",
+      "unqualified": true
+    }
+  ]
+}
