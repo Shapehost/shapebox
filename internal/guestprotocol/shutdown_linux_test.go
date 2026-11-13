@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -222,5 +223,15 @@ func TestShutdownReadyCapabilityOnlyInEnabledServer(t *testing.T) {
 	}
 	if !found || enabled.ShutdownBootID != shutdownFixture().GuestBootID || enabled.PTYAgentEpoch != shutdownFixture().AgentEpoch {
 		t.Fatal("enabled identity/capability missing")
+	}
+}
+
+func TestFirecrackerShutdownUsesFixedGracefulReboot(t *testing.T) {
+	command := firecrackerShutdownCommand(context.Background())
+	if command.Path != "/usr/bin/systemctl" || !reflect.DeepEqual(command.Args, []string{"/usr/bin/systemctl", "--no-block", "reboot"}) {
+		t.Fatal("shutdown command must use the fixed graceful Firecracker reboot path")
+	}
+	if !reflect.DeepEqual(command.Env, []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}) || command.WaitDelay != time.Second {
+		t.Fatal("shutdown execution environment or wait bound changed")
 	}
 }

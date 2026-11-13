@@ -31,3 +31,9 @@ Run `173ed5a8f904` at source `d6ee33e` passed the negative case: shutdown acknow
 The positive case also received acknowledgement, drain and sync, but the owned process did not exit within the 15-second deadline. Termination was forced, exit code was -1 and no filesystem-clean evidence was recorded. This correctly withholds clean-stop provenance but does not qualify graceful shutdown. The reason poweroff failed to complete is not yet established.
 
 Cleanup completed and all 468 source hashes matched. The parent comparison from 17:25:51.601146 to 17:32:37.721116 UTC records unchanged current containers, services and firewall. The failed receipt remains retained; passing source tests and negative behavior do not turn this actual run into a pass. Offline snapshots still depend on qualified clean-stop provenance.
+
+## Corrected shutdown mechanism
+
+The original fixed `systemctl --no-block poweroff` action does not match Firecracker's x86 shutdown interface. The [official Firecracker FAQ](https://github.com/firecracker-microvm/firecracker/blob/main/FAQ.md#how-can-i-gracefully-reboot-the-guest-how-can-i-gracefully-poweroff-the-guest) states that x86 poweroff leaves the VMM alive, while a normal guest reboot with `reboot=k` terminates Firecracker through its emulated i8042 reset. The persistent runtime already supplies that kernel argument. This documents a mechanism mismatch consistent with the failed run; its discarded serial stream does not independently establish the guest's final instruction.
+
+The correction uses normal systemd reboot, without force or skipped shutdown, behind an explicitly named Firecracker shutdown opt-in. Host acceptance remains unchanged: exact acknowledgement, owned normal process exit, no host signal, writer absence, sealed disk checks and paired bounded filesystem proofs. Corrected source checks, image hashes and actual acceptance remain pending.

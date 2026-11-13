@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -21,16 +22,20 @@ type shutdownSupport struct {
 	poweroff func(context.Context) error
 }
 
-// ServeWithSystemdPoweroff is opt-in for qualified systemd guest images only.
+// ServeWithFirecrackerShutdown is opt-in for qualified systemd guest images only.
 // The ordinary Serve path and smoke images never advertise this operation.
-func ServeWithSystemdPoweroff(ctx context.Context, listener net.Listener) error {
+func ServeWithFirecrackerShutdown(ctx context.Context, listener net.Listener) error {
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		listener.Close()
+		return errors.New("unsupported Firecracker shutdown architecture")
+	}
 	raw, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	boot := strings.TrimSpace(string(raw))
 	if e != nil || !shutdownBoot.MatchString(boot) {
 		listener.Close()
 		return errors.New("shutdown boot identity unavailable")
 	}
-	support := &shutdownSupport{boot: boot, sync: syncShutdownFilesystems, poweroff: requestSystemdPoweroff}
+	support := &shutdownSupport{boot: boot, sync: syncShutdownFilesystems, poweroff: requestFirecrackerShutdown}
 	return serveWithShutdown(ctx, listener, SweepGuestFiles, func(ctx context.Context) (ownedPTY, error) { return NewPTYManager(ctx) }, support)
 }
 func syncShutdownFilesystems(ctx context.Context) error {
@@ -53,11 +58,18 @@ func syncShutdownFilesystems(ctx context.Context) error {
 	}
 	return nil
 }
-func requestSystemdPoweroff(ctx context.Context) error {
-	command := exec.CommandContext(ctx, "/usr/bin/systemctl", "--no-block", "poweroff")
+
+// Firecracker exits on the guest reboot event. Poweroff can merely halt the
+// guest while leaving the VMM alive. This uses normal systemd shutdown ordering,
+// never --force; the qualified x86 kernel command line includes reboot=k.
+func firecrackerShutdownCommand(ctx context.Context) *exec.Cmd {
+	command := exec.CommandContext(ctx, "/usr/bin/systemctl", "--no-block", "reboot")
 	command.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	command.WaitDelay = time.Second
-	return command.Run()
+	return command
+}
+func requestFirecrackerShutdown(ctx context.Context) error {
+	return firecrackerShutdownCommand(ctx).Run()
 }
 
 type shutdownCoordinator struct {
