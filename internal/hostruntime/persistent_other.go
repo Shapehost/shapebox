@@ -12,7 +12,7 @@ func persistentLock(string) (*os.File, error) {
 	return nil, errors.New("persistent runtime requires Linux")
 }
 func persistentAdmission(Profile, int) error { return errors.New("persistent runtime requires Linux") }
-func startPersistentSession(context.Context, Profile, string) (persistentBackend, error) {
+func startPersistentSession(context.Context, Profile, string, string) (persistentBackend, error) {
 	return nil, errors.New("persistent runtime requires Linux")
 }
 func persistentDeleteResourcesAbsent(string) error { return ErrRecoveryRequired }
@@ -23,7 +23,7 @@ func sealRetainedPair(context.Context, Profile, string) (retainedDiskSeal, retai
 	return retainedDiskSeal{}, retainedDiskSeal{}, ErrRecoveryRequired
 }
 func prepareRestartHandoff(context.Context, Profile, restartPhase) error { return ErrRecoveryRequired }
-func startPreparedPersistentSession(context.Context, Profile, string) (persistentBackend, error) {
+func startPreparedPersistentSession(context.Context, Profile, string, string) (persistentBackend, error) {
 	return nil, ErrRecoveryRequired
 }
 func retiredRestartCount(string, map[string]PersistentStatus) (int, error) {
