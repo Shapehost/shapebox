@@ -1,0 +1,55 @@
+{
+  "id": "service-split-d48583222529",
+  "passed": true,
+  "cleanup_verified": true,
+  "phase": "resuming",
+  "checkpoint_sha256": "82880500576214b06e6911739125ef9007e96aa4602402a0c113c7d1459cc73e",
+  "previous_boot_id": "2c51839c-85c4-4a2b-9ebd-78984b8090b4",
+  "boot_id": "5695213e-5467-4747-b380-980573cea10e",
+  "automatic_forwarding": {
+    "before": 0,
+    "after": 1,
+    "new_boot_journal": true,
+    "network_unit_static": true
+  },
+  "recovery_active_service_rejected": true,
+  "identity_preserved": true,
+  "fresh_qualification": {
+    "generation": "afd0ff8600b106704ade6311b093226a3f3acc4404a03d6f2b6b39324170cb3b",
+    "new_challenge": true
+  },
+  "restricted_guest": {
+    "machine_id": "9e7fe57ab0b28f89a407325d8aac2a9d",
+    "operation_id": "7b80d93813eb52ae3e69a292cc3db056",
+    "guest_boot_id": "7e0d8fcf-c6fd-4a4a-ac17-773501d31d1d",
+    "network": {
+      "tcp_443": true,
+      "ipv6_denied": true,
+      "mode": "restricted_ipv4_egress",
+      "dns": true,
+      "http": true,
+      "private_denied": true,
+      "metadata_denied": true,
+      "gateway_denied": true,
+      "other_port_denied": true,
+      "spoofed_ip_denied": true,
+      "spoofed_mac_denied": true,
+      "counters": {
+        "host_drops": 1,
+        "inter_vm_drops": 1,
+        "ip_spoof_drops": 1,
+        "ipv6_drops": 12,
+        "mac_spoof_drops": 4,
+        "mac_spoof_ipv4_drops": 1,
+        "other_drops": 1,
+        "private_drops": 3
+      }
+    }
+  },
+  "explicit_recovery": {
+    "rolled_back": true,
+    "restored_original_global_policy": 1,
+    "same_boot": "5695213e-5467-4747-b380-980573cea10e",
+    "no_old_boot_interface_replay": true
+  }
+}
