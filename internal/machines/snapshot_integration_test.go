@@ -20,6 +20,10 @@ import (
 func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command) {
 	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
+	// The base qualification profile differs from each fleet owner's profile.
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64)))`); e != nil {
+		t.Fatal(e)
+	}
 	key, e := executiongrant.GenerateKey()
 	if e != nil {
 		t.Fatal(e)
@@ -50,11 +54,17 @@ func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.C
 	if _, e = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); e != nil {
 		t.Fatal(e)
 	}
+	snapshotStopFixture(t, s, ctx, cert, c, "operator", "project", clean)
+	return s, db, ctx, cert, *c
+}
+func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c *Command, actor, project string, clean bool) {
+	t.Helper()
+	var e error
 	running := runtimeReport(*c, "running", true)
 	if _, _, e = s.ObserveRuntime(ctx, cert, running); e != nil {
 		t.Fatal(e)
 	}
-	stop, _, e := s.Stop(ctx, "operator", "project", c.MachineID, "stop")
+	stop, _, e := s.Stop(ctx, actor, project, c.MachineID, "stop-"+c.MachineID)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -78,7 +88,6 @@ func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.C
 	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil {
 		t.Fatal(e)
 	}
-	return s, db, ctx, cert, *c
 }
 func snapshotReady(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c Command, key string) Snapshot {
 	t.Helper()
@@ -327,5 +336,133 @@ func TestSnapshotPublishedResultSurvivesQualificationDrift(t *testing.T) {
 	}
 	if _, _, e = s.CompleteSnapshot(ctx, cert, result); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("revoked historical receipt accepted", e)
+	}
+}
+
+func TestSnapshotNodeLifetimeCapIncludesDeletedAndAllProjects(t *testing.T) {
+	s, db, ctx, cert, c := snapshotFixture(t, false, true)
+	first := snapshotReady(t, s, ctx, cert, c, "baseline")
+	if e := s.ConfigureQuota(ctx, "admin", "foreign-project", Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	var template string
+	if e := db.QueryRowContext(ctx, `SELECT template_id FROM machines WHERE id=$1`, c.MachineID).Scan(&template); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := s.Create(ctx, "foreign", "foreign-project", "other-source", template); e != nil {
+		t.Fatal(e)
+	}
+	other, e := s.NextCommand(ctx, cert)
+	if e != nil || other == nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AckCommand(ctx, cert, other.OperationID, other.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	snapshotStopFixture(t, s, ctx, cert, other, "foreign", "foreign-project", true)
+	// Seed historical deleted identities without hundreds of filesystem operations.
+	// These rows deliberately have no active reservation. Their lifetime identities
+	// still consume the host journal bound, regardless of owning project.
+	if _, e = db.ExecContext(ctx, `WITH seeded AS (
+ INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
+ SELECT md5('snapshot-cap-operation-'||n),'foreign-project','snapshot.create','historical-'||n,decode(repeat('a',64),'hex'),'{}'::jsonb FROM generate_series(1,510) n RETURNING id
+ ) INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,deleted_at)
+ SELECT md5('snapshot-cap-id-'||id),'foreign-project',$1,$2,$3,id,'deleted','{}'::jsonb,'{}'::jsonb,repeat('b',64),clock_timestamp() FROM seeded`, other.MachineID, c.NodeID, template); e != nil {
+		t.Fatal(e)
+	}
+	var before int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM operations`).Scan(&before); e != nil {
+		t.Fatal(e)
+	}
+	type attempt struct {
+		record Snapshot
+		err    error
+	}
+	results := make(chan attempt, 2)
+	var wg sync.WaitGroup
+	for _, scope := range []struct{ actor, project, machine string }{{"operator", "project", c.MachineID}, {"foreign", "foreign-project", other.MachineID}} {
+		wg.Add(1)
+		go func(actor, project, machine string) {
+			defer wg.Done()
+			r, _, e := s.CreateSnapshot(ctx, actor, project, machine, "last-slot")
+			results <- attempt{r, e}
+		}(scope.actor, scope.project, scope.machine)
+	}
+	wg.Wait()
+	close(results)
+	var winner Snapshot
+	success, denied := 0, 0
+	for result := range results {
+		if result.err == nil {
+			success++
+			winner = result.record
+		} else if errors.Is(result.err, ErrNoCapacity) {
+			denied++
+		} else {
+			t.Fatal(result.err)
+		}
+	}
+	if success != 1 || denied != 1 {
+		t.Fatal("node lifetime bound race", success, denied)
+	}
+	var total, after, captures, reservations int
+	if e = db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE state='capturing') FROM disk_snapshots WHERE node_id=$1`, c.NodeID).Scan(&total, &captures); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM operations`).Scan(&after); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_reservations WHERE released_at IS NULL`).Scan(&reservations); e != nil {
+		t.Fatal(e)
+	}
+	if total != 512 || captures != 1 || after != before+1 || reservations != 2 {
+		t.Fatal("denied capture allocated ownership or charges", total, captures, after-before, reservations)
+	}
+	if _, e = s.AuthorizeSnapshot(ctx, cert, winner.CreateOperationID, winner.Command.SHA256()); e != nil {
+		t.Fatal("admitted last slot cannot execute", e)
+	}
+	actor := "operator"
+	if winner.ProjectID == "foreign-project" {
+		actor = "foreign"
+	}
+	replay, replayed, e := s.CreateSnapshot(ctx, actor, winner.ProjectID, winner.SourceMachineID, "last-slot")
+	if e != nil || !replayed || replay.ID != winner.ID {
+		t.Fatal("admitted last slot cannot replay at lifetime cap", replay.ID, replayed, e)
+	}
+	if first.ID == winner.ID {
+		t.Fatal("new admission reused prior snapshot")
+	}
+}
+
+func TestSnapshotPinsQualifiedBaseProfileNotOwnerProfile(t *testing.T) {
+	s, db, ctx, cert, c := snapshotFixture(t, false, true)
+	r, _, e := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "base-profile")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if r.Command.QualifiedProfileSHA256 != strings.Repeat("7", 64) || r.Command.QualifiedProfileSHA256 == runtimeReport(c, "running", true).Status.ProfileSHA256 {
+		t.Fatal("snapshot authority copied owner profile", r.Command.QualifiedProfileSHA256)
+	}
+	if _, e = s.AuthorizeSnapshot(ctx, cert, r.CreateOperationID, r.Command.SHA256()); e != nil {
+		t.Fatal("base-profile capture not authorized", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('8',64)))`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeSnapshot(ctx, cert, r.CreateOperationID, r.Command.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("changed qualification profile authorized", e)
+	}
+}
+func TestSnapshotRejectsMissingQualifiedBaseProfile(t *testing.T) {
+	s, db, ctx, _, c := snapshotFixture(t, false, true)
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{host_generation,profile_sha256}'`); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "missing-base-profile"); !errors.Is(e, ErrConflict) {
+		t.Fatal("missing base profile admitted", e)
+	}
+	var n int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM disk_snapshots`).Scan(&n); e != nil || n != 0 {
+		t.Fatal("invalid profile allocated snapshot", n, e)
 	}
 }

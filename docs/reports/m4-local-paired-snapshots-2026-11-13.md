@@ -1,8 +1,14 @@
 # Local paired offline snapshots — 13 November 2026
 
-The local snapshot and restore slice is implemented on `codex/local-paired-snapshots`. Focused and full machines source checks, historical-receipt recovery checks, vet, binary builds and deterministic initrd comparison passed as listed below. **Actual snapshot/restore acceptance has not run.** This report grants no completed M4 milestone or off-host durability credit.
+The local snapshot and restore slice is implemented on `codex/local-paired-snapshots`. Focused and full machines source checks, historical-receipt recovery checks, vet, binary builds and deterministic initrd comparison passed as listed below. **The first actual run failed during capture; snapshot/restore acceptance remains open.** This report grants no completed M4 milestone or off-host durability credit.
 
 The prerequisite graceful shutdown increment merged in [PR #64](https://github.com/ccycv/agents-cloud/pull/64) as `fe6a849`. Its corrected run `b273ea63c04b` passed with cleanup, 468 matching source hashes, unforced exit-0 shutdown, paired ext4 clean-state evidence and cold-start readback. See the [graceful shutdown report](m2-graceful-guest-shutdown-2026-11-13.md), which retains the earlier failed attempt. Filesystem clean-state evidence does not establish application transaction consistency.
+
+## First actual attempt: capture timeout
+
+Run [`service-split-91fb04d89214`](evidence/m4-local-paired-snapshots/service-split-91fb04d89214.json), source `beae4e3`, failed in 500.760553 seconds with `Snapshot did not become ready`. Cleanup was verified, and [500 source hashes](evidence/m4-local-paired-snapshots/service-split-91fb04d89214-source-sha256.json) were collected. The run established clean source shutdown with exit 0 and both filesystem proofs, with the peer preserved. It did **not** establish a ready snapshot, fork, identity-reset acceptance or restored data. Review confirmed an authority-digest mismatch: control-plane `snapshot.go` populated `QualifiedProfileSHA256` from the stopped owner profile (`3b1b316…`) rather than the qualified base profile (`27fa0161…`). The helper therefore rejected dispatch before the snapshot manager. A correction and regression are in progress; the failed run is retained.
+
+The current parent comparison from 18:22:22.400304 to 18:31:01.365601 UTC found identical containers, services and firewall digest. The [comparison receipt](evidence/m4-local-paired-snapshots/service-split-91fb04d89214-parent-preservation.json) retains both compared values. This is current-interval preservation, not restoration of older historical baselines.
 
 ## Implemented scope
 
@@ -31,7 +37,7 @@ Restore boots through a pinned initramfs before `/sbin/init`, with a host-bound 
 | Final host runtime / helper / node / node command tests | Passed, 6.588 / 6.502 / 11.765 / 1.017 s |
 | Full machines integration race suite, including historical lookup | Passed, 108.893 s |
 | Vet and binary builds | Passed; five Linux binaries and Darwin ARM64 CLI |
-| Python snapshot evidence tests | Five passed; compilation and three invalid flag configurations passed |
+| Python snapshot evidence tests | Seven passed in 0.001 s: two builder tests and five fixture tests; compilation and three invalid flag configurations passed |
 
 An initial node test fixture supplied an empty helper socket and failed. The fixture was corrected before the listed passing run; this was not a demonstrated runtime failure. Full-suite output and exact command receipts will be retained in the [evidence directory](evidence/m4-local-paired-snapshots/). Formatted source was checked for semantic equivalence using gofmt equality. No runtime acceptance is inferred from source checks.
 
@@ -43,10 +49,14 @@ The pending trace checks clean paired capture and exact replay; divergence of th
 
 The caller supplies the root-owned pinned initrd and build provenance. Qualification must include its exact digest. Two initrd builds were byte-identical: 6,464,000 bytes, SHA-256 `dc0a34d0d5284f19ce87ab289873226f74db51f5bb15389078fc89a24f3cfc80`, from bootstrap binary SHA-256 `69f1f16b83815921f09fa285465e976d62cd6fd98405c1d75be06de3a6299932`. This verifies those two initrd outputs, not a live boot or complete image reproducibility. The first initrd above is historical: review found that the bootstrap's umask `0077` masked intended public file modes. `writeAt` now applies the intended mode explicitly on the exclusive new inode before write/fsync/publication. A nonparallel regression checks machine-id `0444`, hostname `0644`, SSH private/public `0600`/`0644`, and instance metadata `0600`. The affected bootstrap race test passed in 1.293 s; vet and rebuilt five Linux binaries plus Darwin CLI passed.
 
-The corrected initrd v2 supersedes that artifact: 6,469,632 bytes, SHA-256 `5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709`, from bootstrap SHA-256 `98ca7b8c3a1b5c4e1711e15fb1c32630bb13ae19643f5e2761ed7e6c0c5baa5b`. No second corrected-initrd byte comparison is claimed here.
+The corrected initrd v2 supersedes that artifact: 6,469,632 bytes, SHA-256 `5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709`, from bootstrap SHA-256 `98ca7b8c3a1b5c4e1711e15fb1c32630bb13ae19643f5e2761ed7e6c0c5baa5b`. Two corrected v2 initrd builds were compared successfully, including the `archivev2-repeat` output.
 
-Fresh Ubuntu candidates `NbNxKWsV` and `dZsVcQVy` built in 131.691 s and 85.256 s. Their root/data/guest bytes matched, and the guest matched the current binary. See [candidate artifact metadata](evidence/m4-local-paired-snapshots/candidate-artifacts.json). Live receipts, final source hashes and parent-state comparison remain pending.
+Fresh Ubuntu candidates `NbNxKWsV` and `dZsVcQVy` built in 131.691 s and 85.256 s. Their root/data/guest bytes matched, and the guest matched the current binary. See [candidate artifact metadata](evidence/m4-local-paired-snapshots/candidate-artifacts.json). The first failed live receipt, source hashes and parent comparison are retained above. A corrected successful acceptance run remains pending.
 
 ## Remaining gates
 
 Off-host object upload, checksum verification and manifest-last publication, independent-host restore, retention/GC policy, interrupted-operation repair, RAM/session snapshots, application consistency, broader Android qualification and the full original M0–M7 acceptance remain open. This local slice does not close those requirements.
+
+## Capture correction under validation
+
+The corrected control-plane command reads the qualified base profile from the exact current node generation before admission. Fresh authorization rechecks that binding; historical receipt completion still does not require fresh qualification. Regression fixtures now use distinct base and owner profiles and cover missing or changed qualification profiles. The same correction adds a node-wide lifetime admission bound of 512 snapshot identities, including deleted tombstones, under the node lock. Concurrent admissions from different projects cannot oversubscribe the final slot, and exact replay and authorization of the admitted final slot remain possible. Focused PostgreSQL snapshot race tests passed in 7.687 s; integration-tag vet and the control-plane rebuild passed. Another actual attempt remains required.

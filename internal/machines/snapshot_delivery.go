@@ -161,7 +161,16 @@ func snapshotAuthority(ctx context.Context, tx *sql.Tx, o SnapshotOperation, r S
 		return ErrConflict
 	}
 	if dispatch {
-		return snapshotNodeReady(ctx, tx, c)
+		if e = snapshotNodeReady(ctx, tx, c); e != nil {
+			return e
+		}
+		profile, e := snapshotQualifiedProfile(ctx, tx, c)
+		if e != nil {
+			return e
+		}
+		if profile != q.QualifiedProfileSHA256 {
+			return ErrConflict
+		}
 	}
 	return nil
 }

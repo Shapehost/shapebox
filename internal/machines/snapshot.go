@@ -215,6 +215,12 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 	if e = snapshotNodeReady(ctx, tx, c); e != nil {
 		return empty, false, e
 	}
+	// Fleet status carries its per-owner profile (UID, workspace and shape).
+	// Execution authority instead pins the qualified base host profile.
+	qualifiedProfile, e := snapshotQualifiedProfile(ctx, tx, c)
+	if e != nil {
+		return empty, false, e
+	}
 	bytes := stop.Status.Shutdown.RootFilesystem.FilesystemBytes + stop.Status.Shutdown.DataFilesystem.FilesystemBytes
 	if bytes <= 0 || bytes > c.Template.DiskMiB<<20 {
 		return empty, false, ErrConflict
@@ -241,6 +247,15 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 	if count >= 1024 {
 		return empty, false, ErrQuotaExceeded
 	}
+	// The host retains 512 immutable snapshot identities for this node's
+	// lifetime; each consumes at most two of the node inbox's 1024 entries.
+	// Count deleted tombstones and every project under the existing node lock.
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM disk_snapshots WHERE node_id=$1`, node).Scan(&count); e != nil {
+		return empty, false, e
+	}
+	if count >= 512 {
+		return empty, false, ErrNoCapacity
+	}
 	snapshot, e := id()
 	if e != nil {
 		return empty, false, e
@@ -261,7 +276,7 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 	if owner == "" {
 		owner = c.OperationID
 	}
-	cmd := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: op, SnapshotID: snapshot, ProjectID: project, SourceMachineID: machine, SourceGeneration: m.Generation, SourceAssignmentID: m.AssignmentID, SourceAssignmentEpoch: m.AssignmentEpoch, SourceStartOperationID: c.OperationID, SourceStartCommandSHA256: c.SHA256(), DiskOwnerOperationID: owner, SourceNodeID: node, SourceNodeGenerationSHA256: c.NodeGeneration, StopOperationID: stop.StopOperationID, ShutdownEvidenceSHA256: hostruntime.ShutdownEvidenceSHA256(*stop.Status.Shutdown), QualifiedProfileSHA256: stop.Status.ProfileSHA256, ArtifactPolicyID: c.Template.ArtifactPolicyID, InitrdSHA256: a.Initrd, KernelSHA256: a.Kernel, RootFSSHA256: a.RootFS, DataDiskSHA256: a.DataDisk, RuntimeProfile: c.Template.RuntimeProfile, RuntimeProfileSHA256: c.Template.RuntimeProfileSHA256, IssuedAt: now.UTC()}
+	cmd := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: op, SnapshotID: snapshot, ProjectID: project, SourceMachineID: machine, SourceGeneration: m.Generation, SourceAssignmentID: m.AssignmentID, SourceAssignmentEpoch: m.AssignmentEpoch, SourceStartOperationID: c.OperationID, SourceStartCommandSHA256: c.SHA256(), DiskOwnerOperationID: owner, SourceNodeID: node, SourceNodeGenerationSHA256: c.NodeGeneration, StopOperationID: stop.StopOperationID, ShutdownEvidenceSHA256: hostruntime.ShutdownEvidenceSHA256(*stop.Status.Shutdown), QualifiedProfileSHA256: qualifiedProfile, ArtifactPolicyID: c.Template.ArtifactPolicyID, InitrdSHA256: a.Initrd, KernelSHA256: a.Kernel, RootFSSHA256: a.RootFS, DataDiskSHA256: a.DataDisk, RuntimeProfile: c.Template.RuntimeProfile, RuntimeProfileSHA256: c.Template.RuntimeProfileSHA256, IssuedAt: now.UTC()}
 	if !cmd.Valid() {
 		return empty, false, ErrConflict
 	}
@@ -292,6 +307,21 @@ func snapshotNodeReady(ctx context.Context, tx *sql.Tx, c Command) error {
 	}
 	return qualifiedRuntimeProfile(ctx, tx, c.NodeID, c.Template)
 }
+func snapshotQualifiedProfile(ctx context.Context, tx *sql.Tx, c Command) (string, error) {
+	var profile string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(q.receipt->'host_generation'->>'profile_sha256','') FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id AND q.node_id=n.id WHERE n.id=$1 AND n.reported_generation=$2 AND q.generation_sha256=$2`, c.NodeID, c.NodeGeneration).Scan(&profile)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoCapacity
+	}
+	if err != nil {
+		return "", err
+	}
+	if !commandHash.MatchString(profile) {
+		return "", ErrConflict
+	}
+	return profile, nil
+}
+
 func insertSnapshotOperation(ctx context.Context, tx *sql.Tx, c hostruntime.SnapshotCommand) error {
 	raw, _ := json.Marshal(c)
 	if _, e := tx.ExecContext(ctx, `INSERT INTO snapshot_operations(operation_id,snapshot_id,node_id,action,command,command_sha256) VALUES($1,$2,$3,$4,$5,$6)`, c.OperationID, c.SnapshotID, c.SourceNodeID, c.Action, string(raw), c.SHA256()); e != nil {
