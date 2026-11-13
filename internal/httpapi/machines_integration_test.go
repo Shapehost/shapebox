@@ -194,6 +194,8 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		{"GET", snapshotPath, viewer.SessionToken, "", nil, 403},
 		{"GET", snapshotPath, admin.SessionToken, "", nil, 200},
 		{"GET", "/v1/projects/foreign/snapshots", admin.SessionToken, "", nil, 403},
+		{"POST", "/v1/projects/" + project + "/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/publication-restore-abort", viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "abort"}, 403},
+		{"POST", "/v1/projects/" + project + "/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/publication-restore-abort", admin.SessionToken, "", map[string]any{"key": "abort"}, 403},
 		{"POST", capturePath, admin.SessionToken, "", map[string]any{"key": "snapshot"}, 403},
 		{"POST", capturePath, viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "snapshot"}, 403},
 		{"POST", capturePath, admin.SessionToken, admin.CSRFToken, map[string]any{"key": "snapshot", "path": "/foreign"}, 400},

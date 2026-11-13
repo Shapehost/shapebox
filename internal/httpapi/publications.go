@@ -34,6 +34,29 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		return false
 	}
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "publication-restore-abort" {
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return true
+		}
+		if r.Method != http.MethodPost {
+			failure(w, 405, "method_not_allowed")
+			return true
+		}
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.AbortPublicationRestore(r.Context(), actor, p[0], p[2], in.Key)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"abort": v, "replayed": replay})
+		}
+		return true
+	}
 	create := len(p) == 4 && p[0] != "" && p[1] == "snapshots" && p[2] != "" && p[3] == "publications"
 	catalog := len(p) >= 2 && len(p) <= 4 && p[0] != "" && p[1] == "publications"
 	if !create && !catalog {
@@ -109,7 +132,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released":
+	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released":
 		return true
 	}
 	return false
@@ -124,6 +147,55 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 	}
 	leaf := r.TLS.PeerCertificates[0]
 	switch r.URL.Path {
+	case "/v1/nodes/publication-restores/abort-get":
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.GetPublicationRestoreAbort(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"abort": v})
+		}
+	case "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize":
+		var in struct {
+			Abort hostruntime.PublicationImportAbort `json:"abort"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		if strings.HasSuffix(r.URL.Path, "abort-drain") {
+			v, e := h.machines.DrainPublicationRestoreAbort(r.Context(), leaf, in.Abort)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, v)
+			}
+		} else {
+			v, e := h.machines.AuthorizePublicationRestoreAbort(r.Context(), leaf, in.Abort)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, v)
+			}
+		}
+	case "/v1/nodes/publication-restores/abort-complete":
+		var in struct {
+			Receipt hostruntime.PublicationImportAbortReceipt `json:"receipt"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.CompletePublicationRestoreAbort(r.Context(), leaf, in.Receipt)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
 	case "/v1/nodes/publication-restores/authorize":
 		var in struct {
 			OperationID   string `json:"operation_id"`

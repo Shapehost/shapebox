@@ -91,6 +91,9 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
+	if e := f.publicationImportFence(s); e != nil {
+		return z, e
+	}
 	if f.publicationImportLease != nil {
 		return z, ErrBusy
 	}
@@ -167,6 +170,9 @@ func (f *PersistentFleet) WritePublicationRestoreChunk(ctx context.Context, s Pu
 	if e := ctx.Err(); e != nil {
 		return e
 	}
+	if e := f.publicationImportFence(s); e != nil {
+		return e
+	}
 	if f.publicationImportLease != nil {
 		return ErrBusy
 	}
@@ -193,6 +199,9 @@ func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s Publicat
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
+	if e := f.publicationImportFence(s); e != nil {
+		return z, e
+	}
 	if f.publicationImportLease != nil {
 		return z, ErrBusy
 	}
@@ -213,6 +222,9 @@ func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s Publicat
 	done := make(chan struct{})
 	f.publicationImportLease = done
 	workCtx, cancel := context.WithCancel(ctx)
+	f.publicationImportOwner = s.Restore.OperationID
+	f.publicationImportCommand = s.Restore.CommandSHA256
+	f.publicationImportCancel = cancel
 	stop := func() bool { return false }
 	if f.ctx != nil {
 		stop = context.AfterFunc(f.ctx, cancel)
@@ -223,6 +235,9 @@ func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s Publicat
 	stop()
 	f.mu.Lock()
 	f.publicationImportLease = nil
+	f.publicationImportOwner = ""
+	f.publicationImportCommand = ""
+	f.publicationImportCancel = nil
 	close(done)
 	if e != nil {
 		return z, e
@@ -231,6 +246,9 @@ func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s Publicat
 		return z, ErrRecoveryRequired
 	}
 	if e = ctx.Err(); e != nil {
+		return z, e
+	}
+	if e = f.publicationImportFence(s); e != nil {
 		return z, e
 	}
 	r := snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}
@@ -251,6 +269,9 @@ func (f *PersistentFleet) StartPublicationRestore(ctx context.Context, s Publica
 		return z, ErrInvalid
 	}
 	if e := ctx.Err(); e != nil {
+		return z, e
+	}
+	if e := f.publicationImportFence(s); e != nil {
 		return z, e
 	}
 	if f.publicationImportLease != nil {

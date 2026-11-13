@@ -172,6 +172,11 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, e
 		}
 	}
+	if applied && c.Version == 4 {
+		if e = supersedePublicationRestoreAbort(ctx, tx, c); e != nil {
+			return empty, false, e
+		}
+	}
 	// A successful restored runtime owns a durable private pair. The immutable
 	// snapshot may now be deleted; failed/unknown boots retain their reference.
 	if applied && c.Version == 3 && input.Status.StartedSuccessfully() {

@@ -140,6 +140,10 @@ func run(args []string) error {
 
 	if cfg.PublicationReconciliation {
 		if e := client.SetPublicationRestoreRuntime(nodeclient.PublicationRestoreRuntime{
+			Abort: func(ctx context.Context, path string, c machines.Command, a hostruntime.PublicationImportAbort, g executiongrant.Grant) (hostruntime.PublicationImportAbortReceipt, error) {
+				return localhelper.RuntimePublicationRestoreAbort(ctx, path, localhelper.RuntimePublicationRestoreAbortRequest{Command: c, Abort: a, Grant: g})
+			},
+			AbortLookup: localhelper.RuntimePublicationRestoreAbortLookup,
 			Begin: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 				return localhelper.RuntimePublicationRestoreBegin(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
 			},

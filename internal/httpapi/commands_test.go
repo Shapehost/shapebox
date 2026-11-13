@@ -13,7 +13,7 @@ import (
 
 func TestCommandMachineBoundaryBeforeStore(t *testing.T) {
 	h := &Handler{secure: true, enrollment: enrollment.NewStore(nil, nil), machines: machines.NewStore(nil)}
-	for _, path := range []string{"/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/files/next", "/v1/nodes/files/authorize", "/v1/nodes/files/complete", "/v1/nodes/exec/next", "/v1/nodes/exec/authorize", "/v1/nodes/exec/complete", "/v1/nodes/commands/desired", "/v1/nodes/commands/authorize-stop", "/v1/nodes/commands/stopped", "/v1/nodes/commands/observe", "/v1/nodes/commands/next", "/v1/nodes/commands/ack"} {
+	for _, path := range []string{"/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/files/next", "/v1/nodes/files/authorize", "/v1/nodes/files/complete", "/v1/nodes/exec/next", "/v1/nodes/exec/authorize", "/v1/nodes/exec/complete", "/v1/nodes/commands/desired", "/v1/nodes/commands/authorize-stop", "/v1/nodes/commands/stopped", "/v1/nodes/commands/observe", "/v1/nodes/commands/next", "/v1/nodes/commands/ack"} {
 		for _, mode := range []string{"anonymous", "cookie", "origin", "unknown-field"} {
 			t.Run(path+mode, func(t *testing.T) {
 				body := "{}"

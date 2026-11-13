@@ -107,7 +107,7 @@ func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([
 func validPayload(p Payload) bool {
 	scoped := false
 	switch p.Scope {
-	case PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
+	case PublicationRestoreAbortScope, PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
 		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case StopScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""

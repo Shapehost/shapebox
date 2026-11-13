@@ -56,6 +56,10 @@ func (h *runtimeHandler) publicationRestoreAuthority(ctx context.Context, c mach
 
 func (h *runtimeHandler) servePublicationRestore(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == publicationRestorePrefix+"abort" || r.URL.Path == publicationRestorePrefix+"abort-lookup" {
+		h.servePublicationRestoreAbort(w, r, r.URL.Path == publicationRestorePrefix+"abort-lookup")
+		return
+	}
 	manager, ok := h.manager.(runtimePublicationImporter)
 	if !ok {
 		http.Error(w, "publication import unavailable", 404)

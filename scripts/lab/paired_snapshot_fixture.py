@@ -38,7 +38,7 @@ def validate_manifest(ready, source, initrd_sha):
 
 def run(*, execute, request, wait, state, roots, state_directory, node_id, endpoint,
         project, first, peer_id, verify_peer, sql, command, progress, initrd_sha,
-        publication=None, verify_published_after_delete=None, managed_publication_restore=False):
+        publication=None, verify_published_after_delete=None, managed_publication_restore=False, abort_import=None):
     from graceful_shutdown_fixture import GracefulShutdownFixture
     progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
                     application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
@@ -111,6 +111,10 @@ cat /etc/hostname
     check(code == 202 and replay.get('replayed') and replay['snapshot']['id'] == sid, 'Capture replay changed identity')
     manifest = validate_manifest(ready, source, initrd_sha)
     progress.update(manifest=manifest, manifest_sha256=ready['manifest_sha256'], capture_replay=True, stage='source_divergence')
+    expected_import_chunk=None
+    if abort_import is not None:
+        from publication_import_abort_fixture import source_chunk
+        expected_import_chunk=source_chunk(Path(roots).parent/'paired-snapshots'/sid,ready)
     published = None
     if publication is not None:
         published = publication(ready=ready, request=request, wait=wait, sql=sql,
@@ -186,7 +190,7 @@ cat /etc/hostname
             prior_machine_id=rid,source_identity=source_identity,prior_values=values,
             graceful=graceful,verify_peer=verify_peer,sql=sql,command=command,state_directory=state_directory,
             pair_directory=Path(roots).parent/'paired-snapshots'/sid,
-            progress=progress.setdefault('managed_publication_restore',{}))
+            progress=progress.setdefault('managed_publication_import_abort' if abort_import else 'managed_publication_restore',{}),abort_import=abort_import,expected_import_chunk=expected_import_chunk)
     if verify_published_after_delete is not None:
         check(published is not None, 'Published reconstruction requires publication evidence')
         evidence = verify_published_after_delete(published)

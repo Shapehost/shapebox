@@ -1,0 +1,10 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	2.311s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.029s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.152s
+ok  	github.com/ccycv/agents-cloud/internal/machines	19.830s
+ok  	github.com/ccycv/agents-cloud/migrations	2.595s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	20.456s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	4.921s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	1.038s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.018s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.081s

@@ -10,7 +10,7 @@ import (
 )
 
 func TestSnapshotMutationsPreserveRequestAndActionAcrossRestart(t *testing.T) {
-	for _, action := range []string{"snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publication-cancel", "publication-restore"} {
+	for _, action := range []string{"snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publication-cancel", "publication-restore", "publication-restore-abort"} {
 		t.Run(action, func(t *testing.T) {
 			var bodies [][]byte
 			expected := "/v1/projects/project1/machines/target1/snapshots"
@@ -25,6 +25,9 @@ func TestSnapshotMutationsPreserveRequestAndActionAcrossRestart(t *testing.T) {
 			}
 			if action == "publication-restore" {
 				expected = "/v1/projects/project1/publications/target1/restore"
+			}
+			if action == "publication-restore-abort" {
+				expected = "/v1/projects/project1/machines/target1/publication-restore-abort"
 			}
 			if action == "snapshot-restore" {
 				expected = "/v1/projects/project1/snapshots/target1/restore"

@@ -108,6 +108,9 @@ func (s *Store) AuthorizePublicationRestore(ctx context.Context, leaf *x509.Cert
 	if e = deliveryAuthority(ctx, tx, leaf, c); e != nil {
 		return z, e
 	}
+	if e = publicationRestoreAbortAbsent(ctx, tx, c); e != nil {
+		return z, e
+	}
 	source := c.PublicationRestore
 	if !backend.Enabled || !backend.valid() || backend.ID != source.BackendID || backend.ConfigSHA256 != source.BackendConfigSHA256 || backend.Scope != source.BackendScope {
 		return z, ErrNoCapacity
