@@ -1212,8 +1212,12 @@ def main():
         result['error'] = str(error)
         raise
     finally:
+        terminal_cleanup_failures = []
         if runtime_fixture is not None and hasattr(runtime_fixture,'terminal_relay_cleanup'):
-            runtime_fixture.terminal_relay_cleanup()
+            try:
+                runtime_fixture.terminal_relay_cleanup()
+            except BaseException:
+                terminal_cleanup_failures.append('terminal relay client cleanup failed')
         if options.managed_forwarding_reboot=='prepare' and not deferred_cleanup:
             from managed_forwarding_reboot import before_cleanup
             try:before_cleanup(dict(globals(),**locals()))
@@ -1226,7 +1230,7 @@ def main():
         if deferred_cleanup:
             if service_log:service_log.close()
         else:
-            failures = []
+            failures = list(terminal_cleanup_failures)
             if applied:
                 for unit in ['agents-cloud-node.service','agents-cloud-helper.service']:
                     logs=subprocess.run(['journalctl','-u',unit,'-n','80','--no-pager','-o','cat'],capture_output=True,timeout=10)
