@@ -24,6 +24,7 @@ import (
 type config struct {
 	Origin, CA, Password, Project, Machine, Email string
 	GatewayCrash                                  bool
+	NodeCrash                                     bool
 }
 type client struct {
 	cfg  config
@@ -123,12 +124,14 @@ func main() {
 	}
 	var cfg config
 	must(json.Unmarshal(scan.Bytes(), &cfg))
+	mode, modeErr := crashMode(cfg)
+	must(modeErr)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	fixtureStage = "login"
 	c := login(cfg, ctx)
-	if cfg.GatewayCrash {
-		gatewayCrash(ctx, c, scan)
+	if mode != "" {
+		relayCrash(ctx, c, scan, mode)
 		return
 	}
 	fixtureStage = "create"
@@ -256,14 +259,14 @@ func waitSignal(ctx context.Context, scan *bufio.Scanner, want string) {
 		panic("fixture signal timeout")
 	}
 }
-func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
-	fixtureStage = "gateway_create"
+func relayCrash(ctx context.Context, c *client, scan *bufio.Scanner, mode string) {
+	fixtureStage = mode + "_create"
 	base := "/v1/projects/" + c.cfg.Project + "/machines/" + c.cfg.Machine + "/terminals"
 	var random [16]byte
 	_, e := rand.Read(random[:])
 	must(e)
 	nonce := hex.EncodeToString(random[:])
-	marker := "gateway-crash-" + nonce
+	marker := mode + "-crash-" + nonce
 	created := c.request(base, map[string]any{"key": nonce, "open_spec": map[string]int{"rows": 24, "cols": 80, "idle_timeout_ms": 600000, "max_lifetime_ms": 900000}}, 202)
 	id := created["terminal"].(map[string]any)["id"].(string)
 	path := base + "/" + id
@@ -312,17 +315,17 @@ func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
 		}
 		panic("marker absent")
 	}
-	fixtureStage = "gateway_setup"
+	fixtureStage = mode + "_setup"
 	input("stty -echo; cd /data; export GATEWAY_CRASH_TEST=preserved; test ! -e " + marker + " && printf '\\122\\105\\101\\104\\131\\012'\n")
 	await("READY\n")
 	pending := map[string]any{"op": "input", "sequence": seq, "data": []byte("printf x >> " + marker + "\n")}
-	fixtureStage = "gateway_send"
+	fixtureStage = mode + "_send"
 	send(ctx, w, pending) // Deliberately do not consume this mutation's response.
 	fmt.Println(`{"stage":"mutation_sent_unacknowledged","completed":true}`)
-	fixtureStage = "gateway_wait_restart"
-	waitSignal(ctx, scan, "gateway-restarted")
+	fixtureStage = mode + "_wait_restart"
+	waitSignal(ctx, scan, mode+"-restarted")
 	w.CloseNow()
-	fixtureStage = "gateway_reconnect"
+	fixtureStage = mode + "_reconnect"
 	w = c.attach(path, ticket())
 	opened = read(ctx, w)
 	if opened["status"] != "running" || opened["session_id"] != id || opened["agent_epoch"] != epoch {
@@ -331,7 +334,7 @@ func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
 	if !recoverySequence(opened["next_sequence"], seq) {
 		panic("pending sequence cannot recover")
 	}
-	fixtureStage = "gateway_exact_replay"
+	fixtureStage = mode + "_exact_replay"
 	replayed := exchange(pending)
 	if replayed["session_id"] != id || replayed["agent_epoch"] != epoch {
 		panic("replay identity mismatch")
@@ -343,7 +346,7 @@ func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
 			panic("replay sequence mismatch")
 		}
 		seq++
-		fixtureStage = "gateway_marker"
+		fixtureStage = mode + "_marker"
 		input("test \"$PWD\" = /data && test \"$GATEWAY_CRASH_TEST\" = preserved && test \"$(wc -c < " + marker + ")\" = 1 && printf '\\117\\116\\103\\105\\012'\n")
 		await("ONCE\n")
 		outcome = "exactly_once"
@@ -356,10 +359,10 @@ func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
 		panic("unexpected replay outcome")
 	}
 	w.CloseNow()
-	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"stage": "gateway_recovery", "completed": true, "outcome": outcome, "same_epoch": true, "same_shell": confirmed, "exact_replay_once": true, "no_replacement": true, "marker_exactly_once": confirmed}))
-	fixtureStage = "gateway_wait_cold"
+	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"stage": mode + "_recovery", "completed": true, "outcome": outcome, "same_epoch": true, "same_shell": confirmed, "exact_replay_once": true, "no_replacement": true, "marker_exactly_once": confirmed}))
+	fixtureStage = mode + "_wait_cold"
 	waitSignal(ctx, scan, "restart-complete")
-	fixtureStage = "gateway_cold_incarnation"
+	fixtureStage = mode + "_cold_incarnation"
 	r, e := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.Origin+path, nil)
 	must(e)
 	r.Header.Set("Origin", c.cfg.Origin)
@@ -375,4 +378,17 @@ func gatewayCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
 func recoverySequence(value any, pending uint64) bool {
 	n, ok := value.(float64)
 	return ok && pending > 0 && pending < 1<<53 && (n == float64(pending) || n == float64(pending+1))
+}
+
+func crashMode(cfg config) (string, error) {
+	if cfg.GatewayCrash && cfg.NodeCrash {
+		return "", errors.New("crash modes are mutually exclusive")
+	}
+	if cfg.NodeCrash {
+		return "node", nil
+	}
+	if cfg.GatewayCrash {
+		return "gateway", nil
+	}
+	return "", nil
 }

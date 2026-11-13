@@ -55,5 +55,58 @@ class GatewayCrashMetadataTests(unittest.TestCase):
             self.assertEqual(elapsed,65)
             self.assertEqual(now[0],75)
 
+
+class NodeCrashMetadataTests(unittest.TestCase):
+    def receipt(self, outcome='exactly_once'):
+        return dict(stage='node_recovery', completed=True, outcome=outcome,
+                    same_epoch=True, same_shell=outcome == 'exactly_once', exact_replay_once=True,
+                    no_replacement=True, marker_exactly_once=outcome == 'exactly_once')
+
+    def test_mode_scoping_and_unknown_honesty(self):
+        for outcome in ['exactly_once', 'unknown']:
+            value = self.receipt(outcome)
+            self.assertEqual(fixture._validate_metadata(value, node_crash=True), value)
+            with self.assertRaises(RuntimeError):
+                fixture._validate_metadata(value, gateway_crash=True)
+            with self.assertRaises(RuntimeError):
+                fixture._validate_metadata(value)
+        with self.assertRaises(RuntimeError):
+            fixture._validate_metadata(dict(self.receipt('unknown'), marker_exactly_once=True), node_crash=True)
+        with self.assertRaises(RuntimeError):
+            fixture._validate_metadata(self.receipt(), gateway_crash=True, node_crash=True)
+
+    def test_node_failure_stages_and_cold_proof(self):
+        for suffix in ['create','setup','send','wait_restart','reconnect','exact_replay','marker','wait_cold','cold_incarnation']:
+            value = dict(stage='node_'+suffix, completed=False, error='assertion_failed')
+            self.assertEqual(fixture._validate_metadata(value, node_crash=True), value)
+            with self.assertRaises(RuntimeError):
+                fixture._validate_metadata(value, gateway_crash=True)
+        value = dict(stage='after_restart', completed=True, old_incarnation_denied=True)
+        self.assertEqual(fixture._validate_metadata(value, node_crash=True), value)
+        with self.assertRaises(RuntimeError):
+            fixture._validate_metadata(dict(value, old_incarnation_denied=False), node_crash=True)
+
+    def test_run_requires_callback_and_excludes_modes_before_side_effects(self):
+        kwargs = dict(work=None, origin=None, ca_file=None, password=None, project_id=None,
+                      machine_id=None, progress={}, parent_deadline=0, sql=lambda _: self.fail('unexpected SQL'))
+        with self.assertRaisesRegex(RuntimeError, 'mutually exclusive'):
+            fixture.run(**kwargs, gateway_crash=True, node_crash=True)
+        with self.assertRaisesRegex(RuntimeError, 'owned restart callback'):
+            fixture.run(**kwargs, node_crash=True)
+
+    def test_node_restart_requires_exact_sigkill_and_single_automatic_restart(self):
+        flags = ['old_process_killed','replacement_ready','automatic_restart','same_config',
+                 'gateway_process_preserved','helper_process_preserved','unprivileged_identity_preserved',
+                 'guest_boots_preserved','peer_data_preserved']
+        value = dict(old_pid=100, new_pid=200, old_exec_main_code=2, old_exec_main_status=9,
+                     restarts_before=3, restarts_after=4, **{key: True for key in flags})
+        self.assertEqual(fixture._validate_node_restart(value), value)
+        changes = [('old_exec_main_code',1),('old_exec_main_status',15),('restarts_before',-1),
+                   ('restarts_after',5),('new_pid',100),('old_pid',True),('restarts_after',True),
+                   ('automatic_restart',False),('unprivileged_identity_preserved',False),('secret','private')]
+        for key, changed in changes:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                fixture._validate_node_restart(dict(value, **{key:changed}))
+
 if __name__ == '__main__':
     unittest.main()

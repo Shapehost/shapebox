@@ -1,0 +1,8 @@
+{
+  "before_observed_at": "2026-11-13T15:04:01.226134+00:00",
+  "after_observed_at": "2026-11-13T15:09:42.364834+00:00",
+  "containers_unchanged": true,
+  "services_unchanged": true,
+  "firewall_unchanged": true,
+  "parent_application_mutations": false
+}
