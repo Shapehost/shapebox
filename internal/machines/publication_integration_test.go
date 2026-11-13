@@ -79,6 +79,33 @@ func TestPublicationAdmissionReplayChargesAndUndispatchedCancellation(t *testing
 	if e = db.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1`, canceled.CancelOperationID).Scan(&status, &revision); e != nil || status != "succeeded" || revision != 2 {
 		t.Fatal("cancel operation incomplete", status, revision, e)
 	}
+	rows, e := db.QueryContext(ctx, `SELECT event_type,operation_revision FROM outbox_events WHERE operation_id=$1 ORDER BY operation_revision`, canceled.CancelOperationID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var eventCount int64
+	for rows.Next() {
+		var kind string
+		var revision int64
+		if e = rows.Scan(&kind, &revision); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
+		wantKind := "operation.transitioned"
+		if eventCount == 0 {
+			wantKind = "operation.requested"
+		}
+		if revision != eventCount || kind != wantKind {
+			rows.Close()
+			t.Fatal("cancel operation history gap or duplicate after replay", kind, revision, eventCount)
+		}
+		eventCount++
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil || eventCount != 3 {
+		t.Fatal("cancel operation event history incomplete", eventCount, e)
+	}
 	deletion, _, e := s.DeleteSnapshot(ctx, "operator", "project", snap.ID, "can-delete")
 	if e != nil {
 		t.Fatal(e)

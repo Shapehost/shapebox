@@ -122,6 +122,16 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 	if _, e = tx.ExecContext(ctx, `UPDATE outbox_events SET delivered_at=$2 WHERE operation_id=$1 AND event_type='operation.requested' AND delivered_at IS NULL`, p.OperationID, now); e != nil {
 		return empty, false, e
 	}
+	// Even a synchronously completed operation requires revision-zero request
+	// history before its transitions; the operation event reader rejects gaps.
+	event, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	requested, _ := json.Marshal(map[string]string{"operation_id": op, "publication_id": publication})
+	if _, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, event, op, string(requested)); e != nil {
+		return empty, false, e
+	}
 	if e = snapshotCompleteOperation(ctx, tx, op, result, resultHash[:]); e != nil {
 		return empty, false, e
 	}
