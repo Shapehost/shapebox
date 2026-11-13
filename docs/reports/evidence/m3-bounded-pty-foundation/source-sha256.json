@@ -1,0 +1,6 @@
+{
+  "internal/guestpty/contract.go": "d549e824ffbb9dae7a40d6b36cbab434b4fd07a87a2b44ff3f2f7363643e58d2",
+  "internal/guestpty/contract_test.go": "6c09b130eb4cf3af436d57cf4c2e5d1a0bd959bf7fa143e96e1fe66ab106c3fe",
+  "internal/guestprotocol/pty_linux.go": "f83ee77eeac30c2a97f2c45f611ed0d4259059daedd517609c6c2ba08fe7ef76",
+  "internal/guestprotocol/pty_linux_test.go": "bfa774c17ee6e2716deee9ad94c867ffbdacc4420a32e34b4e1bb9b4c19246d5"
+}
