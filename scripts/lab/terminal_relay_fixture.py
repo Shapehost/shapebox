@@ -1,5 +1,6 @@
 """Bounded public terminal relay acceptance. No terminal bytes or tokens persist."""
 import json
+import re
 from pathlib import Path
 import selectors
 import subprocess
@@ -12,13 +13,18 @@ CRASH_FIELDS = {'outcome','same_epoch','exact_replay_once','no_replacement','mar
 CRASH_STAGES = {'mutation_sent_unacknowledged','gateway_recovery','gateway_create','gateway_setup','gateway_send','gateway_wait_restart','gateway_reconnect','gateway_exact_replay','gateway_marker','gateway_wait_cold','gateway_cold_incarnation'}
 
 
-def _validate_metadata(value, gateway_crash=False, node_crash=False):
-    if gateway_crash and node_crash:
+GUEST_STAGES = {'guest_ready','guest_recovery','guest_create','guest_setup','guest_wait_restart',
+                'guest_old_terminal','guest_new_terminal','guest_new_shell','guest_wait_cold','guest_cold_incarnation'}
+GUEST_FIELDS = {'shell_probe_path','fresh_epoch','old_terminal_denied','explicit_new_terminal','no_old_replay'}
+
+
+def _validate_metadata(value, gateway_crash=False, node_crash=False, guest_crash=False):
+    if sum((gateway_crash, node_crash, guest_crash)) > 1:
         raise RuntimeError('Terminal crash modes are mutually exclusive')
-    crash_mode = 'node' if node_crash else 'gateway' if gateway_crash else None
+    crash_mode = 'guest' if guest_crash else 'node' if node_crash else 'gateway' if gateway_crash else None
     mode_stages = {stage.replace('gateway_', 'node_', 1) if stage.startswith('gateway_') else stage for stage in CRASH_STAGES} if node_crash else CRASH_STAGES
-    allowed = LEGACY_FIELDS | (CRASH_FIELDS if crash_mode else set())
-    stages = LEGACY_STAGES | (mode_stages if crash_mode else set())
+    allowed = LEGACY_FIELDS | (GUEST_FIELDS if guest_crash else CRASH_FIELDS if crash_mode else set())
+    stages = LEGACY_STAGES | (GUEST_STAGES if guest_crash else mode_stages if crash_mode else set())
     if not isinstance(value, dict) or set(value)-allowed or value.get('stage') not in stages:
         raise RuntimeError('Terminal relay fixture metadata invalid')
     if value.get('completed') is not True:
@@ -27,7 +33,14 @@ def _validate_metadata(value, gateway_crash=False, node_crash=False):
         return value
     if crash_mode:
         stage = value['stage']
-        if stage == 'mutation_sent_unacknowledged':
+        if guest_crash and stage == 'guest_ready':
+            if set(value) != {'stage','completed','shell_probe_path'} or not isinstance(value['shell_probe_path'], str) or re.fullmatch(r'/data/guest-crash-[0-9a-f]{32}\.pid', value['shell_probe_path']) is None:
+                raise RuntimeError('Guest shell probe metadata invalid')
+        elif guest_crash and stage == 'guest_recovery':
+            fields = {'stage','completed','fresh_epoch','old_terminal_denied','explicit_new_terminal','no_old_replay'}
+            if set(value) != fields or any(value[k] is not True for k in fields-{'stage','completed'}):
+                raise RuntimeError('Guest owner-loss recovery metadata invalid')
+        elif stage == 'mutation_sent_unacknowledged':
             if set(value) != {'stage', 'completed'}:
                 raise RuntimeError('Terminal relay mutation-stage metadata invalid')
         elif stage == crash_mode + '_recovery':
@@ -75,6 +88,21 @@ def _validate_node_restart(value):
         raise RuntimeError('Node automatic restart count invalid')
     return dict(value)
 
+
+def _validate_guest_restart(value):
+    flags = {'old_process_killed','automatic_restart','guest_boots_preserved','peer_data_preserved',
+             'old_shell_gone','host_processes_preserved'}
+    counters = {'old_pid','new_pid','restarts_before','restarts_after'}
+    if not isinstance(value, dict) or set(value) != flags | counters:
+        raise RuntimeError('Guest restart metadata invalid')
+    if any(value[key] is not True for key in flags) or any(type(value[key]) is not int for key in counters):
+        raise RuntimeError('Guest owner-loss boundary was not verified')
+    if value['old_pid'] <= 0 or value['new_pid'] <= 0 or value['old_pid'] == value['new_pid']:
+        raise RuntimeError('Guest process identity invalid')
+    if value['restarts_before'] < 0 or value['restarts_after'] != value['restarts_before'] + 1:
+        raise RuntimeError('Guest automatic restart count invalid')
+    return dict(value)
+
 def _wait_gateway_attachment(parent_deadline):
     # Conservatively allow any old browser attachment to expire after a relay
     # process loss. This exceeds its 60s lease; crash fixtures use 600s guest idle.
@@ -90,12 +118,15 @@ def _wait_gateway_attachment(parent_deadline):
     return time.monotonic() - start
 
 def run(*, work, origin, ca_file, password, project_id, machine_id, progress, parent_deadline, sql,
-        gateway_crash=False, restart_gateway=None, node_crash=False, restart_node=None):
-    if gateway_crash and node_crash:
+        gateway_crash=False, restart_gateway=None, node_crash=False, restart_node=None,
+        guest_crash=False, restart_guest=None):
+    if sum((gateway_crash, node_crash, guest_crash)) > 1:
         raise RuntimeError('Terminal crash modes are mutually exclusive')
+    if guest_crash and not callable(restart_guest):
+        raise RuntimeError('Guest crash requires an owned restart callback')
     if node_crash and not callable(restart_node):
         raise RuntimeError('Node crash requires an owned restart callback')
-    crash_mode = 'node' if node_crash else 'gateway' if gateway_crash else None
+    crash_mode = 'guest' if guest_crash else 'node' if node_crash else 'gateway' if gateway_crash else None
     if gateway_crash and not callable(restart_gateway):
         raise RuntimeError('Gateway crash requires an owned restart callback')
     client = Path('/opt/agents-cloud-lab/service-split-bin/terminal-relay-client')
@@ -107,7 +138,7 @@ def run(*, work, origin, ca_file, password, project_id, machine_id, progress, pa
     progress.update(scope='authenticated_terminal_websocket', completed=False, stage='starting',
                     browser_ui_verified=False, process_crash_verified=False)
     if crash_mode:
-        progress['scope']='authenticated_terminal_owned_' + crash_mode + '_crash'
+        progress['scope']='authenticated_terminal_guest_owner_loss' if guest_crash else 'authenticated_terminal_owned_' + crash_mode + '_crash'
     proc = subprocess.Popen([str(client)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, bufsize=1)
     # Every process is bounded internally. The caller's existing finally owns VM
@@ -135,7 +166,7 @@ def run(*, work, origin, ca_file, password, project_id, machine_id, progress, pa
             progress['error']='client_exit_without_metadata'
             raise RuntimeError('Terminal relay client exited without metadata')
         value=json.loads(line)
-        value = _validate_metadata(value, gateway_crash, node_crash)
+        value = _validate_metadata(value, gateway_crash, node_crash, guest_crash)
         if value.get('completed') is not True:
             if value.get('error') != 'assertion_failed':
                 raise RuntimeError('Terminal relay fixture error metadata invalid')
@@ -144,17 +175,17 @@ def run(*, work, origin, ca_file, password, project_id, machine_id, progress, pa
         return value
     try:
         proc.stdin.write(json.dumps(dict(Origin=origin,CA=str(ca_file),Password=password,
-                                        Project=project_id,Machine=machine_id,**({'GatewayCrash':True} if gateway_crash else {'NodeCrash':True} if node_crash else {})))+'\n')
+                                        Project=project_id,Machine=machine_id,**({'GatewayCrash':True} if gateway_crash else {'NodeCrash':True} if node_crash else {'GuestCrash':True} if guest_crash else {})))+'\n')
         proc.stdin.flush()
         first = result(120)
         if crash_mode:
-            if first['stage'] != 'mutation_sent_unacknowledged':
+            if first['stage'] != ('guest_ready' if guest_crash else 'mutation_sent_unacknowledged'):
                 raise RuntimeError('Relay crash began at an unexpected phase')
-            progress['mutation_sent_unacknowledged'] = first
+            progress['guest_ready' if guest_crash else 'mutation_sent_unacknowledged'] = first
             progress['stage'] = 'restarting_owned_' + crash_mode
             if parent_deadline-time.monotonic() <= 65:
                 raise RuntimeError('Insufficient time for owned gateway recovery')
-            progress[crash_mode + '_restart'] = _validate_node_restart(restart_node()) if node_crash else _validate_gateway_restart(restart_gateway())
+            progress[crash_mode + '_restart'] = _validate_guest_restart(restart_guest(first['shell_probe_path'])) if guest_crash else _validate_node_restart(restart_node()) if node_crash else _validate_gateway_restart(restart_gateway())
             progress['stage'] = 'awaiting_old_attachment_expiry'
             progress['attachment_expiry_wait_seconds'] = _wait_gateway_attachment(parent_deadline)
             progress['stage'] = 'awaiting_' + crash_mode + '_recovery'

@@ -108,5 +108,50 @@ class NodeCrashMetadataTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 fixture._validate_node_restart(dict(value, **{key:changed}))
 
+
+
+class GuestCrashMetadataTests(unittest.TestCase):
+    def test_probe_path_is_exact_owned_guest_basename(self):
+        path = '/data/guest-crash-' + 'a'*32 + '.pid'
+        value = dict(stage='guest_ready', completed=True, shell_probe_path=path)
+        self.assertEqual(fixture._validate_metadata(value, guest_crash=True), value)
+        for bad in [path+'/extra', path+'\n', '/data/../etc/passwd', '/tmp/guest-crash-'+'a'*32+'.pid', path.replace('a','A'), None]:
+            with self.subTest(path=bad), self.assertRaises(RuntimeError):
+                fixture._validate_metadata(dict(value, shell_probe_path=bad), guest_crash=True)
+        with self.assertRaises(RuntimeError):
+            fixture._validate_metadata(value, node_crash=True)
+
+    def test_recovery_cannot_claim_exact_input_replay(self):
+        value = dict(stage='guest_recovery', completed=True, fresh_epoch=True,
+                     old_terminal_denied=True, explicit_new_terminal=True, no_old_replay=True)
+        self.assertEqual(fixture._validate_metadata(value, guest_crash=True), value)
+        for key, changed in [('fresh_epoch',False),('old_terminal_denied',False),('no_old_replay',False),('outcome','exactly_once'),('same_shell',True)]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                fixture._validate_metadata(dict(value, **{key:changed}), guest_crash=True)
+        for mode in ['gateway_crash','node_crash']:
+            with self.assertRaises(RuntimeError):
+                fixture._validate_metadata(value, **{mode:True})
+
+    def test_owned_guest_restart_schema(self):
+        flags = ['old_process_killed','automatic_restart','guest_boots_preserved','peer_data_preserved','old_shell_gone','host_processes_preserved']
+        value = dict(old_pid=100,new_pid=200,restarts_before=0,restarts_after=1,**{k:True for k in flags})
+        self.assertEqual(fixture._validate_guest_restart(value),value)
+        for key, changed in [('old_pid',True),('new_pid',100),('restarts_after',2),('old_shell_gone',False),('host_processes_preserved',False),('payload','private')]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                fixture._validate_guest_restart(dict(value, **{key:changed}))
+
+    def test_guest_exclusive_callback_failure_and_cold_stages(self):
+        kwargs = dict(work=None,origin=None,ca_file=None,password=None,project_id=None,machine_id=None,progress={},parent_deadline=0,sql=lambda _:self.fail('unexpected SQL'))
+        with self.assertRaisesRegex(RuntimeError,'owned restart callback'):
+            fixture.run(**kwargs,guest_crash=True)
+        for mode in ['gateway_crash','node_crash']:
+            with self.assertRaisesRegex(RuntimeError,'mutually exclusive'):
+                fixture.run(**kwargs,guest_crash=True,**{mode:True})
+        for suffix in ['create','setup','wait_restart','old_terminal','new_terminal','new_shell','wait_cold','cold_incarnation']:
+            value=dict(stage='guest_'+suffix,completed=False,error='assertion_failed')
+            self.assertEqual(fixture._validate_metadata(value,guest_crash=True),value)
+        value=dict(stage='after_restart',completed=True,old_incarnation_denied=True)
+        self.assertEqual(fixture._validate_metadata(value,guest_crash=True),value)
+
 if __name__ == '__main__':
     unittest.main()

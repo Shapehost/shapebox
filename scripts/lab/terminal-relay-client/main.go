@@ -25,6 +25,7 @@ type config struct {
 	Origin, CA, Password, Project, Machine, Email string
 	GatewayCrash                                  bool
 	NodeCrash                                     bool
+	GuestCrash                                    bool
 }
 type client struct {
 	cfg  config
@@ -130,6 +131,10 @@ func main() {
 	defer cancel()
 	fixtureStage = "login"
 	c := login(cfg, ctx)
+	if mode == "guest" {
+		guestCrash(ctx, c, scan)
+		return
+	}
 	if mode != "" {
 		relayCrash(ctx, c, scan, mode)
 		return
@@ -381,8 +386,17 @@ func recoverySequence(value any, pending uint64) bool {
 }
 
 func crashMode(cfg config) (string, error) {
-	if cfg.GatewayCrash && cfg.NodeCrash {
+	count := 0
+	for _, enabled := range []bool{cfg.GatewayCrash, cfg.NodeCrash, cfg.GuestCrash} {
+		if enabled {
+			count++
+		}
+	}
+	if count > 1 {
 		return "", errors.New("crash modes are mutually exclusive")
+	}
+	if cfg.GuestCrash {
+		return "guest", nil
 	}
 	if cfg.NodeCrash {
 		return "node", nil
@@ -391,4 +405,140 @@ func crashMode(cfg config) (string, error) {
 		return "gateway", nil
 	}
 	return "", nil
+}
+
+func guestProbePath(nonce string) string {
+	if len(nonce) != 32 {
+		panic("invalid probe identity")
+	}
+	for _, c := range nonce {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			panic("invalid probe identity")
+		}
+	}
+	return "/data/guest-crash-" + nonce + ".pid"
+}
+func guestCrash(ctx context.Context, c *client, scan *bufio.Scanner) {
+	fixtureStage = "guest_create"
+	base := "/v1/projects/" + c.cfg.Project + "/machines/" + c.cfg.Machine + "/terminals"
+	var random [16]byte
+	_, e := rand.Read(random[:])
+	must(e)
+	nonce := hex.EncodeToString(random[:])
+	probe := guestProbePath(nonce)
+	create := func(key string) string {
+		r := c.request(base, map[string]any{"key": key, "open_spec": map[string]int{"rows": 24, "cols": 80, "idle_timeout_ms": 600000, "max_lifetime_ms": 900000}}, 202)
+		return r["terminal"].(map[string]any)["id"].(string)
+	}
+	attach := func(id string) *websocket.Conn {
+		path := base + "/" + id
+		token := c.request(path+"/tickets", map[string]string{"mode": "control"}, 201)["ticket"].(string)
+		return c.attach(path, token)
+	}
+	oldID := create("guest-old-" + nonce)
+	w := attach(oldID)
+	defer func() { w.CloseNow() }()
+	opened := read(ctx, w)
+	if opened["status"] != "running" || opened["session_id"] != oldID {
+		panic("old shell unavailable")
+	}
+	oldEpoch, validEpoch := guestEpoch(opened["agent_epoch"])
+	if !validEpoch {
+		panic("invalid original epoch")
+	}
+	// No pending mutation is carried across guest-agent ownership loss.
+	prove := func(command, marker string, sequence uint64) {
+		send(ctx, w, map[string]any{"op": "input", "sequence": sequence, "data": []byte(command)})
+		r := read(ctx, w)
+		if r["status"] != "running" || r["next_sequence"] != float64(sequence+1) {
+			panic("shell input unconfirmed")
+		}
+		cursor := uint64(0)
+		deadline := time.Now().Add(15 * time.Second)
+		var output []byte
+		for time.Now().Before(deadline) {
+			send(ctx, w, map[string]any{"op": "read", "cursor": cursor, "max_bytes": 4096})
+			r = read(ctx, w)
+			if r["status"] != "running" {
+				panic("shell read failed")
+			}
+			cursor = uint64(r["next_offset"].(float64))
+			if raw, ok := r["data"].(string); ok {
+				b, _ := json.Marshal(raw)
+				var data []byte
+				must(json.Unmarshal(b, &data))
+				output = append(output, data...)
+			}
+			if bytes.Contains(bytes.ReplaceAll(output, []byte("\r\n"), []byte("\n")), []byte(marker)) {
+				return
+			}
+			if len(output) > 65536 {
+				panic("output bound")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		panic("shell proof absent")
+	}
+	fixtureStage = "guest_setup"
+	prove("stty -echo; test ! -e "+probe+" && printf '%s\\n' $$ > "+probe+" && printf '\\122\\105\\101\\104\\131\\012'\n", "READY\n", uint64(opened["next_sequence"].(float64)))
+	w.CloseNow()
+	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"stage": "guest_ready", "completed": true, "shell_probe_path": probe}))
+	fixtureStage = "guest_wait_restart"
+	waitSignal(ctx, scan, "guest-restarted")
+	fixtureStage = "guest_old_terminal"
+	w = attach(oldID)
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_, _, denied := w.Read(short)
+	timedOut := short.Err() != nil
+	cancel()
+	w.CloseNow()
+	if denied == nil || timedOut {
+		panic("old terminal not promptly denied")
+	}
+	fixtureStage = "guest_new_terminal"
+	newID := create("guest-new-" + nonce)
+	if newID == oldID {
+		panic("terminal identity reused")
+	}
+	w = attach(newID)
+	opened = read(ctx, w)
+	newEpoch, validEpoch := guestEpoch(opened["agent_epoch"])
+	if opened["status"] != "running" || opened["session_id"] != newID || !validEpoch || newEpoch == oldEpoch {
+		panic("guest epoch not replaced")
+	}
+	fixtureStage = "guest_new_shell"
+	prove("stty -echo; printf '\\116\\105\\127\\012'\n", "NEW\n", uint64(opened["next_sequence"].(float64)))
+	send(ctx, w, map[string]string{"op": "close"})
+	closed := read(ctx, w)
+	if closed["status"] != "closed" {
+		panic("new shell close unconfirmed")
+	}
+	w.CloseNow()
+	fmt.Println(`{"stage":"guest_recovery","completed":true,"fresh_epoch":true,"old_terminal_denied":true,"explicit_new_terminal":true,"no_old_replay":true}`)
+	fixtureStage = "guest_wait_cold"
+	waitSignal(ctx, scan, "restart-complete")
+	fixtureStage = "guest_cold_incarnation"
+	r, e := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.Origin+base+"/"+oldID, nil)
+	must(e)
+	r.Header.Set("Origin", c.cfg.Origin)
+	response, e := c.http.Do(r)
+	must(e)
+	defer response.Body.Close()
+	if response.StatusCode != 409 {
+		panic("old incarnation accepted")
+	}
+	fmt.Println(`{"stage":"after_restart","completed":true,"old_incarnation_denied":true}`)
+}
+
+func guestEpoch(value any) (string, bool) {
+	s, ok := value.(string)
+	if !ok || len(s) != 32 {
+		return "", false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return "", false
+		}
+	}
+	return s, true
 }
