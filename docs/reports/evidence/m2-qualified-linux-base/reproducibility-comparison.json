@@ -1,0 +1,15 @@
+{
+  "builds": [
+    "candidate-LPSbFy2r",
+    "candidate-eKrRQUlY"
+  ],
+  "scope": "two_independent_builds_on_pinned_lab_toolchain",
+  "root_equal": true,
+  "data_equal": true,
+  "root_sha256": "28d5b7add78dee23a9dedd18e9ee495f0f2ac489166a5bc414bccd2b824ca355",
+  "data_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+  "builder_equal": true,
+  "normalizer_equal": true,
+  "guest_agent_equal": true,
+  "packages_equal": true
+}

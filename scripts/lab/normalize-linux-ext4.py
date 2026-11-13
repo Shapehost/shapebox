@@ -164,7 +164,7 @@ def main():
     selected = []
     masks = [(1024 + 48, 4), (1024 + 376, 8), (1024 + 1020, 4)]
     # Explicitly permit only documented write accounting in the primary SB.
-    inode_masks = ((12, 4), (124, 2), (130, 2), (132, 4), (144, 8))
+    inode_masks = ((8, 8), (124, 2), (130, 2), (132, 4), (140, 12))
     for number, used in sorted(allocation.items()):
         if not used or (number != 2 and number < g['first']):
             continue
@@ -181,7 +181,8 @@ def main():
     with commands.open('x') as f:
         f.write(f'set_current_time @{EPOCH}\n')
         for number, _ in selected:
-            for field, value in (('ctime_extra', '0'), ('ctime', '@' + str(EPOCH)),
+            for field, value in (('atime_extra', '0'), ('atime', '@' + str(EPOCH)),
+                                 ('ctime_extra', '0'), ('ctime', '@' + str(EPOCH)),
                                  ('crtime_extra', '0'), ('crtime', '@' + str(EPOCH))):
                 f.write(f'set_inode_field <{number}> {field} {value}\n')
     out, err = command([tools['debugfs'], '-w', '-f', str(commands), str(image)])
@@ -189,7 +190,9 @@ def main():
     require(re.fullmatch(r'debugfs 1\.47\.0[^\n]*\n?', err), 'unexpected debugfs write diagnostic')
     for _, offset in selected:
         value = read_inode(image, offset)
-        require(struct.unpack_from('<I', value, 12)[0] == EPOCH and
+        require(struct.unpack_from('<I', value, 8)[0] == EPOCH and
+                struct.unpack_from('<I', value, 140)[0] == 0 and
+                struct.unpack_from('<I', value, 12)[0] == EPOCH and
                 struct.unpack_from('<I', value, 132)[0] == 0 and
                 struct.unpack_from('<I', value, 144)[0] == EPOCH and
                 struct.unpack_from('<I', value, 148)[0] == 0, 'inode time readback mismatch')

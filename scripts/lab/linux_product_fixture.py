@@ -125,12 +125,19 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(login.returncode==0,'Candidate CLI login failed')
     exec_ids=[]
     progress['exec_ids']=exec_ids
+    progress['exec_attempts']=[]
     def execute(argv, timeout=30000):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
-        done=subprocess.run([str(vmctl),'user','exec',*common,'--project',project,'--machine',mid,'--command-stdin','--request','candidate-'+secrets.token_hex(8),'--wait=true','--interval','1s','--timeout','120s'],input=json.dumps(payload).encode(),capture_output=True,timeout=125)
+        request_key='candidate-'+secrets.token_hex(8)
+        attempt={'sequence':len(progress['exec_attempts'])+1,'request_key':request_key}
+        progress['exec_attempts'].append(attempt)
+        done=subprocess.run([str(vmctl),'user','exec',*common,'--project',project,'--machine',mid,'--command-stdin','--request',request_key,'--wait=true','--interval','1s','--timeout','120s'],input=json.dumps(payload).encode(),capture_output=True,timeout=125)
+        attempt['cli_exit_code']=done.returncode
         check(done.returncode==0,'Candidate CLI exec failed; no automatic retry')
-        row=json.loads(done.stdout);r=row.get('result') or {};check(row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'),'Candidate command incomplete or unknown; no automatic retry')
+        row=json.loads(done.stdout);r=row.get('result') or {}
+        attempt.update(exec_id=row.get('id'),status=row.get('status'),exit_code=r.get('exit_code'),timed_out=r.get('timed_out'),truncated=r.get('truncated'))
+        check(row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'),'Candidate command incomplete or unknown; no automatic retry')
         exec_ids.append(row['id']);return base64.b64decode(r.get('stdout',''),validate=True).decode()
     before_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
     execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi; apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::https::Timeout=8 update >/tmp/candidate-apt-update.log 2>&1'])
