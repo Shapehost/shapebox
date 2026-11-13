@@ -63,11 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash and node crash modes are mutually exclusive')
+    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(1800 if helper_crash_recovery else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -285,6 +285,43 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
     progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
     execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
+    if helper_crash_recovery:
+        check(callable(recover_helper),'Owned helper crash callback missing')
+        progress.update(stage='helper_crash_recovery',helper_crash_recovery={'completed':False,'stage':'stop_intents'})
+        recovery=progress['helper_crash_recovery']
+        command('systemctl','stop','agents-cloud-node.service')
+        for machine_id in (mid,peer_id):
+            check(request(endpoint+'/'+machine_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Pre-crash stop intent rejected')
+        recovery['stop_intents_submitted']=True
+        recover_helper(progress['runtime_ownership'][:2],recovery,deadline)
+        # Root recovery changes only host ownership. Existing CP Stop intents
+        # must still reconcile normally; no database-state edits substitute.
+        sql("DO $$ BEGIN IF (SELECT count(*) FROM machine_reservations WHERE released_at IS NULL) <> 2 THEN RAISE EXCEPTION 'recovery released machine reservation'; END IF; END $$")
+        command('systemctl','start','agents-cloud-node.service')
+        stopped_first=wait(lambda:state('stopped'),'Recovered first stop did not reconcile')
+        stopped_peer=wait(lambda:state('stopped',peer_id),'Recovered peer stop did not reconcile')
+        check(stopped_first['generation']==first['generation'] and stopped_peer['generation']==peer_first['generation'],'Recovery changed machine generation before explicit start')
+        recovery['stop_intents_completed']=True
+        from helper_crash_fixture import requalify
+        qualification=requalify(command=command,identity_path=identity_path,wait=wait,request=request,progress=recovery)
+        generation=qualification['receipt']['host_generation']
+        check(generation['runtime_profile_sha256']==SHAPE_SHA and generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Recovered qualification changed candidate artifact tuple')
+        for machine_id in (mid,peer_id):
+            check(request(endpoint+'/'+machine_id+'/start',{'key':secrets.token_hex(16)})[0]==202,'Explicit recovered cold start rejected')
+        recovered_first=wait(lambda:state('running'),'Recovered first guest did not cold start')
+        recovered_peer=wait(lambda:state('running',peer_id),'Recovered peer did not cold start')
+        check(recovered_first['generation']==first['generation']+1 and recovered_peer['generation']==peer_first['generation']+1,'Recovered explicit start generation differs')
+        recovered_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
+        recovered_peer_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()
+        check(recovered_boot!=before_boot and recovered_peer_boot!=peer_boot and recovered_boot!=recovered_peer_boot,'Helper-loss recovery adopted an old guest boot')
+        check(execute(read_markers)==marker*2 and execute(read_markers,machine_id=peer_id)==peer_marker*2,'Helper-loss recovery changed retained markers')
+        check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Helper-loss recovery lost installed package')
+        recovery.update(completed=True,stage='cold_starts_verified',explicit_cold_starts=True,old_boots_not_adopted=True,root_data_preserved=True,peer_data_preserved=True,package_preserved=True,retained_reservations=True,initial_generations=[first['generation'],peer_first['generation']],recovered_generations=[recovered_first['generation'],recovered_peer['generation']])
+        first,peer_first=recovered_first,recovered_peer
+        before_boot,peer_boot=recovered_boot,recovered_peer_boot
+        for machine in (first,peer_first):
+            record=json.loads((roots/machine['operation_id']/'persistent'/(machine['current_operation_id']+'.started.json')).read_text())
+            progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],machine,record))
     progress.update(markers_written=True,stage='cold_restart')
     check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
     verify_peer('first_stop')

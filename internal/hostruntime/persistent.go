@@ -318,6 +318,11 @@ func (m *PersistentManager) releaseLock() {
 	}
 }
 func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
+	return m.historyForRecovery("")
+}
+
+// Only explicit stopped recovery may exempt one selected unfinished operation.
+func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]PersistentStatus, error) {
 	dir := filepath.Join(m.p.Workspace, "persistent")
 	records := map[string]PersistentStatus{}
 	st, e := os.Lstat(dir)
@@ -383,7 +388,7 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 		ownedActive = m.active.OperationID
 	}
 	for id, i := range intents {
-		if id == ownedActive {
+		if id == ownedActive || id == recoverID {
 			continue
 		}
 		r, ok := records[id]
@@ -395,7 +400,7 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 		if _, ok := intents[id]; !ok {
 			return nil, ErrRecoveryRequired
 		}
-		if _, ok := records[id]; !ok && id != ownedActive {
+		if _, ok := records[id]; !ok && id != ownedActive && id != recoverID {
 			return nil, ErrRecoveryRequired
 		}
 	}

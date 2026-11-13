@@ -276,6 +276,23 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		json.NewEncoder(w).Encode(ProbeResponse{Version: ProtocolVersion, Scope: ProbeScope, Ready: false, Snapshot: snapshot})
 	})
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 130 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return serveCtx }}
+	if len(runtimes) > 0 && runtimes[0] != nil {
+		if recovery, ok := runtimes[0].manager.(operatorRecoveryRuntime); ok {
+			stopRecovery, e := startOperatorRecovery(serveCtx, c, recovery, func() (func(), bool) {
+				admission.Lock()
+				defer admission.Unlock()
+				if shuttingDown {
+					return nil, false
+				}
+				handlers.Add(1)
+				return handlers.Done, true
+			})
+			if e != nil {
+				return e
+			}
+			defer stopRecovery()
+		}
+	}
 	if err = notifyReady(); err != nil {
 		return err
 	}
