@@ -84,7 +84,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 		return empty, false, ErrConflict
 	}
 	var refs bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_restore_references WHERE snapshot_id=$1 AND released_at IS NULL)`, snapshot).Scan(&refs); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_restore_references WHERE snapshot_id=$1 AND released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_transfer_references WHERE snapshot_id=$1 AND released_at IS NULL)`, snapshot).Scan(&refs); e != nil {
 		return empty, false, e
 	}
 	if refs {
@@ -127,7 +127,7 @@ func snapshotAuthority(ctx context.Context, tx *sql.Tx, o SnapshotOperation, r S
 			return ErrConflict
 		}
 		var refs bool
-		if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_restore_references WHERE snapshot_id=$1 AND released_at IS NULL)`, r.ID).Scan(&refs); e != nil {
+		if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_restore_references WHERE snapshot_id=$1 AND released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_transfer_references WHERE snapshot_id=$1 AND released_at IS NULL)`, r.ID).Scan(&refs); e != nil {
 			return e
 		}
 		if refs {
