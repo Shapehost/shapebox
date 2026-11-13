@@ -52,6 +52,7 @@ StartLimitBurst=5
 [Service]
 Type=notify
 NotifyAccess=main
+Delegate=cpu memory pids
 User=root
 Group=61002
 ExecStart=BINARY helper --config /etc/agents-cloud-services/helper.json

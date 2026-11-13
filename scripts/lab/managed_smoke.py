@@ -25,17 +25,15 @@ class ManagedSmoke:
         self.evidence={}
         self.network_before=network_state() if restricted_network else None
         self.root=Path('/var/lib/agents-cloud/runs')/('managed-'+ident)
-        self.cgroup=Path('/sys/fs/cgroup/agents-cloud-helper-smoke')
+        self.cgroup_root=Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service')
+        self.cgroup=self.cgroup_root/'smoke'
         self.owned=False;self.cg_owned=False
         self.guest=guest
     def prepare(self):
-        require(not self.root.exists() and not self.cgroup.exists(),'Runtime fixture already exists')
-        require({'cpu','memory','pids'}.issubset(set(Path('/sys/fs/cgroup/cgroup.subtree_control').read_text().split())),'VM parent cgroup controllers require prior provisioning')
+        require(not self.root.exists(),'Runtime fixture already exists')
         require(shutil.disk_usage(self.root.parent).free>4*1024**3,'Insufficient runtime space')
         require(digest('/usr/bin/busybox')==BUSYBOX_SHA,'BusyBox pin mismatch')
         self.root.mkdir(mode=0o700);self.owned=True
-        self.cgroup.mkdir();self.cg_owned=True
-        (self.cgroup/'cgroup.subtree_control').write_text('+cpu +memory +pids')
         tree=self.root/'tree'
         for name in ['bin','dev','proc','sys','data','etc']:(tree/name).mkdir(parents=True)
         shutil.copyfile('/usr/bin/busybox',tree/'bin/busybox');(tree/'bin/busybox').chmod(0o755)
@@ -56,7 +54,7 @@ class ManagedSmoke:
         def artifact(path):return {'path':str(path),'sha256':digest(path)}
         kernel=Path('/var/lib/agents-cloud/artifacts/vmlinux-6.1.155')
         require(digest(kernel)=='e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2','Kernel pin mismatch')
-        self.profile={'version':1,'workspace':str(workspace),'uid':61001,'gid':61001,'firecracker':artifact(self.root/'firecracker-v1.16.0-x86_64'),'jailer':artifact(self.root/'jailer-v1.16.0-x86_64'),'kernel':artifact(kernel),'rootfs':artifact(self.root/'root.ext4'),'data_disk':artifact(self.root/'data.ext4')}
+        self.profile={'version':1,'cgroup_root':str(self.cgroup_root),'workspace':str(workspace),'uid':61001,'gid':61001,'firecracker':artifact(self.root/'firecracker-v1.16.0-x86_64'),'jailer':artifact(self.root/'jailer-v1.16.0-x86_64'),'kernel':artifact(kernel),'rootfs':artifact(self.root/'root.ext4'),'data_disk':artifact(self.root/'data.ext4')}
         if self.restricted_network:self.profile['restricted_network']=True
         path=self.root/'profile.json';path.write_text(json.dumps(self.profile));path.chmod(0o600)
         return str(path)
@@ -97,8 +95,21 @@ class ManagedSmoke:
         command('systemctl','start','agents-cloud-helper.service')
         deadline=time.monotonic()+10
         while not Path(endpoint).exists():require(time.monotonic()<deadline,'Helper restart socket missing');time.sleep(.05)
+        # A restarted systemd service has a new delegated cgroup identity. Run
+        # must reject the old smoke generation; historical retrieval uses the
+        # separate read-only inspect endpoint, never a new execution attempt.
+        delegated=self.cgroup_root.stat()
+        prior_generation=canceled_receipt['host_generation']
+        require((delegated.st_dev,delegated.st_ino)!=(prior_generation['cgroup_device'],prior_generation['cgroup_inode']),'Delegated service restart did not change generation identity')
+        journal=self.root/'runtime/operations'
+        restart_journal={p.name:digest(p) for p in journal.iterdir()}
         failed=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',canceled)
-        require(failed.returncode!=0 and json.loads(failed.stdout)['receipt']==canceled_receipt,'Failed receipt not replayed after service restart')
+        require(failed.returncode!=0 and not failed.stdout.strip() and b'helper probe rejected' in failed.stderr,'Stale-generation smoke run returned execution evidence')
+        historical=as_agent(str(binary),'smoke-inspect','--helper-socket',endpoint,'--operation-id',canceled)
+        require(historical.returncode==0,'Historical canceled receipt inspection failed')
+        require(json.loads(historical.stdout)['receipt']==canceled_receipt,'Historical canceled receipt changed after delegated restart')
+        require({p.name:digest(p) for p in journal.iterdir()}==restart_journal,'Stale run or historical lookup changed journal')
+        require(not (self.cgroup/canceled).exists(),'Stale smoke run recreated runtime cgroup')
         inspection={}
         if inspect:
             journal=self.root/'runtime/operations'
@@ -130,14 +141,14 @@ class ManagedSmoke:
             finally:marker.unlink()
             require(journal_hashes()==before,'Inspection changed historical evidence')
             inspection={'success_and_failed_receipts_exact':True,'missing_did_not_allocate':True,'artifact_drift_restart_lookup':True,'drifted_launch_denied':True,'malformed_journal_denied':True,'journal_unchanged':True}
-        return {'inspection':inspection,'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
+        return {'inspection':inspection,'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'restart_replay_scope':'historical_inspection_only','stale_generation_run_denied':True,'restart_journal_unchanged':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
     def cleanup(self,report):
         if not self.owned:return
         operations=self.root/'runtime/operations'
         if operations.exists():shutil.copytree(operations,report/'runtime-operations')
         for runs in (self.root/'runtime/runs',self.root/'runtime/qualification/runs'):
             require(not runs.exists() or not list(runs.iterdir()),'Runtime ownership unresolved; retaining fixture')
-        if self.cg_owned:self.cgroup.rmdir()
+        if self.cgroup.exists():require(not any(p.is_dir() for p in self.cgroup.iterdir()),'Delegated smoke child remains; retaining fixture')
         if self.network_before is not None:
             require(network_state()==self.network_before,"Lab networking changed after runtime cleanup; retaining fixture")
         shutil.rmtree(self.root)

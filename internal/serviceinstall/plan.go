@@ -120,8 +120,12 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 	}
 	p = Plan{Version: 1, CreatedAt: time.Now().UTC(), Config: c, Snapshot: s, Agent: base.Agent, NodeConfig: Pin{base.NodeConfigSource, base.NodeConfigSHA256}, ServerCA: Pin{base.ServerCA.Path, base.ServerCA.SHA256}, NodeCA: Pin{base.NodeCA.Path, base.NodeCA.SHA256}, HelperPreflight: preflight, Account: account}
 	if c.SmokeProfileFile != "" {
-		if _, e = hostruntime.LoadProfile(c.SmokeProfileFile); e != nil {
-			return p, e
+		profile, loadErr := hostruntime.LoadProfile(c.SmokeProfileFile)
+		if loadErr != nil {
+			return p, loadErr
+		}
+		if profile.CgroupRoot != hostruntime.DelegatedCgroupRoot {
+			return p, errors.New("new runtime installation requires delegated cgroup profile")
 		}
 		pin, e := pinPrivate(c.SmokeProfileFile)
 		if e != nil {

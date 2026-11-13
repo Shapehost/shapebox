@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 )
 
@@ -33,6 +34,15 @@ func helperCommand(args []string, out io.Writer) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if cfg.SmokeProfileFile != "" {
+			profile, e := hostruntime.LoadProfileForInspection(cfg.SmokeProfileFile)
+			if e != nil {
+				return e
+			}
+			if e = hostruntime.PrepareDelegatedCgroups(ctx, profile); e != nil {
+				return e
+			}
+		}
 		return localhelper.Serve(ctx, cfg)
 	}
 	if args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence" {

@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-const cgroupParent = "/sys/fs/cgroup/agents-cloud-helper-smoke"
-
 type LinuxRunner struct{}
 
 func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence Evidence, runErr error) {
@@ -30,6 +28,9 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	if b, e := hex.DecodeString(id); e != nil || len(b) != 16 || strings.ToLower(id) != id {
 		return evidence, errors.New("invalid operation id")
 	}
+	if _, _, e := verifyDelegatedCgroups(ctx, p); e != nil {
+		return evidence, e
+	}
 	controllers, err := os.ReadFile(cgroupParent + "/cgroup.subtree_control")
 	if err != nil {
 		return evidence, errors.New("reserved delegated cgroup parent required")
@@ -40,6 +41,9 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		}
 	}
 	cg := filepath.Join(cgroupParent, id)
+	if e := absent(cg); e != nil {
+		return evidence, e
+	}
 	namespace := "ac-smoke-" + id
 	if p.qualificationNetwork {
 		namespace = "ac-qualification-" + id
@@ -68,6 +72,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	var network *smokeNetwork
 	var poolNetwork *PersistentNetwork
 	processStarted := false
+	cgOwned := false
 	serial := &serialBound{}
 	defer func() {
 		clean := true
@@ -130,7 +135,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 					clean = false
 				}
 			}
-			if e := os.Remove(cg); e != nil && !os.IsNotExist(e) {
+			if cgOwned {
+				if e := os.Remove(cg); e != nil && !os.IsNotExist(e) {
+					clean = false
+				}
+			} else if _, e := os.Lstat(cg); !os.IsNotExist(e) {
 				clean = false
 			}
 			if clean && evidence.Storage != nil && evidence.Storage.RootImageCloned && evidence.Storage.DataImageCloned {
@@ -215,12 +224,23 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			return evidence, err
 		}
 	}
-	command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", jailBase, "--netns", nsPath, "--cgroup-version", "2", "--parent-cgroup", "agents-cloud-helper-smoke", "--cgroup", "memory.max=805306368", "--cgroup", "cpu.max=100000 100000", "--cgroup", "pids.max=64", "--", "--api-sock", "/api.socket")
+	command = exec.Command(jailer, "--id", id, "--exec-file", fc, "--uid", strconv.FormatUint(uint64(p.UID), 10), "--gid", strconv.FormatUint(uint64(p.GID), 10), "--chroot-base-dir", jailBase, "--netns", nsPath, "--", "--api-sock", "/api.socket")
 	command.Stdout = serial
 	command.Stderr = serial
 	command.Env = []string{}
 	command.WaitDelay = time.Second
-	if err = command.Start(); err != nil {
+	cgFile, created, e := createRuntimeCgroup(cgroupParent, id)
+	cgOwned = created
+	if e != nil {
+		return evidence, e
+	}
+	if e = bindRuntimeCgroup(command, cgFile); e != nil {
+		cgFile.Close()
+		return evidence, e
+	}
+	err = command.Start()
+	cgFile.Close()
+	if err != nil {
 		return evidence, err
 	}
 	processStarted = true

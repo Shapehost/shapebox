@@ -11,6 +11,7 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Profile struct {
+	CgroupRoot            string `json:"cgroup_root,omitempty"`
 	PersistentNetworkMode string `json:"persistent_network_mode,omitempty"`
 	networkWorkspace      string
 	qualificationNetwork  bool

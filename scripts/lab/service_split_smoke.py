@@ -256,6 +256,21 @@ def main():
         finally:sentinel.unlink();foreign.rmdir()
         applied = True
         command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
+        if runtime_fixture is not None:
+            delegated=runtime_fixture.cgroup_root
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and not (delegated/'persistent').is_dir():time.sleep(.1)
+            observed={}
+            for name in ('','smoke','persistent'):
+                path=delegated/name
+                require(path.is_dir(),'Delegated cgroup path missing')
+                controllers=set((path/'cgroup.subtree_control').read_text().split())
+                require({'cpu','memory','pids'}.issubset(controllers),'Delegated controllers missing')
+                observed[name or 'root']=sorted(controllers)
+            control_group=subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=ControlGroup','--value'],text=True,timeout=10).strip()
+            require(str(delegated)=='/sys/fs/cgroup'+control_group,'Systemd delegated path mismatch')
+            require(not (delegated/'cgroup.procs').read_text().strip(),'Delegated root contains processes')
+            result['delegated_cgroups']={'root':str(delegated),'controllers':observed,'control_group':control_group,'harness_root_controller_writes':False}
         result['plan_sha256'] = plan['plan_sha256']
         result['unit_sha256'] = hashlib.sha256(unit_path.read_bytes()).hexdigest()
         def unit_pid():
@@ -346,6 +361,54 @@ def main():
             require(inventory['nodes'][0]['linux_smoke_current'],'Restart lost current qualification')
             result['automatic_qualification_restart_preserved']=True
 
+        def recover_delegated_qualification(reason):
+            # systemd recreates the service cgroup on helper restart. Its inode
+            # is generation evidence, so old qualification must never authorize
+            # new work in the replacement delegation. Recover only while empty.
+            state_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
+            prior=json.loads(state_path.read_text()).get('qualification',{})
+            original=unit_path.read_text()
+            recovery=original.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+            require(recovery!=original,'Delegation recovery command replacement failed')
+            command('systemctl','stop','agents-cloud-node.service')
+            try:
+                unit_path.write_text(recovery);command('systemctl','daemon-reload')
+                command('systemctl','reset-failed','agents-cloud-node.service',check=False)
+                command('systemctl','start','agents-cloud-node.service')
+            finally:
+                command('systemctl','stop','agents-cloud-node.service',check=False)
+                unit_path.write_text(original);command('systemctl','daemon-reload')
+            require(not json.loads(state_path.read_text()).get('qualification'),'Delegation qualification recovery incomplete')
+            command('systemctl','start','agents-cloud-node.service')
+            deadline=time.monotonic()+90
+            while time.monotonic()<deadline:
+                current=json.loads(state_path.read_text())
+                qualification=current.get('qualification',{})
+                if qualification.get('accepted'):
+                    code,nodes=request('/v1/nodes')
+                    if code==200 and nodes['nodes'][0]['linux_smoke_current']:break
+                time.sleep(.25)
+            else:raise RuntimeError('Replacement delegation qualification failed')
+            require(qualification['key']!=prior.get('key'),'Replacement delegation reused qualification identity')
+            require(qualification['generation']!=prior.get('generation'),'Helper restart did not change delegated generation')
+            result.setdefault('delegated_generation_recovery',[]).append({'reason':reason,'prior_generation':prior.get('generation'),'generation':qualification['generation'],'fresh_challenge':True})
+            command('systemctl','stop','agents-cloud-node.service')
+            return current
+
+        if options.persistent_runtime:
+            # Install trust before admitting immutable start commands. Restarting
+            # afterward would correctly invalidate their generation binding.
+            pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'])
+            require(len(pub)==44,'Unexpected Ed25519 public key encoding')
+            private('runtime-trust.json',json.dumps({'node_id':identity['node_id'],'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}))
+            persistent_helper_config=Path('/etc/agents-cloud-services/helper.json')
+            persistent_helper_original=persistent_helper_config.read_bytes()
+            helper_cfg=json.loads(persistent_helper_original);helper_cfg['runtime_trust_file']=str(work/'runtime-trust.json')
+            persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
+            command('systemctl','stop','agents-cloud-node.service')
+            command('systemctl','restart','agents-cloud-helper.service')
+            identity=recover_delegated_qualification('runtime trust configuration before admission')
+
         if options.readiness_policy:
             approval={'pool':inventory['nodes'][0]['pool'],'key':secrets.token_hex(16),
                       'artifacts':identity['qualification']['receipt']['host_generation']['artifacts']}
@@ -435,17 +498,9 @@ def main():
                 require(status==200 and all(m['observed_state']=='pending' for m in pending['machines']),'Delivery marked runtime running')
                 result['command_delivery']={'first_command':first_command,'first_receipt':first_receipt,'commands_received':2,'lost_poll_reply_replayed':True,'lost_ack_reply_recovered':True,'server_and_client_restart_preserved':True,'empty_poll_preserved_inbox':True,'observed_pending':True,'executed':False}
             if options.persistent_runtime:
-                pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'])
-                require(len(pub)==44,'Unexpected Ed25519 public key encoding')
-                private('runtime-trust.json',json.dumps({'node_id':node_id,'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}))
-                persistent_cgroup=Path('/sys/fs/cgroup/agents-cloud-helper-persistent')
-                require(not persistent_cgroup.exists(),'Persistent cgroup parent already exists')
-                persistent_cgroup.mkdir();(persistent_cgroup/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-                persistent_helper_config=Path('/etc/agents-cloud-services/helper.json')
-                persistent_helper_original=persistent_helper_config.read_bytes()
-                helper_cfg=json.loads(persistent_helper_original);helper_cfg['runtime_trust_file']=str(work/'runtime-trust.json')
-                persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
-                command('systemctl','restart','agents-cloud-helper.service')
+                persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
+                require(persistent_cgroup.is_dir(),'Delegated persistent parent missing')
+                require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Delegated persistent parent occupied')
                 def runtime_once(action,operation):
                     run_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-'+action+' --operation '+operation+' ').replace('Restart=on-failure','Restart=no')
                     try:
@@ -545,6 +600,7 @@ def main():
                 if options.runtime_reconciliation:
                     result['runtime_reconciliation']['stopped_inventory']=stopped_inventory
                     result['runtime_reconciliation']['durable_report_files']={p.name:json.loads(p.read_text()) for p in Path('/var/lib/agents-cloud/service-agent/runtime-reports').glob('*.json')}
+                recover_delegated_qualification('helper shutdown after historical runtime replay')
                 if options.machine_deletion:
                     deleted=[]
                     for item in stopped_inventory['machines']:
@@ -752,6 +808,7 @@ def main():
                                 helper_cfg['runtime_capacity']={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':1536,'disk_mib':3072}
                                 persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
                                 command('systemctl','restart','agents-cloud-helper.service')
+                                recover_delegated_qualification('fleet capacity configuration while empty')
                                 require(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':1536,'disk_mib':3072,'maintenance':False},admin=True)[0]==204,'Concurrent capacity failed')
                                 network_spec=dict(spec);network_spec.update(name='lab-networked-linux',network_mode='restricted_ipv4_egress')
                                 code,network_template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':network_spec},admin=True)
@@ -902,6 +959,7 @@ def main():
                 shutil.copytree(runtime_dir,report/'persistent-runtime-journal')
                 persistent_helper_config.write_bytes(persistent_helper_original)
                 command('systemctl','restart','agents-cloud-helper.service')
+                recover_delegated_qualification('restore inventory helper before policy revocation')
             require(request(endpoint+'/'+policy['id']+'/revoke',{},admin=True)[0]==204,'Policy revoke failed')
             status,demoted=request('/v1/nodes')
             require(status==200 and demoted['nodes'][0]['state']=='Validating' and demoted['nodes'][0]['linux_smoke_current'],'Policy revoke did not immediately demote')
@@ -1035,6 +1093,13 @@ def main():
             require(status==200 and not inventory['nodes'][0]['linux_smoke_current'],'Old qualification remained current')
             expected_sequence=5
             result['qualification']={'challenge':challenge,'receipt':qualified_receipt,'accepted':accepted,'restart_replay_verified':True,'generation_reversion_invalidated':True}
+        # Requalification can legitimately advance inventory after the earlier
+        # lifecycle checkpoint. The agent is stopped; bind the denial probe to
+        # its current server-side sequence, then require no subsequent change.
+        status, before_revoke = request('/v1/nodes')
+        require(status == 200 and len(before_revoke.get('nodes', [])) == 1 and before_revoke['nodes'][0]['id'] == node_id and before_revoke['nodes'][0]['state'] != 'Revoked', 'Pre-revocation inventory unavailable')
+        expected_sequence = before_revoke['nodes'][0]['sequence']
+        result['pre_revocation_sequence'] = expected_sequence
         require(request('/v1/nodes/' + node_id + '/revoke', {}, admin=True)[0] == 204, 'Node revoke failed')
         status, _ = request('/v1/nodes/heartbeat', {'sequence': expected_sequence+1, 'capabilities': {}}, opener=revoked)
         require(status == 403, 'Revoked certificate was not denied by database policy')
@@ -1056,6 +1121,11 @@ def main():
             if journal.exists():shutil.copytree(journal,report/'install-journal')
             try:
                 command('systemctl','stop','agents-cloud-node.service',check=False)
+                if result.get('passed') and runtime_fixture is not None:
+                    for name in ('smoke','persistent'):
+                        path=runtime_fixture.cgroup_root/name
+                        require(path.is_dir() and not any(p.is_dir() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
+                    result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
                 command('systemctl','stop','agents-cloud-helper.service',check=False)
                 if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
                 for unit in [unit_path,helper_unit]:
@@ -1081,9 +1151,9 @@ def main():
             except BaseException as error:failures.append(str(error))
         if persistent_cgroup is not None:
             try:
-                require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
+                require(not persistent_cgroup.exists() or not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
                 require(not any(p.name.startswith(('ac-persistent-','ac-qualification-')) for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
-                persistent_cgroup.rmdir()
+                # The delegated unit subtree is owned and removed by systemd, never this fixture.
             except BaseException as error:
                 persistent_runtime_safe=False;failures.append(str(error))
         if runtime_fixture is not None:

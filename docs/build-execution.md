@@ -1,6 +1,6 @@
 # Persistent build execution
 
-Updated 11 November 2026. The user requested a subagent swarm to build the documented project through a working solution, with a coordinator keeping progress and gates explicit. This queue complements the [milestone tracker](implementation-tracker.md); it does not replace the source plan or declare the product ready.
+Updated 13 November 2026. The user requested a subagent swarm to build the documented project through a working solution, with a coordinator keeping progress and gates explicit. This queue complements the [milestone tracker](implementation-tracker.md); it does not replace the source plan or declare the product ready.
 
 ## Current verified state
 
@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Subsequent bounded M2 increments include lifecycle reconciliation, cold restart, running deletion, two concurrent networked guests and authenticated browser/CLI access. Full milestone acceptance remains incomplete.
 
-Current branch: `codex/authenticated-guest-exec`. Active-fleet qualification PR #43 merged `7df73c`, with final revision `611263c` reviewed. Its two-renewal lab acceptance is retained in the [qualification report](reports/m2-active-fleet-qualification-2026-11-11.md). The shared guest-exec command/grant and owned durable helper executor passed actual two-guest acceptance in `150186a19f4c`, with cleanup and 285 matching source hashes. [Report](reports/m3-guest-exec-helper-2026-11-11.md). Public control-plane admission, node delivery and authenticated CLI execution remain the next vertical slice. The report retains setup/test failures and the parent service discrepancy; broad milestone gates stay open.
+Current branch: `codex/delegated-runtime-cgroups`. PR #44's owned helper guest exec is merged and verified separately from public execution. Draft PR #45 adds authenticated HTTP/node/CLI execution; local tests and exact code review passed, actual acceptance remains pending. Delegated full run `3a79cf72f1d2` passed with cleanup; second consecutive full run `b556d0514c39` also passed with cleanup. Repeated delegated-runtime acceptance is verified; reboot persistence and broader gates remain open. Two concurrent restricted-network guests and active-fleet renewals have already passed bounded prior acceptance; the runtime is no longer limited to one no-NIC guest.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The earlier reconciliation comparison at 11 November 07:44:44Z observed five of eight historical baseline containers, 52 of 55 services and differing firewall rules; cause was not attributed. The later concurrent-runtime comparison at 09:15–10:36 preserved its current seven containers, 53 baseline services and firewall. These are separate observation windows, not a claim that the older baseline was restored.
 
@@ -29,7 +29,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 |---|---|---|
 | 1 — verified bounded scope | Active-fleet qualification renewal | Two real renewal boundaries with both peers preserved, reserved capacity, honest generation binding, recovery, cleanup and source-bound evidence |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
-| 3 — active foundation | Authenticated bounded guest execution | Dedicated command/grant and owned durable helper executor first; then project-authorized admission, node delivery, private expiring results and CLI acceptance |
+| 3 — active validation | Delegated installation and authenticated public guest execution | Repeated delegated-service passes without manual root controller preparation; actual project-authorized CLI execution, private result and replay acceptance for draft PR #45 |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
 | Parallel qualification | Android input/app persistence, full checkpoint and100cycles | Real input effect and persistent app data, matching root/data/RAM/device generations, clock/ADB/display recovery, every attempt counted and failures retained |
 | Parallel qualification | Active-writer/checkpoint and network failure matrix | Explicit cache mode, application quiesce/all writable FS freeze, checked fsync, fault injection, corruption rejection, IPv6/spoofing/restore-network tests |
@@ -42,11 +42,11 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-The active-fleet two-renewal gate passed its bounded nested-lab acceptance. Retained setup failures and the parent service addition are documented in the report; broader fault and hardware qualification remain open.
+Complete the corrected delegated-service run, retain its outcome and repeat the complete fixture without manual root-controller preparation. Distinguish successful historical receipt recovery, helper restart and cleanup from separate reboot evidence. An active run is not a pass.
 
-Browser lifecycle, authenticated CLI, durable operation SSE and both event consumers have passed their scoped acceptance and merged. The next useful capability is authenticated bounded guest execution. Implement the shared immutable command, dedicated execution grant and durable owned helper boundary first; then wire current project authorization, private bounded result retention, node delivery and CLI access. An uncertain guest reply must remain UNKNOWN without automatic rerun because the existing guest protocol has no durable deduplication.
+Complete actual authenticated exec acceptance for draft PR #45 using two guests, exact retry with one side effect, private result access, authorization negatives and output/time bounds. Merged PR #44 helper evidence does not substitute for the public path. UNKNOWN must never trigger automatic rerun.
 
-Guest files, persistent terminal and desktop remain separate capabilities with generation-bound authorization and revocation. General qualified profiles, two-host scheduling, retention, clean-host installation/upgrade and original M0 independent-hardware/off-host/Android-cycle/active-I/O gates remain open, together with M4–M7 recovery and release acceptance.
+After these gates, implement trusted resource profiles and a reproducible package-manager Linux image, then verify installed software and root/data persistence through cold restart before guest files and persistent PTYs. General profiles, two-host scheduling, retention, clean-host upgrades, desktop/private previews and original M0 hardware/object-store/Android-cycle/active-I/O gates remain open, together with M4–M7 recovery and release acceptance.
 
 ## Evidence and completed increments
 

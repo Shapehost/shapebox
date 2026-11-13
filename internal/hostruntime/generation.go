@@ -12,6 +12,8 @@ var bootIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 // HostGeneration binds a smoke to the execution environment. It is not a
 // migration compatibility guarantee, a capacity reservation, or a Ready grant.
 type HostGeneration struct {
+	CgroupDevice          uint64            `json:"cgroup_device,omitempty"`
+	CgroupInode           uint64            `json:"cgroup_inode,omitempty"`
 	Artifacts             *RuntimeArtifacts `json:"artifacts,omitempty"`
 	PreflightPolicySHA256 string            `json:"preflight_policy_sha256,omitempty"`
 	Version               int               `json:"version"`
@@ -28,7 +30,7 @@ type HostGeneration struct {
 }
 
 func (g HostGeneration) valid() bool {
-	return (g.Artifacts == nil || (g.Artifacts.Valid() && g.Artifacts.Architecture == g.Architecture && g.Artifacts.Helper == g.HelperSHA256)) && (g.PreflightPolicySHA256 == "" || digestPattern.MatchString(g.PreflightPolicySHA256)) && g.Version == 1 && bootIDPattern.MatchString(g.BootID) && digestPattern.MatchString(g.MachineIDHash) && g.Architecture != "" && len(g.Architecture) <= 32 && g.Kernel != "" && len(g.Kernel) <= 512 && digestPattern.MatchString(g.CPUIdentitySHA256) && digestPattern.MatchString(g.HelperSHA256) && digestPattern.MatchString(g.ProfileSHA256) && g.WorkspaceInode != 0 && g.FilesystemType != 0
+	return ((g.CgroupDevice == 0 && g.CgroupInode == 0) || (g.CgroupDevice != 0 && g.CgroupInode != 0)) && (g.Artifacts == nil || (g.Artifacts.Valid() && g.Artifacts.Architecture == g.Architecture && g.Artifacts.Helper == g.HelperSHA256)) && (g.PreflightPolicySHA256 == "" || digestPattern.MatchString(g.PreflightPolicySHA256)) && g.Version == 1 && bootIDPattern.MatchString(g.BootID) && digestPattern.MatchString(g.MachineIDHash) && g.Architecture != "" && len(g.Architecture) <= 32 && g.Kernel != "" && len(g.Kernel) <= 512 && digestPattern.MatchString(g.CPUIdentitySHA256) && digestPattern.MatchString(g.HelperSHA256) && digestPattern.MatchString(g.ProfileSHA256) && g.WorkspaceInode != 0 && g.FilesystemType != 0
 }
 func (g HostGeneration) hash() string {
 	b, _ := json.Marshal(g)
