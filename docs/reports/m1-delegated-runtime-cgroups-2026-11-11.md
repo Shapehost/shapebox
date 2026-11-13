@@ -11,3 +11,9 @@ The repeated missing-CPU-delegation setup failures are motivation, not proof thi
 Run `service-split-69146b05d79d` failed at the first persistent runtime start with verified cleanup. The harness had admitted immutable start commands and then restarted the helper to add runtime trust. Systemd recreated the delegated cgroup, changing the inode bound into the node generation; the helper correctly rejected the stale command generation.
 
 The corrected harness configures runtime trust before admission, explicitly retires old qualification through the existing recovery protocol, and obtains a fresh challenged receipt for the replacement delegation. Empty-fleet helper restarts for capacity configuration and restoration likewise recover qualification before new admissions. Historical stopped runtime inspection remains tested separately. No generation check, clock, expiry or database state is bypassed. Revised actual acceptance is pending.
+
+## Subsequent retained attempts
+
+Attempt `service-split-55faf9280f45` failed preflight before guest execution because Ubuntu kernel updates required a reboot. Cleanup was verified. After verifying that no lab helper/node services or Firecracker processes remained, root rebooted only the isolated VM. The replacement boot/kernel requires fresh qualification; no preflight bypass was introduced.
+
+Post-reboot attempt `service-split-42345d55f1a0` reached the managed smoke shutdown/restart check and failed with verified cleanup. Its harness incorrectly parsed a stale-generation `smoke` rejection as a JSON receipt. A delegated service restart replaces the inode bound to smoke generation, so execution replay must fail closed. The corrected harness requires that inode change, rejection without execution evidence, unchanged journal/no recreated cgroup, and exact historical failed receipt retrieval through `smoke-inspect`. Revised live acceptance remains pending.

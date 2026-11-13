@@ -95,8 +95,21 @@ class ManagedSmoke:
         command('systemctl','start','agents-cloud-helper.service')
         deadline=time.monotonic()+10
         while not Path(endpoint).exists():require(time.monotonic()<deadline,'Helper restart socket missing');time.sleep(.05)
+        # A restarted systemd service has a new delegated cgroup identity. Run
+        # must reject the old smoke generation; historical retrieval uses the
+        # separate read-only inspect endpoint, never a new execution attempt.
+        delegated=self.cgroup_root.stat()
+        prior_generation=canceled_receipt['host_generation']
+        require((delegated.st_dev,delegated.st_ino)!=(prior_generation['cgroup_device'],prior_generation['cgroup_inode']),'Delegated service restart did not change generation identity')
+        journal=self.root/'runtime/operations'
+        restart_journal={p.name:digest(p) for p in journal.iterdir()}
         failed=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',canceled)
-        require(failed.returncode!=0 and json.loads(failed.stdout)['receipt']==canceled_receipt,'Failed receipt not replayed after service restart')
+        require(failed.returncode!=0 and not failed.stdout.strip() and 'helper probe rejected' in failed.stderr,'Stale-generation smoke run returned execution evidence')
+        historical=as_agent(str(binary),'smoke-inspect','--helper-socket',endpoint,'--operation-id',canceled)
+        require(historical.returncode==0,'Historical canceled receipt inspection failed')
+        require(json.loads(historical.stdout)['receipt']==canceled_receipt,'Historical canceled receipt changed after delegated restart')
+        require({p.name:digest(p) for p in journal.iterdir()}==restart_journal,'Stale run or historical lookup changed journal')
+        require(not (self.cgroup/canceled).exists(),'Stale smoke run recreated runtime cgroup')
         inspection={}
         if inspect:
             journal=self.root/'runtime/operations'
@@ -128,7 +141,7 @@ class ManagedSmoke:
             finally:marker.unlink()
             require(journal_hashes()==before,'Inspection changed historical evidence')
             inspection={'success_and_failed_receipts_exact':True,'missing_did_not_allocate':True,'artifact_drift_restart_lookup':True,'drifted_launch_denied':True,'malformed_journal_denied':True,'journal_unchanged':True}
-        return {'inspection':inspection,'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
+        return {'inspection':inspection,'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'restart_replay_scope':'historical_inspection_only','stale_generation_run_denied':True,'restart_journal_unchanged':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
     def cleanup(self,report):
         if not self.owned:return
         operations=self.root/'runtime/operations'
