@@ -1,0 +1,12 @@
+# Terminal metadata foundation — 13 November 2026
+
+PR #54 owned PTY transport is merged as `f8d3a140252c827ac27c122ad328f3191f89245a`. This increment adds PostgreSQL session metadata, single-use attachment tickets and internal authority checks. It does not expose a public terminal endpoint or run a WebSocket relay. See the [contract and limits](../architecture/terminal-sessions.md).
+
+The first real-PostgreSQL/race run passed: machines 91.874 seconds, migrations 11.229 seconds and authentication 10.332 seconds, followed by vet and builds. Review then added monotonic phase revision fencing against delayed updates after recovery, plus consistent database-clock expiry checks. The final corrected run passed machines in 89.868 seconds, migrations in 11.182 seconds and authentication in 9.927 seconds. The initial pass is not credited as testing the later corrections.
+
+The source and tests cover exact authenticated-session ownership, live revocation/pruning, management-only access, current runtime binding, immutable open identity and epoch, strict open-result proof, phase fencing, one active attachment, single-use concurrent consumption, stale-release rejection, expiry, bounded admission/ticket retention/purge and exclusion of terminal bytes/leases. No network/browser/process outcome is inferred from database metadata. Actual public relay, xterm.js and broader M3/M0–M7 gates remain open.
+
+
+Final command: `go test -p 1 -race -tags=integration -count=1 -timeout=5m ./internal/machines ./migrations ./internal/auth`, followed by focused `go vet`, four static Linux binaries and the Darwin CLI build. The [final log](evidence/m3-terminal-session-metadata/final-race-vet-build.log) and [362 matching compiled-source hashes](evidence/m3-terminal-session-metadata/source-sha256.json) bind the checked source. Tests ran inside the isolated Ubuntu lab against private PostgreSQL test schemas; this is not a production migration or a public endpoint deployment.
+
+Source review found no blocking findings. Phase mutation requires an exact revision; stale successful retries conflict and recover through a fresh authoritative GET. Durable expiry uses the database clock. The original authenticated session must still exist and be valid, but retained metadata cannot prevent normal login pruning. Permanent terminal identities are bounded at 1,024 per project; live counts at four per machine/auth session; ticket storage at 4,096 per project, with at most 256 expired rows purged per call.
