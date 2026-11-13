@@ -91,9 +91,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=yes
-PrivateTmp=yes
-TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,size=64M
-TemporaryFileSystem=/var/tmp:rw,nosuid,nodev,noexec,size=64M
+PrivateTmp=no
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,size=64M,mode=0700,uid=61003,gid=61003
+TemporaryFileSystem=/var/tmp:rw,nosuid,nodev,noexec,size=64M,mode=0700,uid=61003,gid=61003
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
@@ -142,6 +142,12 @@ def verify_service():
             expected=BIN.stat()
             if (actual.st_dev,actual.st_ino)!=(expected.st_dev,expected.st_ino):
                 time.sleep(.25);continue
+            mounts=[line.split() for line in Path('/proc/'+pid+'/mounts').read_text().splitlines()]
+            for target in ('/tmp','/var/tmp'):
+                match=[row for row in mounts if row[1]==target]
+                if not (len(match)==1 and match[0][2]=='tmpfs' and {'nosuid','nodev','noexec','size=65536k'}<=set(match[0][3].split(','))):
+                    run('systemctl','stop',SERVICE)
+                    raise RuntimeError('Temporary filesystem limit differs; owned service stopped')
             rows=run('ss','-H','-ltnp').splitlines()
             owned=[r for r in rows if re.search(r'pid='+pid+r'[,)]',r)]
             confined=all(r.split()[3].rsplit(':',1)[0] in ('127.0.0.1','[::1]','::1') and int(r.split()[3].rsplit(':',1)[1]) in PORTS for r in owned)
@@ -157,7 +163,8 @@ def verify_service():
                         return
                 except (urllib.error.URLError,TimeoutError):pass
         time.sleep(.25)
-    raise RuntimeError('Fixture listener/authentication startup not verified')
+    run('systemctl','stop',SERVICE)
+    raise RuntimeError('Fixture listener/authentication startup not verified; owned service stopped')
 
 
 def main():
