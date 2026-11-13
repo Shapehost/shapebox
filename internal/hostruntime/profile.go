@@ -69,6 +69,9 @@ func LoadProfile(path string) (Profile, error) {
 	return p, validateProfile(context.Background(), p)
 }
 func validateProfile(ctx context.Context, p Profile) error {
+	if !validCgroupProfile(p) {
+		return ErrInvalid
+	}
 	if p.PersistentNetworkMode != "" && p.PersistentNetworkMode != "isolated_no_nic" && p.PersistentNetworkMode != "restricted_ipv4_egress" {
 		return ErrInvalid
 	}

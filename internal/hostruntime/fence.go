@@ -108,7 +108,7 @@ func checkFenceResidue(p Profile) error {
 	} else if !os.IsNotExist(e) {
 		return ErrRecoveryRequired
 	}
-	for _, dir := range []string{"/sys/fs/cgroup/agents-cloud-helper-smoke", "/run/netns"} {
+	for _, dir := range []string{cgroupParent, legacySmokeCgroup, "/run/netns"} {
 		st, e := os.Lstat(dir)
 		if os.IsNotExist(e) {
 			continue

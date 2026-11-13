@@ -346,7 +346,7 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 		controllers[v] = true
 	}
 	if err != nil || !controllers["cpu"] || !controllers["memory"] || !controllers["pids"] || !cgroupV2() {
-		s.add("cgroup.unsupported", "Blocked", "Unified cgroup v2 CPU, memory and pids controllers required")
+		s.add("cgroup.unsupported", "Blocked", "Unified cgroup v2 CPU, memory and pids controller availability required; runtime delegation is separately verified by the helper")
 	}
 	data, err = boundedRead("/proc/meminfo", 65536)
 	if err == nil {

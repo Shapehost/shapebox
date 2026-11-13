@@ -1,0 +1,27 @@
+{
+  "id": "service-split-55faf9280f45",
+  "passed": false,
+  "scope": "isolated VM Linux microVM artifact policy readiness",
+  "harness_sha256": "cc161b94c69cdf85ed4950e3f80f73cf4c9e5c5ced149cc5365749bb53679633",
+  "binary_sha256": {
+    "control-plane": "8e187dc1dba34e6b6d1e2f3b1b74f9698717d948134b58535c2e0fde9e0dd9da",
+    "vmctl": "e5d200cf55d5f3e7904c25dacb390c625168c54b031eb720667789aa484de824",
+    "node-agent": "d39d78f301a116f3192fe373ffd81fdf058019a8a6ac992676520906280ec583"
+  },
+  "ticket_metadata_replay": true,
+  "command_failures": [
+    {
+      "program": "vmctl",
+      "exit_code": 1,
+      "stderr": "apply planning requires passed preflight, node config and systemd-safe data path\n"
+    }
+  ],
+  "error": "Scoped command failed: vmctl",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 1.183647
+}
