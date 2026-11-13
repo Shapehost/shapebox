@@ -1376,7 +1376,7 @@ def main():
             if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
                 try:
                     diagnostic_root=Path(runtime_fixture.profile['workspace'])
-                    for pattern in ('fleet/*/persistent/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
+                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','persistent-network/*.json','fleet/*.json','qualification/operations/*.json'):
                         for source in diagnostic_root.glob(pattern):
                             destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
                             destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)

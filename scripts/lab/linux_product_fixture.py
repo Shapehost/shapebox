@@ -206,6 +206,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         check(record['guest_boot_id']==boot and record['runtime_profile']==SHAPE and record['runtime_profile_sha256']==SHAPE_SHA,'Candidate started receipt identity mismatch')
         started.append(record)
     check(started[0]['evidence']['runtime_uid']!=started[1]['evidence']['runtime_uid'],'Candidates share jailer UID')
+    from runtime_ownership_fixture import verify as verify_runtime_ownership
+    progress['runtime_ownership']=[verify_runtime_ownership(fixture.profile['workspace'],machine,record) for machine,record in zip((first,peer_first),started)]
     progress.update(distinct_boot_ids=True,distinct_runtime_uids=True,stage='peer_marker_isolation')
     marker,peer_marker=secrets.token_hex(16),secrets.token_hex(16)
     write_markers=['/bin/sh','-c','set -eu; printf %s "$1" >/candidate-root-marker; printf %s "$1" >/data/candidate-data-marker; sync','sh']
@@ -289,6 +291,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Candidate restart rejected');second=wait(lambda:state('running'),'Candidate did not restart')
     check(second['generation']==first['generation']+1,'Cold restart generation unchanged')
     after_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip();check(after_boot!=before_boot,'Cold restart reused boot')
+    second_record=json.loads((roots/second['operation_id']/'persistent'/(second['current_operation_id']+'.started.json')).read_text())
+    progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],second,second_record))
     check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
     check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
     verify_peer('first_cold_restart')

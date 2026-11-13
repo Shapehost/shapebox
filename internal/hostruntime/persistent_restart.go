@@ -400,7 +400,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if e = writeExclusive(dir, spec.OperationID+".intent.json", status); e != nil {
 		return empty, e
 	}
-	session, e := startPreparedPersistentSession(runCtx, m.p, spec.OperationID)
+	session, e := startPreparedPersistentSession(runCtx, m.p, spec.OperationID, spec.CommandSHA256)
 	if e != nil {
 		m.active = status
 		if session != nil {

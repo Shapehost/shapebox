@@ -74,6 +74,7 @@ func persistentAdmission(p Profile, retained int) error {
 }
 
 type persistentSession struct {
+	ownership                                      PersistentOwnership
 	network                                        *PersistentNetwork
 	p                                              Profile
 	id, work, jail, cg, namespace, ns, proc, vsock string
@@ -90,13 +91,13 @@ type persistentSession struct {
 	waitStarted                                    bool
 }
 
-func startPersistentSession(ctx context.Context, p Profile, id string) (persistentBackend, error) {
-	return startPersistentSessionMode(ctx, p, id, false)
+func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
+	return startPersistentSessionMode(ctx, p, id, commandSHA, false)
 }
-func startPreparedPersistentSession(ctx context.Context, p Profile, id string) (persistentBackend, error) {
-	return startPersistentSessionMode(ctx, p, id, true)
+func startPreparedPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
+	return startPersistentSessionMode(ctx, p, id, commandSHA, true)
 }
-func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepared bool) (result persistentBackend, err error) {
+func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA string, prepared bool) (result persistentBackend, err error) {
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
@@ -215,6 +216,10 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 		cgFile.Close()
 		return nil, e
 	}
+	if e = s.prepareOwnership(commandSHA, cgFile); e != nil {
+		cgFile.Close()
+		return nil, e
+	}
 	e = s.command.Start()
 	cgFile.Close()
 	if e != nil {
@@ -241,6 +246,9 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 		if e = waitTick(ready); e != nil {
 			return nil, e
 		}
+	}
+	if e = s.recordLaunchedOwnership(); e != nil {
+		return nil, e
 	}
 	if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); e != nil {
 		return nil, e

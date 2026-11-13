@@ -168,7 +168,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}
-	session, e := startPersistentSession(startCtx, m.p, id)
+	session, e := startPersistentSession(startCtx, m.p, id, commandSHA256)
 	if e != nil {
 		if session != nil {
 			m.session = session
