@@ -1,0 +1,27 @@
+{
+  "source_commit": "2b60e5ea3b785c63c4bb11c8356d6c43c3d3beba",
+  "source_files_before_live": 550,
+  "source_mismatches_before_live": [],
+  "go_race": {
+    "command": "go test -p1 -race -count=1 -timeout=3m ./cmd/lab-publication-observe",
+    "passed": true,
+    "seconds": 1.025
+  },
+  "go_vet_passed": true,
+  "linux_observer_build_passed": true,
+  "python_compile_passed": true,
+  "python_fixture_tests": 15,
+  "python_fixture_tests_passed": true,
+  "invalid_crash_argument_rejected": true,
+  "source_review": {
+    "commit": "2b60e5ea3b785c63c4bb11c8356d6c43c3d3beba",
+    "blocking_findings": 0
+  },
+  "live_result": "passed",
+  "live_run": "service-split-5db81b905951",
+  "live_seconds": 1219.11358,
+  "cleanup_verified": true,
+  "source_files_after_live": 550,
+  "source_mismatches_after_live": [],
+  "product_binaries_unchanged_from_pr70": true
+}
