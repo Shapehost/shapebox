@@ -1,0 +1,78 @@
+{
+  "scope": "separate_retained_fixture_cleanup",
+  "deletions": [
+    {
+      "deletion": {
+        "command_sha256": "7ccd23ab156d4d56be610ba32235eb9efdb4fc1a10f49ad4d4dfd38ba7315516",
+        "create_operation_id": "95c39cd7ab496ab42694eef4c670d4cd",
+        "machine_id": "4213a2709164184ac4d927e73ca319af",
+        "node_id": "d529575916b8793b699c981d9ddc4785",
+        "operation_id": "217ad1ddd03f59fb6b243274dc2d29f5",
+        "requested_at": "2026-11-13T16:51:56.476665Z"
+      },
+      "replayed": false
+    },
+    {
+      "deletion": {
+        "command_sha256": "027d44cf164f936e22c2b0ad726521004f54d60d09d8af07282fa28836648018",
+        "create_operation_id": "16071c0f21bde21de657aa4b6b5a5add",
+        "machine_id": "28ce9958861353c635b715168853f1c8",
+        "node_id": "d529575916b8793b699c981d9ddc4785",
+        "operation_id": "53356511e132d91461cb7c5ccedc0398",
+        "requested_at": "2026-11-13T16:51:56.501479Z"
+      },
+      "replayed": false
+    }
+  ],
+  "machines": [
+    {
+      "assignment_epoch": 1,
+      "assignment_id": "bc37cc9e906960f4581aec33beb566c2",
+      "created_at": "2026-11-13T16:41:51.222425Z",
+      "current_operation_id": "16071c0f21bde21de657aa4b6b5a5add",
+      "desired_state": "deleted",
+      "generation": 1,
+      "id": "28ce9958861353c635b715168853f1c8",
+      "lifecycle_operation_id": "53356511e132d91461cb7c5ccedc0398",
+      "node_generation_sha256": "41dd69a72ad646756e5215f319e2440ac60607f51685d8d5047a1cf4fb2bd700",
+      "node_id": "d529575916b8793b699c981d9ddc4785",
+      "observed_at": "2026-11-13T16:52:17.761273Z",
+      "observed_revision": 6,
+      "observed_state": "deleted",
+      "operation_id": "16071c0f21bde21de657aa4b6b5a5add",
+      "project_id": "2c7e414f74426d66f85d7b2f99404e0c",
+      "runtime_current": true,
+      "runtime_started_at": "2026-11-13T16:43:15.138244Z",
+      "runtime_stopped_at": "2026-11-13T16:45:46.985506Z",
+      "template_id": "1c39c4dd2dec452a78b733cb44a2f47c"
+    },
+    {
+      "assignment_epoch": 1,
+      "assignment_id": "122c7ee77ea254140164b1950d9931e8",
+      "created_at": "2026-11-13T16:41:51.215493Z",
+      "current_operation_id": "95c39cd7ab496ab42694eef4c670d4cd",
+      "desired_state": "deleted",
+      "generation": 1,
+      "id": "4213a2709164184ac4d927e73ca319af",
+      "lifecycle_operation_id": "217ad1ddd03f59fb6b243274dc2d29f5",
+      "node_generation_sha256": "41dd69a72ad646756e5215f319e2440ac60607f51685d8d5047a1cf4fb2bd700",
+      "node_id": "d529575916b8793b699c981d9ddc4785",
+      "observed_at": "2026-11-13T16:52:17.862016Z",
+      "observed_revision": 7,
+      "observed_state": "deleted",
+      "operation_id": "95c39cd7ab496ab42694eef4c670d4cd",
+      "project_id": "2c7e414f74426d66f85d7b2f99404e0c",
+      "runtime_current": true,
+      "runtime_started_at": "2026-11-13T16:42:26.494353Z",
+      "runtime_stopped_at": "2026-11-13T16:45:46.851512Z",
+      "template_id": "1c39c4dd2dec452a78b733cb44a2f47c"
+    }
+  ],
+  "normal_authenticated_deletion": true,
+  "scoped_environment_removed": true,
+  "owned_network_absent": true,
+  "reservations_released": true,
+  "observed_at": "2026-11-13T16:54:26.111492+00:00",
+  "original_run_still_failed": true,
+  "original_network_baseline_unavailable": true
+}

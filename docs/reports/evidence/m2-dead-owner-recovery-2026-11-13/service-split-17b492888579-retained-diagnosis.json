@@ -1,0 +1,6 @@
+{
+  "full_readiness_observed": true,
+  "start_exit_code": 1,
+  "stdout": "",
+  "stderr": "API request rejected: no_capacity\n"
+}

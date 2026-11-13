@@ -1,0 +1,729 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// Recovery never signals a process or adopts a runtime. All filesystem objects
+// remain pinned until cleanup ends. Like other root lifecycle operations, this
+// requires no concurrent privileged actor changing mounts/network objects.
+type recoveryResources struct {
+	work, jail, root, data, cgroup, namespace *os.File
+	nsPath, cgPath                            string
+	network                                   *PersistentNetwork
+	claim                                     poolClaim
+	hostLink, hostTable                       bool
+}
+
+func (r *recoveryResources) close() {
+	for _, f := range []*os.File{r.work, r.jail, r.root, r.data, r.cgroup, r.namespace} {
+		if f != nil {
+			f.Close()
+		}
+	}
+}
+func recoveryOpen(path string, expected ObjectIdentity, directory, optional bool) (*os.File, unix.Stat_t, error) {
+	flags := unix.O_RDONLY | unix.O_NONBLOCK
+	if directory {
+		flags |= unix.O_DIRECTORY
+	}
+	fd, e := openOwnershipPath(path, flags)
+	if optional && os.IsNotExist(e) {
+		return nil, unix.Stat_t{}, nil
+	}
+	if e != nil {
+		return nil, unix.Stat_t{}, e
+	}
+	obj, st, e := ownershipObjectFD(fd)
+	if e != nil || obj != expected {
+		unix.Close(fd)
+		return nil, st, ErrRecoveryRequired
+	}
+	return os.NewFile(uintptr(fd), path), st, nil
+}
+func recoveryDead(identity ProcessIdentity) error {
+	current, e := ownershipProcess(identity.PID)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if current == identity {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func recoveryOwner(r PersistentOwnership) string {
+	sum := sha256.Sum256([]byte(r.BootID + ":" + strconv.Itoa(r.Helper.PID) + ":" + strconv.FormatUint(r.Helper.StartTicks, 10)))
+	return hex.EncodeToString(sum[:])
+}
+func recoveryReadDir(path string, limit int) ([]os.DirEntry, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	entries, e := f.ReadDir(limit + 1)
+	if e != nil && e != io.EOF {
+		return nil, e
+	}
+	if len(entries) > limit {
+		return nil, ErrRecoveryRequired
+	}
+	return entries, nil
+}
+func recoveryNamespaceUnused(ctx context.Context, identity ObjectIdentity, ownFD int) error {
+	return recoveryNamespaceUnusedAt(ctx, "/proc", identity, ownFD)
+}
+func recoveryNamespaceUnusedAt(ctx context.Context, procRoot string, identity ObjectIdentity, ownFD int) error {
+	processes, e := recoveryReadDir(procRoot, 32768)
+	if e != nil {
+		return e
+	}
+	total := 0
+	for _, process := range processes {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		pid, pe := strconv.Atoi(process.Name())
+		if pe != nil || pid < 1 {
+			continue
+		}
+		base := filepath.Join(procRoot, process.Name())
+		tasks, e := recoveryReadDir(base+"/task", 4096)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		for _, task := range tasks {
+			if e = ctx.Err(); e != nil {
+				return e
+			}
+			obj, _, e := ownershipProcObject(base+"/task/"+task.Name()+"/ns/net", unix.O_RDONLY)
+			if os.IsNotExist(e) {
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			if obj == identity {
+				return ErrRecoveryRequired
+			}
+		}
+		fdPaths := []string{base + "/fd"}
+		for _, task := range tasks {
+			fdPaths = append(fdPaths, base+"/task/"+task.Name()+"/fd")
+		}
+		for _, fdPath := range fdPaths {
+			fds, e := recoveryReadDir(fdPath, 65536)
+			if os.IsNotExist(e) {
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			total += len(fds)
+			if total > 131072 {
+				return ErrRecoveryRequired
+			}
+			for _, entry := range fds {
+				if e = ctx.Err(); e != nil {
+					return e
+				}
+				if pid == os.Getpid() && entry.Name() == strconv.Itoa(ownFD) {
+					continue
+				}
+				var st unix.Stat_t
+				e = unix.Stat(fdPath+"/"+entry.Name(), &st)
+				if os.IsNotExist(e) {
+					continue
+				}
+				if e != nil {
+					return e
+				}
+				if (ObjectIdentity{Device: uint64(st.Dev), Inode: st.Ino}) == identity {
+					return ErrRecoveryRequired
+				}
+			}
+		}
+	}
+	return nil
+}
+func recoveryEmptyCgroup(f *os.File) error {
+	if f == nil {
+		return nil
+	}
+	path := "/proc/self/fd/" + strconv.Itoa(int(f.Fd()))
+	raw, e := os.ReadFile(path + "/cgroup.procs")
+	if e != nil || strings.TrimSpace(string(raw)) != "" {
+		return ErrRecoveryRequired
+	}
+	entries, e := recoveryReadDir(path, 256)
+	if e != nil {
+		return e
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}
+func inspectRecoveryResources(ctx context.Context, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) (r *recoveryResources, err error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	if os.Geteuid() != 0 || prepared.Validate() != nil || launched.Validate(prepared) != nil || prepared.ProfileSHA256 != profileHash(p) || prepared.RuntimeProfileSHA256 != p.RuntimeShape().SHA256() || prepared.RuntimeUID != p.UID || prepared.RuntimeGID != p.GID || prepared.NetworkMode != persistentNetworkMode(p) {
+		return nil, ErrRecoveryRequired
+	}
+	maximum := p.RuntimeShape().DiskMiB << 20
+	if prepared.RootSize > maximum || prepared.DataSize > maximum-prepared.RootSize {
+		return nil, ErrRecoveryRequired
+	}
+	boot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil || strings.TrimSpace(string(boot)) != prepared.BootID {
+		return nil, ErrRecoveryRequired
+	}
+	if e = recoveryDead(prepared.Helper); e != nil {
+		return nil, e
+	}
+	if e = recoveryDead(launched.Process); e != nil {
+		return nil, e
+	}
+	r = &recoveryResources{}
+	defer func() {
+		if err != nil {
+			r.close()
+		}
+	}()
+	work := filepath.Join(p.Workspace, "persistent-disks", prepared.OperationID)
+	jail := filepath.Join(work, "jails", "firecracker", prepared.OperationID, "root")
+	var st unix.Stat_t
+	r.work, st, e = recoveryOpen(work, prepared.Work, true, false)
+	if e != nil {
+		return r, e
+	}
+	if st.Uid != 0 || st.Mode&07777 != 0700 {
+		return r, ErrRecoveryRequired
+	}
+	r.jail, st, e = recoveryOpen(jail, prepared.Jail, true, false)
+	if e != nil {
+		return r, e
+	}
+	if (st.Uid != 0 && st.Uid != p.UID) || st.Mode&0022 != 0 {
+		return r, ErrRecoveryRequired
+	}
+	for _, item := range []struct {
+		name     string
+		identity ObjectIdentity
+		size     int64
+		target   **os.File
+	}{{"root.ext4", prepared.RootDisk, prepared.RootSize, &r.root}, {"data.ext4", prepared.DataDisk, prepared.DataSize, &r.data}} {
+		f, ds, e := recoveryOpen(filepath.Join(jail, item.name), item.identity, false, false)
+		if e != nil {
+			return r, e
+		}
+		*item.target = f
+		if ds.Mode&unix.S_IFMT != unix.S_IFREG || ds.Mode&07777 != 0600 || ds.Uid != p.UID || ds.Gid != p.GID || ds.Nlink != 1 || ds.Size != item.size {
+			return r, ErrRecoveryRequired
+		}
+	}
+	r.cgPath = filepath.Join(persistentCgroup, prepared.OperationID)
+	r.cgroup, st, e = recoveryOpen(r.cgPath, prepared.Cgroup, true, true)
+	if e != nil {
+		return r, e
+	}
+	if r.cgroup != nil && (st.Uid != 0 || st.Mode&0022 != 0) {
+		return r, ErrRecoveryRequired
+	}
+	if e = recoveryEmptyCgroup(r.cgroup); e != nil {
+		return r, e
+	}
+	r.nsPath = filepath.Join("/run/netns", "ac-persistent-"+prepared.OperationID)
+	r.namespace, st, e = recoveryOpen(r.nsPath, prepared.Namespace, false, true)
+	if e != nil {
+		return r, e
+	}
+	if r.namespace == nil {
+		if e = recoveryNamespaceUnused(ctx, prepared.Namespace, -1); e != nil {
+			return r, e
+		}
+	}
+	if r.namespace != nil {
+		var fs unix.Statfs_t
+		if unix.Fstatfs(int(r.namespace.Fd()), &fs) != nil || fs.Type != unix.NSFS_MAGIC || st.Uid != 0 {
+			return r, ErrRecoveryRequired
+		}
+		if e = recoveryNamespaceUnused(ctx, prepared.Namespace, int(r.namespace.Fd())); e != nil {
+			return r, e
+		}
+	}
+	if e = recoveryNamespaceAliases(ctx, "/run/netns", filepath.Base(r.nsPath), prepared.Namespace); e != nil {
+		return r, e
+	}
+
+	if prepared.NetworkMode == "restricted_ipv4_egress" {
+		if e = r.inspectNetwork(ctx, p, prepared); e != nil {
+			return r, e
+		}
+	} else if r.namespace != nil {
+		if e = r.inspectIsolatedNamespace(ctx); e != nil {
+			return r, e
+		}
+	}
+	return r, nil
+}
+func (r *recoveryResources) inspectIsolatedNamespace(ctx context.Context) error {
+	n := &smokeNetwork{namespace: filepath.Base(r.nsPath)}
+	raw, e := n.ns(ctx, "", "/usr/sbin/ip", "-j", "link", "show")
+	if e != nil {
+		return e
+	}
+	var links []poolLink
+	if json.Unmarshal(raw, &links) != nil || len(links) != 1 || links[0].Name != "lo" {
+		return ErrRecoveryRequired
+	}
+	raw, e = n.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
+	if e != nil {
+		return e
+	}
+	return recoveryOnlyTable(raw, "")
+}
+func recoveryOnlyTable(raw []byte, expected string) error {
+	var doc struct {
+		Objects []map[string]json.RawMessage `json:"nftables"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Objects == nil {
+		return ErrRecoveryRequired
+	}
+	count := 0
+	for _, obj := range doc.Objects {
+		for kind, data := range obj {
+			if kind == "metainfo" {
+				continue
+			}
+			if kind != "table" {
+				return ErrRecoveryRequired
+			}
+			var table struct{ Family, Name string }
+			if json.Unmarshal(data, &table) != nil || table.Family != "inet" || table.Name != expected || expected == "" {
+				return ErrRecoveryRequired
+			}
+			count++
+		}
+	}
+	if count > 1 {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepared PersistentOwnership) error {
+	entries, e := readPool(p.networkWorkspace)
+	if e != nil {
+		return e
+	}
+	entry, ok := entries[prepared.OperationID]
+	if !ok || !entry.Active || !entry.Claim.valid() {
+		return ErrRecoveryRequired
+	}
+	claim := entry.Claim
+	raw, e := readJournalMode(filepath.Join(p.networkWorkspace, "persistent-network", prepared.OperationID+".active.json"), true)
+	if e != nil {
+		return e
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != prepared.NetworkClaimSHA256 || claim.Owner != recoveryOwner(prepared) || claim.Namespace != filepath.Base(r.nsPath) || claim.HostIfIndex < 1 || !digestPattern.MatchString(claim.HostPolicySHA256) || !digestPattern.MatchString(claim.NamespacePolicySHA256) {
+		return ErrRecoveryRequired
+	}
+	n, e := NewPersistentNetwork(p.networkWorkspace, claim.ID, claim.Namespace)
+	if e != nil {
+		return e
+	}
+	n.claim = claim
+	n.allocated = true
+	n.active = true
+	r.network = n
+	r.claim = claim
+	link, e := n.hostLink(ctx, n.net.outer)
+	if e != nil {
+		return e
+	}
+	r.hostLink = link != nil
+	if link != nil && (link.Index != claim.HostIfIndex || link.Alias != "agents-cloud:"+claim.ID) {
+		return ErrRecoveryRequired
+	}
+	inner, e := n.hostLink(ctx, n.net.inner)
+	if e != nil || inner != nil {
+		return ErrRecoveryRequired
+	}
+	raw, e = n.net.run(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
+	if e != nil {
+		return e
+	}
+	r.hostTable, e = tablePresent(raw, n.net.table)
+	if e != nil {
+		return e
+	}
+	if r.hostTable {
+		digest, e := n.policyDigest(ctx, false)
+		if e != nil || digest != claim.HostPolicySHA256 {
+			return ErrRecoveryRequired
+		}
+	}
+	if r.namespace != nil {
+		raw, e = n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
+		if e != nil {
+			return e
+		}
+		if e = recoveryOnlyTable(raw, n.net.table); e != nil {
+			return e
+		}
+		present, e := tablePresent(raw, n.net.table)
+		if e != nil {
+			return e
+		}
+		if present {
+			digest, e := n.policyDigest(ctx, true)
+			if e != nil || digest != claim.NamespacePolicySHA256 {
+				return ErrRecoveryRequired
+			}
+		}
+		raw, e = n.net.ns(ctx, "", "/usr/sbin/ip", "-j", "-d", "address", "show")
+		if e != nil {
+			return e
+		}
+		if e = recoveryNamespaceTopology(raw, claim, r.hostLink); e != nil {
+			return e
+		}
+	} else if r.hostLink {
+		return ErrRecoveryRequired
+	}
+	if e = r.inspectNetworkRoutes(ctx); e != nil {
+		return e
+	}
+	if entry.Released && (r.namespace != nil || r.hostLink || r.hostTable) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func recoveryNamespaceTopology(raw []byte, claim poolClaim, hostPresent bool) error {
+	var links []struct {
+		poolLink
+		LinkIndex int `json:"link_index"`
+		Info      struct {
+			Kind string `json:"info_kind"`
+		} `json:"linkinfo"`
+	}
+	if json.Unmarshal(raw, &links) != nil || len(links) < 1 || len(links) > 3 {
+		return ErrRecoveryRequired
+	}
+	a := persistentPoolAddresses(claim.Slot)
+	seen := map[string]bool{}
+	for _, link := range links {
+		if seen[link.Name] {
+			return ErrRecoveryRequired
+		}
+		seen[link.Name] = true
+		expected := ""
+		switch link.Name {
+		case "lo":
+		case "tap0":
+			if link.Info.Kind != "tun" {
+				return ErrRecoveryRequired
+			}
+			expected = a.Gateway
+		case "acpi" + claim.ID[:10]:
+			if !hostPresent || link.Info.Kind != "veth" || link.LinkIndex != claim.HostIfIndex {
+				return ErrRecoveryRequired
+			}
+			expected = a.PeerIP
+		default:
+			return ErrRecoveryRequired
+		}
+		ipv4 := 0
+		for _, address := range link.Addresses {
+			if address.Family == "inet" {
+				ipv4++
+				if link.Name == "lo" {
+					if address.Local != "127.0.0.1" || address.Prefix != 8 {
+						return ErrRecoveryRequired
+					}
+				} else if address.Local != expected || address.Prefix != 30 {
+					return ErrRecoveryRequired
+				}
+			} else if address.Family == "inet6" {
+				ip, e := netip.ParseAddr(address.Local)
+				if e != nil || !(ip.IsLoopback() && link.Name == "lo" || ip.IsLinkLocalUnicast() && link.Name == "tap0") {
+					return ErrRecoveryRequired
+				}
+			} else {
+				return ErrRecoveryRequired
+			}
+		}
+		if link.Name != "lo" && ipv4 != 1 {
+			return ErrRecoveryRequired
+		}
+	}
+	if !seen["lo"] || !seen["tap0"] || hostPresent != seen["acpi"+claim.ID[:10]] {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func validatePersistentRecoveryResources(ctx context.Context, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) error {
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	r, e := inspectRecoveryResources(ctx, p, prepared, launched)
+	if r != nil {
+		defer r.close()
+	}
+	return e
+}
+func recoverPersistentResources(ctx context.Context, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) error {
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	r, e := inspectRecoveryResources(ctx, p, prepared, launched)
+	if e != nil {
+		return e
+	}
+	defer r.close()
+	// No mutation occurs until all present resources have passed the full proof.
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	if e = r.root.Sync(); e != nil {
+		return e
+	}
+	if e = r.data.Sync(); e != nil {
+		return e
+	}
+	if r.network != nil {
+		n := r.network
+		if r.hostLink {
+			if e = ctx.Err(); e != nil {
+				return e
+			}
+			if _, e = n.net.run(ctx, "", "/usr/sbin/ip", "link", "del", n.net.outer); e != nil {
+				return e
+			}
+		}
+		if r.hostTable {
+			if e = ctx.Err(); e != nil {
+				return e
+			}
+			if _, e = n.net.run(ctx, "", "/usr/sbin/nft", "delete", "table", "inet", n.net.table); e != nil {
+				return e
+			}
+		}
+	}
+	if r.namespace != nil {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if e = recoveryNamespaceUnused(ctx, prepared.Namespace, int(r.namespace.Fd())); e != nil {
+			return e
+		}
+		current, _, e := recoveryOpen(r.nsPath, prepared.Namespace, false, false)
+		if e != nil {
+			return e
+		}
+		current.Close()
+		if _, e = networkCommand(ctx, "", "/usr/sbin/ip", "netns", "delete", filepath.Base(r.nsPath)); e != nil {
+			return e
+		}
+		r.namespace.Close()
+		r.namespace = nil
+	}
+	if r.cgroup != nil {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if e = recoveryEmptyCgroup(r.cgroup); e != nil {
+			return e
+		}
+		current, _, e := recoveryOpen(r.cgPath, prepared.Cgroup, true, false)
+		if e != nil {
+			return e
+		}
+		current.Close()
+		if e = os.Remove(r.cgPath); e != nil {
+			return e
+		}
+	}
+	for _, path := range []string{r.nsPath, r.cgPath} {
+		if _, e = os.Lstat(path); !os.IsNotExist(e) {
+			return ErrRecoveryRequired
+		}
+	}
+	if r.network != nil {
+		if e = r.network.verifyGoneLocked(ctx); e != nil {
+			return e
+		}
+		if e = writePool(p.networkWorkspace, ".released.json", r.claim); e != nil {
+			return e
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	return errors.Join(r.jail.Sync(), r.work.Sync())
+}
+
+func (r *recoveryResources) inspectNetworkRoutes(ctx context.Context) error {
+	n := r.network
+	raw, e := n.net.run(ctx, "", "/usr/sbin/ip", "-j", "-d", "address", "show")
+	if e != nil {
+		return e
+	}
+	var links []struct {
+		poolLink
+		Info struct {
+			Kind string `json:"info_kind"`
+		} `json:"linkinfo"`
+	}
+	if json.Unmarshal(raw, &links) != nil {
+		return ErrRecoveryRequired
+	}
+	found := false
+	a := persistentPoolAddresses(r.claim.Slot)
+	for _, link := range links {
+		if link.Name != n.net.outer {
+			continue
+		}
+		if found || !r.hostLink || link.Index != r.claim.HostIfIndex || link.Alias != "agents-cloud:"+r.claim.ID || link.Info.Kind != "veth" {
+			return ErrRecoveryRequired
+		}
+		found = true
+		if len(link.Addresses) != 1 || link.Addresses[0].Family != "inet" || link.Addresses[0].Local != a.HostIP || link.Addresses[0].Prefix != 30 {
+			return ErrRecoveryRequired
+		}
+	}
+	if found != r.hostLink {
+		return ErrRecoveryRequired
+	}
+	raw, e = n.net.run(ctx, "", "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all")
+	if e != nil {
+		return e
+	}
+	if e = recoveryRoutes(raw, r.claim, false, r.hostLink); e != nil {
+		return e
+	}
+	if r.namespace != nil {
+		raw, e = n.net.ns(ctx, "", "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all")
+		if e != nil {
+			return e
+		}
+		if e = recoveryRoutes(raw, r.claim, true, r.hostLink); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func recoveryRoutes(raw []byte, claim poolClaim, namespace, hostPresent bool) error {
+	var routes []poolRoute
+	if json.Unmarshal(raw, &routes) != nil {
+		return ErrRecoveryRequired
+	}
+	a := persistentPoolAddresses(claim.Slot)
+	guest := netip.MustParsePrefix(a.GuestSubnet)
+	transit := netip.MustParsePrefix(a.TransitSubnet)
+	outer := "acpo" + claim.ID[:10]
+	inner := "acpi" + claim.ID[:10]
+	for _, route := range routes {
+		prefix, e := poolPrefix(route.Destination)
+		if e != nil {
+			return e
+		}
+		if namespace {
+			if route.Destination == "default" {
+				if !hostPresent || route.Dev != inner || route.Gateway != a.HostIP {
+					return ErrRecoveryRequired
+				}
+				continue
+			}
+			allowed := netip.Prefix{}
+			switch route.Dev {
+			case "lo":
+				allowed = netip.MustParsePrefix("127.0.0.0/8")
+			case "tap0":
+				allowed = guest
+			case inner:
+				if !hostPresent {
+					return ErrRecoveryRequired
+				}
+				allowed = transit
+			default:
+				return ErrRecoveryRequired
+			}
+			if route.Gateway != "" || prefix.Bits() < allowed.Bits() || !allowed.Contains(prefix.Addr()) {
+				return ErrRecoveryRequired
+			}
+		} else {
+			overlap := prefix.Bits() > 0 && (prefix.Overlaps(guest) || prefix.Overlaps(transit))
+			if route.Dev != outer && !overlap {
+				continue
+			}
+			if !hostPresent || route.Dev != outer {
+				return ErrRecoveryRequired
+			}
+			if prefix.Bits() >= transit.Bits() && transit.Contains(prefix.Addr()) && route.Gateway == "" {
+				continue
+			}
+			if prefix.Masked() == guest && route.Gateway == a.PeerIP {
+				continue
+			}
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}
+
+// Always inspect named aliases, including retries where the original mount was
+// already removed. Missing original name is not proof that the namespace died.
+func recoveryNamespaceAliases(ctx context.Context, directory, original string, identity ObjectIdentity) error {
+	aliases, e := recoveryReadDir(directory, 1024)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	for _, alias := range aliases {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if alias.Name() == original {
+			continue
+		}
+		var st unix.Stat_t
+		if e = unix.Stat(filepath.Join(directory, alias.Name()), &st); e != nil {
+			return e
+		}
+		if (ObjectIdentity{Device: uint64(st.Dev), Inode: st.Ino}) == identity {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}
