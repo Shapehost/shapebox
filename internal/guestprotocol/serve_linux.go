@@ -25,9 +25,15 @@ type ownedPTY interface {
 // Exactly one manager belongs to this listener lifetime, not to any connection.
 // Its cleanup runs even if maintenance or connection shutdown fails.
 func serveWithPTY(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error)) error {
+	return serveWithShutdown(parent, listener, sweep, newManager, nil)
+}
+
+func serveWithShutdown(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error), support *shutdownSupport) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	manager, err := newManager(ctx)
+	workCtx, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+	manager, err := newManager(workCtx)
 	if err != nil || manager == nil {
 		listener.Close()
 		return errors.New("guest PTY manager unavailable")
@@ -35,8 +41,25 @@ func serveWithPTY(parent context.Context, listener net.Listener, sweep func(cont
 	handler := func(requestCtx context.Context, req Request) Response {
 		return handleWithPTY(requestCtx, req, setRealtime, HandleFile, manager)
 	}
-	serveErr := serveWithMaintenance(ctx, listener, handler, sweep, time.Minute, 5*time.Second)
+	var afterReply func(Request, Response)
+	var shutdown *shutdownCoordinator
+	if support != nil {
+		shutdown = newShutdownCoordinator(ctx, workCtx, cancelWork, manager, support)
+		normal := handler
+		handler = func(requestCtx context.Context, req Request) Response {
+			return shutdown.handle(requestCtx, req, normal)
+		}
+		ordinarySweep := sweep
+		sweep = func(sweepCtx context.Context, now time.Time) error {
+			return shutdown.sweep(sweepCtx, now, ordinarySweep)
+		}
+		afterReply = shutdown.afterReply
+	}
+	serveErr := serveWithMaintenance(ctx, listener, handler, sweep, time.Minute, 5*time.Second, afterReply)
 	cancel()
+	if shutdown != nil {
+		serveErr = errors.Join(serveErr, shutdown.close())
+	}
 	cleanupCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
 	defer stop()
 	if err := manager.Close(cleanupCtx); err != nil {
@@ -48,7 +71,7 @@ func serveWithPTY(parent context.Context, listener net.Listener, sweep func(cont
 // Maintenance is serialized, starts immediately, and shares shutdown ownership
 // with connection workers. Deadlines are checked between filesystem calls; an
 // in-kernel filesystem operation cannot be forcibly interrupted.
-func serveWithMaintenance(parent context.Context, listener net.Listener, handler func(context.Context, Request) Response, sweep func(context.Context, time.Time) error, interval, budget time.Duration) error {
+func serveWithMaintenance(parent context.Context, listener net.Listener, handler func(context.Context, Request) Response, sweep func(context.Context, time.Time) error, interval, budget time.Duration, afterReply ...func(Request, Response)) error {
 	if interval <= 0 || budget <= 0 {
 		listener.Close()
 		return errors.New("invalid guest maintenance timing")
@@ -122,7 +145,7 @@ func serveWithMaintenance(parent context.Context, listener net.Listener, handler
 			go func() {
 				defer workers.Done()
 				defer func() { mu.Lock(); delete(active, conn); mu.Unlock(); <-slots }()
-				serveConnWithHandler(ctx, conn, handler)
+				serveConnWithHandler(ctx, conn, handler, afterReply...)
 			}()
 		default:
 			conn.Close()

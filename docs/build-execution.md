@@ -24,6 +24,8 @@ Current work: [durable runtime recovery ownership](reports/m2-runtime-recovery-o
 
 Qualified increment: [explicit dead-owner recovery](reports/m2-dead-owner-recovery-2026-11-13.md), source `6c20fc8`, passed actual `138318dfd488` in 523.624518 seconds with cleanup, 453 source hashes, two exact recovery receipts, explicit cold starts across validated cgroup-inode-only generation drift, retained root/data/package, normal deletion and unchanged parent state. The failed `17b492888579` and separate maintenance cleanup remain recorded. PR #63 final review is pending. Recovery itself never signals, adopts or automatically resurrects a process. Clean guest shutdown provenance is next, then paired offline snapshots and restore; full milestones remain open.
 
+Parallel draft implementation: [graceful guest shutdown](reports/m2-graceful-guest-shutdown-2026-11-13.md) on `codex/graceful-guest-shutdown`. Focused source checks and two byte-identical candidate builds passed; actual shutdown qualification remains pending. PR #63 merged as `a021acdb` after review of `4fb308a`; corrected recovery run `138318dfd488` passed with cleanup, 453 hashes and unchanged current parent state. This is separate from graceful-shutdown acceptance. Clean shutdown provenance is a prerequisite for offline snapshots, not a claim of application consistency.
+
 ## Ownership
 
 | Role | Current responsibility | Boundary |

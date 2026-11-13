@@ -15,6 +15,7 @@ import (
 
 func main() {
 	port := flag.Uint("port", 1024, "guest vsock control port")
+	poweroff := flag.Bool("systemd-poweroff", false, "enable bounded shutdown for a qualified systemd guest")
 	flag.Parse()
 	if *port == 0 || uint64(*port) >= uint64(^uint32(0)) {
 		fmt.Fprintln(os.Stderr, "invalid port")
@@ -27,7 +28,11 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := guestprotocol.Serve(ctx, listener); err != nil {
+	serve := guestprotocol.Serve
+	if *poweroff {
+		serve = guestprotocol.ServeWithSystemdPoweroff
+	}
+	if err := serve(ctx, listener); err != nil {
 		fmt.Fprintln(os.Stderr, "guest service:", err)
 		os.Exit(1)
 	}

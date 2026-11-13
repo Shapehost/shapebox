@@ -89,6 +89,9 @@ type persistentSession struct {
 	evidence                                       Evidence
 	stopped                                        bool
 	waitStarted                                    bool
+	processExited                                  bool
+	processWaitErr                                 error
+	forceSignalRequested                           bool
 }
 
 func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
@@ -339,28 +342,24 @@ func (s *persistentSession) Stop() error {
 	if s.stopped {
 		return nil
 	}
-	if s.done != nil {
-		if !s.waitStarted {
-			s.waitStarted = true
-			go func() { s.done <- s.command.Wait(); close(s.done) }()
-		}
-		if s.pidfd >= 0 {
-			_ = unix.PidfdSendSignal(s.pidfd, unix.SIGTERM, nil, 0)
-		} else {
-			_ = s.command.Process.Signal(unix.SIGTERM)
-		}
-		select {
-		case <-s.done:
-		case <-time.After(2 * time.Second):
+	if s.done != nil && !s.processExited {
+		s.beginOwnedWait()
+		if !s.observeOwnedExit(0) {
+			s.forceSignalRequested = true
 			if s.pidfd >= 0 {
-				_ = unix.PidfdSendSignal(s.pidfd, unix.SIGKILL, nil, 0)
+				_ = unix.PidfdSendSignal(s.pidfd, unix.SIGTERM, nil, 0)
 			} else {
-				_ = s.command.Process.Kill()
+				_ = s.command.Process.Signal(unix.SIGTERM)
 			}
-			select {
-			case <-s.done:
-			case <-time.After(5 * time.Second):
-				return ErrRecoveryRequired
+			if !s.observeOwnedExit(2 * time.Second) {
+				if s.pidfd >= 0 {
+					_ = unix.PidfdSendSignal(s.pidfd, unix.SIGKILL, nil, 0)
+				} else {
+					_ = s.command.Process.Kill()
+				}
+				if !s.observeOwnedExit(5 * time.Second) {
+					return ErrRecoveryRequired
+				}
 			}
 		}
 	}

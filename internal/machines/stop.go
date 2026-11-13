@@ -170,7 +170,7 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 }
 func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r StopResult) (StopCompletion, bool, error) {
 	var empty StopCompletion
-	if !commandID.MatchString(r.StopOperationID) || !commandHash.MatchString(r.CommandSHA256) || !r.Status.ValidObservation() || r.Status.State != "stopped" || r.Status.CommandSHA256 != r.CommandSHA256 {
+	if !commandID.MatchString(r.StopOperationID) || !commandHash.MatchString(r.CommandSHA256) || !r.Status.ValidObservation() || r.Status.State != "stopped" || r.Status.CommandSHA256 != r.CommandSHA256 || (r.Status.Shutdown != nil && r.Status.Shutdown.StopOperationID != r.StopOperationID) {
 		return empty, false, ErrInvalid
 	}
 	raw, _ := json.Marshal(r)
