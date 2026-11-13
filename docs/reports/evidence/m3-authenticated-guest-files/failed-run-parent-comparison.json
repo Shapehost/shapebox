@@ -1,0 +1,14 @@
+{
+  "before_observed_at": "2026-11-13T11:17:27.360970+00:00",
+  "after_observed_at": "2026-11-13T11:25:50.559553+00:00",
+  "containers_equal": true,
+  "firewall_equal": true,
+  "services_equal": false,
+  "missing_running_services": [
+    "claude-repro-fl-43116453.service",
+    "claude-repro-pgss-fl-43116453.service"
+  ],
+  "new_running_services": [],
+  "cause_attribution": "not established",
+  "parent_mutations_by_this_task": false
+}

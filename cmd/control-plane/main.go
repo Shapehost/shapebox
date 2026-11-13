@@ -188,6 +188,12 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store) {
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Private execution cleanup deferred")
 		}
+		fileBatch, fileCancel := context.WithTimeout(ctx, 5*time.Second)
+		_, fileErr := store.PurgeFilePrivate(fileBatch, 256)
+		fileCancel()
+		if fileErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Private file cleanup deferred")
+		}
 		select {
 		case <-ctx.Done():
 			return
