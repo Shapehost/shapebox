@@ -30,15 +30,17 @@ const maxJSON = 16384
 var ErrRecoveryRequired = errors.New("split service installation requires explicit recovery")
 
 type Config struct {
-	Installer           installer.Config `json:"installer"`
-	HelperPreflightFile string           `json:"helper_preflight_file"`
-	SmokeProfileFile    string           `json:"smoke_profile_file,omitempty"`
+	ManagedIPv4Forwarding bool             `json:"managed_ipv4_forwarding,omitempty"`
+	Installer             installer.Config `json:"installer"`
+	HelperPreflightFile   string           `json:"helper_preflight_file"`
+	SmokeProfileFile      string           `json:"smoke_profile_file,omitempty"`
 }
 type Pin struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 }
 type Plan struct {
+	Forwarding             *ForwardingPlan    `json:"forwarding,omitempty"`
 	AutomaticQualification bool               `json:"automatic_qualification,omitempty"`
 	Version                int                `json:"version"`
 	CreatedAt              time.Time          `json:"created_at"`
@@ -150,6 +152,17 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 			return p, errors.New("automatic qualification requires restricted network")
 		}
 	}
+	if c.ManagedIPv4Forwarding {
+		io, err := newForwardingIO()
+		if err != nil {
+			return p, err
+		}
+		before, err := io.Observe(ctx)
+		if err != nil {
+			return p, err
+		}
+		p.Forwarding = &ForwardingPlan{Before: before, Unit: networkUnit(p)}
+	}
 	p.NodeUnit, p.HelperUnit = renderUnits(p)
 	p.ProposedActions = actions(p)
 	p.Digest = planHash(p)
@@ -172,6 +185,13 @@ func safePathText(s string) bool {
 	return true
 }
 func ValidatePlan(p Plan) error {
+	if p.Config.ManagedIPv4Forwarding != (p.Forwarding != nil) {
+		return errors.New("forwarding plan mismatch")
+	}
+	if p.Forwarding != nil && (p.Forwarding.Unit != networkUnit(p) || !validForwardingSnapshot(p.Forwarding.Before)) {
+		return errors.New("invalid forwarding plan")
+	}
+
 	if p.AutomaticQualification && p.SmokeProfile == nil {
 		return errors.New("automatic qualification needs a pinned smoke profile")
 	}
@@ -287,6 +307,9 @@ func actions(p Plan) []string {
 	actions := []string{"Require pre-provisioned agents-cloud UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.", "Write fresh-only durable intent and completion receipt under " + p.Config.Installer.DataDir + "/service-install; interrupted intent requires explicit recovery.", "Install pinned node-agent at " + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent.", "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under " + configRoot + "; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain available; never publish ticket contents or hashes.", "Create UID61002 private state " + p.Config.Installer.DataDir + "/service-agent and bind into node service at /var/lib/agents-cloud-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/agents-cloud-node and record its inode.", "Install and verify /etc/systemd/system/agents-cloud-node.service and agents-cloud-helper.service; reject foreign units and drop-ins.", "Reload systemd, start helper then node; boot enablement=" + fmtBool(p.Config.Installer.EnableService) + ". Service health is not enrollment or Ready proof."}
 	if p.AutomaticQualification {
 		actions = append(actions, "Enable automatic qualification: observe helper generation, run challenged restricted-network jailed microVMs, retain retry progress and refresh accepted evidence; this does not grant Ready.")
+	}
+	if p.Forwarding != nil {
+		actions = append(actions, "Opt in to owned per-boot IPv4 forwarding: enable global/default/interface forwarding, preserve all.accept_redirects, reject LRO and unknown kernel fields; interrupted intent requires explicit recovery. No automatic disabling on service stop.")
 	}
 	return actions
 }

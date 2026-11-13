@@ -25,6 +25,15 @@ func nodeServices(mode string, args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	if mode == "network-recover" {
+		if *cfgPath == "" || *planPath != "" || *output != "" {
+			return errors.New("network-recover requires only --config FILE")
+		}
+		if err := serviceinstall.RecoverIPv4Forwarding(ctx, *cfgPath); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]string{"status": "rolled_back", "scope": "owned_same_boot_forwarding"})
+	}
 	var result any
 	if mode == "service-plan" {
 		if *cfgPath == "" || *output == "" || *planPath != "" {
