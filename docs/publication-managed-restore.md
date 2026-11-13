@@ -29,3 +29,5 @@ Source tests cover target selection with source-node unavailability and deleted 
 ## Abort protocol
 
 Use `vmctl user publication-restore-abort --machine ... --request ...` or the project machine abort endpoint while an initial publication restore has not started. The durable request fences new grants; node drainage and an exact helper receipt precede reservation/reference release. The publication remains intact. A superseded result means runtime execution won and the normal machine lifecycle/deletion path applies.
+
+[Live import-abort acceptance](reports/m4-publication-import-abort-2026-11-14.md) passed after an observed 8 MiB reconstruction chunk: the exact node resumed, drainage preceded removal and reservation release, no guest boot occurred, and the original publication remained reconstructable. Initial allocation without durable ownership is still a separate recovery gate.
