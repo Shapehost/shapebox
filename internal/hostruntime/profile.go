@@ -95,7 +95,7 @@ func validateProfile(ctx context.Context, p Profile) error {
 		return errors.New("workspace must have mode0700")
 	}
 	seen := map[string]bool{}
-	for _, a := range []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+	for _, a := range profileArtifacts(p) {
 		if !digestPattern.MatchString(a.SHA256) || seen[a.Path] {
 			return errors.New("distinct pinned artifact paths required")
 		}

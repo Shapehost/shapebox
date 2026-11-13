@@ -191,11 +191,8 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	if err = os.MkdirAll(jail, 0700); err != nil {
 		return evidence, err
 	}
-	for _, item := range []struct {
-		a    Artifact
-		name string
-	}{{p.Kernel, "vmlinux"}, {p.RootFS, "root.ext4"}, {p.DataDisk, "data.ext4"}} {
-		if item.name == "vmlinux" {
+	for _, item := range bootArtifacts(p) {
+		if item.name == "vmlinux" || item.name == "initrd" {
 			err = copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID)
 		} else {
 			err = reflinkPinned(ctx, item.a, filepath.Join(jail, item.name), p.UID, p.GID, unix.IoctlFileClone, artifactLimit(p, item.a))
@@ -272,7 +269,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	if err = client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); err != nil {
 		return evidence, err
 	}
-	if err = client.ConfigureBoot(ctx, firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}); err != nil {
+	bootSource, err := normalBootSource(p)
+	if err != nil {
+		return evidence, err
+	}
+	if err = client.ConfigureBoot(ctx, bootSource); err != nil {
 		return evidence, err
 	}
 	for _, drive := range []firecracker.Drive{{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true}, {DriveID: "data", PathOnHost: "/data.ext4"}} {

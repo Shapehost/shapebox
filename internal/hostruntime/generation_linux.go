@@ -137,7 +137,7 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 	if e != nil {
 		return HostGeneration{}, e
 	}
-	g.Artifacts = &RuntimeArtifacts{Architecture: g.Architecture, Helper: g.HelperSHA256, Firecracker: p.Firecracker.SHA256, Jailer: p.Jailer.SHA256, Kernel: p.Kernel.SHA256, RootFS: p.RootFS.SHA256, DataDisk: p.DataDisk.SHA256}
+	g.Artifacts = &RuntimeArtifacts{Initrd: profileInitrdHash(p), Architecture: g.Architecture, Helper: g.HelperSHA256, Firecracker: p.Firecracker.SHA256, Jailer: p.Jailer.SHA256, Kernel: p.Kernel.SHA256, RootFS: p.RootFS.SHA256, DataDisk: p.DataDisk.SHA256}
 	if !g.valid() {
 		return HostGeneration{}, errors.New("invalid host generation")
 	}

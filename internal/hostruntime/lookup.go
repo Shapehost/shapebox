@@ -30,7 +30,7 @@ func validateInspectionProfile(p Profile) error {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
-	for _, a := range []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+	for _, a := range profileArtifacts(p) {
 		if !filepath.IsAbs(a.Path) || filepath.Clean(a.Path) != a.Path || seen[a.Path] || !digestPattern.MatchString(a.SHA256) {
 			return ErrInvalid
 		}

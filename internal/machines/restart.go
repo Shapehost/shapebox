@@ -70,6 +70,9 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if e != nil {
 		return empty, false, e
 	}
+	if e = snapshotCaptureAbsent(ctx, tx, m.ID); e != nil {
+		return empty, false, e
+	}
 	if m.DesiredState != "stopped" || m.ObservedState != "stopped" || m.Generation >= 1024 || cap.Maintenance {
 		return empty, false, ErrConflict
 	}

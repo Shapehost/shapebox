@@ -47,6 +47,11 @@ func capacityValid(c Capacity) bool {
 func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
 	var q Quota
 	e := tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(vcpus) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(memory_mib) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(disk_mib),0) FROM machine_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB)
+	if e == nil {
+		var snapshots int64
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(disk_mib),0) FROM snapshot_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&snapshots)
+		q.DiskMiB += snapshots
+	}
 	return q, e
 }
 func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Capacity) error {
@@ -105,7 +110,7 @@ func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quo
 	if e != nil {
 		return e
 	}
-	if u.Machines > 0 && existingPool != q.Pool {
+	if (u.Machines > 0 || u.DiskMiB > 0) && existingPool != q.Pool {
 		return ErrConflict
 	}
 	if q.Machines < u.Machines || q.VCPUs < u.VCPUs || q.MemoryMiB < u.MemoryMiB || q.DiskMiB < u.DiskMiB {

@@ -107,7 +107,7 @@ func (f *PersistentFleet) EnableQualificationLane(reserve QualificationReserve) 
 }
 func qualificationArtifactsFit(p Profile, diskMiB int64) error {
 	total := int64(160 << 20) // bounded journal (128MiB), probe files and metadata.
-	for _, a := range []Artifact{p.Firecracker, p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+	for _, a := range append(profileArtifacts(p), p.Firecracker) {
 		st, e := os.Stat(a.Path)
 		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > artifactLimit(p, a) {
 			return ErrRecoveryRequired

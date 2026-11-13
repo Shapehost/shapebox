@@ -266,6 +266,13 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 			path += "machine-templates"
 		case "machines":
 			path += "machines"
+		case "snapshots":
+			path += "snapshots"
+		case "snapshot":
+			if !identifier.MatchString(id) {
+				return nil, errors.New("snapshot ID required")
+			}
+			path += "snapshots/" + url.PathEscape(id)
 		case "operation":
 			if !identifier.MatchString(id) {
 				return nil, errors.New("operation ID required")
@@ -300,7 +307,7 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if action != "create" && action != "start" && action != "stop" && action != "delete" {
+	if action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -356,7 +363,11 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 		return p.Response, nil
 	}
 	path := "/v1/projects/" + project + "/machines"
-	if action != "create" {
+	if action == "snapshot-create" {
+		path += "/" + target + "/snapshots"
+	} else if action == "snapshot-delete" || action == "snapshot-restore" {
+		path = "/v1/projects/" + project + "/snapshots/" + target + "/" + strings.TrimPrefix(action, "snapshot-")
+	} else if action != "create" {
 		path += "/" + target + "/" + action
 	}
 	data, _, e := c.request(ctx, path, "POST", p.Body, true)

@@ -12,6 +12,7 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Profile struct {
+	Initrd                *Artifact             `json:"initrd,omitempty"`
 	RuntimeProfile        *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
 	RuntimeProfileSHA256  string                `json:"runtime_profile_sha256,omitempty"`
 	CgroupRoot            string                `json:"cgroup_root,omitempty"`

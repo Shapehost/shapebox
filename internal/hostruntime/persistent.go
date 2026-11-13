@@ -138,8 +138,14 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if len(history) >= 1024 {
 		return PersistentStatus{}, ErrRecoveryRequired
 	}
-	if e = m.checkRetained(history); e != nil {
+	restored, e := restorePrepared(ctx, m.p, id, commandSHA256)
+	if e != nil {
 		return PersistentStatus{}, e
+	}
+	if !restored {
+		if e = m.checkRetained(history); e != nil {
+			return PersistentStatus{}, e
+		}
 	}
 	deadline := time.Now().Add(90 * time.Second)
 	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
@@ -169,7 +175,12 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}
-	session, e := startPersistentSession(startCtx, m.p, id, commandSHA256)
+	var session persistentBackend
+	if restored {
+		session, e = startPreparedPersistentSession(startCtx, m.p, id, commandSHA256)
+	} else {
+		session, e = startPersistentSession(startCtx, m.p, id, commandSHA256)
+	}
 	if e != nil {
 		if session != nil {
 			m.session = session

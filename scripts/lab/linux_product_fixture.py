@@ -63,11 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
+    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -83,7 +83,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(len(pub)==44,'Unexpected execution key')
     trust=work/'candidate-trust.json';trust.write_text(json.dumps({'node_id':node_id,'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}));trust.chmod(0o600)
     cfgpath=Path('/etc/agents-cloud-services/helper.json');cfg=json.loads(cfgpath.read_text())
-    cfg.update(runtime_trust_file=str(trust),runtime_capacity={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':12288},qualification_reserve={'vcpus':1,'memory_mib':1536,'disk_mib':6144})
+    cfg.update(runtime_trust_file=str(trust),runtime_capacity={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':21504 if paired_snapshots else 12288},qualification_reserve={'vcpus':1,'memory_mib':1536,'disk_mib':6144})
     cfgpath.write_text(json.dumps(cfg));cfgpath.chmod(0o600)
     command('systemctl','restart','agents-cloud-helper.service')
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
@@ -99,6 +99,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     generation=qualification['receipt']['host_generation']
     check(generation['runtime_profile']==SHAPE and generation['runtime_profile_sha256']==SHAPE_SHA,'Qualification did not bind candidate shape')
     check(generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Qualification artifact mismatch')
+    if paired_snapshots:check(generation['artifacts'].get('initrd')==provenance['initrd']['sha256'],'Qualification initrd mismatch')
     progress.update(qualification_validated=True,stage='artifact_approval')
     status,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(status==200,'Candidate artifact approval failed')
     status,projects=request('/v1/projects');check(status==200 and len(projects['projects'])==1,'Project unavailable');project=projects['projects'][0]['id']
@@ -329,6 +330,13 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         for machine in (first,peer_first):
             record=json.loads((roots/machine['operation_id']/'persistent'/(machine['current_operation_id']+'.started.json')).read_text())
             progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],machine,record))
+    if paired_snapshots:
+        from paired_snapshot_fixture import run as run_paired_snapshots
+        progress['paired_snapshots']={}
+        run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'])
+        check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
+        progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,deleted=True)
+        return progress
     graceful=None
     if graceful_shutdown:
         from graceful_shutdown_fixture import GracefulShutdownFixture
