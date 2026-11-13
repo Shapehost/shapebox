@@ -9,7 +9,10 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"math/big"
 	"reflect"
 	"strings"
@@ -184,5 +187,69 @@ func TestRevokedCertificateCannotProbeAckHashes(t *testing.T) {
 		if _, e = s.AckCommand(ctx, cert, op, strings.Repeat("0", 64)); !errors.Is(e, ErrUnauthorized) {
 			t.Fatal("revoked certificate revealed acknowledgement details", e)
 		}
+	}
+}
+
+func TestExplicitProfileDeliveryAndStartUseValueIdentity(t *testing.T) {
+	s, db, ctx, policy := admissionFixture(t)
+	shape := runtimeprofile.Legacy()
+	spec := TemplateSpec{Name: "explicit-delivery", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	template, _, e := s.RegisterTemplate(ctx, "admin", "explicit-delivery", spec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles',jsonb_build_array($1::text),'runtime_profiles_generation_sha256',reported_generation) WHERE id='node-a'`, shape.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	cert := deliveryCert(t, db, ctx, "node-a")
+	m, _, e := s.Create(ctx, "operator", "project", strings.Repeat("9", 32), template.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := s.NextCommand(ctx, cert)
+	if e != nil || c == nil || c.OperationID != m.OperationID {
+		t.Fatal(c, e)
+	}
+	raw, _ := json.Marshal(c)
+	var decoded Command
+	if e = json.Unmarshal(raw, &decoded); e != nil {
+		t.Fatal(e)
+	}
+	if decoded.Template.RuntimeProfile == c.Template.RuntimeProfile || !decoded.Template.Equal(c.Template) {
+		t.Fatal("decoded value identity lost")
+	}
+	key, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s = NewStoreWithSigner(db, signer)
+	if _, e = s.AckCommand(ctx, cert, decoded.OperationID, decoded.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeStart(ctx, cert, decoded.OperationID, decoded.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	changed := decoded
+	changedShape := *decoded.Template.RuntimeProfile
+	changedShape.PidsMax++
+	changed.Template.RuntimeProfile = &changedShape
+	changed.Template.RuntimeProfileSHA256 = changedShape.SHA256()
+	if changed.Template.Equal(decoded.Template) {
+		t.Fatal("changed shape equal")
+	}
+	if _, e = s.AuthorizeStart(ctx, cert, changed.OperationID, changed.SHA256()); e == nil {
+		t.Fatal("changed profile authorized")
+	}
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	if e = deliveryAuthority(ctx, tx, cert, changed); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("changed profile authority accepted", e)
 	}
 }

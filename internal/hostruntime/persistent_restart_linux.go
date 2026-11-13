@@ -28,7 +28,17 @@ func openRetainedJail(workspace, id string) (int, error) {
 	}
 	return fd, nil
 }
-func openRetainedDisk(jail int, name string, uid uint32) (*os.File, retainedDiskSeal, error) {
+func openRetainedDisk(jail int, name string, uid uint32, sizes ...int64) (*os.File, retainedDiskSeal, error) {
+	maximum := int64(256 << 20)
+	if len(sizes) > 1 {
+		return nil, retainedDiskSeal{}, ErrInvalid
+	}
+	if len(sizes) == 1 {
+		maximum = sizes[0]
+	}
+	if maximum < 1 || maximum > 1<<40 {
+		return nil, retainedDiskSeal{}, ErrInvalid
+	}
 	var seal retainedDiskSeal
 	fd, e := unix.Openat2(jail, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if e != nil {
@@ -40,7 +50,7 @@ func openRetainedDisk(jail int, name string, uid uint32) (*os.File, retainedDisk
 		f.Close()
 		return nil, seal, e
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uid || st.Nlink != 1 || st.Size <= 0 || st.Size > 256<<20 {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uid || st.Nlink != 1 || st.Size <= 0 || st.Size > maximum {
 		f.Close()
 		return nil, seal, ErrRecoveryRequired
 	}
@@ -85,7 +95,7 @@ func sealRetainedPair(ctx context.Context, p Profile, id string) (retainedDiskSe
 	defer unix.Close(jail)
 	out := []*retainedDiskSeal{&root, &data}
 	for i, name := range []string{"root.ext4", "data.ext4"} {
-		f, s, e := openRetainedDisk(jail, name, p.UID)
+		f, s, e := openRetainedDisk(jail, name, p.UID, p.RuntimeShape().DiskMiB<<20)
 		if e != nil {
 			return root, data, e
 		}
@@ -99,7 +109,7 @@ func sealRetainedPair(ctx context.Context, p Profile, id string) (retainedDiskSe
 		}
 		*out[i] = s
 	}
-	if root.Bytes+data.Bytes > 256<<20 {
+	if root.Bytes+data.Bytes > p.RuntimeShape().DiskMiB<<20 {
 		return root, data, ErrRecoveryRequired
 	}
 	return root, data, unix.Fsync(jail)
@@ -169,7 +179,7 @@ func cloneRetainedPair(ctx context.Context, p Profile, r restartRecord, clone fu
 		if i == 1 {
 			expected = r.Data
 		}
-		src, seal, e := openRetainedDisk(source, name, p.UID)
+		src, seal, e := openRetainedDisk(source, name, p.UID, p.RuntimeShape().DiskMiB<<20)
 		if e != nil {
 			return e
 		}
@@ -286,7 +296,7 @@ func preparedWorkSafe(p Profile, id string) error {
 	}
 	defer unix.Close(fd)
 	for _, name := range []string{"root.ext4", "data.ext4"} {
-		f, _, e := openRetainedDisk(fd, name, p.UID)
+		f, _, e := openRetainedDisk(fd, name, p.UID, p.RuntimeShape().DiskMiB<<20)
 		if e != nil {
 			return e
 		}

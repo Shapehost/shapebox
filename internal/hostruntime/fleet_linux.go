@@ -10,6 +10,9 @@ import (
 )
 
 func fleetHostCapacity(workspace string, active, retained int64) error {
+	return fleetHostResourceCapacity(workspace, active*768, retained*768)
+}
+func fleetHostResourceCapacity(workspace string, memoryMiB, diskMiB int64) error {
 	b, e := os.ReadFile("/proc/meminfo")
 	if e != nil {
 		return e
@@ -24,14 +27,14 @@ func fleetHostCapacity(workspace string, active, retained int64) error {
 	}
 	// Conservatively cover all reservations even when existing resident pages are
 	// already subtracted from MemAvailable; guest lazy allocation cannot overcommit.
-	if available < (active*768+256)*1024 {
+	if available < (memoryMiB+256)*1024 {
 		return ErrBusy
 	}
 	var st unix.Statfs_t
 	if e = unix.Statfs(workspace, &st); e != nil {
 		return e
 	}
-	if st.Type != 0x58465342 || st.Flags&unix.ST_RDONLY != 0 || st.Bavail*uint64(st.Bsize) < uint64(retained*768+768)<<20 {
+	if st.Type != 0x58465342 || st.Flags&unix.ST_RDONLY != 0 || st.Bavail*uint64(st.Bsize) < uint64(diskMiB+768)<<20 {
 		return ErrBusy
 	}
 	return nil

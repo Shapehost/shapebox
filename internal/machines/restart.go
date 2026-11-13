@@ -99,6 +99,9 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if generation != old.NodeGeneration {
 		return empty, false, ErrNoCapacity
 	}
+	if e = qualifiedRuntimeProfile(ctx, tx, node, spec); e != nil {
+		return empty, false, e
+	}
 	if e = qualifiedNetwork(ctx, tx, node, spec.NetworkMode); e != nil {
 		return empty, false, e
 	}

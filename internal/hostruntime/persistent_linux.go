@@ -41,8 +41,8 @@ func persistentAdmission(p Profile, retained int) error {
 	if e := unix.Statfs(p.Workspace, &fs); e != nil {
 		return e
 	}
-	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 || fs.Bavail*uint64(fs.Bsize) < (uint64(768)+uint64(retained)*512)<<20 {
-		return errors.New("persistent runtime requires writable XFS with 768MiB free")
+	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 || fs.Bavail*uint64(fs.Bsize) < (uint64(p.RuntimeShape().DiskMiB+p.RuntimeShape().SnapshotMiB)+uint64(retained)*uint64(p.RuntimeShape().SnapshotMiB))<<20 {
+		return errors.New("persistent runtime requires writable XFS with profile disk headroom")
 	}
 	b, e := os.ReadFile("/proc/meminfo")
 	if e != nil {
@@ -56,7 +56,7 @@ func persistentAdmission(p Profile, retained int) error {
 			}
 		}
 	}
-	if available < 1024*1024 {
+	if available < uint64(p.RuntimeShape().MemoryMiB+p.RuntimeShape().OverheadMiB+256)*1024 {
 		return errors.New("persistent runtime requires 1024MiB available memory")
 	}
 	var diskBytes int64
@@ -67,8 +67,8 @@ func persistentAdmission(p Profile, retained int) error {
 		}
 		diskBytes += s.Size()
 	}
-	if diskBytes > 256<<20 {
-		return errors.New("retained root and data disks exceed 256MiB logical budget")
+	if diskBytes > p.RuntimeShape().DiskMiB<<20 {
+		return errors.New("retained root and data disks exceed runtime profile logical budget")
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id)
+	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
 		return nil, createErr
@@ -242,7 +242,7 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id string, prepa
 			return nil, e
 		}
 	}
-	if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: 1, MemSizeMiB: 256}); e != nil {
+	if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); e != nil {
 		return nil, e
 	}
 	if e = s.client.ConfigureBoot(ctx, firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}); e != nil {
@@ -400,7 +400,7 @@ func (s *persistentSession) Stop() error {
 	}
 	if s.jail != "" {
 		for _, name := range []string{"root.ext4", "data.ext4"} {
-			if e := syncPersistentDisk(filepath.Join(s.jail, name), s.done == nil); e != nil {
+			if e := syncPersistentDisk(filepath.Join(s.jail, name), s.done == nil, s.p.RuntimeShape().DiskMiB<<20); e != nil {
 				return e
 			}
 		}
@@ -423,7 +423,17 @@ func (s *persistentSession) Stop() error {
 
 // The jailed UID can mutate disk directory entries; never follow links or open
 // a FIFO while root flushes retained images after the owned process exits.
-func syncPersistentDisk(path string, allowMissing bool) error {
+func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
+	maximum := int64(256 << 20)
+	if len(sizes) > 1 {
+		return ErrInvalid
+	}
+	if len(sizes) == 1 {
+		maximum = sizes[0]
+	}
+	if maximum < 1 || maximum > 1<<40 {
+		return ErrInvalid
+	}
 	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
 		if allowMissing && os.IsNotExist(e) {
@@ -437,7 +447,7 @@ func syncPersistentDisk(path string, allowMissing bool) error {
 	if e != nil {
 		return e
 	}
-	if !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > 256<<20 {
+	if !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maximum {
 		return errors.New("unsafe retained disk")
 	}
 	return f.Sync()

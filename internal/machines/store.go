@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 )
 
@@ -117,18 +118,34 @@ func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quo
 	return tx.Commit()
 }
 
-const templateColumns = "id,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,created_at,network_mode"
+const templateColumns = "id,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,created_at,network_mode,runtime_profile,runtime_profile_sha256"
 
 type scanner interface{ Scan(...any) error }
 
 func scanTemplate(row scanner) (Template, error) {
 	var t Template
-	e := row.Scan(&t.ID, &t.Spec.Name, &t.Spec.Pool, &t.Spec.ArtifactPolicyID, &t.Spec.VCPUs, &t.Spec.MemoryMiB, &t.Spec.OverheadMiB, &t.Spec.DiskMiB, &t.Spec.SnapshotMiB, &t.CreatedAt, &t.Spec.NetworkMode)
+	var profile []byte
+	var digest sql.NullString
+	e := row.Scan(&t.ID, &t.Spec.Name, &t.Spec.Pool, &t.Spec.ArtifactPolicyID, &t.Spec.VCPUs, &t.Spec.MemoryMiB, &t.Spec.OverheadMiB, &t.Spec.DiskMiB, &t.Spec.SnapshotMiB, &t.CreatedAt, &t.Spec.NetworkMode, &profile, &digest)
+	if e == nil && ((len(profile) > 0) != digest.Valid) {
+		return t, ErrInvalid
+	}
+	if e == nil && len(profile) > 0 {
+		decoder := json.NewDecoder(bytes.NewReader(profile))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&t.Spec.RuntimeProfile) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			return t, ErrInvalid
+		}
+		t.Spec.RuntimeProfileSHA256 = digest.String
+	}
+	if e == nil && !t.Spec.ValidRuntimeProfile() {
+		return t, ErrInvalid
+	}
 	return t, e
 }
 func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec TemplateSpec) (Template, bool, error) {
 	var empty Template
-	if !validNetworkMode(spec.NetworkMode) || !text(actor, 128) || !text(key, 256) || !text(spec.Name, 128) || !text(spec.Pool, 128) || !text(spec.ArtifactPolicyID, 128) || spec.VCPUs < 1 || spec.VCPUs > 1024 || spec.MemoryMiB < 1 || spec.MemoryMiB > 1<<30 || spec.OverheadMiB <= 0 || spec.OverheadMiB > 1<<30 || spec.DiskMiB < 1 || spec.DiskMiB > 1<<40 || spec.SnapshotMiB <= 0 || spec.SnapshotMiB > 1<<40 {
+	if !spec.ValidRuntimeProfile() || !validNetworkMode(spec.NetworkMode) || !text(actor, 128) || !text(key, 256) || !text(spec.Name, 128) || !text(spec.Pool, 128) || !text(spec.ArtifactPolicyID, 128) || spec.VCPUs < 1 || spec.VCPUs > 1024 || spec.MemoryMiB < 1 || spec.MemoryMiB > 1<<30 || spec.OverheadMiB <= 0 || spec.OverheadMiB > 1<<30 || spec.DiskMiB < 1 || spec.DiskMiB > 1<<40 || spec.SnapshotMiB <= 0 || spec.SnapshotMiB > 1<<40 {
 		return empty, false, ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -171,9 +188,23 @@ func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec Te
 	if e != nil {
 		return empty, false, e
 	}
-	t, e := scanTemplate(tx.QueryRowContext(ctx, `INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,network_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+templateColumns, identifier, actor, key, hash[:], spec.Name, spec.Pool, spec.ArtifactPolicyID, spec.VCPUs, spec.MemoryMiB, spec.OverheadMiB, spec.DiskMiB, spec.SnapshotMiB, spec.NetworkMode))
+	t, e := scanTemplate(tx.QueryRowContext(ctx, `INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,network_mode,runtime_profile,runtime_profile_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+templateColumns, identifier, actor, key, hash[:], spec.Name, spec.Pool, spec.ArtifactPolicyID, spec.VCPUs, spec.MemoryMiB, spec.OverheadMiB, spec.DiskMiB, spec.SnapshotMiB, spec.NetworkMode, profileJSON(spec), profileDigest(spec)))
 	if e != nil {
 		return empty, false, e
 	}
 	return t, false, tx.Commit()
+}
+
+func profileJSON(s TemplateSpec) any {
+	if s.RuntimeProfile == nil {
+		return nil
+	}
+	b, _ := json.Marshal(s.RuntimeProfile)
+	return string(b)
+}
+func profileDigest(s TemplateSpec) any {
+	if s.RuntimeProfile == nil {
+		return nil
+	}
+	return s.RuntimeProfileSHA256
 }

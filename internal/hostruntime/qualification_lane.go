@@ -120,6 +120,9 @@ func qualificationArtifactsFit(p Profile, diskMiB int64) error {
 	return nil
 }
 func (f *PersistentFleet) qualificationCapacity(active, retained int64) error {
+	return f.qualificationResourceCapacity(active*768, retained*768)
+}
+func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64) error {
 	if f.qualification != nil {
 		if f.qualification.blocked {
 			return ErrRecoveryRequired
@@ -133,14 +136,16 @@ func (f *PersistentFleet) qualificationCapacity(active, retained int64) error {
 				return e
 			}
 		}
-		active++
-		retained++
+		memoryMiB += 768
+		diskMiB += 768
 	}
-	check := fleetHostCapacity
+	check := fleetHostResourceCapacity
 	if f.qualification != nil && f.qualification.capacity != nil {
-		check = f.qualification.capacity
+		check = func(workspace string, memoryMiB, diskMiB int64) error {
+			return f.qualification.capacity(workspace, (memoryMiB+767)/768, (diskMiB+767)/768)
+		}
 	}
-	return check(f.p.Workspace, active, retained)
+	return check(f.p.Workspace, memoryMiB, diskMiB)
 }
 func (f *PersistentFleet) RunQualification(ctx context.Context, id string, policy PolicyObserver) (Receipt, error) {
 	return f.runQualification(ctx, id, policy, func(ctx context.Context, p Profile, id string, policy PolicyObserver) (Receipt, error) {
@@ -175,9 +180,9 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 		f.mu.Unlock()
 		return empty, e
 	}
-	active, retained, e := f.usage(entries)
+	_, _, resources, e := f.resourceUsage(entries)
 	if e == nil {
-		e = f.qualificationCapacity(active, retained)
+		e = f.qualificationResourceCapacity(resources.MemoryMiB, resources.DiskMiB)
 	}
 	if e != nil {
 		f.mu.Unlock()

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"io"
 	"math"
 	"net/http"
@@ -415,6 +416,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 			} else {
 				generation = g.SHA256
 				caps["host_generation_sha256"] = generation
+				copyRuntimeProfiles(caps, g)
 			}
 		}
 	}
@@ -455,4 +457,14 @@ func (c *Client) EnsureEnrolled(ctx context.Context) error {
 		return errors.New("invalid installed node identity")
 	}
 	return c.validateIssued(issuedIdentity{NodeID: c.state.NodeID, CertificatePEM: string(c.state.CertificatePEM), CAPEM: string(c.nodeCA)}, c.state.KeyPEM)
+}
+
+// Scheduling hints are replaced, never merged with previous observations.
+func copyRuntimeProfiles(caps map[string]any, g hostruntime.GenerationObservation) {
+	delete(caps, "runtime_profiles")
+	delete(caps, "runtime_profiles_generation_sha256")
+	if g.Valid() && len(g.RuntimeProfiles) > 0 {
+		caps["runtime_profiles"] = append([]string{}, g.RuntimeProfiles...)
+		caps["runtime_profiles_generation_sha256"] = g.SHA256
+	}
 }

@@ -48,6 +48,9 @@ func (r Receipt) ValidSmokeEvidence() bool {
 
 // GenerationObservation is a fresh read-only observation, never readiness.
 type GenerationObservation struct {
+	// RuntimeProfiles describes the initialized helper backend for this observation.
+	// It is capability metadata, not qualification evidence or a Ready grant.
+	RuntimeProfiles   []string       `json:"runtime_profiles,omitempty"`
 	Version           int            `json:"version"`
 	Scope             string         `json:"scope"`
 	Ready             bool           `json:"ready"`
@@ -57,6 +60,16 @@ type GenerationObservation struct {
 }
 
 func (g GenerationObservation) Valid() bool {
+	if len(g.RuntimeProfiles) > 16 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, digest := range g.RuntimeProfiles {
+		if !digestPattern.MatchString(digest) || seen[digest] {
+			return false
+		}
+		seen[digest] = true
+	}
 	return g.Version == 1 && g.Scope == "generation_observation" && !g.Ready && g.Generation.valid() && g.SHA256 == g.Generation.hash()
 }
 

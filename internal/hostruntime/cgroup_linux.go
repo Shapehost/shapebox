@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"io"
 	"os"
 	"os/exec"
@@ -234,7 +235,17 @@ func cloneIntoCgroupAvailable() error {
 // --cgroup flags. Never pass those flags: helper-owned limits + CLONE_INTO_CGROUP
 // place the child atomically without writing outside the delegation.
 // https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/src/jailer/src/cgroup.rs#L353-L369
-func createRuntimeCgroup(parent, id string) (file *os.File, created bool, err error) {
+func createRuntimeCgroup(parent, id string, shapes ...runtimeprofile.Shape) (file *os.File, created bool, err error) {
+	shape := runtimeprofile.Legacy()
+	if len(shapes) > 1 {
+		return nil, false, ErrInvalid
+	}
+	if len(shapes) == 1 {
+		shape = shapes[0]
+	}
+	if !shape.Valid() {
+		return nil, false, ErrInvalid
+	}
 	if (parent != cgroupParent && parent != persistentCgroup) || !operationPattern.MatchString(id) {
 		return nil, false, ErrInvalid
 	}
@@ -255,14 +266,25 @@ func createRuntimeCgroup(parent, id string) (file *os.File, created bool, err er
 		return nil, true, e
 	}
 	file = os.NewFile(uintptr(fd), "owned-runtime-cgroup")
-	if e = writeRuntimeCgroupLimits(fd); e != nil {
+	if e = writeRuntimeCgroupLimits(fd, shape); e != nil {
 		file.Close()
 		return nil, true, e
 	}
 	return file, true, nil
 }
-func writeRuntimeCgroupLimits(fd int) error {
-	for _, limit := range []struct{ name, value string }{{"memory.max", "805306368"}, {"cpu.max", "100000 100000"}, {"pids.max", "64"}} {
+func writeRuntimeCgroupLimits(fd int, shapes ...runtimeprofile.Shape) error {
+	shape := runtimeprofile.Legacy()
+	if len(shapes) > 1 {
+		return ErrInvalid
+	}
+	if len(shapes) == 1 {
+		shape = shapes[0]
+	}
+	if !shape.Valid() {
+		return ErrInvalid
+	}
+	limits := runtimeCgroupLimits(shape)
+	for _, limit := range []struct{ name, value string }{{"memory.max", limits["memory.max"]}, {"cpu.max", limits["cpu.max"]}, {"pids.max", limits["pids.max"]}} {
 		child, e := unix.Openat(fd, limit.name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if e != nil {
 			return e

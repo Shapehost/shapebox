@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 )
 
 type TemplateDiscovery struct {
@@ -39,7 +40,7 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE pool=$1 AND vcpus=1 AND memory_mib=256 AND overhead_mib=512 AND disk_mib=256 AND snapshot_mib=512 AND network_mode IN ('','restricted_ipv4_egress') AND EXISTS(SELECT 1 FROM node_artifact_policies p WHERE p.id=artifact_policy_id AND p.pool=$1 AND p.revoked_at IS NULL) ORDER BY name,id LIMIT 1001`, pool)
+	rows, e := tx.QueryContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE pool=$1 AND vcpus=1 AND memory_mib=256 AND overhead_mib=512 AND disk_mib=256 AND snapshot_mib=512 AND (runtime_profile IS NULL OR runtime_profile_sha256=$2) AND network_mode IN ('','restricted_ipv4_egress') AND EXISTS(SELECT 1 FROM node_artifact_policies p WHERE p.id=artifact_policy_id AND p.pool=$1 AND p.revoked_at IS NULL) ORDER BY name,id LIMIT 1001`, pool, runtimeprofile.Legacy().SHA256())
 	if e != nil {
 		return out, e
 	}
@@ -49,7 +50,9 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 			rows.Close()
 			return out, e
 		}
-		out.Templates = append(out.Templates, t)
+		if t.Spec.QualifiedRuntimeProfile() {
+			out.Templates = append(out.Templates, t)
+		}
 	}
 	e = rows.Err()
 	rows.Close()

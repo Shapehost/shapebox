@@ -73,7 +73,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != input.CommandSHA256 {
+	if c.SHA256() != input.CommandSHA256 || !runtimeProfileMatches(c.Template, input.Status) {
 		return empty, false, ErrConflict
 	}
 	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() {
@@ -239,4 +239,11 @@ func observationEvent(ctx context.Context, tx *sql.Tx, operation, kind string, r
 	}
 	_, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload) VALUES($1,$2,$3,$4,$5)`, event, operation, kind, revision, string(payload))
 	return e
+}
+
+func runtimeProfileMatches(t TemplateSpec, s hostruntime.PersistentStatus) bool {
+	if t.RuntimeProfileSHA256 != s.RuntimeProfileSHA256 || (t.RuntimeProfile == nil) != (s.RuntimeProfile == nil) {
+		return false
+	}
+	return t.RuntimeProfile == nil || *t.RuntimeProfile == *s.RuntimeProfile
 }

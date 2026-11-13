@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Subsequent bounded M2 increments include lifecycle reconciliation, cold restart, running deletion, two concurrent networked guests and authenticated browser/CLI access. Full milestone acceptance remains incomplete.
 
-Current branch: `codex/authenticated-guest-exec-api`. Delegated runtime installation PR #46 merged as `8aa396e` after two full passes with cleanup and source-bound evidence. PR #44 helper guest exec is merged. Public exec PR #45 now has passing actual authenticated two-guest acceptance, cleanup and 331 matching tracked source hashes; final review/merge is next. Full milestone and reboot persistence gates remain open.
+Current branch: `codex/trusted-runtime-profiles`. Authenticated exec PR #45 and delegated installation PR #46 are merged. PR #47's corrected `9db9300` product revision passed actual run `service-split-4ffde3975fc2` in 567.131281 seconds with cleanup and 341 matching source hashes. Final review and merge remain pending. The [profile report](reports/m2-trusted-runtime-profiles-2026-11-13.md) retains the prior failed pointer-comparison attempt separately. Candidate Ubuntu base-profile implementation is underway and remains unqualified.
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The earlier reconciliation comparison at 11 November 07:44:44Z observed five of eight historical baseline containers, 52 of 55 services and differing firewall rules; cause was not attributed. The later concurrent-runtime comparison at 09:15–10:36 preserved its current seven containers, 53 baseline services and firewall. These are separate observation windows, not a claim that the older baseline was restored.
 
@@ -29,7 +29,7 @@ Root owns the active durable goal. The coordinator responds to observed outcomes
 |---|---|---|
 | 1 — verified bounded scope | Active-fleet qualification renewal | Two real renewal boundaries with both peers preserved, reserved capacity, honest generation binding, recovery, cleanup and source-bound evidence |
 | 2 — verified scope | Mandatory qualification foundations | PRs #22–25: challenges/expiry, automatic durable execution, fresh preflight binding, actual runtime reflink and unchanged source-image checks; see reports below |
-| 3 — active validation | Delegated installation and authenticated public guest execution | Repeated delegated-service passes without manual root controller preparation; actual project-authorized CLI execution, private result and replay acceptance for draft PR #45 |
+| 3 — verified bounded scope | Explicit trusted runtime profiles, PR #47 | Actual explicit-profile delivery and concurrent lifecycle passed with cleanup; final review/merge pending |
 | 4 | Complete remaining M1 delivery gates | Signed packaging, supported clean-host installation, upgrade/uninstall boundaries, control-plane service lifecycle, OIDC/recovery and full project role tests |
 | Parallel qualification | Android input/app persistence, full checkpoint and100cycles | Real input effect and persistent app data, matching root/data/RAM/device generations, clock/ADB/display recovery, every attempt counted and failures retained |
 | Parallel qualification | Active-writer/checkpoint and network failure matrix | Explicit cache mode, application quiesce/all writable FS freeze, checked fsync, fault injection, corruption rejection, IPv6/spoofing/restore-network tests |
@@ -42,13 +42,13 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-Complete the corrected delegated-service run, retain its outcome and repeat the complete fixture without manual root-controller preparation. Distinguish successful historical receipt recovery, helper restart and cleanup from separate reboot evidence. An active run is not a pass.
+Finish final revision review and merge for PR #47. The corrected actual run passed; preserve the earlier failed attempt and its cleanup evidence as history.
 
-Complete actual authenticated exec acceptance for draft PR #45 using two guests, exact retry with one side effect, private result access, authorization negatives and output/time bounds. Merged PR #44 helper evidence does not substitute for the public path. UNKNOWN must never trigger automatic rerun.
+Next, qualify one immutable Ubuntu base image and its exact resource shape. Bind the shape into accepted host-generation evidence, require the same artifact tuple at admission and execution, and verify package installation plus root/data persistence through cold restart. Candidate registration alone must not make an image executable. Existing BusyBox evidence does not qualify the package-manager image.
 
-After these gates, implement trusted resource profiles and a reproducible package-manager Linux image, then verify installed software and root/data persistence through cold restart before guest files and persistent PTYs. General profiles, two-host scheduling, retention, clean-host upgrades, desktop/private previews and original M0 hardware/object-store/Android-cycle/active-I/O gates remain open, together with M4–M7 recovery and release acceptance.
+Close the supported forwarding prerequisite with explicit ownership and reboot acceptance inside the isolated VM. Delegated cgroup installation is merged; persistent forwarding and complete clean-host installation remain distinct gates. Then advance guest-mediated files and persistent PTYs.
 
-After authenticated exec and delegated installation acceptance, implement M2-02's reproducible digest-addressed minimal Linux image with a package manager, pinned guest agent and documented writable root/data placement. Verify software installation and file persistence through cold restart while preserving immutable source artifacts. Then implement guest-mediated bounded file transfer and persistent PTY access; the BusyBox lab image is not sufficient evidence for the full M3 user workflow.
+Two-host scheduling, signed packaging/upgrades, desktop/private previews, the original M0 independent hardware/object-store/Android-cycle/active-I/O gates, and M4–M7 recovery and release acceptance remain open. These increments do not close any full milestone.
 
 ## Evidence and completed increments
 

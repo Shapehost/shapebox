@@ -127,6 +127,9 @@ func execRuntime(ctx context.Context, tx *sql.Tx, project, machine, start string
 	if !eligible {
 		return empty, ErrNoCapacity
 	}
+	if e = qualifiedRuntimeProfile(ctx, tx, c.NodeID, c.Template); e != nil {
+		return empty, e
+	}
 	if e = qualifiedNetwork(ctx, tx, c.NodeID, c.Template.NetworkMode); e != nil {
 		return empty, e
 	}

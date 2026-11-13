@@ -4,8 +4,12 @@ package hostruntime
 // establish current liveness or authorize a start; a stopped observation can
 // retain the same proof after its process and isolation resources are removed.
 func (s PersistentStatus) StartedSuccessfully() bool {
+	if !validRuntimeProfile(s.RuntimeProfile, s.RuntimeProfileSHA256) {
+		return false
+	}
 	e := s.Evidence
-	return bootIDPattern.MatchString(s.GuestBootID) && s.GuestBootID == e.GuestBootID && e.GuestReady && e.BlockProbeVerified && e.VMState == "Running" && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.CgroupVerified && e.NetworkNamespaceVerified && e.ChrootVerified && len(e.CgroupLimits) == 3 && e.CgroupLimits["memory.max"] == "805306368" && e.CgroupLimits["cpu.max"] == "100000 100000" && e.CgroupLimits["pids.max"] == "64" && ((s.NetworkMode == "isolated_no_nic" && e.Network == nil) || (s.NetworkMode == "restricted_ipv4_egress" && persistentNetworkPassed(e.Network))) && e.Storage == nil
+	limits := runtimeCgroupLimits(effectiveRuntimeProfile(s.RuntimeProfile))
+	return bootIDPattern.MatchString(s.GuestBootID) && s.GuestBootID == e.GuestBootID && e.GuestReady && e.BlockProbeVerified && e.VMState == "Running" && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.CgroupVerified && e.NetworkNamespaceVerified && e.ChrootVerified && len(e.CgroupLimits) == 3 && e.CgroupLimits["memory.max"] == limits["memory.max"] && e.CgroupLimits["cpu.max"] == limits["cpu.max"] && e.CgroupLimits["pids.max"] == limits["pids.max"] && ((s.NetworkMode == "isolated_no_nic" && e.Network == nil) || (s.NetworkMode == "restricted_ipv4_egress" && persistentNetworkPassed(e.Network))) && e.Storage == nil
 }
 
 // ValidObservation checks the fixed, isolated persistent-runtime evidence
@@ -13,7 +17,7 @@ func (s PersistentStatus) StartedSuccessfully() bool {
 // be checked by the recipient. Cleaned failed startup is a valid terminal
 // observation but must never be interpreted as a successful create operation.
 func (s PersistentStatus) ValidObservation() bool {
-	if s.Version != 1 || s.Scope != "persistent_linux_runtime" || (s.NetworkMode != "isolated_no_nic" && s.NetworkMode != "restricted_ipv4_egress") || !operationPattern.MatchString(s.OperationID) || !digestPattern.MatchString(s.CommandSHA256) || !digestPattern.MatchString(s.ProfileSHA256) || s.StartedAt.IsZero() {
+	if !validRuntimeProfile(s.RuntimeProfile, s.RuntimeProfileSHA256) || s.Version != 1 || s.Scope != "persistent_linux_runtime" || (s.NetworkMode != "isolated_no_nic" && s.NetworkMode != "restricted_ipv4_egress") || !operationPattern.MatchString(s.OperationID) || !digestPattern.MatchString(s.CommandSHA256) || !digestPattern.MatchString(s.ProfileSHA256) || s.StartedAt.IsZero() {
 		return false
 	}
 	switch s.State {

@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +12,7 @@ import (
 )
 
 // FleetLimits are trusted administrator budgets, including overhead/headroom.
-// Each currently qualified machine reserves 1 CPU, 768 MiB RAM, 768 MiB disk.
+// Reservations use each owner's immutable runtime shape; nil retains legacy budgets.
 type FleetLimits struct {
 	UIDBase   uint32 `json:"uid_base"`
 	GIDBase   uint32 `json:"gid_base"`
@@ -25,14 +26,16 @@ func (l FleetLimits) Valid() bool {
 }
 
 type fleetEntry struct {
-	RuntimeUID    uint32 `json:"runtime_uid"`
-	RuntimeGID    uint32 `json:"runtime_gid"`
-	Version       int    `json:"version"`
-	Owner         string `json:"owner"`
-	OperationID   string `json:"operation_id"`
-	CommandSHA256 string `json:"command_sha256"`
-	NetworkMode   string `json:"network_mode"`
-	ProfileSHA256 string `json:"profile_sha256"`
+	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
+	RuntimeUID           uint32                `json:"runtime_uid"`
+	RuntimeGID           uint32                `json:"runtime_gid"`
+	Version              int                   `json:"version"`
+	Owner                string                `json:"owner"`
+	OperationID          string                `json:"operation_id"`
+	CommandSHA256        string                `json:"command_sha256"`
+	NetworkMode          string                `json:"network_mode"`
+	ProfileSHA256        string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
 	qualification                   *qualificationLane
@@ -48,7 +51,7 @@ type PersistentFleet struct {
 }
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
-	if !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
+	if p.RuntimeProfile != nil || p.RuntimeProfileSHA256 != "" || !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
 		return nil, ErrInvalid
 	}
 	if e := validateProfile(ctx, p); e != nil {
@@ -123,7 +126,7 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 		}
 		raw, e := readJournalMode(filepath.Join(f.dir, name), true)
 		var v fleetEntry
-		if e != nil || decode(raw, &v) != nil || v.Version != 1 || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
+		if e != nil || decode(raw, &v) != nil || v.Version != 1 || !validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
 			return nil, ErrRecoveryRequired
 		}
 		result[v.OperationID] = v
@@ -139,7 +142,7 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 	uids := map[uint32]string{}
 	for _, v := range result {
 		owner, ok := result[v.Owner]
-		if !ok || owner.Owner != v.Owner || owner.NetworkMode != v.NetworkMode || owner.RuntimeUID != v.RuntimeUID || owner.RuntimeGID != v.RuntimeGID {
+		if !ok || owner.Owner != v.Owner || owner.NetworkMode != v.NetworkMode || !sameRuntimeProfile(owner.RuntimeProfile, v.RuntimeProfile) || owner.RuntimeUID != v.RuntimeUID || owner.RuntimeGID != v.RuntimeGID {
 			return nil, ErrRecoveryRequired
 		}
 		if other, ok := uids[v.RuntimeUID]; ok && other != v.Owner {
@@ -151,9 +154,14 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 }
 func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
 	if m := f.managers[v.Owner]; m != nil {
+		if !sameRuntimeProfile(m.p.RuntimeProfile, v.RuntimeProfile) || m.p.RuntimeProfileSHA256 != v.RuntimeProfileSHA256 {
+			return nil, ErrRecoveryRequired
+		}
 		return m, nil
 	}
 	p := f.p
+	p.RuntimeProfile = cloneRuntimeProfile(v.RuntimeProfile)
+	p.RuntimeProfileSHA256 = v.RuntimeProfileSHA256
 	p.Workspace = filepath.Join(f.dir, v.Owner)
 	p.UID = v.RuntimeUID
 	p.GID = v.RuntimeGID
@@ -176,26 +184,30 @@ func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
 // Accounting is reconstructed from immutable routing records and exact root
 // terminal/deletion proofs. Missing or ambiguous history reserves resources.
 func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, error) {
+	a, r, _, e := f.resourceUsage(entries)
+	return a, r, e
+}
+func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, int64, fleetResources, error) {
 	active := map[string]bool{}
 	retained := map[string]bool{}
 	deleted := map[string]bool{}
 	for _, v := range entries {
 		m, e := f.manager(v)
 		if e != nil {
-			return 0, 0, e
+			return 0, 0, fleetResources{}, e
 		}
 		retained[v.Owner] = true
 		raw, e := readJournalMode(filepath.Join(m.p.Workspace, "persistent-deletions", v.OperationID+".receipt.json"), true)
 		if e == nil {
 			var r DeleteReceipt
 			if decode(raw, &r) != nil || !r.Valid() || r.OriginalOperationID != v.OperationID || r.CommandSHA256 != v.CommandSHA256 || r.ProfileSHA256 != profileHash(m.p) {
-				return 0, 0, ErrRecoveryRequired
+				return 0, 0, fleetResources{}, ErrRecoveryRequired
 			}
 			deleted[v.Owner] = true
 			continue
 		}
 		if !os.IsNotExist(e) {
-			return 0, 0, e
+			return 0, 0, fleetResources{}, e
 		}
 		s, e := m.Inspect(f.ctx, v.OperationID)
 		if e != nil {
@@ -203,10 +215,10 @@ func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, er
 				active[v.Owner] = true
 				continue
 			}
-			return 0, 0, e
+			return 0, 0, fleetResources{}, e
 		}
 		if s.CommandSHA256 != v.CommandSHA256 || s.ProfileSHA256 != profileHash(m.p) || !s.ValidObservation() {
-			return 0, 0, ErrRecoveryRequired
+			return 0, 0, fleetResources{}, ErrRecoveryRequired
 		}
 		if s.State != "stopped" {
 			active[v.Owner] = true
@@ -214,14 +226,18 @@ func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, er
 	}
 	for owner := range deleted {
 		if active[owner] {
-			return 0, 0, ErrRecoveryRequired
+			return 0, 0, fleetResources{}, ErrRecoveryRequired
 		}
 		delete(retained, owner)
 	}
-	return int64(len(active)), int64(len(retained)), nil
+	return int64(len(active)), int64(len(retained)), sumFleetResources(entries, active, retained), nil
 }
-func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool) error {
-	active, retained, e := f.usage(entries)
+func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	var shape *runtimeprofile.Shape
+	if len(shapes) > 0 {
+		shape = shapes[0]
+	}
+	_, _, resources, e := f.resourceUsage(entries)
 	if e != nil {
 		return e
 	}
@@ -243,15 +259,16 @@ func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string,
 		}
 	}
 	if !already {
-		active++
+		resources.VCPUs += effectiveRuntimeProfile(shape).VCPUs
+		resources.MemoryMiB += effectiveRuntimeProfile(shape).MemoryBudgetMiB()
 	}
 	if newOwner {
-		retained++
+		resources.DiskMiB += effectiveRuntimeProfile(shape).DiskBudgetMiB()
 	}
-	if !fleetFits(f.limits, active, retained) {
+	if !resources.fits(f.limits) {
 		return ErrBusy
 	}
-	return f.qualificationCapacity(active, retained)
+	return f.qualificationResourceCapacity(resources.MemoryMiB, resources.DiskMiB)
 }
 func (f *PersistentFleet) acquireRuntime() error {
 	if f.runtimeLock != nil {
@@ -286,11 +303,14 @@ func (f *PersistentFleet) Start(ctx context.Context, id, hash string) (Persisten
 	return f.StartNetwork(ctx, id, hash, "isolated_no_nic")
 }
 func (f *PersistentFleet) StartNetwork(ctx context.Context, id, hash, mode string) (PersistentStatus, error) {
+	return f.StartProfile(ctx, id, hash, mode, nil)
+}
+func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode string, shape *runtimeprofile.Shape) (PersistentStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero PersistentStatus
 	mode = fleetMode(mode)
-	if f.closed || !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) || (mode != "isolated_no_nic" && mode != "restricted_ipv4_egress") || mode == "restricted_ipv4_egress" && !f.p.RestrictedNetwork {
+	if f.closed || (shape != nil && !shape.Valid()) || !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) || (mode != "isolated_no_nic" && mode != "restricted_ipv4_egress") || mode == "restricted_ipv4_egress" && !f.p.RestrictedNetwork {
 		return zero, ErrInvalid
 	}
 	entries, e := f.entries()
@@ -310,8 +330,8 @@ func (f *PersistentFleet) StartNetwork(ctx context.Context, id, hash, mode strin
 	if uid >= f.limits.UIDBase+1024 {
 		return zero, ErrRecoveryRequired
 	}
-	want := fleetEntry{RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + (uid - f.limits.UIDBase), Version: 1, Owner: id, OperationID: id, CommandSHA256: hash, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
-	if exists && v != want {
+	want := fleetEntry{RuntimeProfile: cloneRuntimeProfile(shape), RuntimeProfileSHA256: profileRuntimeHash(shape), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + (uid - f.limits.UIDBase), Version: 1, Owner: id, OperationID: id, CommandSHA256: hash, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
+	if exists && !sameFleetEntry(v, want) {
 		return zero, ErrProfileConflict
 	}
 	if exists {
@@ -331,7 +351,7 @@ func (f *PersistentFleet) StartNetwork(ctx context.Context, id, hash, mode strin
 		return zero, e
 	}
 	defer f.releaseIdle()
-	if e = f.admission(entries, id, !exists); e != nil {
+	if e = f.admission(entries, id, !exists, shape); e != nil {
 		return zero, e
 	}
 	if !exists {
@@ -350,11 +370,14 @@ func (f *PersistentFleet) Restart(ctx context.Context, s RestartSpec) (Persisten
 	return f.RestartNetwork(ctx, s, "isolated_no_nic")
 }
 func (f *PersistentFleet) RestartNetwork(ctx context.Context, s RestartSpec, mode string) (PersistentStatus, error) {
+	return f.RestartProfile(ctx, s, mode, nil)
+}
+func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mode string, shape *runtimeprofile.Shape) (PersistentStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero PersistentStatus
 	mode = fleetMode(mode)
-	if f.closed || !s.valid() {
+	if f.closed || (shape != nil && !shape.Valid()) || !s.valid() {
 		return zero, ErrInvalid
 	}
 	entries, e := f.entries()
@@ -362,12 +385,12 @@ func (f *PersistentFleet) RestartNetwork(ctx context.Context, s RestartSpec, mod
 		return zero, e
 	}
 	previous, ok := entries[s.PreviousOperationID]
-	if !ok || previous.Owner != s.DiskOwnerOperationID || previous.CommandSHA256 != s.PreviousCommandSHA256 || previous.NetworkMode != mode {
+	if !ok || previous.Owner != s.DiskOwnerOperationID || previous.CommandSHA256 != s.PreviousCommandSHA256 || previous.NetworkMode != mode || !sameRuntimeProfile(previous.RuntimeProfile, shape) {
 		return zero, ErrProfileConflict
 	}
-	want := fleetEntry{RuntimeUID: previous.RuntimeUID, RuntimeGID: previous.RuntimeGID, Version: 1, Owner: previous.Owner, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
+	want := fleetEntry{RuntimeProfile: cloneRuntimeProfile(shape), RuntimeProfileSHA256: profileRuntimeHash(shape), RuntimeUID: previous.RuntimeUID, RuntimeGID: previous.RuntimeGID, Version: 1, Owner: previous.Owner, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
 	existing, exists := entries[s.OperationID]
-	if exists && existing != want {
+	if exists && !sameFleetEntry(existing, want) {
 		return zero, ErrProfileConflict
 	}
 	m, e := f.manager(previous)
@@ -387,7 +410,7 @@ func (f *PersistentFleet) RestartNetwork(ctx context.Context, s RestartSpec, mod
 		return zero, e
 	}
 	defer f.releaseIdle()
-	if e = f.admission(entries, previous.Owner, false); e != nil {
+	if e = f.admission(entries, previous.Owner, false, shape); e != nil {
 		return zero, e
 	}
 	if !exists {

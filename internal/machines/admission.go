@@ -85,6 +85,9 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 		return empty, false, e
 	}
 	spec := template.Spec
+	if !spec.QualifiedRuntimeProfile() {
+		return empty, false, ErrNoCapacity
+	}
 	if spec.Pool != quota.Pool {
 		return empty, false, ErrUnauthorized
 	}
@@ -152,6 +155,11 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 			continue
 		}
 		if e != nil {
+			return empty, false, e
+		}
+		if e = qualifiedRuntimeProfile(ctx, tx, candidate, spec); errors.Is(e, ErrNoCapacity) {
+			continue
+		} else if e != nil {
 			return empty, false, e
 		}
 		if e = qualifiedNetwork(ctx, tx, candidate, spec.NetworkMode); errors.Is(e, ErrNoCapacity) {

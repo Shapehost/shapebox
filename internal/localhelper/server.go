@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"net"
 	"net/http"
 	"os"
@@ -100,6 +101,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 					lookup = manager.LookupQualification
 					fence = manager.FenceQualification
 				}
+				generation = fleetProfileGeneration(generation)
 				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
 			} else {
 				manager, e := hostruntime.NewPersistentManager(ctx, profile)
@@ -312,4 +314,23 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		return nil
 	}
 	return err
+}
+
+// The helper configuration and backend are immutable for its lifetime. A helper
+// systemd restart normally recreates the delegated cgroup identity. Capabilities
+// remain scheduling metadata; the backend rechecks support before execution.
+// Advertise only after fleet initialization succeeds; the same observer feeds
+// the public generation endpoint and runtime authorization.
+func fleetProfileGeneration(observe generationOperation) generationOperation {
+	return func(ctx context.Context) (hostruntime.GenerationObservation, error) {
+		g, e := observe(ctx)
+		if e != nil {
+			return hostruntime.GenerationObservation{}, e
+		}
+		if !g.Valid() {
+			return hostruntime.GenerationObservation{}, hostruntime.ErrRecoveryRequired
+		}
+		g.RuntimeProfiles = []string{runtimeprofile.Legacy().SHA256()}
+		return g, nil
+	}
 }

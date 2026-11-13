@@ -77,7 +77,7 @@ func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
 	}
 	s := NewStore(db)
 	addQualifiedNode(t, db, ctx, "node-a", strings.Repeat("a", 32), "aa", string(raw))
-	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 640, DiskMiB: 2048}); e != nil {
+	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1536}); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.ConfigureQuota(ctx, "admin", "project", Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
@@ -101,9 +101,12 @@ func addQualifiedNode(t *testing.T, db *sql.DB, ctx context.Context, node, qid, 
 		t.Fatal("fixture is not Ready", state, e)
 	}
 }
+
+// Prior admission fixtures used an unsupported 2-vCPU/320-MiB shape.
+// Use qualified legacy resources; capacity thresholds below retain boundary intent.
 func admissionTemplate(t *testing.T, s *Store, ctx context.Context, policy string, specs ...TemplateSpec) Template {
 	t.Helper()
-	spec := TemplateSpec{Name: "minimal", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 2, MemoryMiB: 256, OverheadMiB: 64, DiskMiB: 512, SnapshotMiB: 512}
+	spec := TemplateSpec{Name: "minimal", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}
 	if len(specs) > 0 {
 		spec = specs[0]
 	}
@@ -175,7 +178,7 @@ func TestAdmissionReplayConflictAndAuthorization(t *testing.T) {
 	if e != nil || !replayed || replay.ID != first.ID || replay.AssignmentID != first.AssignmentID || replay.OperationID != first.OperationID {
 		t.Fatal("replay changed", replay, replayed, e)
 	}
-	other, _, e := s.RegisterTemplate(ctx, "admin", strings.Repeat("3", 32), TemplateSpec{Name: "other", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 64, DiskMiB: 512, SnapshotMiB: 512})
+	other, _, e := s.RegisterTemplate(ctx, "admin", strings.Repeat("3", 32), TemplateSpec{Name: "other", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -208,17 +211,24 @@ func TestAdmissionChargesOverheadAndSnapshotHeadroom(t *testing.T) {
 			case "cpu":
 				cap.VCPUs = 1
 			case "memory":
-				cap.MemoryMiB = 319
+				cap.MemoryMiB = 767
 			case "disk":
-				cap.DiskMiB = 1023
+				cap.DiskMiB = 767
 			}
 			if e := s.ConfigureCapacity(ctx, "admin", "node-a", cap); e != nil {
 				t.Fatal(e)
 			}
+			expectedRows := 0
+			if dimension == "cpu" {
+				if _, _, e := s.Create(ctx, "operator", "project", strings.Repeat("9", 32), template.ID); e != nil {
+					t.Fatal(e)
+				}
+				expectedRows = 1
+			}
 			if _, _, e := s.Create(ctx, "operator", "project", strings.Repeat("2", 32), template.ID); !errors.Is(e, ErrNoCapacity) {
 				t.Fatal(dimension, e)
 			}
-			assertAdmissionRows(t, db, ctx, 0)
+			assertAdmissionRows(t, db, ctx, expectedRows)
 		})
 	}
 }
@@ -227,7 +237,7 @@ func TestAdmissionProjectQuotaAcrossNodes(t *testing.T) {
 		t.Run(dimension, func(t *testing.T) {
 			s, db, ctx, policy := admissionFixture(t)
 			template := admissionTemplate(t, s, ctx, policy)
-			if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 2, MemoryMiB: 320, DiskMiB: 1024}); e != nil {
+			if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 2, MemoryMiB: 768, DiskMiB: 768}); e != nil {
 				t.Fatal(e)
 			}
 			var manifest string
@@ -235,7 +245,7 @@ func TestAdmissionProjectQuotaAcrossNodes(t *testing.T) {
 				t.Fatal(e)
 			}
 			addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", manifest)
-			if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 640, DiskMiB: 2048}); e != nil {
+			if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1536}); e != nil {
 				t.Fatal(e)
 			}
 			q := Quota{Pool: "lab", Machines: 10, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}
@@ -243,11 +253,11 @@ func TestAdmissionProjectQuotaAcrossNodes(t *testing.T) {
 			case "machines":
 				q.Machines = 1
 			case "cpu":
-				q.VCPUs = 3
+				q.VCPUs = 1
 			case "memory":
-				q.MemoryMiB = 639
+				q.MemoryMiB = 1535
 			case "disk":
-				q.DiskMiB = 2047
+				q.DiskMiB = 1535
 			}
 			if e := s.ConfigureQuota(ctx, "admin", "project", q); e != nil {
 				t.Fatal(e)
@@ -284,7 +294,7 @@ func TestAdmissionRequiresCurrentPolicyAndNode(t *testing.T) {
 			case "policy":
 				query = `UPDATE node_artifact_policies SET revoked_at=clock_timestamp()`
 			case "maintenance":
-				if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 640, DiskMiB: 2048, Maintenance: true}); e != nil {
+				if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1536, Maintenance: true}); e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -353,7 +363,11 @@ func TestAdmissionAdministrativeCapacityAndQuotaCannotUndercutClaims(t *testing.
 	if _, _, e := s.Create(ctx, "operator", "project", strings.Repeat("2", 32), template.ID); e != nil {
 		t.Fatal(e)
 	}
-	for _, cap := range []Capacity{{VCPUs: 1, MemoryMiB: 640, DiskMiB: 2048}, {VCPUs: 4, MemoryMiB: 319, DiskMiB: 2048}, {VCPUs: 4, MemoryMiB: 640, DiskMiB: 1023}} {
+	if _, _, e := s.Create(ctx, "operator", "project", strings.Repeat("8", 32), template.ID); e != nil {
+		t.Fatal(e)
+	}
+
+	for _, cap := range []Capacity{{VCPUs: 1, MemoryMiB: 1536, DiskMiB: 1536}, {VCPUs: 4, MemoryMiB: 1535, DiskMiB: 1536}, {VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1535}} {
 		if e := s.ConfigureCapacity(ctx, "admin", "node-a", cap); !errors.Is(e, ErrConflict) {
 			t.Fatal("capacity undercut reservation", e)
 		}
@@ -361,13 +375,13 @@ func TestAdmissionAdministrativeCapacityAndQuotaCannotUndercutClaims(t *testing.
 	if e := s.ConfigureQuota(ctx, "admin", "project", Quota{Pool: "lab", Machines: 10, VCPUs: 1, MemoryMiB: 10000, DiskMiB: 10000}); !errors.Is(e, ErrConflict) {
 		t.Fatal("quota undercut reservation", e)
 	}
-	if e := s.ConfigureCapacity(ctx, "operator", "node-a", Capacity{VCPUs: 4, MemoryMiB: 640, DiskMiB: 2048}); !errors.Is(e, ErrUnauthorized) {
+	if e := s.ConfigureCapacity(ctx, "operator", "node-a", Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1536}); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("operator configured platform capacity", e)
 	}
 	if e := s.ConfigureQuota(ctx, "operator", "project", Quota{Pool: "lab", Machines: 10, VCPUs: 100, MemoryMiB: 10000, DiskMiB: 10000}); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("operator configured quota", e)
 	}
-	assertAdmissionRows(t, db, ctx, 1)
+	assertAdmissionRows(t, db, ctx, 2)
 }
 func TestAdmissionRaceWithCapacityLoweringKeepsReservationBound(t *testing.T) {
 	for iteration := 0; iteration < 4; iteration++ {
@@ -386,7 +400,7 @@ func TestAdmissionRaceWithCapacityLoweringKeepsReservationBound(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-gate
-				configureErr = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 1, MemoryMiB: 319, DiskMiB: 1023})
+				configureErr = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 1, MemoryMiB: 767, DiskMiB: 767})
 			}()
 			close(gate)
 			wg.Wait()
@@ -500,7 +514,7 @@ func TestAdmissionRollsBackReservationOnOutboxFailure(t *testing.T) {
 }
 func TestAdmissionTemplateReservesPositiveHeadroom(t *testing.T) {
 	s, _, ctx, policy := admissionFixture(t)
-	base := TemplateSpec{Name: "minimal", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 2, MemoryMiB: 256, OverheadMiB: 64, DiskMiB: 512, SnapshotMiB: 512}
+	base := TemplateSpec{Name: "minimal", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}
 	for i, kind := range []string{"overhead", "snapshot", "overflow", "role"} {
 		spec := base
 		actor := "admin"

@@ -10,6 +10,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"io"
 	"log"
 	"mime"
@@ -30,6 +31,11 @@ type persistentRuntime interface {
 	Inspect(context.Context, string) (hostruntime.PersistentStatus, error)
 	Stop(context.Context, string) (hostruntime.PersistentStatus, error)
 }
+type profiledRuntime interface {
+	StartProfile(context.Context, string, string, string, *runtimeprofile.Shape) (hostruntime.PersistentStatus, error)
+	RestartProfile(context.Context, hostruntime.RestartSpec, string, *runtimeprofile.Shape) (hostruntime.PersistentStatus, error)
+}
+
 type runtimeHandler struct {
 	manager    persistentRuntime
 	trust      RuntimeTrust
@@ -91,7 +97,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c := in.Command
 		s := c.Template
-		if c.NodeID != h.trust.NodeID || s.VCPUs != 1 || s.MemoryMiB != 256 || s.OverheadMiB != 512 || s.DiskMiB != 256 || s.SnapshotMiB != 512 {
+		// The first explicit profile is the already-qualified lab shape. Larger
+		// candidate shapes remain unavailable until their separate qualification.
+		qualified := runtimeprofile.Legacy()
+		if c.NodeID != h.trust.NodeID || !s.ValidRuntimeProfile() || s.EffectiveRuntimeProfile() != qualified || s.VCPUs != qualified.VCPUs || s.MemoryMiB != qualified.MemoryMiB || s.OverheadMiB != qualified.OverheadMiB || s.DiskMiB != qualified.DiskMiB || s.SnapshotMiB != qualified.SnapshotMiB {
 			http.Error(w, "unsupported runtime identity or resource profile", 403)
 			return
 		}
@@ -116,12 +125,15 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
-		if fleet, ok := h.manager.(*hostruntime.PersistentFleet); ok {
+		if fleet, ok := h.manager.(profiledRuntime); ok {
 			if c.Version == 2 {
-				status, e = fleet.RestartNetwork(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation}, c.Template.EffectiveNetworkMode())
+				status, e = fleet.RestartProfile(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation}, c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
 			} else {
-				status, e = fleet.StartNetwork(startCtx, c.OperationID, c.SHA256(), c.Template.EffectiveNetworkMode())
+				status, e = fleet.StartProfile(startCtx, c.OperationID, c.SHA256(), c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
 			}
+		} else if c.Template.RuntimeProfile != nil {
+			http.Error(w, "explicit runtime profiles require configured fleet capacity", 409)
+			return
 		} else if c.Template.EffectiveNetworkMode() != "isolated_no_nic" {
 			http.Error(w, "networked runtime capacity not configured", 409)
 			return
