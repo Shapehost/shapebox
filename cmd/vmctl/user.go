@@ -20,9 +20,12 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result [flags]")
+		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result [flags]")
 	}
 	action := args[0]
+	if action == "file-put" || action == "file-get" || action == "file-result" {
+		return userFileCommand(args, out)
+	}
 	switch action {
 	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result":
 	default:

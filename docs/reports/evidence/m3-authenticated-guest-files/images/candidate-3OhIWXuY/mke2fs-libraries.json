@@ -1,0 +1,44 @@
+[
+  {
+    "loader_path": "/lib/x86_64-linux-gnu/libblkid.so.1",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/libblkid.so.1.1.0",
+    "bytes": 236592,
+    "sha256": "9c3860ffab5422410ff9e073d3e82267f00bc68ff1248cbb191640ee2ff045bc"
+  },
+  {
+    "loader_path": "/lib/x86_64-linux-gnu/libc.so.6",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "bytes": 2129424,
+    "sha256": "3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf"
+  },
+  {
+    "loader_path": "/lib/x86_64-linux-gnu/libcom_err.so.2",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/libcom_err.so.2.1",
+    "bytes": 18504,
+    "sha256": "022943b3b11c860b049bce41342f1c2594941b7b401d95dfdf235521099fee08"
+  },
+  {
+    "loader_path": "/lib/x86_64-linux-gnu/libe2p.so.2",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/libe2p.so.2.3",
+    "bytes": 45168,
+    "sha256": "471a02b06797769a6d0e11a59c138074985f56d1ec62dfcbe2feb00a31f37c28"
+  },
+  {
+    "loader_path": "/lib/x86_64-linux-gnu/libext2fs.so.2",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/libext2fs.so.2.4",
+    "bytes": 434536,
+    "sha256": "4b03abd4f5ec8a5d7519d34931feaa39ca73b21e6946f90b328e67e0cf95ed72"
+  },
+  {
+    "loader_path": "/lib/x86_64-linux-gnu/libuuid.so.1",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/libuuid.so.1.3.0",
+    "bytes": 35032,
+    "sha256": "78d7f4d6f27b7dffc1c84dfe2f83e84aefa6f6ceeffc6ac4bc41f9fbc61cb84e"
+  },
+  {
+    "loader_path": "/lib64/ld-linux-x86-64.so.2",
+    "resolved_path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+    "bytes": 236616,
+    "sha256": "c20a2dc8917c755f02b94049356320fe1f62ac7d9f8994731f807d9df39302da"
+  }
+]
