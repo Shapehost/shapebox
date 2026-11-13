@@ -1,6 +1,6 @@
 # Graceful guest shutdown — 13 November 2026
 
-Status: draft, unvalidated implementation on `codex/graceful-guest-shutdown`, based on `6c20fc8`. This work follows PR #63, merged as `a021acdbfcd4600fb5e9855907a04de011f3b240` after final review of `4fb308a727ee756c4d1ac8dbdc5155f9f142fdd5`. Its separate corrected run `138318dfd488` passed in 523.624518 seconds with cleanup, 453 hashes, 36 execs and five ownership pairs; the current parent comparison was unchanged during 16:58:45.350321–17:08:17.429838 UTC. Guest shutdown race checks passed in 7.052 seconds, with vet and build passing. Focused host and control-plane validation passed as recorded below; no live shutdown or snapshot consistency credit is claimed.
+Status: [PR #64](https://github.com/ccycv/agents-cloud/pull/64) is draft. Focused source checks passed, but actual run `173ed5a8f904` at `d6ee33e` failed after 372.913975 seconds; cleanup was verified and 468 source hashes matched. Graceful shutdown is not qualified. This follows merged PR #63 recovery acceptance, which is a separate boundary.
 
 ## Required distinctions
 
@@ -23,3 +23,11 @@ Initial race checks passed: hostruntime 5.932 seconds, localhelper 6.470 seconds
 Two unqualified candidates, `VVCLO5Pu` and `ldaTDOTi`, built in 46.920 and 68.078 seconds. Their root images are byte-identical at SHA-256 `d2c1e98db37714df3e917ce550a184b2de0ecca4de64ece151d60c45fd3be04d`; data images also match, as recorded in `ubuntu-candidates.json`. Guest SHA-256 is `d4bb165e98d5591245b8bd5ab89779e263ceaf9935f7eff049d758668a1a0d1c`. Matching builds are not actual shutdown qualification; no live result is claimed yet.
 
 The filesystem checker is a bounded inspection of the ext4 primary superblock, grounded in the [kernel superblock documentation](https://docs.kernel.org/filesystems/ext4/super.html) and `fs/ext4/super.c`. It is not a full fsck, journal replay, application consistency check or proof against arbitrary filesystem corruption. Clean-stop evidence must preserve that limitation.
+
+## Retained failed actual qualification
+
+Run `173ed5a8f904` at source `d6ee33e` passed the negative case: shutdown acknowledgement, drain and sync were observed, but forced termination did not receive filesystem-clean evidence. Explicit cold boot restored the systemctl fixture state and verified the retained file hash.
+
+The positive case also received acknowledgement, drain and sync, but the owned process did not exit within the 15-second deadline. Termination was forced, exit code was -1 and no filesystem-clean evidence was recorded. This correctly withholds clean-stop provenance but does not qualify graceful shutdown. The reason poweroff failed to complete is not yet established.
+
+Cleanup completed and all 468 source hashes matched. The parent comparison from 17:25:51.601146 to 17:32:37.721116 UTC records unchanged current containers, services and firewall. The failed receipt remains retained; passing source tests and negative behavior do not turn this actual run into a pass. Offline snapshots still depend on qualified clean-stop provenance.
