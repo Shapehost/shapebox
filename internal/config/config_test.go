@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,6 +65,29 @@ func TestInvalidOrigins(t *testing.T) {
 		c.ExternalOrigin = origin
 		if c.Validate() == nil {
 			t.Fatal(origin)
+		}
+	}
+}
+
+func TestPublicationRequiresExplicitSignedBackend(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", NodeCACertFile: "/private/ca", NodeCAKeyFile: "/private/ca-key", ExecutionSigningKeyFile: "/private/execution", PublicationBackendID: "lab", PublicationBackendSHA256: strings.Repeat("a", 64), PublicationBackendScope: "local"}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	for _, kind := range []string{"unsigned", "partial", "scope", "digest"} {
+		bad := c
+		switch kind {
+		case "unsigned":
+			bad.ExecutionSigningKeyFile = ""
+		case "partial":
+			bad.PublicationBackendID = ""
+		case "scope":
+			bad.PublicationBackendScope = "durable"
+		case "digest":
+			bad.PublicationBackendSHA256 = "invalid"
+		}
+		if bad.Validate() == nil {
+			t.Fatal(kind)
 		}
 	}
 }

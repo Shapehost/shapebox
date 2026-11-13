@@ -1,0 +1,18 @@
+ok  	github.com/ccycv/agents-cloud/internal/publicationconfig	1.024s
+ok  	github.com/ccycv/agents-cloud/internal/config	1.013s
+--- FAIL: TestPublicationWorkerRecoversLostManifestAndAcknowledgements (0.76s)
+    --- FAIL: TestPublicationWorkerRecoversLostManifestAndAcknowledgements/complete (0.13s)
+        publication_test.go:271: recovery control-plane request failed
+    --- FAIL: TestPublicationWorkerRecoversLostManifestAndAcknowledgements/lost_journal (0.15s)
+        publication_test.go:271: recovery control-plane request failed
+    --- FAIL: TestPublicationWorkerRecoversLostManifestAndAcknowledgements/release_reply (0.14s)
+        publication_test.go:271: recovery publication release incomplete; holds retained
+    --- FAIL: TestPublicationWorkerRecoversLostManifestAndAcknowledgements/released (0.17s)
+        publication_test.go:271: recovery control-plane request failed
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/nodeclient	11.670s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	4.837s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.018s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.079s
+FAIL
+

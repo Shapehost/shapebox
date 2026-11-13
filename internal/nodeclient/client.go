@@ -31,18 +31,20 @@ import (
 )
 
 type Config struct {
-	TerminalRelay           bool   `json:"terminal_relay,omitempty"`
-	FileReconciliation      bool   `json:"file_reconciliation,omitempty"`
-	ExecReconciliation      bool   `json:"exec_reconciliation,omitempty"`
-	LifecycleReconciliation bool   `json:"lifecycle_reconciliation,omitempty"`
-	RuntimeReconciliation   bool   `json:"runtime_reconciliation,omitempty"`
-	AutoQualification       bool   `json:"auto_qualification,omitempty"`
-	HelperSocket            string `json:"helper_socket,omitempty"`
-	ServerURL               string `json:"server_url"`
-	ServerCAFile            string `json:"server_ca_file"`
-	NodeCAFile              string `json:"node_ca_file"`
-	TicketFile              string `json:"ticket_file"`
-	StateDirectory          string `json:"state_directory"`
+	PublicationReconciliation bool   `json:"publication_reconciliation,omitempty"`
+	PublicationBackendFile    string `json:"publication_backend_file,omitempty"`
+	TerminalRelay             bool   `json:"terminal_relay,omitempty"`
+	FileReconciliation        bool   `json:"file_reconciliation,omitempty"`
+	ExecReconciliation        bool   `json:"exec_reconciliation,omitempty"`
+	LifecycleReconciliation   bool   `json:"lifecycle_reconciliation,omitempty"`
+	RuntimeReconciliation     bool   `json:"runtime_reconciliation,omitempty"`
+	AutoQualification         bool   `json:"auto_qualification,omitempty"`
+	HelperSocket              string `json:"helper_socket,omitempty"`
+	ServerURL                 string `json:"server_url"`
+	ServerCAFile              string `json:"server_ca_file"`
+	NodeCAFile                string `json:"node_ca_file"`
+	TicketFile                string `json:"ticket_file"`
+	StateDirectory            string `json:"state_directory"`
 }
 type state struct {
 	Qualification  *qualificationProgress `json:"qualification,omitempty"`
@@ -57,6 +59,9 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	publicationMu         sync.Mutex
+	publicationBackend    publicationBackendSettings
+	publicationRuntime    PublicationRuntime
 	snapshotMu            sync.Mutex
 	runtimeSnapshot       RuntimeSnapshot
 	runtimeSnapshotLookup RuntimeSnapshotLookup
@@ -102,7 +107,13 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
-	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay) && c.HelperSocket == "" {
+	if c.PublicationBackendFile != "" && (!filepath.IsAbs(c.PublicationBackendFile) || filepath.Clean(c.PublicationBackendFile) != c.PublicationBackendFile) {
+		return errors.New("invalid publication backend configuration path")
+	}
+	if c.PublicationReconciliation && (c.PublicationBackendFile == "" || !c.LifecycleReconciliation) {
+		return errors.New("publication reconciliation requires explicit backend and lifecycle configuration")
+	}
+	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.PublicationReconciliation) && c.HelperSocket == "" {
 		return errors.New("automatic qualification or reconciliation requires helper socket")
 	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {

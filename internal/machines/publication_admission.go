@@ -150,7 +150,7 @@ func (s *Store) CreatePublication(ctx context.Context, actor, project, snapshot,
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'snapshot.publish',$3,$4,$5)`, op, project, key, h, string(raw)); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, publication, op, project, snapshot, node, backend.ID, backend.ConfigSHA256, backend.Scope, spec.SourceManifestSHA256, string(sourceJSON), remote, PublicationStagingMiB, now); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,created_at,issuer_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, publication, op, project, snapshot, node, backend.ID, backend.ConfigSHA256, backend.Scope, spec.SourceManifestSHA256, string(sourceJSON), remote, PublicationStagingMiB, now, actor); e != nil {
 		return empty, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_reservations(publication_id,project_id,node_id,remote_mib,staging_mib) VALUES($1,$2,$3,$4,$5)`, publication, project, node, remote, PublicationStagingMiB); e != nil {

@@ -37,7 +37,8 @@ def validate_manifest(ready, source, initrd_sha):
 
 
 def run(*, execute, request, wait, state, roots, state_directory, node_id, endpoint,
-        project, first, peer_id, verify_peer, sql, command, progress, initrd_sha):
+        project, first, peer_id, verify_peer, sql, command, progress, initrd_sha,
+        publication=None, verify_published_after_delete=None):
     from graceful_shutdown_fixture import GracefulShutdownFixture
     progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
                     application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
@@ -110,6 +111,11 @@ cat /etc/hostname
     check(code == 202 and replay.get('replayed') and replay['snapshot']['id'] == sid, 'Capture replay changed identity')
     manifest = validate_manifest(ready, source, initrd_sha)
     progress.update(manifest=manifest, manifest_sha256=ready['manifest_sha256'], capture_replay=True, stage='source_divergence')
+    published = None
+    if publication is not None:
+        published = publication(ready=ready, request=request, wait=wait, sql=sql,
+                                command=command, project=project,
+                                progress=progress.setdefault('publication', {}))
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0] == 202, 'Source restart rejected')
     current = wait(lambda:state('running',source), 'Source did not restart')
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
@@ -169,9 +175,19 @@ cat /etc/hostname
     progress['snapshot_charge_survived_source_delete']=True
     check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Snapshot delete rejected after restore complete')
     wait(lambda:snapshot('deleted'), 'Snapshot deletion failed')
+    if verify_published_after_delete is not None:
+        check(published is not None, 'Published reconstruction requires publication evidence')
+        evidence = verify_published_after_delete(published)
+        check(isinstance(evidence, dict) and evidence.get('completed') is True,
+              'Published pair reconstruction was not verified')
+        progress['publication'].update(remote_reconstruction_verified=True,
+                                       reconstruction=evidence)
     check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Snapshot deletion changed restored disks')
     for machine in (rid,peer_id):
         check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')
         wait(lambda m=machine:state('deleted',m), 'Final machine delete failed')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'snapshot fixture retained charge'; END IF; END $$")
-    progress.update(completed=True, stage='complete', all_machines_deleted=True, snapshot_deleted=True, all_reservations_released=True)
+    progress.update(completed=True, stage='complete', all_machines_deleted=True, snapshot_deleted=True,
+                    all_reservations_released=published is None,
+                    local_machine_snapshot_reservations_released=True,
+                    publication_remote_charge_retained=published is not None)

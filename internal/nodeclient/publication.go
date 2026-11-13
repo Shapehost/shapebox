@@ -1,0 +1,350 @@
+package nodeclient
+
+import (
+	"context"
+	"errors"
+	"io"
+	"regexp"
+	"sort"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+// These adapters keep source authority in the root helper, and credentials in
+// the node's operator-configured backend. No command can supply an endpoint.
+type PublicationRuntime struct {
+	Begin   func(context.Context, string, hostruntime.ExportCommand, executiongrant.Grant) (hostruntime.ExportStatus, error)
+	Lookup  func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error)
+	Reader  func(context.Context, string, hostruntime.ExportCommand, string, func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error)
+	Release func(context.Context, string, hostruntime.ExportCommand, hostruntime.ExportDecision, executiongrant.Grant) (hostruntime.ExportStatus, error)
+}
+type PublicationBackendFactory func(context.Context) (snapshotpublication.Backend, func(), error)
+type publicationBackendSettings struct {
+	Identity machines.PublicationBackend
+	Open     PublicationBackendFactory
+}
+
+var publicationBackendID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func (c *Client) SetPublicationBackend(identity machines.PublicationBackend, open PublicationBackendFactory) error {
+	if open == nil || !publicationBackendID.MatchString(identity.ID) || !qualificationHex64.MatchString(identity.ConfigSHA256) || (identity.Scope != "local" && identity.Scope != "independent_unqualified") {
+		return errors.New("invalid publication backend binding")
+	}
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.publicationBackend = publicationBackendSettings{identity, open}
+	return nil
+}
+func (c *Client) SetPublicationRuntime(runtime PublicationRuntime) error {
+	if runtime.Begin == nil || runtime.Lookup == nil || runtime.Reader == nil || runtime.Release == nil {
+		return errors.New("incomplete publication runtime")
+	}
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.publicationRuntime = runtime
+	return nil
+}
+func publicationBackendMatches(b machines.PublicationBackend, c hostruntime.ExportCommand) bool {
+	return b.ID == c.BackendID && b.ConfigSHA256 == c.BackendConfigSHA256 && b.Scope == c.BackendScope
+}
+func (c *Client) publicationPost(ctx context.Context, path string, in, out any) error {
+	request, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.execPost(request, "/v1/nodes/publications/"+path, in, out)
+}
+func (c *Client) publicationGrant(ctx context.Context, command hostruntime.ExportCommand, scope, hash string) (executiongrant.Grant, error) {
+	var a machines.PublicationAuthorization
+	e := c.publicationPost(ctx, "authorize", map[string]string{"publication_id": command.PublicationID, "command_sha256": command.SHA256(), "scope": scope}, &a)
+	if e != nil {
+		return executiongrant.Grant{}, e
+	}
+	p := a.Grant.Payload
+	now := time.Now()
+	if p.Scope != scope || p.CommandSHA256 != hash || p.NodeID != command.NodeID || p.NodeGenerationSHA256 != command.NodeGenerationSHA256 || p.OperationID != command.OperationID || p.IssuedAt.IsZero() || p.IssuedAt.After(now.Add(time.Second)) || !now.Before(p.ExpiresAt) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.MaxLifetime {
+		return executiongrant.Grant{}, errors.New("invalid publication authority binding")
+	}
+	return a.Grant, nil
+}
+func (c *Client) publicationLookup(ctx context.Context, runtime PublicationRuntime, socket string, command hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return runtime.Lookup(call, socket, command)
+}
+func (c *Client) flushPublication(ctx context.Context, s publicationState, settings publicationBackendSettings, runtime PublicationRuntime, socket string) error {
+	if s.Released != nil {
+		return nil
+	}
+	command := s.Command
+	if s.Result == nil {
+		if runtime.Lookup == nil || socket == "" {
+			return errors.New("publication source runtime unavailable")
+		}
+		if !s.Intent {
+			s.Intent = true
+			if e := c.savePublication(s); e != nil {
+				return e
+			}
+		}
+		// Receipt lookup cannot create a reference or read source bytes. Existing
+		// publication bytes may be verified read-only after an ambiguous result.
+		status, found, e := c.publicationLookup(ctx, runtime, socket, command)
+		if e != nil {
+			return errors.New("publication source lookup unavailable; intent retained")
+		}
+		if found && !status.ValidFor(command) {
+			return errors.New("publication source identity mismatch")
+		}
+		if s.Prepared != nil && (!found || status.State == "preparing") {
+			return errors.New("prepared source reference disappeared; identity retained")
+		}
+		if found && (status.State == "closing" || status.State == "released") {
+			// A prior terminal CP acknowledgement may have outlived the node journal.
+			// Recover only its exact verified decision; no new source access occurs.
+			if status.Decision == nil || status.Decision.Outcome != "verified" {
+				return errors.New("publication source terminal state requires reconciliation")
+			}
+			result := machines.PublicationResult{Command: command, ManifestSHA256: status.Decision.ManifestSHA256}
+			s.Result = &result
+			if e = c.savePublication(s); e != nil {
+				return e
+			}
+		} else {
+			if found && status.State == "prepared" {
+				s.Prepared = &status
+				if e = c.savePublication(s); e != nil {
+					return e
+				}
+			}
+			if e = c.publishBytes(ctx, &s, settings, runtime, socket); e != nil {
+				return e
+			}
+		}
+	}
+	if s.Completion == nil {
+		var reply struct {
+			Completion machines.PublicationCompletion `json:"completion"`
+			Replayed   bool                           `json:"replayed"`
+		}
+		if e := c.publicationPost(ctx, "complete", s.Result, &reply); e != nil {
+			return e
+		}
+		if !validPublicationCompletion(reply.Completion, s, false) {
+			return errors.New("invalid publication completion")
+		}
+		s.Completion = &reply.Completion
+		if e := c.savePublication(s); e != nil {
+			return e
+		}
+	}
+	if s.HelperReleased == nil {
+		if runtime.Lookup == nil || runtime.Release == nil || socket == "" {
+			return errors.New("publication release runtime unavailable")
+		}
+		status, found, e := c.publicationLookup(ctx, runtime, socket, command)
+		if e != nil {
+			return errors.New("publication release lookup unavailable")
+		}
+		if found && (!status.ValidFor(command) || (status.Decision != nil && status.Decision.SHA256() != s.Completion.Decision.SHA256())) {
+			return errors.New("publication release identity mismatch")
+		}
+		if !found || status.State != "released" {
+			grant, e := c.publicationGrant(ctx, command, executiongrant.SnapshotExportReleaseScope, s.Completion.Decision.SHA256())
+			if e != nil {
+				return e
+			}
+			call, cancel := context.WithTimeout(ctx, 10*time.Second)
+			status, e = runtime.Release(call, socket, command, s.Completion.Decision, grant)
+			cancel()
+			if e != nil {
+				return errors.New("publication release incomplete; holds retained")
+			}
+		}
+		if !status.ValidFor(command) || status.State != "released" || status.Decision == nil || status.Decision.SHA256() != s.Completion.Decision.SHA256() {
+			return errors.New("invalid publication release receipt")
+		}
+		s.HelperReleased = &status
+		if e = c.savePublication(s); e != nil {
+			return e
+		}
+	}
+	var reply struct {
+		Completion machines.PublicationCompletion `json:"completion"`
+		Replayed   bool                           `json:"replayed"`
+	}
+	if e := c.publicationPost(ctx, "released", s.HelperReleased, &reply); e != nil {
+		return e
+	}
+	if !validPublicationCompletion(reply.Completion, s, true) {
+		return errors.New("invalid publication release acknowledgement")
+	}
+	s.Released = &reply.Completion
+	return c.savePublication(s)
+}
+func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings publicationBackendSettings, runtime PublicationRuntime, socket string) error {
+	if settings.Open == nil || !publicationBackendMatches(settings.Identity, s.Command) {
+		return errors.New("publication backend unavailable or changed; identity retained")
+	}
+	backend, closeBackend, e := settings.Open(ctx)
+	if e != nil {
+		return errors.New("publication backend unavailable")
+	}
+	if closeBackend != nil {
+		defer closeBackend()
+	}
+	engine, e := snapshotpublication.New(backend)
+	if e != nil {
+		return e
+	}
+	command := s.Command
+	// Verify the same manifest after ambiguity before re-reading source. Metadata
+	// alone never establishes completion; Verify checks every referenced byte.
+	published, e := engine.Lookup(ctx, command.Source, command.PublicationID)
+	if e == nil {
+		if s.Prepared == nil {
+			return errors.New("existing publication lacks prepared source reference")
+		}
+		published, e = engine.Verify(ctx, command.Source, command.PublicationID)
+		if e != nil {
+			return errors.New("existing publication failed byte verification; identity retained")
+		}
+	} else if errors.Is(e, snapshotpublication.ErrNotFound) {
+		if !settings.Identity.Enabled {
+			return errors.New("publication backend disabled; no new writes")
+		}
+		if runtime.Begin == nil || runtime.Reader == nil {
+			return errors.New("publication source runtime unavailable")
+		}
+		grant, grantErr := c.publicationGrant(ctx, command, executiongrant.SnapshotExportBeginScope, command.SHA256())
+		if grantErr != nil {
+			return grantErr
+		}
+		if s.Prepared == nil {
+			call, cancel := context.WithDeadline(ctx, grant.Payload.ExpiresAt)
+			status, err := runtime.Begin(call, socket, command, grant)
+			cancel()
+			if err != nil || !status.ValidFor(command) || status.State != "prepared" {
+				return errors.New("publication source preparation incomplete; intent retained")
+			}
+			s.Prepared = &status
+			if e = c.savePublication(*s); e != nil {
+				return e
+			}
+		}
+
+		refresh := func(call context.Context) (executiongrant.Grant, error) {
+			return c.publicationGrant(call, command, executiongrant.SnapshotExportReadScope, command.SHA256())
+		}
+		root, readerErr := runtime.Reader(ctx, socket, command, "root", refresh)
+		if readerErr != nil {
+			return readerErr
+		}
+		data, readerErr := runtime.Reader(ctx, socket, command, "data", refresh)
+		if readerErr != nil {
+			return readerErr
+		}
+		published, e = engine.Publish(ctx, command.Source, command.PublicationID, root, data)
+	}
+	if e != nil {
+		return errors.New("publication bytes not verified; intent and charges retained")
+	}
+	result := machines.PublicationResult{Command: command, ManifestSHA256: published.ManifestSHA256}
+	s.Result = &result
+	return c.savePublication(*s)
+}
+func (c *Client) ReconcilePublications(ctx context.Context) error {
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	c.mu.Lock()
+	open, node := c.lock != nil, c.state.NodeID
+	enabled := c.cfg.PublicationReconciliation
+	settings, runtime, socket := c.publicationBackend, c.publicationRuntime, c.cfg.HelperSocket
+	c.mu.Unlock()
+	if !open {
+		return errors.New("client closed")
+	}
+	if !enabled {
+		return nil
+	}
+	records, e := c.readPublications(ctx)
+	if e != nil {
+		return e
+	}
+	ids := make([]string, 0, len(records))
+	for id := range records {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, resultFirst := range []bool{true, false} {
+		for _, id := range ids {
+			s := records[id]
+			if s.Command.NodeID != node {
+				return errors.New("publication node identity changed")
+			}
+			if s.Released == nil && (s.Result != nil) == resultFirst {
+				return c.flushPublication(ctx, s, settings, runtime, socket)
+			}
+		}
+	}
+	if len(records) >= publicationInboxLimit {
+		return nil
+	}
+	if !settings.Identity.Enabled || settings.Open == nil {
+		return nil
+	}
+	var reply struct {
+		Command *hostruntime.ExportCommand `json:"command"`
+	}
+	if e = c.publicationPost(ctx, "next", struct{}{}, &reply); e != nil {
+		return e
+	}
+	if reply.Command == nil {
+		return nil
+	}
+	command := *reply.Command
+	if !command.Valid() || command.NodeID != node || !publicationBackendMatches(settings.Identity, command) {
+		return errors.New("assigned publication binding mismatch")
+	}
+	if old, ok := records[command.PublicationID]; ok {
+		if old.CommandSHA256 != command.SHA256() {
+			return errors.New("publication identity changed")
+		}
+		return nil
+	}
+	for _, old := range records {
+		if old.Command.OperationID == command.OperationID {
+			return errors.New("publication operation identity reused")
+		}
+	}
+	s := publicationState{Version: 1, Command: command, CommandSHA256: command.SHA256()}
+	if e = c.savePublication(s); e != nil {
+		return e
+	}
+	return c.flushPublication(ctx, s, settings, runtime, socket)
+}
+
+// The caller cancels and joins this worker before closing the client or backend.
+func (c *Client) RunPublicationWorker(ctx context.Context, onError func()) {
+	for ctx.Err() == nil {
+		run, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		e := c.ReconcilePublications(run)
+		cancel()
+		if e != nil && ctx.Err() == nil && onError != nil {
+			onError()
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}

@@ -63,6 +63,7 @@ def main():
     parser.add_argument('--helper-crash-recovery',action='store_true')
     parser.add_argument('--graceful-shutdown',action='store_true')
     parser.add_argument('--paired-snapshots',action='store_true')
+    parser.add_argument('--snapshot-publication',action='store_true')
     parser.add_argument('--snapshot-initrd')
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
@@ -70,13 +71,14 @@ def main():
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
+        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
     if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash,options.terminal_node_crash,options.terminal_guest_crash,options.helper_crash_recovery,options.graceful_shutdown,options.paired_snapshots))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal, --terminal-gateway-crash --terminal-node-crash and --terminal-guest-crash and --helper-crash-recovery and --graceful-shutdown are mutually exclusive')
     if (options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash) and not options.linux_product_candidate:parser.error('--terminal-relay/--browser-terminal/--terminal-gateway-crash/--terminal-node-crash/--terminal-guest-crash requires --linux-product-candidate')
     if options.helper_crash_recovery and not options.linux_product_candidate:parser.error('--helper-crash-recovery requires --linux-product-candidate')
     if options.paired_snapshots and (not options.linux_product_candidate or not options.snapshot_initrd):parser.error('--paired-snapshots requires candidate and --snapshot-initrd')
+    if options.snapshot_publication and not options.paired_snapshots:parser.error('--snapshot-publication requires --paired-snapshots')
     if options.snapshot_initrd and not options.paired_snapshots:parser.error('--snapshot-initrd requires --paired-snapshots')
     if options.graceful_shutdown and not options.linux_product_candidate:parser.error('--graceful-shutdown requires --linux-product-candidate')
     if options.guest_files_api and not options.linux_product_candidate:parser.error('--guest-files-api requires --linux-product-candidate')
@@ -352,6 +354,15 @@ def main():
             command('openssl','genpkey','-algorithm','ED25519','-out',str(work/'execution-key.pem'))
             (work/'execution-key.pem').chmod(0o600)
             cfg['execution_signing_key_file']=str(work/'execution-key.pem')
+        publication_destination=None
+        if options.snapshot_publication:
+            # Field order matches publicationconfig.Destination's canonical Go JSON.
+            publication_destination={'version':1,'id':'local-lab-'+ident,'scope':'local',
+                'endpoint':'http://127.0.0.1:8333','bucket':'ac-snapshot-lab',
+                'prefix':'publication-worker/'+ident,'region':'us-east-1',
+                'allow_loopback_http':True,'contract':'s3-conditional-sha256-v1'}
+            destination_sha=hashlib.sha256(json.dumps(publication_destination,separators=(',',':')).encode()).hexdigest()
+            cfg.update(publication_backend_id=publication_destination['id'],publication_backend_sha256=destination_sha,publication_backend_scope='local')
         private('server.json', json.dumps(cfg))
         command(str(BIN / 'vmctl'), 'bootstrap', '--config', str(work / 'server.json'),
                 '--token-file', str(work / 'bootstrap.token'))
@@ -508,7 +519,7 @@ def main():
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination)
             result['passed']=True
             return
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
