@@ -9,6 +9,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -102,6 +103,12 @@ func run(args []string) error {
 	client.SetRuntimeFile(func(ctx context.Context, path string, command guestfile.Command, grant executiongrant.Grant) (guestfile.Result, error) {
 		return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
 	})
+	client.SetRuntimePTY(func(ctx context.Context, path string, q guestpty.Request, g executiongrant.Grant) (guestpty.Result, error) {
+		return localhelper.RuntimePTY(ctx, path, localhelper.RuntimePTYRequest{Request: q, Grant: g})
+	})
+	client.SetRuntimePTYDiscovery(func(ctx context.Context, path string, d guestpty.Discovery, g executiongrant.Grant) (guestpty.DiscoveryResult, error) {
+		return localhelper.RuntimePTYDiscovery(ctx, path, localhelper.RuntimePTYDiscoveryRequest{Discovery: d, Grant: g})
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if args[0] == "runtime-delete" {
@@ -168,6 +175,15 @@ func run(args []string) error {
 			client.RunFileWorker(workerCtx, func() {
 				fmt.Fprintln(os.Stderr, "Guest file reconciliation incomplete; retaining durable work for retry")
 			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.TerminalRelay {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunTerminalRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "Terminal relay unavailable; reconnecting without replay") })
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}

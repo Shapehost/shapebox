@@ -127,6 +127,17 @@ func (s *Store) IssueTerminalTicket(ctx context.Context, p auth.Principal, proje
 	return TerminalTicket{Token: token, TerminalID: r.ID, Mode: mode, ExpiresAt: expires}, nil
 }
 func (s *Store) ConsumeTerminalTicket(ctx context.Context, p auth.Principal, token string) (TerminalAttachment, error) {
+	return s.consumeTerminalTicket(ctx, p, "", "", "", token)
+}
+
+// ConsumeTerminalTicketFor checks the URL scope before consuming any capability.
+func (s *Store) ConsumeTerminalTicketFor(ctx context.Context, p auth.Principal, project, machine, terminalID, token string) (TerminalAttachment, error) {
+	if !text(project, 128) || !commandID.MatchString(machine) || !commandID.MatchString(terminalID) {
+		return TerminalAttachment{}, ErrInvalid
+	}
+	return s.consumeTerminalTicket(ctx, p, project, machine, terminalID, token)
+}
+func (s *Store) consumeTerminalTicket(ctx context.Context, p auth.Principal, expectedProject, expectedMachine, expectedTerminal, token string) (TerminalAttachment, error) {
 	var out TerminalAttachment
 	hash, e := terminalTokenHash(token)
 	if e != nil {
@@ -146,6 +157,9 @@ func (s *Store) ConsumeTerminalTicket(ctx context.Context, p auth.Principal, tok
 	}
 	if e != nil {
 		return out, e
+	}
+	if expectedProject != "" && (project != expectedProject || machine != expectedMachine || terminalID != expectedTerminal) {
+		return out, ErrUnauthorized
 	}
 	r, e := terminalAuthorize(ctx, tx, p, project, machine, terminalID)
 	if e != nil {

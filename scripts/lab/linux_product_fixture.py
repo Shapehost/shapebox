@@ -63,11 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(not (guest_files_api and guest_pty),'File API and PTY modes are mutually exclusive')
+    check(sum((guest_files_api,guest_pty,terminal_relay))<=1,'File API, helper PTY and terminal relay modes are mutually exclusive')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(1500 if guest_files_api or guest_pty else 900)
+    deadline=time.monotonic()+(1500 if guest_files_api or guest_pty or terminal_relay else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -88,6 +88,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     command('systemctl','restart','agents-cloud-helper.service')
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
     if guest_files_api:ncfg['file_reconciliation']=True
+    if terminal_relay:ncfg['terminal_relay']=True
     npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
     command('systemctl','start','agents-cloud-node.service')
     def qualified():
@@ -140,6 +141,11 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         progress['guest_files_api']={}
         progress['stage']='guest_file_api_transfers'
         verify_guest_files_restart=run_guest_file_api(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,admin_state_dir=state_dir,project_id=project,machines=[first,peer_first],request=request,sql=sql,password=password,progress=progress['guest_files_api'],parent_deadline=deadline)
+    if terminal_relay:
+        from terminal_relay_fixture import run as run_terminal_relay
+        progress['terminal_relay']={}
+        verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress['terminal_relay'],parent_deadline=deadline,sql=sql)
+        fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
     if guest_pty:
         from guest_pty_fixture import run as run_guest_pty
         inbox=Path('/var/lib/agents-cloud/service-agent/command-inbox')
@@ -243,6 +249,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if guest_files_api:
         progress['stage']='guest_file_api_cold_restart'
         verify_guest_files_restart(second)
+    if terminal_relay:
+        progress['stage']='terminal_relay_cold_restart'
+        verify_terminal_restart(second)
     if guest_pty:
         progress['stage']='guest_pty_cold_restart'
         check(deadline-time.monotonic()>=60,'Insufficient remaining PTY cold-restart budget')

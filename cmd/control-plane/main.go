@@ -25,6 +25,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/httpapi"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -37,6 +38,7 @@ func main() {
 }
 func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
+	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
 	flag.Parse()
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
@@ -100,12 +102,22 @@ func run() error {
 			return errors.New("execution signing key must not reuse node CA key")
 		}
 	}
+	relayCtx, cancelRelay := context.WithCancel(context.Background())
+	defer cancelRelay()
+	var broker *terminalrelay.Broker
+	if *terminalEnabled {
+		broker = terminalrelay.New(relayCtx)
+		defer broker.Close()
+	}
 	machineStore := machines.NewStoreWithSigner(db, executionSigner)
 	var handler http.Handler
 	if nodeStore != nil {
 		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machineStore)
 	} else {
 		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nil, machineStore)
+	}
+	if *terminalEnabled && err == nil {
+		handler, err = httpapi.NewWithTerminalRelay(auth.NewService(db), cfg, nodeStore, machineStore, broker, relayCtx)
 	}
 	if err != nil {
 		return errors.New("invalid HTTP configuration")
@@ -162,6 +174,10 @@ func run() error {
 		}
 		return errors.New("HTTP server stopped unexpectedly")
 	case <-stopCtx.Done():
+		cancelRelay()
+		if broker != nil {
+			broker.Close()
+		}
 		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
