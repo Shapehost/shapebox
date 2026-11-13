@@ -461,8 +461,10 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 		if terminalWrite(ctx, c, result) != nil {
 			return
 		}
-		if frame.Op == "close" {
-			check, done := context.WithTimeout(ctx, 5*time.Second)
+		// Retained output must drain before an observed natural end closes
+		// metadata and releases its live-session quota.
+		if frame.Op == "close" || (frame.Op == "read" && len(result.Data) == 0 && (result.Status == "closed" || result.Status == "exited")) {
+			check, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			h.machines.CloseTerminal(check, p, project, machine, id)
 			done()
 			return
