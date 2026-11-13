@@ -1,0 +1,6 @@
+{
+  "internal/guestfile/command.go": "ede02ae2bb7505b50ae067ebd173180394f1470107a629e4a86fd1f5b4fdfb20",
+  "internal/guestfile/command_test.go": "b1044c2fd4ec523d9dec2147c345f24ea5846365e722108a991e69f9ab323898",
+  "internal/guestprotocol/file_linux.go": "1439c3a45d8eec1d9a14206017668b5c2a0bd84aa2900a2e88804422633fbc96",
+  "internal/guestprotocol/file_linux_test.go": "05013ff5e774a454d5ec5f5da44091b5bd6fe31fcca22945f46012021e6d27da"
+}

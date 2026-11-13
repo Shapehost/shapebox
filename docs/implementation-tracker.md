@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. Ubuntu base-profile PR #48 is merged after scoped two-build, single-guest and two-peer acceptance. Managed forwarding run `service-split-d48583222529` passed isolated reboot, fresh qualification, restricted guest networking and guarded recovery with cleanup and 356 matching source hashes. Forwarding PR finalization remains pending. Bounded guest-file foundations have started; files/PTY/desktop and broader milestone gates remain open.**
+Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. Ubuntu base-profile PR #48 is merged after scoped two-build, single-guest and two-peer acceptance. Managed forwarding run `service-split-d48583222529` passed isolated reboot, fresh qualification, restricted guest networking and guarded recovery with cleanup and 356 matching source hashes. Forwarding PR #49 is merged as `030a622`. The [bounded guest-file foundation](bounded-guest-files-plan.md) is in progress; files/PTY/desktop and broader milestone gates remain open.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -101,7 +101,7 @@ Source: §§6, 8–9, 12, 14.
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
 | M3-01 | Implement xterm.js and guest-owned persistent PTYs with resize, reconnect, exit status, bounded output/backpressure and connection limits. | TODO |
-| M3-02 | Implement guest-mediated bounded file streaming and persistent /data including documented container-layer placement; avoid host mounts of tenant disks. | TODO |
+| M3-02 | Implement guest-mediated bounded file streaming and persistent /data including documented container-layer placement; avoid host mounts of tenant disks. | IN_PROGRESS — bounded single-file foundation; streaming and public integration pending |
 | M3-03 | Deliver Linux desktop/noVNC with gateway-enforced view-only mode and separate control/data transport resource pools. | TODO |
 | M3-04 | Implement one-use generation-bound session tickets, attach-time authorization, origin/CSRF checks and active revocation; private previews on a separate registrable domain. | TODO |
 | M3-05 | Implement offline coordinated root/data disk snapshots and visible consistency/durability; prove software/files survive disconnect/reconnect and stop/start. | TODO |
