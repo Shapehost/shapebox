@@ -179,6 +179,13 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, e
 		}
 	}
+	// Publication imports become private machine disks only after exact runtime
+	// success. Unknown/failed imports retain staging and the remote GC reference.
+	if applied && c.Version == 4 && input.Status.StartedSuccessfully() {
+		if _, e = tx.ExecContext(ctx, `UPDATE publication_restore_references SET released_at=COALESCE(released_at,$2) WHERE operation_id=$1 AND machine_id=$3 AND publication_id=$4`, c.OperationID, now, c.MachineID, c.PublicationRestore.PublicationID); e != nil {
+			return empty, false, e
+		}
+	}
 	// Verified cleanup after a failed boot releases only this current
 	// incarnation's compute. Disk ownership remains until explicit deletion.
 	if applied && input.Status.State == "stopped" && !input.Status.StartedSuccessfully() {

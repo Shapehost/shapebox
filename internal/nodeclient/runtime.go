@@ -67,6 +67,12 @@ func (c *Client) RuntimeCommand(ctx context.Context, operation, action string) (
 				break
 			}
 		}
+		if prepared, err := c.publicationRestorePrepared(command); err != nil || !prepared {
+			if err != nil {
+				return empty, err
+			}
+			return empty, errors.New("publication restore import not prepared")
+		}
 		var grant executiongrant.Grant
 		if e = c.post(ctx, "/v1/nodes/commands/authorize-start", map[string]string{"operation_id": operation, "command_sha256": command.SHA256()}, &grant, true); e != nil {
 			return empty, e

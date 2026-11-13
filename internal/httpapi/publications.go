@@ -67,6 +67,21 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 			return true
 		}
 	}
+	if catalog && len(p) == 4 && p[3] == "restore" && r.Method == http.MethodPost {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RestorePublication(r.Context(), actor, p[0], p[2], in.Key, h.publicationBackend)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"machine": v, "replayed": replay})
+		}
+		return true
+	}
 	if r.Method == http.MethodPost && (create || (catalog && len(p) == 4 && p[3] == "cancel")) {
 		var in struct {
 			Key string `json:"key"`
@@ -94,7 +109,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released":
+	case "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released":
 		return true
 	}
 	return false
@@ -109,6 +124,21 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 	}
 	leaf := r.TLS.PeerCertificates[0]
 	switch r.URL.Path {
+	case "/v1/nodes/publication-restores/authorize":
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+			Scope         string `json:"scope"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.AuthorizePublicationRestore(r.Context(), leaf, in.OperationID, in.CommandSHA256, in.Scope, h.publicationBackend)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
 	case "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get":
 		var v machines.PublicationCancellation
 		var found bool

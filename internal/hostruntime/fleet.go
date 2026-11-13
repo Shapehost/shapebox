@@ -49,6 +49,7 @@ type PersistentFleet struct {
 	lock, runtimeLock, identityLock *os.File
 	managers                        map[string]*PersistentManager
 	exportLease                     chan struct{}
+	publicationImportLease          chan struct{}
 	closed                          bool
 }
 
@@ -506,6 +507,7 @@ func (f *PersistentFleet) Close() error {
 	f.closed = true
 	f.cancel()
 	exportDone := f.exportLease
+	importDone := f.publicationImportLease
 	var laneDone chan struct{}
 	if f.qualification != nil {
 		laneDone = f.qualification.done
@@ -516,6 +518,14 @@ func (f *PersistentFleet) Close() error {
 		case <-exportDone:
 		case <-time.After(30 * time.Second):
 			return ErrExportBusy
+		}
+	}
+	if importDone != nil {
+		select {
+		case <-importDone:
+		case <-time.After(30 * time.Second):
+			// Retain fleet/manager locks while the old owner's I/O is uncertain.
+			return ErrBusy
 		}
 	}
 	if laneDone != nil {

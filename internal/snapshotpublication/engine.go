@@ -199,6 +199,33 @@ func (e *Engine) RestoreToScratch(ctx context.Context, spec snapshotexport.Sourc
 	return p, nil
 }
 
+// RestorePinnedToScratch authenticates the canonical manifest against the
+// control-plane pin before writing either output. It reconstructs from that
+// single verified read and never refetches a potentially changed manifest.
+func (e *Engine) RestorePinnedToScratch(ctx context.Context, spec snapshotexport.SourceSpec, id, manifestSHA256 string, root, data io.WriterAt) (Publication, error) {
+	var empty Publication
+	if err := e.request(ctx, spec, id); err != nil {
+		return empty, err
+	}
+	if root == nil || data == nil || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(manifestSHA256) {
+		return empty, ErrInvalid
+	}
+	p, _, err := e.lookup(ctx, spec, id)
+	if err != nil {
+		return empty, err
+	}
+	if p.ManifestSHA256 != manifestSHA256 {
+		return empty, ErrConflict
+	}
+	err = snapshotexport.Reconstruct(ctx, p.Manifest, root, data, func(ctx context.Context, c snapshotexport.Chunk) (io.ReadCloser, error) {
+		return e.backend.Open(ctx, chunkKey(spec.ProjectID, c.Extent.SHA256))
+	})
+	if err != nil {
+		return empty, err
+	}
+	return p, nil
+}
+
 type discardOutput struct{}
 
 func (discardOutput) WriteAt(b []byte, _ int64) (int, error) { return len(b), nil }

@@ -59,35 +59,37 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
-	publicationMu         sync.Mutex
-	publicationBackend    publicationBackendSettings
-	publicationRuntime    PublicationRuntime
-	snapshotMu            sync.Mutex
-	runtimeSnapshot       RuntimeSnapshot
-	runtimeSnapshotLookup RuntimeSnapshotLookup
-	runtimePTY            RuntimePTY
-	runtimePTYDiscovery   RuntimePTYDiscovery
-	fileMu                sync.Mutex
-	runtimeFile           RuntimeFile
-	execMu                sync.Mutex
-	runtimeExec           RuntimeExec
-	lifecycleCursor       string
-	runtimeAuthorizedStop RuntimeAuthorizedStop
-	runtimeLookup         RuntimeLookup
-	runtimeDelete         RuntimeDelete
-	runtimeStart          RuntimeStart
-	runtimeInspect        RuntimeOperation
-	runtimeStop           RuntimeOperation
-	generationProbe       GenerationProbe
-	qualificationSmoke    QualificationSmoke
-	qualificationLookup   QualificationLookup
-	qualificationFence    QualificationFence
-	helperProbe           HelperProbe
-	mu                    sync.Mutex
-	cfg                   Config
-	state                 state
-	rootPEM, nodeCA       []byte
-	lock                  *os.File
+	publicationRestoreMu      sync.Mutex
+	publicationRestoreRuntime PublicationRestoreRuntime
+	publicationMu             sync.Mutex
+	publicationBackend        publicationBackendSettings
+	publicationRuntime        PublicationRuntime
+	snapshotMu                sync.Mutex
+	runtimeSnapshot           RuntimeSnapshot
+	runtimeSnapshotLookup     RuntimeSnapshotLookup
+	runtimePTY                RuntimePTY
+	runtimePTYDiscovery       RuntimePTYDiscovery
+	fileMu                    sync.Mutex
+	runtimeFile               RuntimeFile
+	execMu                    sync.Mutex
+	runtimeExec               RuntimeExec
+	lifecycleCursor           string
+	runtimeAuthorizedStop     RuntimeAuthorizedStop
+	runtimeLookup             RuntimeLookup
+	runtimeDelete             RuntimeDelete
+	runtimeStart              RuntimeStart
+	runtimeInspect            RuntimeOperation
+	runtimeStop               RuntimeOperation
+	generationProbe           GenerationProbe
+	qualificationSmoke        QualificationSmoke
+	qualificationLookup       QualificationLookup
+	qualificationFence        QualificationFence
+	helperProbe               HelperProbe
+	mu                        sync.Mutex
+	cfg                       Config
+	state                     state
+	rootPEM, nodeCA           []byte
+	lock                      *os.File
 }
 
 func LoadConfig(path string) (Config, error) {

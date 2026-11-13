@@ -20,14 +20,14 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel [flags]")
+		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore [flags]")
 	}
 	action := args[0]
 	if action == "file-put" || action == "file-get" || action == "file-result" {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel":
+	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -193,7 +193,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		} else if action == "snapshot-delete" || action == "snapshot-restore" || action == "snapshot-publish" {
 			target = *snapshot
 		}
-		if action == "publication-cancel" {
+		if action == "publication-cancel" || action == "publication-restore" {
 			target = *publication
 		}
 		data, e := c.Mutate(ctx, *request, *project, action, target)

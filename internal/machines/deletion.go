@@ -326,6 +326,10 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_restore_references SET released_at=COALESCE(released_at,$2) WHERE machine_id=$1`, m.ID, now); e != nil {
 		return empty, false, e
 	}
+	if _, e = tx.ExecContext(ctx, `UPDATE publication_restore_references SET released_at=COALESCE(released_at,$2) WHERE machine_id=$1`, m.ID, now); e != nil {
+		return empty, false, e
+	}
+
 	result := DeletionCompletion{MachineID: m.ID, OperationID: d.OperationID, CreateOperationID: r.OriginalOperationID, NodeID: node, CommandSHA256: r.CommandSHA256, ObservedState: "deleted", ResourcesReleased: true, CompletedAt: now}
 	encoded, _ := json.Marshal(result)
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_deletions SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE machine_id=$1`, m.ID, now, hash[:], string(raw), string(encoded)); e != nil {

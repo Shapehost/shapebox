@@ -88,6 +88,10 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 	case "superseded":
 		return nil
 	case "running":
+		prepared, err := c.publicationRestorePrepared(command)
+		if err != nil || !prepared {
+			return err
+		}
 		// RuntimeCommand consults current helper ownership first and replays terminal
 		// history instead of resurrecting a stopped or deleted create operation.
 		_, e = c.RuntimeCommand(ctx, command.OperationID, "start")

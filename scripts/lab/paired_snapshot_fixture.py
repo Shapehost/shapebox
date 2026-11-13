@@ -38,7 +38,7 @@ def validate_manifest(ready, source, initrd_sha):
 
 def run(*, execute, request, wait, state, roots, state_directory, node_id, endpoint,
         project, first, peer_id, verify_peer, sql, command, progress, initrd_sha,
-        publication=None, verify_published_after_delete=None):
+        publication=None, verify_published_after_delete=None, managed_publication_restore=False):
     from graceful_shutdown_fixture import GracefulShutdownFixture
     progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
                     application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
@@ -175,6 +175,18 @@ cat /etc/hostname
     progress['snapshot_charge_survived_source_delete']=True
     check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Snapshot delete rejected after restore complete')
     wait(lambda:snapshot('deleted'), 'Snapshot deletion failed')
+    if managed_publication_restore:
+        check(published is not None and published.get('state') == 'released', 'Managed restore requires completed publication')
+        check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Local snapshot deletion changed restored disks')
+        check(request(endpoint+'/'+rid+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Local restored machine delete rejected before managed restore')
+        wait(lambda:state('deleted',rid), 'Local restored machine delete failed before managed restore')
+        from publication_restore_fixture import run as run_publication_restore
+        run_publication_restore(published=published,ready=ready,request=request,wait=wait,state=state,
+            execute=execute,endpoint=endpoint,project=project,source_id=source,peer_id=peer_id,
+            prior_machine_id=rid,source_identity=source_identity,prior_values=values,
+            graceful=graceful,verify_peer=verify_peer,sql=sql,command=command,state_directory=state_directory,
+            pair_directory=Path(roots).parent/'paired-snapshots'/sid,
+            progress=progress.setdefault('managed_publication_restore',{}))
     if verify_published_after_delete is not None:
         check(published is not None, 'Published reconstruction requires publication evidence')
         evidence = verify_published_after_delete(published)
@@ -186,8 +198,9 @@ cat /etc/hostname
             progress['publication'].update(cancellation_cleanup=evidence)
         else:
             progress['publication'].update(remote_reconstruction_verified=True, reconstruction=evidence)
-    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Snapshot deletion changed restored disks')
-    for machine in (rid,peer_id):
+    if not managed_publication_restore:
+        check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Snapshot deletion changed restored disks')
+    for machine in ((peer_id,) if managed_publication_restore else (rid,peer_id)):
         check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')
         wait(lambda m=machine:state('deleted',m), 'Final machine delete failed')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'snapshot fixture retained charge'; END IF; END $$")
