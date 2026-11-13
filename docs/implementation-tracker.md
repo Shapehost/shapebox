@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M4 have bounded work in progress; the original M0–M7 exit gates remain open.** Managed local publication/reconstruction passed in PR #70; the [live worker-crash qualifier](reports/m4-publication-worker-crash-2026-11-13.md) passed with reconstruction and cleanup. Dispatched cancellation/drain also passed local acceptance; managed publication-backed restore and efficient generation validation remain open. Local snapshot/fork and local storage contract traces passed; full M3/M4 and off-host acceptance remain open.
+Status: **M0–M4 have bounded work in progress; the original M0–M7 exit gates remain open.** Managed local publication/reconstruction passed in PR #70; the [live worker-crash qualifier](reports/m4-publication-worker-crash-2026-11-13.md) passed with reconstruction and cleanup. Dispatched cancellation/drain also passed local acceptance; managed publication-backed restore is in implementation with an initial source-test pass; live acceptance and efficient generation validation remain open. Local snapshot/fork and local storage contract traces passed; full M3/M4 and off-host acceptance remain open.
 
 ## Recent merged qualifications
 

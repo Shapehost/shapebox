@@ -138,6 +138,23 @@ func run(args []string) error {
 		}
 	}
 
+	if cfg.PublicationReconciliation {
+		if e := client.SetPublicationRestoreRuntime(nodeclient.PublicationRestoreRuntime{
+			Begin: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+				return localhelper.RuntimePublicationRestoreBegin(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
+			},
+			Lookup: localhelper.RuntimePublicationRestoreLookup,
+			Writer: func(ctx context.Context, path string, c machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
+				return localhelper.NewPublicationRestoreWriter(ctx, path, c, role, refresh)
+			},
+			Seal: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+				return localhelper.RuntimePublicationRestoreSeal(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
+			},
+		}); e != nil {
+			return e
+		}
+	}
+
 	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
 		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
 	})
@@ -204,6 +221,18 @@ func run(args []string) error {
 			defer close(workerDone)
 			client.RunPublicationWorker(workerCtx, func() {
 				fmt.Fprintln(os.Stderr, "Publication incomplete; retaining identity and reservations for retry")
+			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+
+	if args[0] == "run" && cfg.PublicationReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunPublicationRestoreWorker(workerCtx, func() {
+				fmt.Fprintln(os.Stderr, "Publication restore incomplete; retaining exact import identity and reservations")
 			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()

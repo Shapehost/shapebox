@@ -92,6 +92,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveDelete(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, publicationRestorePrefix) {
+		h.servePublicationRestore(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, snapshotExportPrefix) {
 		h.serveSnapshotExport(w, r)
 		return
@@ -151,7 +155,15 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
-		if c.Version == 3 {
+		if c.Version == 4 {
+			manager, ok := h.manager.(runtimePublicationImporter)
+			spec, err := c.PublicationRestoreSpec()
+			if !ok || err != nil {
+				http.Error(w, "qualified publication restore unavailable", 409)
+				return
+			}
+			status, e = manager.StartPublicationRestore(startCtx, spec)
+		} else if c.Version == 3 {
 			manager, ok := h.manager.(interface {
 				RestoreSnapshot(context.Context, hostruntime.SnapshotRestoreSpec) (hostruntime.PersistentStatus, error)
 			})

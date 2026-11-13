@@ -218,6 +218,8 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		{"POST", publishPath, admin.SessionToken, "", map[string]any{"key": "pub"}, 403},
 		{"POST", publishPath, admin.SessionToken, admin.CSRFToken, map[string]any{"key": "pub", "endpoint": "http://foreign"}, 400},
 		{"POST", publicationPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/cancel", viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "cancel"}, 403},
+		{"POST", publicationPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/restore", viewer.SessionToken, viewer.CSRFToken, map[string]any{"key": "restore"}, 403},
+		{"POST", publicationPath + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/restore", admin.SessionToken, "", map[string]any{"key": "restore"}, 403},
 		{"POST", "/v1/publication-quotas/" + project, viewer.SessionToken, viewer.CSRFToken, map[string]any{"remote_mib": 10, "pending_limit": 1}, 403},
 		{"POST", "/v1/publication-quotas/" + project, admin.SessionToken, "", map[string]any{"remote_mib": 10, "pending_limit": 1}, 403},
 	} {

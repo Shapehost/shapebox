@@ -171,6 +171,7 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		runtimeSlots = make(chan struct{}, 4)
 	}
 	execSlots := make(chan struct{}, 2)
+	importWriteSlots := make(chan struct{}, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		admission.Lock()
 		if shuttingDown {
@@ -186,6 +187,17 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			var runtime *runtimeHandler
 			if len(runtimes) > 0 {
 				runtime = runtimes[0]
+			}
+			if r.URL.Path == publicationRestorePrefix+"write" {
+				select {
+				case importWriteSlots <- struct{}{}:
+					defer func() { <-importWriteSlots }()
+				default:
+					http.Error(w, "import write busy", 503)
+					return
+				}
+				runtime.ServeHTTP(w, r)
+				return
 			}
 			// Guest commands have their own small gate so bounded execution cannot
 			// consume every lifecycle slot and prevent stop/delete cancellation.

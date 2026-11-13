@@ -62,6 +62,13 @@ func loadCommand(ctx context.Context, tx *sql.Tx, node, operation string) (Comma
 	return c, nil
 }
 func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, c Command) error {
+	// Requester authorization precedes quota/node locks, as at admission.
+	if c.Version == 4 {
+		if e := publicationRestoreIssuer(ctx, tx, c); e != nil {
+			return e
+		}
+	}
+
 	var project, template string
 	var generation, epoch int64
 	var assignment, nodeGeneration, desired, observed string
@@ -111,6 +118,14 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 	}
 	if !eligible {
 		return ErrNoCapacity
+	}
+	if c.Version == 4 {
+		if c.RestoreProjectID != project {
+			return ErrConflict
+		}
+		if e = publicationRestoreAuthority(ctx, tx, c); e != nil {
+			return e
+		}
 	}
 	if c.Version == 3 {
 		if c.RestoreProjectID != project {
