@@ -34,3 +34,11 @@ Start with a small root-owned profile registry: the existing lab shape and one U
 6. Rebuild from identical inputs and report measured reproducibility and image/runtime resource use.
 
 After that bounded product-image acceptance, implement guest-mediated file transfer and persistent PTY access. Desktop/private previews, independent-host qualification, off-host snapshot recovery, Android cycles and full M0–M7 acceptance remain open. No purchases or deployment authorization is inferred by this plan.
+
+## Smallest first implementation boundary
+
+Keep one active artifact tuple per qualified node. The present host-generation and qualification contracts bind one tuple; a registry alone must not authorize multiple unqualified images. First register the existing lab shape, carry its immutable profile digest in a new command/template version, match reservations exactly and replace count-based local accounting with durable resource sums. Exercise another shape synthetically before enabling Ubuntu.
+
+The helper should construct a typed start specification only after command/grant validation and registry matching. It must contain operation and command identity, profile digest, resource shape and network mode. Local journals retain immutable profile/resource values for historical accounting even if a registry entry is removed. Removal may block new execution but must not lose reservations or prevent owned cleanup. Old commands keep explicit legacy interpretation and unchanged hashes; cold restart preserves shape and resizing remains unsupported.
+
+Acceptance must reject mismatches before allocation, prevent overflow/concurrent over-admission, release compute only on verified stop, retain disk/headroom until deletion, preserve uncertain ownership reservations and keep qualification maintenance capacity separate. The existing image must complete actual lifecycle acceptance through this path before new-image credit. Two proposed Ubuntu guests require a separately approved and enforced tenant budget sufficient for both 1,536 MiB reservations; the current 1,536 MiB total tenant budget is insufficient.

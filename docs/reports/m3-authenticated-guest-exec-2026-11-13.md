@@ -21,3 +21,7 @@ Use two owned running guests through actual TLS and authenticated CLI processes.
 The delegated-installation fixture remains separately under validation after a scoped lab reboot required by an installed Ubuntu kernel update to kernel 6.8.0-149 and restoration of VM IPv4 forwarding. There were no manual root-cgroup controller writes in that preparation. This prerequisite work is not authenticated exec proof.
 
 Full M3 and the original M0–M7 gates remain open, including files, PTY, desktop/private previews, independent-host and off-host storage qualification, snapshots and release hardening.
+
+## Delegation integration
+
+The public exec branch integrates the delegated runtime changes from draft PR #46. The merged source passed affected race suites: nodeclient 7.704 s, node-agent 1.013 s and localhelper 6.378 s, plus vet, four Linux builds and the Darwin CLI build. The actual public-exec fixture remains pending. Its outsider now owns a separate project, and CLI privacy assertions require exactly seven expected request records with the permitted metadata fields. These fixture changes have only Python compilation and source review evidence until the actual run.
