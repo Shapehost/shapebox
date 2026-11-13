@@ -140,6 +140,12 @@ func TestRuntimeFileAndExecShareBoundWithoutStarvingLifecycle(t *testing.T) {
 	if e != nil || status != 503 {
 		t.Fatal("file did not share saturated exec gate", status, e)
 	}
+	for _, endpoint := range []string{"/v1/linux-runtime/pty", "/v1/linux-runtime/pty-discovery"} {
+		status, e = post(endpoint, []byte(`{}`))
+		if e != nil || status != 503 {
+			t.Fatal("PTY did not share saturated guest gate", endpoint, status, e)
+		}
+	}
 	lifecycle := []byte(`{"operation_id":"` + command.StartOperationID + `"}`)
 	for _, action := range []string{"inspect", "stop"} {
 		status, e = post("/v1/linux-runtime/"+action, lifecycle)

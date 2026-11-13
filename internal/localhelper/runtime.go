@@ -67,6 +67,14 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/pty" {
+		h.servePTY(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/linux-runtime/pty-discovery" {
+		h.servePTYDiscovery(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/linux-runtime/file" {
 		h.serveFile(w, r)
 		return

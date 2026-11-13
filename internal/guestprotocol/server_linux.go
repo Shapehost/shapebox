@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
 )
 
 // ServeConn processes exactly one request and closes the connection. Caller must
@@ -39,11 +40,24 @@ func HandleContext(ctx context.Context, req Request) Response {
 func handleWithClock(ctx context.Context, req Request, setter func(ClockRequest) error) Response {
 	return handleWithDependencies(ctx, req, setter, HandleFile)
 }
+
+type ptyEndpoint interface {
+	Epoch() string
+	Handle(context.Context, guestpty.Request) guestpty.Result
+}
+
 func handleWithDependencies(ctx context.Context, req Request, setter func(ClockRequest) error, file func(context.Context, guestfile.Command) guestfile.Result) Response {
+	return handleWithPTY(ctx, req, setter, file, nil)
+}
+func handleWithPTY(ctx context.Context, req Request, setter func(ClockRequest) error, file func(context.Context, guestfile.Command) guestfile.Result, pty ptyEndpoint) Response {
 	out := Response{Version: Version, ID: req.ID}
 	if req.Version != Version || len(req.ID) == 0 || len(req.ID) > 128 {
 		out.Error = "invalid_request"
 		out.ID = ""
+		return out
+	}
+	if (req.PTY != nil && req.Op != "pty") || (req.Discover != nil && req.Op != "pty_discover") {
+		out.Error = "invalid_request"
 		return out
 	}
 	switch req.Op {
@@ -53,6 +67,16 @@ func handleWithDependencies(ctx context.Context, req Request, setter func(ClockR
 			return out
 		}
 		out.Capabilities = []string{"ready", "exec-v1", "clock-sync-v1", guestfile.Capability}
+		if pty != nil {
+			out.PTYAgentEpoch = pty.Epoch()
+			if !validPTYEpoch(out.PTYAgentEpoch) {
+				out.Error = "pty_unavailable"
+				out.Capabilities = nil
+				out.PTYAgentEpoch = ""
+				return out
+			}
+			out.Capabilities = append(out.Capabilities, guestpty.Capability)
+		}
 	case "exec":
 		if req.Clock != nil || req.File != nil {
 			out.Error = "invalid_request"
@@ -106,10 +130,68 @@ func handleWithDependencies(ctx context.Context, req Request, setter func(ClockR
 			return out
 		}
 		out.File = &result
+	case "pty":
+		if req.Exec != nil || req.Clock != nil || req.File != nil || req.Discover != nil {
+			out.Error = "invalid_request"
+			return out
+		}
+		if req.PTY == nil || req.PTY.Validate() != nil || req.ID != req.PTY.Identity.SessionID {
+			out.Error = "invalid_pty"
+			return out
+		}
+		if pty == nil {
+			out.Error = "pty_unavailable"
+			return out
+		}
+		if ctx.Err() != nil {
+			out.Error = "request_canceled"
+			return out
+		}
+		result := pty.Handle(ctx, *req.PTY)
+		if result.ValidateFor(*req.PTY) != nil {
+			out.Error = "invalid_pty_result"
+			return out
+		}
+		out.PTY = &result
+	case "pty_discover":
+		if req.Exec != nil || req.Clock != nil || req.File != nil || req.PTY != nil {
+			out.Error = "invalid_request"
+			return out
+		}
+		if req.Discover == nil || req.Discover.Validate() != nil {
+			out.Error = "invalid_pty_discovery"
+			return out
+		}
+		if pty == nil {
+			out.Error = "pty_unavailable"
+			return out
+		}
+		if ctx.Err() != nil {
+			out.Error = "request_canceled"
+			return out
+		}
+		hash, _ := req.Discover.SHA256()
+		result := guestpty.DiscoveryResult{Version: guestpty.Version, RequestSHA256: hash, AgentEpoch: pty.Epoch(), Capability: guestpty.Capability}
+		if result.ValidateFor(*req.Discover) != nil {
+			out.Error = "invalid_pty_discovery_result"
+			return out
+		}
+		out.Discover = &result
 	default:
 		out.Error = "unsupported_operation"
 	}
 	return out
+}
+func validPTYEpoch(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, c := range value {
+		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 func validateExec(r *ExecRequest) error {
 	if r == nil || r.UID == nil || r.GID == nil || len(r.Argv) == 0 || len(r.Argv) > 128 || !filepath.IsAbs(r.Argv[0]) || !filepath.IsAbs(r.Cwd) || r.TimeoutMS < 1 || r.TimeoutMS > 30000 || r.MaxOutputBytes < 1 || r.MaxOutputBytes > MaxOutput || len(r.Env) > 128 {
