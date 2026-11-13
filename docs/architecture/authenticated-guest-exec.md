@@ -44,3 +44,7 @@ First helper increment: canonical validation and scope/digest/incarnation negati
 Subsequent vertical slice: real PostgreSQL admission/idempotency and private expiry tests; project/viewer/cross-project/CSRF/revocation negatives; durable node delivery and ACK loss; actual authenticated CLI execution in two networked guests with distinct markers; stale-generation denial after cold restart; lost guest reply producing UNKNOWN without a second side effect; result expiry without rerun; private data absent from events/logs. Preserve both guests and parent applications, export source-bound receipts and verify cleanup.
 
 File transfer, persistent terminals, desktop/private previews, arbitrary resource profiles, independent-host qualification and the remaining M0–M7 gates stay open.
+
+## Public vertical slice status — 13 November 2026
+
+HTTP/store/node/CLI integration is implemented locally and under validation; actual authenticated acceptance is pending. See the [interim report](../reports/m3-authenticated-guest-exec-2026-11-13.md). The CLI uses redirected JSON stdin and persists only an opaque request identity/key/input digest. Control-plane private retrieval expires exactly at the stored deadline; a 30-second purger removes up to 256 expired rows per five-second-bounded query. These current mechanisms supersede the earlier proposal's unspecified public limits/retention implementation, without claiming runtime completion or instantaneous physical deletion.

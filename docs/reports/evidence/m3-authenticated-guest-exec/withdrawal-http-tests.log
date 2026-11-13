@@ -1,0 +1,4 @@
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	6.966s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	15.794s
+?   	github.com/ccycv/agents-cloud/cmd/control-plane	[no test files]
+

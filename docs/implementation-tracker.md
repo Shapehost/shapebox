@@ -32,7 +32,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | M0: risky primitives | 1–2 weeks | Start-M0 prerequisites | IN_PROGRESS | Root integrator + swarm | [Linux100cycles](reports/m0-idle-checkpoint-2026-11-06.md), [network](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), [Android boot/ADB/display](architecture/android-kernel-candidate.md); original exit gate open |
 | M1: install/enrollment | 2–3 weeks | M0 gate and M1 prerequisites | IN_PROGRESS — bounded preparation | Root integrator + assigned swarm | PRs #22–25 verify challenge/automatic qualification, preflight binding and runtime reflink checks; [storage report](reports/m1-runtime-storage-2026-11-07.md). Artifact policy/Linux readiness and explicit recovery merged through PR #29; full M1 exit remains open |
 | M2: Linux management | 2–3 weeks | M1 | IN_PROGRESS — bounded preparation | Root integrator + swarm | PRs #30–34 verify admission, delivery, explicit runtime/reconciliation and deletion; automatic desired lifecycle/cold restart/networking/two-host gates remain open |
-| M3: browser/persistence | 2–3 weeks | M2 | Not started | Unassigned | Pending |
+| M3: browser/persistence | 2–3 weeks | M2 | In progress: helper exec merged; public exec validation pending | Root + swarm | Full exit gate pending |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | Not started | Unassigned | Pending |
 | M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | Not started | Unassigned | Pending |
 | M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | Not started | Unassigned | Pending |
@@ -87,8 +87,10 @@ Source: §§5–8, 12, 15–17.
 | M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | IN_PROGRESS |
 | M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | TODO |
 | M2-03 | Implement create/start/stop/delete with idempotency, generation/assignment/command checks, durable operations, bounded cancellation and serial diagnostics. | IN_PROGRESS |
-| M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | TODO |
+| M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | IN_PROGRESS |
 | M2-05 | Deliver machines UI, CLI, API errors and durable SSE operation events; validate restart/replay, concurrent capacity claims, crash cleanup and two-host scheduling. | IN_PROGRESS |
+
+M2-04 has bounded two-guest restricted-network evidence in the [concurrent runtime report](reports/m2-concurrent-networked-runtime-2026-11-11.md). Supported delegated-service validation and the full two-host milestone exit gate remain open; this status does not imply general production network qualification.
 
 **Exit gate:** manage VMs on two hosts, enforce capacity and project isolation, safely retry interrupted creates, and remove runtime/network/storage resources without leaks.
 
@@ -419,3 +421,5 @@ Continuation: PR #41 merged `d136129`, reviewed `ebd0146`; consumer PR #42 merge
 2026-11-11: Qualification PR #43 merged `7df73c`, final review `611263c`. Active [M3 helper guest-exec foundation](reports/m3-guest-exec-helper-2026-11-11.md) adds the shared immutable command, dedicated grant and owned durable executor. Command/grant race and vet passed; runtime fixture trust/timeout failures were corrected without relaxing production trust and final checks remain pending. No actual helper execution or public API/node/CLI acceptance is claimed. All broader milestone gates remain open.
 
 2026-11-11: [Helper guest exec](reports/m3-guest-exec-helper-2026-11-11.md) actual run `150186a19f4c` passed in 522.810566 seconds with cleanup and 285 matching source hashes. Two guest root/data markers, exact replay with one side effect each, four grant negatives and output/timeout bounds passed. Race/vet/build results and initial setup/test failures remain recorded. Parent containers/firewall were identical; one Askio validation service stopped with failed/exit-code 1, cause unknown and no task remediation. Public API/node/CLI delivery remains unimplemented in this increment; full M3 and M0–M7 acceptance remain open.
+
+2026-11-13: Helper PR #44 merged `b737`. The [authenticated exec public slice](reports/m3-authenticated-guest-exec-2026-11-13.md) is implemented locally with initial and affected race/vet/build checks passing; an additional HTTP permission regression and actual two-guest TLS/CLI fixture remain pending. Private input is stdin-only, local retry state contains opaque metadata, and control-plane expiry/purge are bounded. Delegated installation is separate. No full M3 or M0–M7 completion claim.

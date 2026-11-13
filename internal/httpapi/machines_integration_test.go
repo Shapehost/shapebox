@@ -147,6 +147,24 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 	if status := request("POST", path, map[string]string{"key": "request", "template_id": "missing", "node_id": "untrusted"}, admin.SessionToken, admin.CSRFToken); status != 400 {
 		t.Fatal(status)
 	}
+	execPath := "/v1/projects/" + project + "/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/exec"
+	execBody := map[string]any{"key": "exec-request", "argv": []string{"/bin/true"}, "env": []string{}, "cwd": "/", "timeout_ms": 1000, "max_output_bytes": 1024}
+	for _, test := range []struct {
+		method, path, session, csrf string
+		body                        any
+		want                        int
+	}{
+		{"POST", execPath, "", "", execBody, 401},
+		{"POST", execPath, admin.SessionToken, "", execBody, 403},
+		{"POST", execPath, viewer.SessionToken, viewer.CSRFToken, execBody, 403},
+		{"GET", execPath + "/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", viewer.SessionToken, "", nil, 403},
+		{"POST", "/v1/projects/foreign/machines/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/exec", admin.SessionToken, admin.CSRFToken, execBody, 403},
+		{"POST", execPath, admin.SessionToken, admin.CSRFToken, map[string]any{"key": "bad", "socket": "/foreign"}, 400},
+	} {
+		if got := request(test.method, test.path, test.body, test.session, test.csrf); got != test.want {
+			t.Fatalf("private exec boundary %s got %d want %d", test.method, got, test.want)
+		}
+	}
 	var count int
 	if e = db.QueryRowContext(ctx, "SELECT count(*) FROM machines").Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -84,6 +85,9 @@ func run(args []string) error {
 	client.SetRuntimeDelete(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, deletion string) (hostruntime.DeleteReceipt, error) {
 		return localhelper.RuntimeDelete(ctx, path, localhelper.RuntimeDeleteRequest{Command: command, Grant: grant, DeleteOperationID: deletion})
 	})
+	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
+		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if args[0] == "runtime-delete" {
@@ -130,6 +134,17 @@ func run(args []string) error {
 	}
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
+	}
+	if args[0] == "run" && cfg.ExecReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunExecWorker(workerCtx, func() {
+				fmt.Fprintln(os.Stderr, "Guest execution reconciliation incomplete; retaining durable work for retry")
+			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
 	}
 	backoff := time.Second
 	needsEnrollment := *ensure

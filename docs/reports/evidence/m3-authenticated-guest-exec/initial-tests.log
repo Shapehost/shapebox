@@ -1,0 +1,8 @@
+ok  	github.com/ccycv/agents-cloud/internal/machines	54.012s
+ok  	github.com/ccycv/agents-cloud/migrations	9.721s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	6.938s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	4.578s
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.014s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.048s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	15.814s
+
