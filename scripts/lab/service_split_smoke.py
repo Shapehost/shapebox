@@ -49,6 +49,7 @@ def main():
     parser.add_argument('--user-cli',action='store_true')
     parser.add_argument('--fleet-qualification',action='store_true')
     parser.add_argument('--guest-exec',action='store_true')
+    parser.add_argument('--guest-files',action='store_true')
     parser.add_argument('--guest-exec-api',action='store_true')
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
@@ -72,6 +73,7 @@ def main():
     if options.explicit_runtime_profile and not options.concurrent_runtime:parser.error('--explicit-runtime-profile requires concurrent runtime')
     if options.guest_exec_api and not options.concurrent_runtime:parser.error('--guest-exec-api requires concurrent runtime')
     if options.guest_exec and not options.concurrent_runtime:parser.error('--guest-exec requires concurrent runtime')
+    if options.guest_files and not options.concurrent_runtime:parser.error('--guest-files requires concurrent runtime')
     if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
     if options.user_cli and not options.concurrent_runtime:parser.error('--user-cli requires concurrent runtime')
     if options.user_cli and options.browser_machine_ui:parser.error('--user-cli and --browser-machine-ui are mutually exclusive')
@@ -907,10 +909,10 @@ def main():
                                     login=subprocess.run([str(BIN/'vmctl'),'user','login','--origin',origin,'--ca-file',str(work/'tls.pem'),'--state-dir',str(exec_user_state),'--email','node-lab@example.test','--password-stdin','--timeout','30s'],input=(browser_password+'\n').encode(),capture_output=True,timeout=35)
                                     require(login.returncode==0,'Exec CLI fixture login failed')
                                     result['guest_exec_api']=run_guest_exec_api(work=work,vmctl=BIN/'vmctl',origin=origin,ca_file=work/'tls.pem',admin_state_dir=exec_user_state,project_id=project,machines=pair,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),viewer_request=viewer_exec,outsider_request=outsider_exec)
-                                if options.guest_exec:
+                                if options.guest_exec or options.guest_files:
                                     from guest_exec_fixture import run as run_guest_exec
                                     def agent_exec_request(socket, path, body, timeout):
-                                        require(socket == '/run/agents-cloud-helper/helper.sock' and path == '/v1/linux-runtime/exec' and len(body) <= 65536, 'Invalid private exec fixture transport')
+                                        require(socket == '/run/agents-cloud-helper/helper.sock' and path in ('/v1/linux-runtime/exec','/v1/linux-runtime/file') and len(body) <= 65536, 'Invalid private exec fixture transport')
                                         def demote_exec():
                                             os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
                                         response=subprocess.run(['/usr/bin/curl','--silent','--show-error','--max-time',str(timeout),'--unix-socket',socket,'-H','Content-Type: application/json','--data-binary','@-','--write-out','\n%{http_code}','http://localhost'+path],input=body,capture_output=True,timeout=timeout+2,preexec_fn=demote_exec,env={'PATH':'/usr/bin:/bin','LANG':'C'})
@@ -918,7 +920,11 @@ def main():
                                         payload,code=response.stdout.rsplit(b'\n',1)
                                         return int(code),payload
                                     commands=[json.loads((Path('/var/lib/agents-cloud/service-agent/command-inbox')/(vm['current_operation_id']+'.command.json')).read_text()) for vm in pair]
-                                    result['guest_exec']=run_guest_exec(work=work,agent_request=agent_exec_request,project_id=project,start_commands=commands)
+                                    if options.guest_exec:
+                                        result['guest_exec']=run_guest_exec(work=work,agent_request=agent_exec_request,project_id=project,start_commands=commands)
+                                    if options.guest_files:
+                                        from guest_file_fixture import run as run_guest_files
+                                        result['guest_files'],guest_file_restart=run_guest_files(work=work,agent_request=agent_exec_request,project_id=project,start_commands=commands,setup_exec=guest_exec)
                                 require(len({st['evidence']['runtime_uid'] for st in statuses})==2,'Concurrent guests share jailer UID')
                                 for st in statuses:
                                     require(st['network_mode']=='restricted_ipv4_egress' and st['evidence']['network']['dns'] and st['evidence']['network']['tcp_443'] and st['evidence']['network']['counters'].get('inter_vm_drops',0)>0,'Persistent network proof incomplete')
@@ -944,6 +950,9 @@ def main():
                                 require(code==202,'Concurrent cold restart failed');first_vm=new_first['machine'];pair[0]=first_vm
                                 await_machine('running',first_vm['id'])
                                 require(guest_exec(first_vm['current_operation_id'],['/bin/busybox','cat','/data/fleet-marker'])==peer_marker,'Concurrent restart lost data')
+                                if options.guest_files:
+                                    restarted_command=json.loads((Path('/var/lib/agents-cloud/service-agent/command-inbox')/(first_vm['current_operation_id']+'.command.json')).read_text())
+                                    guest_file_restart(restarted_command)
                                 def verify_peer():
                                     require((persistent_cgroup/peer_op/'cgroup.procs').read_text()==peer_pids,'Peer runtime changed')
                                     require(guest_exec(peer_op,['/bin/busybox','cat','/data/peer-marker'])==peer_marker,'Peer data changed')

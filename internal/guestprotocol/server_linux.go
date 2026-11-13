@@ -12,12 +12,17 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/guestfile"
 )
 
 // ServeConn processes exactly one request and closes the connection. Caller must
 // cap concurrent connections; the command binary allows eight active sessions.
 func ServeConn(conn net.Conn) { ServeConnContext(context.Background(), conn) }
 func ServeConnContext(ctx context.Context, conn net.Conn) {
+	serveConnWithHandler(ctx, conn, HandleContext)
+}
+func serveConnWithHandler(ctx context.Context, conn net.Conn, handler func(context.Context, Request) Response) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(35 * time.Second))
 	var req Request
@@ -25,13 +30,16 @@ func ServeConnContext(ctx context.Context, conn net.Conn) {
 		_ = WriteFrame(conn, Response{Version: Version, Error: "invalid_frame"})
 		return
 	}
-	_ = WriteFrame(conn, HandleContext(ctx, req))
+	_ = WriteFrame(conn, handler(ctx, req))
 }
 func Handle(req Request) Response { return HandleContext(context.Background(), req) }
 func HandleContext(ctx context.Context, req Request) Response {
 	return handleWithClock(ctx, req, setRealtime)
 }
 func handleWithClock(ctx context.Context, req Request, setter func(ClockRequest) error) Response {
+	return handleWithDependencies(ctx, req, setter, HandleFile)
+}
+func handleWithDependencies(ctx context.Context, req Request, setter func(ClockRequest) error, file func(context.Context, guestfile.Command) guestfile.Result) Response {
 	out := Response{Version: Version, ID: req.ID}
 	if req.Version != Version || len(req.ID) == 0 || len(req.ID) > 128 {
 		out.Error = "invalid_request"
@@ -40,13 +48,13 @@ func handleWithClock(ctx context.Context, req Request, setter func(ClockRequest)
 	}
 	switch req.Op {
 	case "ready":
-		if req.Exec != nil || req.Clock != nil {
+		if req.Exec != nil || req.Clock != nil || req.File != nil {
 			out.Error = "invalid_request"
 			return out
 		}
-		out.Capabilities = []string{"ready", "exec-v1", "clock-sync-v1"}
+		out.Capabilities = []string{"ready", "exec-v1", "clock-sync-v1", guestfile.Capability}
 	case "exec":
-		if req.Clock != nil {
+		if req.Clock != nil || req.File != nil {
 			out.Error = "invalid_request"
 			return out
 		}
@@ -61,7 +69,7 @@ func handleWithClock(ctx context.Context, req Request, setter func(ClockRequest)
 		}
 		out.Exec = &result
 	case "clock_sync":
-		if req.Exec != nil {
+		if req.Exec != nil || req.File != nil {
 			out.Error = "invalid_request"
 			return out
 		}
@@ -79,6 +87,25 @@ func handleWithClock(ctx context.Context, req Request, setter func(ClockRequest)
 		}
 		applied := *req.Clock
 		out.Clock = &applied
+	case "file":
+		if req.Exec != nil || req.Clock != nil {
+			out.Error = "invalid_request"
+			return out
+		}
+		if req.File == nil || req.File.FileID != req.ID || req.File.Validate() != nil {
+			out.Error = "invalid_file"
+			return out
+		}
+		if ctx.Err() != nil {
+			out.Error = "request_canceled"
+			return out
+		}
+		result := file(ctx, *req.File)
+		if result.ValidateFor(*req.File) != nil {
+			out.Error = "invalid_file_result"
+			return out
+		}
+		out.File = &result
 	default:
 		out.Error = "unsupported_operation"
 	}

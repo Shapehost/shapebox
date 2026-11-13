@@ -1,0 +1,6 @@
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.035s
+ok  	github.com/ccycv/agents-cloud/internal/guestfile	1.019s
+ok  	github.com/ccycv/agents-cloud/internal/guestprotocol	4.013s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	5.468s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.420s
+
