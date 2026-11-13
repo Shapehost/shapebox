@@ -49,8 +49,10 @@ def main():
     parser.add_argument('--user-cli',action='store_true')
     parser.add_argument('--fleet-qualification',action='store_true')
     parser.add_argument('--guest-exec',action='store_true')
+    parser.add_argument('--guest-exec-api',action='store_true')
     options=parser.parse_args()
     if options.fleet_qualification and (not options.concurrent_runtime or options.browser_machine_ui or options.user_cli):parser.error('--fleet-qualification requires concurrent runtime and excludes UI/CLI fixtures')
+    if options.guest_exec_api and not options.concurrent_runtime:parser.error('--guest-exec-api requires concurrent runtime')
     if options.guest_exec and not options.concurrent_runtime:parser.error('--guest-exec requires concurrent runtime')
     if options.browser_machine_ui and not options.concurrent_runtime:parser.error('--browser-machine-ui requires concurrent runtime')
     if options.user_cli and not options.concurrent_runtime:parser.error('--user-cli requires concurrent runtime')
@@ -229,6 +231,7 @@ def main():
         node_cfg = {'server_url': origin, 'server_ca_file': str(work / 'tls.pem'),
                     'node_ca_file': str(work / 'issuer/ca.pem'), 'ticket_file': str(work / 'ticket'),
                     'state_directory': '/var/lib/agents-cloud/service-agent'}
+        if options.guest_exec_api:node_cfg['exec_reconciliation']=True
         if options.runtime_reconciliation:node_cfg['runtime_reconciliation']=True
         if options.auto_qualification:node_cfg.update({'auto_qualification':True,'helper_socket':'/run/agents-cloud-helper/helper.sock'})
         private('node.json', json.dumps(node_cfg))
@@ -823,6 +826,35 @@ def main():
                                 roots=Path(runtime_fixture.profile['workspace'])/'fleet'
                                 def fleet_status(vm):return json.loads((roots/vm['operation_id']/'persistent'/(vm['current_operation_id']+'.started.json')).read_text())
                                 statuses=[fleet_status(vm) for vm in pair]
+                                if options.guest_exec_api:
+                                    from guest_exec_api_fixture import run as run_guest_exec_api
+                                    viewer_exec_id,outsider_exec_id,outsider_exec_project=secrets.token_hex(16),secrets.token_hex(16),secrets.token_hex(16)
+                                    sql("INSERT INTO "+schema+".auth_users(id,email,password_hash) SELECT '"+viewer_exec_id+"','exec-viewer@example.test',password_hash FROM "+schema+".auth_users WHERE email='node-lab@example.test'; INSERT INTO "+schema+".auth_users(id,email,password_hash) SELECT '"+outsider_exec_id+"','exec-outsider@example.test',password_hash FROM "+schema+".auth_users WHERE email='node-lab@example.test'; INSERT INTO "+schema+".project_memberships(project_id,user_id,role) VALUES('"+project+"','"+viewer_exec_id+"','viewer')")
+                                    sql("INSERT INTO "+schema+".projects(id,name) VALUES('"+outsider_exec_project+"','Exec outsider project'); INSERT INTO "+schema+".project_memberships(project_id,user_id,role) VALUES('"+outsider_exec_project+"','"+outsider_exec_id+"','owner')")
+                                    def exec_identity(email):
+                                        identity_jar=http.cookiejar.CookieJar()
+                                        identity_opener=urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),urllib.request.HTTPCookieProcessor(identity_jar))
+                                        status,identity_session=request('/v1/login',{'email':email,'password':browser_password},admin=True,opener=identity_opener)
+                                        require(status==200,'Exec fixture identity login failed')
+                                        identity_csrf=identity_session['csrf']
+                                        def identity_request(path,body=None,omit_csrf=False):
+                                            headers={}
+                                            if body is not None:
+                                                headers={'Content-Type':'application/json','Origin':origin}
+                                                if not omit_csrf:headers['X-CSRF-Token']=identity_csrf
+                                            req=urllib.request.Request(origin+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+                                            try:response=identity_opener.open(req,timeout=15)
+                                            except urllib.error.HTTPError as error:response=error
+                                            with response:
+                                                raw=response.read(65537);require(len(raw)<=65536,'Exec identity response exceeds bound')
+                                                return response.status,json.loads(raw) if raw else {}
+                                        return identity_request
+                                    viewer_exec=exec_identity('exec-viewer@example.test')
+                                    outsider_exec=exec_identity('exec-outsider@example.test')
+                                    exec_user_state=work/'exec-user-state'
+                                    login=subprocess.run([str(BIN/'vmctl'),'user','login','--origin',origin,'--ca-file',str(work/'tls.pem'),'--state-dir',str(exec_user_state),'--email','node-lab@example.test','--password-stdin','--timeout','30s'],input=(browser_password+'\n').encode(),capture_output=True,timeout=35)
+                                    require(login.returncode==0,'Exec CLI fixture login failed')
+                                    result['guest_exec_api']=run_guest_exec_api(work=work,vmctl=BIN/'vmctl',origin=origin,ca_file=work/'tls.pem',admin_state_dir=exec_user_state,project_id=project,machines=pair,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),viewer_request=viewer_exec,outsider_request=outsider_exec)
                                 if options.guest_exec:
                                     from guest_exec_fixture import run as run_guest_exec
                                     def agent_exec_request(socket, path, body, timeout):

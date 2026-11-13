@@ -142,6 +142,10 @@ func run() error {
 	}
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	cleanupCtx, cancelCleanup := context.WithCancel(stopCtx)
+	cleanupDone := make(chan struct{})
+	go func() { defer close(cleanupDone); maintainExecPrivacy(cleanupCtx, machineStore) }()
+	defer func() { cancelCleanup(); <-cleanupDone }()
 	done := make(chan error, 1)
 	go func() {
 		if cfg.DevLoopback {
@@ -169,5 +173,25 @@ func run() error {
 			return errors.New("HTTP shutdown failed")
 		}
 		return nil
+	}
+}
+
+// Retrieval expiry is enforced by the store independently of this bounded
+// physical cleanup loop. Do not log database errors containing private values.
+func maintainExecPrivacy(ctx context.Context, store *machines.Store) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := store.PurgeExecPrivate(batch, 256)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Private execution cleanup deferred")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }

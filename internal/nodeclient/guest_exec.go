@@ -1,0 +1,446 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/machines"
+)
+
+type RuntimeExec func(context.Context, string, guestexec.Command, executiongrant.Grant) (guestexec.Result, error)
+
+func (c *Client) SetRuntimeExec(f RuntimeExec) { c.mu.Lock(); defer c.mu.Unlock(); c.runtimeExec = f }
+
+const execInboxLimit = 1024
+
+type execState struct {
+	Version      int                      `json:"version"`
+	ID           string                   `json:"exec_id"`
+	Hash         string                   `json:"command_sha256"`
+	ExpiresAt    time.Time                `json:"expires_at"`
+	PrivateUntil time.Time                `json:"private_until"`
+	Intent       bool                     `json:"intent"`
+	Retired      bool                     `json:"retired"`
+	Command      *guestexec.Command       `json:"command,omitempty"`
+	Result       *guestexec.Result        `json:"result,omitempty"`
+	ResultHash   string                   `json:"result_sha256,omitempty"`
+	Completion   *machines.ExecCompletion `json:"completion,omitempty"`
+}
+
+func execResultHash(r guestexec.Result) string {
+	r.StartedAt = r.StartedAt.UTC()
+	r.CompletedAt = r.CompletedAt.UTC()
+	raw, _ := json.Marshal(r)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+func validExecCompletion(r machines.ExecCompletion, s execState) bool {
+	return r.ExecID == s.ID && r.CommandSHA256 == s.Hash && r.ResultSHA256 == s.ResultHash && qualificationHex64.MatchString(r.ResultSHA256) && !r.ReceivedAt.IsZero()
+}
+func validExecState(s execState) bool {
+	if s.Version != 1 || !qualificationHex32.MatchString(s.ID) || !qualificationHex64.MatchString(s.Hash) || s.ExpiresAt.IsZero() || !s.PrivateUntil.Equal(s.ExpiresAt.Add(guestexec.ResultLifetime)) {
+		return false
+	}
+	if s.Completion != nil && !validExecCompletion(*s.Completion, s) {
+		return false
+	}
+	if s.Retired {
+		return s.Command == nil && s.Result == nil && (s.Completion != nil || !time.Now().Before(s.PrivateUntil))
+	}
+	if s.Command == nil || s.Command.Validate() != nil || s.Command.ExecID != s.ID || !s.Command.ExpiresAt.Equal(s.ExpiresAt) {
+		return false
+	}
+	hash, _ := s.Command.SHA256()
+	if hash != s.Hash {
+		return false
+	}
+	if s.Result != nil && (!s.Intent || s.Result.ValidateFor(*s.Command) != nil || execResultHash(*s.Result) != s.ResultHash) {
+		return false
+	}
+	return s.Completion == nil || s.Result != nil
+}
+func readExecFile(path string) ([]byte, error) {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	st, e := file.Stat()
+	if e != nil {
+		return nil, e
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > 65536 {
+		return nil, errors.New("unsafe exec inbox record")
+	}
+	raw, e := io.ReadAll(io.LimitReader(file, 65537))
+	if e != nil || len(raw) > 65536 {
+		return nil, errors.New("invalid exec inbox size")
+	}
+	return raw, file.Sync()
+}
+func (c *Client) saveExec(s execState) error {
+	if !validExecState(s) {
+		return errors.New("invalid exec inbox state")
+	}
+	dir := filepath.Join(c.cfg.StateDirectory, "guest-execs")
+	if e := c.ensureCommandInbox(dir); e != nil {
+		return e
+	}
+	path := filepath.Join(dir, s.ID+".json")
+	if _, e := readExecFile(path); e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	raw, e := json.Marshal(s)
+	if e != nil || len(raw) > 65536 {
+		return errors.New("invalid exec inbox size")
+	}
+	file, e := os.CreateTemp(dir, ".pending-")
+	if e != nil {
+		return e
+	}
+	name := file.Name()
+	defer os.Remove(name)
+	if e = file.Chmod(0600); e != nil {
+		file.Close()
+		return e
+	}
+	if _, e = file.Write(raw); e != nil {
+		file.Close()
+		return e
+	}
+	if e = file.Sync(); e != nil {
+		file.Close()
+		return e
+	}
+	if e = file.Close(); e != nil {
+		return e
+	}
+	if e = os.Rename(name, path); e != nil {
+		return e
+	}
+	return syncQualificationDir(dir)
+}
+func (c *Client) readExecs() (map[string]execState, error) {
+	dir := filepath.Join(c.cfg.StateDirectory, "guest-execs")
+	out := map[string]execState{}
+	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+		return out, nil
+	} else if e != nil {
+		return nil, e
+	}
+	file, e := os.Open(dir)
+	if e != nil {
+		return nil, e
+	}
+	entries, e := file.ReadDir(execInboxLimit*2 + 1)
+	file.Close()
+	if e != nil && !errors.Is(e, io.EOF) {
+		return nil, e
+	}
+	if len(entries) > execInboxLimit*2 {
+		return nil, errors.New("exec inbox exceeds bound")
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		raw, e := readExecFile(path)
+		if e != nil {
+			return nil, e
+		}
+		if strings.HasPrefix(entry.Name(), ".pending-") {
+			if e = os.Remove(path); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		var s execState
+		if !strings.HasSuffix(entry.Name(), ".json") || decodeCommandFile(raw, &s) != nil || s.ID != id || !validExecState(s) {
+			return nil, errors.New("invalid exec inbox")
+		}
+		if !time.Now().Before(s.PrivateUntil) && !s.Retired {
+			s.Command = nil
+			s.Result = nil
+			s.Retired = true
+			if e = c.saveExec(s); e != nil {
+				return nil, e
+			}
+		}
+		out[id] = s
+	}
+	if len(out) > execInboxLimit {
+		return nil, errors.New("exec inbox identity retention required")
+	}
+	return out, syncQualificationDir(dir)
+}
+
+// Snapshot the current TLS identity under mu, then release it before network or
+// helper I/O. Rotation and lifecycle cleanup never wait for a 30-second exec.
+func (c *Client) execPost(ctx context.Context, path string, input, output any) error {
+	raw, e := json.Marshal(input)
+	if e != nil || len(raw) > 65536 {
+		return errors.New("invalid exec request size")
+	}
+	c.mu.Lock()
+	if c.lock == nil {
+		c.mu.Unlock()
+		return errors.New("client closed")
+	}
+	client, tr, e := c.httpClient(true)
+	origin := c.cfg.ServerURL
+	c.mu.Unlock()
+	if e != nil {
+		return e
+	}
+	defer tr.CloseIdleConnections()
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, bytes.NewReader(raw))
+	if e != nil {
+		return errors.New("invalid exec endpoint")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	response, e := client.Do(req)
+	if e != nil {
+		return &RequestError{Retryable: true}
+	}
+	defer response.Body.Close()
+	body, e := io.ReadAll(io.LimitReader(response.Body, 65537))
+	if e != nil {
+		return &RequestError{Retryable: true}
+	}
+	if len(body) > 65536 {
+		return errors.New("exec response exceeds bound")
+	}
+	if response.StatusCode != 200 {
+		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+	}
+	if decodeCommandFile(body, output) != nil {
+		return errors.New("invalid exec response")
+	}
+	return nil
+}
+func (c *Client) flushExec(ctx context.Context, s execState) error {
+	if s.Retired {
+		return nil
+	}
+	if s.Command == nil {
+		return errors.New("missing exec command")
+	}
+	command := *s.Command
+	if s.Completion != nil {
+		s.Retired = true
+		s.Command = nil
+		s.Result = nil
+		return c.saveExec(s)
+	}
+	if s.Result == nil {
+		if !time.Now().Before(s.ExpiresAt) {
+			s.Intent = true
+			r := guestexec.Result{Version: 1, ExecID: s.ID, CommandSHA256: s.Hash, Status: "unknown", ErrorCode: "outcome_unknown", CompletedAt: time.Now().UTC()}
+			s.Result = &r
+		} else {
+			var grant executiongrant.Grant
+			e := c.execPost(ctx, "/v1/nodes/exec/authorize", map[string]string{"exec_id": s.ID, "command_sha256": s.Hash}, &grant)
+			if e != nil {
+				var request *RequestError
+				if !errors.As(e, &request) || (request.Status != 403 && request.Status != 409) {
+					return e
+				}
+				// A delivered command must not block unrelated queued work after its
+				// authority is withdrawn. Without a durable send intent the helper was
+				// never called, so rejection is known. With an intent, side effects are
+				// uncertain and must remain UNKNOWN. Neither outcome authorizes a retry.
+				status, code := "rejected", "unauthorized"
+				if s.Intent {
+					status, code = "unknown", "outcome_unknown"
+				}
+				s.Intent = true
+				r := guestexec.Result{Version: 1, ExecID: s.ID, CommandSHA256: s.Hash, Status: status, ErrorCode: code, CompletedAt: time.Now().UTC()}
+				s.Result = &r
+			} else {
+				p := grant.Payload
+				if p.Scope != executiongrant.ExecScope || p.ExecOperationID != s.ID || p.CommandSHA256 != s.Hash || p.OperationID != command.StartOperationID || p.NodeID != command.NodeID || p.NodeGenerationSHA256 != command.NodeGenerationSHA256 || !time.Now().Before(p.ExpiresAt) {
+					return errors.New("invalid exec grant binding")
+				}
+				c.mu.Lock()
+				helper, socket := c.runtimeExec, c.cfg.HelperSocket
+				c.mu.Unlock()
+				if helper == nil {
+					return errors.New("exec helper unavailable")
+				}
+				s.Intent = true
+				if e = c.saveExec(s); e != nil {
+					return e
+				}
+				end := time.Now().Add(35 * time.Second)
+				if command.ExpiresAt.Before(end) {
+					end = command.ExpiresAt
+				}
+				if p.ExpiresAt.Before(end) {
+					end = p.ExpiresAt
+				}
+				run, cancel := context.WithDeadline(ctx, end)
+				r, e := helper(run, socket, command, grant)
+				cancel()
+				if e != nil {
+					return errors.New("exec helper reply unavailable; durable intent retained")
+				}
+				if r.ValidateFor(command) != nil {
+					return errors.New("invalid exec helper result")
+				}
+				r.StartedAt = r.StartedAt.UTC()
+				r.CompletedAt = r.CompletedAt.UTC()
+				s.Result = &r
+			}
+		}
+		s.ResultHash = execResultHash(*s.Result)
+		if e := c.saveExec(s); e != nil {
+			return e
+		}
+	}
+	var receipt machines.ExecCompletion
+	if e := c.execPost(ctx, "/v1/nodes/exec/complete", map[string]any{"command": command, "result": s.Result}, &receipt); e != nil {
+		return e
+	}
+	if !validExecCompletion(receipt, s) {
+		return errors.New("invalid exec completion binding")
+	}
+	receipt.ReceivedAt = receipt.ReceivedAt.UTC()
+	s.Completion = &receipt
+	if e := c.saveExec(s); e != nil {
+		return e
+	}
+	s.Command = nil
+	s.Result = nil
+	s.Retired = true
+	return c.saveExec(s)
+}
+
+// ReconcileExec is independent from lifecycle reconciliation. One invocation
+// recovers durable work before receiving at most one new command.
+func (c *Client) ReconcileExec(ctx context.Context) error {
+	c.execMu.Lock()
+	defer c.execMu.Unlock()
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	c.mu.Lock()
+	open := c.lock != nil
+	node := c.state.NodeID
+	c.mu.Unlock()
+	if !open {
+		return errors.New("client closed")
+	}
+	records, e := c.readExecs()
+	if e != nil {
+		return e
+	}
+	ids := make([]string, 0, len(records))
+	for id := range records {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	// Saved results always precede fresh authorization or runtime checks.
+	for _, id := range ids {
+		s := records[id]
+		if !s.Retired && s.Result != nil {
+			if e = c.flushExec(ctx, s); e != nil {
+				return e
+			}
+			s.Retired = true
+			records[id] = s
+		}
+	}
+	for _, id := range ids {
+		s := records[id]
+		if !s.Retired {
+			if e = c.flushExec(ctx, s); e != nil {
+				return e
+			}
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	if len(records) >= execInboxLimit {
+		return nil
+	}
+	var response struct {
+		Command *guestexec.Command `json:"command"`
+	}
+	if e = c.execPost(ctx, "/v1/nodes/exec/next", struct{}{}, &response); e != nil {
+		return e
+	}
+	if response.Command == nil {
+		return nil
+	}
+	command := *response.Command
+	if command.Validate() != nil || command.NodeID != node {
+		return errors.New("invalid assigned exec command")
+	}
+	hash, _ := command.SHA256()
+	if old, ok := records[command.ExecID]; ok {
+		if old.Hash != hash {
+			return errors.New("exec identity changed")
+		}
+		return nil
+	}
+	s := execState{Version: 1, ID: command.ExecID, Hash: hash, ExpiresAt: command.ExpiresAt, PrivateUntil: command.ExpiresAt.Add(guestexec.ResultLifetime), Command: &command}
+	if !time.Now().Before(s.PrivateUntil) {
+		s.Command = nil
+		s.Retired = true
+	}
+	if e = c.saveExec(s); e != nil {
+		return e
+	}
+	return c.flushExec(ctx, s)
+}
+
+// RunExecWorker owns no lifecycle locks. Its caller must cancel and join it
+// before closing Client. Retry reporting deliberately carries no private data.
+func (c *Client) RunExecWorker(ctx context.Context, onRetry func()) {
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		e := c.ReconcileExec(ctx)
+		wait := 2 * time.Second
+		if e != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if onRetry != nil {
+				onRetry()
+			}
+			wait = backoff
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		} else {
+			backoff = time.Second
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}

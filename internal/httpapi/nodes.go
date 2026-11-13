@@ -58,6 +58,10 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.nodeExecRequest(w, r) {
+		return
+	}
+
 	if r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")

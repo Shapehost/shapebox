@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/userclient"
 )
@@ -18,11 +20,11 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch [flags]")
+		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result [flags]")
 	}
 	action := args[0]
 	switch action {
-	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch":
+	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -39,14 +41,26 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	operation := flags.String("operation", "", "operation ID")
 	request := flags.String("request", "", "stable local request name; reuse for exact retries")
 	email := flags.String("email", "", "login email")
+	commandStdin := flags.Bool("command-stdin", false, "read private exec JSON from redirected standard input")
+	execID := flags.String("exec-id", "", "guest execution ID")
+	waitExec := flags.Bool("wait", true, "wait for guest execution outcome")
 	passwordStdin := flags.Bool("password-stdin", false, "read password from redirected standard input, never arguments")
 	timeout := flags.Duration("timeout", 2*time.Minute, "bounded command duration, maximum 30m")
 	interval := flags.Duration("interval", 3*time.Second, "operation event reconnect delay 1s..30s")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 		return errors.New("invalid user command flags")
 	}
+	if (action == "watch" || (action == "exec" && *waitExec)) && (*interval < time.Second || *interval > 30*time.Second) {
+		return errors.New("interval must be 1s..30s")
+	}
 	if *timeout < time.Second || *timeout > 30*time.Minute {
 		return errors.New("timeout must be 1s..30m")
+	}
+	if *commandStdin && action != "exec" {
+		return errors.New("command input only applies to exec")
+	}
+	if action == "exec" && !*commandStdin {
+		return errors.New("exec requires --command-stdin; redirect private JSON input")
 	}
 	if action != "login" && (*email != "" || *passwordStdin) {
 		return errors.New("login flags only apply to login")
@@ -71,6 +85,49 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return encoder.Encode(formatted)
 	}
 	switch action {
+	case "exec":
+		if file, ok := input.(*os.File); ok {
+			info, err := file.Stat()
+			if err != nil || info.Mode()&os.ModeCharDevice != 0 {
+				return errors.New("redirect private exec JSON; terminal echo is not allowed")
+			}
+		}
+		raw, err := readBoundedInput(ctx, input, 32769)
+		if err != nil || len(raw) > 32768 || !utf8.Valid(raw) {
+			return errors.New("invalid or oversized exec input")
+		}
+		in := userclient.ExecInput{Cwd: "/", TimeoutMS: 30000, MaxOutputBytes: 16384}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&in) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			return errors.New("invalid exec JSON")
+		}
+		data, err := c.Exec(ctx, *request, *project, *machine, in)
+		if err != nil {
+			return err
+		}
+		if !*waitExec {
+			return print(data)
+		}
+		var admitted struct {
+			Exec struct {
+				ID string `json:"id"`
+			} `json:"exec"`
+		}
+		if json.Unmarshal(data, &admitted) != nil || admitted.Exec.ID == "" {
+			return errors.New("invalid exec admission")
+		}
+		data, err = c.WaitExec(ctx, *project, *machine, admitted.Exec.ID, *interval)
+		if err != nil {
+			return err
+		}
+		return print(data)
+	case "exec-result":
+		data, err := c.ExecResult(ctx, *project, *machine, *execID)
+		if err != nil {
+			return err
+		}
+		return print(data)
 	case "login":
 		if file, ok := input.(*os.File); ok {
 			info, e := file.Stat()
@@ -131,12 +188,16 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 }
 
 func readPassword(ctx context.Context, input io.Reader) ([]byte, error) {
+	return readBoundedInput(ctx, input, 1027)
+}
+
+func readBoundedInput(ctx context.Context, input io.Reader, limit int64) ([]byte, error) {
 	type result struct {
 		data []byte
 		err  error
 	}
 	done := make(chan result, 1)
-	go func() { data, e := io.ReadAll(io.LimitReader(input, 1027)); done <- result{data, e} }()
+	go func() { data, e := io.ReadAll(io.LimitReader(input, limit)); done <- result{data, e} }()
 	select {
 	case r := <-done:
 		return r.data, r.err
