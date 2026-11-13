@@ -1,0 +1,39 @@
+{
+  "observed_at": "2026-11-13T11:55:15.287911+00:00",
+  "scope": "two independent builds on pinned isolated lab toolchain",
+  "byte_identical": true,
+  "builds": [
+    {
+      "candidate": "candidate-HyMlpykt",
+      "images": {
+        "root.ext4": "b4ea0498c220ba4ecaebe6348e52ba453b0921e88683511ea9718ec367f033ee",
+        "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17"
+      },
+      "inputs": {
+        "guest-agent": "5e9ab2c375b04d5278422c74868fadffe44b3103d8317e7cb09b5ab486d46db1",
+        "packages.tsv": "bea66769283b76c9b61b2566768327d8bdf20925a3478853418938fb53fc0c07",
+        "busybox": "dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14",
+        "build-script.sh": "4331b4d69b19461d6b4e3fa26664f3b851228ee2a46a1783007ede0120bfc549",
+        "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72",
+        "mke2fs-libraries.json": "f206dca1d3bb17dd026a2ea531b222cb5de337677d77c5442bb8d849d84ab6fa",
+        "mke2fs-host-packages.tsv": "3914c376036f5df6587acbbe6ac3385740aa294a2c2b769c6ecba420eb5ad569"
+      }
+    },
+    {
+      "candidate": "candidate-3U4iDylO",
+      "images": {
+        "root.ext4": "b4ea0498c220ba4ecaebe6348e52ba453b0921e88683511ea9718ec367f033ee",
+        "data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17"
+      },
+      "inputs": {
+        "guest-agent": "5e9ab2c375b04d5278422c74868fadffe44b3103d8317e7cb09b5ab486d46db1",
+        "packages.tsv": "bea66769283b76c9b61b2566768327d8bdf20925a3478853418938fb53fc0c07",
+        "busybox": "dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14",
+        "build-script.sh": "4331b4d69b19461d6b4e3fa26664f3b851228ee2a46a1783007ede0120bfc549",
+        "normalize-linux-ext4.py": "ff7b35d0ac8ef29e91f0a4e88d0e2788888d5460b7e30a60174f79b0ad1b5c72",
+        "mke2fs-libraries.json": "f206dca1d3bb17dd026a2ea531b222cb5de337677d77c5442bb8d849d84ab6fa",
+        "mke2fs-host-packages.tsv": "3914c376036f5df6587acbbe6ac3385740aa294a2c2b769c6ecba420eb5ad569"
+      }
+    }
+  ]
+}
