@@ -1,0 +1,353 @@
+// Package snapshotstore adapts a trusted S3 namespace to immutable publication
+// objects. Provider contract tests and independent-storage qualification remain
+// separate from this adapter's byte-verification callers.
+package snapshotstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+var (
+	ErrInvalid     = errors.New("invalid snapshot object-store configuration or request")
+	ErrUnavailable = errors.New("snapshot object store unavailable")
+)
+var bucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var regionPattern = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
+var chunkPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/chunks/raw/([0-9a-f]{64})$`)
+var manifestPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/publications/[0-9a-f]{32}/manifest-v1\.json$`)
+
+// Config comes from trusted operator configuration, never a tenant request.
+// Credentials are supplied separately; no environment or metadata discovery runs.
+type Config struct {
+	Bucket            string
+	Prefix            string
+	Region            string
+	Endpoint          string
+	AllowLoopbackHTTP bool
+	RequestTimeout    time.Duration
+}
+type s3API interface {
+	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+}
+type Store struct {
+	api            s3API
+	bucket, prefix string
+	transport      *http.Transport
+}
+
+var _ snapshotpublication.Backend = (*Store)(nil)
+
+func nilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	r := reflect.ValueOf(v)
+	switch r.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func:
+		return r.IsNil()
+	}
+	return false
+}
+
+func New(c Config, credentials aws.CredentialsProvider) (*Store, error) {
+	if !bucketPattern.MatchString(c.Bucket) || strings.Contains(c.Bucket, "..") || strings.Contains(c.Bucket, ".-") || strings.Contains(c.Bucket, "-.") || strings.HasSuffix(c.Bucket, "--x-s3") || strings.HasSuffix(c.Bucket, "-s3alias") || strings.HasSuffix(c.Bucket, "--ol-s3") || strings.HasSuffix(c.Bucket, ".mrap") || net.ParseIP(c.Bucket) != nil || !regionPattern.MatchString(c.Region) || len(c.Prefix) > 256 || c.Prefix == "" || nilValue(credentials) {
+		return nil, ErrInvalid
+	}
+	if _, ok := credentials.(*aws.AnonymousCredentials); ok {
+		return nil, ErrInvalid
+	}
+	for _, part := range strings.Split(c.Prefix, "/") {
+		if !segmentPattern.MatchString(part) {
+			return nil, ErrInvalid
+		}
+	}
+	u, e := url.Parse(c.Endpoint)
+	if e != nil || u.Scheme == "" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || u.Opaque != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
+		return nil, ErrInvalid
+	}
+	if u.Scheme != "https" {
+		ip := net.ParseIP(u.Hostname())
+		if u.Scheme != "http" || !c.AllowLoopbackHTTP || ip == nil || !ip.IsLoopback() {
+			return nil, ErrInvalid
+		}
+	}
+	if c.RequestTimeout == 0 {
+		c.RequestTimeout = 30 * time.Second
+	}
+	if c.RequestTimeout < 100*time.Millisecond || c.RequestTimeout > 2*time.Minute {
+		return nil, ErrInvalid
+	}
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, ForceAttemptHTTP2: true}
+	client := &http.Client{Transport: boundedResponseTransport{next: transport}, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrUnavailable }}
+	api := s3.New(s3.Options{Region: c.Region, Credentials: credentials, BaseEndpoint: aws.String(strings.TrimSuffix(c.Endpoint, "/")), UsePathStyle: true, HTTPClient: client, RetryMaxAttempts: 1, RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
+	return &Store{api: api, bucket: c.Bucket, prefix: c.Prefix + "/", transport: transport}, nil
+}
+func (s *Store) Close() {
+	if s != nil && s.transport != nil {
+		s.transport.CloseIdleConnections()
+	}
+}
+func objectLimit(key string) (int64, string, error) {
+	if m := chunkPattern.FindStringSubmatch(key); m != nil {
+		return snapshotexport.ChunkBytes, m[1], nil
+	}
+	if manifestPattern.MatchString(key) {
+		return snapshotexport.MaxJSONBytes, "", nil
+	}
+	return 0, "", ErrInvalid
+}
+func (s *Store) request(ctx context.Context, key string) (int64, string, error) {
+	if s == nil || nilValue(s.api) || ctx == nil {
+		return 0, "", ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return 0, "", e
+	}
+	return objectLimit(key)
+}
+func cleanError(ctx context.Context, err error) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	var response *smithyhttp.ResponseError
+	if errors.As(err, &response) {
+		switch response.HTTPStatusCode() {
+		case 404:
+			return snapshotpublication.ErrNotFound
+		case 409, 412:
+			return snapshotpublication.ErrConflict
+		}
+	}
+	return ErrUnavailable
+}
+
+// PutIfAbsent requires a seekable body beginning at offset zero, as supplied by
+// the publication engine. Hashing uses a fixed 32 KiB buffer. The SDK receives
+// the same seeker, explicit length/checksum and If-None-Match: *; no multipart,
+// overwrite fallback or automatic retry is permitted.
+func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
+	limit, want, e := s.request(ctx, key)
+	if e != nil {
+		return e
+	}
+	if size <= 0 || size > limit || nilValue(body) {
+		return ErrInvalid
+	}
+	seeker, ok := body.(io.ReadSeeker)
+	if !ok || nilValue(seeker) {
+		return ErrInvalid
+	}
+	position, e := seeker.Seek(0, io.SeekCurrent)
+	if e != nil || position != 0 {
+		return ErrInvalid
+	}
+	end, e := seeker.Seek(0, io.SeekEnd)
+	if e != nil || end != size {
+		return ErrInvalid
+	}
+	if _, e = seeker.Seek(0, io.SeekStart); e != nil {
+		return ErrInvalid
+	}
+	h := sha256.New()
+	var buffer [32768]byte
+	remaining := size
+	empty := 0
+	for remaining > 0 {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		part := buffer[:]
+		if int64(len(part)) > remaining {
+			part = part[:remaining]
+		}
+		n, readErr := seeker.Read(part)
+		if n < 0 || n > len(part) {
+			return ErrInvalid
+		}
+		if n > 0 {
+			h.Write(part[:n])
+			remaining -= int64(n)
+			empty = 0
+		} else {
+			empty++
+			if empty >= 100 {
+				return io.ErrNoProgress
+			}
+		}
+		if readErr != nil {
+			if readErr != io.EOF || remaining != 0 {
+				return ErrInvalid
+			}
+			break
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	sum := h.Sum(nil)
+	if want != "" && hex.EncodeToString(sum) != want {
+		return ErrInvalid
+	}
+	if _, e = seeker.Seek(0, io.SeekStart); e != nil {
+		return ErrInvalid
+	}
+	_, e = s.api.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key), Body: seeker, ContentLength: aws.Int64(size), ChecksumSHA256: aws.String(base64.StdEncoding.EncodeToString(sum)), IfNoneMatch: aws.String("*"), ContentType: aws.String("application/octet-stream")})
+	if e != nil {
+		return cleanError(ctx, e)
+	}
+	return ctx.Err()
+}
+
+func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	limit, _, e := s.request(ctx, key)
+	if e != nil {
+		return nil, e
+	}
+	out, e := s.api.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)})
+	if e != nil {
+		if out != nil && out.Body != nil {
+			out.Body.Close()
+		}
+		return nil, cleanError(ctx, e)
+	}
+	if out == nil || nilValue(out.Body) || out.ContentLength == nil || *out.ContentLength <= 0 || *out.ContentLength > limit {
+		if out != nil && out.Body != nil {
+			out.Body.Close()
+		}
+		return nil, ErrUnavailable
+	}
+	if e = ctx.Err(); e != nil {
+		out.Body.Close()
+		return nil, e
+	}
+	return &boundedBody{ctx: ctx, body: out.Body, remaining: *out.ContentLength}, nil
+}
+
+type boundedBody struct {
+	ctx       context.Context
+	body      io.ReadCloser
+	remaining int64
+	closed    atomic.Bool
+}
+
+func (b *boundedBody) Close() error {
+	if !b.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	return b.body.Close()
+}
+func (b *boundedBody) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if b.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	if e := b.ctx.Err(); e != nil {
+		b.Close()
+		return 0, e
+	}
+	if b.remaining == 0 {
+		var extra [1]byte
+		n, e := b.body.Read(extra[:])
+		if canceled := b.ctx.Err(); canceled != nil {
+			b.Close()
+			return 0, canceled
+		}
+		if n != 0 {
+			b.Close()
+			return 0, ErrUnavailable
+		}
+		if e != nil {
+			b.Close()
+			if e == io.EOF {
+				return 0, io.EOF
+			}
+			return 0, cleanError(b.ctx, e)
+		}
+		return 0, nil
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, e := b.body.Read(p)
+	if n < 0 || n > len(p) {
+		b.Close()
+		return 0, ErrUnavailable
+	}
+	b.remaining -= int64(n)
+	if canceled := b.ctx.Err(); canceled != nil {
+		b.Close()
+		return n, canceled
+	}
+	if e != nil {
+		b.Close()
+		if e == io.EOF && b.remaining == 0 {
+			return n, io.EOF
+		}
+		return n, ErrUnavailable
+	}
+	return n, nil
+}
+
+// SDK error deserializers buffer response bodies before Store.Open can inspect
+// them. Bound those bodies at the transport boundary, and also bound PUT success
+// responses so SDK cleanup cannot drain an arbitrary body. Successful GET data
+// remains streaming and is bounded separately by Open and the publication engine.
+const maxControlResponseBytes int64 = 64 << 10
+
+type boundedResponseTransport struct{ next http.RoundTripper }
+
+func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.next.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	if response == nil || response.Body == nil {
+		return nil, ErrUnavailable
+	}
+	if request.Method == http.MethodGet && response.StatusCode >= 200 && response.StatusCode < 300 {
+		return response, nil
+	}
+	original := response.Body
+	raw, readErr := io.ReadAll(io.LimitReader(original, maxControlResponseBytes+1))
+	closeErr := original.Close()
+	if canceled := request.Context().Err(); canceled != nil {
+		return nil, canceled
+	}
+	if readErr != nil || closeErr != nil || int64(len(raw)) > maxControlResponseBytes {
+		return nil, ErrUnavailable
+	}
+	response.Body = io.NopCloser(bytes.NewReader(raw))
+	response.ContentLength = int64(len(raw))
+	return response, nil
+}
