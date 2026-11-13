@@ -55,9 +55,8 @@ test('resize storms coalesce and disconnect visibly discards unsent paste',async
  a.c.input('queued paste');a.c.disconnect();assert.equal(a.c.queue.length,0);assert.equal(a.c.queuedBytes,0);assert.match(a.states.at(-1).message,/discarded/);
  await a.c.reconnect();a.sockets.at(-1).onopen();a.reply();assert.equal(a.sockets.at(-1).sent.at(-1).op,'read');
 });
-test('queue entry overflow reports rejection and reconnect retains only in-flight mutation',async()=>{
- const a=fixture();await a.open();for(let i=0;i<128;i++)assert.equal(a.c.input('x'),true);assert.equal(a.c.input('y'),false);assert.match(a.states.at(-1).message,/queue is full/);
- a.reply();const pending=JSON.stringify(a.c.pendingMutation.frame);a.c.disconnect();assert.equal(a.c.queue.length,0);assert.equal(a.c.queuedBytes,1);
+test('disconnect preserves only the in-flight batch and discards unsent input',async()=>{
+ const a=fixture();await a.open();a.c.input('x');a.reply();const pending=JSON.stringify(a.c.pendingMutation.frame);a.c.input('later');a.c.disconnect();assert.equal(a.c.queue.length,0);assert.equal(a.c.queuedBytes,1);
  await a.c.reconnect();a.sockets.at(-1).onopen();a.reply();assert.equal(JSON.stringify(a.sockets.at(-1).sent.at(-1)),pending);a.reply({next_sequence:2});assert.equal(a.sockets.at(-1).sent.at(-1).op,'read');
 });
 test('exit status stays visible and a stalled renderer expires without cursor advancement',async()=>{
@@ -85,4 +84,15 @@ test('disconnect during create preserves exact retry and ignores stale response 
  const first=a.c.connect(options);a.c.disconnect();assert.equal(a.states.at(-1).creationPending,true);
  assert.equal(await a.c.connect(options),true);assert.equal(calls[1],calls[0]);assert.equal(a.sockets.length,1);
  firstResolve({terminal:{id:'f'.repeat(32)}});await first;assert.equal(a.c.terminalID,id);assert.equal(a.sockets.length,1);
+});
+
+test('adjacent unsent keystrokes batch behind read and pending mutation without changing retry bytes',async()=>{
+ const a=fixture();await a.open();a.c.input('a');a.c.input('b');assert.equal(a.c.queue.length,1);a.reply();const ws=a.sockets[0];assert.equal(atob(ws.sent.at(-1).data),'ab');const pending=JSON.stringify(a.c.pendingMutation.frame);
+ a.c.input('c');a.c.input('d');assert.equal(a.c.queue.length,1);assert.equal(JSON.stringify(a.c.pendingMutation.frame),pending);a.reply({next_sequence:2});assert.equal(atob(ws.sent.at(-1).data),'cd');assert.equal(ws.sent.at(-1).sequence,2);
+});
+test('input coalescing respects resize and 4KiB UTF8 boundaries and 128-byte paste',async()=>{
+ const a=fixture();await a.open();a.c.input('a');a.c.resize(40,100);a.c.input('b');assert.deepEqual(a.c.queue.map(x=>x.op).join(','),'input,resize,input');
+ a.reply();assert.equal(atob(a.sockets[0].sent.at(-1).data),'a');a.reply({next_sequence:2});assert.equal(a.sockets[0].sent.at(-1).op,'resize');a.reply({next_sequence:3});assert.equal(atob(a.sockets[0].sent.at(-1).data),'b');
+ const b=fixture();await b.open();b.c.input('🙂'.repeat(1023));b.c.input('🙂');b.c.input('x');assert.equal(b.c.queue.length,2);assert.equal(b.c.queue[0].bytes,4096);assert.equal(b.c.queue[1].bytes,1);
+ const c=fixture();await c.open();const paste='p'.repeat(128);c.c.input(paste);c.reply();assert.equal(atob(c.sockets[0].sent.at(-1).data),paste);
 });

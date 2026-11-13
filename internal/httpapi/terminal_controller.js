@@ -81,7 +81,18 @@
       let chunk = [], length = 0; const chunks = [];
       for (const point of text) { const b = new TextEncoder().encode(point); if (length + b.length > MAX_INPUT) { chunks.push(Uint8Array.from(chunk)); chunk = []; length = 0; } chunk.push(...b); length += b.length; }
       if (length) chunks.push(Uint8Array.from(chunk));
+      // Adjacent unsent keystrokes share a frame. Never alter the in-flight
+      // mutation (whose exact bytes/sequence may already have reached the guest)
+      // or move input across a queued resize boundary.
+      const tail = this.queue.at(-1);
+      let merge = null;
+      if (tail?.op === "input" && chunks.length && tail.bytes + chunks[0].length <= MAX_INPUT) {
+        const previous = decode(tail.data), next = chunks.shift();
+        const joined = new Uint8Array(previous.length + next.length); joined.set(previous); joined.set(next, previous.length);
+        merge = {op:"input",data:encode(joined),bytes:joined.length};
+      }
       if (this.queue.length + chunks.length > 128) { this.render.state({status:this.status,terminalID:this.terminalID,message:"Input queue is full; input was not sent."}); return false; }
+      if (merge) this.queue[this.queue.length - 1] = merge;
       for (const bytes of chunks) this.queue.push({op:"input", data:encode(bytes), bytes:bytes.length}); this.queuedBytes += all.length; this.pump(); return true;
     }
     resize(rows, cols) {
