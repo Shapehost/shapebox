@@ -1,0 +1,102 @@
+{
+  "run": "service-split-0c1bf33ac912",
+  "revision": "911d6e58ed50e08c8a8aaeaf5966b90a82a1fea7",
+  "receipt": {
+    "project_id": "0e8ce36ff8988cb9847fe6140695c754",
+    "machine_id": "0f5a27d9871c50f50358bfbe439f86d3",
+    "checks": {
+      "close_shell": true,
+      "console_clean": true,
+      "ctrl_c": true,
+      "desktop": true,
+      "escape_handling": true,
+      "expired_reconnect": true,
+      "logout": true,
+      "mobile": true,
+      "natural_exit": true,
+      "project_teardown": true,
+      "reconnect": true,
+      "resize": true,
+      "typing": true,
+      "unicode": true,
+      "viewer_denied": true
+    }
+  },
+  "stages": {
+    "a": {
+      "typing": true,
+      "unicode": true,
+      "typing_ms": 4782,
+      "desktop": true,
+      "desktop_size": [
+        22,
+        95
+      ],
+      "title": "Agents Cloud",
+      "horizontalOverflow": false
+    },
+    "b": {
+      "sanitized_errors": [],
+      "resize": true,
+      "mobile": true,
+      "mobile_size": [
+        20,
+        33
+      ],
+      "reconnected_size": [
+        22,
+        95
+      ],
+      "ctrl_c": true,
+      "reconnect": true,
+      "escape_handling": true,
+      "close_shell": true,
+      "horizontalOverflow": false
+    },
+    "c": {
+      "project_teardown": true,
+      "logout": true,
+      "url": "https://127.0.0.1:34991/login",
+      "title": "Agents Cloud"
+    },
+    "d": {
+      "viewer_denied": true,
+      "viewer_api_status": 403
+    },
+    "e": {
+      "natural_exit": true,
+      "detached_at": 1794579304219,
+      "detached_status": "Disconnected; shell availability is unconfirmed. Idle timeout: 60 seconds without guest activity. Reconnect explicitly."
+    },
+    "e2": {
+      "expired_reconnect": true,
+      "automatic_creations": 0,
+      "proofs": [
+        {
+          "status": "closed",
+          "closed": true
+        }
+      ],
+      "status": "The original shell has ended. Its cause is not reported. Start a new shell explicitly if needed."
+    },
+    "f": {
+      "exited_reconnect": true,
+      "automatic_creations": 0,
+      "proofs": [
+        {
+          "status": "exited",
+          "closed": true,
+          "exit_code": 23
+        }
+      ],
+      "status": "Terminal exited with status 23. Start a new shell explicitly if needed."
+    }
+  },
+  "console_expected_http_statuses": [
+    401,
+    403
+  ],
+  "unexpected_runtime_or_csp_errors": false,
+  "native_ime_verified": false,
+  "latency_slo_verified": false
+}

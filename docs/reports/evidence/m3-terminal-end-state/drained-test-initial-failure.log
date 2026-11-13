@@ -1,0 +1,7 @@
+--- FAIL: TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata (1.80s)
+    terminal_relay_integration_test.go:568: end proof missing <nil>
+    server_integration_test.go:54: ERROR: deadlock detected (SQLSTATE 40P01)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/httpapi	23.559s
+FAIL
+
