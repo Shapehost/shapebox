@@ -1,0 +1,72 @@
+{
+  "run": "service-split-3965280432b3",
+  "revision": "2f82d060bef94217676f42f410a48cc3aec41132",
+  "receipt": {
+    "project_id": "992404bc7e3dc165164b347ed4672614",
+    "machine_id": "92a65774d9020d696e4da748028ed202",
+    "checks": {
+      "close_shell": true,
+      "console_clean": true,
+      "ctrl_c": true,
+      "desktop": true,
+      "escape_handling": true,
+      "logout": true,
+      "mobile": true,
+      "project_teardown": true,
+      "reconnect": true,
+      "resize": true,
+      "typing": true,
+      "unicode": true,
+      "viewer_denied": true
+    }
+  },
+  "console_expected_http_statuses": [
+    401,
+    403
+  ],
+  "unexpected_runtime_or_csp_errors": false,
+  "driver_first_typing_attempt_timed_out": true,
+  "driver_retry_explicitly_focused_input": true,
+  "native_ime_verified": false,
+  "latency_slo_verified": false,
+  "stage_a": {
+    "typing": true,
+    "unicode": true,
+    "typing_ms": 4431,
+    "desktop": true,
+    "desktop_size": [
+      22,
+      95
+    ],
+    "title": "Agents Cloud",
+    "horizontalOverflow": false
+  },
+  "stage_b": {
+    "sanitized_errors": [],
+    "resize": true,
+    "mobile": true,
+    "mobile_size": [
+      20,
+      33
+    ],
+    "reconnected_size": [
+      22,
+      95
+    ],
+    "ctrl_c": true,
+    "reconnect": true,
+    "escape_handling": true,
+    "close_shell": true,
+    "horizontalOverflow": false
+  },
+  "stage_c": {
+    "project_teardown": true,
+    "logout": true,
+    "url": "https://127.0.0.1:53317/login",
+    "title": "Agents Cloud"
+  },
+  "stage_d": {
+    "viewer_denied": true,
+    "viewer_api_status": 403
+  }
+}
