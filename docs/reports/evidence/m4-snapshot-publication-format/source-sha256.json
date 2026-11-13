@@ -1,0 +1,6 @@
+{
+  "internal/snapshotexport/manifest.go": "8dd544df1ed0fdf8a9af73b561b674fb1a88efd29ca3a9f12af0da184d47fbd0",
+  "internal/snapshotexport/manifest_test.go": "187fb08c5aec28b81d9d49c0f2a4da17a8aef7269e7d8656b63fd1101bfca59b",
+  "internal/snapshotexport/stream.go": "3e32af23addf543192776c87e3a982c4cafd72c713b251b911c66f4178fc7107",
+  "internal/snapshotexport/stream_test.go": "ba791b961e05854ad9bb99d7284dd06b4f29cfbf76d93e1b116b03855e7953f3"
+}
