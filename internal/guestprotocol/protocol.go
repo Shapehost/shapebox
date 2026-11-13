@@ -11,6 +11,7 @@ import (
 	"io"
 
 	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
 )
 
 const Version = 1
@@ -18,12 +19,14 @@ const MaxFrame = 64 * 1024
 const MaxOutput = 16 * 1024
 
 type Request struct {
-	Version int                `json:"version"`
-	ID      string             `json:"id"`
-	Op      string             `json:"op"`
-	Exec    *ExecRequest       `json:"exec,omitempty"`
-	Clock   *ClockRequest      `json:"clock,omitempty"`
-	File    *guestfile.Command `json:"file,omitempty"`
+	PTY      *guestpty.Request   `json:"pty,omitempty"`
+	Discover *guestpty.Discovery `json:"discover,omitempty"`
+	Version  int                 `json:"version"`
+	ID       string              `json:"id"`
+	Op       string              `json:"op"`
+	Exec     *ExecRequest        `json:"exec,omitempty"`
+	Clock    *ClockRequest       `json:"clock,omitempty"`
+	File     *guestfile.Command  `json:"file,omitempty"`
 }
 type ClockRequest struct {
 	UnixSeconds int64 `json:"unix_seconds"`
@@ -40,13 +43,16 @@ type ExecRequest struct {
 	MaxOutputBytes int      `json:"max_output_bytes"`
 }
 type Response struct {
-	Version      int               `json:"version"`
-	ID           string            `json:"id,omitempty"`
-	Error        string            `json:"error,omitempty"`
-	Capabilities []string          `json:"capabilities,omitempty"`
-	Exec         *ExecResult       `json:"exec,omitempty"`
-	Clock        *ClockRequest     `json:"clock,omitempty"`
-	File         *guestfile.Result `json:"file,omitempty"`
+	PTY           *guestpty.Result          `json:"pty,omitempty"`
+	Discover      *guestpty.DiscoveryResult `json:"discover,omitempty"`
+	PTYAgentEpoch string                    `json:"pty_agent_epoch,omitempty"`
+	Version       int                       `json:"version"`
+	ID            string                    `json:"id,omitempty"`
+	Error         string                    `json:"error,omitempty"`
+	Capabilities  []string                  `json:"capabilities,omitempty"`
+	Exec          *ExecResult               `json:"exec,omitempty"`
+	Clock         *ClockRequest             `json:"clock,omitempty"`
+	File          *guestfile.Result         `json:"file,omitempty"`
 }
 type ExecResult struct {
 	Stdout    []byte `json:"stdout,omitempty"`

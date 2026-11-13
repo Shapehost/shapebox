@@ -189,7 +189,7 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			}
 			// Guest commands have their own small gate so bounded execution cannot
 			// consume every lifecycle slot and prevent stop/delete cancellation.
-			if r.URL.Path == "/v1/linux-runtime/exec" || r.URL.Path == "/v1/linux-runtime/file" {
+			if r.URL.Path == "/v1/linux-runtime/exec" || r.URL.Path == "/v1/linux-runtime/file" || r.URL.Path == "/v1/linux-runtime/pty" || r.URL.Path == "/v1/linux-runtime/pty-discovery" {
 				select {
 				case execSlots <- struct{}{}:
 					defer func() { <-execSlots }()

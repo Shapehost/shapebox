@@ -14,7 +14,35 @@ import (
 // transports, cancels child commands and waits for handlers to reap their children.
 // If a kernel task cannot be reaped within two seconds, it returns a shutdown error.
 func Serve(parent context.Context, listener net.Listener) error {
-	return serveWithMaintenance(parent, listener, HandleContext, SweepGuestFiles, time.Minute, 5*time.Second)
+	return serveWithPTY(parent, listener, SweepGuestFiles, func(ctx context.Context) (ownedPTY, error) { return NewPTYManager(ctx) })
+}
+
+type ownedPTY interface {
+	ptyEndpoint
+	Close(context.Context) error
+}
+
+// Exactly one manager belongs to this listener lifetime, not to any connection.
+// Its cleanup runs even if maintenance or connection shutdown fails.
+func serveWithPTY(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error)) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	manager, err := newManager(ctx)
+	if err != nil || manager == nil {
+		listener.Close()
+		return errors.New("guest PTY manager unavailable")
+	}
+	handler := func(requestCtx context.Context, req Request) Response {
+		return handleWithPTY(requestCtx, req, setRealtime, HandleFile, manager)
+	}
+	serveErr := serveWithMaintenance(ctx, listener, handler, sweep, time.Minute, 5*time.Second)
+	cancel()
+	cleanupCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	if err := manager.Close(cleanupCtx); err != nil {
+		return errors.Join(serveErr, errors.New("guest PTY cleanup incomplete"))
+	}
+	return serveErr
 }
 
 // Maintenance is serialized, starts immediately, and shares shutdown ownership

@@ -25,6 +25,8 @@ const StopScope = "linux_machine_stop"
 const DeleteScope = "linux_machine_delete"
 const ExecScope = "linux_guest_exec"
 const FileScope = "linux_guest_file"
+const PTYScope = "linux_guest_pty"
+const PTYDiscoveryScope = "linux_guest_pty_discovery"
 const MaxLifetime = 90 * time.Second
 const domain = "agents-cloud/execution-grant/v1\x00"
 
@@ -34,6 +36,7 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	PTYSessionID         string    `json:"pty_session_id,omitempty"`
 	FileOperationID      string    `json:"file_operation_id,omitempty"`
 	ExecOperationID      string    `json:"exec_operation_id,omitempty"`
 	StopOperationID      string    `json:"stop_operation_id,omitempty"`
@@ -105,15 +108,19 @@ func validPayload(p Payload) bool {
 	scoped := false
 	switch p.Scope {
 	case Scope:
-		scoped = p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case StopScope:
-		scoped = hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""
+		scoped = p.PTYSessionID == "" && hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""
 	case DeleteScope:
-		scoped = hex32.MatchString(p.DeleteOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == ""
+		scoped = p.PTYSessionID == "" && hex32.MatchString(p.DeleteOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == ""
 	case ExecScope:
-		scoped = hex32.MatchString(p.ExecOperationID) && p.FileOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+		scoped = p.PTYSessionID == "" && hex32.MatchString(p.ExecOperationID) && p.FileOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case FileScope:
-		scoped = hex32.MatchString(p.FileOperationID) && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+		scoped = p.PTYSessionID == "" && hex32.MatchString(p.FileOperationID) && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+	case PTYScope:
+		scoped = hex32.MatchString(p.PTYSessionID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+	case PTYDiscoveryScope:
+		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	}
 	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
 }
@@ -249,6 +256,57 @@ func VerifyFileFor(public string, g Grant, hash, node, generation, operation, fi
 	}
 	p := g.Payload
 	if p.Scope != FileScope || p.FileOperationID != fileID || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// SignPTY binds one canonical session request, including operation, writer lease,
+// sequence and input hash through its command digest. It is not blanket session authority.
+func (s *Signer) SignPTY(hash, node, generation, operation, session string, now time.Time) (Grant, error) {
+	g, e := s.Sign(hash, node, generation, operation, now)
+	if e != nil {
+		return g, e
+	}
+	g.Payload.Scope = PTYScope
+	g.Payload.PTYSessionID = session
+	if !validPayload(g.Payload) {
+		return Grant{}, ErrInvalid
+	}
+	g.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(g.Payload)))
+	return g, nil
+}
+func VerifyPTYFor(public string, g Grant, hash, node, generation, operation, session string, now time.Time) error {
+	if e := Verify(public, g, now); e != nil {
+		return e
+	}
+	p := g.Payload
+	if p.Scope != PTYScope || p.PTYSessionID != session || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// Discovery grants bind a canonical runtime identity without a session or epoch.
+// They cannot authorize open, read, input, resize or close requests.
+func (s *Signer) SignPTYDiscovery(hash, node, generation, operation string, now time.Time) (Grant, error) {
+	g, e := s.Sign(hash, node, generation, operation, now)
+	if e != nil {
+		return g, e
+	}
+	g.Payload.Scope = PTYDiscoveryScope
+	if !validPayload(g.Payload) {
+		return Grant{}, ErrInvalid
+	}
+	g.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(g.Payload)))
+	return g, nil
+}
+func VerifyPTYDiscoveryFor(public string, g Grant, hash, node, generation, operation string, now time.Time) error {
+	if e := Verify(public, g, now); e != nil {
+		return e
+	}
+	p := g.Payload
+	if p.Scope != PTYDiscoveryScope || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
 		return ErrInvalid
 	}
 	return nil

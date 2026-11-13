@@ -1,0 +1,18 @@
+{
+  "internal/executiongrant/grant.go": "7b4e95e0eaf51837fad6eccb98563bc90167e83eb662a30b88470e6c6846c1dd",
+  "internal/executiongrant/pty_test.go": "45fd6ea4ba1a61d6633949b5958bab4adaca57621bbad867d3723b58142ee0d3",
+  "internal/guestprotocol/protocol.go": "46c8f73cd90e2f9655cdd85c5bba884cc170374e5eac5195fb9f71fd79330afa",
+  "internal/guestprotocol/pty_wire_linux_test.go": "d20c78cc46c62b0a1bda606f804c9260fb4961a60cf02a7b2d53b478805ff5ba",
+  "internal/guestprotocol/serve_linux.go": "df6e5bff9e882b7fa7f413dcfcbe68763161464d21c12b2a532c17fe3563f07b",
+  "internal/guestprotocol/server_linux.go": "977ecda97b3d2b1b0628d873f59bc51de8b3a5a6f923d7bf1980775613a63a80",
+  "internal/guestpty/discovery.go": "2729a7817a0dc3d3381039b7c727869ac9a8718ce1f63db484d259e2179706cb",
+  "internal/guestpty/discovery_test.go": "af39da11f26190f4aa0f39263ec273637945bd04ea126cef5f4022120fa17132",
+  "internal/hostruntime/guest_pty.go": "9d2525db3125ba13904f9671c77a8a6034e23c577da238267881883c12e8337a",
+  "internal/hostruntime/guest_pty_test.go": "077c7b0536e32bc2bddfa07f9897671a6abae478e129d49679df06f90c2da275",
+  "internal/localhelper/runtime.go": "09b97254d795df4cd3cf090aa88ad027f8d4da950eb7d2c04fedc07ca1da12c6",
+  "internal/localhelper/runtime_file_concurrency_test.go": "4ea92a8865419a0e5334b99f5bc1e2727317cb64d1b3e482216497f413d199ed",
+  "internal/localhelper/runtime_pty.go": "71a25b493cb37497dc386ee11187d784f84d675863020c7b862fa04e2e1f4695",
+  "internal/localhelper/runtime_pty_discovery.go": "adb89407777f73ab867881f343ecaa714b62c8ac033ed7f872b94a8261e3db6e",
+  "internal/localhelper/runtime_pty_test.go": "c526ced7f8eceb536674ac28124f9b7739f821be97c2871c6275ffb11c6c8a47",
+  "internal/localhelper/server.go": "0e3d592c47d49a28fda7b0b0fc7747fd4a54eafa90e39d376ccd274668687a64"
+}
