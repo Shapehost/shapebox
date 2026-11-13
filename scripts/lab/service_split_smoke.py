@@ -1125,6 +1125,13 @@ def main():
             require(status==200 and not inventory['nodes'][0]['linux_smoke_current'],'Old qualification remained current')
             expected_sequence=5
             result['qualification']={'challenge':challenge,'receipt':qualified_receipt,'accepted':accepted,'restart_replay_verified':True,'generation_reversion_invalidated':True}
+        # Requalification can legitimately advance inventory after the earlier
+        # lifecycle checkpoint. The agent is stopped; bind the denial probe to
+        # its current server-side sequence, then require no subsequent change.
+        status, before_revoke = request('/v1/nodes')
+        require(status == 200 and len(before_revoke.get('nodes', [])) == 1 and before_revoke['nodes'][0]['id'] == node_id and before_revoke['nodes'][0]['state'] != 'Revoked', 'Pre-revocation inventory unavailable')
+        expected_sequence = before_revoke['nodes'][0]['sequence']
+        result['pre_revocation_sequence'] = expected_sequence
         require(request('/v1/nodes/' + node_id + '/revoke', {}, admin=True)[0] == 204, 'Node revoke failed')
         status, _ = request('/v1/nodes/heartbeat', {'sequence': expected_sequence+1, 'capabilities': {}}, opener=revoked)
         require(status == 403, 'Revoked certificate was not denied by database policy')
