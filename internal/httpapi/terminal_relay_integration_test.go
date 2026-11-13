@@ -360,3 +360,124 @@ func TestTerminalGatewayTicketAttachReconnectAndRevocation(t *testing.T) {
 		t.Fatal("revoked request dispatched to node")
 	}
 }
+
+func TestTerminalGatewayInitialEndedProofAndUnconfirmedBoundaries(t *testing.T) {
+	for _, mode := range []string{"closed", "exited", "unknown", "wrong_epoch"} {
+		t.Run(mode, func(t *testing.T) {
+			f, machine, b := terminalRunningFixture(t)
+			p, e := f.service.Authenticate(f.ctx, f.token)
+			if e != nil {
+				t.Fatal(e)
+			}
+			rec, _, e := f.handler.machines.CreateTerminal(f.ctx, p, f.project, machine, "ended-proof", guestpty.OpenSpec{Rows: 24, Cols: 80, IdleTimeoutMS: 60000, MaxLifetimeMS: 120000})
+			if e != nil {
+				t.Fatal(e)
+			}
+			rec, e = f.handler.machines.BindTerminalEpoch(f.ctx, p, f.project, machine, rec.ID, strings.Repeat("e", 32))
+			if e != nil {
+				t.Fatal(e)
+			}
+			original, e := rec.OpenRequest()
+			if e != nil {
+				t.Fatal(e)
+			}
+			originalHash, _ := original.SHA256()
+			rec, e = f.handler.machines.RecordTerminalPhase(f.ctx, p, f.project, machine, rec.ID, "opening", "open", rec.Revision, &guestpty.Result{Version: 1, SessionID: rec.ID, AgentEpoch: rec.AgentEpoch, RequestSHA256: originalHash, Status: "running", WriterLease: strings.Repeat("f", 32), NextSequence: 1})
+			if e != nil {
+				t.Fatal(e)
+			}
+			// Use the real broker transport with one correlated original-open reply.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{terminalrelay.Subprotocol}})
+				if e == nil {
+					b.ServeNode(r.Context(), "node-a", c, func(context.Context) error { return nil })
+				}
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			node, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{Subprotocols: []string{terminalrelay.Subprotocol}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer node.CloseNow()
+			done := make(chan struct{})
+			var requests atomic.Int64
+			go func() {
+				defer close(done)
+				q, e := terminalrelay.ReadRequest(ctx, node)
+				if e != nil {
+					return
+				}
+				requests.Add(1)
+				if q.PTY == nil || q.PTY.Op != "open" {
+					return
+				}
+				hash, _ := q.PTY.SHA256()
+				proof := guestpty.Result{Version: 1, SessionID: rec.ID, AgentEpoch: rec.AgentEpoch, RequestSHA256: hash, Status: "closed", Closed: true, NextSequence: 3, Rows: 24, Cols: 80}
+				switch mode {
+				case "exited":
+					code := 17
+					proof.Status = "exited"
+					proof.ExitCode = &code
+				case "unknown":
+					proof = guestpty.Result{Version: 1, SessionID: rec.ID, AgentEpoch: rec.AgentEpoch, RequestSHA256: hash, Status: "unknown", ErrorCode: "outcome_unknown"}
+				case "wrong_epoch":
+					proof.AgentEpoch = strings.Repeat("a", 32)
+				}
+				_ = terminalrelay.WriteResponse(ctx, node, terminalrelay.Response{Version: 1, ID: q.ID, PTY: &proof})
+			}()
+			defer func() { node.CloseNow(); cancel(); <-done }()
+			path := "/v1/projects/" + f.project + "/machines/" + machine + "/terminals/" + rec.ID
+			var issued struct {
+				Ticket string `json:"ticket"`
+			}
+			terminalPOST(t, f, path+"/tickets", f.token, `{"mode":"control"}`, 201, &issued)
+			browser := terminalBrowser(t, f, path, f.token, issued.Ticket)
+			var result guestpty.Result
+			e = terminalRead(ctx, browser, &result)
+			confirmed := mode == "closed" || mode == "exited"
+			if confirmed {
+				if e != nil || result.Status != mode || result.WriterLease != "" || len(result.Data) != 0 {
+					t.Fatal("ended proof not forwarded privately", e)
+				}
+				if mode == "exited" && (result.ExitCode == nil || *result.ExitCode != 17) {
+					t.Fatal("exit status lost")
+				}
+			} else if e == nil {
+				t.Fatal("unconfirmed result exposed as ended")
+			}
+			// Wait for handler cleanup so both metadata and no-extra-dispatch assertions
+			// refer to the completed attachment lifecycle.
+			browser.CloseNow()
+			deadline := time.Now().Add(2 * time.Second)
+			var final machines.TerminalSession
+			for {
+				final, e = f.handler.machines.GetTerminal(ctx, p, f.project, machine, rec.ID)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if final.AttachmentID == "" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("attachment not released")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if confirmed && final.Phase != "closed" {
+				t.Fatal("confirmed end not recorded", final.Phase)
+			}
+			if !confirmed && final.Phase == "closed" {
+				t.Fatal("unconfirmed end closed metadata")
+			}
+			if requests.Load() != 1 {
+				t.Fatal("unexpected replacement or replay", requests.Load())
+			}
+			var count int
+			if e = f.db.QueryRowContext(ctx, `SELECT count(*) FROM terminal_sessions WHERE machine_id=$1`, machine).Scan(&count); e != nil || count != 1 {
+				t.Fatal("replacement metadata created", count, e)
+			}
+		})
+	}
+}

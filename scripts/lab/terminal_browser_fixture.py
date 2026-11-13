@@ -9,7 +9,8 @@ from browser_machine_fixture import _Relay, _route, _read_private, _write_privat
 
 CHECKS = frozenset(('typing', 'unicode', 'resize', 'ctrl_c', 'reconnect', 'logout',
                     'desktop', 'mobile', 'escape_handling', 'viewer_denied',
-                    'project_teardown', 'close_shell', 'console_clean'))
+                    'project_teardown', 'close_shell', 'console_clean',
+                    'natural_exit', 'expired_reconnect'))
 
 
 def hold(*, work, origin, password, project_id, machine_id, progress, parent_deadline, sql):

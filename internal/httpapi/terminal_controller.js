@@ -8,12 +8,12 @@
   class TerminalController {
     constructor({api, socketFactory, render, timers = root, socketURL}) {
       this.api = api; this.socketFactory = socketFactory; this.render = render; this.timers = timers; this.socketURL = socketURL;
-      this.status = "disconnected"; this.generation = 0; this.cursor = 0; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.outstanding = null; this.epoch = null; this.nextSequence = null; this.disposed = false; this.closing = false;
+      this.idleTimeoutMS = 60000; this.status = "disconnected"; this.generation = 0; this.cursor = 0; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.outstanding = null; this.epoch = null; this.nextSequence = null; this.disposed = false; this.closing = false;
     }
     state(status, message = "") { this.status = status; this.render.state({status, terminalID: this.terminalID, creationPending: !!this.pendingCreate && !this.terminalID, message}); }
     cancelTimer() { if (this.timer !== undefined) this.timers.clearTimeout(this.timer); this.timer = undefined; }
     detach() { const dropped = this.queue.length; this.queue = []; this.queuedBytes = this.pendingMutation?.bytes || 0; this.generation++; this.cancelTimer(); this.outstanding = null; this.rendering = false; const ws = this.ws; this.ws = null; if (ws) { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } return dropped; }
-    disconnect() { if (this.disposed) return; const dropped = this.detach(); this.state(this.pendingMutation ? "uncertain" : "disconnected", this.pendingCreate && !this.terminalID ? "Creation is unresolved. Retry the same request explicitly." : this.pendingMutation ? "A mutation may have completed. Explicit reconnect preserves its exact sequence. Unsent requests were discarded." : "Disconnected; the existing shell is retained." + (dropped ? " Unsent input and resize requests were discarded." : "")); }
+    disconnect() { if (this.disposed) return; const dropped = this.detach(); this.state(this.pendingMutation ? "uncertain" : "disconnected", this.pendingCreate && !this.terminalID ? "Creation is unresolved. Retry the same request explicitly." : this.pendingMutation ? "A mutation may have completed. Explicit reconnect preserves its exact sequence. Unsent requests were discarded." : `Disconnected; shell availability is unconfirmed. Idle timeout: ${Math.ceil(this.idleTimeoutMS / 1000)} seconds without guest activity. Reconnect explicitly.` + (dropped ? " Unsent input and resize requests were discarded." : "")); }
     dispose() { this.detach(); this.disposed = true; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.pendingCreate = null; }
     fail(message, uncertain = false) { const dropped = this.detach(); this.state(uncertain || this.pendingMutation ? "uncertain" : "error", message + (dropped ? " Unsent input and resize requests were discarded." : "")); }
     async connect({project, machine, openSpec, key} = {}) {
@@ -30,7 +30,7 @@
         this.pendingCreate = Object.freeze({project,machine,spec:Object.freeze(immutableSpec),key:key || root.crypto.randomUUID()});
       }
       const pending = this.pendingCreate;
-      this.project = project; this.machine = machine; this.state("connecting"); const generation = ++this.generation;
+      this.project = project; this.machine = machine; this.idleTimeoutMS = pending.spec.idle_timeout_ms; this.state("connecting"); const generation = ++this.generation;
       try {
         // A lost create response retains this immutable idempotency key. Only an
         // explicit user retry repeats it, including after disconnect.
@@ -133,6 +133,11 @@
         if (r.status === "unknown" || r.status === "rejected") { if (bytes.length || sequence || first || next) throw Error("Invalid failed terminal response"); this.fail("Terminal outcome is uncertain or access was denied. Reconnect explicitly.", true); return; }
         this.cancelTimer();
         if (frame.initial) {
+          if (r.status === "closed" || r.status === "exited") {
+            if (bytes.length || r.error_code || (r.status === "closed" && r.exit_code !== undefined)) throw Error("Invalid ended shell proof");
+            this.epoch = r.agent_epoch; this.pendingMutation = null; this.queue = []; this.queuedBytes = 0; this.closing = false;
+            this.detach(); this.state("closed", r.status === "exited" ? `Terminal exited with status ${r.exit_code}. Start a new shell explicitly if needed.` : "The original shell has ended. Its cause is not reported. Start a new shell explicitly if needed."); return;
+          }
           if (r.status !== "running" || sequence < 1 || bytes.length) throw Error("Original shell is no longer running");
           this.epoch = r.agent_epoch;
           if (this.pendingMutation) { const seq = this.pendingMutation.frame.sequence; if (sequence !== seq && sequence !== seq + 1) throw Error("Pending mutation cannot be safely replayed"); }

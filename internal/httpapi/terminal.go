@@ -391,6 +391,21 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 		uncertain()
 		return
 	}
+	// A validated original-open proof can establish an ended guest session.
+	// Transport and UNKNOWN outcomes above never authorize replacement.
+	if result.Status == "closed" || result.Status == "exited" {
+		// Publish before clearing the attachment: maintenance would otherwise
+		// observe closed metadata and cancel this socket before the write.
+		// A failed write leaves the original session eligible for explicit replay.
+		result.WriterLease = ""
+		if terminalWrite(ctx, c, result) != nil {
+			return
+		}
+		check, done = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, _ = h.machines.CloseTerminal(check, p, project, machine, id)
+		done()
+		return
+	}
 	if result.Status != "running" || result.WriterLease == "" || result.NextSequence < 1 {
 		return
 	}

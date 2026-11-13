@@ -96,3 +96,20 @@ test('input coalescing respects resize and 4KiB UTF8 boundaries and 128-byte pas
  const b=fixture();await b.open();b.c.input('🙂'.repeat(1023));b.c.input('🙂');b.c.input('x');assert.equal(b.c.queue.length,2);assert.equal(b.c.queue[0].bytes,4096);assert.equal(b.c.queue[1].bytes,1);
  const c=fixture();await c.open();const paste='p'.repeat(128);c.c.input(paste);c.reply();assert.equal(atob(c.sockets[0].sent.at(-1).data),paste);
 });
+test('confirmed ended initial reconnect discards pending mutation without replay or automatic shell',async()=>{
+ for(const status of ['closed','exited']){
+ const a=fixture();await a.open();a.c.input('must not repeat');a.reply();a.c.disconnect();await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();a.reply({status,closed:true,...(status==='exited'?{exit_code:9}:{})});
+ assert.equal(a.c.status,'closed');assert.equal(a.c.pendingMutation,null);assert.equal(a.c.queuedBytes,0);assert.equal(ws.sent.length,1);assert.equal(a.creates,1);assert.equal(await a.c.reconnect(),false);assert.equal(a.c.input('new'),false);
+ assert.match(a.states.at(-1).message,status==='exited'?/status 9/:/cause is not reported/);
+ }
+});
+test('unknown transport and wrong-epoch ended reply never claim confirmed closure',async()=>{
+ for(const kind of ['unknown','transport','epoch','bytes']){
+ const a=fixture();await a.open();a.c.input('pending');a.reply();a.c.disconnect();await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();
+ if(kind==='transport')ws.onclose();else if(kind==='unknown')a.reply({status:'unknown',error_code:'outcome_unknown',next_sequence:0});else a.reply({status:'closed',closed:true,...(kind==='epoch'?{agent_epoch:'f'.repeat(32)}:{data:btoa('unexpected')})});
+ assert.notEqual(a.c.status,'closed');assert.ok(a.c.pendingMutation);assert.equal(ws.sent.length,1);assert.equal(a.creates,1);
+ }
+});
+test('disconnect explains actual configured idle boundary without diagnosing shell expiry',async()=>{
+ const a=fixture();await a.open();a.c.disconnect();assert.match(a.states.at(-1).message,/60 seconds/);assert.match(a.states.at(-1).message,/unconfirmed/);assert.doesNotMatch(a.states.at(-1).message,/has expired/);
+});
