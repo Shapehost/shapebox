@@ -4,7 +4,7 @@ Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.
 
 Tracker created: 6 November 2026.
 
-Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. PR #45 authenticated execution, PR #46 delegated installation and PR #47 trusted legacy profiles (`84ca97e`) are merged. Current branch `codex/qualified-linux-base-profile` has passing focused race checks, vet and builds for a qualification-bound base profile. Actual Ubuntu image build, qualification, package/cold-restart acceptance and reproducibility remain pending.**
+Status: **M0–M3 remain IN_PROGRESS within bounded scopes; full M0–M7 acceptance remains open. PRs #45–47 are merged. PR #48 has passing single-guest Ubuntu qualification, authenticated package installation, cold-restart persistence, deletion and cleanup, plus two byte-identical image builds on the pinned lab toolchain. Concurrent Ubuntu-peer acceptance and final review remain pending. Managed forwarding persistence is under separate source review.**
 
 Latest evidence: [100 Linux checkpoint cycles and measured phases](reports/m0-idle-checkpoint-2026-11-06.md), [restricted networking](reports/m0-restricted-network-2026-11-06.md), [storage/clock](reports/m0-storage-clock-2026-11-06.md), and the [Android candidate pipeline and counted attempts](architecture/android-kernel-candidate.md). The nominated LAN host contains one isolated outer VM; no cloud resources were created. Original independent dedicated-host and Android cycle gates remain open.
 
@@ -85,7 +85,7 @@ Source: §§5–8, 12, 15–17.
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
 | M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | IN_PROGRESS |
-| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | TODO |
+| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | IN_PROGRESS — [minimal Ubuntu acceptance](reports/m2-qualified-linux-base-2026-11-13.md); desktop pending |
 | M2-03 | Implement create/start/stop/delete with idempotency, generation/assignment/command checks, durable operations, bounded cancellation and serial diagnostics. | IN_PROGRESS |
 | M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | IN_PROGRESS |
 | M2-05 | Deliver machines UI, CLI, API errors and durable SSE operation events; validate restart/replay, concurrent capacity claims, crash cleanup and two-host scheduling. | IN_PROGRESS |

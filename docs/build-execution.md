@@ -8,7 +8,7 @@ The isolated nested Ubuntu 24.04 lab `agents-cloud-m0-01` runs on the nominated 
 
 M1 durable operation admission, scoped idempotency, transactional outbox leasing/acknowledgement and the checksum-verified migration runner are merged. Their combined Go 1.27.3 unit, real-PostgreSQL 16.15, race and vet checks passed. Subsequent merged increments add browser authentication, node enrollment/rotation, inventory installation and the administrator node overview. Subsequent bounded M2 increments include lifecycle reconciliation, cold restart, running deletion, two concurrent networked guests and authenticated browser/CLI access. Full milestone acceptance remains incomplete.
 
-Current branch: `codex/qualified-linux-base-profile`. PR #45 authenticated exec and PR #46 delegated installation are merged; PR #47 trusted legacy runtime profiles is merged as `84ca97e`. The current increment binds one configured base shape and artifact tuple into qualification and execution. Candidate race checks, vet and Linux/Darwin builds passed, but the Ubuntu image has not yet been built or actually qualified. See the [candidate report](reports/m2-qualified-linux-base-2026-11-13.md).
+Current branch: `codex/qualified-linux-base-profile`. PRs #45–47 are merged. PR #48 has passing single-guest Ubuntu lifecycle and two-build byte reproducibility, with concurrent Ubuntu-peer acceptance next. Opt-in persistent forwarding is being reviewed in a separate branch; no forwarding deployment or reboot acceptance is claimed. See the [candidate report](reports/m2-qualified-linux-base-2026-11-13.md).
 
 **The original M0 exit gate remains open.** No second independent dedicated test host or off-host object store is qualified. 100 Android cycles, broader active-I/O/crash/compatibility evidence and complete product milestones remain outstanding. Nested evidence does not substitute for independent hardware qualification. The earlier reconciliation comparison at 11 November 07:44:44Z observed five of eight historical baseline containers, 52 of 55 services and differing firewall rules; cause was not attributed. The later concurrent-runtime comparison at 09:15–10:36 preserved its current seven containers, 53 baseline services and firewall. These are separate observation windows, not a claim that the older baseline was restored.
 
@@ -42,7 +42,7 @@ Independent bounded preparation may overlap. It must not bypass exit gates or pr
 
 ## Next critical acceptance
 
-Build the pinned Ubuntu candidate, retain signed input provenance and qualify its exact shape and artifacts in a fresh workspace. Run authenticated package installation, cold restart with installed software and root/data markers retained, running deletion and complete cleanup. Keep unknown execution outcomes fail-closed. Two independent builds must be compared before any reproducibility claim.
+Complete two concurrent Ubuntu-peer acceptance with explicit capacity, isolation, peer preservation through restart/deletion and full cleanup. The single-guest package lifecycle and two-build byte comparison already passed. Keep unknown execution outcomes fail-closed; preserve prior failed attempts separately.
 
 PR #47's legacy profile acceptance is merged. The current candidate code and focused checks are preparation, not a new qualified image. Close supported persistent forwarding with explicit ownership and isolated-VM reboot evidence; then advance bounded guest files and persistent PTYs.
 
