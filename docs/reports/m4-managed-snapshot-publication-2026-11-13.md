@@ -46,3 +46,7 @@ Root and coordinator source review of `1305742416ac14dbf199ebeaa49319c8087ed21a`
 ## Retained second attempt and fixture correction
 
 Run `service-split-c21587dfcaba` passed qualification and managed guest starts but failed in 223.521315 seconds during the unrelated 15 MB universe index download. The guest reported a completed execution with `timed_out=true`; it was not retried. Cleanup passed. The fixture only installs `hello`, which Ubuntu publishes in [main](https://packages.ubuntu.com/noble/hello), so index updates now fetch the three pinned main suites without the unrelated universe indexes. Signature verification, snapshot date, package execution, cold-restart persistence checks and the 30-second guest-command deadline are unchanged.
+
+## Retained third attempt and wire-shape correction
+
+Run `service-split-81dc15467ac9` reached a ready paired snapshot and publication admission, then its fixture assertion failed in 266.411807 seconds. `snapshotexport.SourceSpec` uses established Go field names (`Root.Bytes`, `Data.SHA256`, etc.); the Python assertion incorrectly expected lowercase fields. The fixture now checks the complete actual wire shape, including nested project/snapshot/manifest identity. Historical Go serialization and command hashes are unchanged. Nine combined Python tests passed, including regressions that reject changed pair bytes/digests and the invented lowercase response. Runtime installation cleanup passed; this failed attempt does not qualify publication completion.

@@ -27,9 +27,18 @@ def _publication(value, ready, project):
           value.get('node_id') == ready['node_id'] and
           value.get('source_manifest_sha256') == ready['manifest_sha256'],
           'Publication source binding differs')
-    check(value.get('source', {}).get('root') == ready['manifest']['root'] and
-          value.get('source', {}).get('data') == ready['manifest']['data'],
-          'Publication pair differs')
+    # SourceSpec/DiskSpec intentionally use Go's established exported-field JSON.
+    # Keep these names exact: changing Go tags would change historical hashes.
+    expected_source = {
+        'ProjectID': project,
+        'SnapshotID': ready['id'],
+        'SourceManifestSHA256': ready['manifest_sha256'],
+        'Root': {'Bytes': ready['manifest']['root']['bytes'],
+                 'SHA256': ready['manifest']['root']['sha256']},
+        'Data': {'Bytes': ready['manifest']['data']['bytes'],
+                 'SHA256': ready['manifest']['data']['sha256']},
+    }
+    check(value.get('source') == expected_source, 'Publication pair or source binding differs')
     backend = value.get('backend', {})
     check(backend.get('scope') == 'local' and
           HEX64.fullmatch(backend.get('config_sha256', '')) is not None,
