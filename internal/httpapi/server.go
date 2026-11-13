@@ -83,7 +83,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	// xterm creates dynamic style elements for terminal geometry and its palette.
+	// Inline scripts and style attributes remain disallowed by their own policies.
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if h.secure {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
@@ -114,6 +116,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if serveTerminalAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/favicon.ico":
 			w.WriteHeader(http.StatusNoContent)
@@ -181,7 +186,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
-		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt})
+		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "terminal_relay_enabled": h.terminalBroker != nil})
 		return
 	}
 	cookies := r.CookiesNamed(h.cookie)
@@ -207,7 +212,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/session":
-		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt})
+		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "terminal_relay_enabled": h.terminalBroker != nil})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
 		projects, err := h.service.Projects(ctx, token)
 		if err != nil {

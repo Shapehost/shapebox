@@ -1,2 +1,5 @@
 # Generated local browser evidence; reviewed exports live under docs/reports/evidence.
 /output/
+
+# Local vendor dependency installation; generated browser assets are committed.
+/tools/terminal-assets/node_modules/

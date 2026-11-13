@@ -63,11 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((guest_files_api,guest_pty,terminal_relay))<=1,'File API, helper PTY and terminal relay modes are mutually exclusive')
+    check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal))<=1,'File API, helper PTY, terminal relay and browser terminal modes are mutually exclusive')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(1500 if guest_files_api or guest_pty or terminal_relay else 900)
+    deadline=time.monotonic()+(2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -88,7 +88,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     command('systemctl','restart','agents-cloud-helper.service')
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
     if guest_files_api:ncfg['file_reconciliation']=True
-    if terminal_relay:ncfg['terminal_relay']=True
+    if terminal_relay or browser_terminal:ncfg['terminal_relay']=True
     npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
     command('systemctl','start','agents-cloud-node.service')
     def qualified():
@@ -141,6 +141,10 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         progress['guest_files_api']={}
         progress['stage']='guest_file_api_transfers'
         verify_guest_files_restart=run_guest_file_api(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,admin_state_dir=state_dir,project_id=project,machines=[first,peer_first],request=request,sql=sql,password=password,progress=progress['guest_files_api'],parent_deadline=deadline)
+    if browser_terminal:
+        from terminal_browser_fixture import hold as hold_terminal_browser
+        progress['browser_terminal']={}
+        hold_terminal_browser(work=work,origin=origin,password=password,project_id=project,machine_id=mid,progress=progress['browser_terminal'],parent_deadline=deadline,sql=sql)
     if terminal_relay:
         from terminal_relay_fixture import run as run_terminal_relay
         progress['terminal_relay']={}
