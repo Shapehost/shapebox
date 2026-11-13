@@ -3,6 +3,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -62,9 +63,11 @@ def prepare(fixture, directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False):
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    deadline=time.monotonic()+(1500 if guest_files_api else 900)
+    check(not (guest_files_api and guest_pty),'File API and PTY modes are mutually exclusive')
+    if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
+    deadline=time.monotonic()+(1500 if guest_files_api or guest_pty else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -137,6 +140,28 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         progress['guest_files_api']={}
         progress['stage']='guest_file_api_transfers'
         verify_guest_files_restart=run_guest_file_api(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,admin_state_dir=state_dir,project_id=project,machines=[first,peer_first],request=request,sql=sql,password=password,progress=progress['guest_files_api'],parent_deadline=deadline)
+    if guest_pty:
+        from guest_pty_fixture import run as run_guest_pty
+        inbox=Path('/var/lib/agents-cloud/service-agent/command-inbox')
+        def pty_start_command(machine):
+            operation=machine['current_operation_id']
+            check(len(operation)==32 and all(c in '0123456789abcdef' for c in operation),'Invalid PTY start identity')
+            return json.loads((inbox/(operation+'.command.json')).read_text())
+        def agent_pty_request(socket,path,body,timeout):
+            check(socket=='/run/agents-cloud-helper/helper.sock' and path in ('/v1/linux-runtime/pty','/v1/linux-runtime/pty-discovery') and isinstance(body,bytes) and len(body)<=65536,'Invalid PTY fixture transport')
+            check(isinstance(timeout,(int,float)) and 0<timeout<=30,'Invalid PTY transport timeout')
+            remaining=deadline-time.monotonic()
+            check(remaining>2,'Candidate deadline exceeded before PTY request')
+            timeout=min(timeout,remaining-2)
+            def demote_pty():
+                os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
+            response=subprocess.run(['/usr/bin/curl','--silent','--show-error','--max-time',str(timeout),'--unix-socket',socket,'-H','Content-Type: application/json','--data-binary','@-','--write-out','\n%{http_code}','http://localhost'+path],input=body,capture_output=True,timeout=timeout+2,preexec_fn=demote_pty,env={'PATH':'/usr/bin:/bin','LANG':'C'})
+            check(response.returncode==0,'Private PTY helper transport failed')
+            payload,code=response.stdout.rsplit(b'\n',1)
+            return int(code),payload
+        progress['stage']='guest_pty_sessions'
+        check(deadline-time.monotonic()>=180,'Insufficient remaining PTY fixture budget')
+        verify_guest_pty_restart=run_guest_pty(work=work,agent_request=agent_pty_request,project_id=project,start_commands=[pty_start_command(first),pty_start_command(peer_first)],progress=progress['guest_pty'],timeout_seconds=180)
     exec_ids=[]
     progress['exec_ids']=exec_ids
     progress['exec_attempts']=[]
@@ -218,6 +243,10 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if guest_files_api:
         progress['stage']='guest_file_api_cold_restart'
         verify_guest_files_restart(second)
+    if guest_pty:
+        progress['stage']='guest_pty_cold_restart'
+        check(deadline-time.monotonic()>=60,'Insufficient remaining PTY cold-restart budget')
+        verify_guest_pty_restart(pty_start_command(second))
     progress.update(second_generation=second['generation'],boot_changed=True,root_data_preserved=True,package_preserved=True,stage='first_deletion')
     check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
     verify_peer('first_deletion')

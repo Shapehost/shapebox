@@ -1,0 +1,14 @@
+{
+  "source_revision": "a95c3e1f8659ee930e5ba2bd92650fccab23d896",
+  "go_version": "go1.27.3",
+  "target": "linux/amd64",
+  "cgo_enabled": false,
+  "commands": [
+    "go build ./cmd/guest-agent",
+    "go build ./cmd/node-agent",
+    "go build ./cmd/vmctl",
+    "go build ./cmd/control-plane"
+  ],
+  "exit_code": 0,
+  "scope": "Final merged source builds; focused race/vet evidence recorded separately"
+}
