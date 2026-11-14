@@ -1,0 +1,49 @@
+RESET tmp-root-synced resume 7c54ceea3a80
+PASS tmp-root-synced resume
+RESET tmp-root-synced abort 86737d3cd2b1
+PASS tmp-root-synced abort
+RESET tmp-data-synced resume 3f6773650486
+PASS tmp-data-synced resume
+RESET tmp-data-synced abort fe6dd7eb6fe9
+PASS tmp-data-synced abort
+RESET attempt-durable resume 9f40597f1b72
+PASS attempt-durable resume
+RESET attempt-durable abort e8fd6e0d1f52
+PASS attempt-durable abort
+RESET root-linked resume b5183b7b3c74
+PASS root-linked resume
+RESET root-linked abort d86c21fbd7fa
+PASS root-linked abort
+RESET root-link-durable resume e6350828a04b
+PASS root-link-durable resume
+RESET root-link-durable abort a0e824af0081
+PASS root-link-durable abort
+RESET data-linked resume 9abcc10157f3
+PASS data-linked resume
+RESET data-linked abort d67db7666630
+PASS data-linked abort
+RESET data-link-durable resume 3df827342a5b
+PASS data-link-durable resume
+RESET data-link-durable abort c5017d12a7d4
+PASS data-link-durable abort
+RESET ownership-durable resume b03bca3e4943
+PASS ownership-durable resume
+RESET ownership-durable abort de1aa5501f0f
+PASS ownership-durable abort
+RESET complete-durable resume ce58f7000afc
+PASS complete-durable resume
+RESET complete-durable abort ad496806a426
+PASS complete-durable abort
+RESET root-unlinked resume a92bc24fe70b
+PASS root-unlinked resume
+RESET root-unlinked abort 4b6ee72636b9
+PASS root-unlinked abort
+RESET data-unlinked resume f4b6e9fbd669
+PASS data-unlinked resume
+RESET data-unlinked abort bd9bdfd5d301
+PASS data-unlinked abort
+RESET attempt-retired resume 89911f9a8ca2
+PASS attempt-retired resume
+RESET attempt-retired abort 801412e24a54
+PASS attempt-retired abort
+COMPLETE 24

@@ -16,57 +16,12 @@ type publicationPairOwnership struct {
 	CommandSHA256 string           `json:"command_sha256"`
 }
 
-func allocatePublicationPair(ctx context.Context, p Profile, s PublicationRestoreSpec) error {
-	if e := ctx.Err(); e != nil {
-		return e
-	}
-	jail, e := makeRestartJail(p, s.Restore.OperationID)
-	if e != nil {
-		return e
-	}
-	defer unix.Close(jail)
-	seals := publicationPairOwnership{CommandSHA256: s.Restore.CommandSHA256}
-	for i, name := range []string{"root.ext4", "data.ext4"} {
-		disk := s.Source.Snapshot.Root
-		if i == 1 {
-			disk = s.Source.Snapshot.Data
-		}
-		fd, err := unix.Openat2(jail, name, &unix.OpenHow{Flags: unix.O_RDWR | unix.O_CREAT | unix.O_EXCL | unix.O_NOFOLLOW | unix.O_CLOEXEC, Mode: 0600, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
-		if err != nil {
-			return err
-		}
-		file := os.NewFile(uintptr(fd), name)
-		err = file.Truncate(disk.Bytes)
-		if err == nil {
-			err = file.Chown(int(p.UID), int(p.GID))
-		}
-		if err == nil {
-			err = file.Sync()
-		}
-		file.Close()
-		if err != nil {
-			return err
-		}
-		file, seal, err := openRetainedDisk(jail, name, p.UID, p.RuntimeShape().DiskMiB<<20)
-		if err != nil {
-			return err
-		}
-		file.Close()
-		seal.SHA256 = disk.SHA256
-		if i == 0 {
-			seals.Root = seal
-		} else {
-			seals.Data = seal
-		}
-	}
-	if e = unix.Fsync(jail); e != nil {
-		return e
-	}
-	return snapshotWrite(p.Workspace, "publication-import-disks.json", seals)
-}
 func importOwnership(p Profile, s PublicationRestoreSpec) (publicationPairOwnership, error) {
 	var seals publicationPairOwnership
 	raw, e := readJournalMode(filepath.Join(p.Workspace, "publication-import-disks.json"), true)
+	if e != nil {
+		return seals, e
+	}
 	if e != nil || decode(raw, &seals) != nil || seals.CommandSHA256 != s.Restore.CommandSHA256 || seals.Root.Bytes != s.Source.Snapshot.Root.Bytes || seals.Root.SHA256 != s.Source.Snapshot.Root.SHA256 || seals.Data.Bytes != s.Source.Snapshot.Data.Bytes || seals.Data.SHA256 != s.Source.Snapshot.Data.SHA256 || seals.Root.Inode == 0 || seals.Data.Inode == 0 {
 		return seals, ErrRecoveryRequired
 	}

@@ -1,0 +1,107 @@
+=== RUN   TestPublicationAllocationCrashChild
+    publication_allocation_crash_linux_test.go:43: subprocess entry point
+--- SKIP: TestPublicationAllocationCrashChild (0.00s)
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1256714641
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2144547189
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-181376350
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-49054452
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-3752184520
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1606873185
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2341573624
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2350158847
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1256830016
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-708453590
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2998118575
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-355512257
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-4152681470
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-3614434470
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-3271135003
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1522942425
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-3382142561
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1763096488
+--- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries (1.79s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/resume (0.11s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/abort (0.08s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/resume (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/abort (0.08s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/resume (0.11s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/abort (0.09s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/resume (0.12s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/abort (0.09s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/resume (0.12s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/abort (0.09s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/resume (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/abort (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/resume (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/abort (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/resume (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/abort (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/resume (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/abort (0.11s)
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery/root-unlinked
+    publication_allocation_crash_linux_test.go:310: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1415215767
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery/data-unlinked
+    publication_allocation_crash_linux_test.go:310: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-3720051649
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery/attempt-retired
+    publication_allocation_crash_linux_test.go:310: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1106950055
+--- PASS: TestPublicationAllocationSIGKILLDuringRecovery (0.41s)
+    --- PASS: TestPublicationAllocationSIGKILLDuringRecovery/root-unlinked (0.14s)
+    --- PASS: TestPublicationAllocationSIGKILLDuringRecovery/data-unlinked (0.13s)
+    --- PASS: TestPublicationAllocationSIGKILLDuringRecovery/attempt-retired (0.14s)
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/replacement
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2090254266
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/symlink
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1895789109
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/hardlink
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-610585862
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/directory
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2926004576
+--- PASS: TestPublicationAllocationRefusesSubstitutedOwnership (0.28s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/replacement (0.07s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/symlink (0.07s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/hardlink (0.07s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/directory (0.07s)
+=== RUN   TestPublicationAllocationAttemptBudgetAndCanceledAdmission
+    publication_allocation_crash_linux_test.go:376: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-1920558594
+--- PASS: TestPublicationAllocationAttemptBudgetAndCanceledAdmission (0.38s)
+=== RUN   TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans
+=== RUN   TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_supported
+    publication_allocation_crash_linux_test.go:411: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-4167088168
+=== RUN   TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_permitted
+    publication_allocation_crash_linux_test.go:411: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-2544475074
+--- PASS: TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans (0.06s)
+    --- PASS: TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_supported (0.03s)
+    --- PASS: TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_permitted (0.03s)
+=== RUN   TestPublicationAllocationMissingLinkCapabilityFailsClosed
+    publication_allocation_crash_linux_test.go:430: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.vNOk0R/allocation-crash-test-3108394722
+--- PASS: TestPublicationAllocationMissingLinkCapabilityFailsClosed (1.05s)
+=== RUN   TestPublicationAllocationVMResetCheckpoint
+    publication_allocation_vmreset_linux_test.go:330: explicit isolated VM reset qualification only
+--- SKIP: TestPublicationAllocationVMResetCheckpoint (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	4.978s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	6.865s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.157s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	9.637s
+

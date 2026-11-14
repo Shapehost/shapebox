@@ -1,0 +1,2 @@
+{"pid": 2253, "start_ticks": "41401", "effective_capabilities": "000001ffffffffff", "bounding_capabilities": "000001ffffffffff", "uid": ["0", "0", "0", "0"], "seccomp": "0", "mount_namespace": "mnt:[4026531841]", "executable_sha256": "925e4f9ca30522e8a253ec939216b64597f6bc35b01a51b896842e1b7a631b8a", "kernel": "6.8.0-149-generic"}
+

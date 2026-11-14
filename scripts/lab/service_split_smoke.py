@@ -12,6 +12,7 @@ import signal
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import time
 import urllib.error
@@ -26,6 +27,22 @@ REPORTS = Path('/var/lib/agents-cloud/reports')
 def require(value, message):
     if not value:
         raise RuntimeError(message)
+
+
+def require_no_persistent_namespaces(path=Path('/run/netns')):
+    """An absent namespace directory is empty; unexpected objects fail closed."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return
+    require(stat.S_ISDIR(metadata.st_mode), 'Unexpected namespace directory; retain fixture')
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with os.scandir(descriptor) as entries:
+            require(not any(entry.name.startswith(('ac-persistent-', 'ac-qualification-')) for entry in entries),
+                    'Persistent namespace remains; retain fixture')
+    finally:
+        os.close(descriptor)
 
 
 def main():
@@ -494,7 +511,13 @@ def main():
             return dict(line.split(':',1) for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if ':' in line)
         fields=proc_fields(first_agent_pid)
         require(set(fields['Uid'].split())=={'61002'} and int(fields['CapEff'].strip(),16)==0,'Agent retained privileges')
-        require(set(proc_fields(helper_pid)['Uid'].split())=={'0'},'Helper not root')
+        helper_fields=proc_fields(helper_pid)
+        require(set(helper_fields['Uid'].split())=={'0'},'Helper not root')
+        result['helper_process_context']={'effective_capabilities':helper_fields['CapEff'].strip(),'bounding_capabilities':helper_fields['CapBnd'].strip(),'seccomp':helper_fields.get('Seccomp','').strip(),'mount_namespace':os.readlink('/proc/'+str(helper_pid)+'/ns/mnt'),'kernel':os.uname().release}
+        if options.publication_managed_restore:
+            require(int(helper_fields['CapEff'].strip(),16)&(1<<2),'Managed restore helper lacks direct unnamed-link capability')
+            result['helper_process_context']['cap_dac_read_search']=True
+
         require(Path('/var/lib/agents-cloud').stat().st_mode&0o777==0o700,'Data root permissions widened')
         result['agent_uid']=61002;result['agent_effective_capabilities']=0;result['helper_uid']=0;result['data_root_mode']='0700'
         def as_agent(*args):
@@ -1457,7 +1480,7 @@ def main():
             if persistent_cgroup is not None:
                 try:
                     require(not persistent_cgroup.exists() or not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Persistent cgroup child remains; retain fixture')
-                    require(not any(p.name.startswith(('ac-persistent-','ac-qualification-')) for p in Path('/run/netns').iterdir()),'Persistent namespace remains; retain fixture')
+                    require_no_persistent_namespaces()
                     # The delegated unit subtree is owned and removed by systemd, never this fixture.
                 except BaseException as error:
                     persistent_runtime_safe=False;failures.append(str(error))

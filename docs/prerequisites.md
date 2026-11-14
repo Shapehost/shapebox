@@ -38,6 +38,12 @@ The source specifies no universal minimum RAM/CPU/disk size; select sizes from t
 
 An initial local-only experiment can start before object storage is available and must say it lacks off-host recovery. A two-host lab does not imply cross-host checkpoint support: unchanged-stack same-host restore comes first; qualified homogeneous pools and fencing are required before enabling cross-host RAM recovery.
 
+### Publication import allocation prerequisites
+
+The recoverable import allocator requires unnamed-file creation (`O_TMPFILE`), direct exclusive linking (`linkat` with `AT_EMPTY_PATH`), file fsync, and directory fsync on the actual destination filesystem. The helper must retain the effective capability needed for direct linking (`CAP_DAC_READ_SEARCH`); root UID alone is insufficient. Unsupported operations fail closed without a fallback that creates unowned named disks. Qualify the installed helper's capability and mount context, not only an interactive root shell. The exact-VM probe is `scripts/lab/probe_import_allocation.py`; [allocation recovery evidence](reports/m4-import-allocation-recovery-2026-11-14.md) distinguishes its scope from service acceptance.
+
+Before abrupt lab resets, sync the test executable and all setup artifacts, then record the checkpoint readiness outside the test filesystem. After reboot, recheck the isolated VM's explicit networking prerequisites, including IPv4 forwarding and the protected `/run/netns` directory; volatile settings may have disappeared. The reset harness keeps readiness on `/run` tmpfs and requires a changed guest boot ID. Process-kill and guest-kernel-reset results do not establish physical-host power-loss persistence. This requirement adds no new hardware/provider authorization and does not close P0-09, P0-11, or P0-12.
+
 ## 3. Read-only Linux inventory worksheet
 
 Run these only against the selected Linux lab host using its verified SSH alias. Resolve host/user/port/identity through existing SSH configuration and deployment documentation. Keep SSH host-key verification enabled. Do not copy private keys into the repository. Commands below inspect prerequisites; they do not install or qualify the platform. Missing commands should be recorded as missing rather than triggering an automatic package installation.

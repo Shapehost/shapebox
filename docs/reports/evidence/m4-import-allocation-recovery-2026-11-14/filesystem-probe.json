@@ -1,0 +1,2 @@
+{"passed": true, "scope": "isolated_vm_root_filesystem_probe", "filesystem": "xfs", "kernel": "6.8.0-149-generic", "cap_dac_read_search": true, "cap_eff": "000001ffffffffff", "cap_bnd": "000001ffffffffff", "mount_namespace": "mnt:[4026531841]", "existing_name_rejected": true, "unnamed_before_link": true, "exact_inode_after_link": true, "file_and_directory_fsync": true, "cleanup_verified": true, "probe_sha256": "3fc1ca0aebf72d195f0454ea3709a7739d2cadf3878935aed674697a0af625e3"}
+
