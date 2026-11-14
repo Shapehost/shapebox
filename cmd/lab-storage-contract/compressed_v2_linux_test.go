@@ -5,8 +5,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"golang.org/x/sys/unix"
 	"io"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -74,5 +79,104 @@ func TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO(t *testing.T) {
 	}
 	if b.calls != 1 {
 		t.Fatal(b.calls)
+	}
+}
+
+func compressedPrivateTestDirectory(t *testing.T) string {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("protected record tests require Linux root")
+	}
+	dir := t.TempDir()
+	fd, _, err := openParent(filepath.Join(dir, "record.json"))
+	if err != nil {
+		t.Skip("protected record tests require TMPDIR under root-owned non-writable ancestors")
+	}
+	unix.Close(fd)
+	return dir
+}
+
+func TestCompressedProtectedRecordReplayAndFailClosed(t *testing.T) {
+	dir := compressedPrivateTestDirectory(t)
+	ctx := context.Background()
+	path := filepath.Join(dir, "record.json")
+	initial, err := loadCompressedRecord(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("record permissions", err)
+	}
+	for _, create := range []bool{false, true} {
+		got, err := loadCompressedRecord(ctx, path, create)
+		if err != nil || !reflect.DeepEqual(initial, got) {
+			t.Fatal("durable exact replay", err)
+		}
+	}
+	if _, err := loadRecord(path, false); err == nil {
+		t.Fatal("v1 accepted v2 record")
+	}
+	legacy := filepath.Join(dir, "legacy.json")
+	if _, err := loadRecord(legacy, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadCompressedRecord(ctx, legacy, false); err == nil {
+		t.Fatal("v2 accepted v1 record")
+	}
+	for _, kind := range []string{"altered-key", "partial", "symlink", "hardlink", "public-mode"} {
+		t.Run(kind, func(t *testing.T) {
+			target := filepath.Join(dir, kind+".json")
+			switch kind {
+			case "altered-key":
+				altered := initial
+				altered.OwnedKeys = append([]string(nil), initial.OwnedKeys...)
+				altered.OwnedKeys[0] = "projects/foreign/chunks/raw/" + strings.Repeat("f", 64)
+				content, _ := json.Marshal(altered)
+				if err := os.WriteFile(target, append(content, '\n'), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "partial":
+				if err := os.WriteFile(target, []byte(`{"version":2,`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				if err := os.Symlink(path, target); err != nil {
+					t.Fatal(err)
+				}
+			case "hardlink":
+				if err := os.Link(path, target); err != nil {
+					t.Fatal(err)
+				}
+				defer os.Remove(target)
+			case "public-mode":
+				if err := os.WriteFile(target, raw, 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(target, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, create := range []bool{false, true} {
+				if _, err := loadCompressedRecord(ctx, target, create); err == nil {
+					t.Fatal("unsafe record adopted", kind, create)
+				}
+			}
+			after, err := os.ReadFile(target)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("rejected record evidence changed", kind, err)
+			}
+		})
+	}
+	if _, err := loadCompressedRecord(ctx, path, false); err != nil {
+		t.Fatal("original record damaged", err)
 	}
 }
