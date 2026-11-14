@@ -91,18 +91,20 @@ func TestCheckpointManagerAdmissionBeforeFilesystemOrBackend(t *testing.T) {
 }
 func TestCheckpointManagerRejectsSourceBindingBeforeCapture(t *testing.T) {
 	for name, mutate := range map[string]func(*SuspendCommand){
-		"start":       func(c *SuspendCommand) { c.Source.StartOperationID = strings.Repeat("e", 32) },
-		"command":     func(c *SuspendCommand) { c.Source.StartCommandSHA256 = strings.Repeat("e", 64) },
-		"boot":        func(c *SuspendCommand) { c.Source.GuestBootID = "01234567-89ab-cdef-0123-456789abcdea" },
-		"profile":     func(c *SuspendCommand) { c.Source.ProfileSHA256 = strings.Repeat("e", 64) },
-		"kernel":      func(c *SuspendCommand) { c.Source.KernelSHA256 = strings.Repeat("e", 64) },
-		"root":        func(c *SuspendCommand) { c.Source.RootFSSHA256 = strings.Repeat("e", 64) },
-		"data":        func(c *SuspendCommand) { c.Source.DataDiskSHA256 = strings.Repeat("e", 64) },
-		"firecracker": func(c *SuspendCommand) { c.Source.FirecrackerSHA256 = strings.Repeat("e", 64) },
-		"jailer":      func(c *SuspendCommand) { c.Source.JailerSHA256 = strings.Repeat("e", 64) },
-		"initrd":      func(c *SuspendCommand) { c.Source.InitrdSHA256 = strings.Repeat("e", 64) },
-		"network":     func(c *SuspendCommand) { c.Source.NetworkMode = "restricted_ipv4_egress" },
-		"resources":   func(c *SuspendCommand) { c.Resources.MemoryMiB++; c.Source.RuntimeProfileSHA256 = c.Resources.SHA256() },
+		"source generation": func(c *SuspendCommand) { c.Source.Generation = 2 },
+		"disk owner":        func(c *SuspendCommand) { c.Source.DiskOwnerOperationID = strings.Repeat("f", 32) },
+		"start":             func(c *SuspendCommand) { c.Source.StartOperationID = strings.Repeat("e", 32) },
+		"command":           func(c *SuspendCommand) { c.Source.StartCommandSHA256 = strings.Repeat("e", 64) },
+		"boot":              func(c *SuspendCommand) { c.Source.GuestBootID = "01234567-89ab-cdef-0123-456789abcdea" },
+		"profile":           func(c *SuspendCommand) { c.Source.ProfileSHA256 = strings.Repeat("e", 64) },
+		"kernel":            func(c *SuspendCommand) { c.Source.KernelSHA256 = strings.Repeat("e", 64) },
+		"root":              func(c *SuspendCommand) { c.Source.RootFSSHA256 = strings.Repeat("e", 64) },
+		"data":              func(c *SuspendCommand) { c.Source.DataDiskSHA256 = strings.Repeat("e", 64) },
+		"firecracker":       func(c *SuspendCommand) { c.Source.FirecrackerSHA256 = strings.Repeat("e", 64) },
+		"jailer":            func(c *SuspendCommand) { c.Source.JailerSHA256 = strings.Repeat("e", 64) },
+		"initrd":            func(c *SuspendCommand) { c.Source.InitrdSHA256 = strings.Repeat("e", 64) },
+		"network":           func(c *SuspendCommand) { c.Source.NetworkMode = "restricted_ipv4_egress" },
+		"resources":         func(c *SuspendCommand) { c.Resources.MemoryMiB++; c.Source.RuntimeProfileSHA256 = c.Resources.SHA256() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, c, _, b := checkpointManagerFixture(t)
