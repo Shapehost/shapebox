@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 from browser_machine_fixture import _Relay, _route, _read_private, _write_private, _require, HEX32
 
 SIZE = 64 * 1024 * 1024
+# Includes bidirectional TLS/WebSocket/framing overhead; payload stays 64 MiB.
+WIRE_BUDGET = 128 * 1024 * 1024
 BLOCK = bytes(range(256)) * 256
 _hash = hashlib.sha256()
 for _ in range(1024):
@@ -58,7 +60,7 @@ def run(*, work, origin, password, project_id, machines, execute, sql, progress,
         done = work / ('file-browser-' + phase + '-done.json')
         _require(not connection.exists() and not done.exists(), 'Browser files already exist')
         source, gateway = _route()
-        relay = _Relay(source, gateway, ('127.0.0.1', parsed.port))
+        relay = _Relay(source, gateway, ('127.0.0.1', parsed.port), max_bytes=WIRE_BUDGET)
         progress.update(stage='awaiting_browser_' + phase, relay_closed=False,
                         credentials_removed=False)
         try:
