@@ -21,12 +21,48 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/jackc/pgx/v5"
 )
+
+func guardedRecoveryTestDSN(raw string) bool {
+	c, err := pgx.ParseConfig(raw)
+	if err != nil || c.Database != "agents_cloud_test" {
+		return false
+	}
+	loopback := func(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
+	if !loopback(c.Host) {
+		return false
+	}
+	for _, fallback := range c.Fallbacks {
+		if !loopback(fallback.Host) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestLocalRecoveryDatabaseGuardRejectsOverrides(t *testing.T) {
+	for _, raw := range []string{
+		"postgres://127.0.0.1/agents_cloud_test?host=remote.example",
+		"postgres://127.0.0.1/agents_cloud_test?dbname=production",
+		"postgres://127.0.0.1/agents_cloud_test?host=127.0.0.1,remote.example",
+	} {
+		if guardedRecoveryTestDSN(raw) {
+			t.Fatal("unsafe effective database admitted")
+		}
+	}
+	if !guardedRecoveryTestDSN("postgres://127.0.0.1/agents_cloud_test?sslmode=disable") {
+		t.Fatal("loopback fixture denied")
+	}
+}
 
 func TestLocalRecoveryCommandPostgreSQL(t *testing.T) {
 	raw := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("requires disposable loopback PostgreSQL")
+	}
+	if !guardedRecoveryTestDSN(raw) {
+		t.Fatal("requires effective loopback agents_cloud_test database")
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Path != "/agents_cloud_test" {
