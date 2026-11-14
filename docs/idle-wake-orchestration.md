@@ -1,6 +1,6 @@
 # Idle suspension and wake orchestration
 
-Status: M5-04 implementation and focused PostgreSQL/race checks are complete on the current feature branch; installed idle/wake and browser acceptance remain pending. This builds on the bounded signed checkpoint lifecycle and the separately accepted lost-ACK/node-crash run in PR109. Full M5 and M0–M7 remain open.
+Status: M5-04 implementation, focused PostgreSQL/race checks, installed terminal-triggered idle/wake and desktop/mobile browser acceptance passed; actual private-preview warm-wake remains pending. See the [acceptance report](reports/m5-idle-wake-2026-11-15.md). This builds on the bounded signed checkpoint lifecycle and the separately accepted lost-ACK/node-crash run in PR109. Full M5 and M0–M7 remain open.
 
 ## Original plan requirements
 

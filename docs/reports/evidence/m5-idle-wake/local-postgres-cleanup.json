@@ -1,0 +1,41 @@
+{
+  "observed_at": "2026-11-14T23:47:24.562466+00:00",
+  "owned_container_removed": true,
+  "protected_database_inputs_removed": true,
+  "preexisting_containers_preserved": true,
+  "preexisting_container_count": 8,
+  "containers": [
+    [
+      "0a03030ad711",
+      "voxstyle-postgres-1"
+    ],
+    [
+      "129f507d81fa",
+      "glow-mobile-pg"
+    ],
+    [
+      "13b0acbe9abf",
+      "ffmail-localstack-lab-relay"
+    ],
+    [
+      "25517aacc591",
+      "bunny-api-proxy-local"
+    ],
+    [
+      "2c8680547bb8",
+      "shorty-local-controller-1"
+    ],
+    [
+      "33adf7492ad9",
+      "buildx_buildkit_clinica-local-release0"
+    ],
+    [
+      "c63c6a6351a0",
+      "assayx-dev-db-1"
+    ],
+    [
+      "ffb55405d8f5",
+      "voxstyle-redis-1"
+    ]
+  ]
+}

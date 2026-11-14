@@ -479,7 +479,7 @@ def main():
     pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432),
               PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
               PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
-    result = {'id': ident, 'passed': False, 'scope': 'isolated VM installed desktop runtime and browser acceptance' if options.desktop_candidate else 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
+    result = {'id': ident, 'passed': False, 'scope': 'isolated VM installed natural idle and maximum-runtime checkpoint acceptance' if options.idle_wake else 'isolated VM installed desktop runtime and browser acceptance' if options.desktop_candidate else 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
                                 for name in ('control-plane', 'vmctl', 'node-agent')}}

@@ -1,0 +1,12 @@
+{
+  "binary-pins.json": "09271b992265b30ff9b415f7699cac9166514e6af2140295f9799436bfc96a78",
+  "guest-final-state.json": "14fac34f84c8e53dad446676b4d784cd5e8945bf2fa0925d9ce8b29f50fcefba",
+  "local-postgres-cleanup.json": "587a8b46064e15219fb5385c3446dcd43b22fcd20639728c14588794310f5df1",
+  "parent-after.json": "950829583bf0637cfe99219476fd5d5b3a7cba353ad6e5fb61abfbd514af9b80",
+  "parent-before.json": "4325515664bbc8a8a6f719a668d2236358dd842c4c5688583b18950b97850f21",
+  "parent-comparison.json": "3c8b07023a8481ff63be8fa46be46fd2a894db92c5b43a44b4a26adb983bcfaa",
+  "runtime-result.json": "0a6cc0a83bade6847ac2c8857df52613e53373436e2bef8bfbadf58ce4f83eb7",
+  "source-manifest.json": "b95b9916288cc5bc9049ed94abe3efad5be2423dc5fd45c7ea6d358b9acff1cc",
+  "vertical-build.log": "4c8792b13ec8cdc55b9f4940e7005435ee5842274ab0b4b4c90b6ade0fd276f8",
+  "vertical-runtime-validation.log": "d19c49758621253565ae1bcbc220fdf36be2b0df39ec27d047c78dcc9fe7e894"
+}

@@ -323,6 +323,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
                 return request(endpoint+'/'+fresh[0]['id']+'/terminals',{'key':max_key,'open_spec':{'rows':24,'cols':80,'idle_timeout_ms':60000,'max_lifetime_ms':3600000}})
             max_strategy=MaxRuntimeCycle(request=request,wait=wait,state=fresh_state,sql=sql,endpoint=endpoint,machine=fresh[0]['id'],template_id=template['template']['id'],progress=progress['idle_wake'].setdefault('max_runtime',{}),terminal_wake=max_terminal_wake)
             run_managed_checkpoint(execute=fresh_execute,request=request,wait=wait,state=fresh_state,roots=roots,endpoint=endpoint,project=project,first=fresh[0],peer=fresh[1],vmctl=vmctl,common=common,sql=sql,progress=progress.setdefault('max_runtime_checkpoint',{}),cycle_strategy=max_strategy)
+            progress['idle_wake']['max_runtime']['completed']=True
         check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Checkpoint candidate source changed')
         progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,deleted=True)
         if idle_wake:
