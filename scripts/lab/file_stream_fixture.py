@@ -167,7 +167,7 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     if retention:
         from file_stream_retention_fixture import run as run_retention
         progress['retention'] = {}
-        run_retention(work=work,vmctl=vmctl,observer=Path(vmctl).parent/'file-stream-retention-observer',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['retention'],parent_deadline=parent_deadline,source_name=name,node_pid=retention_node_pid,expected_node_sha256=retention_node_sha256)
+        run_retention(work=work,vmctl=vmctl,observer=(Path(vmctl).parent/'file-stream-retention-observer').resolve(strict=True),origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['retention'],parent_deadline=parent_deadline,source_name=name,node_pid=retention_node_pid,expected_node_sha256=retention_node_sha256)
     code, stale = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'get','name':name,'size':0,'content_sha256':'','max_bytes':64<<20})
     check(code==202 and stale['transfer']['phase']=='pending_discovery' and stale['transfer']['discovery']['machine_generation']==machine['generation'], 'Old-generation admission not established')
     stale_id = stale['transfer']['id']
