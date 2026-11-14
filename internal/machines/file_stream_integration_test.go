@@ -173,3 +173,83 @@ func TestFileTransferRevokedUncommittedSystemCleanup(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestFileTransferReleaseReplacesExpectedDescriptor(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reserved_or_partial", true: "verified_stage"}[prepared], func(t *testing.T) {
+			s, db, ctx, cert, start, _ := execStoreFixture(t)
+			p := terminalTestPrincipal(t, db, ctx, "operator")
+			input := FileTransferInput{Action: "put", Name: "release.bin", Size: 1 << 20, ContentSHA256: strings.Repeat("a", 64)}
+			r, _, err := s.CreateFileTransfer(ctx, p, execProject, start.MachineID, "release-descriptor", input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, _, err := s.FileTransferDiscovery(ctx, p, execProject, start.MachineID, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dh, _ := d.SHA256()
+			r, err = s.CompleteFileTransferDiscovery(ctx, cert, fs.DiscoveryResult{Version: 2, Discovery: d, RequestSHA256: dh, GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := *r.Command
+			ch, _ := c.SHA256()
+			expected := fs.Descriptor{Version: 2, TransferID: r.ID, CommandSHA256: ch, Size: c.Size, ContentSHA256: c.ContentSHA256}
+			if _, _, err = s.AuthorizeFileTransfer(ctx, p, execProject, start.MachineID, r.ID, executiongrant.FileStreamPrepareScope, ""); err != nil {
+				t.Fatal(err)
+			}
+			r, err = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamPrepareScope, fs.Status{Command: c, State: "reserved", Descriptor: &expected})
+			if err != nil || r.Descriptor == nil {
+				t.Fatal("expected descriptor not stored", err)
+			}
+			var actual *fs.Descriptor
+			if prepared {
+				// A lookup of the exact verified guest stage can recover a lost write ACK.
+				if _, _, err = s.AuthorizeFileTransfer(ctx, p, execProject, start.MachineID, r.ID, executiongrant.FileStreamLookupScope, ""); err != nil {
+					t.Fatal(err)
+				}
+				r, err = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamLookupScope, fs.Status{Command: c, State: "prepared", Descriptor: &expected})
+				if err != nil {
+					t.Fatal(err)
+				}
+				actual = &expected
+			}
+			r, err = s.ReleaseFileTransfer(ctx, p, execProject, start.MachineID, r.ID)
+			if err != nil || r.Phase != "releasing" || r.Descriptor == nil {
+				t.Fatal("intent changed descriptor or released hold", err)
+			}
+			_, g, err := s.AuthorizeFileTransfer(ctx, p, execProject, start.MachineID, r.ID, executiongrant.FileStreamReleaseScope, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt := fs.Receipt{Version: 2, TransferID: r.ID, CommandSHA256: ch, State: "released", CompletedAt: g.Payload.IssuedAt}
+			if actual != nil {
+				receipt.DescriptorSHA256, _ = actual.SHA256()
+			}
+			status := fs.Status{Command: c, State: "released", Descriptor: actual, Receipt: &receipt}
+			for i := 0; i < 2; i++ {
+				r, err = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamReleaseScope, status)
+				if err != nil || r.Phase != "released" || r.Receipt == nil || *r.Receipt != receipt {
+					t.Fatal("release/replay", err)
+				}
+				if (r.Descriptor == nil) != (actual == nil) {
+					t.Fatal("expected descriptor survived unverified release")
+				}
+				if actual != nil && *r.Descriptor != *actual {
+					t.Fatal("verified descriptor lost")
+				}
+				if *r.Command != c {
+					t.Fatal("declared input identity changed")
+				}
+			}
+			saved, err := s.GetFileTransfer(ctx, p, execProject, start.MachineID, r.ID)
+			if err != nil || (saved.Descriptor == nil) != (actual == nil) {
+				t.Fatal("persisted descriptor differs", err)
+			}
+			if _, _, err = s.CreateFileTransfer(ctx, p, execProject, start.MachineID, "after-release", input); err != nil {
+				t.Fatal("released hold not freed", err)
+			}
+		})
+	}
+}

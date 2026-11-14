@@ -465,6 +465,9 @@ func (s *Store) CompleteFileTransferStatus(ctx context.Context, leaf *x509.Certi
 		}
 		r.Phase = "released"
 		r.Receipt = status.Receipt
+		// A reserved PUT descriptor is an expectation, not a verified stage.
+		// Preserve exactly the descriptor covered by the release receipt.
+		r.Descriptor = status.Descriptor
 	default:
 		return empty, ErrConflict
 	}
