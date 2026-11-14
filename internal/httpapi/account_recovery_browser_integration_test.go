@@ -19,6 +19,48 @@ import (
 	"time"
 )
 
+func accountRecoveryBrowserDatabaseAllowed(c *pgx.ConnConfig) bool {
+	if c == nil || c.Database != "agents_cloud_test" {
+		return false
+	}
+	switch c.Host {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return false
+	}
+	for _, fallback := range c.Fallbacks {
+		if fallback.Host != "localhost" && fallback.Host != "127.0.0.1" && fallback.Host != "::1" {
+			return false
+		}
+	}
+	return true
+}
+
+func TestAccountRecoveryBrowserDatabaseGuard(t *testing.T) {
+	for _, tc := range []struct {
+		dsn     string
+		allowed bool
+	}{
+		{"postgres://127.0.0.1/agents_cloud_test", true},
+		{"postgres://localhost/agents_cloud_test", true},
+		{"postgres://[::1]/agents_cloud_test", true},
+		{"postgres://remote.example/agents_cloud_test", false},
+		{"postgres://127.0.0.1/production", false},
+		{"postgres://127.0.0.1,remote.example/agents_cloud_test", false},
+	} {
+		c, err := pgx.ParseConfig(tc.dsn)
+		if err != nil {
+			t.Fatal("invalid test configuration")
+		}
+		if accountRecoveryBrowserDatabaseAllowed(c) != tc.allowed {
+			t.Fatal("database guard mismatch", tc.dsn)
+		}
+	}
+	if accountRecoveryBrowserDatabaseAllowed(nil) {
+		t.Fatal("nil configuration allowed")
+	}
+}
+
 func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	dir := os.Getenv("AGENTS_CLOUD_ACCOUNT_RECOVERY_BROWSER_DIR")
 	if dir == "" {
@@ -38,6 +80,9 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	cfg, e := pgx.ParseConfig(dsn)
 	if e != nil {
 		t.Fatal("invalid database configuration")
+	}
+	if !accountRecoveryBrowserDatabaseAllowed(cfg) {
+		t.Fatal("browser fixture requires the isolated loopback test database")
 	}
 	nonce, _ := auth.GenerateToken()
 	suffix := fmt.Sprintf("%x", []byte(nonce)[:12])
