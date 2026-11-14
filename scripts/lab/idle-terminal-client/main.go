@@ -9,6 +9,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/coder/websocket"
 	"io"
 	"net/http"
@@ -145,21 +147,36 @@ func main() {
 	if epoch, ok := fresh["agent_epoch"].(string); !ok || epoch == "" {
 		panic("epoch")
 	}
+	var rec machines.TerminalSession
+	rawRec, _ := json.Marshal(fresh)
+	must(json.Unmarshal(rawRec, &rec))
+	openRequest, e := rec.OpenRequest()
+	must(e)
 	fixtureStage = "attach"
 	w := c.attach(path, ticket)
 	defer w.CloseNow()
 	opened := read(ctx, w)
-	sequence := opened["next_sequence"].(float64)
+	openResult := decodeResult(opened)
+	must(openResult.ValidateFor(openRequest))
+	if openResult.Status != "running" || openResult.NextSequence < 1 {
+		panic("open not running")
+	}
+	sequence := openResult.NextSequence
 	before := c.request(base+"/idle-policy", nil, 200)["last_activity_at"]
 	frame := map[string]any{"op": "input", "sequence": sequence, "data": []byte("printf '\\111\\104\\114\\105\\137\\117\\113\\012'\n")}
 	send(ctx, w, frame)
-	read(ctx, w)
+	inputAck := decodeResult(read(ctx, w))
+	must(validateInputAck(inputAck, rec.ID, rec.AgentEpoch, sequence+1))
 	after := c.request(base+"/idle-policy", nil, 200)["last_activity_at"]
 	if after == nil || after == before {
 		panic("activity did not advance")
 	}
 	send(ctx, w, frame)
-	read(ctx, w)
+	replayAck := decodeResult(read(ctx, w))
+	must(validateInputAck(replayAck, rec.ID, rec.AgentEpoch, sequence+1))
+	if replayAck.RequestSHA256 != inputAck.RequestSHA256 {
+		panic("replay request identity")
+	}
 	if c.request(base+"/idle-policy", nil, 200)["last_activity_at"] != after {
 		panic("replay activity")
 	}
@@ -170,6 +187,16 @@ func main() {
 	for n := 0; n < 100; n++ {
 		send(ctx, w, map[string]any{"op": "read", "cursor": cursor, "max_bytes": 4096})
 		r := read(ctx, w)
+		q := openRequest
+		q.Op = "read"
+		q.Open = nil
+		q.Cursor = uint64(cursor)
+		q.MaxBytes = 4096
+		proof := decodeResult(r)
+		must(proof.ValidateFor(q))
+		if proof.Status != "running" {
+			panic("read not running")
+		}
 		cursor = r["next_offset"].(float64)
 		if encoded, ok := r["data"].(string); ok {
 			var b []byte
@@ -193,8 +220,24 @@ func main() {
 		panic("passive activity")
 	}
 	send(ctx, w, map[string]any{"op": "close"})
-	read(ctx, w)
+	closeAck := decodeResult(read(ctx, w))
+	closeRequest := openRequest
+	closeRequest.Op = "close"
+	closeRequest.Open = nil
+	must(closeAck.ValidateFor(closeRequest))
+	must(validateCloseAck(closeAck))
 	w.CloseNow()
+	closed := false
+	for n := 0; n < 50; n++ {
+		if c.request(path, nil, 200)["phase"] == "closed" {
+			closed = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !closed {
+		panic("terminal metadata not closed")
+	}
 	json.NewEncoder(os.Stdout).Encode(map[string]any{"completed": true, "fresh_generation": cfg.Generation, "fresh_epoch": fresh["agent_epoch"], "input_output": true, "activity_advanced_once": true, "replay_and_poll_passive": true, "closed": true})
 }
 
@@ -203,6 +246,26 @@ func validateConfig(c config) error {
 	id := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	if e != nil || u.Scheme != "https" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !id.MatchString(c.Project) || !id.MatchString(c.Machine) || c.Generation < 2 || c.Password == "" || c.CA == "" {
 		return errors.New("invalid private lab configuration")
+	}
+	return nil
+}
+
+func decodeResult(row map[string]any) guestpty.Result {
+	b, e := json.Marshal(row)
+	must(e)
+	var r guestpty.Result
+	must(json.Unmarshal(b, &r))
+	return r
+}
+func validateInputAck(r guestpty.Result, session, epoch string, next uint64) error {
+	if r.Version != guestpty.Version || r.SessionID != session || r.AgentEpoch != epoch || r.Status != "running" || r.ErrorCode != "" || r.Closed || r.ExitCode != nil || r.WriterLease != "" || r.NextSequence != next || len(r.Data) != 0 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(r.RequestSHA256) {
+		return errors.New("invalid input acknowledgement")
+	}
+	return nil
+}
+func validateCloseAck(r guestpty.Result) error {
+	if (r.Status != "closed" && r.Status != "exited") || !r.Closed || r.ErrorCode != "" {
+		return errors.New("terminal close not confirmed")
 	}
 	return nil
 }

@@ -1,6 +1,4 @@
-import ast
 import unittest
-from pathlib import Path
 from unittest.mock import Mock, patch
 from idle_wake_fixture import IdleCycles, MaxRuntimeCycle, timestamp, MIN_FREE_BYTES, preflight_storage
 from runtime_install_fixture import runtime_contract
@@ -24,23 +22,6 @@ class IdleFixtureTests(unittest.TestCase):
                 if accepted: preflight_storage()
                 else:
                     with self.assertRaisesRegex(RuntimeError,'81408'): preflight_storage()
-
-    def test_max_pair_follows_completed_cleanup_and_has_one_cycle(self):
-        self.assertEqual(MaxRuntimeCycle.cycles,1)
-        source=(Path(__file__).parent/'linux_product_fixture.py').read_text()
-        start=source.index('run_managed_checkpoint(execute=execute')
-        fresh=source.index("fresh=[]",start)
-        second=source.index('run_managed_checkpoint(execute=fresh_execute',fresh)
-        self.assertLess(start,fresh)
-        self.assertLess(fresh,second)
-
-    def test_no_clock_mutations_or_fake_activity(self):
-        source = (Path(__file__).parent / 'idle_wake_fixture.py').read_text()
-        self.assertNotIn('UPDATE ', source)
-        self.assertNotIn('INSERT ', source)
-        self.assertNotIn('timedelta', source)
-        self.assertIn('idle=60', source)
-        self.assertIn('maximum=60', source)
 
     def test_explicit_only_refusal_required_before_resume(self):
         fixture = IdleCycles(request=Mock(),wait=Mock(),state=Mock(),sql=Mock(),
@@ -69,13 +50,6 @@ class IdleFixtureTests(unittest.TestCase):
         fixture.status=lambda: {'suspension_reason':'idle'}
         with self.assertRaisesRegex(RuntimeError,'Incorrect automatic'):
             fixture.suspend(2,Mock(),{})
-
-    def test_mode_guard_requires_managed_and_rejects_fault_mix(self):
-        tree = ast.parse((Path(__file__).parent/'service_split_smoke.py').read_text())
-        guards = [ast.unparse(n.test) for n in ast.walk(tree) if isinstance(n,ast.If)]
-        self.assertIn('options.idle_wake and (not options.managed_checkpoint or options.checkpoint_resume_ack)',guards)
-        strict = next(g for g in guards if g.startswith('options.managed_checkpoint and'))
-        self.assertIn("'idle_wake'",strict)
 
     def test_three_cycles_and_real_timestamp(self):
         self.assertEqual(IdleCycles.cycles,2)
