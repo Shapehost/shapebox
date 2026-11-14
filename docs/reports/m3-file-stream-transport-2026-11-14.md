@@ -1,7 +1,8 @@
 # M3 bounded file-stream transport — 2026-11-14
 
-Status: affected source validation passed; fresh image build and installed
-runtime acceptance remain pending. No UI delivery or complete M3-02/M0–M7 gate
+Status: affected source validation and the fresh image build passed. Runtime
+attempt 1 failed with verified normal cleanup; integrated acceptance remains
+pending. No UI delivery or complete M3-02/M0–M7 gate
 is claimed. Root verified 843 delivered source files. Final tested/reviewed
 commit identities and safe evidence links remain to be attached.
 
@@ -95,13 +96,14 @@ One new pinned Ubuntu candidate built successfully at `/var/lib/agents-cloud/lin
 
 Retained source evidence: [Linux validation](evidence/m3-file-stream-transport/linux-validation.txt), [source manifest](evidence/m3-file-stream-transport/source-manifest.json), [fresh parent baseline](evidence/m3-file-stream-transport/parent-before.json).
 
-## Runtime attempt 1 — active, acceptance pending
+## Runtime attempt 1 — failed, normal cleanup verified
 
-Run `service-split-2fba67f9dfec` is active in the owned isolated VM at source
-`7db20ae`, reviewed by the CP agent. Node/helper are active; no transfer,
-cleanup or overall acceptance result is inferred from service startup.
-Candidate `candidate-r0EjLL2Z` built in 31.997s. The CLI was rebuilt with the
-late-commit phase correction before this runtime attempt.
+Run `service-split-2fba67f9dfec` at source `7db20ae` failed with
+`Candidate CLI exec failed; no automatic retry`. The retained
+[result](evidence/m3-file-stream-transport/runtime-attempt1-result.json) records
+`passed:false` and `cleanup_verified:true`. File-stream progress remained at
+`upload`, with `completed:false` and `cold_restart_verified:false`; no successful
+transfer or concurrent-execution result is inferred.
 
 The authoritative source inventory is `/tmp/file-stream-runtime-source.json`,
 with 843 entries and SHA-256 `db423bc9016ad0cf467f254757124213ce5ba4145e55026076f2970817bda730`.
@@ -117,3 +119,19 @@ a separate authenticated transfer profile and retains the existing control
 profile. This tests independent runtime channels, not concurrent processes
 sharing one CLI state directory. The failed attempt remains retained; it does
 not establish successful file transfer or concurrency acceptance.
+
+## Pending corrected fixture
+
+Source `85ceed74604f139e755586153022aeaa8478c80a` separates transfer and
+control CLI profiles, respecting each profile's exclusive lifetime lock.
+Further fixture work must use the exact issuer session for session-bound transfer
+operations and use a valid pending transfer when testing generation fencing.
+A ticket request against an already committed transfer is denied independently
+of generation and would not prove incarnation fencing. These corrections and
+the fresh runtime attempt remain pending; no live pass is claimed.
+
+Next acceptance requires actual 64 MiB/zero-byte transfer and exact hashes,
+same-machine/peer progress, replay/no-overwrite and role/project negatives,
+correctly scoped cancellation, cold persistence with valid old-incarnation
+negative authority, and normal final cleanup/source/parent verification. UI
+and broader M3-02/full-project gates remain open after any bounded CLI pass.
