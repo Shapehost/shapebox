@@ -366,3 +366,54 @@ func TestManagedCheckpointTwoCyclesSeedObservationAndStop(t *testing.T) {
 		t.Fatal("resumed stop completion", e)
 	}
 }
+
+func TestManagedCheckpointDeliverySkipsExpiredAndPrioritizesCleanup(t *testing.T) {
+	s, db, ctx, cert, c, template := execStoreFixture(t)
+	old, _, e := s.Suspend(ctx, "operator", execProject, c.MachineID, "old-discovery")
+	if e != nil {
+		t.Fatal(e)
+	}
+	peer := execStoreMachine(t, s, ctx, cert, template, "peer")
+	newer, _, e := s.Suspend(ctx, "operator", execProject, peer.MachineID, "new-discovery")
+	if e != nil {
+		t.Fatal(e)
+	}
+	old.Discovery.IssuedAt = old.Discovery.IssuedAt.Add(-2 * time.Minute)
+	old.Discovery.ExpiresAt = old.Discovery.ExpiresAt.Add(-2 * time.Minute)
+	raw, _ := json.Marshal(old.Discovery)
+	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET discovery=$2,discovery_expires_at=$3 WHERE id=$1`, old.ID, string(raw), old.Discovery.ExpiresAt); e != nil {
+		t.Fatal(e)
+	}
+	next, e := s.NextCheckpoint(ctx, cert)
+	if e != nil || next == nil || next.ID != newer.ID {
+		t.Fatal("expired oldest monopolized delivery", next, e)
+	}
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, old.ID).Scan(&held); e != nil || !held {
+		t.Fatal("skip freed hold", e)
+	}
+	// Scheduling test seeds only the newer row's terminal-cleanup state; command
+	// validity and receipt accounting are independently exercised by cleanup tests.
+	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET state='cleaning' WHERE id=$1`, newer.ID); e != nil {
+		t.Fatal(e)
+	}
+	next, e = s.NextCheckpoint(ctx, cert)
+	if e != nil || next == nil || next.ID != newer.ID {
+		t.Fatal("expired discovery blocked newer cleanup", next, e)
+	}
+	refreshed, _, e := s.RefreshCheckpointDiscovery(ctx, "operator", execProject, old.ID, old.Discovery.SHA256())
+	if e != nil {
+		t.Fatal(e)
+	}
+	next, e = s.NextCheckpoint(ctx, cert)
+	if e != nil || next == nil || next.ID != newer.ID || next.State != "cleaning" {
+		t.Fatal("cleanup not prioritized", next, e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET state='retired' WHERE id=$1`, newer.ID); e != nil {
+		t.Fatal(e)
+	}
+	next, e = s.NextCheckpoint(ctx, cert)
+	if e != nil || next == nil || next.ID != old.ID || next.Discovery.SHA256() != refreshed.Discovery.SHA256() {
+		t.Fatal("refresh did not restore delivery", next, e)
+	}
+}
