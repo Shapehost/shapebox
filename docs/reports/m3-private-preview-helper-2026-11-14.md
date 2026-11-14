@@ -144,5 +144,7 @@ matched normalized digest
 Forwarding returned to 0 and no owned network namespaces remained. Actual parent
 containers, services and firewall matched across this attempt
 ([comparison](evidence/m3-private-preview-helper/parent-comparison-attempt3.json)).
-Exact public observer-binary removal is a separate final evidence item still
-being collected; normal runtime cleanup already passed in the result.
+[Observer cleanup](evidence/m3-private-preview-helper/observer-cleanup.json)
+verified removal of the two exact hash-owned public binaries and the owned bin
+link after checking for owned processes. This targeted guest cleanup followed
+the parent comparison; it did not mutate parent applications.
