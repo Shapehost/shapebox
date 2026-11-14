@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -31,12 +32,33 @@ def app_identity(raw):
 
 
 def validate_warm_receipt(receipt,binding,required,initial=None):
-    validate_receipt(receipt,binding,required)
+    _require(isinstance(receipt,dict) and 'ws_observation' in receipt,'Missing passive websocket observation')
+    core={key:value for key,value in receipt.items() if key!='ws_observation'}
+    validate_receipt(core,binding,required)
+    validate_ws_observation(receipt['ws_observation'],binding['phase'],initial.get('ws_observation') if initial else None)
     phase=binding['phase']
     if phase=='suspended':
         _require(initial is not None and receipt['route_id']==initial['route_id'],'Suspended proof substituted old route')
     if phase=='wake':
         _require(initial is not None and receipt['route_id']!=initial['route_id'],'Wake reused old route')
+
+
+def utc_timestamp(value):
+    _require(isinstance(value,str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z',value) is not None,'Invalid browser UTC timestamp')
+    return timestamp(value)
+
+
+def validate_ws_observation(value,phase,initial=None):
+    keys={'opened_at','last_echo_at','closed_at','echo_count','close_code','close_reason_class','client_timeout','client_max_ms','path'}
+    _require(isinstance(value,dict) and set(value)==keys and value['path']=='/idle-ws' and type(value['client_max_ms']) is int and value['client_max_ms']==480000 and value['client_timeout'] is False and type(value['echo_count']) is int and 1<=value['echo_count']<=128,'Invalid bounded passive websocket observation')
+    opened,last=utc_timestamp(value['opened_at']),utc_timestamp(value['last_echo_at'])
+    _require(opened<=last and last-opened<480,'Passive websocket exceeded client bound')
+    if phase=='suspended':
+        _require(initial is not None and value['opened_at']==initial['opened_at'] and value['echo_count']>=max(2,initial['echo_count']),'Old websocket identity changed')
+        closed=utc_timestamp(value['closed_at'])
+        _require(last<=closed and closed-last<=15 and closed-opened<480 and type(value['close_code']) is int and 1000<=value['close_code']<=4999 and value['close_reason_class'] in ('empty','nonempty_redacted'),'Websocket closure may be idle/lifetime expiration')
+    else:
+        _require(value['closed_at'] is None and value['close_code'] is None and value['close_reason_class'] is None,'Fresh websocket already closed')
 
 
 class PreviewIdleCycle(IdleCycles):
@@ -73,7 +95,7 @@ class PreviewIdleCycle(IdleCycles):
     def start_app(self,machine):
         unit='ac-preview-idle-'+secrets.token_hex(8)
         marker='warm-preview-'+secrets.token_hex(12)
-        script='set -eu; [ "$(systemctl show "$1" -p LoadState --value)" = not-found ]; systemd-run --quiet --collect --unit="$1" --property=RuntimeMaxSec=2400 --property=KillMode=control-group --property=MemoryMax=64M --property=TasksMax=32 --property=NoNewPrivileges=yes /usr/local/bin/preview-http-fixture --marker "$2"; for n in $(seq 1 10); do if value=$(/usr/bin/busybox wget -T 1 -q -O - http://127.0.0.1:8080/); then [ "$value" = "$2" ]; exit 0; fi; sleep 1; done; exit 1'
+        script='set -eu; [ "$(systemctl show "$1" -p LoadState --value)" = not-found ]; systemd-run --quiet --collect --unit="$1" --property=RuntimeMaxSec=2400 --property=KillMode=control-group --property=MemoryMax=64M --property=TasksMax=32 --property=NoNewPrivileges=yes /usr/local/bin/preview-http-fixture --marker "$2" --idle-ws-lifetime=600s; for n in $(seq 1 10); do if value=$(/usr/bin/busybox wget -T 1 -q -O - http://127.0.0.1:8080/); then [ "$value" = "$2" ]; exit 0; fi; sleep 1; done; exit 1'
         self.execute(['/bin/sh','-c',script,'sh',unit,marker],machine_id=machine['id'],timeout=30000)
         return unit,marker
 
@@ -98,6 +120,10 @@ class PreviewIdleCycle(IdleCycles):
                 receipt=_read_private(done)
                 if receipt is not None:
                     validate_warm_receipt(receipt,binding,required,self.progress.get('initial'))
+                    if phase=='suspended':
+                        closed=utc_timestamp(receipt['ws_observation']['closed_at'])
+                        _require(timestamp(self.progress['idle_deadline'])-3<=closed<=timestamp(self.progress['suspended_observed_at'])+10,'Websocket closure outside natural suspend window')
+                        self.progress['websocket_clock_slack_seconds']={'before_deadline':3,'after_suspend_observation':10}
                     self.progress[phase]=receipt
                     return receipt
                 time.sleep(.25)

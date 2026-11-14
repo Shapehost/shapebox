@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 import tempfile
 import time
-from preview_idle_fixture import PreviewIdleCycle, app_identity, validate_warm_receipt, SUSPENDED, WAKE
+from preview_idle_fixture import PreviewIdleCycle, app_identity, validate_warm_receipt, SUSPENDED, WAKE, validate_ws_observation
 
 
 class PreviewIdleTests(unittest.TestCase):
@@ -26,17 +26,26 @@ class PreviewIdleTests(unittest.TestCase):
                 app_identity(bad)
 
     def test_receipt_preserves_old_route_then_requires_fresh_route(self):
-        initial={'route_id':'a'*32}
+        ws=dict(opened_at='2026-11-15T00:00:00.000Z',last_echo_at='2026-11-15T00:00:05.000Z',closed_at=None,echo_count=2,close_code=None,close_reason_class=None,client_timeout=False,client_max_ms=480000,path='/idle-ws')
+        initial={'route_id':'a'*32,'ws_observation':dict(ws)}
         binding=dict(project_id='b'*32,machine_id='c'*32,generation=1,phase='suspended',receipt_id='d'*32)
-        receipt=dict(binding,checks={key:True for key in SUSPENDED},route_id='a'*32,preview_host='a'*32+'.preview.test')
+        receipt=dict(binding,checks={key:True for key in SUSPENDED},route_id='a'*32,preview_host='a'*32+'.preview.test',ws_observation=dict(ws,closed_at='2026-11-15T00:00:06.000Z',close_code=1006,close_reason_class='empty'))
         validate_warm_receipt(receipt,binding,SUSPENDED,initial)
         with self.assertRaises(RuntimeError):
             validate_warm_receipt(dict(receipt,route_id='e'*32),binding,SUSPENDED,initial)
         wake=dict(binding,phase='wake',generation=2)
-        current=dict(wake,checks={key:True for key in WAKE},route_id='a'*32,preview_host='a'*32+'.preview.test')
+        current=dict(wake,checks={key:True for key in WAKE},route_id='a'*32,preview_host='a'*32+'.preview.test',ws_observation=dict(ws))
         with self.assertRaises(RuntimeError):validate_warm_receipt(current,wake,WAKE,initial)
         validate_warm_receipt(dict(current,route_id='e'*32),wake,WAKE,initial)
         with self.assertRaises(RuntimeError):validate_warm_receipt(dict(current,token='secret'),wake,WAKE,initial)
+
+    def test_websocket_expiry_or_stale_echo_is_not_suspend_proof(self):
+        initial=dict(opened_at='2026-11-15T00:00:00.000Z',last_echo_at='2026-11-15T00:00:05.000Z',closed_at=None,echo_count=2,close_code=None,close_reason_class=None,client_timeout=False,client_max_ms=480000,path='/idle-ws')
+        closed=dict(initial,last_echo_at='2026-11-15T00:01:00.000Z',closed_at='2026-11-15T00:01:03.000Z',echo_count=13,close_code=1006,close_reason_class='empty')
+        validate_ws_observation(closed,'suspended',initial)
+        for override in ({'client_timeout':True},{'last_echo_at':'2026-11-15T00:00:05.000Z'},{'closed_at':'2026-11-15T00:08:00.000Z'},{'echo_count':1},{'opened_at':'2026-11-15T00:00:01.000Z'}):
+            with self.subTest(override=override),self.assertRaises(RuntimeError):
+                validate_ws_observation(dict(closed,**override),'suspended',initial)
 
     def test_negative_phase_must_leave_machine_suspended(self):
         f=PreviewIdleCycle.__new__(PreviewIdleCycle)
