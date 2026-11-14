@@ -1,0 +1,223 @@
+package guestdesktopbridge
+
+import (
+	"context"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"io"
+	"net"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixture() guestdesktop.Identity {
+	return guestdesktop.Identity{Runtime: guestdesktop.Runtime{ProjectID: strings.Repeat("a", 32), MachineID: strings.Repeat("b", 32), AssignmentID: strings.Repeat("c", 32), StartOperationID: strings.Repeat("d", 32), StartCommandSHA256: strings.Repeat("e", 64), NodeID: "node-1", NodeGenerationSHA256: strings.Repeat("f", 64), MachineGeneration: 1, AssignmentEpoch: 1}, Policy: guestdesktop.FixedPolicy(), Epochs: guestdesktop.Epochs{GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), DesktopEpoch: strings.Repeat("2", 32)}, SessionID: strings.Repeat("3", 32), AttachmentID: strings.Repeat("4", 32), Mode: guestdesktop.ModeView}
+}
+func TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen(t *testing.T) {
+	i := fixture()
+	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	server, display := net.Pipe()
+	defer display.Close()
+	dialed := make(chan struct{})
+	b.dial = func(context.Context) (net.Conn, error) { close(dialed); return server, nil }
+	client, browser := net.Pipe()
+	defer browser.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	q := guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(10 * time.Second)}
+	go func() { done <- b.Open(ctx, q, client) }()
+	<-dialed
+	a, z := net.Pipe()
+	defer z.Close()
+	if e = b.Open(context.Background(), q, a); !errors.Is(e, ErrBusy) {
+		t.Fatal("parallel stream", e)
+	}
+	sent := make(chan error, 1)
+	go func() { _, e := browser.Write([]byte("RFB")); sent <- e }()
+	var raw [3]byte
+	if _, e = io.ReadFull(display, raw[:]); e != nil || string(raw[:]) != "RFB" {
+		t.Fatal(e)
+	}
+	if e = <-sent; e != nil {
+		t.Fatal(e)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stream failed to join")
+	}
+	b.mu.Lock()
+	active := b.active
+	b.mu.Unlock()
+	if active != nil {
+		t.Fatal("slot retained after join")
+	}
+	a, z = net.Pipe()
+	defer z.Close()
+	if e = b.Open(context.Background(), q, a); !errors.Is(e, ErrBusy) {
+		t.Fatal("attachment reopened", e)
+	}
+}
+func TestBridgeLeaseExpiryRejectsRenewAndCloses(t *testing.T) {
+	i := fixture()
+	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	server, display := net.Pipe()
+	defer display.Close()
+	dialed := make(chan struct{})
+	b.dial = func(context.Context) (net.Conn, error) { close(dialed); return server, nil }
+	client, browser := net.Pipe()
+	defer browser.Close()
+	done := make(chan error, 1)
+	q := guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(80 * time.Millisecond)}
+	go func() { done <- b.Open(context.Background(), q, client) }()
+	<-dialed
+	bad := i
+	bad.DesktopEpoch = strings.Repeat("5", 32)
+	if e := b.Renew(context.Background(), guestdesktop.Renew{Version: 1, Identity: bad, ExpiresAt: time.Now().UTC().Add(time.Second)}); e == nil {
+		t.Fatal("wrong epoch renewed")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("expired stream remained")
+	}
+	if e := b.Renew(context.Background(), guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(time.Second)}); e == nil {
+		t.Fatal("expired stream revived")
+	}
+}
+func TestBridgeCloseCancelsBlockedDialAndRetainsSlotUntilJoin(t *testing.T) {
+	i := fixture()
+	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	b.dial = func(ctx context.Context) (net.Conn, error) {
+		close(entered)
+		<-ctx.Done()
+		<-release
+		return nil, ctx.Err()
+	}
+	client, browser := net.Pipe()
+	defer browser.Close()
+	done := make(chan error, 1)
+	go func() {
+		done <- b.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(time.Second)}, client)
+	}()
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if e := b.Close(ctx); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	b.mu.Lock()
+	active := b.active
+	b.mu.Unlock()
+	if active == nil {
+		t.Fatal("slot freed before dial joined")
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("dial not joined")
+	}
+	if e := b.Close(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+}
+func TestBridgeRenewExactLeaseAndRejectReplay(t *testing.T) {
+	i := fixture()
+	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	server, display := net.Pipe()
+	defer display.Close()
+	dialed := make(chan struct{})
+	b.dial = func(context.Context) (net.Conn, error) { close(dialed); return server, nil }
+	client, browser := net.Pipe()
+	defer browser.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	first := time.Now().UTC().Add(5 * time.Second)
+	go func() { done <- b.Open(ctx, guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: first}, client) }()
+	<-dialed
+	renew := guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: first.Add(time.Second)}
+	if e := b.Renew(context.Background(), renew); e != nil {
+		t.Fatal(e)
+	}
+	b.mu.Lock()
+	deadline := b.active.deadline
+	b.mu.Unlock()
+	if !deadline.Equal(renew.ExpiresAt) {
+		t.Fatal("renewal not installed")
+	}
+	if e := b.Renew(context.Background(), renew); e == nil {
+		t.Fatal("replayed renewal accepted")
+	}
+	renew.ExpiresAt = time.Now().UTC().Add(guestdesktop.MaxLease + time.Second)
+	if e := b.Renew(context.Background(), renew); e == nil {
+		t.Fatal("unbounded renewal")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("renewed stream failed to close")
+	}
+}
+
+func TestBridgeSlowEpochProviderCannotReviveExpiredLease(t *testing.T) {
+	i := fixture()
+	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	entered, release := make(chan struct{}), make(chan struct{})
+	b.epochs = func(context.Context) (guestdesktop.Epochs, error) { close(entered); <-release; return i.Epochs, nil }
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	// Retain the expired stream as if its transport cleanup is still joining.
+	// This exercises the exact race without depending on socket timeout scheduling.
+	expires := time.Now().Add(40 * time.Millisecond)
+	b.active = &stream{identity: i, deadline: expires, hard: time.Now().Add(time.Hour), client: client}
+	done := make(chan error, 1)
+	go func() {
+		done <- b.Renew(context.Background(), guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(20 * time.Second)})
+	}()
+	<-entered
+	timer := time.NewTimer(time.Until(expires))
+	defer timer.Stop()
+	<-timer.C
+	close(release)
+	if e := <-done; e == nil {
+		t.Fatal("slow provider revived expired lease")
+	}
+}
+func TestBridgeSlowOpenProviderRejectsExpiryBeforeDialOrTombstone(t *testing.T) {
+	i := fixture()
+	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	entered, release := make(chan struct{}), make(chan struct{})
+	b.epochs = func(context.Context) (guestdesktop.Epochs, error) { close(entered); <-release; return i.Epochs, nil }
+	b.dial = func(context.Context) (net.Conn, error) { t.Error("expired open dialed"); return nil, ErrUnavailable }
+	client, peer := net.Pipe()
+	defer peer.Close()
+	done := make(chan error, 1)
+	expires := time.Now().UTC().Add(40 * time.Millisecond)
+	go func() {
+		done <- b.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: expires}, client)
+	}()
+	<-entered
+	timer := time.NewTimer(time.Until(expires))
+	defer timer.Stop()
+	<-timer.C
+	close(release)
+	if e := <-done; !errors.Is(e, guestdesktop.ErrInvalid) {
+		t.Fatal("expired open accepted", e)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active != nil || len(b.seen) != 0 {
+		t.Fatal("expired open consumed state")
+	}
+}
