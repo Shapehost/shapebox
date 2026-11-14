@@ -15,6 +15,14 @@ export function failureDiagnostic(stage,error,cleanup={browser_closed:false,cli_
  const classification=error?.name==='TimeoutError'?'browser_timeout':error?.code==='ERR_ASSERTION'?'assertion_failed':['EACCES','EPERM','ENOENT','EEXIST','ENOSPC'].includes(error?.code)?'filesystem_error':'check_failed';
  return {completed:false,stage:diagnosticStages.has(stage)?stage:'unknown',classification,cleanup:{browser_closed:cleanup.browser_closed===true,cli_state_removed:cleanup.cli_state_removed===true}};
 }
+// Cleanup is part of acceptance. Publication is unreachable until both resources
+// are closed; injected operations let tests exercise real failure ordering.
+export async function finalizeAcceptance({closeBrowser,removeOwnedState,publish,failure=null,cleanup={browser_closed:false,cli_state_removed:false}}) {
+ try{await closeBrowser();cleanup.browser_closed=true;}catch(error){if(!failure)failure=failureDiagnostic('cleanup',error,cleanup);}
+ try{await removeOwnedState();cleanup.cli_state_removed=true;}catch(error){if(!failure)failure=failureDiagnostic('cleanup',error,cleanup);}
+ if(failure){failure.cleanup={...cleanup};const error=new Error('Recovery acceptance failed');error.diagnostic=failure;throw error;}
+ try{await publish();}catch(error){const safe=new Error('Recovery completion publication failed');safe.diagnostic=failureDiagnostic('completion',error,cleanup);throw safe;}
+}
 export async function main(args){
  const options={};for(let i=0;i<args.length;i+=2){assert(['--handoff','--vmctl','--output','--playwright'].includes(args[i])&&args[i+1]&&!options[args[i]],'invalid arguments');options[args[i]]=args[i+1];}
  for(const name of ['--handoff','--vmctl','--output'])assert(options[name],name+' required');
@@ -61,12 +69,15 @@ export async function main(args){
  stage='project_fencing';await page.locator('#project-select').selectOption(h.empty_project_id);await page.waitForFunction(()=>document.getElementById('recovery-list').textContent.includes('No snapshots'));assert(!(await page.locator('#recovery-list').textContent()).includes(ids.released_publication));
  await page.locator('#project-select').selectOption(h.project_id);await page.locator('#recovery-list li').first().waitFor();stage='membership_revocation';await control('revoke_operator');await page.locator('#refresh-recovery').click();await page.locator('#recovery-area').waitFor({state:'hidden'});assert.equal(await page.locator('#recovery-list li').count(),0);
  for(const email of [h.viewer_email,h.foreign_email]){stage=email===h.viewer_email?'viewer_access':'foreign_access';const loggedOut=page.waitForEvent('load');await page.locator('#logout').click();await loggedOut;await login(email);assert.equal((await api(base+'/snapshot-recovery')).status,403);assert.equal(await page.locator('#recovery-list li').count(),0);}
- stage='completion';await context.close();report.completed=true;
- await writeFile(join(output,'result.json'),JSON.stringify(report,null,2),{mode:0o600,flag:'wx'});await writeFile(h.completion_file,JSON.stringify(report),{mode:0o600,flag:'wx'});console.log('Seeded control-plane desktop/mobile/API/CLI checks completed.');
- }catch(error){failure=failureDiagnostic(stage,error,cleanupOutcome);throw error;}finally{
- try{await browser.close();cleanupOutcome.browser_closed=true;}catch(error){if(!failure)failure=failureDiagnostic('cleanup',error,cleanupOutcome);}
- try{if(ownedCLIState)await rm(ownedCLIState,{recursive:true,force:false});cleanupOutcome.cli_state_removed=true;}catch(error){if(!failure)failure=failureDiagnostic('cleanup',error,cleanupOutcome);}
- if(failure){failure.cleanup={...cleanupOutcome};try{await writeFile(join(output,'failure.json'),JSON.stringify(failure,null,2),{mode:0o600,flag:'wx'});}catch{}console.error('Snapshot recovery diagnostic: '+JSON.stringify(failure));}
+ stage='completion';await context.close();
+ }catch(error){failure=failureDiagnostic(stage,error,cleanupOutcome);}finally{
+ try{await finalizeAcceptance({closeBrowser:()=>browser.close(),removeOwnedState:async()=>{if(ownedCLIState)await rm(ownedCLIState,{recursive:true,force:false});},failure,cleanup:cleanupOutcome,publish:async()=>{
+ report.completed=true;
+ await writeFile(join(output,'result.json'),JSON.stringify(report,null,2),{mode:0o600,flag:'wx'});
+ await writeFile(h.completion_file,JSON.stringify(report),{mode:0o600,flag:'wx'});
+ console.log('Seeded control-plane desktop/mobile/API/CLI checks completed.');
+ }});}catch(error){const diagnostic=error.diagnostic||failureDiagnostic('cleanup',error,cleanupOutcome);try{await writeFile(join(output,'failure.json'),JSON.stringify(diagnostic,null,2),{mode:0o600,flag:'wx'});}catch{}console.error('Snapshot recovery diagnostic: '+JSON.stringify(diagnostic));throw new Error('Recovery acceptance failed');}
  }
+
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main(process.argv.slice(2)).catch(()=>{console.error('Snapshot recovery acceptance failed; no completion receipt written. Private error details suppressed.');process.exitCode=1;});
