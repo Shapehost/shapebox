@@ -4,12 +4,15 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
@@ -97,6 +101,51 @@ func recoveryBrowserRead(path string, v any) (bool, error) {
 		return false, fmt.Errorf("invalid fixture input")
 	}
 	return true, nil
+}
+
+// These private ephemeral files satisfy the normal configuration contract. The
+// fixture never constructs enrollment or execution-grant services from them.
+func recoveryBrowserConfig(t *testing.T, listen, origin string) config.Config {
+	t.Helper()
+	dir := t.TempDir()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal("fixture issuer generation failed")
+	}
+	now := time.Now()
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
+	if err != nil {
+		t.Fatal("fixture issuer certificate failed")
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal("fixture issuer encoding failed")
+	}
+	signing, err := executiongrant.GenerateKey()
+	if err != nil {
+		t.Fatal("fixture signing key generation failed")
+	}
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal("fixture configuration write failed")
+		}
+		return path
+	}
+	ca := write("issuer.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	caKey := write("issuer-key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}))
+	return config.Config{Listen: listen, ExternalOrigin: origin, DatabaseURLFile: filepath.Join(dir, "unused-database-url"), TLSCertFile: ca, TLSKeyFile: caKey, NodeCACertFile: ca, NodeCAKeyFile: caKey, ExecutionSigningKeyFile: write("execution-key.pem", signing), PublicationBackendID: "seeded-local", PublicationBackendSHA256: strings.Repeat("a", 64), PublicationBackendScope: "local"}
+}
+
+func TestSnapshotRecoveryBrowserConfiguration(t *testing.T) {
+	cfg := recoveryBrowserConfig(t, "127.0.0.1:12345", "https://127.0.0.1:12345")
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewWithMachines(auth.NewService(nil), cfg, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Opt-in, CP-only fixture. No runtime process, object backend or production
@@ -197,15 +246,16 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 	exec(`INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,'owner')`, empty, login.User.ID)
 	ids := seedRecoveryBrowser(t, ctx, db, project, login.User.ID)
 	server := httptest.NewUnstartedServer(nil)
+	defer server.Close()
+	defer server.Listener.Close() // Also close setup failures before StartTLS.
 	origin := "https://" + server.Listener.Addr().String()
-	h, e := NewWithMachines(svc, config.Config{Listen: server.Listener.Addr().String(), ExternalOrigin: origin, DatabaseURLFile: "/unused", TLSCertFile: "/unused", TLSKeyFile: "/unused", PublicationBackendID: "seeded-local", PublicationBackendSHA256: strings.Repeat("a", 64), PublicationBackendScope: "local"}, nil, machines.NewStore(db))
+	h, e := NewWithMachines(svc, recoveryBrowserConfig(t, server.Listener.Addr().String(), origin), nil, machines.NewStore(db))
 	if e != nil {
 		t.Fatal("fixture handler failed")
 	}
 
 	server.Config.Handler = h
 	server.StartTLS()
-	defer server.Close()
 	ca := filepath.Join(work, "ca.pem")
 	if e = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); e != nil {
 		t.Fatal("fixture CA write failed")
