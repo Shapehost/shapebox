@@ -4,12 +4,14 @@ ARG GO_IMAGE=golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d010
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG GO_IMAGE
 ARG REVISION
+# Each architecture needs its own runtime qualification; cross-compilation alone
+# does not establish HTTP/2 or browser correctness under CPU emulation.
 ARG TARGETARCH=amd64
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOTOOLCHAIN=local GOENV=off GOWORK=off GOMAXPROCS=2
 WORKDIR /src
 RUN printf '%s\n' "$GO_IMAGE" | grep -Eq '^.+@sha256:[0-9a-f]{64}$' \
  && printf '%s\n' "$REVISION" | grep -Eq '^[0-9a-f]{40}$' \
- && test "$TARGETARCH" = amd64 \
+ && case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac \
  && test "$(go env GOVERSION)" = go1.27.3
 COPY go.mod go.sum ./
 RUN grep -Eq '^go 1\.27\.3$' go.mod && go mod download
