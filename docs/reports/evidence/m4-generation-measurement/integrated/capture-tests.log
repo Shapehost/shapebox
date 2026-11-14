@@ -1,0 +1,12 @@
+test_baseline_required_once_and_identity_still_checked (test_generation_metrics_capture.GenerationCaptureBoundaryTests) ... ok
+test_real_fixture_hook_runs_after_restart_before_node_start (test_generation_metrics_capture.GenerationCaptureBoundaryTests) ... ok
+test_read_only_transport_and_same_process_required (test_generation_metrics_capture.GenerationCaptureTests) ... ok
+test_strict_schema_and_counter_invariants (test_generation_metrics_capture.GenerationCaptureTests) ... ok
+test_initial_deadline_is_bounded (test_generation_metrics_capture.GenerationConnectTests) ... ok
+test_initial_transients_retry_then_success_closes_failed_sockets (test_generation_metrics_capture.GenerationConnectTests) ... ok
+test_permission_read_errors_and_final_capture_never_retry (test_generation_metrics_capture.GenerationConnectTests) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.007s
+
+OK

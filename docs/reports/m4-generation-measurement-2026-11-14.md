@@ -138,3 +138,17 @@ still requires process-memory enforcement, host allocation and current-generatio
 compatibility, followed by actual managed runtime acceptance. Independent storage,
 source-unavailable second-host restore, physical power-loss persistence and product
 retention/GC remain open.
+
+## Final source integration
+
+After the frozen runtime completed, merged PR #78 and PR #79 were integrated at
+`2460948ff261d5c5df4f3195de38744fac55aade`. Final native race checks passed for
+hostruntime (8.861s), localhelper (1.681s) and nodeclient (23.937s); all seven capture
+regressions passed again. Relevant vet and a fresh Linux/AMD64 node-agent build
+passed. [Race output](evidence/m4-generation-measurement/integrated/native-race.log),
+[capture tests](evidence/m4-generation-measurement/integrated/capture-tests.log), and
+[combined source/build hashes](evidence/m4-generation-measurement/integrated/source-and-build.json)
+record this separate integration check. The integrated binary was not deployed by
+this increment: the live counter measurements remain attributed to `f3e12bc`,
+not retroactively to the later compressed-dispatch source. Fresh managed v2 work
+remains hard-denied pending memory and compatibility qualification.

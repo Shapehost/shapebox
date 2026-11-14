@@ -157,3 +157,7 @@ The supported service path uses systemd `Delegate=cpu memory pids` and the expli
 ## Managed compressed-transfer gate
 
 The [dispatch foundation](reports/m4-compressed-dispatch-foundation-2026-11-14.md) preserves v1 hashes and historical v2 recovery identities while keeping fresh managed v2 work disabled. A shared transfer slot serializes bulk publication/import work. Before enablement, qualify a finite enforced node-process memory policy, separate host memory reserve, and current-generation worker/helper compatibility. The 40 MiB publication staging reservation accounts for disk and cannot satisfy this process-memory prerequisite. Migration 26 has source/local-database acceptance only; it has not been applied to the lab VM by this increment.
+
+## Validation-cost baseline
+
+[Fresh generation validation measurement](reports/m4-generation-measurement-2026-11-14.md) passed a corrected local publication/restore run with 901 successful full validations and 2.700768806 TiB of logical reads. These are page-cache-inclusive validation reads, not physical storage I/O, and the change provides no speedup. Preserve full-byte integrity while evaluating future performance changes; retain the exact tested revision and helper lifetime. Independent storage and the original milestone gates remain open.
