@@ -15,6 +15,7 @@ import (
 )
 
 type fakeAuthority struct {
+	check                        func() error
 	consumed, attached, released int
 	host                         string
 	a                            machines.PreviewAttachment
@@ -32,6 +33,11 @@ func (f *fakeAuthority) AttachPreview(context.Context, string, string) (machines
 	return f.a, nil
 }
 func (f *fakeAuthority) CheckPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error) {
+	if f.check != nil {
+		if e := f.check(); e != nil {
+			return machines.PreviewAttachment{}, e
+		}
+	}
 	return f.a, nil
 }
 func (f *fakeAuthority) RenewPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error) {

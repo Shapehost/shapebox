@@ -66,6 +66,24 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, token, 
 		cleanup()
 		return nil, nil, err
 	}
+	// Opening and pairing can consume most of a grant's lease. Recheck current
+	// authority before returning a connection on which HTTP bytes can be sent.
+	call, end = context.WithTimeout(ctx, 4*time.Second)
+	current, checkErr := g.store.CheckPreviewAttachment(call, token, host, a.Identity.AttachmentID)
+	end()
+	if checkErr != nil || current.Identity != a.Identity || !current.ExpiresAt.Equal(a.ExpiresAt) || !time.Now().Before(current.ExpiresAt) || ctx.Err() != nil || data.Context.Err() != nil {
+		conn.Close()
+		stop()
+		stopData()
+		cleanup()
+		closeCtx, end := context.WithTimeout(context.Background(), 8*time.Second)
+		_, _, closeErr := g.broker.Call(closeCtx, a.Identity.NodeID, previewrelay.Request{Close: a.Identity.AttachmentID})
+		end()
+		if closeErr == nil {
+			release()
+		}
+		return nil, nil, errUnavailable
+	}
 	joined := make(chan struct{})
 	checked := make(chan struct{})
 	go func() {
