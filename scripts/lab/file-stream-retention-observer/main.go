@@ -207,15 +207,23 @@ func run() error {
 		return e
 	}
 	wire, _ := json.Marshal(localhelper.RuntimeExecRequest{Command: q, Grant: g})
-	binary, e := os.Executable()
+	executable, e := os.Open("/proc/self/exe")
 	if e != nil {
-		return e
+		return invalid
 	}
-	binary, e = filepath.EvalSymlinks(binary)
+	defer executable.Close()
+	st, e := executable.Stat()
 	if e != nil {
-		return e
+		return invalid
 	}
-	cmd := exec.CommandContext(ctx, binary, "--child")
+	identity, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !st.Mode().IsRegular() || identity.Uid != 0 || st.Mode().Perm()&0022 != 0 || st.Mode().Perm()&0005 != 0005 {
+		return invalid
+	}
+	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", "--child")
+	// Only the already-open executable is inherited. Key/input files have been
+	// closed, and Go marks unrelated descriptors close-on-exec.
+	cmd.ExtraFiles = []*os.File{executable}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{}}}
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Stdin = bytes.NewReader(wire)

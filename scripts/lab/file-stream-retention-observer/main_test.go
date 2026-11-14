@@ -3,9 +3,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -34,5 +40,56 @@ func TestObservationBindsPreparedAndReleasedEvidence(t *testing.T) {
 	released, _ := json.Marshal(map[string]any{"command": c, "descriptor": d, "receipt": r})
 	if _, e = parse([]byte(now.Format(time.RFC3339Nano)+"\nabsent\n"+string(prepared)+"\n"+string(released)+"\n"), in); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestDroppedChildExecutesPinnedFDThroughPrivateParent(t *testing.T) {
+	if os.Getenv("RETENTION_OBSERVER_CHILD_TEST") == "1" {
+		if os.Geteuid() != 61002 || os.Getegid() != 61002 {
+			os.Exit(12)
+		}
+		os.Stdout.WriteString("dropped-child-ok\n")
+		os.Exit(0)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("root required for real credential drop")
+	}
+	directory, e := os.MkdirTemp("/run", "retention-fd-test-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(directory)
+	self, e := os.Open("/proc/self/exe")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer self.Close()
+	path := filepath.Join(directory, "observer-test")
+	target, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0755)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = io.Copy(target, self); e != nil {
+		target.Close()
+		t.Fatal(e)
+	}
+	if e = target.Chmod(0755); e != nil {
+		t.Fatal(e)
+	}
+	target.Close()
+	executable, e := os.Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer executable.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, "/proc/self/fd/3", "-test.run=^TestDroppedChildExecutesPinnedFDThroughPrivateParent$")
+	child.ExtraFiles = []*os.File{executable}
+	child.Env = []string{"RETENTION_OBSERVER_CHILD_TEST=1"}
+	child.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{}}}
+	raw, e := child.Output()
+	if e != nil || string(raw) != "dropped-child-ok\n" {
+		t.Fatalf("fd child failed: %v", e)
 	}
 }
