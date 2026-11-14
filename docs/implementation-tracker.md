@@ -1,6 +1,6 @@
 # Implementation tracker
 
-Managed M5 vertical integration remains active: actual PostgreSQL checkpoint/cleanup checks passed four cases in 2.019s at `bba44ca`; actual Linux/XFS store collection passed race checks in 10.661s at `c44ff124` with 795 delivered source files verified. These add to the manager-only RAM-continuity proof below; installed CP/helper/node/CLI suspend/resume and complete deletion/accounting acceptance are pending. PR108 remains draft.
+Managed M5 vertical integration remains active: actual PostgreSQL checkpoint/cleanup checks passed four cases in 2.019s at `bba44ca`; actual Linux/XFS store collection passed race checks in 10.661s at `c44ff124` with 795 delivered source files verified. These add to the manager-only RAM-continuity proof below; installed attempt 3 exercised two CP/helper/node/CLI cycles and typed deletion/accounting, but final network cleanup failed. Complete normal teardown acceptance remains pending. PR108 remains draft.
 
 Current M5 integration: [manager runtime report](reports/m5-managed-checkpoint-2026-11-14.md) records actual isolated Ubuntu RAM continuation at `dcfa6131` in 47.47s, same guest process/boot with advancing in-memory counter, both disk markers, independent clock readback, exact resume replay and final process exit. CP/helper/CLI and fleet/recovery integration remain in progress; final verification matched 771 source files, source/successor exit and unchanged current parent seven containers/54 running services/firewall, with artifacts retained. Earlier failures and maintenance cleanup remain distinct. Full M5 and M0–M7 are not complete.
 
@@ -111,7 +111,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | M2: Linux management | 2–3 weeks | M1 | IN_PROGRESS — bounded preparation | Root integrator + swarm | Automatic lifecycle, cold restart, running deletion, two restricted-network peers, browser/CLI and SSE passed scoped acceptance; general profiles and two-host exit gate remain open |
 | M3: browser/persistence | 2–3 weeks | M2 | IN_PROGRESS — helper foundation | Root integrator + swarm | PR #44 helper and PR #45 authenticated execution merged; files/PTY/desktop exit gates remain open |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | IN_PROGRESS — bounded local acceptance | Root integrator + swarm | Local paired snapshots/forks and local S3 contract verified; source-unavailable second-host exit remains open |
-| M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | Not started | Unassigned | Pending |
+| M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | IN_PROGRESS | Root integrator + agents | Two installed signed cycles and typed deletion observed; normal final network cleanup failed; fault gates open |
 | M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | Not started | Unassigned | Pending |
 | M7: multi-tenant beta | 4–6 weeks | M1–M6 | Not started | Unassigned | Pending |
 
