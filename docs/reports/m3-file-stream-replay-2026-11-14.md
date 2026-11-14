@@ -1,11 +1,12 @@
 # M3 prepared GET spool replay — 14 November 2026
 
-This is a pending implementation and acceptance report for the isolated
-`codex/file-stream-replay` branch. No new live replay result is claimed. The separate natural-retention increment merged as PR #96 at
-`5bf94096e9fb4acaddc8a4fd80e67afd099c105b`; its successful outcome is not evidence
-for this replay slice.
+Bounded prepared-GET replay acceptance passed `service-split-a4254f0a3994`
+in 533.747123 seconds with normal cleanup. Runtime source was `a15d66e`; the
+branch was subsequently rebased onto `5bf9409` at `1d3cb8c`, and all 867 source
+entries remained identical to the delivered manifest. Full M3-02/M0–M7 remains
+open; this proves full prepared-spool replay, not byte-offset resume.
 
-## Required behavior and observations
+## Acceptance behavior and observations
 
 Prepare a GET from known guest source bytes and retain the exact transfer,
 command and descriptor identities. Interrupt a real download after observing a
@@ -63,15 +64,28 @@ tests passing in 0.322 seconds. The [source inventory](evidence/m3-file-stream-r
 contains 867 entries. Original normalized delivery digest:
 `a24832bb9c9a75b0ada038688f2d5868d0e6b6f639579f13e9b152c15c2cbc52`;
 archived JSON serialization digest: `7493adc6c2946a0f8531562bea3d9f94a8f1f7595dbb7b52efa6966d9dc8b72b`.
-These are source/build checks only. No replay microVM runtime, normal cleanup or
-parent preservation outcome is yet claimed.
+These are source/build checks only. The subsequent runtime and cleanup outcome is recorded below.
 
-## Active replay runtime attempt 1
+## Final replay runtime attempt 1
 
-Run `service-split-a4254f0a3994` is active at product source `a15d66e` from
-`/opt/agents-cloud-lab/file-stream-replay-runtime-07565a9165a4`. Its delivery
-inventory contains 867 entries with normalized digest
-`a24832bb9c9a75b0ada038688f2d5868d0e6b6f639579f13e9b152c15c2cbc52`.
-Root observed two microVMs booted at `2026-11-14T14:35:53Z`; that is setup
-progress only. Replay hashes, cleanup and final preservation remain pending.
-No rebase or source mutation is authorized during this frozen run.
+[Final evidence](evidence/m3-file-stream-replay/final-evidence.json) records
+`service-split-a4254f0a3994`, 533.747123 seconds, `passed:true` and
+`cleanup_verified:true`. A 2 MiB prepared spool was interrupted after 65536
+payload bytes. The original source was changed and independently verified, then
+two full replays of the same transfer returned original spool SHA-256
+`5b766f6d76a999636fd93b4e039d5a32187f84a19c0950449f0c721da0223914`.
+Spool identity stayed unchanged. A competing admission received 409 while the
+spool held capacity; explicit Release succeeded and a fresh spool captured the
+changed source. Cold compatibility and normal lifecycle cleanup passed.
+
+All 867 source entries matched normalized delivery manifest
+`a24832bb9c9a75b0ada038688f2d5868d0e6b6f639579f13e9b152c15c2cbc52`, including
+verification after the documentation/base rebase. Forwarding was restored to 0
+and no owned network namespaces remained. Actual current
+[before](evidence/m3-file-stream-replay/parent-before.json) and
+[after](evidence/m3-file-stream-replay/parent-after.json) parent containers,
+services and firewall matched ([comparison](evidence/m3-file-stream-replay/parent-comparison.json));
+historical embedded baseline flags were not substituted for this comparison.
+
+This bounded case does not qualify arbitrary crash/reboot replay, atomic source
+capture, byte-offset resume, all malformed journals or complete M3-02/M0–M7.
