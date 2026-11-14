@@ -1,0 +1,322 @@
+{"source_files": 21, "matched": true}
+=== RUN   TestCompressedMemoryMeasurement
+    compressed_memory_test.go:22: opt-in memory observation
+--- SKIP: TestCompressedMemoryMeasurement (0.00s)
+=== RUN   TestCompressedPinnedGoldenAndFallback
+--- PASS: TestCompressedPinnedGoldenAndFallback (0.00s)
+=== RUN   TestCompressedDecodeIntegrityBoundaries
+=== RUN   TestCompressedDecodeIntegrityBoundaries/encoded-hash
+=== RUN   TestCompressedDecodeIntegrityBoundaries/decoded-hash
+=== RUN   TestCompressedDecodeIntegrityBoundaries/truncated
+=== RUN   TestCompressedDecodeIntegrityBoundaries/trailer
+=== RUN   TestCompressedDecodeIntegrityBoundaries/trailing
+=== RUN   TestCompressedDecodeIntegrityBoundaries/second-member
+=== RUN   TestCompressedDecodeIntegrityBoundaries/expansion
+=== RUN   TestCompressedDecodeIntegrityBoundaries/short-output
+=== RUN   TestCompressedDecodeIntegrityBoundaries/oversized-object
+--- PASS: TestCompressedDecodeIntegrityBoundaries (0.01s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/encoded-hash (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/decoded-hash (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/truncated (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/trailer (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/trailing (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/second-member (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/expansion (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/short-output (0.00s)
+    --- PASS: TestCompressedDecodeIntegrityBoundaries/oversized-object (0.00s)
+=== RUN   TestCompressedManifestRoundTripAndLegacyCompatibility
+--- PASS: TestCompressedManifestRoundTripAndLegacyCompatibility (0.23s)
+=== RUN   TestCompressedCancellationDuringReadAndEncode
+--- PASS: TestCompressedCancellationDuringReadAndEncode (0.00s)
+=== RUN   TestCanonicalRoundTripAndIdentityBinding
+--- PASS: TestCanonicalRoundTripAndIdentityBinding (0.03s)
+=== RUN   TestValidateRejectsInvalidMaps
+=== RUN   TestValidateRejectsInvalidMaps/missing_extent
+=== RUN   TestValidateRejectsInvalidMaps/extra_extent
+=== RUN   TestValidateRejectsInvalidMaps/overflow_length
+=== RUN   TestValidateRejectsInvalidMaps/long_final
+=== RUN   TestValidateRejectsInvalidMaps/swapped_role
+=== RUN   TestValidateRejectsInvalidMaps/encoding
+=== RUN   TestValidateRejectsInvalidMaps/raw_digest
+=== RUN   TestValidateRejectsInvalidMaps/chunking
+=== RUN   TestValidateRejectsInvalidMaps/negative_data
+=== RUN   TestValidateRejectsInvalidMaps/overflow_offset
+=== RUN   TestValidateRejectsInvalidMaps/zero_digest
+=== RUN   TestValidateRejectsInvalidMaps/disk_digest
+=== RUN   TestValidateRejectsInvalidMaps/version
+=== RUN   TestValidateRejectsInvalidMaps/project_URL
+=== RUN   TestValidateRejectsInvalidMaps/project_long
+=== RUN   TestValidateRejectsInvalidMaps/snapshot
+=== RUN   TestValidateRejectsInvalidMaps/empty_root
+=== RUN   TestValidateRejectsInvalidMaps/overflow
+=== RUN   TestValidateRejectsInvalidMaps/combined_size
+=== RUN   TestValidateRejectsInvalidMaps/empty_extent
+=== RUN   TestValidateRejectsInvalidMaps/zero_encoded_raw
+=== RUN   TestValidateRejectsInvalidMaps/format
+=== RUN   TestValidateRejectsInvalidMaps/project_path
+=== RUN   TestValidateRejectsInvalidMaps/source_digest
+=== RUN   TestValidateRejectsInvalidMaps/gap
+=== RUN   TestValidateRejectsInvalidMaps/overlap
+=== RUN   TestValidateRejectsInvalidMaps/negative_offset
+=== RUN   TestValidateRejectsInvalidMaps/short_nonfinal
+--- PASS: TestValidateRejectsInvalidMaps (0.08s)
+    --- PASS: TestValidateRejectsInvalidMaps/missing_extent (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/extra_extent (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/overflow_length (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/long_final (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/swapped_role (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/encoding (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/raw_digest (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/chunking (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/negative_data (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/overflow_offset (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/zero_digest (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/disk_digest (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/version (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/project_URL (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/project_long (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/snapshot (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/empty_root (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/overflow (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/combined_size (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/empty_extent (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/zero_encoded_raw (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/format (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/project_path (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/source_digest (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/gap (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/overlap (0.01s)
+    --- PASS: TestValidateRejectsInvalidMaps/negative_offset (0.00s)
+    --- PASS: TestValidateRejectsInvalidMaps/short_nonfinal (0.00s)
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/too_large
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/null_root
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/unknown
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/duplicate_nested
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/case_alias
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/null_zero_field
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/truncated
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/deep
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/duplicate_identity
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/missing_zero_field
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/trailing
+=== RUN   TestDecodeRejectsAmbiguousAndUnboundedJSON/float
+--- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON (0.30s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/too_large (0.24s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/null_root (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/unknown (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/duplicate_nested (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/case_alias (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/null_zero_field (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/truncated (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/deep (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/duplicate_identity (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/missing_zero_field (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/trailing (0.00s)
+    --- PASS: TestDecodeRejectsAmbiguousAndUnboundedJSON/float (0.00s)
+=== RUN   TestMaximumCoverageAndDescriptorBound
+--- PASS: TestMaximumCoverageAndDescriptorBound (1.86s)
+=== RUN   TestScanReconstructSparseEquivalentBytes
+--- PASS: TestScanReconstructSparseEquivalentBytes (0.12s)
+=== RUN   TestScanRejectsWrongSourceAndCancellation
+=== RUN   TestScanRejectsWrongSourceAndCancellation/root_digest
+=== RUN   TestScanRejectsWrongSourceAndCancellation/data_digest
+=== RUN   TestScanRejectsWrongSourceAndCancellation/root_short
+=== RUN   TestScanRejectsWrongSourceAndCancellation/root_extra
+=== RUN   TestScanRejectsWrongSourceAndCancellation/data_short
+=== RUN   TestScanRejectsWrongSourceAndCancellation/callback_error
+=== RUN   TestScanRejectsWrongSourceAndCancellation/canceled
+=== RUN   TestScanRejectsWrongSourceAndCancellation/cancel_callback
+--- PASS: TestScanRejectsWrongSourceAndCancellation (0.25s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/root_digest (0.03s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/data_digest (0.04s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/root_short (0.03s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/root_extra (0.04s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/data_short (0.03s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/callback_error (0.03s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/canceled (0.00s)
+    --- PASS: TestScanRejectsWrongSourceAndCancellation/cancel_callback (0.03s)
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/missing
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/corrupt
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/short
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/extra
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/full_digest
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/invalid_map
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/short_write
+=== RUN   TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/cancel_fetch
+--- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest (0.51s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/missing (0.05s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/corrupt (0.06s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/short (0.06s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/extra (0.08s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/full_digest (0.09s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/invalid_map (0.05s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/short_write (0.07s)
+    --- PASS: TestReconstructRejectsMissingCorruptShortExtraAndFullDigest/cancel_fetch (0.05s)
+=== RUN   TestInvalidManifestAndCanceledContextPerformNoIO
+--- PASS: TestInvalidManifestAndCanceledContextPerformNoIO (0.04s)
+=== RUN   TestChunkReaderBoundsNoProgressAndLength
+--- PASS: TestChunkReaderBoundsNoProgressAndLength (0.00s)
+=== RUN   TestChunkReaderPreservesCancellationDuringRead
+--- PASS: TestChunkReaderPreservesCancellationDuringRead (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/snapshotexport	4.447s
+=== RUN   TestPublishManifestLastReplayVerifyAndRestore
+--- PASS: TestPublishManifestLastReplayVerifyAndRestore (0.01s)
+=== RUN   TestAmbiguousPutReconcilesSameIdentity
+--- PASS: TestAmbiguousPutReconcilesSameIdentity (0.00s)
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/chunk_before_put
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/manifest_before_put
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/root_digest
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/data_digest
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_extra
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_short
+--- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest (0.01s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/chunk_before_put (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/manifest_before_put (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/root_digest (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/data_digest (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_extra (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_short (0.00s)
+=== RUN   TestExistingCorruptChunkCannotBeOverwritten
+--- PASS: TestExistingCorruptChunkCannotBeOverwritten (0.00s)
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/missing
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/short
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/corrupt
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/oversized
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/full_disk
+--- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly (0.01s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/missing (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/short (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/corrupt (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/oversized (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/full_disk (0.00s)
+=== RUN   TestManifestConflictBindingsAndCanonicalBytes
+--- PASS: TestManifestConflictBindingsAndCanonicalBytes (0.00s)
+=== RUN   TestConcurrentExactReplayIsIdempotent
+--- PASS: TestConcurrentExactReplayIsIdempotent (0.01s)
+=== RUN   TestCanceledAndInvalidRequestsHaveNoBackendEffects
+--- PASS: TestCanceledAndInvalidRequestsHaveNoBackendEffects (0.00s)
+=== RUN   TestCancellationAfterPutRetainsSameIdentityForRetry
+--- PASS: TestCancellationAfterPutRetainsSameIdentityForRetry (0.00s)
+=== RUN   TestBackendReadbackIsLengthBoundedAndCloses
+--- PASS: TestBackendReadbackIsLengthBoundedAndCloses (0.23s)
+=== RUN   TestReadOnlyOperationsNeverPut
+--- PASS: TestReadOnlyOperationsNeverPut (0.01s)
+=== RUN   TestPinnedRestoreRejectsWrongManifestBeforeAnyWrite
+--- PASS: TestPinnedRestoreRejectsWrongManifestBeforeAnyWrite (0.01s)
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/changed_manifest
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/corrupt_chunk
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/missing_chunk
+--- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk (0.03s)
+    --- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/changed_manifest (0.00s)
+    --- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/corrupt_chunk (0.00s)
+    --- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/missing_chunk (0.02s)
+=== RUN   TestVersionedV2RoundTripStableLocatorAndV1Compatibility
+--- PASS: TestVersionedV2RoundTripStableLocatorAndV1Compatibility (0.02s)
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_pin
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_version
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/unknown_version
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/changed_manifest
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/corrupt_chunk
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/missing_chunk
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/trailing_chunk
+--- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead (0.04s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_pin (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_version (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/unknown_version (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/changed_manifest (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/corrupt_chunk (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/missing_chunk (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/trailing_chunk (0.01s)
+=== RUN   TestPublishV2AmbiguousPutAndReadbackCorruption
+--- PASS: TestPublishV2AmbiguousPutAndReadbackCorruption (0.02s)
+=== RUN   TestPublishV2UnsupportedProfileNoIOAndNoAlternateLocator
+--- PASS: TestPublishV2UnsupportedProfileNoIOAndNoAlternateLocator (0.00s)
+=== RUN   TestVersionedRestoreRejectsDecodedDigestDespiteValidStoredObject
+--- PASS: TestVersionedRestoreRejectsDecodedDigestDespiteValidStoredObject (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/snapshotpublication	1.440s
+=== RUN   TestGzipSDKStoredDigestConditionalPutAndReadback
+--- PASS: TestGzipSDKStoredDigestConditionalPutAndReadback (0.00s)
+=== RUN   TestGzipInvalidKeysSizesAndDigestsNeverReachSDK
+--- PASS: TestGzipInvalidKeysSizesAndDigestsNeverReachSDK (0.00s)
+=== RUN   TestGzipOpenUsesSameEightMiBBoundAndCloses
+--- PASS: TestGzipOpenUsesSameEightMiBBoundAndCloses (0.00s)
+=== RUN   TestSDKPublicationAmbiguousWriteAndRestore
+--- PASS: TestSDKPublicationAmbiguousWriteAndRestore (0.28s)
+=== RUN   TestSDKImmutablePutReadbackAndNotFound
+--- PASS: TestSDKImmutablePutReadbackAndNotFound (0.00s)
+=== RUN   TestSDKManifestConflictNeverOverwrites
+--- PASS: TestSDKManifestConflictNeverOverwrites (0.00s)
+=== RUN   TestSDKNoRedirectAndNoAutomaticRetry
+--- PASS: TestSDKNoRedirectAndNoAutomaticRetry (0.00s)
+=== RUN   TestSDKServiceErrorSanitizedAndBounded
+--- PASS: TestSDKServiceErrorSanitizedAndBounded (0.00s)
+=== RUN   TestConfigRejectsUntrustedAddressing
+--- PASS: TestConfigRejectsUntrustedAddressing (0.00s)
+=== RUN   TestInvalidRequestsNeverReachSDK
+--- PASS: TestInvalidRequestsNeverReachSDK (0.00s)
+=== RUN   TestOpenBoundsLengthAndClosesFailures
+--- PASS: TestOpenBoundsLengthAndClosesFailures (0.00s)
+=== RUN   TestSDKRequestDeadline
+--- PASS: TestSDKRequestDeadline (0.10s)
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length-65636
+--- PASS: TestSDKControlResponsesBoundedBeforeDeserialization (0.01s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length-65636 (0.00s)
+=== RUN   TestControlResponseTransportPreservesStreamingGET
+--- PASS: TestControlResponseTransportPreservesStreamingGET (0.00s)
+=== RUN   TestControlResponseReadFailureClosesAndSanitizes
+--- PASS: TestControlResponseReadFailureClosesAndSanitizes (0.00s)
+=== RUN   TestControlResponseBoundOverActualHTTP
+=== RUN   TestControlResponseBoundOverActualHTTP/false
+=== RUN   TestControlResponseBoundOverActualHTTP/true
+--- PASS: TestControlResponseBoundOverActualHTTP (0.00s)
+    --- PASS: TestControlResponseBoundOverActualHTTP/false (0.00s)
+    --- PASS: TestControlResponseBoundOverActualHTTP/true (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/snapshotstore	1.422s
+=== RUN   TestCompressedOwnedPlanIsDeterministicAndDisjoint
+--- PASS: TestCompressedOwnedPlanIsDeterministicAndDisjoint (3.82s)
+=== RUN   TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO
+--- PASS: TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO (0.00s)
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/altered-key
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/partial
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/symlink
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/hardlink
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/public-mode
+--- PASS: TestCompressedProtectedRecordReplayAndFailClosed (11.34s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/altered-key (3.77s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/partial (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/symlink (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/hardlink (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/public-mode (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/cmd/lab-storage-contract	16.191s
+3db8491b04912a5ca983c73cd86953b1700fca54cf5f6b6ed6398e2f4188c633  /opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/lab-storage-contract
+

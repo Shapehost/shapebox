@@ -1,0 +1,247 @@
+{
+  "reports": {
+    "verify.json": "{\"version\":2,\"scope\":\"local_storage_compressed_v2_contract_only\",\"mode\":\"verify\",\"run_id\":\"186cf716dd6e847b8b2a683652ae7e2e\",\"passed\":true,\"checks\":{\"logical_reservation_basis_unchanged_no_cp_mutation\":true,\"mixed_raw_zero_gzip\":true,\"pinned_v1_v2_exact_pair_restore\":true,\"private_owned_plan_persisted_before_writes\":true},\"owned_object_count\":8,\"seconds\":0.523012717}\n",
+    "prepare-resource.txt": "\tCommand being timed: \"/opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/lab-storage-contract --compressed-v2 --mode prepare --record /opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/record.json\"\n\tUser time (seconds): 0.91\n\tSystem time (seconds): 0.21\n\tPercent of CPU this job got: 95%\n\tElapsed (wall clock) time (h:mm:ss or m:ss): 0:01.18\n\tAverage shared text size (kbytes): 0\n\tAverage unshared data size (kbytes): 0\n\tAverage stack size (kbytes): 0\n\tAverage total size (kbytes): 0\n\tMaximum resident set size (kbytes): 109676\n\tAverage resident set size (kbytes): 0\n\tMajor (requiring I/O) page faults: 0\n\tMinor (reclaiming a frame) page faults: 126927\n\tVoluntary context switches: 1827\n\tInvoluntary context switches: 146\n\tSwaps: 0\n\tFile system inputs: 0\n\tFile system outputs: 16\n\tSocket messages sent: 0\n\tSocket messages received: 0\n\tSignals delivered: 0\n\tPage size (bytes): 4096\n\tExit status: 0\n",
+    "cleanup.json": "{\"version\":2,\"scope\":\"local_storage_compressed_v2_contract_only\",\"mode\":\"cleanup\",\"run_id\":\"186cf716dd6e847b8b2a683652ae7e2e\",\"passed\":true,\"checks\":{\"all_exact_owned_keys_absent\":true,\"cleanup_started\":true},\"owned_object_count\":8,\"seconds\":0.298144977}\n",
+    "summary.json": "[\n  {\n    \"mode\": \"prepare\",\n    \"exit_code\": 0,\n    \"report\": {\n      \"version\": 2,\n      \"scope\": \"local_storage_compressed_v2_contract_only\",\n      \"mode\": \"prepare\",\n      \"run_id\": \"186cf716dd6e847b8b2a683652ae7e2e\",\n      \"passed\": true,\n      \"checks\": {\n        \"logical_reservation_basis_unchanged_no_cp_mutation\": true,\n        \"mixed_raw_zero_gzip\": true,\n        \"pinned_v1_v2_exact_pair_restore\": true,\n        \"private_owned_plan_persisted_before_writes\": true\n      },\n      \"owned_object_count\": 8,\n      \"seconds\": 1.180720337\n    }\n  },\n  {\n    \"mode\": \"verify\",\n    \"exit_code\": 0,\n    \"report\": {\n      \"version\": 2,\n      \"scope\": \"local_storage_compressed_v2_contract_only\",\n      \"mode\": \"verify\",\n      \"run_id\": \"186cf716dd6e847b8b2a683652ae7e2e\",\n      \"passed\": true,\n      \"checks\": {\n        \"logical_reservation_basis_unchanged_no_cp_mutation\": true,\n        \"mixed_raw_zero_gzip\": true,\n        \"pinned_v1_v2_exact_pair_restore\": true,\n        \"private_owned_plan_persisted_before_writes\": true\n      },\n      \"owned_object_count\": 8,\n      \"seconds\": 0.523012717\n    }\n  },\n  {\n    \"mode\": \"negative\",\n    \"exit_code\": 0,\n    \"report\": {\n      \"version\": 2,\n      \"scope\": \"local_storage_compressed_v2_contract_only\",\n      \"mode\": \"negative\",\n      \"run_id\": \"186cf716dd6e847b8b2a683652ae7e2e\",\n      \"passed\": true,\n      \"checks\": {\n        \"corrupt_gzip_rejected\": true,\n        \"injected_success_reply_loss_readback_verified\": true,\n        \"logical_reservation_basis_unchanged_no_cp_mutation\": true,\n        \"missing_gzip_rejected\": true,\n        \"mixed_raw_zero_gzip\": true,\n        \"pinned_v1_v2_exact_pair_restore\": true,\n        \"private_owned_plan_persisted_before_writes\": true,\n        \"wrong_pin_before_writes\": true\n      },\n      \"owned_object_count\": 8,\n      \"seconds\": 1.10997734\n    }\n  },\n  {\n    \"mode\": \"cleanup\",\n    \"exit_code\": 0,\n    \"report\": {\n      \"version\": 2,\n      \"scope\": \"local_storage_compressed_v2_contract_only\",\n      \"mode\": \"cleanup\",\n      \"run_id\": \"186cf716dd6e847b8b2a683652ae7e2e\",\n      \"passed\": true,\n      \"checks\": {\n        \"all_exact_owned_keys_absent\": true,\n        \"cleanup_started\": true\n      },\n      \"owned_object_count\": 8,\n      \"seconds\": 0.298144977\n    }\n  }\n]\n",
+    "negative-resource.txt": "\tCommand being timed: \"/opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/lab-storage-contract --compressed-v2 --mode negative --record /opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/record.json\"\n\tUser time (seconds): 0.93\n\tSystem time (seconds): 0.20\n\tPercent of CPU this job got: 102%\n\tElapsed (wall clock) time (h:mm:ss or m:ss): 0:01.11\n\tAverage shared text size (kbytes): 0\n\tAverage unshared data size (kbytes): 0\n\tAverage stack size (kbytes): 0\n\tAverage total size (kbytes): 0\n\tMaximum resident set size (kbytes): 125432\n\tAverage resident set size (kbytes): 0\n\tMajor (requiring I/O) page faults: 0\n\tMinor (reclaiming a frame) page faults: 140377\n\tVoluntary context switches: 1613\n\tInvoluntary context switches: 230\n\tSwaps: 0\n\tFile system inputs: 0\n\tFile system outputs: 8\n\tSocket messages sent: 0\n\tSocket messages received: 0\n\tSignals delivered: 0\n\tPage size (bytes): 4096\n\tExit status: 0\n",
+    "prepare.json": "{\"version\":2,\"scope\":\"local_storage_compressed_v2_contract_only\",\"mode\":\"prepare\",\"run_id\":\"186cf716dd6e847b8b2a683652ae7e2e\",\"passed\":true,\"checks\":{\"logical_reservation_basis_unchanged_no_cp_mutation\":true,\"mixed_raw_zero_gzip\":true,\"pinned_v1_v2_exact_pair_restore\":true,\"private_owned_plan_persisted_before_writes\":true},\"owned_object_count\":8,\"seconds\":1.180720337}\n",
+    "negative.json": "{\"version\":2,\"scope\":\"local_storage_compressed_v2_contract_only\",\"mode\":\"negative\",\"run_id\":\"186cf716dd6e847b8b2a683652ae7e2e\",\"passed\":true,\"checks\":{\"corrupt_gzip_rejected\":true,\"injected_success_reply_loss_readback_verified\":true,\"logical_reservation_basis_unchanged_no_cp_mutation\":true,\"missing_gzip_rejected\":true,\"mixed_raw_zero_gzip\":true,\"pinned_v1_v2_exact_pair_restore\":true,\"private_owned_plan_persisted_before_writes\":true,\"wrong_pin_before_writes\":true},\"owned_object_count\":8,\"seconds\":1.10997734}\n",
+    "cleanup-resource.txt": "\tCommand being timed: \"/opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/lab-storage-contract --compressed-v2 --mode cleanup --record /opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/record.json\"\n\tUser time (seconds): 0.26\n\tSystem time (seconds): 0.04\n\tPercent of CPU this job got: 103%\n\tElapsed (wall clock) time (h:mm:ss or m:ss): 0:00.30\n\tAverage shared text size (kbytes): 0\n\tAverage unshared data size (kbytes): 0\n\tAverage stack size (kbytes): 0\n\tAverage total size (kbytes): 0\n\tMaximum resident set size (kbytes): 87048\n\tAverage resident set size (kbytes): 0\n\tMajor (requiring I/O) page faults: 0\n\tMinor (reclaiming a frame) page faults: 37440\n\tVoluntary context switches: 470\n\tInvoluntary context switches: 47\n\tSwaps: 0\n\tFile system inputs: 0\n\tFile system outputs: 8\n\tSocket messages sent: 0\n\tSocket messages received: 0\n\tSignals delivered: 0\n\tPage size (bytes): 4096\n\tExit status: 0\n",
+    "verify-resource.txt": "\tCommand being timed: \"/opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/lab-storage-contract --compressed-v2 --mode verify --record /opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/record.json\"\n\tUser time (seconds): 0.45\n\tSystem time (seconds): 0.09\n\tPercent of CPU this job got: 104%\n\tElapsed (wall clock) time (h:mm:ss or m:ss): 0:00.53\n\tAverage shared text size (kbytes): 0\n\tAverage unshared data size (kbytes): 0\n\tAverage stack size (kbytes): 0\n\tAverage total size (kbytes): 0\n\tMaximum resident set size (kbytes): 100600\n\tAverage resident set size (kbytes): 0\n\tMajor (requiring I/O) page faults: 0\n\tMinor (reclaiming a frame) page faults: 68680\n\tVoluntary context switches: 834\n\tInvoluntary context switches: 52\n\tSwaps: 0\n\tFile system inputs: 0\n\tFile system outputs: 8\n\tSocket messages sent: 0\n\tSocket messages received: 0\n\tSignals delivered: 0\n\tPage size (bytes): 4096\n\tExit status: 0\n"
+  },
+  "record": {
+    "version": 2,
+    "mode": "compressed-v2",
+    "run_id": "186cf716dd6e847b8b2a683652ae7e2e",
+    "encoder_profile": "gzip-best-speed-go1.27.3-profile1",
+    "publications": [
+      {
+        "version": 1,
+        "id": "082abacf0acd8ae349ad509af6b86e76",
+        "source": {
+          "ProjectID": "lab-contract-v2-positive",
+          "SnapshotID": "b6f4ee518d8ab0c9855ed65173be226d",
+          "SourceManifestSHA256": "6fee76fbdae03ce0386420881b57772f0a1485db07281d4c5440e8986cac751f",
+          "Root": {
+            "Bytes": 16777216,
+            "SHA256": "0ebe8ba7c694d517d19cb829d1ef4b1f52aa85ceeb15150a582123ae08fd6234"
+          },
+          "Data": {
+            "Bytes": 8388608,
+            "SHA256": "96b289ee006ebe0890c7cbabb7129766ae820308175553ff55c1f4656bc8373a"
+          }
+        },
+        "manifest_sha256": "be59726bc9283a45b07e0bec201b71780f92195fa8f66c97fee7147fa09b38f1"
+      },
+      {
+        "version": 2,
+        "id": "a29561c131bdee3bb5c38e2be48d302f",
+        "source": {
+          "ProjectID": "lab-contract-v2-positive",
+          "SnapshotID": "b6f4ee518d8ab0c9855ed65173be226d",
+          "SourceManifestSHA256": "6fee76fbdae03ce0386420881b57772f0a1485db07281d4c5440e8986cac751f",
+          "Root": {
+            "Bytes": 16777216,
+            "SHA256": "0ebe8ba7c694d517d19cb829d1ef4b1f52aa85ceeb15150a582123ae08fd6234"
+          },
+          "Data": {
+            "Bytes": 8388608,
+            "SHA256": "96b289ee006ebe0890c7cbabb7129766ae820308175553ff55c1f4656bc8373a"
+          }
+        },
+        "manifest_sha256": "f0769625012e2caf43a4a85e4d5b90d0644eb90834909777b9e92107056dd6a4"
+      },
+      {
+        "version": 2,
+        "id": "c4e65406c5373fd82157e7f4d0963430",
+        "source": {
+          "ProjectID": "lab-contract-v2-negative",
+          "SnapshotID": "b597ee82e22764a701dc6955d6ed0d2b",
+          "SourceManifestSHA256": "b91a07c4895a2986a2e1b1c0a5cadce51ddf298ac9b8559b1efdfac28224d158",
+          "Root": {
+            "Bytes": 16777216,
+            "SHA256": "0ebe8ba7c694d517d19cb829d1ef4b1f52aa85ceeb15150a582123ae08fd6234"
+          },
+          "Data": {
+            "Bytes": 8388608,
+            "SHA256": "96b289ee006ebe0890c7cbabb7129766ae820308175553ff55c1f4656bc8373a"
+          }
+        },
+        "manifest_sha256": "8abfe17a5345f9356ce7bcfb2514b35c6139d6dcc3515cf75a38a8623e2f7354"
+      }
+    ],
+    "owned_keys": [
+      "projects/lab-contract-v2-negative/chunks/gzip/7aacb65656f9e26b82a05454bc3ebd3fa48e453e0ae1cfdbca797a37721e03c0",
+      "projects/lab-contract-v2-negative/chunks/raw/96b289ee006ebe0890c7cbabb7129766ae820308175553ff55c1f4656bc8373a",
+      "projects/lab-contract-v2-negative/publications/c4e65406c5373fd82157e7f4d0963430/manifest-v1.json",
+      "projects/lab-contract-v2-positive/chunks/gzip/7aacb65656f9e26b82a05454bc3ebd3fa48e453e0ae1cfdbca797a37721e03c0",
+      "projects/lab-contract-v2-positive/chunks/raw/96b289ee006ebe0890c7cbabb7129766ae820308175553ff55c1f4656bc8373a",
+      "projects/lab-contract-v2-positive/chunks/raw/e10ffdc64aa36d6247abc9034980b8bec8a5799dd66736e6462bf1553bdea5fa",
+      "projects/lab-contract-v2-positive/publications/082abacf0acd8ae349ad509af6b86e76/manifest-v1.json",
+      "projects/lab-contract-v2-positive/publications/a29561c131bdee3bb5c38e2be48d302f/manifest-v1.json"
+    ]
+  },
+  "source_files": 21,
+  "source_mismatches": [],
+  "binary_sha256": "3db8491b04912a5ca983c73cd86953b1700fca54cf5f6b6ed6398e2f4188c633",
+  "network": {
+    "interfaces": [
+      {
+        "ifindex": 1,
+        "ifname": "lo",
+        "address": "00:00:00:00:00:00",
+        "addresses": [
+          {
+            "family": "inet",
+            "local": "127.0.0.1",
+            "prefixlen": 8
+          },
+          {
+            "family": "inet6",
+            "local": "::1",
+            "prefixlen": 128
+          }
+        ]
+      },
+      {
+        "ifindex": 2,
+        "ifname": "enp1s0",
+        "address": "52:54:00:a7:bb:c7",
+        "addresses": [
+          {
+            "family": "inet",
+            "local": "192.168.122.124",
+            "prefixlen": 24
+          },
+          {
+            "family": "inet6",
+            "local": "fe80::5054:ff:fea7:bbc7",
+            "prefixlen": 64
+          }
+        ]
+      }
+    ],
+    "routes": [
+      {
+        "dst": "default",
+        "gateway": "192.168.122.1",
+        "dev": "enp1s0",
+        "protocol": "dhcp",
+        "prefsrc": "192.168.122.124",
+        "metric": 100,
+        "flags": []
+      },
+      {
+        "dst": "192.168.122.0/24",
+        "dev": "enp1s0",
+        "protocol": "kernel",
+        "scope": "link",
+        "prefsrc": "192.168.122.124",
+        "metric": 100,
+        "flags": []
+      },
+      {
+        "dst": "192.168.122.1",
+        "dev": "enp1s0",
+        "protocol": "dhcp",
+        "scope": "link",
+        "prefsrc": "192.168.122.124",
+        "metric": 100,
+        "flags": []
+      },
+      {
+        "type": "local",
+        "dst": "127.0.0.0/8",
+        "dev": "lo",
+        "table": "local",
+        "protocol": "kernel",
+        "scope": "host",
+        "prefsrc": "127.0.0.1",
+        "flags": []
+      },
+      {
+        "type": "local",
+        "dst": "127.0.0.1",
+        "dev": "lo",
+        "table": "local",
+        "protocol": "kernel",
+        "scope": "host",
+        "prefsrc": "127.0.0.1",
+        "flags": []
+      },
+      {
+        "type": "broadcast",
+        "dst": "127.255.255.255",
+        "dev": "lo",
+        "table": "local",
+        "protocol": "kernel",
+        "scope": "link",
+        "prefsrc": "127.0.0.1",
+        "flags": []
+      },
+      {
+        "type": "local",
+        "dst": "192.168.122.124",
+        "dev": "enp1s0",
+        "table": "local",
+        "protocol": "kernel",
+        "scope": "host",
+        "prefsrc": "192.168.122.124",
+        "flags": []
+      },
+      {
+        "type": "broadcast",
+        "dst": "192.168.122.255",
+        "dev": "enp1s0",
+        "table": "local",
+        "protocol": "kernel",
+        "scope": "link",
+        "prefsrc": "192.168.122.124",
+        "flags": []
+      },
+      {
+        "dst": "fe80::/64",
+        "dev": "enp1s0",
+        "protocol": "kernel",
+        "metric": 256,
+        "flags": [],
+        "pref": "medium"
+      },
+      {
+        "type": "local",
+        "dst": "::1",
+        "dev": "lo",
+        "table": "local",
+        "protocol": "kernel",
+        "metric": 0,
+        "flags": [],
+        "pref": "medium"
+      },
+      {
+        "type": "local",
+        "dst": "fe80::5054:ff:fea7:bbc7",
+        "dev": "enp1s0",
+        "table": "local",
+        "protocol": "kernel",
+        "metric": 0,
+        "flags": [],
+        "pref": "medium"
+      },
+      {
+        "type": "multicast",
+        "dst": "ff00::/8",
+        "dev": "enp1s0",
+        "table": "local",
+        "protocol": "kernel",
+        "metric": 256,
+        "flags": [],
+        "pref": "medium"
+      }
+    ],
+    "firewall": {
+      "nftables": []
+    },
+    "forwarding": "1"
+  }
+}
