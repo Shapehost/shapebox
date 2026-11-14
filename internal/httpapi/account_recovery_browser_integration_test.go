@@ -9,9 +9,13 @@ import (
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -159,12 +163,32 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	server = httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
 	c := config.Config{Listen: server.Listener.Addr().String(), ExternalOrigin: origin, DatabaseURLFile: filepath.Join(dir, "database.url"), TLSCertFile: filepath.Join(dir, "ca.pem"), TLSKeyFile: filepath.Join(dir, "unused-key")}
-	h, e := New(s, c)
+	ca, key, e := nodepki.GenerateCA()
+	if e != nil {
+		t.Fatal("ephemeral enrollment CA failed")
+	}
+	issuer, e := nodepki.LoadIssuer(ca, key)
+	if e != nil {
+		t.Fatal("ephemeral enrollment issuer failed")
+	}
+	h, e := NewWithMachines(s, c, enrollment.NewStore(db, issuer), machines.NewStore(db))
 	if e != nil {
 		t.Fatal("HTTP configuration failed")
 	}
 	server.Config.Handler = h
 	server.StartTLS()
+	// Check the same authenticated dashboard request before releasing the browser handoff.
+	req, _ := http.NewRequestWithContext(ctx, "GET", origin+"/v1/nodes", nil)
+	req.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: login.SessionToken})
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal("dashboard node inventory preflight failed")
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal("dashboard node inventory unavailable")
+	}
+
 	write := func(name string, b []byte) {
 		t.Helper()
 		f, e := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
