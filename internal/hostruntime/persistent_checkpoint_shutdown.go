@@ -27,7 +27,11 @@ func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr erro
 		return false, nil
 	}
 	if m.session == nil {
-		return true, ErrRecoveryRequired
+		graph, err := readCheckpointProjection(context.Background(), m.p)
+		if err != nil || graph.active {
+			return true, errors.Join(ErrRecoveryRequired, err)
+		}
+		return true, nil
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if m.active.State == "suspended" {

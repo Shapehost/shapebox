@@ -37,8 +37,13 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if m.closed || m.ctx.Err() != nil || m.lock == nil {
+	if m.closed || m.ctx.Err() != nil {
 		return zero, ErrRecoveryRequired
+	}
+	if m.lock == nil {
+		if err := m.checkpointOpenLocked(ctx); err != nil {
+			return zero, err
+		}
 	}
 	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
 	if err != nil {
@@ -73,7 +78,19 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 		return zero, err
 	}
 	if len(entries) != 0 {
-		return zero, ErrRecoveryRequired
+		graph, err := readCheckpointProjection(ctx, m.p)
+		if err != nil {
+			return zero, err
+		}
+		prior, ok := graph.resumed[c.Source.StartOperationID]
+		if !ok || prior.Command.SHA256() != c.Source.StartCommandSHA256 || prior.Command.Identity.MachineGeneration != c.Source.Generation || prior.Command.Identity.AssignmentID != c.Source.AssignmentID || prior.Command.Identity.AssignmentEpoch != c.Source.AssignmentEpoch {
+			return zero, ErrRecoveryRequired
+		}
+		for _, old := range graph.suspends {
+			if old.Source.StartOperationID == c.Source.StartOperationID {
+				return zero, ErrRecoveryRequired
+			}
+		}
 	}
 	b, ok := m.session.(persistentCheckpointBackend)
 	if !ok || m.lock == nil || m.active.State != "running" {
@@ -100,6 +117,12 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 			return zero, ErrRecoveryRequired
 		}
 		generation, diskOwner = phase.Record.Spec.Generation, phase.Record.Spec.DiskOwnerOperationID
+	}
+	if graph, e := readCheckpointProjection(ctx, m.p); e != nil {
+		return zero, e
+	} else if prior, ok := graph.resumed[s.StartOperationID]; ok {
+		generation = prior.Command.Identity.MachineGeneration
+		diskOwner = prior.Command.Manifest.Source.DiskOwnerOperationID
 	}
 	if s.Generation != generation || s.DiskOwnerOperationID != diskOwner {
 		return zero, ErrProfileConflict
@@ -155,6 +178,20 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 	if _, err = store.RecordSourceExit(work, manifest.CheckpointID, manifest.SHA256(), proof); err != nil {
 		return zero, err
 	}
+	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".resume-intent.json"), true); e == nil {
+		var prior ResumeCommand
+		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 {
+			return zero, ErrRecoveryRequired
+		}
+		if _, err = store.RecordResumeExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
+			return zero, err
+		}
+		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
+			return zero, err
+		}
+	} else if !os.IsNotExist(e) {
+		return zero, e
+	}
 	result := SuspendResult{Version: 1, Command: c, Manifest: manifest, SourceExit: proof, CompletedAt: time.Now().UTC()}
 	if err = result.ValidateFor(c); err != nil {
 		return zero, errors.Join(ErrRecoveryRequired, err)
@@ -178,7 +215,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if m.closed || m.ctx.Err() != nil || m.lock == nil {
+	if m.closed || m.ctx.Err() != nil {
 		return zero, ErrRecoveryRequired
 	}
 	source := c.Manifest.Source
@@ -187,6 +224,11 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	}
 	if c.ProfileSHA256 != profileHash(m.p) || c.Manifest.Resources != m.p.RuntimeShape() {
 		return zero, ErrProfileConflict
+	}
+	if m.lock == nil {
+		if err := m.checkpointOpenLocked(ctx); err != nil {
+			return zero, err
+		}
 	}
 	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
 	if err != nil {
