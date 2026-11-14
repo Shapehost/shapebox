@@ -163,7 +163,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     generation=qualification['receipt']['host_generation']
     check(generation['runtime_profile']==SHAPE and generation['runtime_profile_sha256']==SHAPE_SHA,'Qualification did not bind candidate shape')
     check(generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Qualification artifact mismatch')
-    if paired_snapshots:check(generation['artifacts'].get('initrd')==provenance['initrd']['sha256'],'Qualification initrd mismatch')
+    if paired_snapshots or managed_checkpoint:check(generation['artifacts'].get('initrd')==provenance['initrd']['sha256'],'Qualification initrd mismatch')
     progress.update(qualification_validated=True,stage='artifact_approval')
     status,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(status==200,'Candidate artifact approval failed')
     status,projects=request('/v1/projects');check(status==200 and len(projects['projects'])==1,'Project unavailable');project=projects['projects'][0]['id']

@@ -46,6 +46,23 @@ class ManagedCheckpointFixtureTests(unittest.TestCase):
         self.assertIn('/bin/sh /run/managed-checkpoint-counter.sh',invocation)
         self.assertNotIn('$$',invocation)
         self.assertNotIn('/bin/sh -c',invocation)
+    def test_owned_forwarding_lifecycle_is_guarded_for_checkpoint_mode(self):
+        tree=ast.parse((Path(__file__).parent/'service_split_smoke.py').read_text())
+        required={'forwarding_preflight','configure_forwarding','record_forwarding','forwarding_cleanup_with_runtime_proof'}
+        found=set()
+        def walk(node,guards):
+            if isinstance(node,ast.If):
+                for child in node.body:walk(child,guards+[ast.unparse(node.test)])
+                for child in node.orelse:walk(child,guards)
+                return
+            if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in required:
+                self.assertTrue(any('options.managed_checkpoint' in g for g in guards),node.func.id)
+                found.add(node.func.id)
+            for child in ast.iter_child_nodes(node):walk(child,guards)
+        walk(tree,[])
+        self.assertEqual(found,required)
+        source=(Path(__file__).parent/'linux_product_fixture.py').read_text()
+        self.assertIn("if paired_snapshots or managed_checkpoint:check(generation['artifacts'].get('initrd')",source)
     def test_ids_never_form_arbitrary_sql_or_paths(self):
         self.assertEqual(fixture.owned_id('a'*32),'a'*32)
         for value in ('../x',"a' OR true",None,'A'*32):
