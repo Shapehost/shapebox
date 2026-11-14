@@ -43,7 +43,7 @@ func TestObservationBindsPreparedAndReleasedEvidence(t *testing.T) {
 	}
 }
 
-func TestDroppedChildExecutesPinnedFDThroughPrivateParent(t *testing.T) {
+func TestDroppedChildExecutesOwnedPublicBinary(t *testing.T) {
 	if os.Getenv("RETENTION_OBSERVER_CHILD_TEST") == "1" {
 		if os.Geteuid() != 61002 || os.Getegid() != 61002 {
 			os.Exit(12)
@@ -59,6 +59,9 @@ func TestDroppedChildExecutesPinnedFDThroughPrivateParent(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer os.RemoveAll(directory)
+	if e = os.Chmod(directory, 0755); e != nil {
+		t.Fatal(e)
+	}
 	self, e := os.Open("/proc/self/exe")
 	if e != nil {
 		t.Fatal(e)
@@ -77,19 +80,13 @@ func TestDroppedChildExecutesPinnedFDThroughPrivateParent(t *testing.T) {
 		t.Fatal(e)
 	}
 	target.Close()
-	executable, e := os.Open(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer executable.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	child := exec.CommandContext(ctx, "/proc/self/fd/3", "-test.run=^TestDroppedChildExecutesPinnedFDThroughPrivateParent$")
-	child.ExtraFiles = []*os.File{executable}
+	child := exec.CommandContext(ctx, path, "-test.run=^TestDroppedChildExecutesOwnedPublicBinary$")
 	child.Env = []string{"RETENTION_OBSERVER_CHILD_TEST=1"}
 	child.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{}}}
 	raw, e := child.Output()
 	if e != nil || string(raw) != "dropped-child-ok\n" {
-		t.Fatalf("fd child failed: %v", e)
+		t.Fatalf("public child failed: %v", e)
 	}
 }

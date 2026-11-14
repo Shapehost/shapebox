@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -146,6 +147,61 @@ func protectedFile(path string) error {
 	}
 	return nil
 }
+
+// The observer is installed separately from root-private fixture artifacts.
+func installedExecutable() (string, error) {
+	binary, e := os.Executable()
+	if e != nil {
+		return "", invalid
+	}
+	const root = "/opt/agents-cloud-lab-observers/"
+	if !strings.HasPrefix(binary, root) || filepath.Clean(binary) != binary {
+		return "", invalid
+	}
+	parts := strings.Split(strings.TrimPrefix(binary, root), "/")
+	if len(parts) != 2 || parts[1] != "file-stream-retention-observer" || len(parts[0]) != 64 {
+		return "", invalid
+	}
+	for path := binary; ; path = filepath.Dir(path) {
+		st, e := os.Lstat(path)
+		if e != nil {
+			return "", invalid
+		}
+		owner, ok := st.Sys().(*syscall.Stat_t)
+		if !ok || owner.Uid != 0 || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0755 {
+			return "", invalid
+		}
+		if path == binary {
+			if !st.Mode().IsRegular() || owner.Nlink != 1 {
+				return "", invalid
+			}
+		} else if !st.IsDir() {
+			return "", invalid
+		}
+		if path == "/" {
+			break
+		}
+	}
+	f, e := os.Open(binary)
+	if e != nil {
+		return "", invalid
+	}
+	defer f.Close()
+	running, e := os.Stat("/proc/self/exe")
+	if e != nil {
+		return "", invalid
+	}
+	opened, e := f.Stat()
+	if e != nil || !os.SameFile(running, opened) {
+		return "", invalid
+	}
+	h := sha256.New()
+	if _, e = io.Copy(h, f); e != nil || hex.EncodeToString(h.Sum(nil)) != parts[0] {
+		return "", invalid
+	}
+	return binary, nil
+}
+
 func run() error {
 	inputPath := flag.String("input", "", "protected exact transfer input")
 	keyPath := flag.String("key-file", "", "existing fixture signing key")
@@ -207,23 +263,11 @@ func run() error {
 		return e
 	}
 	wire, _ := json.Marshal(localhelper.RuntimeExecRequest{Command: q, Grant: g})
-	executable, e := os.Open("/proc/self/exe")
+	binary, e := installedExecutable()
 	if e != nil {
-		return invalid
+		return e
 	}
-	defer executable.Close()
-	st, e := executable.Stat()
-	if e != nil {
-		return invalid
-	}
-	identity, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || !st.Mode().IsRegular() || identity.Uid != 0 || st.Mode().Perm()&0022 != 0 || st.Mode().Perm()&0005 != 0005 {
-		return invalid
-	}
-	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", "--child")
-	// Only the already-open executable is inherited. Key/input files have been
-	// closed, and Go marks unrelated descriptors close-on-exec.
-	cmd.ExtraFiles = []*os.File{executable}
+	cmd := exec.CommandContext(ctx, binary, "--child")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{}}}
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Stdin = bytes.NewReader(wire)
