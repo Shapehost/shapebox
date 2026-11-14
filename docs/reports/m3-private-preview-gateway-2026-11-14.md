@@ -50,7 +50,11 @@ Attempt 1, `service-split-42589c02e74d`, failed the 24 GiB free-space guard befo
 
 The executor archived only the owned historical candidates `candidate-y47TkbGH` and `candidate-cR2tRxzc` to `/opt/agents-cloud-lab/archived-linux-candidates`, preserving their images using `cp -a --sparse=always`. The first comparison followed dangling rootfs links and failed; no originals were deleted then. A subsequent `diff --no-dereference -qr` verified the copies before the originals were removed. Data-filesystem free space afterward was 26,355,802,112 bytes. The older SGSB/r0 candidates and latest candidate were not changed.
 
-Attempt 2 is running. Its browser, lifecycle and cleanup outcomes are not yet recorded.
+Attempt 2, `service-split-8ae7f49e8d09`, failed at the actual browser bootstrap: the dashboard no-referrer policy/form noreferrer caused `Origin: null`, which the strict gateway correctly refused. A deliberately invalid failure receipt terminated the run; normal cleanup and exact host-mapping restoration passed. Browser sessions and strict SSH forwards were closed, and the private mode-0700 directory was removed. Forwarding was 0 and no owned namespaces remained.
+
+Parent preservation is **not established for this interval**: all seven original containers remained, but `f99e2234e7b4` (`admiring_jones`) was additionally present. Services matched; the firewall digest differed. The cause is unknown. No parent application or firewall mutations were performed by this task; the differing snapshot must not be reported as an unchanged parent.
+
+Correction `ef0901f` was reviewed by the node agent. Focused Linux HTTP API checks passed in 1.020s and vet passed. The rebuilt control-plane SHA-256 is `6df0928e3dee7f2ca25180e3773e78343cd101f123009d4cba042c5864f8765a`; its source manifest SHA-256 is `a3d5b5500127209044134363c3f57ffbcb4023f1e69621f4e73d68f690c9ae78`. Attempt 3 is running with the same guest image. No combined browser/runtime pass is recorded.
 
 ## Pending acceptance
 
