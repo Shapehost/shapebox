@@ -11,7 +11,18 @@ import (
 
 // Service shutdown may always fence an owned child, but it must never synthesize
 // an ordinary stopped receipt for checkpoint lineage or silently release its pin.
-func (m *PersistentManager) stopCheckpointLocked() (bool, error) {
+func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr error) {
+	// Storage corruption must never prevent fencing an owned live child. Failed
+	// bookkeeping retains the durable claim and reports uncertainty after kill.
+	defer func() {
+		if handled && resultErr != nil && m.session != nil {
+			stopErr := m.session.Stop()
+			if stopErr == nil {
+				m.session = nil
+			}
+			resultErr = errors.Join(resultErr, stopErr)
+		}
+	}()
 	if checkpointLifecycleFence(m.p.Workspace) == nil {
 		return false, nil
 	}
@@ -33,11 +44,7 @@ func (m *PersistentManager) stopCheckpointLocked() (bool, error) {
 	if err != nil || decode(raw, &c) != nil || !c.Valid() || c.Identity.OperationID != m.active.OperationID || c.SHA256() != m.active.CommandSHA256 {
 		// Uncertain suspend/capture still needs exact process fencing on shutdown.
 		// Preserve the original intent and report uncertainty rather than cold-stop.
-		stopErr := m.session.Stop()
-		if stopErr == nil {
-			m.session = nil
-		}
-		return true, errors.Join(ErrRecoveryRequired, stopErr)
+		return true, ErrRecoveryRequired
 	}
 	b, ok := m.session.(persistentCheckpointBackend)
 	if !ok {
