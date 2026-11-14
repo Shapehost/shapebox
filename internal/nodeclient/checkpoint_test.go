@@ -1,0 +1,189 @@
+package nodeclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func nodeCheckpointFixture() (hostruntime.SuspendCommand, hostruntime.SuspendResult) {
+	a := testAssignedCommand()
+	h := strings.Repeat("a", 64)
+	now := time.Now().UTC().Add(-time.Second)
+	shape := runtimeprofile.Legacy()
+	c := hostruntime.SuspendCommand{Version: 1, CheckpointID: strings.Repeat("c", 32), Source: checkpoint.Source{ProjectID: strings.Repeat("9", 32), MachineID: a.MachineID, Generation: 1, AssignmentID: a.AssignmentID, AssignmentEpoch: 1, NodeID: a.NodeID, NodeGenerationSHA256: a.NodeGeneration, StartOperationID: a.OperationID, StartCommandSHA256: a.SHA256(), SuspendOperationID: strings.Repeat("d", 32), DiskOwnerOperationID: a.OperationID, ArtifactPolicyID: "policy", NetworkMode: "isolated_no_nic", ProfileSHA256: h, RuntimeProfileSHA256: shape.SHA256(), KernelSHA256: h, RootFSSHA256: h, DataDiskSHA256: h, FirecrackerSHA256: h, JailerSHA256: h, GuestBootID: "01234567-89ab-cdef-0123-456789abcdef"}, Compatibility: checkpoint.Compatibility{Architecture: "amd64", HostID: "lab", HostBootID: "01234567-89ab-cdef-0123-456789abcdee", HostKernel: "6.8", CPUFingerprintSHA256: h, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}, Resources: shape, IssuedAt: now}
+	m := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Compatibility: c.Compatibility, Resources: shape, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 4096, SHA256: h}, Data: checkpoint.Artifact{Bytes: 4096, SHA256: h}, Memory: checkpoint.Artifact{Bytes: shape.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}, CreatedAt: now}
+	r := hostruntime.SuspendResult{Version: 1, Command: c, Manifest: m, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: a.OperationID, CommandSHA256: a.SHA256(), HostBootID: c.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
+	return c, r
+}
+func TestCheckpointLostCompletionReopensWithoutAuthorityOrMutation(t *testing.T) {
+	command, result := nodeCheckpointFixture()
+	if !result.ValidFor(command) {
+		t.Fatal("invalid fixture")
+	}
+	completions, lookups := 0, 0
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/next":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: command.CheckpointID, NodeID: command.Source.NodeID, State: "suspending", SuspendCommand: &command}})
+		case "/v1/nodes/checkpoints/suspend-complete":
+			completions++
+			if completions == 1 {
+				http.Error(w, "lost acknowledgement", 503)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: command.CheckpointID, NodeID: command.Source.NodeID, State: "suspended", SuspendReceipt: &result}})
+		default:
+			t.Error("unexpected authority/mutation request", r.URL.Path)
+			http.Error(w, "denied", 403)
+		}
+	}))
+	c := open()
+	c.cfg.HelperSocket = "/fixture"
+	c.SetCheckpointRuntime(CheckpointRuntime{SuspendLookup: func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error) {
+		lookups++
+		return result, true, nil
+	}})
+	if e := c.ReconcileCheckpoints(context.Background()); e == nil {
+		t.Fatal("lost acknowledgement hidden")
+	}
+	c.Close()
+	c = open()
+	defer c.Close()
+	c.cfg.HelperSocket = "/fixture"
+	c.SetCheckpointRuntime(CheckpointRuntime{SuspendLookup: func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error) {
+		t.Error("saved result looked up again")
+		return hostruntime.SuspendResult{}, false, errors.New("unexpected")
+	}})
+	if e := c.ReconcileCheckpoints(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if completions != 2 || lookups != 1 {
+		t.Fatal(completions, lookups)
+	}
+	records, e := c.readCheckpoints()
+	if e != nil || len(records) != 1 {
+		t.Fatal(e)
+	}
+	for _, r := range records {
+		if !r.Completed {
+			t.Fatal("completion not durable")
+		}
+	}
+}
+func TestCheckpointDiscoveryRefreshHasIndependentJournalIdentity(t *testing.T) {
+	c, _ := nodeCheckpointFixture()
+	d := hostruntime.CheckpointDiscovery{Version: 1, CheckpointID: c.CheckpointID, ChallengeID: strings.Repeat("e", 32), Source: c.Source, Resources: c.Resources, IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(30 * time.Second)}
+	a, e := checkpointAssigned(machines.CheckpointOperation{ID: c.CheckpointID, NodeID: c.Source.NodeID, State: "discovering", Discovery: d})
+	if e != nil {
+		t.Fatal(e)
+	}
+	d.ChallengeID = strings.Repeat("f", 32)
+	b, e := checkpointAssigned(machines.CheckpointOperation{ID: c.CheckpointID, NodeID: c.Source.NodeID, State: "discovering", Discovery: d})
+	if e != nil || a.key() == b.key() {
+		t.Fatal("refreshed challenge poisoned", e)
+	}
+	a.Suspend = &c
+	if a.valid() {
+		t.Fatal("mixed phase accepted")
+	}
+	a = b
+	a.SHA256 = strings.Repeat("0", 64)
+	if a.valid() {
+		t.Fatal("hash mismatch accepted")
+	}
+}
+
+func TestCheckpointLostHelperReplyUsesHistoricalLookup(t *testing.T) {
+	command, result := nodeCheckpointFixture()
+	key, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	mutations, grants := 0, 0
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/next":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: command.CheckpointID, NodeID: command.Source.NodeID, State: "suspending", SuspendCommand: &command}})
+		case "/v1/nodes/checkpoints/suspend-authorize":
+			grants++
+			now := time.Now().UTC()
+			g, e := signer.SignCheckpoint(executiongrant.CheckpointSuspendScope, command.SHA256(), command.Source.NodeID, command.Source.NodeGenerationSHA256, command.Source.SuspendOperationID, now, now.Add(30*time.Second))
+			if e != nil {
+				t.Error(e)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"grant": g})
+		case "/v1/nodes/checkpoints/suspend-complete":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: command.CheckpointID, NodeID: command.Source.NodeID, State: "suspended", SuspendReceipt: &result}})
+		default:
+			t.Error(r.URL.Path)
+			http.Error(w, "unexpected", 500)
+		}
+	}))
+	runtime := CheckpointRuntime{SuspendLookup: func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error) {
+		return result, mutations > 0, nil
+	}, Suspend: func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error) {
+		mutations++
+		return hostruntime.SuspendResult{}, errors.New("lost helper reply")
+	}}
+	c := open()
+	c.cfg.HelperSocket = "/fixture"
+	c.SetCheckpointRuntime(runtime)
+	if e := c.ReconcileCheckpoints(context.Background()); e == nil {
+		t.Fatal("lost reply hidden")
+	}
+	c.Close()
+	c = open()
+	defer c.Close()
+	c.cfg.HelperSocket = "/fixture"
+	c.SetCheckpointRuntime(runtime)
+	if e := c.ReconcileCheckpoints(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if mutations != 1 || grants != 1 {
+		t.Fatal("repeated mutation/authority", mutations, grants)
+	}
+}
+
+func TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant(t *testing.T) {
+	s, _ := nodeCheckpointFixture()
+	c := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("e", 32), MachineID: s.Source.MachineID, NodeID: s.Source.NodeID, NodeGenerationSHA256: s.Source.NodeGenerationSHA256, StartOperationID: s.Source.StartOperationID, StartCommandSHA256: s.Source.StartCommandSHA256, DiskOwnerOperationID: s.Source.DiskOwnerOperationID, ProfileSHA256: s.Source.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: s.CheckpointID, ManifestSHA256: strings.Repeat("a", 64)}}}
+	now := time.Now().UTC()
+	result := hostruntime.CheckpointCleanupResult{Version: 1, Command: c, ArtifactsRemoved: true, CompletedAt: now, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}}
+	if !result.ValidFor(c) {
+		t.Fatal("fixture")
+	}
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/next":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: s.CheckpointID, NodeID: c.NodeID, State: "cleaning", CleanupCommand: &c}})
+		case "/v1/nodes/checkpoints/cleanup-complete":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: s.CheckpointID, NodeID: c.NodeID, State: "deleted", CleanupReceipt: &result}})
+		default:
+			t.Error("historical cleanup requested fresh authority", r.URL.Path)
+			http.Error(w, "denied", 403)
+		}
+	}))
+	client := open()
+	defer client.Close()
+	client.cfg.HelperSocket = "/fixture"
+	client.SetCheckpointRuntime(CheckpointRuntime{CleanupLookup: func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error) {
+		return result, true, nil
+	}})
+	if e := client.ReconcileCheckpoints(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+}
