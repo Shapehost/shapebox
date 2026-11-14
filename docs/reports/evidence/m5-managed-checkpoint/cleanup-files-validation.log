@@ -1,0 +1,25 @@
+verified_source_files 803
+xfs
+=== RUN   TestCheckpointCaptureCleanupExactReplayAndSubstitution
+--- PASS: TestCheckpointCaptureCleanupExactReplayAndSubstitution (0.04s)
+=== RUN   TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries
+=== RUN   TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/extra
+=== RUN   TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/symlink
+=== RUN   TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/hardlink
+=== RUN   TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/hash
+=== RUN   TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/canceled
+--- PASS: TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries (0.02s)
+    --- PASS: TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/extra (0.00s)
+    --- PASS: TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/symlink (0.00s)
+    --- PASS: TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/hardlink (0.00s)
+    --- PASS: TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/hash (0.00s)
+    --- PASS: TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries/canceled (0.00s)
+=== RUN   TestCheckpointCleanupAdmissionRequiresEntireExactInactiveLineage
+--- PASS: TestCheckpointCleanupAdmissionRequiresEntireExactInactiveLineage (0.03s)
+=== RUN   TestFleetCheckpointPreIntentActivityReservesDisk
+--- PASS: TestFleetCheckpointPreIntentActivityReservesDisk (0.00s)
+=== RUN   TestCheckpointAuthorizedStopReplaysExactDedicatedProof
+--- PASS: TestCheckpointAuthorizedStopReplaysExactDedicatedProof (0.07s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	1.206s
+
