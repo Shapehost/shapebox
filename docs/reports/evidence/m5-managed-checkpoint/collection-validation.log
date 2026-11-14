@@ -1,0 +1,53 @@
+verified_source_files 795
+xfs
+=== RUN   TestCollectionAllBoundariesReplay
+=== RUN   TestCollectionAllBoundariesReplay/intent-durable
+=== RUN   TestCollectionAllBoundariesReplay/before-rmdir
+=== RUN   TestCollectionAllBoundariesReplay/directory-absent
+=== RUN   TestCollectionAllBoundariesReplay/before-unlink-root.ext4
+=== RUN   TestCollectionAllBoundariesReplay/after-unlink-root.ext4
+=== RUN   TestCollectionAllBoundariesReplay/before-unlink-data.ext4
+=== RUN   TestCollectionAllBoundariesReplay/after-unlink-data.ext4
+=== RUN   TestCollectionAllBoundariesReplay/before-unlink-memory.bin
+=== RUN   TestCollectionAllBoundariesReplay/after-unlink-memory.bin
+=== RUN   TestCollectionAllBoundariesReplay/before-unlink-state.bin
+=== RUN   TestCollectionAllBoundariesReplay/after-unlink-state.bin
+=== RUN   TestCollectionAllBoundariesReplay/before-unlink-manifest.json
+=== RUN   TestCollectionAllBoundariesReplay/after-unlink-manifest.json
+--- PASS: TestCollectionAllBoundariesReplay (5.74s)
+    --- PASS: TestCollectionAllBoundariesReplay/intent-durable (0.53s)
+    --- PASS: TestCollectionAllBoundariesReplay/before-rmdir (0.44s)
+    --- PASS: TestCollectionAllBoundariesReplay/directory-absent (0.44s)
+    --- PASS: TestCollectionAllBoundariesReplay/before-unlink-root.ext4 (0.43s)
+    --- PASS: TestCollectionAllBoundariesReplay/after-unlink-root.ext4 (0.43s)
+    --- PASS: TestCollectionAllBoundariesReplay/before-unlink-data.ext4 (0.44s)
+    --- PASS: TestCollectionAllBoundariesReplay/after-unlink-data.ext4 (0.43s)
+    --- PASS: TestCollectionAllBoundariesReplay/before-unlink-memory.bin (0.43s)
+    --- PASS: TestCollectionAllBoundariesReplay/after-unlink-memory.bin (0.43s)
+    --- PASS: TestCollectionAllBoundariesReplay/before-unlink-state.bin (0.44s)
+    --- PASS: TestCollectionAllBoundariesReplay/after-unlink-state.bin (0.44s)
+    --- PASS: TestCollectionAllBoundariesReplay/before-unlink-manifest.json (0.43s)
+    --- PASS: TestCollectionAllBoundariesReplay/after-unlink-manifest.json (0.43s)
+=== RUN   TestCollectionRejectsChangedEvidence
+=== RUN   TestCollectionRejectsChangedEvidence/replacement
+=== RUN   TestCollectionRejectsChangedEvidence/symlink
+=== RUN   TestCollectionRejectsChangedEvidence/hardlink
+=== RUN   TestCollectionRejectsChangedEvidence/unknown
+=== RUN   TestCollectionRejectsChangedEvidence/malformed
+=== RUN   TestCollectionRejectsChangedEvidence/directory
+=== RUN   TestCollectionRejectsChangedEvidence/mode
+=== RUN   TestCollectionRejectsChangedEvidence/canceled
+--- PASS: TestCollectionRejectsChangedEvidence (3.26s)
+    --- PASS: TestCollectionRejectsChangedEvidence/replacement (0.41s)
+    --- PASS: TestCollectionRejectsChangedEvidence/symlink (0.40s)
+    --- PASS: TestCollectionRejectsChangedEvidence/hardlink (0.41s)
+    --- PASS: TestCollectionRejectsChangedEvidence/unknown (0.41s)
+    --- PASS: TestCollectionRejectsChangedEvidence/malformed (0.40s)
+    --- PASS: TestCollectionRejectsChangedEvidence/directory (0.40s)
+    --- PASS: TestCollectionRejectsChangedEvidence/mode (0.42s)
+    --- PASS: TestCollectionRejectsChangedEvidence/canceled (0.42s)
+=== RUN   TestCollectionRejectsLiveClaim
+--- PASS: TestCollectionRejectsLiveClaim (0.64s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/checkpoint	10.661s
+
