@@ -94,3 +94,26 @@ broader original plan remain open.
 One new pinned Ubuntu candidate built successfully at `/var/lib/agents-cloud/linux-images/candidate-r0EjLL2Z` in 31.997 seconds. It includes the explicit fixed-port guest file-stream service and guest binary SHA-256 `8a7b769116821096d5e95e2e844055e81ca7aa1e1f283dc39992f64ec1b43d2e`. This is a build result, not runtime acceptance or byte-reproducibility proof. Existing candidates were not modified.
 
 Retained source evidence: [Linux validation](evidence/m3-file-stream-transport/linux-validation.txt), [source manifest](evidence/m3-file-stream-transport/source-manifest.json), [fresh parent baseline](evidence/m3-file-stream-transport/parent-before.json).
+
+## Runtime attempt 1 — active, acceptance pending
+
+Run `service-split-2fba67f9dfec` is active in the owned isolated VM at source
+`7db20ae`, reviewed by the CP agent. Node/helper are active; no transfer,
+cleanup or overall acceptance result is inferred from service startup.
+Candidate `candidate-r0EjLL2Z` built in 31.997s. The CLI was rebuilt with the
+late-commit phase correction before this runtime attempt.
+
+The authoritative source inventory is `/tmp/file-stream-runtime-source.json`,
+with 843 entries and SHA-256 `db423bc9016ad0cf467f254757124213ce5ba4145e55026076f2970817bda730`.
+Earlier intermediate synchronization receipts are not substituted for this final
+manifest. Exact complete binary hashes and retained runtime evidence will be
+linked after root collects the outcome. No code changes or remote actions were
+performed for this documentation update.
+
+Attempt `service-split-2fba67f9dfec` failed at concurrent CLI execution during
+upload; normal cleanup passed. Both CLI processes used the same private profile,
+which is exclusively locked for each client lifetime. The fixture now creates
+a separate authenticated transfer profile and retains the existing control
+profile. This tests independent runtime channels, not concurrent processes
+sharing one CLI state directory. The failed attempt remains retained; it does
+not establish successful file transfer or concurrency acceptance.

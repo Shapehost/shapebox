@@ -50,8 +50,17 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     private.mkdir(mode=0o700)
     progress.update(stage='upload', completed=False, cold_restart_verified=False,
                     scope='authenticated_cli_file_stream', files=[])
+    # Each CLI profile owns an exclusive state lock for its entire operation.
+    # A separate authenticated profile lets the control client run concurrently.
+    transfer_state = private/'user-state'
+    check(transfer_state != Path(admin_state_dir), 'Transfer and control profiles must differ')
+    login = subprocess.run([str(vmctl),'user','login','--origin',origin,'--ca-file',str(ca_file),
+                            '--state-dir',str(transfer_state),'--email','node-lab@example.test',
+                            '--password-stdin'], input=(password+'\n').encode(),capture_output=True,timeout=20)
+    check(login.returncode==0, 'Transfer CLI login failed')
+    progress['separate_transfer_control_sessions'] = True
     common = [str(vmctl), 'user']
-    flags = ['--origin', origin, '--ca-file', str(ca_file), '--state-dir', str(admin_state_dir),
+    flags = ['--origin', origin, '--ca-file', str(ca_file), '--state-dir', str(transfer_state),
              '--project', project_id, '--machine', mid, '--timeout', '240s']
     def cli(action, *args, success=True, during=None):
         remaining = min(241, int(parent_deadline-time.monotonic()))
