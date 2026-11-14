@@ -1,6 +1,6 @@
 # Same-boot dead resumed-runtime recovery
 
-Status: implementation in progress; actual validation pending. This capability is a narrow extension of signed checkpoint cleanup. It does not authorize resume, cold start, ordinary journal adoption, cross-boot recovery or graceful guest shutdown. The existing failed ACK fixture is evidence of the missing capability, not evidence that recovery works.
+Status: bounded same-boot signed maintenance accepted at `a5a395a`; exact-source review/delivery pending. This capability is a narrow extension of signed checkpoint cleanup. It does not authorize resume, cold start, ordinary journal adoption, cross-boot recovery or graceful guest shutdown. The existing failed ACK fixture is evidence of the missing capability, not evidence that recovery works.
 
 ## Trigger and authority
 
@@ -39,14 +39,26 @@ Old-boot recovery, the unexplained prior VM hang, active-I/O checkpoint crash co
 
 [PR110](https://github.com/ccycv/agents-cloud/pull/110) is a draft stacked on PR109. Source `19d942` received exact-source review with no blocking findings; this is not runtime qualification. Linux delivery verified 1064 source hashes. Actual checkpoint race tests passed in 15.941s and localhelper tests passed in 7.033s.
 
-The full Linux hostruntime run failed after 29.271s: three new recovery fixture cases lacked required protected artifacts, and three existing cases selected a fixture parent through HOME in the HOME-less execution environment. These failed cases remain evidence; fixture corrections are in progress without weakening production ownership checks. No binary build or maintenance execution followed this failed preflight. Actual corrected Linux validation, signed same-boot maintenance and a fresh ACK-fault acceptance run remain pending.
+The full Linux hostruntime run failed after 29.271s: three new recovery fixture cases lacked required protected artifacts, and three existing cases selected a fixture parent through HOME in the HOME-less execution environment. These failed cases remain evidence; fixture corrections are in progress without weakening production ownership checks. No binary build or maintenance execution followed this failed preflight. At that checkpoint corrected Linux validation and maintenance were pending; their later results follow. Fresh ACK-fault acceptance remains pending.
 
 Corrected source `5972c74` subsequently passed actual Linux validation with all 1064 source hashes verified: full race suites hostruntime **38.241s**, checkpoint **15.511s**, and localhelper **7.011s**; vet passed with no output. All 29 Python checks passed in **0.108s**, and all five binaries built. The node/helper SHA256 is `229985ca6dc823e131f79339c983d4ff06ef8582f76d4b0af275d8aba5d3baad`; exact build/source provenance is retained in the owned `vertical-build.log`. Exact-source review found no blockers. The earlier failed preflight remains separate evidence.
 
-Root is preparing a scoped helper drop-in for maintenance of the retained fixture. Maintenance has not executed at this checkpoint; passing source tests and producing binaries do not establish recovery of the retained ownership or successful normal teardown. PR110 remains draft pending that evidence.
+Root is preparing a scoped helper drop-in for maintenance of the retained fixture. Maintenance had not executed at that checkpoint; passing source tests and producing binaries do not establish recovery of the retained ownership or successful normal teardown. PR110 was held draft pending that evidence.
 
 ## Retained-fixture maintenance attempts
 
 A runtime-only drop-in for the exact owned helper started corrected helper PID 6216 while the node remained inactive. Maintenance attempt 1 immediately refused without publishing a recovery intent or receipt. Diagnostic-driver attempt 2 reached cleanup and reported `helper_rejected`; it also produced no cleanup proof or ownership release.
 
-Read-only diagnosis identified an overly restrictive GID-0 pin check: the retained memory/state files were UID 0, GID 61002, mode 0444, single-link and exact-size, consistent with the supported root helper running with Group 61002. A product correction and nonzero-GID regression are in progress. Both attempts remain failed; no collection, exit reconciliation or released-hold success is inferred from the diagnosis or helper startup.
+Read-only diagnosis identified an overly restrictive GID-0 pin check: the retained memory/state files were UID 0, GID 61002, mode 0444, single-link and exact-size, consistent with the supported root helper running with Group 61002. A product correction and nonzero-GID regression were then prepared; their result appears below. Both attempts remain failed; no collection, exit reconciliation or released-hold success is inferred from the diagnosis or helper startup.
+
+## Qualified same-boot maintenance outcome
+
+Source `a5a395a94ff1d0344c621e6d415acea15f3819aa` corrected the supported nonzero helper-group pin check. Actual Linux focused race tests passed in **6.912s**, including real UID 0/GID 61002 artifact ownership; vet and all five binary builds passed. The earlier failed tests and two refused maintenance attempts remain separately archived.
+
+Maintenance attempt 3 succeeded through normal signed helper cleanup at `2026-11-14T22:48:08.27223979Z`, operation `df2b97390e85b291ccde0ca59d41f226`. Exact replay returned the same typed receipt, with artifacts/disks removed. Strict collected-history verification then accepted both source and resumed operation histories. No `persistent-shutdown` directory existed; the first private verifier incorrectly required that optional family unconditionally, and corrected v3 used the normal walker's presence predicate. That driver failure is preserved; no graceful shutdown proof was manufactured.
+
+Normal new `vmctl node network-recover` returned `owned_same_boot_forwarding` / `rolled_back`. The first finalizer attempted recovery again and was refused by the deliberate rollback tombstone; the corrected finalizer verified that exact tombstone and all saved baseline sysctls instead of rolling back twice. A subsequent private Python variable-shadowing error removed one qualification receipt before global teardown. The error was caught, the exact private archived receipt was restored, and finalization continued. These are retained maintenance-driver failures, not successful original-run cleanup.
+
+Final guarded maintenance removed the owned runtime, work, global service paths, account, disposable schema and runtime override; forwarding was 0 and maintenance cleanup was true. Current parent containers/services/firewall exactly matched the checkpoint-ACK baseline. The older quarantined `7b59a63f0d71` fixture remained intact and the separately verified local object store remained active. **This is separate same-boot maintenance acceptance, not successful ACK-fault acceptance or normal CP reservation-release proof: the failed run's disposable schema was retired.** A fresh PR109 ACK run is still required.
+
+Safe receipts, exact ownership/exit/cleanup metadata, validation logs, failed driver logs and source-file hash inventories are in [the evidence archive](reports/evidence/m5-checkpoint-dead-resume/README.md). Private configs, keys, command scripts and complete runtime trees are excluded. PR110 can proceed to final exact-head review for this narrow recovery capability; wider M5 gates remain open.
