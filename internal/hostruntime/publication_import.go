@@ -82,6 +82,17 @@ func (f *PersistentFleet) LookupPublicationRestore(ctx context.Context, s Public
 	return z, e == nil, e
 }
 func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, error) {
+	return f.beginPublicationRestore(ctx, s, nil)
+}
+
+// The optional boundary observer is per-call and used only by package tests.
+func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s PublicationRestoreSpec, boundary func(string) error) (PublicationImportStatus, error) {
+	observe := func(point string) error {
+		if boundary != nil {
+			return boundary(point)
+		}
+		return nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var z PublicationImportStatus
@@ -127,12 +138,18 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 			return z, ErrBusy
 		}
 		v = fleetEntry{Version: 1, Owner: s.Restore.OperationID, OperationID: s.Restore.OperationID, CommandSHA256: s.Restore.CommandSHA256, ProfileSHA256: profileHash(f.p), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + uid - f.limits.UIDBase, NetworkMode: s.Restore.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.Restore.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.Restore.RuntimeProfile), RestoreManifestSHA256: s.Restore.ManifestSHA256}
-		if e = writeExclusive(f.dir, s.Restore.OperationID+".json", v); e != nil {
+		if e = publicationAdmissionWrite(f.dir, s.Restore.OperationID+".json", v); e != nil {
 			return z, e
 		}
 	}
+	if e = observe("route-only"); e != nil {
+		return z, e
+	}
 	m, e := f.publicationImportManager(s)
 	if e != nil {
+		return z, e
+	}
+	if e = observe("workspace-noimport"); e != nil {
 		return z, e
 	}
 	old, e := readPublicationImport(m.p.Workspace)
@@ -141,7 +158,7 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 			return z, ErrProfileConflict
 		}
 		if old.State == "receiving" {
-			if e = snapshotWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+			if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
 				return z, e
 			}
 			if e = allocatePublicationPair(ctx, m.p, s); e != nil {
@@ -158,10 +175,16 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 		return z, ErrProfileConflict
 	}
 	z = PublicationImportStatus{Version: 1, Spec: s, CommandSHA256: s.Restore.CommandSHA256, State: "receiving"}
-	if e = snapshotWrite(m.p.Workspace, "publication-import.json", z); e != nil {
+	if e = publicationAdmissionWrite(m.p.Workspace, "publication-import.json", z); e != nil {
 		return z, e
 	}
-	if e = snapshotWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+	if e = observe("import-norestore"); e != nil {
+		return z, e
+	}
+	if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+		return z, e
+	}
+	if e = observe("restore-noallocation"); e != nil {
 		return z, e
 	}
 	if e = allocatePublicationPair(ctx, m.p, s); e != nil {
@@ -198,6 +221,12 @@ func (f *PersistentFleet) WritePublicationRestoreChunk(ctx context.Context, s Pu
 	return writePublicationChunk(ctx, m.p, s, role, index, payload)
 }
 func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, error) {
+	return f.sealPublicationRestore(ctx, s, publicationAdmissionWrite)
+}
+
+// The writer injection is per-call for package crash tests. Production always
+// uses atomic publication; no externally supplied fault configuration is read.
+func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s PublicationRestoreSpec, publish func(string, string, any) error) (PublicationImportStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var z PublicationImportStatus
@@ -260,11 +289,11 @@ func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s Publicat
 		return z, e
 	}
 	r := snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}
-	if e = snapshotWrite(m.p.Workspace, "restore-prepared.json", r); e != nil {
+	if e = publish(m.p.Workspace, "restore-prepared.json", r); e != nil {
 		return z, e
 	}
 	status.State = "prepared"
-	if e = snapshotWrite(m.p.Workspace, "publication-import-prepared.json", status); e != nil {
+	if e = publish(m.p.Workspace, "publication-import-prepared.json", status); e != nil {
 		return z, e
 	}
 	return status, nil

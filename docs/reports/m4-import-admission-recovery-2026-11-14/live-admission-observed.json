@@ -1,0 +1,33 @@
+{
+  "observed_at": "2026-11-14T01:31:44.788783+00:00",
+  "helper_pid": 1840,
+  "helper_start_ticks": "8581",
+  "helper_exe_sha256": "9ce53250779b8f4b3d3d6b933004c382f02485380681b96b62dff08a1e553b51",
+  "helper_mount_namespace": "mnt:[4026531841]",
+  "imports": [
+    {
+      "operation_id": "e1bb96eef36b049a4e33676e865b5843",
+      "records": [
+        {
+          "name": "publication-import.json",
+          "sha256": "85f957675fec1e51b0d9eeb08aa61ad9c3a7d04aa8961781405f52b28de4e419",
+          "bytes": 3148,
+          "state": "receiving",
+          "uid": 0,
+          "gid": 61002,
+          "mode": "0o600"
+        },
+        {
+          "name": "restore.json",
+          "sha256": "bc449d4aab14d1e56157f4a476ab92e3d5664d2a8d5a2e96419cf776b067139b",
+          "bytes": 2693,
+          "state": null,
+          "uid": 0,
+          "gid": 61002,
+          "mode": "0o600"
+        }
+      ]
+    }
+  ]
+}
+

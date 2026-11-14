@@ -1,0 +1,93 @@
+{
+  "helper_pid": 1840,
+  "helper_start_ticks": "8581",
+  "allocations": [
+    {
+      "operation_id": "e1bb96eef36b049a4e33676e865b5843",
+      "ownership": {
+        "root": {
+          "sha256": "bb0e29d9abef93208ff0517327179756bf056dc7afae1278836a59e3c1787221",
+          "bytes": 2147483648,
+          "device": 64784,
+          "inode": 80661171
+        },
+        "data": {
+          "sha256": "b992b14edfdf583b6b55acba47107647d408c73ce3adbeca4e22ebbbccd50bea",
+          "bytes": 1073741824,
+          "device": 64784,
+          "inode": 80661172
+        },
+        "command_sha256": "35a50b92e3a5370bfa2d3f14e322418e2191f9976ae10937240acf0a686e1de0"
+      },
+      "records": {
+        "01.intent.json": {
+          "version": 1,
+          "attempt": 1,
+          "directory_device": 64784,
+          "directory_inode": 80661157,
+          "uid": 200003,
+          "gid": 200003,
+          "pair": {
+            "root": {
+              "sha256": "bb0e29d9abef93208ff0517327179756bf056dc7afae1278836a59e3c1787221",
+              "bytes": 2147483648,
+              "device": 64784,
+              "inode": 80661171
+            },
+            "data": {
+              "sha256": "b992b14edfdf583b6b55acba47107647d408c73ce3adbeca4e22ebbbccd50bea",
+              "bytes": 1073741824,
+              "device": 64784,
+              "inode": 80661172
+            },
+            "command_sha256": "35a50b92e3a5370bfa2d3f14e322418e2191f9976ae10937240acf0a686e1de0"
+          }
+        },
+        "01.complete.json": {
+          "version": 1,
+          "attempt": 1,
+          "directory_device": 64784,
+          "directory_inode": 80661157,
+          "uid": 200003,
+          "gid": 200003,
+          "pair": {
+            "root": {
+              "sha256": "bb0e29d9abef93208ff0517327179756bf056dc7afae1278836a59e3c1787221",
+              "bytes": 2147483648,
+              "device": 64784,
+              "inode": 80661171
+            },
+            "data": {
+              "sha256": "b992b14edfdf583b6b55acba47107647d408c73ce3adbeca4e22ebbbccd50bea",
+              "bytes": 1073741824,
+              "device": 64784,
+              "inode": 80661172
+            },
+            "command_sha256": "35a50b92e3a5370bfa2d3f14e322418e2191f9976ae10937240acf0a686e1de0"
+          }
+        }
+      },
+      "disks": {
+        "root": {
+          "device": 64784,
+          "inode": 80661171,
+          "bytes": 2147483648,
+          "uid": 200003,
+          "gid": 200003,
+          "links": 1,
+          "mode": "0o600"
+        },
+        "data": {
+          "device": 64784,
+          "inode": 80661172,
+          "bytes": 1073741824,
+          "uid": 200003,
+          "gid": 200003,
+          "links": 1,
+          "mode": "0o600"
+        }
+      }
+    }
+  ]
+}
+

@@ -1,0 +1,25 @@
+RESET restore/record-synced resume 13e600d25c58
+PASS restore/record-synced resume
+RESET restore/record-synced abort db41b1568f43
+PASS restore/record-synced abort
+RESET restore/record-linked resume 8dbc178e0d3f
+PASS restore/record-linked resume
+RESET restore/record-linked abort 82a0419d7db4
+PASS restore/record-linked abort
+RESET restore/record-durable resume fb78b17a54a5
+PASS restore/record-durable resume
+RESET restore/record-durable abort 4df7beda79a7
+PASS restore/record-durable abort
+RESET import/record-synced resume 4306d2acc23f
+PASS import/record-synced resume
+RESET import/record-synced abort 58da771c8e2d
+PASS import/record-synced abort
+RESET import/record-linked resume 7d00cc1dfc5a
+PASS import/record-linked resume
+RESET import/record-linked abort 84840288a65c
+PASS import/record-linked abort
+RESET import/record-durable resume 0ed6eb099861
+PASS import/record-durable resume
+RESET import/record-durable abort 56e96e5d6117
+PASS import/record-durable abort
+COMPLETE 12

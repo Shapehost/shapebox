@@ -44,6 +44,12 @@ func allocationHook(h func(string) error, point string) error {
 
 // allocationWrite publishes complete immutable JSON without a visible partial-write window.
 func allocationWrite(dir, name string, value any) error {
+	return publicationAtomicWrite(dir, name, value, nil)
+}
+
+// publicationAtomicWrite is scoped to publication import records. The hook is
+// supplied only by same-package tests; production entry points always pass nil.
+func publicationAtomicWrite(dir, name string, value any, hook func(string) error) error {
 	raw, e := readJournalMode(filepath.Join(dir, name), true)
 	if e == nil {
 		if !snapshotEqual(raw, value) {
@@ -78,10 +84,19 @@ func allocationWrite(dir, name string, value any) error {
 	if e = f.Sync(); e != nil {
 		return e
 	}
+	if e = allocationHook(hook, "record-synced"); e != nil {
+		return e
+	}
 	if e = unix.Linkat(fd, "", d, name, unix.AT_EMPTY_PATH); e != nil {
 		return e
 	}
-	return unix.Fsync(d)
+	if e = allocationHook(hook, "record-linked"); e != nil {
+		return e
+	}
+	if e = unix.Fsync(d); e != nil {
+		return e
+	}
+	return allocationHook(hook, "record-durable")
 }
 func readPublicationAllocations(p Profile, s PublicationRestoreSpec) ([]publicationAllocationState, error) {
 	dir := allocationDir(p)

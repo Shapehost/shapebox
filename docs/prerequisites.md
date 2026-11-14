@@ -40,6 +40,15 @@ An initial local-only experiment can start before object storage is available an
 
 ### Publication import allocation prerequisites
 
+[Admission and prepared-receipt recovery](reports/m4-import-admission-recovery-2026-11-14.md)
+passed 38 bounded guest-reset cases and process tests at the reviewed revisions.
+The lab's PostgreSQL/object-store services and volatile networking prerequisites
+were restored; current parent state matched before/after resets. Builds and vet
+passed, with 612 pre-live source hashes matching `cc5360c`. Installed-helper run
+`b8c5d5b670c0` passed in 2555.331091 seconds with 65 commands, verified cleanup,
+612 unchanged source hashes and unchanged current parent state.
+This progress does not close the original host, storage or milestone gates.
+
 The recoverable import allocator requires unnamed-file creation (`O_TMPFILE`), direct exclusive linking (`linkat` with `AT_EMPTY_PATH`), file fsync, and directory fsync on the actual destination filesystem. The helper must retain the effective capability needed for direct linking (`CAP_DAC_READ_SEARCH`); root UID alone is insufficient. Unsupported operations fail closed without a fallback that creates unowned named disks. Qualify the installed helper's capability and mount context, not only an interactive root shell. The exact-VM probe is `scripts/lab/probe_import_allocation.py`; [allocation recovery evidence](reports/m4-import-allocation-recovery-2026-11-14.md) distinguishes its scope from service acceptance.
 
 Before abrupt lab resets, sync the test executable and all setup artifacts, then record the checkpoint readiness outside the test filesystem. After reboot, recheck the isolated VM's explicit networking prerequisites, including IPv4 forwarding and the protected `/run/netns` directory; volatile settings may have disappeared. The reset harness keeps readiness on `/run` tmpfs and requires a changed guest boot ID. Process-kill and guest-kernel-reset results do not establish physical-host power-loss persistence. This requirement adds no new hardware/provider authorization and does not close P0-09, P0-11, or P0-12.

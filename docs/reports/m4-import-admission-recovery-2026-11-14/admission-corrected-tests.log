@@ -1,0 +1,20 @@
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/abort
+    publication_import_admission_fleet_linux_test.go:82: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.hH6tgW/allocation-crash-test-2412254994
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/abort
+    publication_import_admission_fleet_linux_test.go:82: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.hH6tgW/allocation-crash-test-1274589725
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/abort
+    publication_import_admission_fleet_linux_test.go:82: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.hH6tgW/allocation-crash-test-3848913739
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/abort
+    publication_import_admission_fleet_linux_test.go:82: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.hH6tgW/allocation-crash-test-3866619775
+--- PASS: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort (44.38s)
+    --- PASS: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/abort (9.66s)
+    --- PASS: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/abort (11.52s)
+    --- PASS: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/abort (11.61s)
+    --- PASS: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/abort (11.58s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	45.391s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	7.225s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.152s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	9.568s
+
