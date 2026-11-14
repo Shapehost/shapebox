@@ -1,0 +1,102 @@
+// preview-http-fixture is an explicitly installed lab guest program, never a product service.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"regexp"
+	"syscall"
+	"time"
+)
+
+var markerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func handler(marker string) (http.Handler, error) {
+	if !markerPattern.MatchString(marker) {
+		return nil, fmt.Errorf("invalid fixture marker")
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Cache-Control", "no-store")
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprintln(w, marker)
+		case "/stream":
+			f, ok := w.(http.Flusher)
+			if !ok {
+				http.Error(w, "stream unavailable", 500)
+				return
+			}
+			deadline := time.NewTimer(10 * time.Minute)
+			defer deadline.Stop()
+			ticks := time.NewTicker(time.Second)
+			defer ticks.Stop()
+			for {
+				if _, err := fmt.Fprintln(w, marker); err != nil {
+					return
+				}
+				f.Flush()
+				select {
+				case <-r.Context().Done():
+					return
+				case <-deadline.C:
+					return
+				case <-ticks.C:
+				}
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}), nil
+}
+func run(ctx context.Context, marker string) error {
+	h, err := handler(marker)
+	if err != nil {
+		return err
+	}
+	// No user-supplied listener address, forwarding target, or filesystem endpoint.
+	l, err := net.Listen("tcp4", "127.0.0.1:8080")
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	slots := make(chan struct{}, 8)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+			h.ServeHTTP(w, r)
+		default:
+			http.Error(w, "busy", 503)
+		}
+	}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 11 * time.Minute, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return ctx }}
+	stop := context.AfterFunc(ctx, func() { server.Close() })
+	defer stop()
+	err = server.Serve(l)
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
+}
+func main() {
+	marker := flag.String("marker", "", "required bounded lab marker")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		os.Exit(2)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	if run(ctx, *marker) != nil {
+		fmt.Fprintln(os.Stderr, "preview HTTP fixture unavailable")
+		os.Exit(1)
+	}
+}
