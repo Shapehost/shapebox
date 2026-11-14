@@ -1,6 +1,6 @@
 # Publication cancellation after controlled node OOM
 
-This lab-only increment tests cancellation and drainage after an attributed OOM of the installed node. Source is frozen at `178f206`; actual attribution, drainage and cleanup acceptance are pending. See the [pending report](reports/m4-publication-memory-cancellation-2026-11-14.md). The separate [resume procedure](publication-memory-pressure.md) does not qualify this cancellation path.
+This lab-only increment tests cancellation and drainage after an attributed OOM of the installed node. Source `178f206` passed [live acceptance](reports/m4-publication-memory-cancellation-2026-11-14.md) as run `2c5e2cd4644e`: cancellation requested while frozen, exact-node OOM, recovery/drain and exact-key cleanup. This does not qualify interruption after draining had already begun. The separate [resume procedure](publication-memory-pressure.md) does not qualify this cancellation path.
 
 ## Explicit verified-binary invocation
 
