@@ -2,7 +2,11 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +17,49 @@ import (
 func deadResumeFixture(t *testing.T) (*PersistentManager, CheckpointCleanupCommand, checkpointProjection) {
 	t.Helper()
 	p, s, c, put := checkpointProjectionFixture(t)
+	// The exit store performs full verification on Linux. Materialize real
+	// sparse zero artifacts and bind their actual hashes into the manifest.
+	artifactDir := filepath.Join(p.Workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
+	for _, item := range []struct {
+		name     string
+		artifact *checkpoint.Artifact
+	}{
+		{checkpoint.RootFileName, &s.Manifest.Artifacts.Root},
+		{checkpoint.DataFileName, &s.Manifest.Artifacts.Data},
+		{checkpoint.MemoryFileName, &s.Manifest.Artifacts.Memory},
+		{checkpoint.StateFileName, &s.Manifest.Artifacts.State},
+	} {
+		f, e := os.OpenFile(filepath.Join(artifactDir, item.name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = f.Truncate(item.artifact.Bytes); e != nil {
+			f.Close()
+			t.Fatal(e)
+		}
+		h := sha256.New()
+		if _, e = io.Copy(h, f); e != nil {
+			f.Close()
+			t.Fatal(e)
+		}
+		item.artifact.SHA256 = fmt.Sprintf("%x", h.Sum(nil))
+		if e = f.Sync(); e != nil {
+			f.Close()
+			t.Fatal(e)
+		}
+		f.Close()
+	}
+	c.Manifest = s.Manifest
+	c.ManifestSHA256 = s.Manifest.SHA256()
+	manifestRaw, _ := json.Marshal(s.Manifest.Canonical())
+	if e := os.WriteFile(filepath.Join(artifactDir, "manifest.json"), manifestRaw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	suspendedRaw, _ := json.Marshal(s)
+	if e := os.WriteFile(filepath.Join(p.Workspace, "persistent-checkpoints", s.Command.Source.SuspendOperationID+".suspended.json"), suspendedRaw, 0600); e != nil {
+		t.Fatal(e)
+	}
+
 	status := observationFixture()
 	status.RuntimeProfile = &c.Manifest.Resources
 	status.RuntimeProfileSHA256 = c.Manifest.Resources.SHA256()
