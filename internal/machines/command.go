@@ -12,6 +12,7 @@ import (
 )
 
 type Command struct {
+	CheckpointResume       *hostruntime.ResumeCommand            `json:"checkpoint_resume,omitempty"`
 	PublicationRestore     *hostruntime.PublicationRestoreSource `json:"publication_restore,omitempty"`
 	RestoreProjectID       string                                `json:"restore_project_id,omitempty"`
 	SnapshotID             string                                `json:"snapshot_id,omitempty"`
@@ -40,6 +41,12 @@ var commandID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var commandHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (c Command) Valid() bool {
+	if c.Version == 5 {
+		return c.validCheckpointResume()
+	}
+	if c.CheckpointResume != nil {
+		return false
+	}
 	var a hostruntime.RuntimeArtifacts
 	if json.Unmarshal(c.Artifacts, &a) != nil || !a.Valid() {
 		return false
@@ -56,6 +63,15 @@ func (c Command) Valid() bool {
 
 // SHA256 canonicalizes JSON object keys, including the nested artifact manifest.
 func (c Command) SHA256() string {
+	if c.Version == 5 {
+		if !c.Valid() {
+			return ""
+		}
+		return c.CheckpointResume.SHA256()
+	}
+	return c.canonicalSHA256()
+}
+func (c Command) canonicalSHA256() string {
 	raw, _ := json.Marshal(c)
 	var value any
 	d := json.NewDecoder(bytes.NewReader(raw))

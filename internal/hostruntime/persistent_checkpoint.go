@@ -45,6 +45,7 @@ func (c SuspendCommand) ManifestSource() checkpoint.Source {
 }
 
 type ResumeCommand struct {
+	MachineCommandSHA256 string                    `json:"machine_command_sha256,omitempty"`
 	ProfileSHA256        string                    `json:"profile_sha256"`
 	Version              int                       `json:"version"`
 	Manifest             checkpoint.Manifest       `json:"manifest"`
@@ -57,7 +58,7 @@ type ResumeCommand struct {
 func (c ResumeCommand) Valid() bool {
 	m := c.Manifest
 	r := c.Identity
-	return c.Version == 1 && digestPattern.MatchString(c.ProfileSHA256) && m.Valid() && c.ManifestSHA256 == m.SHA256() && r.CommandSHA256 == "" && operationPattern.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && r.OperationID != m.Source.DiskOwnerOperationID && operationPattern.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.MachineGeneration >= 2 && r.MachineGeneration <= 1024 && r.MachineGeneration == m.Source.Generation+1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256 && c.CurrentCompatibility.Valid() && c.CurrentCompatibility == m.Compatibility && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(m.CreatedAt)
+	return c.Version == 1 && (c.MachineCommandSHA256 == "" || digestPattern.MatchString(c.MachineCommandSHA256)) && digestPattern.MatchString(c.ProfileSHA256) && m.Valid() && c.ManifestSHA256 == m.SHA256() && r.CommandSHA256 == "" && operationPattern.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && r.OperationID != m.Source.DiskOwnerOperationID && operationPattern.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.MachineGeneration >= 2 && r.MachineGeneration <= 1024 && r.MachineGeneration == m.Source.Generation+1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256 && c.CurrentCompatibility.Valid() && c.CurrentCompatibility == m.Compatibility && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(m.CreatedAt)
 }
 func (c ResumeCommand) Canonical() ResumeCommand {
 	c.IssuedAt = c.IssuedAt.UTC()
