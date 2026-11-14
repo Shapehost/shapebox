@@ -16,3 +16,17 @@ foreign grants, expiry/late renewal, cancellation, epoch changes, resource bound
 and joined stream release. Actual HTTP/WebSocket origin isolation and browser
 proof require later integration. Public DNS/TLS rollout and suspend/wake remain
 separate. Existing running replay/integrity work is not modified by this branch.
+
+## Implemented source pending final review
+
+Source through `298b5e` includes shared contracts/grants `fd17f68` and the bounded
+bridge. The final configured limits are one to eight declared ports across the
+full 1–65535 range, four active attachments, 64 MiB combined bytes per attachment,
+1024 retained IDs with fail-closed exhaustion, 30-second renewable leases and a
+30-minute hard lifetime. Exact runtime/target/epoch identity remains mandatory.
+
+The initial bridge revision passed native race checks in 1.466 seconds, as
+reported by its owner; contract/grant race and vet checks were also reported
+passing. Those results predate the latest four-slot/traffic-budget revision and
+are not presented as final-head validation. CP/node cross-review is in progress.
+No runtime, listener, API route, domain deployment or browser acceptance is claimed.

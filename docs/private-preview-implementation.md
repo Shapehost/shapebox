@@ -1,6 +1,7 @@
 # Private web preview implementation
 
-Status: disabled contract/grant/guest-bridge foundation in progress. This document
+Status: disabled contract/grant/guest-bridge source implemented through `298b5e`;
+cross-review is in progress and runtime integration remains absent. This document
 maps the original plan §7 to staged implementation. No preview listener, HTTP API,
 public route, browser capability or production domain is enabled by this slice.
 
@@ -60,3 +61,27 @@ must fail closed rather than silently evicting identities.
 
 Full M3-04/M0–M7 remains open. A contract test or loopback bridge test alone must
 never be described as a delivered private preview product.
+
+## Frozen source contract at `298b5e`
+
+Shared contracts/grants landed in `fd17f68`. `guestpreview.Target` binds `Port`
+(uint16, 1–65535) and protocol `http-v1` in discovery/attachment identity. `RouteID`
+and `AttachmentID` are separate from other feature IDs; full runtime identity and
+actual `GuestBootID`/`AgentEpoch` bind the endpoint. Dedicated execution scopes
+are `linux_preview_discovery`, `linux_preview_open` and `linux_preview_renew`.
+Fresh request hashes bind target, epochs and incarnation with at most 30-second
+grants. Host adapters must independently verify these grants and current authority.
+
+The guest bridge requires an explicit set of one to eight unique ports, permits
+four active attachment slots, and dials only literal `127.0.0.1` over TCP4. Each
+attachment has a combined bidirectional 64 MiB budget and fixed 32 KiB copy buffers
+per direction. The bridge retains up to 1024 used attachment IDs without eviction
+and fails closed at the bound. Leases are renewable for at most 30 seconds with a
+30-minute hard lifetime; strict source-expiry extension and monotonic guest cleanup
+bounds prevent stale renewal revival. Closing joins both copy loops before slot
+reuse. These are source limits, not actual host memory or traffic qualification.
+
+No listener or CID authorization adapter is enabled. The future fixed 1027/CID2
+transport still needs authenticated integration. HTTP semantics, dedicated origin,
+CP routing/revocation and browser proof are not supplied by this raw bounded
+bridge. Cross-review and final exact-head validation remain pending.
