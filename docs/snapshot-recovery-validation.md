@@ -194,3 +194,28 @@ bytes/hash duration, cancellation response and concurrency using fixed role/oper
 labels without IDs, paths or secrets. Preserve fresh full hashing, grant checks
 before and after validation, and lease/drain behavior. Metadata caches and sharing
 an earlier validation result between requests are not equivalent guarantees.
+
+The prepared driver is `scripts/lab/snapshot_recovery_browser.mjs`. After the
+handoff exists, run it on the same host as the CP test fixture so its private
+control paths resolve locally:
+
+```sh
+node scripts/lab/snapshot_recovery_browser.mjs \
+  --handoff /absolute/private-fixture/handoff.json \
+  --vmctl /absolute/test-build/vmctl \
+  --output /absolute/private-output
+```
+
+The output directory must already exist with mode0700, and the driver refuses a
+preexisting CLI state subdirectory. An optional `--playwright /absolute/module`
+selects an already installed Playwright module; the driver installs nothing.
+The Mac's bundled Playwright/Chromium was found during preparation. The CP fixture
+can run locally using a protected tunnel to the isolated lab test database after
+the current acceptance finishes; it does not require moving the browser into the VM.
+
+Browser certificate qualification is explicitly false: the browser accepts only
+this literal-loopback fixture's test TLS, while the CLI verifies its supplied CA.
+Screenshots and the sanitized result cover seeded data, not runtime execution.
+The driver removes its exclusively created CLI state on success or failure; the
+server separately reports schema and private handoff cleanup. A successful driver
+result is incomplete without the server's cleanup result.
