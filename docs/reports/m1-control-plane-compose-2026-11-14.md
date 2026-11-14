@@ -14,6 +14,12 @@ Diagnosis confirmed that copying the CA file with `COPY --chmod=0444` left `/etc
 
 The explicit rootfs correction uses directories0755 and certificate0444. It rebuilt successfully and the control plane served while PostgreSQL remained healthy. A second gate then failed: with only an internal Docker network, requested host binding127.0.0.1:52318 was not published (`NetworkSettings.Ports` reported8443:null). No bootstrap had occurred. The Compose correction adds a normal frontend bridge only to the control plane, retaining its literal loopback binding and internal backend connection. PostgreSQL and bootstrap remain backend-only; initialization has no network. This gives the development control plane normal outbound access, not full network isolation. Host HTTPS/browser/persistence and final cleanup remain pending; the retry reuses the owned initialized volumes after the previous driver terminates. The eight existing local containers have been untouched so far; final before/after preservation evidence has not yet been supplied.
 
+## API success followed by browser memory failure
+
+After the frontend correction, actual HTTPS API bootstrap, single-use refusal, local recovery, old-session revocation, old-password denial and new-password login passed on image source `34f4bc`. The first browser load then failed: the control-plane container reported `OOMKilled: true`, exit137 under its 512 MiB cap on the aarch64 host running amd64 emulation. This failed combined attempt is not readiness evidence.
+
+The Compose correction adds explicit Go GC targets (`GOMEMLIMIT`192MiB control plane,96MiB bootstrap,64MiB initializer) and `GOMAXPROCS=1`, with all hard container limits unchanged. These targets are not RSS limits. Argon2 parameters remain unchanged. The executor will recreate the owned stack with its existing database/configuration, verify recovery, and rerun browser acceptance plus bounded repeated API logins. Per-container peak-memory evidence is pending where available.
+
 ## Evidence handling and remaining gates
 
 Qualification state contains protected runtime credentials. No account/token files or unreviewed operation logs are copied into this report. The executor will supply sanitized receipts and logs for final archival.

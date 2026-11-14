@@ -64,3 +64,7 @@ Verify and explicitly trust the development certificate for the intended local t
 `docker compose -f packaging/compose.yaml down` stops this project while retaining named data volumes. Adding `--volumes` is destructive and removes this project's database/configuration/secret volumes; use it only for an explicitly disposable installation after verifying the project identity and required data retention. No generic Docker prune or host directory chown is part of this procedure.
 
 The YAML fixes development CPU/memory limits (control plane and PostgreSQL each 512 MiB/one CPU). Actual loopback HTTPS publishing through the frontend bridge, initialization, browser trust/login and persistence still require runtime qualification. No container registry publication is performed by this workflow.
+
+## Development Go memory targets
+
+The control plane sets `GOMEMLIMIT=192MiB` and `GOMAXPROCS=1` inside its unchanged 512 MiB container cap. Bootstrap uses 96 MiB inside 256 MiB; initialization uses 64 MiB inside 128 MiB, both with `GOMAXPROCS=1`. These are Go garbage-collection targets, not hard memory limits or guarantees about RSS/emulation overhead. Docker hard limits remain the enforcement boundary. Password hashing retains its existing Argon2 profile, including 19,456 KiB memory. Actual browser/login repetition and memory observations must qualify this development configuration, especially under amd64 emulation.
