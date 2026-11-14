@@ -1,0 +1,7 @@
+{"source_files": 872, "manifest": "651e146b294ea07aa5cc1bff4cbf7af7c0455bede9dde11eb7840eb3cedd763e", "forwarding": "0", "netns": ""}
+
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.401s
+
+OK

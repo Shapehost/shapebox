@@ -1,0 +1,12 @@
+ok  	github.com/ccycv/agents-cloud/scripts/lab/file-stream-integrity-client	1.022s
+9c50ff1f3dd323c326163e535dc6573377479a26ca2c8bf83ff61d0df0de49dd  bin/control-plane
+d0666f4583c1cc1bef7f2d4cdf92a3f0cb254b13992f546d6557f6f918d2afab  bin/file-stream-integrity-client
+8a7b769116821096d5e95e2e844055e81ca7aa1e1f283dc39992f64ec1b43d2e  bin/guest-agent
+4d4eeeaa891d94961bef788e93ddf25e7a8e27b1b5389018189ea0a871ec95fc  bin/node-agent
+c723e80d07809fa7a19497c2fbfd099126653b81e4f8efb36701ff8cce5db4b2  bin/vmctl
+
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 0.375s
+
+OK
