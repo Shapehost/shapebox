@@ -5,4 +5,3 @@ ok  	github.com/ccycv/agents-cloud/internal/installer	1.187s
 FAIL
 FAIL	github.com/ccycv/agents-cloud/internal/serviceinstall	0.050s
 FAIL
-
