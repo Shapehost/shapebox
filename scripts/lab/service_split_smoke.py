@@ -421,6 +421,9 @@ def main():
     persistent_helper_config=None
     persistent_helper_original=None
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    if options.managed_checkpoint:
+        from managed_checkpoint_fixture import preflight_storage
+        preflight_storage()
     dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
     require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
             dsn.path == '/agents_cloud_test', 'Only isolated disposable database is allowed')

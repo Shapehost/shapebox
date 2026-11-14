@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -10,6 +11,18 @@ from pathlib import Path
 def check(ok, message):
     if not ok:
         raise RuntimeError(message)
+
+
+# Two cycles retain immutable stores and capture copies while allocating the
+# next resumed private pair/backing. Reflink sharing is not a capacity promise.
+# The second-cycle helper admission has required 44160MiB free in the real lab;
+# 64GiB at entry leaves conservative headroom for prior cycle allocations and
+# the peer. This fixture preflight does not replace live helper disk checks.
+MIN_FREE_BYTES = 64 * 1024**3
+
+def preflight_storage(path='/var/lib/agents-cloud'):
+    check(shutil.disk_usage(path).free >= MIN_FREE_BYTES,
+          'Managed two-cycle checkpoint acceptance requires at least 64 GiB free before installation')
 
 
 def owned_id(value):

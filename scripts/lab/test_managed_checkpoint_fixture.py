@@ -71,6 +71,17 @@ class ManagedCheckpointFixtureTests(unittest.TestCase):
         expression=compile(ast.Expression(selected[0]),'<template-network>','eval')
         self.assertEqual(eval(expression,{'managed_checkpoint':True}),'')
         self.assertEqual(eval(expression,{'managed_checkpoint':False}),'restricted_ipv4_egress')
+    def test_two_cycle_storage_minimum_before_installation(self):
+        from types import SimpleNamespace
+        for free,accepted in ((fixture.MIN_FREE_BYTES-1,False),(fixture.MIN_FREE_BYTES,True),(fixture.MIN_FREE_BYTES+1,True)):
+            with mock.patch.object(fixture.shutil,'disk_usage',return_value=SimpleNamespace(free=free)) as usage:
+                if accepted:fixture.preflight_storage()
+                else:
+                    with self.assertRaisesRegex(RuntimeError,'64 GiB'):fixture.preflight_storage()
+                usage.assert_called_once_with('/var/lib/agents-cloud')
+        source=(Path(__file__).parent/'service_split_smoke.py').read_text()
+        self.assertLess(source.index('        preflight_storage()'),source.index("work.mkdir("))
+        self.assertLess(source.index('        preflight_storage()'),source.index("'service-plan'"))
     def test_ids_never_form_arbitrary_sql_or_paths(self):
         self.assertEqual(fixture.owned_id('a'*32),'a'*32)
         for value in ('../x',"a' OR true",None,'A'*32):
