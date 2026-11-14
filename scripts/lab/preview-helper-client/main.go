@@ -164,8 +164,8 @@ func prepare(in input, s *executiongrant.Signer, now time.Time) (envelope, error
 		w.Open.ExpiresAt = now.Add(30 * time.Second)
 	}
 	if in.Mode == "lease" {
-		w.Open.ExpiresAt = now.Add(2 * time.Second)
-		w.Renew = guestpreview.Renew{Version: 1, Identity: i, ExpiresAt: now.Add(5 * time.Second)}
+		w.Open.ExpiresAt = now.Add(10 * time.Second)
+		w.Renew = guestpreview.Renew{Version: 1, Identity: i, ExpiresAt: now.Add(20 * time.Second)}
 		w.RenewGrant, e = s.SignPreviewRenew(w.Renew, now)
 		if e != nil {
 			return w, e
@@ -270,6 +270,7 @@ func child(ctx context.Context, w envelope) (any, error) {
 	if w.Input.Mode != "lease" {
 		return nil, invalid
 	}
+	c.SetDeadline(w.Renew.ExpiresAt.Add(2 * time.Second))
 	if localhelper.PreviewRenew(ctx, socket, w.Renew, w.RenewGrant) != nil {
 		return nil, invalid
 	}
@@ -288,6 +289,10 @@ func child(ctx context.Context, w envelope) (any, error) {
 			}
 		}
 		if e != nil {
+			var timeout net.Error
+			if errors.As(e, &timeout) && timeout.Timeout() {
+				return nil, invalid
+			}
 			if !after || time.Now().Before(w.Renew.ExpiresAt) || time.Now().After(w.Renew.ExpiresAt.Add(2*time.Second)) {
 				return nil, invalid
 			}

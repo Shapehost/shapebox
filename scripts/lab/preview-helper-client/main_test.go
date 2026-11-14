@@ -41,7 +41,7 @@ func TestProofRequestsAreExactAndPurposeBound(t *testing.T) {
 			t.Fatal("changed unintended identity")
 		}
 		if mode == "lease" {
-			if !w.Open.ExpiresAt.Equal(now.Add(2*time.Second)) || !w.Renew.ExpiresAt.Equal(now.Add(5*time.Second)) || executiongrant.VerifyPreviewRenew(s.PublicKey(), w.RenewGrant, w.Renew, now) != nil {
+			if !w.Open.ExpiresAt.Equal(now.Add(10*time.Second)) || !w.Renew.ExpiresAt.Equal(now.Add(20*time.Second)) || executiongrant.VerifyPreviewRenew(s.PublicKey(), w.RenewGrant, w.Renew, now) != nil {
 				t.Fatal("lease")
 			}
 		}
