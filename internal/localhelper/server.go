@@ -130,6 +130,14 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 	return serveWithOperations(ctx, c, observe, smoke, generation, nil, nil)
 }
 func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation, runtimes ...*runtimeHandler) error {
+	metrics := &hostruntime.GenerationMetrics{}
+	generation = measuredGeneration(metrics, generation)
+	for _, runtime := range runtimes {
+		if runtime != nil {
+			runtime.generation = measuredGeneration(metrics, runtime.generation)
+		}
+	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -183,6 +191,12 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		admission.Unlock()
 		defer handlers.Done()
 		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == generationMetricsPath {
+			serveGenerationMetrics(w, r, metrics)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), generationOperationKey{}, generationMetricOperation(r.URL.Path)))
+
 		if strings.HasPrefix(r.URL.Path, "/v1/linux-runtime/") {
 			var runtime *runtimeHandler
 			if len(runtimes) > 0 {

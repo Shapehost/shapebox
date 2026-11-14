@@ -95,7 +95,7 @@ func validateProfile(ctx context.Context, p Profile) error {
 		return errors.New("workspace must have mode0700")
 	}
 	seen := map[string]bool{}
-	for _, a := range profileArtifacts(p) {
+	for role, a := range profileArtifacts(p) {
 		if !digestPattern.MatchString(a.SHA256) || seen[a.Path] {
 			return errors.New("distinct pinned artifact paths required")
 		}
@@ -103,7 +103,7 @@ func validateProfile(ctx context.Context, p Profile) error {
 		if e := trusted(a.Path, false); e != nil {
 			return e
 		}
-		if e := verifyArtifact(ctx, a, artifactLimit(p, a)); e != nil {
+		if e := verifyArtifact(generationArtifactContext(ctx, role), a, artifactLimit(p, a)); e != nil {
 			return e
 		}
 	}
@@ -122,7 +122,10 @@ func validateProfile(ctx context.Context, p Profile) error {
 const firecrackerSHA = "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
 const jailerSHA = "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
 
-func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) error {
+func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) (resultErr error) {
+	var total int64
+	finish := beginGenerationArtifact(ctx)
+	defer func() { finish(total, resultErr) }()
 	maximum, e := artifactBound(limits)
 	if e != nil {
 		return e
@@ -142,7 +145,6 @@ func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) error {
 	}
 	h := sha256.New()
 	buf := make([]byte, 128<<10)
-	var total int64
 	for {
 		if e := ctx.Err(); e != nil {
 			return e
