@@ -107,7 +107,7 @@ def preview_callback_method(callback, name):
         method()
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False,checkpoint_ack_loss=None,idle_wake=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False,checkpoint_ack_loss=None,idle_wake=False,preview_idle=False):
     check(resource_envelope_config is None or (preinstalled_runtime and not any((paired_snapshots,publication_destination is not None,node_memory_pressure is not None,publication_memory_pressure,publication_memory_cancel))),'Resource envelope requires isolated fresh runtime mode')
     check(not publication_memory_cancel or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_memory_pressure,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication cancellation OOM requires isolated fresh publication mode')
     check(not publication_memory_pressure or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication OOM requires isolated fresh publication mode')
@@ -134,7 +134,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if preinstalled_runtime:
         check(not any((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,after_initial_helper_restart is not None)),'Preinstalled runtime mode excludes mutation fixtures')
         from runtime_install_fixture import verify_installed_runtime
-        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None,expected_preview_ports=[8080] if preview_helper or preview_gateway else None,managed_checkpoint=managed_checkpoint,idle_wake=idle_wake)
+        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None,expected_preview_ports=[8080] if preview_helper or preview_gateway or preview_idle else None,managed_checkpoint=managed_checkpoint,idle_wake=idle_wake)
         progress['preinstalled_runtime_verified']=True
     else:
         check(not identity.get('qualification'),'Candidate adopted prior qualification')
@@ -302,7 +302,15 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
             def terminal_wake():
                 return request(endpoint+'/'+mid+'/terminals',{'key':terminal_key,'open_spec':{'rows':24,'cols':80,'idle_timeout_ms':60000,'max_lifetime_ms':3600000}})
             cycle_strategy=IdleCycles(request=request,wait=wait,state=state,sql=sql,endpoint=endpoint,machine=mid,template_id=template['template']['id'],progress=progress.setdefault('idle_wake',{}),terminal_wake=terminal_wake,activity_proof=lambda stale:prove_application_activity(stale=stale,execute=execute,request=request,vmctl=vmctl,common=common,project=project,machine=first),terminal_proof=lambda machine:prove_terminal(binary=Path(vmctl).parent/'idle-terminal-client',origin=origin,ca_file=ca_file,password=password,project=project,machine=machine))
-        run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss)
+        if preview_idle:
+            from preview_idle_fixture import PreviewIdleCycle
+            cycle_strategy=PreviewIdleCycle(work=work,origin=origin,password=password,project=project,first=first,peer=peer_first,execute=execute,request=request,wait=wait,state=state,sql=sql,endpoint=endpoint,progress=progress.setdefault('preview_idle',{}),parent_deadline=deadline,preview_base_origin=preview_base_origin)
+        try:
+            run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss)
+        finally:
+            if preview_idle and cycle_strategy is not None:
+                cycle_strategy.cleanup()
+
         if idle_wake:
             from idle_wake_fixture import MaxRuntimeCycle
             fresh=[]
@@ -327,6 +335,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,deleted=True)
         if idle_wake:
             progress['idle_wake']['completed']=True
+        if preview_idle:
+            progress['preview_idle']['completed']=True
         return progress
     progress.update(root_data_peer_isolation=True,markers_written=True,stage='peer_network_isolation')
     # Obtain each target's address through the authenticated exec path, validate

@@ -1,0 +1,62 @@
+import unittest
+from unittest.mock import Mock
+from preview_idle_fixture import PreviewIdleCycle, app_identity, validate_warm_receipt, SUSPENDED, WAKE
+
+
+class PreviewIdleTests(unittest.TestCase):
+    def test_process_proof_requires_pid_ticks_and_canonical_boot(self):
+        raw='123\n456\n01234567-89ab-cdef-0123-456789abcdef\n'
+        self.assertEqual(app_identity(raw)['start_ticks'],456)
+        for bad in ('1\n456\n01234567-89ab-cdef-0123-456789abcdef','123\n0\n01234567-89ab-cdef-0123-456789abcdef','123\n456\nbad'):
+            with self.assertRaises((RuntimeError,ValueError)):
+                app_identity(bad)
+
+    def test_receipt_preserves_old_route_then_requires_fresh_route(self):
+        initial={'route_id':'a'*32}
+        binding=dict(project_id='b'*32,machine_id='c'*32,generation=1,phase='suspended',receipt_id='d'*32)
+        receipt=dict(binding,checks={key:True for key in SUSPENDED},route_id='a'*32,preview_host='a'*32+'.preview.test')
+        validate_warm_receipt(receipt,binding,SUSPENDED,initial)
+        with self.assertRaises(RuntimeError):
+            validate_warm_receipt(dict(receipt,route_id='e'*32),binding,SUSPENDED,initial)
+        wake=dict(binding,phase='wake',generation=2)
+        current=dict(wake,checks={key:True for key in WAKE},route_id='a'*32,preview_host='a'*32+'.preview.test')
+        with self.assertRaises(RuntimeError):validate_warm_receipt(current,wake,WAKE,initial)
+        validate_warm_receipt(dict(current,route_id='e'*32),wake,WAKE,initial)
+        with self.assertRaises(RuntimeError):validate_warm_receipt(dict(current,token='secret'),wake,WAKE,initial)
+
+    def test_negative_phase_must_leave_machine_suspended(self):
+        f=PreviewIdleCycle.__new__(PreviewIdleCycle)
+        f.first={'id':'a'*32,'generation':1};f.hold=Mock();f.state=lambda _:None
+        f.policy=Mock()
+        with self.assertRaisesRegex(RuntimeError,'Unauthorized preview'):
+            f.resume(0,None,{'id':'b'*32})
+        f.hold.assert_called_once_with('suspended',f.first)
+        f.policy.assert_not_called()
+
+    def test_restarted_app_is_not_warm_continuity(self):
+        f=PreviewIdleCycle.__new__(PreviewIdleCycle)
+        f.unit=f.marker=f.peer_unit=f.peer_marker='owned'
+        f.peer={};f.progress={};f.before={'pid':12,'start_ticks':34};f.peer_before={'pid':56,'start_ticks':78}
+        f.observe_app=Mock(side_effect=[{'pid':13,'start_ticks':34},f.peer_before])
+        with self.assertRaisesRegex(RuntimeError,'restarted'):
+            f.after_resume(0,{})
+        self.assertNotIn('warm_application_preserved',f.progress)
+
+    def test_cleanup_attempts_every_relay_and_preserves_failure(self):
+        f=PreviewIdleCycle.__new__(PreviewIdleCycle);f.progress={}
+        first,second=Mock(),Mock();first.close.side_effect=RuntimeError('owned failure')
+        f.relays=[first,second]
+        with self.assertRaises(RuntimeError):f.cleanup()
+        second.close.assert_called_once()
+        self.assertFalse(f.progress['relays_closed'])
+
+    def test_real_parser_isolated_mode(self):
+        from test_checkpoint_ack_fixture import ArgumentTests
+        helper=ArgumentTests()
+        valid=['--preview-idle','--managed-checkpoint','--runtime-install-policy','--linux-product-candidate=/unused/candidate','--snapshot-initrd=/unused/initrd']
+        with self.assertRaisesRegex(RuntimeError,'Wrong host or user'):helper.invoke(valid)
+        for extra in ('--idle-wake','--checkpoint-resume-ack','--preview-gateway','--file-stream'):
+            with self.subTest(extra=extra),self.assertRaises(SystemExit):helper.invoke(valid+[extra])
+        with self.assertRaises(SystemExit):helper.invoke(['--preview-idle'])
+
+if __name__=='__main__':unittest.main()
