@@ -18,6 +18,11 @@ import (
 var ErrBusy = errors.New("preview stream busy")
 var ErrUnavailable = errors.New("preview stream unavailable")
 
+// MaxStreams bounds parallel browser assets independently from control traffic.
+const MaxStreams = 4
+
+// MaxSessionBytes is the combined upstream and downstream byte budget.
+const MaxSessionBytes int64 = 64 << 20
 const maxAttachments = 1024
 
 type EpochProvider func(context.Context) (guestpreview.Epochs, error)
@@ -35,7 +40,7 @@ type Bridge struct {
 	epochs EpochProvider
 	ports  map[uint16]bool
 	dial   func(context.Context, uint16) (net.Conn, error)
-	active *stream
+	active map[string]*stream
 	seen   map[string]bool
 	closed bool
 }
@@ -48,7 +53,7 @@ func New(ctx context.Context, epochs EpochProvider, ports []uint16) (*Bridge, er
 	}
 	allowed := map[uint16]bool{}
 	for _, port := range ports {
-		if port < 1024 || allowed[port] {
+		if port == 0 || allowed[port] {
 			return nil, guestpreview.ErrInvalid
 		}
 		allowed[port] = true
@@ -57,7 +62,7 @@ func New(ctx context.Context, epochs EpochProvider, ports []uint16) (*Bridge, er
 	if e != nil || current.Validate() != nil {
 		return nil, ErrUnavailable
 	}
-	return &Bridge{ctx: ctx, epochs: epochs, seen: map[string]bool{}, ports: allowed, dial: func(ctx context.Context, port uint16) (net.Conn, error) {
+	return &Bridge{ctx: ctx, epochs: epochs, seen: map[string]bool{}, active: map[string]*stream{}, ports: allowed, dial: func(ctx context.Context, port uint16) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
 	}}, nil
 }
@@ -116,14 +121,14 @@ func (b *Bridge) open(ctx context.Context, q guestpreview.Open, client net.Conn,
 		b.mu.Unlock()
 		return guestpreview.ErrInvalid
 	}
-	if b.closed || b.ctx.Err() != nil || b.active != nil || b.seen[q.Identity.AttachmentID] || len(b.seen) >= maxAttachments {
+	if b.closed || b.ctx.Err() != nil || len(b.active) >= MaxStreams || b.seen[q.Identity.AttachmentID] || len(b.seen) >= maxAttachments {
 		b.mu.Unlock()
 		return ErrBusy
 	}
 	b.seen[q.Identity.AttachmentID] = true
-	b.active = s
+	b.active[q.Identity.AttachmentID] = s
 	b.mu.Unlock()
-	defer func() { b.mu.Lock(); b.active = nil; close(s.done); b.mu.Unlock() }()
+	defer func() { b.mu.Lock(); delete(b.active, q.Identity.AttachmentID); close(s.done); b.mu.Unlock() }()
 	stopParent := context.AfterFunc(b.ctx, cancel)
 	defer stopParent()
 	callbackDone := make(chan struct{})
@@ -173,18 +178,50 @@ func (b *Bridge) open(ctx context.Context, q guestpreview.Open, client net.Conn,
 		}
 	}
 	done := make(chan error, 2)
-	go func() { done <- copyBounded(server, client) }()
-	go func() { done <- copyBounded(client, server) }()
+	budget := &byteBudget{remaining: MaxSessionBytes}
+	go func() { done <- copyBounded(server, client, budget) }()
+	go func() { done <- copyBounded(client, server, budget) }()
 	e = <-done
 	client.Close()
 	server.Close()
 	<-done
 	return e
 }
-func copyBounded(dst io.Writer, src io.Reader) error {
+
+type byteBudget struct {
+	mu        sync.Mutex
+	remaining int64
+}
+
+func (b *byteBudget) take(n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if int64(n) > b.remaining {
+		return false
+	}
+	b.remaining -= int64(n)
+	return true
+}
+func copyBounded(dst io.Writer, src io.Reader, budget *byteBudget) error {
 	var buffer [guestpreview.MaxChunkBytes]byte
-	_, e := io.CopyBuffer(struct{ io.Writer }{dst}, struct{ io.Reader }{src}, buffer[:])
-	return e
+	for {
+		n, e := src.Read(buffer[:])
+		if n > 0 {
+			if !budget.take(n) {
+				return ErrUnavailable
+			}
+			written, err := dst.Write(buffer[:n])
+			if err != nil {
+				return err
+			}
+			if written != n {
+				return io.ErrShortWrite
+			}
+		}
+		if e != nil {
+			return e
+		}
+	}
 }
 func (b *Bridge) Renew(ctx context.Context, q guestpreview.Renew) error {
 	if ctx == nil || !b.ports[q.Identity.Port] {
@@ -201,7 +238,7 @@ func (b *Bridge) Renew(ctx context.Context, q guestpreview.Renew) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := b.active
+	s := b.active[q.Identity.AttachmentID]
 	now = time.Now()
 	if !now.Before(deadline) || !q.ExpiresAt.After(now) {
 		return guestpreview.ErrInvalid
@@ -235,20 +272,20 @@ func (b *Bridge) Close(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	b.closed = true
-	s := b.active
-	if s != nil {
+	streams := make([]*stream, 0, len(b.active))
+	for _, s := range b.active {
 		s.cancel()
+		streams = append(streams, s)
 	}
 	b.mu.Unlock()
-	if s == nil {
-		return nil
+	for _, s := range streams {
+		select {
+		case <-s.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	select {
-	case <-s.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return nil
 }
 
 // Guest wall time is not the signed-authority boundary. Capture a bounded local
