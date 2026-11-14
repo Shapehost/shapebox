@@ -27,7 +27,7 @@ func policyGeneration(observe PolicyObserver) func(context.Context, Profile) (Ho
 	}
 }
 func RunWithPolicy(ctx context.Context, p Profile, id string, observe PolicyObserver) (Receipt, error) {
-	if observe == nil || !operationPattern.MatchString(id) {
+	if !resourceQualificationAllowed(ctx) || observe == nil || !operationPattern.MatchString(id) {
 		return Receipt{}, ErrInvalid
 	}
 	if e := validateProfile(ctx, p); e != nil {
