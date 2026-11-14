@@ -1,0 +1,25 @@
+{
+  "source_commit": "fddee206ac6d402fd82d15322c95f75c5c028078",
+  "actual_TLS_discovery_authorization_code_PKCE_JWKS_signature_callback": true,
+  "organization_button_and_consent_clicked": true,
+  "mapped_account": "oidc-browser@example.test",
+  "provider_email_claim": "irrelevant@example.test",
+  "session_http": 200,
+  "project_visible": true,
+  "reload_authenticated": true,
+  "desktop_no_overflow": true,
+  "mobile_no_overflow": true,
+  "desktop_viewport": [
+    1280,
+    900
+  ],
+  "mobile_viewport": [
+    390,
+    844
+  ],
+  "logout_session_http": 401,
+  "organization_button_visible_after_logout": true,
+  "browser_closed": true,
+  "local_password_form_tested": false,
+  "optional_local_form_driver_error": "require is not defined before any form interaction; local login covered separately by HTTP/PG tests"
+}

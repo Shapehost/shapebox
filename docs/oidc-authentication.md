@@ -1,6 +1,6 @@
 # Operator OIDC authentication
 
-Status: implementation and qualification pending. This is the active M1-02 increment after merged PR105 development Compose acceptance. Existing local login and administrator recovery remain available. No organizational identity-provider deployment or completed OIDC acceptance is claimed.
+Status: bounded single-provider OIDC acceptance passed at product `fddee20`; see the [validation report](reports/m1-oidc-2026-11-14.md). This follows merged PR105 development Compose acceptance. Existing local login and administrator recovery remain available. No organizational identity-provider deployment or full M1 completion is claimed.
 
 ## Identity and authority contract
 
@@ -24,7 +24,24 @@ The standards basis is [OpenID Connect Core](https://openid.net/specs/openid-con
 4. Start a new browser login flow, complete provider authentication and verify the existing account/project access. A consumed or failed callback requires a new flow.
 5. To remove federated access, explicitly unbind the exact identity and verify all affected local sessions are revoked. This does not delete the user, erase memberships or revoke provider credentials globally.
 
-Exact config examples and commands remain pending the final implementation contract. These steps are not a claim of production provisioning.
+Add the optional configuration block to the existing protected control-plane configuration:
+
+```json
+"oidc": {
+  "issuer": "https://identity.example.test",
+  "client_id": "agents-cloud",
+  "client_secret_file": "/ABSOLUTE/PRIVATE/oidc-client-secret"
+}
+```
+
+The registered callback is the exact dashboard origin plus `/v1/oidc/callback`. The secret file must satisfy the current-user private regular-file reader. The command uses the same protected configuration and already-migrated schema:
+
+```text
+vmctl auth oidc bind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT --email existing-user@example.test
+vmctl auth oidc unbind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT
+```
+
+OIDC login issues the existing12-hour local session. Local logout does not log out the provider; already issued local sessions are not automatically revoked by an IdP-side disable operation. Explicit unbind revokes affected local sessions. These instructions are not a claim of production provisioning.
 
 ## Required acceptance
 
