@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"strings"
@@ -56,6 +58,38 @@ func TestStrictProofInput(t *testing.T) {
 		var in input
 		if strict([]byte(raw), &in) == nil {
 			t.Fatal("invalid input")
+		}
+	}
+}
+
+func TestHoldMetadataBoundaries(t *testing.T) {
+	now := time.Now().UTC()
+	w := envelope{Open: guestpreview.Open{Version: 1, ExpiresAt: now.Add(30 * time.Second)}}
+	h, _ := w.Open.SHA256()
+	event := func(stage string, when time.Time) map[string]any {
+		return map[string]any{"stage": stage, "mode": "hold", "request_sha256": h, "expires_at": w.Open.ExpiresAt, "observed_at": when, "bytes": 1, "closed_before_expiry": stage == "closed"}
+	}
+	for _, bad := range []string{"", "expired", "reversed", "extra", "wronghash"} {
+		var input bytes.Buffer
+		a := event("opened", now)
+		b := event("closed", now.Add(time.Second))
+		switch bad {
+		case "expired":
+			b["observed_at"] = w.Open.ExpiresAt
+		case "reversed":
+			b["observed_at"] = now.Add(-time.Second)
+		case "wronghash":
+			b["request_sha256"] = "changed"
+		}
+		json.NewEncoder(&input).Encode(a)
+		json.NewEncoder(&input).Encode(b)
+		if bad == "extra" {
+			input.WriteString("{}\n")
+		}
+		var out bytes.Buffer
+		err := forwardHold(&input, &out, w)
+		if (err == nil) != (bad == "") {
+			t.Fatal(bad, err)
 		}
 	}
 }

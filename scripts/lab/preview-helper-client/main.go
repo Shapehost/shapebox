@@ -143,7 +143,7 @@ func prepare(in input, s *executiongrant.Signer, now time.Time) (envelope, error
 	}
 	i := *in.Identity
 	switch in.Mode {
-	case "http", "lease", "reject-stale":
+	case "http", "lease", "hold", "reject-stale":
 	case "reject-port":
 		i.Port = 8081
 	case "reject-epoch":
@@ -160,6 +160,9 @@ func prepare(in input, s *executiongrant.Signer, now time.Time) (envelope, error
 		return w, invalid
 	}
 	w.Open = guestpreview.Open{Version: 1, Identity: i, ExpiresAt: now.Add(20 * time.Second)}
+	if in.Mode == "hold" {
+		w.Open.ExpiresAt = now.Add(30 * time.Second)
+	}
 	if in.Mode == "lease" {
 		w.Open.ExpiresAt = now.Add(2 * time.Second)
 		w.Renew = guestpreview.Renew{Version: 1, Identity: i, ExpiresAt: now.Add(5 * time.Second)}
@@ -216,7 +219,7 @@ func child(ctx context.Context, w envelope) (any, error) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(8 * time.Second))
 	path := "/"
-	if w.Input.Mode == "lease" {
+	if w.Input.Mode == "lease" || w.Input.Mode == "hold" {
 		path = "/stream"
 	}
 	req, _ := http.NewRequest("GET", "http://preview"+path, nil)
@@ -236,6 +239,33 @@ func child(ctx context.Context, w envelope) (any, error) {
 		}
 		h := sha256.Sum256(body)
 		return map[string]any{"mode": "http", "status": 200, "bytes": len(body), "sha256": hex.EncodeToString(h[:])}, nil
+	}
+	if w.Input.Mode == "hold" {
+		c.SetDeadline(w.Open.ExpiresAt.Add(time.Second))
+		hash, _ := w.Open.SHA256()
+		if json.NewEncoder(os.Stdout).Encode(map[string]any{"stage": "opened", "mode": "hold", "request_sha256": hash, "expires_at": w.Open.ExpiresAt, "observed_at": time.Now().UTC()}) != nil {
+			return nil, invalid
+		}
+		var total int
+		buffer := make([]byte, 1024)
+		for {
+			n, err := response.Body.Read(buffer)
+			total += n
+			if total > 65536 {
+				return nil, invalid
+			}
+			if err != nil {
+				closed := time.Now().UTC()
+				var timeout net.Error
+				if errors.As(err, &timeout) && timeout.Timeout() {
+					return nil, invalid
+				}
+				if !closed.Before(w.Open.ExpiresAt) || total == 0 {
+					return nil, invalid
+				}
+				return map[string]any{"stage": "closed", "mode": "hold", "request_sha256": hash, "expires_at": w.Open.ExpiresAt, "observed_at": closed, "bytes": total, "closed_before_expiry": true}, nil
+			}
+		}
 	}
 	if w.Input.Mode != "lease" {
 		return nil, invalid
@@ -319,6 +349,28 @@ func run() error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{}}}
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Stdin = bytes.NewReader(wire)
+	if in.Mode == "hold" {
+		pipe, e := cmd.StdoutPipe()
+		if e != nil {
+			return invalid
+		}
+		if cmd.Start() != nil {
+			return invalid
+		}
+		defer func() {
+			if cmd.Process != nil {
+				cmd.Process.Kill()
+				cmd.Wait()
+			}
+		}()
+		if e = forwardHold(pipe, os.Stdout, w); e != nil {
+			return e
+		}
+		if cmd.Wait() != nil {
+			return invalid
+		}
+		return nil
+	}
 	var result bytes.Buffer
 	cmd.Stdout = &result
 	if cmd.Run() != nil || result.Len() > 16384 || !json.Valid(result.Bytes()) {
@@ -332,4 +384,45 @@ func main() {
 		os.Stderr.WriteString("preview proof failed\n")
 		os.Exit(1)
 	}
+}
+
+// Only two bounded validated metadata records cross the privileged parent output.
+func forwardHold(r io.Reader, out io.Writer, w envelope) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 1024), 4096)
+	hash, _ := w.Open.SHA256()
+	var opened time.Time
+	for _, stage := range []string{"opened", "closed"} {
+		if !scanner.Scan() {
+			return invalid
+		}
+		var event struct {
+			Stage              string    `json:"stage"`
+			Mode               string    `json:"mode"`
+			RequestSHA256      string    `json:"request_sha256"`
+			ExpiresAt          time.Time `json:"expires_at"`
+			ObservedAt         time.Time `json:"observed_at"`
+			Bytes              int       `json:"bytes,omitempty"`
+			ClosedBeforeExpiry bool      `json:"closed_before_expiry,omitempty"`
+		}
+		if strict(scanner.Bytes(), &event) != nil || event.Stage != stage || event.Mode != "hold" || event.RequestSHA256 != hash || !event.ExpiresAt.Equal(w.Open.ExpiresAt) || event.ObservedAt.IsZero() || !event.ObservedAt.Before(event.ExpiresAt) {
+			return invalid
+		}
+		if stage == "opened" {
+			opened = event.ObservedAt
+		}
+		if event.ObservedAt.Before(opened) {
+			return invalid
+		}
+		if stage == "closed" && (!event.ClosedBeforeExpiry || event.Bytes < 1 || event.Bytes > 65536) {
+			return invalid
+		}
+		if _, e := out.Write(append(append([]byte{}, scanner.Bytes()...), '\n')); e != nil {
+			return e
+		}
+	}
+	if scanner.Scan() || scanner.Err() != nil {
+		return invalid
+	}
+	return nil
 }
