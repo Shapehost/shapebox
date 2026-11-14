@@ -31,6 +31,19 @@ Fresh-install attempt `4234d31cad1d` failed in 12.083156s with normal cleanup. T
 
 An initial smoke-wrapper substitution typo failed before the harness and made no product change. It remains separate from the actual installer failure.
 
+## Final validation commands
+
+Executed against the exact final source using the pinned Go toolchain:
+
+```sh
+go test -race -p1 ./internal/release ./internal/releasebuild ./cmd/vmctl -run 'TestRelease|TestBuild|TestVerify|TestSigned|TestCanonical|TestExtraction|TestKeys|TestVerifiedArchive|TestUnpackCancellation|TestFresh|TestExclusive|TestInstaller' -count=1
+go test -race -p1 ./internal/serviceinstall -count=1
+go vet -p1 ./internal/release ./internal/releasebuild ./cmd/vmctl ./internal/serviceinstall
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/release -p 'test_*.py'
+```
+
+The producer used `--repository`, a separate new `--output` per build, `--version v0.0.0-lab+signed.2`, an external protected `--signing-key-file`, and `--go` selecting the exact Go1.27.3 executable with local toolchain selection. Signing-key contents were never command arguments. The two outputs and test-key lifecycle are recorded in the final qualification receipt.
+
 ## Final accepted release and service installation
 
 [Final Linux tests](evidence/m1-signed-release-archives/linux-tests-final.txt) passed at `4cc08e4`: release1.257s, producer1.120s, CLI1.030s and full service installer2.144s, plus vet and three Python tests. The tests retain the earlier pathname/in-place mutation/cancellation coverage. Actual maximum-size, ENOSPC and injected fsync/cleanup fault execution remain outside this proof.
