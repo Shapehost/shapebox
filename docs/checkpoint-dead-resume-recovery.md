@@ -11,7 +11,7 @@ Before changing ownership, validate that command against the entire durable grap
 ## Required proof before mutation
 
 - The runtime belongs to the current host boot. A boot change or unavailable boot identity is refused; the older quarantined fixture remains outside this contract.
-- Exact durable ownership binds the resumed operation/hash, process PID/start ticks, executable and owned runtime resources. PID reuse or a still-live process must not be interpreted as death.
+- Exact durable ownership binds the resumed operation/hash, process identity (PID plus start ticks), executable and owned runtime resources. If the current process has the same PID and start ticks, recovery refuses regardless of executable identity. Different current start ticks prove that the original incarnation is gone; recovery must never signal or touch the unrelated successor using that PID.
 - Every resource selected for cleanup matches protected ownership evidence. Symlinks, replacement inodes, unexpected contents, foreign cgroups/namespaces or ambiguous process ownership fail closed.
 - The complete graph and signed cleanup command remain consistent throughout the serialized operation. Cancellation or a failed proof must retain recoverable evidence and capacity holds.
 
@@ -25,10 +25,12 @@ Only after the graph is inactive may existing checkpoint cleanup retire and phys
 
 ## Acceptance required
 
-1. Source tests for wrong boot, live process, reused PID/start identity, foreign resource identity, missing/changed graph evidence, wrong command/pins and cancellation.
+1. Source tests for wrong boot, the same live PID/start-tick identity, PID reuse with different start ticks and untouched successor, foreign resource identity, missing/changed graph evidence, wrong command/pins and cancellation.
 2. Durable interruption/replay tests around exit-proof publication, ownership update and subsequent collection; no duplicate exit, launch or premature release.
 3. Actual Linux validation of exact resource checks, including process and filesystem identity—not only mocked callbacks.
 4. For the retained same-boot lab failure: record original failed outcome, exact signed cleanup request, actual dead-process proof, typed final cleanup, physical absence, normal network recovery and final scoped teardown. Record this as separate maintenance; never replace the failed ACK-run result.
 5. A new clean ACK-loss/node-crash acceptance run remains required after recovery. No successful injected fault is inferred from repairing the old fixture.
+
+An interrupted graceful Stop with an unresolved `persistent-shutdown` intent remains unsupported and refused. This dead-resume path must not synthesize graceful shutdown evidence or treat that intent as completed.
 
 Old-boot recovery, the unexplained prior VM hang, active-I/O checkpoint crash consistency, broader failure boundaries, idle/wake orchestration and full M5/M0–M7 remain open. The local object store is a separately verified loopback prerequisite, not off-host durability.
