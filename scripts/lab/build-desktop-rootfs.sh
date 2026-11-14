@@ -237,8 +237,9 @@ mkdir -p "$root/opt"
 chmod 0755 "$root/opt"
 tar --no-same-owner --same-permissions -xJf firefox.tar.xz -C "$root/opt"
 [[ -x $root/opt/firefox/firefox ]] || fail 'Firefox archive missing executable'
-# The signed archive root is0700; the nonroot desktop user needs traversal.
-chmod 0755 "$root/opt/firefox"
+# Private build umask leaves archive-created directories0700. These public
+# application directories must be traversable by the nonroot desktop user.
+find "$root/opt/firefox" -type d -exec chmod 0755 {} +
 ln -s /opt/firefox/firefox "$root/usr/bin/firefox"
 mkdir -p "$root/opt/firefox/distribution" "$root/usr/share/applications"
 chmod 0755 "$root/opt/firefox/distribution" "$root/usr/share/applications"
@@ -297,6 +298,7 @@ ln -s ../guest-agent.service "$root/etc/systemd/system/multi-user.target.wants/g
 # This account is guest-local; no user or service is created on the host.
 chroot "$root" groupadd --gid 1000 desktop
 chroot "$root" useradd --uid 1000 --gid 1000 --home-dir /data/home/desktop --shell /bin/bash --no-create-home desktop
+chroot "$root" runuser -u desktop -- test -r /opt/firefox/browser/omni.ja
 chroot "$root" runuser -u desktop -- /opt/firefox/firefox --version > firefox-unprivileged-version.txt 2> firefox-unprivileged-version-stderr.txt
 grep -q '^Mozilla Firefox 160.0$' firefox-unprivileged-version.txt || fail 'Nonroot Firefox executable version mismatch'
 mkdir -p "$data/home/desktop/Desktop"
