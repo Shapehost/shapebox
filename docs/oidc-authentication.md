@@ -43,7 +43,9 @@ vmctl auth oidc unbind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer ht
 
 OIDC login issues the existing12-hour local session. Local logout does not log out the provider; already issued local sessions are not automatically revoked by an IdP-side disable operation. Explicit unbind revokes affected local sessions. These instructions are not a claim of production provisioning.
 
-## Required acceptance
+## Acceptance checklist and remaining coverage
+
+The items below define the full intended coverage, not a claim that every item was executed. The linked report identifies actual checks. Process restart with an outstanding OIDC flow and live stream-specific revocation were not exercised in this increment; database persistence/concurrency and existing session-authority integration provide narrower evidence. Real-provider MFA and back-channel logout remain unqualified.
 
 - Actual HTTPS browser redirect/provider login/callback, authenticated dashboard reload, local logout and mobile layout using a disposable issuer.
 - Wrong/missing/replayed state, wrong browser binding, duplicate callback parameters, wrong nonce, wrong issuer/audience/authorized-party, expired token, unsupported algorithm and invalid signature fail without a session.
