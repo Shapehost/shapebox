@@ -178,15 +178,18 @@ test("dashboard role, current generation and project fences dispose panel", () =
   );
 });
 test("late bootstrap reply after dismissal never populates native form", async () => {
-  let resolve;
+  let resolve, notify;
+  const entered = new Promise((r) => (notify = r));
   const h = harness(async (path) =>
     path.endsWith("/previews")
       ? { preview: { id } }
-      : new Promise((r) => (resolve = r)),
+      : new Promise((r) => {
+          resolve = r;
+          notify();
+        }),
   );
   const pending = h.ui.prepare();
-  await Promise.resolve();
-  await Promise.resolve();
+  await entered;
   assert.equal(typeof resolve, "function");
   h.ui.dispose();
   resolve(ticket());
