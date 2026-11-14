@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,8 +28,11 @@ type checkpointProjection struct {
 }
 
 func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
+	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
+}
+func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
 	g := checkpointProjection{stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
-	dir := filepath.Join(p.Workspace, "persistent-checkpoints")
+	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
 		return g, nil
@@ -60,7 +64,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 		switch {
 		case strings.HasSuffix(name, ".suspend-intent.json"):
 			var c SuspendCommand
-			if decode(raw, &c) != nil || !c.Valid() || name != c.Source.SuspendOperationID+".suspend-intent.json" || c.Source.ProfileSHA256 != profileHash(p) || c.Resources != p.RuntimeShape() {
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Source.SuspendOperationID+".suspend-intent.json" || c.Source.ProfileSHA256 != profile || c.Resources != shape {
 				return g, ErrRecoveryRequired
 			}
 			g.suspends[c.Source.SuspendOperationID] = c
@@ -72,7 +76,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 			g.suspended[r.Command.Source.SuspendOperationID] = r
 		case strings.HasSuffix(name, ".resume-intent.json"):
 			var c ResumeCommand
-			if decode(raw, &c) != nil || !c.Valid() || name != c.Identity.OperationID+".resume-intent.json" || c.ProfileSHA256 != profileHash(p) {
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Identity.OperationID+".resume-intent.json" || c.ProfileSHA256 != profile {
 				return g, ErrRecoveryRequired
 			}
 			g.resumes[c.Identity.OperationID] = c
@@ -122,7 +126,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 		if !r.ValidFor(c) {
 			return g, ErrRecoveryRequired
 		}
-		store, err := checkpoint.Open(filepath.Join(p.Workspace, "checkpoint-artifacts"))
+		store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
 		if err != nil {
 			return g, err
 		}

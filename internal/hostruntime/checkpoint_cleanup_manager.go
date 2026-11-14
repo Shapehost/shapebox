@@ -28,7 +28,10 @@ func readCheckpointCleanupFile(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, checkpointCleanupMetadataLimit+1))
 }
 func checkpointCleanupMatches(c CheckpointCleanupCommand, p Profile, g checkpointProjection) bool {
-	if !c.Valid() || c.ProfileSHA256 != profileHash(p) || !g.present || g.active || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
+	return checkpointCleanupMatchesProfile(c, profileHash(p), g)
+}
+func checkpointCleanupMatchesProfile(c CheckpointCleanupCommand, profile string, g checkpointProjection) bool {
+	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || g.active || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
 		return false
 	}
 	expected := make([]CheckpointPin, 0, len(g.suspended))

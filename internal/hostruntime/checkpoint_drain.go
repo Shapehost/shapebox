@@ -1,0 +1,148 @@
+package hostruntime
+
+import (
+	"context"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type CheckpointDrainedOperation struct {
+	CommandSHA256 string
+	ProfileSHA256 string
+	StartedAt     time.Time
+	ExitedAt      time.Time
+}
+type CheckpointDrainHistory struct {
+	Operations           map[string]CheckpointDrainedOperation
+	DiskOwnerOperationID string
+	ProfileSHA256        string
+}
+
+// VerifyCollectedCheckpointHistory is read-only terminal evidence, never launch
+// or artifact-readiness authority. Every collection must be complete and all
+// captured, restored and original runtime resources must remain absent.
+func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (CheckpointDrainHistory, error) {
+	var z CheckpointDrainHistory
+	if ctx == nil {
+		return z, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return z, err
+	}
+	if err := trusted(workspace, true); err != nil {
+		return z, err
+	}
+	dir := filepath.Join(workspace, "checkpoint-deletions")
+	if err := trusted(dir, true); err != nil {
+		return z, err
+	}
+	var result CheckpointCleanupResult
+	raw, err := readCheckpointCleanupFile(filepath.Join(dir, "completed.json"))
+	if err != nil {
+		return z, err
+	}
+	if decode(raw, &result) != nil || !result.ValidFor(result.Command) {
+		return z, ErrRecoveryRequired
+	}
+	var intent CheckpointCleanupCommand
+	raw, err = readCheckpointCleanupFile(filepath.Join(dir, "intent.json"))
+	if err != nil || decode(raw, &intent) != nil || intent.SHA256() != result.Command.SHA256() {
+		return z, ErrRecoveryRequired
+	}
+	if err = checkpointCleanupInventory(workspace, "checkpoint-deletions", map[string]bool{"intent.json": true, "completed.json": true}); err != nil {
+		return z, err
+	}
+	store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	if err != nil {
+		return z, err
+	}
+	defer store.Close()
+	var first checkpoint.Manifest
+	for _, pin := range intent.Checkpoints {
+		receipt, done, e := store.ReadCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		if e != nil || !done || !receipt.Valid() {
+			return z, ErrRecoveryRequired
+		}
+		if first.CheckpointID == "" {
+			first = receipt.Manifest
+		}
+	}
+	graph, err := readCheckpointProjectionBound(ctx, workspace, intent.ProfileSHA256, first.Resources)
+	if err != nil || !checkpointCleanupMatchesProfile(intent, intent.ProfileSHA256, graph) {
+		return z, ErrRecoveryRequired
+	}
+	z = CheckpointDrainHistory{Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
+	for _, s := range graph.suspended {
+		src := s.Manifest.Source
+		var started PersistentStatus
+		if resumed, ok := graph.resumed[src.StartOperationID]; ok {
+			started = resumed.Status
+		} else {
+			if err = trusted(filepath.Join(workspace, "persistent"), true); err != nil {
+				return z, err
+			}
+			if err = execRead(filepath.Join(workspace, "persistent", src.StartOperationID+".started.json"), &started); err != nil {
+				return z, err
+			}
+		}
+		if !started.ValidObservation() || !started.StartedSuccessfully() || started.OperationID != src.StartOperationID || started.CommandSHA256 != src.StartCommandSHA256 || started.ProfileSHA256 != intent.ProfileSHA256 || s.SourceExit.ExitedAt.Before(started.StartedAt) {
+			return z, ErrRecoveryRequired
+		}
+		z.Operations[src.StartOperationID] = CheckpointDrainedOperation{src.StartCommandSHA256, intent.ProfileSHA256, started.StartedAt, s.SourceExit.ExitedAt}
+	}
+	for id, r := range graph.resumed {
+		exit, ok := graph.exited[id]
+		if !ok || exit.Runtime != r.Runtime || exit.ExitedAt.Before(r.Status.StartedAt) {
+			return z, ErrRecoveryRequired
+		}
+		z.Operations[id] = CheckpointDrainedOperation{r.Command.SHA256(), intent.ProfileSHA256, r.Status.StartedAt, exit.ExitedAt}
+	}
+	for id := range z.Operations {
+		if err = persistentDeleteResourcesAbsent(id); err != nil {
+			return z, err
+		}
+		if _, err = os.Lstat(filepath.Join(workspace, "persistent-disks", id)); !os.IsNotExist(err) {
+			return z, ErrRecoveryRequired
+		}
+	}
+	// Empty roots are retained; any child, including an unknown replacement,
+	// means collection is no longer sufficient evidence for network teardown.
+	for _, name := range []string{"checkpoint-captures", "persistent-disks"} {
+		if err = checkpointCleanupInventory(workspace, name, map[string]bool{}); err != nil {
+			return z, err
+		}
+	}
+	storeNames := map[string]bool{}
+	for _, pin := range intent.Checkpoints {
+		for _, suffix := range []string{".ownership.json", ".collection-intent.json", ".collected.json"} {
+			storeNames[pin.CheckpointID+suffix] = true
+		}
+	}
+	if err = checkpointDrainMetadataInventory(ctx, workspace, "checkpoint-artifacts", storeNames); err != nil {
+		return z, err
+	}
+	if err = checkpointVerifyCleanupPlans(ctx, workspace, graph); err != nil {
+		return z, err
+	}
+	return z, ctx.Err()
+}
+
+// Inventory every skipped metadata directory. A valid receipt cannot authorize
+// unrelated files, symlinks, pending staging directories or reintroduced payloads.
+func checkpointDrainMetadataInventory(ctx context.Context, workspace, name string, allowed map[string]bool) error {
+	if err := checkpointCleanupInventory(workspace, name, allowed); err != nil {
+		return err
+	}
+	for file := range allowed {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw, err := readCheckpointCleanupFile(filepath.Join(workspace, name, file))
+		if err != nil || len(raw) == 0 {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}
