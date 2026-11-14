@@ -311,5 +311,17 @@ func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
 	if e != nil || ue != nil || leaf.VerifyHostname("probe."+u.Hostname()) != nil {
 		return empty, errors.New("preview certificate does not cover route hosts")
 	}
+	// A single probe SAN does not cover the independently generated route hosts.
+	wildcard := "*." + u.Hostname()
+	covered := false
+	for _, name := range leaf.DNSNames {
+		if name == wildcard {
+			covered = true
+			break
+		}
+	}
+	if !covered {
+		return empty, errors.New("preview certificate does not cover route hosts")
+	}
 	return cert, nil
 }

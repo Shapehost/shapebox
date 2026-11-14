@@ -43,6 +43,10 @@ func TestPreviewTLSRequiresRouteWildcardAndProtectedKey(t *testing.T) {
 	if _, e = loadPreviewTLS(p); e == nil {
 		t.Fatal("dashboardcertaccepted")
 	}
+	write("probe.apps.preview.test")
+	if _, e = loadPreviewTLS(p); e == nil {
+		t.Fatal("single probe SAN accepted as route wildcard")
+	}
 	write("*.apps.preview.test")
 	if _, e = loadPreviewTLS(p); e != nil {
 		t.Fatal(e)
