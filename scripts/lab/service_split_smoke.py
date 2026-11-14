@@ -375,7 +375,7 @@ def main():
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
                                 for name in ('control-plane', 'vmctl', 'node-agent')}}
-    if options.publication_worker_crash or options.publication_cancellation:
+    if options.publication_worker_crash or options.publication_cancellation or options.publication_memory_pressure:
         result['publication_observer_binary_sha256']=hashlib.sha256((BIN/'lab-publication-observe').read_bytes()).hexdigest()
     if options.publication_cancellation:
         result['publication_cancel_cleanup_binary_sha256']=hashlib.sha256((BIN/'lab-publication-cancel-cleanup').read_bytes()).hexdigest()
