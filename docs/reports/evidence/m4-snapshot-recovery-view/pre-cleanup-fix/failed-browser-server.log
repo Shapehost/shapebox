@@ -1,0 +1,12 @@
+=== RUN   TestSnapshotRecoveryBrowserFixture
+2026/11/14 04:02:39 http: TLS handshake error from 127.0.0.1:49547: remote error: tls: unknown certificate
+2026/11/14 04:02:39 http: TLS handshake error from 127.0.0.1:49549: remote error: tls: unknown certificate
+2026/11/14 04:02:39 http: TLS handshake error from 127.0.0.1:49550: remote error: tls: unknown certificate
+2026/11/14 04:02:39 http: TLS handshake error from 127.0.0.1:49552: remote error: tls: unknown certificate
+2026/11/14 04:02:39 http: TLS handshake error from 127.0.0.1:49551: remote error: tls: unknown certificate
+2026/11/14 04:02:39 http: TLS handshake error from 127.0.0.1:49553: remote error: tls: unknown certificate
+    snapshot_recovery_browser_integration_test.go:289: browser acceptance incomplete
+--- FAIL: TestSnapshotRecoveryBrowserFixture (63.91s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/httpapi	64.143s
+FAIL

@@ -1,0 +1,9 @@
+{
+  "completed": false,
+  "stage": "cli_login",
+  "classification": "assertion_failed",
+  "cleanup": {
+    "browser_closed": true,
+    "cli_state_removed": true
+  }
+}

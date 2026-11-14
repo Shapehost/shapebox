@@ -273,6 +273,8 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 				return nil, errors.New("publication ID required")
 			}
 			path += "publications/" + url.PathEscape(id)
+		case "snapshot-recovery":
+			path += "snapshot-recovery"
 		case "snapshots":
 			path += "snapshots"
 		case "snapshot":

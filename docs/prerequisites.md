@@ -6,6 +6,10 @@ Created: 6 November 2026. Baseline: [source plan](../firecracker-orchestrator-im
 
 The source's recommended defaults are sufficient to begin M0 once the lab start gate is met. Do not require the finished dashboard, production authentication, full release packaging or multi-tenant hardening before the first Linux boot experiment. Conversely, do not begin product work that assumes Android/checkpoint correctness before M0 resolves those risks.
 
+## Local control-plane visibility validation
+
+The [snapshot recovery view](reports/m4-snapshot-recovery-view-2026-11-14.md) passed local PostgreSQL 16/API/CLI checks at `286cbce` and final cleanup-corrected desktop/mobile acceptance at `b3caa97`; all Go/product source is unchanged between those revisions. Final driver/server both exited 0 and cleanup passed. A fresh loopback Colima container and owned schemas were removed afterward; seven existing local containers were unchanged. Existing Mac Playwright/Chromium supplied browser execution. Use canonical `/private/tmp` paths for private CLI state, because `/tmp` is a symlink and the path guard intentionally rejects it. Test fixture completion timestamps follow the database-issued lifecycle timestamps; normal validation remains intact. This CP-only evidence adds no KVM, guest-runtime, remote-host or off-host storage qualification. Independent storage and the original host gates below remain open.
+
 ## 1. Start Milestone 0
 
 Mark each item complete only with a named owner and evidence in the [qualification report](lab-qualification-report-template.md). `Pending` means not verified, not necessarily unavailable. Refer to the user's existing SSH configuration and infrastructure inventory to discover potential hosts; possession of credentials does not authorize changes or establish that a target is disposable.

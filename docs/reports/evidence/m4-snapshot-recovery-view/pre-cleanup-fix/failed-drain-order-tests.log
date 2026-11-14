@@ -1,0 +1,11 @@
+COMMAND ['go', 'test', '-race', '-tags', 'integration', './internal/machines', '-run', '^TestPublicationRestoreAbort', '-count=1', '-v']
+=== RUN   TestPublicationRestoreAbortDrainReceiptReleasesExactHolds
+    publication_restore_abort_integration_test.go:96: complete {<nil> {<nil>    <nil>    0       0 0 {<nil>      0 0 0 0 0} null 0 0 0} {{{      <nil> {0    }} {     {0 {0      0  0              <nil>   0001-01-01 00:00:00 +0000 UTC}   {0 } {0 } 0001-01-01 00:00:00 +0000 UTC}}}  0001-01-01 00:00:00 +0000 UTC}  <nil> <nil> <nil>} invalid machine request
+--- FAIL: TestPublicationRestoreAbortDrainReceiptReleasesExactHolds (0.65s)
+=== RUN   TestPublicationRestoreAbortOldStartWinnerPreservesNormalCleanup
+--- PASS: TestPublicationRestoreAbortOldStartWinnerPreservesNormalCleanup (0.54s)
+=== RUN   TestPublicationRestoreAbortTransactionRollbackAndStartRace
+--- PASS: TestPublicationRestoreAbortTransactionRollbackAndStartRace (0.55s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	2.135s
+FAIL

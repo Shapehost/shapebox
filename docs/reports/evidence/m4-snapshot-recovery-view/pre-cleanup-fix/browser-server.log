@@ -1,0 +1,16 @@
+=== RUN   TestSnapshotRecoveryBrowserFixture
+2026/11/14 04:04:29 http: TLS handshake error from 127.0.0.1:49822: remote error: tls: unknown certificate
+2026/11/14 04:04:29 http: TLS handshake error from 127.0.0.1:49824: remote error: tls: unknown certificate
+2026/11/14 04:04:29 http: TLS handshake error from 127.0.0.1:49826: remote error: tls: unknown certificate
+2026/11/14 04:04:29 http: TLS handshake error from 127.0.0.1:49825: remote error: tls: unknown certificate
+2026/11/14 04:04:29 http: TLS handshake error from 127.0.0.1:49827: remote error: tls: unknown certificate
+2026/11/14 04:04:29 http: TLS handshake error from 127.0.0.1:49828: remote error: tls: unknown certificate
+2026/11/14 04:05:20 http: TLS handshake error from 127.0.0.1:49919: remote error: tls: unknown certificate
+2026/11/14 04:05:20 http: TLS handshake error from 127.0.0.1:49921: remote error: tls: unknown certificate
+2026/11/14 04:05:20 http: TLS handshake error from 127.0.0.1:49922: remote error: tls: unknown certificate
+2026/11/14 04:05:20 http: TLS handshake error from 127.0.0.1:49923: remote error: tls: unknown certificate
+2026/11/14 04:05:20 http: TLS handshake error from 127.0.0.1:49925: remote error: tls: unknown certificate
+2026/11/14 04:05:20 http: TLS handshake error from 127.0.0.1:49924: remote error: tls: unknown certificate
+--- PASS: TestSnapshotRecoveryBrowserFixture (61.69s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	61.926s

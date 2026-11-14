@@ -20,14 +20,14 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
 	if action == "file-put" || action == "file-get" || action == "file-result" {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
+	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -38,6 +38,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	state := flags.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private user client state directory")
 	ca := flags.String("ca-file", "", "custom CA PEM")
 	dev := flags.Bool("dev-loopback", false, "allow literal loopback HTTP only")
+	jsonOutput := flags.Bool("json", false, "JSON output for snapshot-recovery")
 	project := flags.String("project", "", "project ID")
 	template := flags.String("template", "", "template ID for create")
 	machine := flags.String("machine", "", "machine ID")
@@ -60,6 +61,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	}
 	if *timeout < time.Second || *timeout > 30*time.Minute {
 		return errors.New("timeout must be 1s..30m")
+	}
+	if *jsonOutput && action != "snapshot-recovery" {
+		return errors.New("--json only applies to snapshot-recovery; other commands already return JSON")
 	}
 	if *commandStdin && action != "exec" {
 		return errors.New("command input only applies to exec")
@@ -171,7 +175,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		_, e = fmt.Fprintln(out, "Signed out. Local session cleared.")
 		return e
-	case "projects", "templates", "machines", "operation", "snapshots", "snapshot", "publications", "publication":
+	case "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication":
 		id := *operation
 		if action == "publication" {
 			id = *publication
@@ -182,6 +186,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		data, e := c.Get(ctx, *project, action, id)
 		if e != nil {
 			return e
+		}
+		if action == "snapshot-recovery" && !*jsonOutput {
+			return printSnapshotRecovery(out, data)
 		}
 		return print(data)
 	case "watch":

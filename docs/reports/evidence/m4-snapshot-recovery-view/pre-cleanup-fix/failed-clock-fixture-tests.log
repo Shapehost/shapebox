@@ -1,0 +1,26 @@
+COMMAND ['go', 'test', '-race', '-tags', 'integration', './internal/machines', './internal/httpapi', '-run', '^TestSnapshotRecovery', '-count=1', '-v']
+=== RUN   TestSnapshotRecoveryProjectAuthorizationAndCurrentCharges
+    snapshot_recovery_integration_test.go:13: completion invalid machine request
+--- FAIL: TestSnapshotRecoveryProjectAuthorizationAndCurrentCharges (0.35s)
+=== RUN   TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete
+    snapshot_recovery_integration_test.go:53: completion invalid machine request
+--- FAIL: TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete (0.35s)
+=== RUN   TestSnapshotRecoveryPendingImportVisibility
+    snapshot_recovery_integration_test.go:84: completion invalid machine request
+--- FAIL: TestSnapshotRecoveryPendingImportVisibility (0.33s)
+=== RUN   TestSnapshotRecoveryStateEligibilityNeverImpliesDurability
+--- PASS: TestSnapshotRecoveryStateEligibilityNeverImpliesDurability (0.00s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	2.001s
+=== RUN   TestSnapshotRecoveryBrowserFixture
+    snapshot_recovery_browser_integration_test.go:107: opt-in private browser fixture directory required
+--- SKIP: TestSnapshotRecoveryBrowserFixture (0.00s)
+=== RUN   TestSnapshotRecoveryBrowserPrivateHandoff
+--- PASS: TestSnapshotRecoveryBrowserPrivateHandoff (0.01s)
+=== RUN   TestSnapshotRecoveryBrowserSeedContracts
+--- PASS: TestSnapshotRecoveryBrowserSeedContracts (0.45s)
+=== RUN   TestSnapshotRecoveryHTTPProjectIsolation
+--- PASS: TestSnapshotRecoveryHTTPProjectIsolation (0.61s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.622s
+FAIL

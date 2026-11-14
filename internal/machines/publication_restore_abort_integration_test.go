@@ -13,6 +13,24 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
+// Synthetic receipts follow the database-issued abort timestamp rather than
+// mixing it with the test process clock (which may differ from the DB VM).
+func publicationAbortTestReceipt(t *testing.T, state PublicationRestoreAbort) hostruntime.PublicationImportAbortReceipt {
+	t.Helper()
+	if !state.ValidFor(state.Command) {
+		t.Fatal("invalid synthetic abort lifecycle state")
+	}
+	after := state.Abort.RequestedAt
+	if state.DrainedAt != nil && state.DrainedAt.After(after) {
+		after = *state.DrainedAt
+	}
+	receipt := hostruntime.PublicationImportAbortReceipt{Version: 1, Abort: state.Abort, RemovedAt: after.Add(time.Millisecond)}
+	if !receipt.ValidFor(state.Abort) || (state.DrainedAt != nil && receipt.RemovedAt.Before(*state.DrainedAt)) {
+		t.Fatal("invalid synthetic abort receipt ordering")
+	}
+	return receipt
+}
+
 func TestPublicationRestoreAbortDrainReceiptReleasesExactHolds(t *testing.T) {
 	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
 	m, _, e := s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
@@ -49,7 +67,7 @@ func TestPublicationRestoreAbortDrainReceiptReleasesExactHolds(t *testing.T) {
 	if _, e = s.AuthorizePublicationRestoreAbort(ctx, cert, a.Abort); !errors.Is(e, ErrConflict) {
 		t.Fatal("grant before drain", e)
 	}
-	premature := hostruntime.PublicationImportAbortReceipt{Version: 1, Abort: a.Abort, RemovedAt: time.Now().UTC()}
+	premature := publicationAbortTestReceipt(t, a)
 	if _, e = s.CompletePublicationRestoreAbort(ctx, cert, premature); !errors.Is(e, ErrConflict) {
 		t.Fatal("release before drain", e)
 	}
@@ -79,7 +97,7 @@ func TestPublicationRestoreAbortDrainReceiptReleasesExactHolds(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT r.released_at IS NULL AND f.released_at IS NULL FROM machine_reservations r JOIN publication_restore_references f ON f.machine_id=r.machine_id WHERE r.machine_id=$1`, m.ID).Scan(&held); e != nil || !held {
 		t.Fatal("premature quota release", e)
 	}
-	receipt := hostruntime.PublicationImportAbortReceipt{Version: 1, Abort: a.Abort, RemovedAt: time.Now().UTC()}
+	receipt := publicationAbortTestReceipt(t, drained)
 	released, e := s.CompletePublicationRestoreAbort(ctx, cert, receipt)
 	if e != nil || released.State != "released" || !released.ValidFor(*c) {
 		t.Fatal("complete", released, e)
@@ -138,8 +156,9 @@ func TestPublicationRestoreAbortOldStartWinnerPreservesNormalCleanup(t *testing.
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.DrainPublicationRestoreAbort(ctx, cert, a.Abort); e != nil {
-		t.Fatal(e)
+	drained, e := s.DrainPublicationRestoreAbort(ctx, cert, a.Abort)
+	if e != nil || drained.DrainedAt == nil {
+		t.Fatal("missing drain receipt", e)
 	}
 	running := runtimeReport(*c, "running", true)
 	if _, _, e = s.ObserveRuntime(ctx, cert, running); e != nil {
@@ -148,7 +167,7 @@ func TestPublicationRestoreAbortOldStartWinnerPreservesNormalCleanup(t *testing.
 	if _, e = s.AuthorizePublicationRestoreAbort(ctx, cert, a.Abort); !errors.Is(e, ErrConflict) {
 		t.Fatal("started cleanup granted", e)
 	}
-	receipt := hostruntime.PublicationImportAbortReceipt{Version: 1, Abort: a.Abort, RemovedAt: time.Now().UTC()}
+	receipt := publicationAbortTestReceipt(t, drained)
 	if v, e := s.CompletePublicationRestoreAbort(ctx, cert, receipt); e != nil || v.State != "superseded" || v.SupersededAt == nil || v.Receipt != nil || v.ReleasedAt != nil || !v.ValidFor(*c) {
 		t.Fatal("runtime winner not explicit", v, e)
 	}
@@ -210,10 +229,11 @@ func TestPublicationRestoreAbortTransactionRollbackAndStartRace(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.DrainPublicationRestoreAbort(ctx, cert, a.Abort); e != nil {
-		t.Fatal(e)
+	drained, e := s.DrainPublicationRestoreAbort(ctx, cert, a.Abort)
+	if e != nil || drained.DrainedAt == nil {
+		t.Fatal("missing drain receipt", e)
 	}
-	receipt := hostruntime.PublicationImportAbortReceipt{Version: 1, Abort: a.Abort, RemovedAt: time.Now().UTC()}
+	receipt := publicationAbortTestReceipt(t, drained)
 	reject()
 	if _, e = s.CompletePublicationRestoreAbort(ctx, cert, receipt); e == nil {
 		t.Fatal("completion survived failed outbox")
@@ -224,6 +244,10 @@ func TestPublicationRestoreAbortTransactionRollbackAndStartRace(t *testing.T) {
 		t.Fatal("partial release", e)
 	}
 	// Runtime reconciliation and abort completion serialize on the target/machine.
+	running := runtimeReport(*c, "running", true)
+	if !running.Status.ValidObservation() {
+		t.Fatal("invalid synthetic running observation")
+	}
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -237,7 +261,7 @@ func TestPublicationRestoreAbortTransactionRollbackAndStartRace(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		_, _, e := s.ObserveRuntime(ctx, cert, runtimeReport(*c, "running", true))
+		_, _, e := s.ObserveRuntime(ctx, cert, running)
 		results <- e
 	}()
 	close(start)

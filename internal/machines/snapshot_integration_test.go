@@ -95,8 +95,14 @@ func snapshotReady(t *testing.T, s *Store, ctx context.Context, cert *x509.Certi
 	if e != nil || replay {
 		t.Fatal("create", r, e)
 	}
-	m := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: time.Now().UTC()}
+	// The command timestamp comes from PostgreSQL, which may run in a VM with
+	// a different wall clock than this test process. This synthetic completion
+	// must follow its issued command, independent of the caller's clock.
+	m := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: r.Command.IssuedAt.Add(time.Millisecond)}
 	result := hostruntime.SnapshotResult{Version: 1, OperationID: r.CreateOperationID, CommandSHA256: r.Command.SHA256(), SnapshotID: r.ID, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}
+	if e = result.ValidateFor(r.Command); e != nil {
+		t.Fatal("invalid synthetic snapshot completion", e)
+	}
 	if _, _, e = s.CompleteSnapshot(ctx, cert, result); e != nil {
 		t.Fatal("completion", e)
 	}
