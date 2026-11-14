@@ -1,7 +1,7 @@
 # M3 authenticated upload integrity — 14 November 2026
 
-Pending source and acceptance work in `codex/file-stream-integrity`, based on
-`a15d66e`. No new runtime or parser acceptance is claimed. Root is the sole remote
+Pending corrected runtime acceptance in `codex/file-stream-integrity`, based on
+`a15d66e`. The first runtime attempt failed before integrity injection; no parser acceptance is claimed. Root is the sole remote
 executor; retention and replay have separate evidence and must complete their
 owned runtime use before this fixture runs.
 
@@ -66,3 +66,25 @@ archived JSON serialization digest: `645bf30441c0b03557dd1be09e5ff20ec86dfaab7f3
 Actual malformed-stream runtime outcomes, normal cleanup and parent preservation
 remain pending. The independent active retention run is not modified by this
 source-validation work.
+
+## Runtime attempt 1 failed before integrity injection
+
+[Result](evidence/m3-file-stream-integrity/runtime-attempt1-result.json):
+`service-split-608999bd1902`, 279.387003 seconds, `passed:false`,
+`cleanup_verified:true`. The harness attempted to launch an unavailable
+`file-stream-replay-client` before the integrity cases. Its local `replay=cli(...)`
+receipt assignment shadowed the boolean replay-mode argument, incorrectly enabling
+the replay branch. This was a fixture routing error, not an observed malformed
+stream rejection or production integrity failure.
+
+The [failed source inventory](evidence/m3-file-stream-integrity/attempt1-source-manifest.json)
+preserves the delivery with original normalized digest
+`f095de4fede08071472a6580d21381ed7db3df1cb86e64a892002b1888e1e040`.
+[Actual parent comparison](evidence/m3-file-stream-integrity/parent-comparison-attempt1.json)
+uses current before/after containers, services and firewall, separately from
+historical embedded baseline flags. Normal fixture cleanup passed.
+
+Root renamed the receipt variable `commit_replay`, added a mode-flag rebinding
+regression guard and rebased onto the merged PR #97 base. Corrected source is
+`344f1a5`; focused revalidation/resync and a fresh runtime attempt are pending.
+The failed attempt remains retained and supplies no integrity-case acceptance.
