@@ -2,7 +2,8 @@
 
 Status: disabled contract/grant/guest-bridge source implemented through `298b5e`;
 cross-review completed; delivered comment-only revision `f8133b6` passed Linux
-race/vet checks. Runtime integration remains absent. This document
+race/vet checks. The subsequent opt-in signed helper/guest integration passed run `9be64ebe6d09`;
+public gateway/origin/browser integration remains pending. This document
 maps the original plan §7 to staged implementation. No preview listener, HTTP API,
 public route, browser capability or production domain is enabled by this slice.
 
@@ -25,8 +26,8 @@ is not a substitute for trusted gateway authorization and origin isolation.
 
 CP owns `guestpreview` identity/lease contracts and distinct execution grants;
 node owns the guest bridge. The intended transport uses fixed host CID 2 and
-reserved vsock port 1027 when a future listener is explicitly integrated. The
-foundation itself creates no listener. Dial only a literal guest-loopback address
+reserved vsock port 1027 when a future listener is explicitly integrated. At the foundation revision no listener was created. The subsequent opt-in guest
+role adds the fixed CID2/vsock1027 listener; default modes remain disabled. Dial only a literal guest-loopback address
 and a selected member of the declared port set. Never accept hostnames, DNS
 resolution, arbitrary IP addresses or complete target URLs.
 
@@ -82,8 +83,9 @@ and fails closed at the bound. Leases are renewable for at most 30 seconds with 
 bounds prevent stale renewal revival. Closing joins both copy loops before slot
 reuse. These are source limits, not actual host memory or traffic qualification.
 
-No listener or CID authorization adapter is enabled. The future fixed 1027/CID2
-transport still needs authenticated integration. HTTP semantics, dedicated origin,
+At the foundation revision no listener or CID adapter was enabled. The later
+opt-in helper integration qualifies fixed1027/CID2 signed transport in bounded
+scope; see the [helper report](reports/m3-private-preview-helper-2026-11-14.md). HTTP semantics, dedicated origin,
 CP routing/revocation and browser proof are not supplied by this raw bounded
 bridge. Cross-review and delivered-source Linux validation passed; installed integration
 and browser/origin qualification remain pending.

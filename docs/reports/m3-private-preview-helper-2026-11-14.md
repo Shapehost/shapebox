@@ -1,10 +1,11 @@
 # M3 private-preview guest/helper integration — 14 November 2026
 
-Implemented source `3765c696da19cdf57233dd316dbc88b56a7ffe4a` on
-`codex/private-preview-helper`, rebased onto merged foundation base `5a8891c`.
-The disabled contract/grant/bridge foundation is separate evidence. This increment
-implements signed helper-to-guest transport, not a publicly usable preview gateway or
-browser origin. No runtime success is claimed.
+Bounded signed helper/guest preview acceptance passed run
+`service-split-9be64ebe6d09` in 409.377608 seconds with normal cleanup. Initial and
+cold HTTP, exact target/incarnation negatives, renewal/expiry and active Stop
+closure passed. All 899 source entries and actual parent/network preservation
+matched. Attempts 1 and 2 remain failed, separately retained below. This is not
+public preview routing, browser-origin acceptance or full M3 qualification.
 
 ## Scoped configuration and transport
 
@@ -120,4 +121,28 @@ but partial positive checks do not constitute combined preview acceptance.
 Source correction `b6decc2` makes the existing schema callback return quiet,
 bounded scalar output for heartbeat timing: psql `-A -t -q`, at most 64 KiB,
 without logging returned contents. Two extracted-callback tests passed in 0.028s.
-Further readiness/Stop timing correction and fresh attempt 3 remain pending.
+Corrected readiness/Stop timing and the successful fresh attempt 3 followed below.
+
+## Attempt 3 passed — signed helper/guest scope
+
+[Final evidence](evidence/m3-private-preview-helper/attempt3-evidence.json)
+records 409.377608 seconds, `passed:true` and `cleanup_verified:true`.
+Initial HTTP and port/epoch/start negatives passed. Lease renewal allowed data
+after initial expiry and closed after renewed expiry. The active-Stop probe used
+heartbeat phase alignment (age 15.045946s), opened at
+`15:47:53.779291193Z` with expiry `15:48:22.304781543Z`, and closed at
+`15:48:08.944394725Z` after 528 bytes, approximately 13.36 seconds before expiry.
+This establishes closure before lease expiry for this Stop, not a general Stop
+latency guarantee or timing SLA. Cold current HTTP, stale-incarnation refusal and
+peer preservation also passed.
+
+[Preflight](evidence/m3-private-preview-helper/attempt3-preflight.txt) and
+[SQL callback tests](evidence/m3-private-preview-helper/attempt3-sql-tests.txt)
+are retained. All 899 [source entries](evidence/m3-private-preview-helper/attempt3-source-manifest.json)
+matched normalized digest
+`9d6bdea8f162ec071e79bc01dc621e71326edacb30f64ee75de257a97a2b12c5`.
+Forwarding returned to 0 and no owned network namespaces remained. Actual parent
+containers, services and firewall matched across this attempt
+([comparison](evidence/m3-private-preview-helper/parent-comparison-attempt3.json)).
+Exact public observer-binary removal is a separate final evidence item still
+being collected; normal runtime cleanup already passed in the result.

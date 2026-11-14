@@ -1,0 +1,8 @@
+ok  	github.com/ccycv/agents-cloud/scripts/lab/preview-helper-client	1.030s
+{"installed_observer": "/opt/agents-cloud-lab-observers/7e92e75724e43715263acc9ac5d534ea9e103ea4a2d5fb3e7fe78b514e7178be/preview-helper-client", "sha256": "7e92e75724e43715263acc9ac5d534ea9e103ea4a2d5fb3e7fe78b514e7178be"}
+
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.570s
+
+OK
