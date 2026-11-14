@@ -3,7 +3,8 @@
 This pending increment starts from merged PR #95 (`ca55b8a`). Its preceding
 [revocation/lost-reply acceptance](m3-file-stream-faults-2026-11-14.md) remains
 bounded evidence; natural physical retention expiry was not established by that
-run. No retention runtime pass or new source validation is claimed here.
+run. Corrected source validation passed and runtime attempt 1 is active as recorded
+below. No retention runtime pass is claimed.
 
 ## Required boundary
 
@@ -92,3 +93,22 @@ Both test attempts encountered an unsuitable executable mount. The observer owne
 is correcting the test to the intended executable `/opt` mount while preserving
 root ownership, exact binary identity and private input constraints. Revalidation
 remains pending and no retention runtime attempt has started.
+
+## Corrected validation and active runtime attempt 1
+
+Source `82b796b` received exact-head review before delivery. The corrected actual
+Linux observer race suite passed in 2.048 seconds, including real UID dropping;
+vet and build passed ([third preflight](evidence/m3-file-stream-retention/linux-preflight-attempt3-passed.txt)).
+Five Python tests passed in 1.356 seconds
+([validation](evidence/m3-file-stream-retention/python-validation.txt)). The two
+prior noexec test failures remain retained and are not converted into passes.
+
+Runtime attempt 1 is active from
+`/opt/agents-cloud-lab/file-stream-retention-runtime-1d1ca2b95f6f`. Root is the sole
+remote executor. The original delivery manifest SHA-256 is
+`cb7d6f73aab019db98718ecacbecc1330245f5341f3e46552f843c0d626d5a82`.
+The [archived inventory](evidence/m3-file-stream-retention/attempt1-source-manifest.json)
+contains 862 entries; its serialized SHA-256 is `7a7ab818e42ebf6be2edf4702a94f33bbc85010744518c8ab0c2154c1c737611`.
+The [current parent baseline](evidence/m3-file-stream-retention/parent-before.json)
+is archived. Natural expiry, physical removal, resumed-node health, capacity reuse,
+normal final cleanup and after-run preservation are still pending observations.

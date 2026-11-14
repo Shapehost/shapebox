@@ -1,0 +1,13 @@
+=== RUN   TestObservationBindsPreparedAndReleasedEvidence
+--- PASS: TestObservationBindsPreparedAndReleasedEvidence (0.00s)
+=== RUN   TestDroppedChildExecutesOwnedPublicBinary
+--- PASS: TestDroppedChildExecutesOwnedPublicBinary (1.03s)
+PASS
+ok  	github.com/ccycv/agents-cloud/scripts/lab/file-stream-retention-observer	2.048s
+{"observer_path": "/opt/agents-cloud-lab-observers/1867498ed6a052827f85a30d52a2804de11963c5ec4cb84a49e78d8d29e3da6b/file-stream-retention-observer", "observer_sha256": "1867498ed6a052827f85a30d52a2804de11963c5ec4cb84a49e78d8d29e3da6b"}
+9c50ff1f3dd323c326163e535dc6573377479a26ca2c8bf83ff61d0df0de49dd  bin/control-plane
+1867498ed6a052827f85a30d52a2804de11963c5ec4cb84a49e78d8d29e3da6b  bin/file-stream-retention-observer
+8a7b769116821096d5e95e2e844055e81ca7aa1e1f283dc39992f64ec1b43d2e  bin/guest-agent
+4d4eeeaa891d94961bef788e93ddf25e7a8e27b1b5389018189ea0a871ec95fc  bin/node-agent
+c723e80d07809fa7a19497c2fbfd099126653b81e4f8efb36701ff8cce5db4b2  bin/vmctl
+
