@@ -227,6 +227,14 @@ func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentS
 		}
 		return m.inspectLocked(ctx)
 	}
+	if graph, err := readCheckpointProjection(ctx, m.p); err != nil {
+		return PersistentStatus{}, err
+	} else if graph.present {
+		if stopped, ok := graph.stopped[id]; ok {
+			return stopped, nil
+		}
+		return PersistentStatus{}, ErrRecoveryRequired
+	}
 	lock, e := persistentLock(m.p.Workspace)
 	if e != nil {
 		return PersistentStatus{}, e

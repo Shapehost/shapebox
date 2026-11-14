@@ -13,6 +13,8 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
+	stopped   map[string]PersistentStatus
+	stops     map[string]checkpointStopIntent
 	present   bool
 	active    bool
 	diskMiB   int64
@@ -25,7 +27,7 @@ type checkpointProjection struct {
 }
 
 func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
-	g := checkpointProjection{suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(p.Workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -80,6 +82,20 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 				return g, ErrRecoveryRequired
 			}
 			g.resumed[r.Command.Identity.OperationID] = r
+		case strings.HasSuffix(name, ".checkpoint-stop-intent.json"):
+			id := strings.TrimSuffix(name, ".checkpoint-stop-intent.json")
+			var r checkpointStopIntent
+			if decode(raw, &r) != nil || r.Version != 1 || !operationPattern.MatchString(r.StopOperationID) || r.Runtime.OperationID != id {
+				return g, ErrRecoveryRequired
+			}
+			g.stops[id] = r
+		case strings.HasSuffix(name, ".checkpoint-stopped.json"):
+			id := strings.TrimSuffix(name, ".checkpoint-stopped.json")
+			var r PersistentStatus
+			if decode(raw, &r) != nil || r.OperationID != id || !r.ValidObservation() || r.State != "stopped" || r.Shutdown == nil {
+				return g, ErrRecoveryRequired
+			}
+			g.stopped[id] = r
 		case strings.HasSuffix(name, ".resume-exited.json"):
 			id := strings.TrimSuffix(name, ".resume-exited.json")
 			var r checkpoint.ExitProof
@@ -159,6 +175,20 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 	}
 	for id := range g.exited {
 		if _, ok := g.resumes[id]; !ok {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, intent := range g.stops {
+		r, ok := g.resumed[id]
+		if !ok || intent.Runtime != r.Runtime || intent.StopOperationID == id {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, status := range g.stopped {
+		r, ok := g.resumed[id]
+		proof, exited := g.exited[id]
+		intent, hasIntent := g.stops[id]
+		if !ok || !exited || !hasIntent || !checkpointStoppedMatches(status, r) || intent.StopOperationID != status.Shutdown.StopOperationID || !status.StoppedAt.Equal(proof.ExitedAt) {
 			return g, ErrRecoveryRequired
 		}
 	}
