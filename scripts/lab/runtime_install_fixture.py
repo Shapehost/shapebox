@@ -38,3 +38,19 @@ def publication_credential_identity():
     if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_gid!=0 or stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1:
         raise RuntimeError('Installed publication credential protections differ')
     return {'device':info.st_dev,'inode':info.st_ino,'uid':info.st_uid,'gid':info.st_gid,'mode':'0600','content_hash_recorded':False}
+
+
+def verify_final_runtime_replay(unit_pid, apply, initial_pid, *, pressure_pid=None, paired_snapshots=False):
+    """Fence replay against its immediate input process after deliberate pauses."""
+    before=unit_pid()
+    if type(before) is not int or before<=0:
+        raise RuntimeError('Runtime node unavailable before final replay')
+    # Paired snapshot/publication admission tests deliberately stop/start the node.
+    # Normal and pressure-only modes retain their original stronger identity check.
+    expected=before if paired_snapshots else pressure_pid if pressure_pid is not None else initial_pid
+    if before!=expected:
+        raise RuntimeError('Runtime node changed unexpectedly before final replay')
+    apply()
+    if unit_pid()!=expected:
+        raise RuntimeError('Runtime final replay replaced node')
+    return expected

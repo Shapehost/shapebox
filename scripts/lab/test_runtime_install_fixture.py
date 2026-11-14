@@ -31,4 +31,29 @@ class RuntimeInstallTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):validate_installed_runtime(node_id,bad,helper,trust,True,True)
         with self.assertRaises(RuntimeError):validate_installed_runtime(node_id,node,helper,trust,False,True)
 
+class FinalRuntimeReplayTests(unittest.TestCase):
+    def test_paired_baseline_is_captured_before_apply(self):
+        from runtime_install_fixture import verify_final_runtime_replay
+        events=[];pid=[222]
+        def observe():events.append('observe');return pid[0]
+        def apply():events.append('apply')
+        self.assertEqual(verify_final_runtime_replay(observe,apply,111,paired_snapshots=True),222)
+        self.assertEqual(events,['observe','apply','observe'])
+        def replacing_apply():events.append('apply');pid[0]=333
+        with self.assertRaisesRegex(RuntimeError,'replaced'):
+            verify_final_runtime_replay(observe,replacing_apply,111,paired_snapshots=True)
+
+    def test_normal_and_pressure_identity_checks_remain_strict(self):
+        from runtime_install_fixture import verify_final_runtime_replay
+        for initial,pressure,current in [(111,None,111),(111,222,222)]:
+            with self.subTest(pressure=pressure):
+                calls=[]
+                self.assertEqual(verify_final_runtime_replay(lambda:current,lambda:calls.append('apply'),initial,pressure_pid=pressure),current)
+                self.assertEqual(calls,['apply'])
+                with self.assertRaisesRegex(RuntimeError,'unexpectedly'):
+                    verify_final_runtime_replay(lambda:333,lambda:self.fail('Applied after unexpected process change'),initial,pressure_pid=pressure)
+        for missing in (0,-1,None,True):
+            with self.assertRaisesRegex(RuntimeError,'unavailable'):
+                verify_final_runtime_replay(lambda:missing,lambda:self.fail('Applied without node'),111,paired_snapshots=True)
+
 if __name__=='__main__':unittest.main()
