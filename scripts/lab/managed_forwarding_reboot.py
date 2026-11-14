@@ -173,14 +173,39 @@ def prepare_checkpoint(ctx):
                       'checkpoint_sha256': digest(path), 'passed': False}), flush=True)
 
 
+def stop_owned_services(ctx):
+    """Clear only failed state of exact owned, stopped services, never a PID."""
+    owned=[]
+    for unit,key in zip(UNITS[:2],('node_unit','helper_unit')):
+        path=UNIT_ROOT/unit
+        if not path.exists() and not path.is_symlink():
+            state=run('systemctl','show',unit,'--property=LoadState','--value',check=False)
+            require(state.stdout.strip()==b'not-found','Missing owned unit is still loaded')
+            continue
+        info=path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022 and path.read_text()==ctx['plan'][key],'Managed unit changed before forwarding cleanup')
+        owned.append(unit)
+    for unit in owned:
+        run('systemctl','stop',unit)
+        def observe_service():
+            output=run('systemctl','show',unit,'--property=MainPID','--property=ActiveState').stdout.decode('ascii')
+            fields=dict(line.split('=',1) for line in output.splitlines() if '=' in line)
+            require(set(fields)=={'MainPID','ActiveState'} and fields['MainPID']=='0','Managed service still has a process')
+            return fields['ActiveState']
+        state=observe_service()
+        require(state in ('inactive','failed'),'Managed service has not stopped')
+        if state=='failed':
+            run('systemctl','reset-failed',unit)
+            require(observe_service()=='inactive','Managed failed state did not clear')
+
+
 def before_cleanup(ctx):
     """Prepare-phase failure cleanup; original same-boot state only."""
     work = ctx['work']
     if not (work / 'forwarding-fixture-original.json').exists():
         return
     original = json.loads((work / 'forwarding-fixture-original.json').read_text())
-    for unit in UNITS[:2]:
-        run('systemctl', 'stop', unit, check=False)
+    stop_owned_services(ctx)
     if (CONFIG / 'network.json').exists():
         run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
     now = observe(original)

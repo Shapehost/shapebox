@@ -89,3 +89,27 @@ func TestForwardingDrainCompletedExecRequiresStoppedOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestForwardingDrainDoesNotSkipUnfinishedModernLineage(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned /run fixture required")
+	}
+	dir, e := os.MkdirTemp("/run", "agents-cloud-lineage-drain-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(dir)
+	lineage := filepath.Join(dir, "persistent-lineage")
+	if e = os.Mkdir(lineage, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = drainedWorkspace(context.Background(), dir); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(lineage, strings.Repeat("a", 32)+".intent.json"), []byte(`{}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = drainedWorkspace(context.Background(), dir); e == nil {
+		t.Fatal("unfinished modern lineage skipped")
+	}
+}
