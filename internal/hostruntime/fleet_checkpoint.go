@@ -6,8 +6,10 @@ import (
 )
 
 type fleetCheckpointActivity struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	suspendID string
+	diskMiB   int64
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 func (f *PersistentFleet) beginCheckpointLocked(ctx context.Context, owner string) (context.Context, func(), error) {
@@ -116,6 +118,10 @@ func (f *PersistentFleet) Suspend(ctx context.Context, c SuspendCommand) (Suspen
 		return z, e
 	}
 	work, done, e := f.beginCheckpointLocked(ctx, v.Owner)
+	if e == nil {
+		f.checkpointActivities[v.Owner].suspendID = c.Source.SuspendOperationID
+		f.checkpointActivities[v.Owner].diskMiB = 2 * (c.Resources.MemoryMiB + c.Resources.DiskMiB + 64)
+	}
 	f.mu.Unlock()
 	if e != nil {
 		return z, e

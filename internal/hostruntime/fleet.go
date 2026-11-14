@@ -239,7 +239,20 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 				return 0, 0, fleetResources{}, err
 			}
 			checkpointOwners[v.Owner] = graph
-			checkpointDisk += graph.diskMiB
+			if graph.present {
+				_, completed, err := checkpointCleanupCompleted(m.p, graph)
+				if err != nil {
+					return 0, 0, fleetResources{}, err
+				}
+				if completed {
+					deleted[v.Owner] = true
+				} else {
+					checkpointDisk += graph.diskMiB
+				}
+			}
+		}
+		if deleted[v.Owner] {
+			continue
 		}
 		if graph.present {
 			pending := checkpointRoutePending(v, graph)
@@ -310,6 +323,13 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	exports, err := f.exportUsage()
 	if err != nil {
 		return 0, 0, fleetResources{}, err
+	}
+	for owner, a := range f.checkpointActivities {
+		if a.diskMiB > 0 {
+			if _, persisted := checkpointOwners[owner].suspends[a.suspendID]; !persisted {
+				checkpointDisk += a.diskMiB
+			}
+		}
 	}
 	resources.DiskMiB += snapshots + exports + checkpointDisk
 	return int64(len(active)), int64(len(retained)), resources, nil

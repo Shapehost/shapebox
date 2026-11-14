@@ -132,3 +132,11 @@ func TestFleetCheckpointActivityCancellationJoinsBeforeClose(t *testing.T) {
 		t.Fatal("Close did not join completed work")
 	}
 }
+
+func TestFleetCheckpointPreIntentActivityReservesDisk(t *testing.T) {
+	f := &PersistentFleet{ctx: context.Background(), p: Profile{Workspace: t.TempDir()}, checkpointActivities: map[string]*fleetCheckpointActivity{"owner": {suspendID: "pending", diskMiB: 4096}}}
+	_, _, resources, e := f.resourceUsage(map[string]fleetEntry{})
+	if e != nil || resources.DiskMiB != 4096 {
+		t.Fatalf("pre-intent reservation absent: %+v %v", resources, e)
+	}
+}
