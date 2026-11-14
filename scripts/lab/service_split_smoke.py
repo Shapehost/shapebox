@@ -282,6 +282,7 @@ def main():
     parser.add_argument('--guest-exec-api',action='store_true')
     parser.add_argument('--guest-files-api',action='store_true')
     parser.add_argument('--file-stream',action='store_true')
+    parser.add_argument('--preview-helper',action='store_true')
     parser.add_argument('--file-stream-faults',action='store_true')
     parser.add_argument('--file-stream-retention',action='store_true')
     parser.add_argument('--file-stream-replay',action='store_true')
@@ -309,6 +310,7 @@ def main():
     parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
+    if options.preview_helper and (not (options.runtime_install_policy and options.linux_product_candidate) or any(value for name,value in vars(options).items() if name not in ('preview_helper','runtime_install_policy','linux_product_candidate'))):parser.error('--preview-helper requires isolated fresh runtime mode')
     if options.file_stream_integrity:
         if options.file_stream or not (options.runtime_install_policy and options.linux_product_candidate) or any(value for name,value in vars(options).items() if name not in ('file_stream_integrity','runtime_install_policy','linux_product_candidate')):parser.error('--file-stream-integrity requires isolated fresh runtime mode')
         options.file_stream=True
@@ -330,11 +332,11 @@ def main():
     if options.node_memory_policy and any(value for name,value in vars(options).items() if name != "node_memory_policy"):parser.error("--node-memory-policy is an isolated inventory-only mode")
     if options.node_memory_pressure and not options.runtime_install_policy:parser.error('--node-memory-pressure requires --runtime-install-policy')
     if options.runtime_install_policy and options.node_memory_pressure and options.paired_snapshots:parser.error('Node guest-continuity pressure is separate from publication recovery')
-    if options.runtime_install_policy and (not (options.linux_product_candidate or options.desktop_candidate) or any(value for name,value in vars(options).items() if name not in ('file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','desktop_candidate','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
+    if options.runtime_install_policy and (not (options.linux_product_candidate or options.desktop_candidate) or any(value for name,value in vars(options).items() if name not in ('preview_helper','file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','desktop_candidate','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
     if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
     if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
+        if any(value for name,value in vars(options).items() if name not in ('preview_helper','file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
     if options.desktop_candidate:options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
@@ -401,7 +403,7 @@ def main():
     before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
                                  capture_output=True, timeout=10)
     require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
-    if options.desktop_candidate or options.file_stream or options.browser_file_stream:
+    if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
         from desktop_fixture import forwarding_preflight
         forwarding_preflight()
     deferred_cleanup=False
@@ -720,6 +722,12 @@ def main():
             if options.linux_product_candidate:
                 from linux_product_fixture import prepare as prepare_linux_product
                 candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
+                if options.preview_helper:
+                    require(json.loads((Path(options.linux_product_candidate)/'build-manifest.json').read_text()).get('preview_ports')==[8080],'Candidate lacks exact preview declaration')
+                    runtime_fixture.profile['preview_ports']=[8080]
+                    preview_profile=runtime_fixture.root/'profile.json'
+                    preview_profile.write_text(json.dumps(runtime_fixture.profile))
+                    preview_profile.chmod(0o600)
                 if options.paired_snapshots:
                     from paired_snapshot_fixture import prepare_initrd
                     candidate_provenance['initrd']=prepare_initrd(runtime_fixture,options.snapshot_initrd)
@@ -740,7 +748,7 @@ def main():
                 configure_installer(split_config)
             if options.snapshot_publication:split_config['publication']={'backend_file':str(work/'publication-backend.json')}
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
-        if options.desktop_candidate or options.file_stream or options.browser_file_stream:
+        if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
             from desktop_fixture import configure_forwarding
             configure_forwarding(split_config)
         private('installer.json',json.dumps(split_config))
@@ -749,7 +757,7 @@ def main():
             forwarding_original=establish_zero(dict(globals(),**locals()))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
-        if options.desktop_candidate or options.file_stream or options.browser_file_stream:
+        if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
             from desktop_fixture import record_forwarding
             record_forwarding(plan,work)
         # A foreign fixed root must be rejected before recording or applying changes.
@@ -857,7 +865,7 @@ def main():
             if options.generation_metrics:
                 result['generation_metrics']={'scope':'installed-helper aggregate deltas after intentional initial helper restart and before qualification through successful linux product completion; logical bytes and wall time, not physical I/O or performance qualification','completed':False}
                 generation_capture=GenerationMetricsCapture(result['binary_sha256']['node-agent'],result['generation_metrics'])
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
             if options.runtime_install_policy:
                 from runtime_install_fixture import installed_configuration_hashes,verify_final_runtime_replay
                 final_expected_pid=verify_final_runtime_replay(unit_pid,lambda:command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json')),first_agent_pid,pressure_pid=result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else None,paired_snapshots=options.paired_snapshots,resource_envelope=options.resource_envelope)
@@ -1742,9 +1750,9 @@ def main():
             (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
             print(json.dumps({'id':ident,'passed':False,'cleanup_verified':False,'retained_for_recovery':True}),flush=True)
         runtime_children_verified_before_forwarding=False
-        if (options.managed_forwarding_reboot=='prepare' or options.desktop_candidate or options.file_stream or options.browser_file_stream) and not deferred_cleanup:
+        if (options.managed_forwarding_reboot=='prepare' or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream) and not deferred_cleanup:
             from managed_forwarding_reboot import before_cleanup
-            if options.desktop_candidate or options.file_stream or options.browser_file_stream:
+            if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
                 from desktop_fixture import cleanup_forwarding as before_cleanup
             try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
             except BaseException as cleanup_error:

@@ -23,8 +23,12 @@ def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=Fal
     if publication and (node.get('publication_reconciliation') is not True or node.get('publication_backend_file')!='/run/credentials/agents-cloud-node.service/publication-backend.json'):
         raise RuntimeError('Installed publication configuration differs')
 
-def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None):
+def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None,expected_preview_ports=None):
     validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication,resource_policy=resource_policy)
+
+    profile=json.loads((CONFIG/'smoke-profile.json').read_text())
+    if profile.get('preview_ports') != expected_preview_ports:
+        raise RuntimeError('Installed preview ports differ')
 
 
 def installed_configuration_hashes():
