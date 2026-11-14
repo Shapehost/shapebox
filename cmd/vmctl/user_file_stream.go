@@ -133,7 +133,7 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 		if e != nil {
 			return e
 		}
-		if t.Receipt == nil || t.Receipt.State != "committed" {
+		if t.Phase != "committed" || t.Receipt == nil || t.Receipt.State != "committed" {
 			return errors.New("upload commit not confirmed")
 		}
 	} else {
