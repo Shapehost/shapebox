@@ -17,11 +17,49 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
+
+func accountRecoveryBrowserDSN(original, schema string) (string, error) {
+	if !regexp.MustCompile(`^account_browser_[0-9a-f]{24}$`).MatchString(schema) {
+		return "", fmt.Errorf("invalid fixture schema")
+	}
+	if strings.HasPrefix(original, "postgres://") || strings.HasPrefix(original, "postgresql://") {
+		u, e := url.Parse(original)
+		if e != nil {
+			return "", fmt.Errorf("invalid fixture DSN")
+		}
+		q := u.Query()
+		q.Set("search_path", schema)
+		u.RawQuery = q.Encode()
+		return u.String(), nil
+	}
+	// Keyword DSNs use the final occurrence, preserving every original option.
+	return original + " search_path='" + schema + "'", nil
+}
+
+func TestAccountRecoveryBrowserDSNPreservesOptions(t *testing.T) {
+	schema := "account_browser_0123456789abcdef01234567"
+	for _, source := range []string{"postgres://127.0.0.1/agents_cloud_test?sslmode=disable&application_name=fixture&search_path=public", "host=127.0.0.1 dbname=agents_cloud_test sslmode=disable application_name=fixture search_path=public"} {
+		emitted, e := accountRecoveryBrowserDSN(source, schema)
+		if e != nil {
+			t.Fatal(e)
+		}
+		parsed, e := pgx.ParseConfig(emitted)
+		if e != nil || parsed.RuntimeParams["search_path"] != schema || parsed.RuntimeParams["application_name"] != "fixture" || !accountRecoveryBrowserDatabaseAllowed(parsed) {
+			t.Fatal("DSN serialization lost isolation or options")
+		}
+	}
+	if _, e := accountRecoveryBrowserDSN("host=localhost", "public"); e == nil {
+		t.Fatal("foreign schema accepted")
+	}
+}
 
 func accountRecoveryBrowserDatabaseAllowed(c *pgx.ConnConfig) bool {
 	if c == nil || c.Database != "agents_cloud_test" {
@@ -204,7 +242,25 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 			t.Fatal("private file write failed")
 		}
 	}
-	write("database.url", []byte(cfg.ConnString()))
+	emittedDSN, err := accountRecoveryBrowserDSN(dsn, schema)
+	if err != nil {
+		t.Fatal("fixture DSN serialization failed")
+	}
+	write("database.url", []byte(emittedDSN))
+	// Reopen the exact emitted CLI configuration, not the mutated in-memory cfg.
+	emittedConfig, err := pgx.ParseConfig(emittedDSN)
+	if err != nil || !accountRecoveryBrowserDatabaseAllowed(emittedConfig) {
+		t.Fatal("emitted database configuration rejected")
+	}
+	cliDB := stdlib.OpenDB(*emittedConfig)
+	var actualSchema string
+	verifyErr := migrations.Verify(ctx, cliDB)
+	schemaErr := cliDB.QueryRowContext(ctx, "SELECT current_schema()").Scan(&actualSchema)
+	cliDB.Close()
+	if verifyErr != nil || schemaErr != nil || actualSchema != schema {
+		t.Fatal("CLI database schema preflight failed")
+	}
+
 	write("recovered-password", []byte(recovered))
 	write("ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
 	raw, _ := json.Marshal(c)
