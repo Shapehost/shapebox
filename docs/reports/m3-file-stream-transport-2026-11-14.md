@@ -2,7 +2,7 @@
 
 Status: affected source validation and the fresh image build passed. Runtime
 attempt 1 failed with verified normal cleanup; integrated acceptance remains
-pending. Attempt 2 is active at `185ef29`. No UI delivery or complete M3-02/M0–M7 gate
+pending. Attempt 2 at `185ef29` also failed, with verified cleanup. No UI delivery or complete M3-02/M0–M7 gate
 is claimed. Root verified 843 delivered source files. Final tested/reviewed
 commit identities and safe evidence links remain to be attached.
 
@@ -121,15 +121,15 @@ profile. This tests independent runtime channels, not concurrent processes
 sharing one CLI state directory. The failed attempt remains retained; it does
 not establish successful file transfer or concurrency acceptance.
 
-## Corrected fixture and active attempt 2
+## Corrected fixture and attempt 2
 
 Source `85ceed74604f139e755586153022aeaa8478c80a` separates transfer and
 control CLI profiles, respecting each profile's exclusive lifetime lock.
 The corrected fixture uses the exact issuer session for session-bound transfer
 operations and a valid pending transfer when testing generation fencing.
 A ticket request against an already committed transfer is denied independently
-of generation and would not prove incarnation fencing. These corrections are included in active attempt 2 at `185ef29`; their live
-acceptance outcome remains pending. No live pass is claimed.
+of generation and would not prove incarnation fencing. These corrections were exercised in attempt 2 at `185ef29`; its partial
+observations and failed outcome are recorded below. No combined pass is claimed.
 
 Next acceptance requires actual 64 MiB/zero-byte transfer and exact hashes,
 same-machine/peer progress, replay/no-overwrite and role/project negatives,
@@ -143,3 +143,32 @@ Attempt 2 source manifest SHA-256 is
 the fresh baseline for containers, services and firewall. Forwarding was 0 and
 no owned network namespaces remained. This preservation result does not convert
 attempt 1 into a successful transfer run; attempt 2 requires its own final checks.
+
+## Runtime attempt 2 — partial transfer proof, cancellation failed
+
+The retained [attempt 2 result](evidence/m3-file-stream-transport/runtime-attempt2-result.json)
+records `passed:false`, `cleanup_verified:true` and
+`Unexpected transfer CLI result: file-cancel`. The failure followed 786432
+partial-upload bytes. It does not establish successful partial cancellation.
+Zero-byte transfer and cold restart were not reached.
+
+The JSON does establish these bounded observations before failure:
+
+- Full 67108864-byte upload in 37.913402265s, SHA-256
+  `281e519df3077b557c6b03f5da83c4e8d397219259615dd7c3308f89cae8f2a6`;
+  verified download and independent guest hash.
+- Separate transfer/control sessions, same-machine and peer exec during upload,
+  and exact committed receipt replay.
+- Viewer upload/download, outsider, valid foreign-project route, private metadata
+  and unauthorized ticket denials; cross-machine lookup denial.
+- Existing local output preserved.
+
+Parent-after-attempt-2 containers, services and firewall matched baseline.
+These successful checks and normal cleanup do not override the failed result.
+
+Source review identified a mismatch when CP retained the expected upload
+descriptor after the guest returned a released receipt without a descriptor;
+the client correctly rejects inconsistent receipt metadata. A CP correction is
+in progress. This is a source finding, not a claim that captured CLI stderr
+proved that exact cause. Fresh corrected cancellation, zero-byte/cold persistence
+and complete normal-cleanup acceptance remain required.
