@@ -80,6 +80,24 @@ proof that the installed guest service works.
 
 The [archived source inventory](evidence/m3-private-preview-helper/source-manifest.json)
 contains 898 entries; serialized JSON SHA-256 is `f63b5d8630b50fa1ea5b8980671821936cc132628ee58489debdeaa3939aae16`.
-Runtime attempt 1 is active. Signed helper HTTP behavior, active-stream Stop
+Runtime attempt 1 failed before preview checks, as recorded below. Signed helper HTTP behavior, active-stream Stop
 closure, cold fencing, normal cleanup and final source/parent preservation remain
 pending. No preview gateway, browser origin or full M3 qualification is claimed.
+
+## Attempt 1 failed before preview acceptance
+
+[Evidence](evidence/m3-private-preview-helper/attempt1-evidence.json) records
+`service-split-649cfa194107`, 175.308478 seconds, failed with normal cleanup
+verified. The fixture requested a 40000 ms guest-exec readiness timeout, exceeding
+the existing 30000 ms hard maximum. This was fixture input rejection before any
+preview acceptance, not an observed failure of signed preview transport.
+
+All 898 [attempt source entries](evidence/m3-private-preview-helper/attempt1-source-manifest.json)
+were verified. Forwarding returned to 0 and the namespace listing was empty.
+The [actual parent comparison](evidence/m3-private-preview-helper/parent-comparison-attempt1.json)
+compares the current container/service lists and firewall digest before/after;
+all three match. Historical baseline flags were not substituted for comparison.
+
+The Python readiness timeout is being corrected within the existing guest-exec
+limit. Corrected validation and attempt 2 remain pending. The failed attempt is
+retained independently; cleanup success does not convert it into preview proof.
