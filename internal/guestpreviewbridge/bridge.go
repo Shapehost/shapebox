@@ -46,7 +46,7 @@ type Bridge struct {
 }
 
 // New requires epochs read from the actual boot and preview supervisor. It
-// neither invents display epochs nor trusts discovery request epoch values.
+// neither invents guest preview epochs nor trusts discovery request epoch values.
 func New(ctx context.Context, epochs EpochProvider, ports []uint16) (*Bridge, error) {
 	if ctx == nil || epochs == nil || len(ports) == 0 || len(ports) > 8 {
 		return nil, guestpreview.ErrInvalid
@@ -92,7 +92,7 @@ func (b *Bridge) Discover(ctx context.Context, d guestpreview.Discovery) (guestp
 }
 
 // Open owns client even on rejection. Its return joins both forwarding loops;
-// the single stream slot is retained until that join completes.
+// the attachment slot is retained until that join completes.
 func (b *Bridge) Open(ctx context.Context, q guestpreview.Open, client net.Conn) error {
 	return b.open(ctx, q, client, nil)
 }
