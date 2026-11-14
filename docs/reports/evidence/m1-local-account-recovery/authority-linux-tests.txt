@@ -1,0 +1,10 @@
+=== RUN   TestAccountRecoveryBrowserDatabaseGuard
+--- PASS: TestAccountRecoveryBrowserDatabaseGuard (0.00s)
+=== RUN   TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority
+=== RUN   TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority/self_service
+=== RUN   TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority/local_administrator
+--- PASS: TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority (2.93s)
+    --- PASS: TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority/self_service (1.68s)
+    --- PASS: TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority/local_administrator (1.24s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	3.957s
