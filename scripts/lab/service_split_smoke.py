@@ -220,6 +220,23 @@ def verify_lab_node_memory(command, plan, unit_pid):
     return {'completed':True,'mode':'inventory_only_experimental','memory_max_bytes':256<<20,'memory_swap_max_bytes':0,'pid':pid,'start_ticks':before,'replay_preserved_process':True,'kernel_drift_rejected':True,'runtime_capacity_bytes':0,'qualification_capacity_bytes':0,'compressed_v2_qualified':False}
 
 
+def verify_runtime_children_before_stop(runtime_fixture,result):
+    for name in ('smoke','persistent'):
+        path=runtime_fixture.cgroup_root/name
+        require(path.is_dir() and not path.is_symlink() and not any(p.is_dir() or p.is_symlink() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
+    result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
+
+
+def forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,cleanup,context):
+    verified=False
+    if result.get('passed') and runtime_fixture is not None:
+        command('systemctl','stop','agents-cloud-node.service')
+        verify_runtime_children_before_stop(runtime_fixture,result)
+        verified=True
+    cleanup(context)
+    return verified
+
+
 def configure_execution_signer(options,work,config,run):
     """All runtime candidates require the same fresh protected signing input."""
     if not (options.persistent_runtime or options.linux_product_candidate or options.desktop_candidate):
@@ -1702,11 +1719,12 @@ def main():
             if retention_errors:result['retention_errors']=retention_errors
             (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
             print(json.dumps({'id':ident,'passed':False,'cleanup_verified':False,'retained_for_recovery':True}),flush=True)
+        runtime_children_verified_before_forwarding=False
         if (options.managed_forwarding_reboot=='prepare' or options.desktop_candidate) and not deferred_cleanup:
             from managed_forwarding_reboot import before_cleanup
             if options.desktop_candidate:
                 from desktop_fixture import cleanup_forwarding as before_cleanup
-            try:before_cleanup(dict(globals(),**locals()))
+            try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
             except BaseException as cleanup_error:
                 stop()
                 if service_log:service_log.close()
@@ -1725,11 +1743,8 @@ def main():
                 if journal.exists():shutil.copytree(journal,report/'install-journal')
                 try:
                     command('systemctl','stop','agents-cloud-node.service',check=False)
-                    if result.get('passed') and runtime_fixture is not None:
-                        for name in ('smoke','persistent'):
-                            path=runtime_fixture.cgroup_root/name
-                            require(path.is_dir() and not any(p.is_dir() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
-                        result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
+                    if result.get('passed') and runtime_fixture is not None and not runtime_children_verified_before_forwarding:
+                        verify_runtime_children_before_stop(runtime_fixture,result)
                     command('systemctl','stop','agents-cloud-helper.service',check=False)
                     if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
                     for unit in [unit_path,helper_unit]:
