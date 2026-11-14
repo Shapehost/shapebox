@@ -39,8 +39,7 @@ slot. Its default arguments preserve existing modes.
 
 The node-owned Go replay client and CP-owned Python fixture reached reviewed
 source `a15d66e`. Native helper race checks passed in 1.320 seconds; vet and Linux
-cross-build passed, along with seven Python fixture/mode tests. Actual Linux
-source checks are being prepared. Stream interruption, replay and cleanup still
+cross-build passed, along with seven Python fixture/mode tests. Actual Linux source checks subsequently passed as recorded below. Stream interruption, replay and cleanup still
 require runtime evidence; no runtime acceptance is inferred from these checks. Root remains the sole remote executor;
 this worktree must not mutate the currently running retention environment.
 
@@ -55,3 +54,14 @@ claims when updating the tracker.
 The separate [natural-retention report](m3-file-stream-retention-2026-11-14.md)
 tracks its pending runtime outcome. Replay runtime will not start until that
 owned run completes; this source-validation work does not mutate it.
+
+## Actual Linux source validation
+
+The [Linux log](evidence/m3-file-stream-replay/linux-validation.txt) records replay
+client race checks passing in 1.019 seconds, five binary digests and eight Python
+tests passing in 0.322 seconds. The [source inventory](evidence/m3-file-stream-replay/source-manifest.json)
+contains 867 entries. Original normalized delivery digest:
+`a24832bb9c9a75b0ada038688f2d5868d0e6b6f639579f13e9b152c15c2cbc52`;
+archived JSON serialization digest: `7493adc6c2946a0f8531562bea3d9f94a8f1f7595dbb7b52efa6966d9dc8b72b`.
+These are source/build checks only. No replay microVM runtime, normal cleanup or
+parent preservation outcome is yet claimed.
