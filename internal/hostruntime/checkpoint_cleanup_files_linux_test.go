@@ -110,3 +110,18 @@ func TestCheckpointCaptureCleanupRefusesForeignOrChangedEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointCaptureCleanupAbsentReplayStillBindsArtifacts(t *testing.T) {
+	p, m, _ := checkpointCleanupFileFixture(t)
+	if err := checkpointRemoveCapture(context.Background(), p, m); err != nil {
+		t.Fatal(err)
+	}
+	changed := m
+	changed.Artifacts.Memory.SHA256 = strings.Repeat("a", 64)
+	if err := checkpointRemoveCapture(context.Background(), p, changed); err == nil {
+		t.Fatal("absent capture accepted a different artifact pin")
+	}
+	if err := checkpointRemoveCapture(context.Background(), p, m); err != nil {
+		t.Fatal("exact replay", err)
+	}
+}

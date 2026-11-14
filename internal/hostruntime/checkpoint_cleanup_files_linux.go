@@ -59,6 +59,19 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 	} else if !os.IsNotExist(readErr) {
 		return readErr
 	}
+	keys := make([]string, 0, len(expected))
+	for n := range expected {
+		keys = append(keys, n)
+	}
+	sort.Strings(keys)
+	for i, n := range keys {
+		if n != checkpoint.RootFileName && n != checkpoint.DataFileName && n != checkpoint.MemoryFileName && n != checkpoint.StateFileName && n != "checkpoint-memory.bin" && n != "checkpoint-state.bin" {
+			return ErrInvalid
+		}
+		if replay && (plan.Files[i].Name != n || plan.Files[i].Artifact != expected[n] || plan.Files[i].Mode != mode || !plan.Files[i].Object.Valid()) {
+			return ErrRecoveryRequired
+		}
+	}
 	root, e := unix.Open(p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return e
@@ -79,21 +92,10 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 	if replay && object != plan.Directory {
 		return ErrRecoveryRequired
 	}
-	keys := make([]string, 0, len(expected))
-	for n := range expected {
-		keys = append(keys, n)
-	}
-	sort.Strings(keys)
 	if !replay {
 		plan = checkpointCleanupFiles{Version: 1, RelativeDirectory: relative, Directory: object}
 	}
 	for i, n := range keys {
-		if n != checkpoint.RootFileName && n != checkpoint.DataFileName && n != checkpoint.MemoryFileName && n != checkpoint.StateFileName && n != "checkpoint-memory.bin" && n != "checkpoint-state.bin" {
-			return ErrInvalid
-		}
-		if replay && (plan.Files[i].Name != n || plan.Files[i].Artifact != expected[n] || plan.Files[i].Mode != mode || !plan.Files[i].Object.Valid()) {
-			return ErrRecoveryRequired
-		}
 		fd, err := unix.Openat2(dir, n, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 		if err == unix.ENOENT && replay {
 			continue
