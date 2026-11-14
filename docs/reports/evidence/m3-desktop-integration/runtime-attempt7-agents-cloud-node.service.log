@@ -1,0 +1,80 @@
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 452f1592b3b570b893fdde242979f0f9: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 452f1592b3b570b893fdde242979f0f9: helper probe rejected
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+2026/11/14 08:10:37 INFO desktop_node stage=helper_open outcome=started
+2026/11/14 08:10:39 INFO desktop_node stage=helper_open outcome=failed
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+2026/11/14 08:12:26 INFO desktop_node stage=helper_open outcome=started
+2026/11/14 08:12:28 INFO desktop_node stage=helper_open outcome=ready
+2026/11/14 08:12:28 INFO desktop_node stage=data_ready outcome=ready
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+agents-cloud-node.service: Consumed 1.184s CPU time, 8.1M memory peak, 0B memory swap peak.
+Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+2026/11/14 08:25:40 INFO desktop_node stage=helper_open outcome=started
+2026/11/14 08:25:42 INFO desktop_node stage=helper_open outcome=ready
+2026/11/14 08:25:42 INFO desktop_node stage=data_ready outcome=ready
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+2026/11/14 08:28:30 INFO desktop_node stage=helper_open outcome=started
+Heartbeat accepted
+2026/11/14 08:28:32 INFO desktop_node stage=helper_open outcome=ready
+2026/11/14 08:28:32 INFO desktop_node stage=data_ready outcome=ready
+Heartbeat accepted
+2026/11/14 08:29:16 INFO desktop_node stage=helper_open outcome=started
+2026/11/14 08:29:18 INFO desktop_node stage=helper_open outcome=ready
+2026/11/14 08:29:18 INFO desktop_node stage=data_ready outcome=ready
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+agents-cloud-node.service: Consumed 1.089s CPU time, 8.1M memory peak, 0B memory swap peak.

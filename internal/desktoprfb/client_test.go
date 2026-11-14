@@ -17,7 +17,8 @@ func TestClientRefusesMalformedBeforeForwarding(t *testing.T) {
 		{4, 2, 0, 0, 0, 0, 0, 65}, {4, 1, 1, 0, 0, 0, 0, 65},
 		{5, 128, 0, 0, 0, 0}, {5, 0, 5, 0, 0, 0},
 		{6}, {150}, {248}, {251}, {255},
-		append([]byte{0, 1, 0, 0}, pixelFormat...),
+		append([]byte{0, 1, 0, 0}, clientPixelFormat...),
+		append([]byte{0, 0, 0, 0}, pixelFormat...),
 	} {
 		var out bytes.Buffer
 		if err := copyClient(&out, bytes.NewReader(msg), ModeControl, 1280, 800); !errors.Is(err, ErrProtocol) {

@@ -23,7 +23,10 @@ const (
 
 var ErrProtocol = errors.New("desktop RFB protocol refused")
 var version = []byte("RFB 003.008\n")
+
+// TigerVNC native ServerInit uses BGRX; noVNC explicitly requests RGBX below.
 var pixelFormat = []byte{32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0}
+var clientPixelFormat = []byte{32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0}
 
 // Relay exclusively owns and closes both connections, including on handshake
 // failure. Context cancellation closes both sides and joins forwarding workers.

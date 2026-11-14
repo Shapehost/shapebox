@@ -1,10 +1,14 @@
 # Linux desktop implementation and acceptance
 
-Status: protocol core `483e62f` and authority/lease foundation `083166c` are
-implemented and locally tested. Route/helper transport integration, image,
-browser integration and live acceptance remain pending. The original plan's Linux templates
-section is §8 in the checked-in file; browser access is §12. Tracker M3-03 and
-the M3 exit gate require a usable desktop, not merely a screenshot or terminal.
+Status: bounded integrated desktop acceptance passed in run `4443c0b7f898`
+at `e3edbf12679af30e91c8c35a5b0d3d84f45ac20d`, with initial and cold-restart
+browser receipts, normal cleanup, 804 matching source hashes and final parent
+preservation. See the [integration report](reports/m3-desktop-integration-2026-11-14.md)
+for exact observations, failed attempts and limits. The original plan's Linux
+templates section is §8; browser access is §12. Broader M3/M0–M7 remain open.
+Earlier proposal/foundation sections below preserve their implementation context;
+they do not mean the integrated route/image/browser path remains undelivered.
+Next unblocked product work is bounded large-file streaming (M3-02).
 
 ## Product boundary
 
@@ -20,7 +24,7 @@ preparation, not completion of M3-03. Desktop readiness must distinguish guest
 agent readiness from a usable display/service. No public host or guest VNC port,
 user-selected TCP target, shell tunnel, or generic host connection proxy is added.
 
-## Authority and transport proposal
+## Historical authority and transport proposal
 
 Reuse existing authorization patterns, not terminal-specific control semantics.
 `internal/machines/terminal_ticket.go` currently issues control-only tickets and
@@ -220,3 +224,132 @@ helper integration, noVNC interaction or the combined image/browser/live matrix
 above. Full interactive control and enforced viewing remain the product target.
 
 Authority and guest lease validation is recorded in the [foundation report](reports/m3-desktop-authority-2026-11-14.md). The current bridge has no listener; guest leases and in-memory retired IDs are cleanup/process-lifetime bounds, not durable host authority. The periodic revocation checker, actual epoch supervisor and restart-safe replay boundary must be integrated before exposure.
+
+## Integrated desktop delivery plan
+
+Integration base `e904126`, worktree `codex/desktop-integration`. This continuation
+must connect the existing authority, filter and bridge to a real desktop, rather
+than qualify another isolated protocol package as product delivery.
+
+Before cross-package implementation, CP and node owners freeze the dedicated
+relay correlation envelope and helper/guest discover/open/renew exchange. Each
+open must bind the accepted attachment identity, canonical request hash and
+signed lease. The gateway derives mode from CP authority and always runs
+`desktoprfb.Relay`; there is no raw browser bypass. Renewal and independent
+revocation must cancel a blocked stream, and slot release follows worker join.
+Relay routing uses the assigned enrolled node, never a browser-selected endpoint.
+
+### Separate image build inputs
+
+Root owns build orchestration and all remote execution. Start from the existing
+isolated-builder controls in `scripts/lab/build-linux-rootfs.sh`: fixed lab guard,
+private candidate directory, dedicated data mount, bounded build resources,
+signed Ubuntu base and snapshot package metadata, pinned static guest agent,
+filesystem normalization/checks and unqualified manifest. Preserve the existing
+minimal builder defaults and every previously accepted candidate.
+
+The desktop build produces a new candidate and distinct template/resource shape.
+Record the exact package versions and transitive package inventory for Xfce,
+virtual X/VNC, fonts, D-Bus/session support and a browser. Verify the selected
+browser is usable in this guest build; a package that only bootstraps another
+package manager or needs an unpinned first-run download is not a completed browser
+installation. Resolve that choice from authoritative package metadata before the
+build. Do not install desktop dependencies on the parent or lab host.
+
+The node/guest owner must supply the actual supervisor contract before image
+units are written: launch arguments, unprivileged UID/home, readiness probe,
+process ownership, display epoch creation/replacement and shutdown ordering.
+Fixed guest VNC endpoint is loopback port 5901; no host VNC listener or X TCP
+listener. The guest-agent desktop adapter listens only on the designated vsock
+port and validates host CID before accepting the bounded envelope. The trusted
+host still verifies signed authority and enforces viewing through the gateway.
+
+Place the desktop user's home/workspace under `/data` and document root-resident
+package/settings persistence. Desktop session runtime files and epoch state need
+explicit ownership and lifetime; copying an old epoch through disk restore must
+not preserve authority for a new display instance. Start after `/data` mounts;
+stop/join bridges before replacing display state. Package installation must not
+start an unfenced display inside the image-building namespace.
+
+Manifest pins include builder/supervisor source, guest binary, package inventory,
+root/data digests, kernel, display geometry/pixel policy and resource shape. Mark
+the output unqualified until actual boot and browser tests pass. Additional disk
+and RAM requirements need measured build/runtime evidence; the minimal image's
+2 GiB root / 1 GiB data sizes are not presumed sufficient for a desktop.
+
+### End-to-end proof and handoff
+
+1. Confirm actual guest boot, agent and display epochs and service readiness from
+   the new candidate. Verify only guest-loopback VNC and the assigned vsock path.
+2. Create a control attachment via the real authenticated CP/gateway/node/helper
+   path. In the browser, use pointer/keyboard to create a visible persistent file;
+   reconnect and cold restart, then verify the file and a newly authorized stream.
+3. Create a viewer attachment and send hostile raw input independently of noVNC
+   UI settings. Confirm no guest input effect. Exercise foreign project, stale
+   incarnation, reused ticket, expiry and active demotion/revocation failures.
+4. Exercise a slow consumer while lifecycle/control commands and a peer guest
+   remain responsive. Verify bounded relay memory/queues, cancellation and cleanup.
+5. Record pinned noVNC provenance, real desktop/mobile browser outcomes, image and
+   source hashes, failed attempts, and current parent/network preservation. Keep
+   CP/unit tests, image boot and actual browser outcomes separate in the report.
+
+Missing gates tracked by the coordinator: signed helper/runtime adapter; actual
+CID/epoch-supervisor integration; authenticated binary relay and revocation loop;
+image package/browser pins and build; noVNC UI; combined control/view/persistence
+acceptance. No enabled desktop or milestone completion is claimed before these
+are delivered and reviewed.
+
+### Desktop builder pins (14 November 2026)
+
+`scripts/lab/build-desktop-rootfs.sh` is a separate source entry point; the minimal
+builder is unchanged. Its private candidate root is `/var/lib/agents-cloud/desktop-images`.
+It retains the Ubuntu base and signed `20261111T000000Z` snapshot inputs, resolves
+exact requested package versions from that immutable snapshot, preserves all
+package archives/metadata and records the full installed inventory. Root/data
+images are initially 4 GiB/1 GiB with 75-percent tree-fit checks, not a claim of
+qualified desktop capacity.
+
+The Firefox artifact is the official Linux x86-64 en-US **160.0** archive from
+[Mozilla's release directory](https://archive.mozilla.org/pub/firefox/releases/160.0/).
+The source pins its SHA512, the official KEY file SHA256 and signed checksum-file
+SHA256. Build-time `gpgv` must verify the checksum list and the full primary signer
+fingerprint `14F26682D0916CDD81E37B6D61B7B526D98F0353`, published in
+[Mozilla's signing-key announcement](https://blog.mozilla.org/security/2026/08/10/updated-gpg-key-for-signing-firefox-and-thunderbird-releases/).
+The archive hash is checked before extraction; signature status, checksum list,
+key, version output and source hashes remain build evidence. Browser updates are
+disabled in the candidate so a future template update is explicit; this is a
+pinned lab candidate, not a promise of ongoing security maintenance.
+
+The separate `guest-desktop.service` runs `guest-agent --desktop` as guest
+UID/GID 1000 (`desktop`), with private `/data/home/desktop`, display `:1` and
+`KillMode=control-group`. The supervisor owns the fixed Xtigervnc and Xfce/D-Bus
+children. The builder records the pinned Xtigervnc help and requires the selected
+security/clipboard options to exist. Actual startup, pixel format, supervisor
+ownership and browser usability remain live build/runtime gates.
+
+### Integration review boundary
+
+Source-only UI review covers pinned local noVNC loading, first-message ticket
+delivery, immutable view/control UX, asynchronous response fencing and panel
+cleanup on project/authentication/incarnation changes. The gateway RFB filter
+remains the permission boundary. TigerVNC ServerInit uses its fixed native pixel
+layout; noVNC then requests its explicit client RGB layout. Actual color/display
+correctness must be checked with the real pinned server and browser. No image
+build, browser interaction, persistence or hostile-client acceptance is inferred
+from this source review.
+
+### Guest-local lease timing in the integrated path
+
+The guest bridge uses a local monotonic lease deadline capped at 30 seconds,
+with the source expiry retained as an anti-replay bound for renewals. This
+avoids treating guest wall-clock lag as the trusted host's clock. It does not
+relax signed helper authorization: the helper continues strict signature,
+identity and signed-expiry checks using its trusted host clock before opening
+or renewing the assigned stream. Guest-local cleanup is an additional bound,
+not a replacement for gateway revocation or signed helper authority.
+
+The corrected separate image normalizes directories throughout its owned
+extracted Firefox tree to 0755 using physical traversal without symlink following.
+Build-time checks run as the desktop user and require browser/omni.ja readability
+and the pinned Firefox version. Image r5 built successfully; actual initial and
+cold-restart browser acceptance remains tracked in the integration report.

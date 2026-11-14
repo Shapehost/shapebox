@@ -16,7 +16,7 @@ func TestTerminalAssetsUseSameOriginBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/vendor/xterm.js", "/vendor/addon-fit.js", "/vendor/xterm.css", "/terminal-controller.js", "/terminal-ui.js"} {
+	for _, path := range []string{"/vendor/xterm.js", "/vendor/addon-fit.js", "/vendor/xterm.css", "/terminal-controller.js", "/terminal-ui.js", "/desktop-ui.js", "/vendor/novnc/core/rfb.js", "/vendor/novnc/vendor/pako/lib/zlib/inflate.js"} {
 		t.Run(path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, cfg.ExternalOrigin+path, nil)
 			response := httptest.NewRecorder()

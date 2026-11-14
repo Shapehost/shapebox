@@ -1,0 +1,19 @@
+{
+  "project_id": "c7676721543361d8409f902bbefafa44",
+  "machine_id": "016de2d964e9ea793b4b949822bedee6",
+  "phase": "cold_restart",
+  "receipt_id": "42bb251944992ea2b46c6b98d0600b18",
+  "checks": {
+    "console_clean": true,
+    "control_input": true,
+    "desktop_rendered": true,
+    "disconnect_closed": true,
+    "firefox_launched": true,
+    "lifecycle_stream_closed": true,
+    "renewed_over_40_seconds": true,
+    "revocation_closed": true,
+    "stale_generation_refused": true,
+    "viewer_input_refused": true,
+    "viewer_rendered": true
+  }
+}

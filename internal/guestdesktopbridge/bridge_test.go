@@ -158,8 +158,15 @@ func TestBridgeRenewExactLeaseAndRejectReplay(t *testing.T) {
 		t.Fatal("replayed renewal accepted")
 	}
 	renew.ExpiresAt = time.Now().UTC().Add(guestdesktop.MaxLease + time.Second)
-	if e := b.Renew(context.Background(), renew); e == nil {
-		t.Fatal("unbounded renewal")
+	before := time.Now()
+	if e := b.Renew(context.Background(), renew); e != nil {
+		t.Fatal(e)
+	}
+	b.mu.Lock()
+	bounded := !b.active.deadline.After(time.Now().Add(guestdesktop.MaxLease)) && b.active.deadline.After(before)
+	b.mu.Unlock()
+	if !bounded {
+		t.Fatal("unbounded guest cleanup lease")
 	}
 	cancel()
 	select {
@@ -219,5 +226,57 @@ func TestBridgeSlowOpenProviderRejectsExpiryBeforeDialOrTombstone(t *testing.T) 
 	defer b.mu.Unlock()
 	if b.active != nil || len(b.seen) != 0 {
 		t.Fatal("expired open consumed state")
+	}
+}
+
+func TestGuestLeaseClockLagIsBoundedAndAheadFailsClosed(t *testing.T) {
+	now := time.Now()
+	q := guestdesktop.Open{Version: 1, Identity: fixture(), ExpiresAt: now.UTC().Add(32 * time.Second)}
+	if q.Request().ValidAt(now) {
+		t.Fatal("public authority bound unexpectedly relaxed")
+	}
+	deadline, ok := localLeaseDeadline(q.Request(), now)
+	if !ok || deadline.Sub(now) != guestdesktop.MaxLease {
+		t.Fatal("lagging guest did not cap local lease")
+	}
+	q.ExpiresAt = now.UTC().Add(-time.Second)
+	if _, ok = localLeaseDeadline(q.Request(), now); ok {
+		t.Fatal("expired request accepted")
+	}
+	q.ExpiresAt = now.UTC().Add(5 * time.Second)
+	deadline, ok = localLeaseDeadline(q.Request(), now)
+	if !ok || deadline.Sub(now) != 5*time.Second {
+		t.Fatal("short remaining lease extended")
+	}
+}
+
+func TestGuestCappedRenewalRetainsSourceExpiryAndHardLimit(t *testing.T) {
+	i := fixture()
+	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	now := time.Now()
+	source := now.UTC().Add(time.Hour)
+	hard := now.Add(15 * time.Second)
+	b.active = &stream{identity: i, deadline: now.Add(10 * time.Second), hard: hard, sourceExpiry: source, client: client, cancel: func() {}}
+	same := guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: source}
+	if e := b.Renew(context.Background(), same); e == nil {
+		t.Fatal("same capped source expiry renewed local lease")
+	}
+	same.ExpiresAt = source.Add(time.Second)
+	if e := b.Renew(context.Background(), same); e != nil {
+		t.Fatal(e)
+	}
+	if !b.active.deadline.Equal(hard) || !b.active.sourceExpiry.Equal(same.ExpiresAt) {
+		t.Fatal("hard bound or source expiry lost")
+	}
+	same.ExpiresAt = same.ExpiresAt.Add(time.Second)
+	if e := b.Renew(context.Background(), same); e == nil {
+		t.Fatal("renewal extended past hard session bound")
+	}
+	b.active.deadline = time.Now().Add(-time.Second)
+	if e := b.Renew(context.Background(), same); e == nil {
+		t.Fatal("expired effective lease resurrected")
 	}
 }

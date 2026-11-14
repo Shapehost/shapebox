@@ -220,11 +220,40 @@ def verify_lab_node_memory(command, plan, unit_pid):
     return {'completed':True,'mode':'inventory_only_experimental','memory_max_bytes':256<<20,'memory_swap_max_bytes':0,'pid':pid,'start_ticks':before,'replay_preserved_process':True,'kernel_drift_rejected':True,'runtime_capacity_bytes':0,'qualification_capacity_bytes':0,'compressed_v2_qualified':False}
 
 
+def verify_runtime_children_before_stop(runtime_fixture,result):
+    for name in ('smoke','persistent'):
+        path=runtime_fixture.cgroup_root/name
+        require(path.is_dir() and not path.is_symlink() and not any(p.is_dir() or p.is_symlink() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
+    result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
+
+
+def forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,cleanup,context):
+    verified=False
+    if result.get('passed') and runtime_fixture is not None:
+        command('systemctl','stop','agents-cloud-node.service')
+        verify_runtime_children_before_stop(runtime_fixture,result)
+        verified=True
+    cleanup(context)
+    return verified
+
+
+def configure_execution_signer(options,work,config,run):
+    """All runtime candidates require the same fresh protected signing input."""
+    if not (options.persistent_runtime or options.linux_product_candidate or options.desktop_candidate):
+        return
+    key=work/'execution-key.pem'
+    require(not key.exists() and not key.is_symlink(),'Execution signing input already exists')
+    run('openssl','genpkey','-algorithm','ED25519','-out',str(key))
+    key.chmod(0o600)
+    config['execution_signing_key_file']=str(key)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node-memory-policy',action='store_true')
     parser.add_argument('--runtime-install-policy',action='store_true')
     parser.add_argument('--resource-envelope',action='store_true')
+    parser.add_argument('--desktop-candidate',metavar='DIRECTORY')
     parser.add_argument('--node-memory-pressure',action='store_true')
     parser.add_argument('--publication-memory-pressure',action='store_true')
     parser.add_argument('--publication-memory-cancel',action='store_true')
@@ -273,18 +302,20 @@ def main():
     parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
+    if options.desktop_candidate and (not options.runtime_install_policy or any(value for name,value in vars(options).items() if name not in ('desktop_candidate','runtime_install_policy'))):parser.error('--desktop-candidate requires isolated fresh runtime-install-policy mode')
     if options.resource_envelope and (not (options.runtime_install_policy and options.linux_product_candidate) or any(value for name,value in vars(options).items() if name not in ('resource_envelope','runtime_install_policy','linux_product_candidate'))):parser.error('--resource-envelope requires isolated fresh runtime-install-policy candidate mode')
     if options.publication_memory_cancel and (not (options.runtime_install_policy and options.snapshot_publication) or any((options.publication_memory_pressure,options.node_memory_pressure,options.publication_cancellation,options.publication_worker_crash,options.publication_managed_restore,options.publication_import_abort))):parser.error('--publication-memory-cancel requires isolated fresh runtime publication mode')
     if options.publication_memory_pressure and not (options.runtime_install_policy and options.snapshot_publication):parser.error("--publication-memory-pressure requires --runtime-install-policy and --snapshot-publication")
     if options.node_memory_policy and any(value for name,value in vars(options).items() if name != "node_memory_policy"):parser.error("--node-memory-policy is an isolated inventory-only mode")
     if options.node_memory_pressure and not options.runtime_install_policy:parser.error('--node-memory-pressure requires --runtime-install-policy')
     if options.runtime_install_policy and options.node_memory_pressure and options.paired_snapshots:parser.error('Node guest-continuity pressure is separate from publication recovery')
-    if options.runtime_install_policy and (not options.linux_product_candidate or any(value for name,value in vars(options).items() if name not in ('resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
+    if options.runtime_install_policy and (not (options.linux_product_candidate or options.desktop_candidate) or any(value for name,value in vars(options).items() if name not in ('desktop_candidate','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
     if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
     if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
         if any(value for name,value in vars(options).items() if name not in ('resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
+    if options.desktop_candidate:options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
     if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash,options.terminal_node_crash,options.terminal_guest_crash,options.helper_crash_recovery,options.graceful_shutdown,options.paired_snapshots))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal, --terminal-gateway-crash --terminal-node-crash and --terminal-guest-crash and --helper-crash-recovery and --graceful-shutdown are mutually exclusive')
     if (options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash) and not options.linux_product_candidate:parser.error('--terminal-relay/--browser-terminal/--terminal-gateway-crash/--terminal-node-crash/--terminal-guest-crash requires --linux-product-candidate')
@@ -349,6 +380,9 @@ def main():
     before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
                                  capture_output=True, timeout=10)
     require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
+    if options.desktop_candidate:
+        from desktop_fixture import forwarding_preflight
+        forwarding_preflight()
     deferred_cleanup=False
     forwarding_original=None
     applied = False
@@ -375,7 +409,7 @@ def main():
     pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432),
               PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
               PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
-    result = {'id': ident, 'passed': False, 'scope': 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
+    result = {'id': ident, 'passed': False, 'scope': 'isolated VM installed desktop runtime and browser acceptance' if options.desktop_candidate else 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
                                 for name in ('control-plane', 'vmctl', 'node-agent')}}
@@ -408,7 +442,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else []),
+        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--desktop-relay'] if options.desktop_candidate else []),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -578,10 +612,7 @@ def main():
                'database_url_file': str(work / 'database.url'), 'tls_cert_file': str(work / 'tls.pem'),
                'tls_key_file': str(work / 'tls-key.pem'), 'node_ca_cert_file': str(work / 'issuer/ca.pem'),
                'node_ca_key_file': str(work / 'issuer/ca-key.pem')}
-        if options.persistent_runtime or options.linux_product_candidate:
-            command('openssl','genpkey','-algorithm','ED25519','-out',str(work/'execution-key.pem'))
-            (work/'execution-key.pem').chmod(0o600)
-            cfg['execution_signing_key_file']=str(work/'execution-key.pem')
+        configure_execution_signer(options,work,cfg,command)
         publication_destination=None
         if options.snapshot_publication:
             # Field order matches publicationconfig.Destination's canonical Go JSON.
@@ -644,6 +675,7 @@ def main():
             require(replay.get('reserved_node_id')==reserved,'Ticket replay changed reserved identity')
             require(request('/v1/nodes')[1].get('nodes')==[],'Ticket reservation created a node')
             node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+        if options.desktop_candidate:node_cfg['desktop_relay']=True
         if options.runtime_install_policy and options.snapshot_publication:
             from linux_product_fixture import prepare_publication_backend
             node_cfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,None,work))
@@ -660,6 +692,9 @@ def main():
             from managed_smoke import ManagedSmoke
             runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent',options.restricted_network)
             split_config['smoke_profile_file']=runtime_fixture.prepare()
+            if options.desktop_candidate:
+                from desktop_fixture import prepare as prepare_desktop
+                candidate_provenance=prepare_desktop(runtime_fixture,options.desktop_candidate)
             if options.linux_product_candidate:
                 from linux_product_fixture import prepare as prepare_linux_product
                 candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
@@ -674,18 +709,27 @@ def main():
             public_key=base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')
             private('runtime-trust.json',json.dumps({'node_id':reserved,'public_key':public_key}))
             split_config.update(runtime=runtime_contract(str(work/'runtime-trust.json'),options.paired_snapshots),resource_policy=lab_node_memory_policy())
+            if options.desktop_candidate:
+                from desktop_fixture import runtime_contract as desktop_runtime_contract
+                split_config['runtime']=desktop_runtime_contract(str(work/'runtime-trust.json'))
             split_config['resource_policy']['host']['runtime_budget_bytes']=6<<30
             if options.resource_envelope:
                 from resource_envelope_fixture import configure_installer
                 configure_installer(split_config)
             if options.snapshot_publication:split_config['publication']={'backend_file':str(work/'publication-backend.json')}
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
+        if options.desktop_candidate:
+            from desktop_fixture import configure_forwarding
+            configure_forwarding(split_config)
         private('installer.json',json.dumps(split_config))
         if options.managed_forwarding_reboot=='prepare':
             from managed_forwarding_reboot import establish_zero
             forwarding_original=establish_zero(dict(globals(),**locals()))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
+        if options.desktop_candidate:
+            from desktop_fixture import record_forwarding
+            record_forwarding(plan,work)
         # A foreign fixed root must be rejected before recording or applying changes.
         foreign=Path('/etc/agents-cloud-services');foreign.mkdir(mode=0o700)
         sentinel=foreign/'foreign';sentinel.write_text('preserve this foreign installation')
@@ -757,8 +801,8 @@ def main():
         result['exact_helper_peer_uid_verified']=True
 
         # Qualification removes its transient interfaces before strict forwarding replay.
-        if options.auto_qualification:
-            deadline=time.monotonic()+40
+        if options.auto_qualification or options.desktop_candidate:
+            deadline=time.monotonic()+(180 if options.desktop_candidate else 40)
             while time.monotonic()<deadline:
                 current=json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
                 if current.get('qualification',{}).get('accepted'):break
@@ -780,8 +824,11 @@ def main():
                 from runtime_install_fixture import publication_credential_identity
                 installed_credential_identity=publication_credential_identity()
             require(json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())['node_id']==reserved,'Enrolled identity differs from reservation')
-        if options.linux_product_candidate:
-            from linux_product_fixture import run as run_linux_product
+        if options.linux_product_candidate or options.desktop_candidate:
+            if options.desktop_candidate:
+                from desktop_fixture import run as run_linux_product
+            else:
+                from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
             generation_capture=None
@@ -796,7 +843,7 @@ def main():
                 if options.snapshot_publication:
                     require(publication_credential_identity()==installed_credential_identity,'Installed publication credential identity changed')
                     result['publication_service_credentials']={'completed':True,'credential_identity':installed_credential_identity,'installed_before_service_start':True,'generated_backend_unchanged':True,'secret_content_immutability_claimed':False}
-                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.node_memory_pressure or options.paired_snapshots or options.resource_envelope,'intentional_resource_envelope_restart':options.resource_envelope,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':3072,'qualification_reserve_mib':1536,'compressed_v2_qualified':False}
+                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.node_memory_pressure or options.paired_snapshots or options.resource_envelope,'intentional_resource_envelope_restart':options.resource_envelope,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':2560 if options.desktop_candidate else 3072,'qualification_reserve_mib':2560 if options.desktop_candidate else 1536,'compressed_v2_qualified':False}
             if options.generation_metrics:
                 generation_capture.finish()
             result['passed']=True
@@ -1672,9 +1719,12 @@ def main():
             if retention_errors:result['retention_errors']=retention_errors
             (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
             print(json.dumps({'id':ident,'passed':False,'cleanup_verified':False,'retained_for_recovery':True}),flush=True)
-        if options.managed_forwarding_reboot=='prepare' and not deferred_cleanup:
+        runtime_children_verified_before_forwarding=False
+        if (options.managed_forwarding_reboot=='prepare' or options.desktop_candidate) and not deferred_cleanup:
             from managed_forwarding_reboot import before_cleanup
-            try:before_cleanup(dict(globals(),**locals()))
+            if options.desktop_candidate:
+                from desktop_fixture import cleanup_forwarding as before_cleanup
+            try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
             except BaseException as cleanup_error:
                 stop()
                 if service_log:service_log.close()
@@ -1693,11 +1743,8 @@ def main():
                 if journal.exists():shutil.copytree(journal,report/'install-journal')
                 try:
                     command('systemctl','stop','agents-cloud-node.service',check=False)
-                    if result.get('passed') and runtime_fixture is not None:
-                        for name in ('smoke','persistent'):
-                            path=runtime_fixture.cgroup_root/name
-                            require(path.is_dir() and not any(p.is_dir() for p in path.iterdir()),'Delegated runtime children remain before helper stop')
-                        result['delegated_cgroups']['runtime_children_empty_before_helper_stop']=True
+                    if result.get('passed') and runtime_fixture is not None and not runtime_children_verified_before_forwarding:
+                        verify_runtime_children_before_stop(runtime_fixture,result)
                     command('systemctl','stop','agents-cloud-helper.service',check=False)
                     if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
                     for unit in [unit_path,helper_unit]:

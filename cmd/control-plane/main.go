@@ -20,6 +20,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/httpapi"
@@ -38,6 +39,7 @@ func main() {
 }
 func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
+	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
 	flag.Parse()
 	if *path == "" || flag.NArg() != 0 {
@@ -118,6 +120,12 @@ func run() error {
 	}
 	if *terminalEnabled && err == nil {
 		handler, err = httpapi.NewWithTerminalRelay(auth.NewService(db), cfg, nodeStore, machineStore, broker, relayCtx)
+	}
+	if *desktopEnabled && (executionSigner == nil || nodeStore == nil || nodeRoots == nil) {
+		return errors.New("desktop relay requires enrolled node TLS and execution signing authority")
+	}
+	if *desktopEnabled && err == nil {
+		err = httpapi.EnableDesktopRelay(handler, desktoprelay.New(relayCtx), relayCtx)
 	}
 	if err != nil {
 		return errors.New("invalid HTTP configuration")

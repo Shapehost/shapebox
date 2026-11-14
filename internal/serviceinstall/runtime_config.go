@@ -23,7 +23,10 @@ func validateRuntimePlan(p Plan) error {
 	return nil
 }
 func validateRuntimeNode(p Plan, c nodeclient.Config) error {
-	runtimeEnabled := c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.PublicationReconciliation || c.AutoQualification
+	if c.DesktopRelay && p.Config.Runtime == nil {
+		return errors.New("desktop relay requires explicit runtime installation")
+	}
+	runtimeEnabled := c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.DesktopRelay || c.PublicationReconciliation || c.AutoQualification
 	if p.Config.ResourcePolicy != nil && runtimeEnabled && p.Config.Runtime == nil {
 		return errors.New("memory policy requires explicit runtime capacity")
 	}

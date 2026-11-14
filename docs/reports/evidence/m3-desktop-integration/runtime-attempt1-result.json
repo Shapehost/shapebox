@@ -1,0 +1,14 @@
+{
+  "id": "service-split-8d98ac9f27dc",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "0c19847ae7201a7c198b46d155fd4873c7837233254b7d2cdea063f334438c52",
+  "binary_sha256": {
+    "control-plane": "1e8d931200ccb66f770eefca4656f41df252c7873757688fc485e69eeed175a3",
+    "vmctl": "74ec346c2466c70e499b3cca659821f6be7c94551f94c9cf2a546a98b126bd67",
+    "node-agent": "dc069662e8ec51e50cbf9c8958375d612af382847c333ec7c0c42076a2ee19fc"
+  },
+  "error": "Control plane exited during startup",
+  "cleanup_verified": true,
+  "total_seconds": 2.027604
+}

@@ -1,0 +1,7 @@
+{
+  "containers": true,
+  "services": true,
+  "firewall_sha256": true,
+  "missing_services": [],
+  "additional_services": []
+}

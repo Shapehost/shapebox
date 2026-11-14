@@ -1,0 +1,11 @@
+{
+  "run": "service-split-6ca834e24cdf",
+  "maintenance_cleanup_verified": true,
+  "original_acceptance_passed": false,
+  "forwarding_restored": 0,
+  "current_network_preserved_except_owned_forwarding_rollback": true,
+  "runtime_removed": true,
+  "work_removed": true,
+  "owned_schema_removed": true,
+  "recovery_binary_sha256": "0969cea3cca24085436a5fdeb452d94afa00b9b26669a2ec27b2f404c75f84f0"
+}

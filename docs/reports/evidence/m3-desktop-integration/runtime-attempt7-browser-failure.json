@@ -1,0 +1,24 @@
+{
+  "run": "service-split-680dd14f221c",
+  "acceptance_passed": false,
+  "checks": {
+    "console_clean": false,
+    "control_input": true,
+    "desktop_rendered": true,
+    "disconnect_closed": true,
+    "firefox_launched": true,
+    "reconnected_stream_active": false,
+    "renewed_over_40_seconds": true,
+    "revocation_closed": false,
+    "viewer_input_refused": true,
+    "viewer_rendered": true
+  },
+  "renewal_observed_ms": 65711,
+  "viewer_control_http_status": 403,
+  "viewer_injected_input_close_code": 1006,
+  "revocation_http_status": 405,
+  "reason": "Global ServeHTTP method allowlist rejected desktop DELETE before route",
+  "normal_connection_console_errors": 0,
+  "firefox_content_sandbox": "UID1000 Seccomp2 observed",
+  "external_page": "example.com served its site-specific Cloudflare block page over HTTPS"
+}

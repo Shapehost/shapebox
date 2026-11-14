@@ -165,6 +165,7 @@ func run(args []string) error {
 	client.SetRuntimeFile(func(ctx context.Context, path string, command guestfile.Command, grant executiongrant.Grant) (guestfile.Result, error) {
 		return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
 	})
+	client.SetDesktopHelpers(nodeclient.DesktopHelpers{Discover: localhelper.DesktopDiscover, Open: localhelper.DesktopOpen, Renew: localhelper.DesktopRenew})
 	client.SetRuntimePTY(func(ctx context.Context, path string, q guestpty.Request, g executiongrant.Grant) (guestpty.Result, error) {
 		return localhelper.RuntimePTY(ctx, path, localhelper.RuntimePTYRequest{Request: q, Grant: g})
 	})
@@ -271,6 +272,15 @@ func run(args []string) error {
 			client.RunFileWorker(workerCtx, func() {
 				fmt.Fprintln(os.Stderr, "Guest file reconciliation incomplete; retaining durable work for retry")
 			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.DesktopRelay {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunDesktopRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "Desktop relay unavailable; reconnecting without replay") })
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}

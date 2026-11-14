@@ -57,7 +57,7 @@ func copyClient(dst io.Writer, src io.Reader, mode Mode, width, height uint16) e
 		}
 		switch message[0] {
 		case 0:
-			if !bytes.Equal(message[1:4], []byte{0, 0, 0}) || !bytes.Equal(message[4:20], pixelFormat) {
+			if !bytes.Equal(message[1:4], []byte{0, 0, 0}) || !bytes.Equal(message[4:20], clientPixelFormat) {
 				return ErrProtocol
 			}
 		case 3:

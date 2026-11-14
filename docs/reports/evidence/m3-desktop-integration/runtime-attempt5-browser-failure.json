@@ -1,0 +1,8 @@
+{
+  "run": "service-split-2076c52677ff",
+  "phase": "initial",
+  "result": "failed",
+  "reason": "Authenticated attach closed with WebSocket1006 before any incoming binary frame",
+  "desktop_rendered": false,
+  "receipt_passed": false
+}

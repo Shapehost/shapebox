@@ -1,0 +1,27 @@
+{
+  "id": "service-split-cf0e7eee867d",
+  "passed": false,
+  "scope": "isolated VM installed desktop runtime and browser acceptance",
+  "harness_sha256": "339d2f1475b209675b730313e5a6e17397cbcab42cc903588a9a40c58d3364e3",
+  "binary_sha256": {
+    "control-plane": "1e8d931200ccb66f770eefca4656f41df252c7873757688fc485e69eeed175a3",
+    "vmctl": "74ec346c2466c70e499b3cca659821f6be7c94551f94c9cf2a546a98b126bd67",
+    "node-agent": "dc069662e8ec51e50cbf9c8958375d612af382847c333ec7c0c42076a2ee19fc"
+  },
+  "ticket_metadata_replay": true,
+  "command_failures": [
+    {
+      "program": "vmctl",
+      "exit_code": 1,
+      "stderr": "apply planning requires passed preflight, node config and systemd-safe data path\n"
+    }
+  ],
+  "error": "Scoped command failed: vmctl",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 4.960687
+}

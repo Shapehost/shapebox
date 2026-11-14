@@ -1,0 +1,9 @@
+Agents Cloud control plane is serving
+2026/11/14 08:25:03 http: TLS handshake error from 127.0.0.1:53822: EOF
+2026/11/14 08:25:42 INFO desktop_gateway stage=data_ready outcome=ready
+2026/11/14 08:26:20 http: TLS handshake error from 127.0.0.1:41864: EOF
+2026/11/14 08:27:59 INFO desktop_gateway stage=rfb_relay outcome=failed
+2026/11/14 08:28:32 INFO desktop_gateway stage=data_ready outcome=ready
+2026/11/14 08:28:59 INFO desktop_gateway stage=rfb_relay outcome=failed
+2026/11/14 08:29:18 INFO desktop_gateway stage=data_ready outcome=ready
+2026/11/14 08:32:07 INFO desktop_gateway stage=rfb_relay outcome=failed

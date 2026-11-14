@@ -1,0 +1,248 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/desktoprelay"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/coder/websocket"
+	"log/slog"
+	"net"
+	"sync"
+	"time"
+)
+
+type DesktopHelpers struct {
+	Discover func(context.Context, string, guestdesktop.Discovery, executiongrant.Grant) (guestdesktop.DiscoveryResult, error)
+	Open     func(context.Context, string, guestdesktop.Open, executiongrant.Grant) (net.Conn, error)
+	Renew    func(context.Context, string, guestdesktop.Renew, executiongrant.Grant) error
+}
+
+func (c *Client) SetDesktopHelpers(h DesktopHelpers) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.desktopHelpers = h
+}
+func (c *Client) desktopRelayOnce(parent context.Context) error {
+	c.mu.Lock()
+	if !c.cfg.DesktopRelay || c.cfg.HelperSocket == "" {
+		c.mu.Unlock()
+		return errors.New("desktop relay disabled")
+	}
+	node := c.state.NodeID
+	cert := append([]byte(nil), c.state.CertificatePEM...)
+	socket, origin := c.cfg.HelperSocket, c.cfg.ServerURL
+	helpers := c.desktopHelpers
+	client, transport, e := c.httpClient(true)
+	c.mu.Unlock()
+	if e != nil {
+		return desktoprelay.ErrUnavailable
+	}
+	defer transport.CloseIdleConnections()
+	if helpers.Discover == nil || helpers.Open == nil || helpers.Renew == nil {
+		return desktoprelay.ErrUnavailable
+	}
+	block, _ := pem.Decode(cert)
+	if block == nil {
+		return desktoprelay.ErrUnavailable
+	}
+	leaf, e := x509.ParseCertificate(block.Bytes)
+	if e != nil || !time.Now().Before(leaf.NotAfter) || time.Now().Before(leaf.NotBefore) {
+		return desktoprelay.ErrUnavailable
+	}
+	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
+	defer cancel()
+	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/desktop-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{desktoprelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
+	if e != nil {
+		return desktoprelay.ErrUnavailable
+	}
+	defer conn.CloseNow()
+	if conn.Subprotocol() != desktoprelay.ControlProtocol {
+		return desktoprelay.ErrUnavailable
+	}
+	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
+	defer stop()
+	monitor := make(chan struct{})
+	go func() {
+		defer close(monitor)
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				c.mu.Lock()
+				same := node == c.state.NodeID && bytes.Equal(cert, c.state.CertificatePEM)
+				c.mu.Unlock()
+				if !same {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-monitor }()
+	var mu sync.Mutex
+	active := map[string]context.CancelFunc{}
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		mu.Lock()
+		for _, close := range active {
+			close()
+		}
+		mu.Unlock()
+		wg.Wait()
+	}()
+	slots := make(chan struct{}, 4)
+	var sequence uint64
+	for {
+		var q desktoprelay.Request
+		if desktoprelay.ReadJSON(ctx, conn, &q) != nil {
+			return desktoprelay.ErrUnavailable
+		}
+		target, hash, e := q.Binding()
+		if e != nil || q.Sequence != sequence+1 || (q.Close == "" && target != node) {
+			return desktoprelay.ErrUnavailable
+		}
+		sequence = q.Sequence
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return desktoprelay.ErrUnavailable
+		}
+		wg.Add(1)
+		go func(q desktoprelay.Request, hash string) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			response := desktoprelay.Response{ID: q.ID, RequestSHA256: hash}
+			call, end := context.WithTimeout(ctx, 8*time.Second)
+			defer end()
+			switch {
+			case q.Discovery != nil:
+				result, e := helpers.Discover(call, socket, *q.Discovery, q.Grant)
+				if e == nil && result.ValidFor(*q.Discovery) {
+					response.OK = true
+					response.Discovery = &result
+				}
+			case q.Renew != nil:
+				mu.Lock()
+				exists := active[q.Renew.Identity.AttachmentID] != nil
+				mu.Unlock()
+				response.OK = exists && helpers.Renew(call, socket, *q.Renew, q.Grant) == nil
+			case q.Close != "":
+				mu.Lock()
+				close := active[q.Close]
+				mu.Unlock()
+				if close != nil {
+					close()
+				}
+				response.OK = true
+			case q.Open != nil:
+				streamCtx, close := context.WithCancel(ctx)
+				mu.Lock()
+				acquired := active[q.Open.Identity.AttachmentID] == nil && len(active) < 2
+				if acquired {
+					active[q.Open.Identity.AttachmentID] = close
+				}
+				mu.Unlock()
+				if !acquired {
+					slog.Info("desktop_node", "stage", "open_capacity", "outcome", "failed")
+					close()
+					break
+				}
+
+				timer := time.AfterFunc(8*time.Second, close)
+				stage := "helper_open"
+				slog.Info("desktop_node", "stage", stage, "outcome", "started")
+				guest, e := helpers.Open(streamCtx, socket, *q.Open, q.Grant)
+				var data *websocket.Conn
+				if e == nil {
+					slog.Info("desktop_node", "stage", "helper_open", "outcome", "ready")
+					stage = "data_dial"
+					data, _, e = websocket.Dial(streamCtx, origin+"/v1/nodes/desktop-data", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{desktoprelay.DataProtocol}, CompressionMode: websocket.CompressionDisabled})
+				}
+				if e == nil && data.Subprotocol() != desktoprelay.DataProtocol {
+					stage = "data_protocol"
+					e = desktoprelay.ErrUnavailable
+				}
+				if e == nil {
+					stage = "data_hello"
+					e = desktoprelay.WriteJSON(streamCtx, data, desktoprelay.DataHello{Nonce: q.Nonce, AttachmentID: q.Open.Identity.AttachmentID, RequestSHA256: hash})
+				}
+				if e == nil {
+					stage = "data_ack"
+					var ack struct {
+						Ready bool `json:"ready"`
+					}
+					e = desktoprelay.ReadJSON(streamCtx, data, &ack)
+					if !ack.Ready {
+						e = desktoprelay.ErrUnavailable
+					}
+				}
+				timer.Stop()
+				if e != nil || streamCtx.Err() != nil {
+					slog.Info("desktop_node", "stage", stage, "outcome", "failed")
+					close()
+					if guest != nil {
+						guest.Close()
+					}
+					if data != nil {
+						data.CloseNow()
+					}
+					mu.Lock()
+					delete(active, q.Open.Identity.AttachmentID)
+					mu.Unlock()
+
+					break
+				}
+				response.OK = true
+				slog.Info("desktop_node", "stage", "data_ready", "outcome", "ready")
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer close()
+					defer guest.Close()
+					defer data.CloseNow()
+					defer func() {
+						mu.Lock()
+						delete(active, q.Open.Identity.AttachmentID)
+						mu.Unlock()
+
+					}()
+					desktoprelay.Copy(streamCtx, guest, desktoprelay.Stream(streamCtx, data))
+				}()
+			}
+			write, endWrite := context.WithTimeout(ctx, 4*time.Second)
+			defer endWrite()
+			if desktoprelay.WriteJSON(write, conn, response) != nil {
+				cancel()
+			}
+		}(q, hash)
+	}
+}
+func (c *Client) RunDesktopRelay(ctx context.Context, onRetry func()) {
+	c.mu.Lock()
+	enabled := c.cfg.DesktopRelay
+	c.mu.Unlock()
+	if !enabled {
+		return
+	}
+	for ctx.Err() == nil {
+		if c.desktopRelayOnce(ctx) != nil && ctx.Err() == nil && onRetry != nil {
+			onRetry()
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
