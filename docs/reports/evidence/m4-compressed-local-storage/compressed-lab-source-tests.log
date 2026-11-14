@@ -319,4 +319,3 @@ ok  	github.com/ccycv/agents-cloud/internal/snapshotstore	1.422s
 PASS
 ok  	github.com/ccycv/agents-cloud/cmd/lab-storage-contract	16.191s
 3db8491b04912a5ca983c73cd86953b1700fca54cf5f6b6ed6398e2f4188c633  /opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef/lab-storage-contract
-
