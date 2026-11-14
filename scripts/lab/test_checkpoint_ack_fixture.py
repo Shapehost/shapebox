@@ -2,6 +2,8 @@ import copy
 import contextlib
 import io
 import sys
+import stat
+from types import SimpleNamespace
 import service_split_smoke as smoke
 import json
 from pathlib import Path
@@ -57,6 +59,29 @@ class BoundaryTests(unittest.TestCase):
         for response in ('MainPID=124\nNRestarts=1\n','MainPID=123\nNRestarts=2\n'):
             with mock.patch.object(f.subprocess,'check_output',return_value=response):
                 with self.assertRaises(RuntimeError):probe.verify_restart_count()
+
+class ProcessIdentityTests(unittest.TestCase):
+    def process_stat(self, ticks):
+        return '123 (jailed vmm) ' + ' '.join(['S'] + ['0'] * 18 + [str(ticks)])
+
+    def test_jailed_executable_uses_proc_magic_link_inode(self):
+        metadata=SimpleNamespace(st_mode=stat.S_IFREG|0o755,st_dev=17,st_ino=99)
+        with mock.patch.object(Path,'read_text',return_value=self.process_stat(456)), mock.patch.object(f.os,'readlink',return_value='/firecracker'), mock.patch.object(f.os,'stat',return_value=metadata) as observed, mock.patch.object(Path,'resolve',side_effect=AssertionError('must not resolve chroot path')):
+            identity=f.process_identity(123)
+        observed.assert_called_once_with(Path('/proc/123/exe'))
+        self.assertEqual(identity,dict(pid=123,start_ticks=456,executable='/firecracker',executable_device=17,executable_inode=99))
+
+    def test_changed_process_during_observation_refused(self):
+        metadata=SimpleNamespace(st_mode=stat.S_IFREG|0o755,st_dev=17,st_ino=99)
+        with mock.patch.object(Path,'read_text',side_effect=[self.process_stat(456),self.process_stat(457)]), mock.patch.object(f.os,'readlink',return_value='/firecracker'), mock.patch.object(f.os,'stat',return_value=metadata):
+            with self.assertRaisesRegex(RuntimeError,'Process changed'):
+                f.process_identity(123)
+
+    def test_replaced_executable_changes_identity_even_with_same_link_text(self):
+        first=SimpleNamespace(st_mode=stat.S_IFREG|0o755,st_dev=17,st_ino=99)
+        second=SimpleNamespace(st_mode=stat.S_IFREG|0o755,st_dev=17,st_ino=100)
+        with mock.patch.object(Path,'read_text',return_value=self.process_stat(456)), mock.patch.object(f.os,'readlink',return_value='/firecracker'), mock.patch.object(f.os,'stat',side_effect=[first,second]):
+            self.assertNotEqual(f.process_identity(123),f.process_identity(123))
 
 class ArgumentTests(unittest.TestCase):
     valid=['--checkpoint-resume-ack','--managed-checkpoint','--runtime-install-policy','--linux-product-candidate=/unused/candidate','--snapshot-initrd=/unused/initrd']

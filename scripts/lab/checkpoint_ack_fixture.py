@@ -62,10 +62,14 @@ def process_identity(pid):
     check(type(pid) is int and pid > 1, 'Invalid owned process')
     path = Path('/proc') / str(pid)
     before = path.joinpath('stat').read_text().rsplit(')', 1)[1].split()[19]
-    executable = str(path.joinpath('exe').resolve(strict=True))
+    # /proc/PID/exe is a kernel magic link. Its displayed target may be
+    # relative to the process chroot and must not be resolved in our namespace.
+    executable = os.readlink(path / 'exe')
+    metadata = os.stat(path / 'exe')
+    check(stat.S_ISREG(metadata.st_mode), 'Process executable is not regular')
     after = path.joinpath('stat').read_text().rsplit(')', 1)[1].split()[19]
     check(before == after, 'Process changed during observation')
-    return dict(pid=pid, start_ticks=int(before), executable=executable)
+    return dict(pid=pid, start_ticks=int(before), executable=executable, executable_device=metadata.st_dev, executable_inode=metadata.st_ino)
 
 
 def validate_boundary(arm, reached, admitted, committed, journal):
