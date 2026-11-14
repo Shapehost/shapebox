@@ -115,3 +115,5 @@ Forwarding was 0 and no owned network namespaces remained. Actual
 service lists plus firewall digests all matched
 ([comparison](evidence/m3-file-stream-integrity/parent-comparison-attempt2.json)).
 Broader parser, resource-exhaustion, membership and full M0–M7 gates remain open.
+
+The corrected [Linux preflight log](evidence/m3-file-stream-integrity/attempt2-preflight.txt) records eight passing Python checks in 0.401 seconds and the verified source/network preflight.
