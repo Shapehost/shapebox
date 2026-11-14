@@ -1,0 +1,351 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+)
+
+const checkpointCleanupMetadataLimit = 512 << 10
+
+func readCheckpointCleanupFile(path string) ([]byte, error) {
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	var st unix.Stat_t
+	if e = unix.Fstat(fd, &st); e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size < 1 || st.Size > checkpointCleanupMetadataLimit {
+		return nil, ErrRecoveryRequired
+	}
+	return io.ReadAll(io.LimitReader(f, checkpointCleanupMetadataLimit+1))
+}
+func checkpointCleanupMatches(c CheckpointCleanupCommand, p Profile, g checkpointProjection) bool {
+	return checkpointCleanupMatchesProfile(c, profileHash(p), g)
+}
+func checkpointCleanupMatchesProfile(c CheckpointCleanupCommand, profile string, g checkpointProjection) bool {
+	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || g.active || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
+		return false
+	}
+	expected := make([]CheckpointPin, 0, len(g.suspended))
+	latest := int64(0)
+	current, hash := "", ""
+	for _, s := range g.suspended {
+		source := s.Manifest.Source
+		if source.MachineID != c.MachineID || source.NodeID != c.NodeID || source.NodeGenerationSHA256 != c.NodeGenerationSHA256 || source.DiskOwnerOperationID != c.DiskOwnerOperationID {
+			return false
+		}
+		expected = append(expected, CheckpointPin{CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256()})
+		if source.Generation > latest {
+			latest = source.Generation
+			current = source.StartOperationID
+			hash = source.StartCommandSHA256
+		}
+	}
+	for _, r := range g.resumed {
+		if r.Command.Identity.MachineGeneration > latest {
+			latest = r.Command.Identity.MachineGeneration
+			current = r.Command.Identity.OperationID
+			hash = r.Command.SHA256()
+		}
+	}
+	if current != c.StartOperationID || hash != c.StartCommandSHA256 {
+		return false
+	}
+	sort.Slice(expected, func(i, j int) bool { return expected[i].CheckpointID < expected[j].CheckpointID })
+	for i := range expected {
+		if expected[i] != c.Checkpoints[i] {
+			return false
+		}
+	}
+	return true
+}
+func checkpointCleanupCompleted(p Profile, g checkpointProjection) (CheckpointCleanupResult, bool, error) {
+	var z CheckpointCleanupResult
+	dir := filepath.Join(p.Workspace, "checkpoint-deletions")
+	info, e := os.Lstat(dir)
+	if os.IsNotExist(e) {
+		return z, false, nil
+	}
+	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !ownedByCurrentUser(info) {
+		return z, false, ErrRecoveryRequired
+	}
+	f, e := os.Open(dir)
+	if e != nil {
+		return z, false, e
+	}
+	names, e := f.Readdirnames(3)
+	f.Close()
+	if e != nil && e != io.EOF || len(names) > 2 {
+		return z, false, ErrRecoveryRequired
+	}
+	for _, n := range names {
+		if n != "intent.json" && n != "completed.json" {
+			return z, false, ErrRecoveryRequired
+		}
+	}
+	raw, e := readCheckpointCleanupFile(filepath.Join(dir, "completed.json"))
+	if os.IsNotExist(e) {
+		return z, false, nil
+	}
+	if e != nil {
+		return z, false, e
+	}
+	if decode(raw, &z) != nil || !z.ValidFor(z.Command) || !checkpointCleanupMatches(z.Command, p, g) {
+		return z, false, ErrRecoveryRequired
+	}
+	raw, e = readCheckpointCleanupFile(filepath.Join(dir, "intent.json"))
+	var c CheckpointCleanupCommand
+	if e != nil || decode(raw, &c) != nil || c.SHA256() != z.Command.SHA256() {
+		return z, false, ErrRecoveryRequired
+	}
+	return z, true, nil
+}
+func (m *PersistentManager) LookupCheckpointCleanup(ctx context.Context, c CheckpointCleanupCommand) (CheckpointCleanupResult, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z CheckpointCleanupResult
+	if !c.Valid() {
+		return z, false, ErrInvalid
+	}
+	g, e := readCheckpointProjection(ctx, m.p)
+	if e != nil {
+		return z, false, e
+	}
+	r, found, e := checkpointCleanupCompleted(m.p, g)
+	if e != nil || !found {
+		return r, found, e
+	}
+	if !r.ValidFor(c) {
+		return z, false, ErrProfileConflict
+	}
+	return r, true, nil
+}
+func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointCleanupCommand) (CheckpointCleanupResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z CheckpointCleanupResult
+	if !c.Valid() {
+		return z, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return z, e
+	}
+	g, e := readCheckpointProjection(ctx, m.p)
+	if e != nil {
+		return z, e
+	}
+	if !checkpointCleanupMatches(c, m.p, g) {
+		return z, ErrRecoveryRequired
+	}
+	if old, found, err := checkpointCleanupCompleted(m.p, g); err != nil || found {
+		if found && !old.ValidFor(c) {
+			return z, ErrProfileConflict
+		}
+		return old, err
+	}
+	if m.closed {
+		return z, ErrRecoveryRequired
+	}
+	if m.session != nil {
+		if m.active.State != "suspended" && m.active.State != "stopped" && m.active.State != "checkpoint_exited" {
+			return z, ErrBusy
+		}
+		if e = m.session.Stop(); e != nil {
+			return z, e
+		}
+		m.session = nil
+	}
+	if m.lock == nil {
+		m.lock, e = persistentLock(m.p.Workspace)
+		if e != nil {
+			return z, e
+		}
+	}
+	dir, e := checkpointDirectory(m.p.Workspace, "checkpoint-deletions")
+	if e != nil {
+		return z, e
+	}
+	if raw, err := readCheckpointCleanupFile(filepath.Join(dir, "intent.json")); err == nil {
+		var old CheckpointCleanupCommand
+		if decode(raw, &old) != nil || old.SHA256() != c.SHA256() {
+			return z, ErrProfileConflict
+		}
+	} else if !os.IsNotExist(err) {
+		return z, err
+	} else if err = writeExclusive(dir, "intent.json", c); err != nil {
+		return z, err
+	}
+	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if e != nil {
+		return z, e
+	}
+	defer store.Close()
+	byID := map[string]SuspendResult{}
+	runtimes := map[string]bool{}
+	for _, s := range g.suspended {
+		byID[s.Manifest.CheckpointID] = s
+		runtimes[s.Command.Source.StartOperationID] = true
+	}
+	for id := range g.resumes {
+		runtimes[id] = true
+	}
+	runtimes[c.DiskOwnerOperationID] = true
+	lineage, err := readRestartLineage(m.p.Workspace)
+	if err != nil {
+		return z, err
+	}
+	for id, phase := range lineage.Records {
+		runtimes[id] = true
+		runtimes[phase.Record.Spec.PreviousOperationID] = true
+	}
+	if e = checkpointCleanupInventory(m.p.Workspace, "persistent-disks", runtimes); e != nil {
+		return z, e
+	}
+	captures := map[string]bool{}
+	for _, pin := range c.Checkpoints {
+		captures[pin.CheckpointID] = true
+	}
+	if e = checkpointCleanupInventory(m.p.Workspace, "checkpoint-captures", captures); e != nil {
+		return z, e
+	}
+	for id := range runtimes {
+		if e = persistentDeleteResourcesAbsent(id); e != nil {
+			return z, e
+		}
+	}
+	// Each collector retains a durable inode plan across partial removal. All
+	// debt remains until this final receipt, irrespective of collector progress.
+	for _, pin := range c.Checkpoints {
+		s := byID[pin.CheckpointID]
+		if _, e = store.Retire(ctx, pin.CheckpointID, pin.ManifestSHA256); e != nil {
+			_, owner, readErr := store.ReadOwnershipMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+			if readErr != nil || owner.Phase != "retired" {
+				return z, errors.Join(e, readErr)
+			}
+		}
+		if _, e = store.Collect(ctx, pin.CheckpointID, pin.ManifestSHA256); e != nil {
+			return z, e
+		}
+		if e = checkpointRemoveCapture(ctx, m.p, s.Manifest); e != nil {
+			return z, e
+		}
+	}
+	for id, r := range g.resumes {
+		if e = checkpointRemoveBacking(ctx, m.p, id, r.Manifest); e != nil {
+			return z, e
+		}
+	}
+	for id := range runtimes {
+		if e = checkpointRemoveRuntime(m.p, id); e != nil {
+			return z, e
+		}
+	}
+	for _, pin := range c.Checkpoints {
+		receipt, done, err := store.ReadCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		if err != nil || !done || !receipt.Valid() {
+			return z, ErrRecoveryRequired
+		}
+	}
+	now := time.Now().UTC()
+	deleted := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}
+	z = CheckpointCleanupResult{Version: 1, Command: c, Deleted: deleted, CompletedAt: now, ArtifactsRemoved: true}
+	if !z.ValidFor(c) {
+		return CheckpointCleanupResult{}, ErrRecoveryRequired
+	}
+	if e = writeExclusive(dir, "completed.json", z); e != nil {
+		return CheckpointCleanupResult{}, e
+	}
+	return z, nil
+}
+func (f *PersistentFleet) CleanupCheckpoint(ctx context.Context, c CheckpointCleanupCommand) (CheckpointCleanupResult, error) {
+	var z CheckpointCleanupResult
+	if !c.Valid() {
+		return z, ErrInvalid
+	}
+	f.mu.Lock()
+	m, v, e := f.checkpointSourceLocked(c.StartOperationID, c.StartCommandSHA256, c.DiskOwnerOperationID)
+	if e != nil {
+		f.mu.Unlock()
+		return z, e
+	}
+	entries, err := f.entries()
+	if err != nil {
+		f.mu.Unlock()
+		return z, err
+	}
+	graph, err := readCheckpointProjection(ctx, m.p)
+	if err != nil {
+		f.mu.Unlock()
+		return z, err
+	}
+	legacy, err := readRestartLineage(m.p.Workspace)
+	if err != nil {
+		f.mu.Unlock()
+		return z, err
+	}
+	for _, entry := range entries {
+		if entry.Owner == v.Owner && checkpointRoutePending(entry, graph) {
+			if _, known := legacy.Records[entry.OperationID]; !known {
+				f.mu.Unlock()
+				return z, ErrRecoveryRequired
+			}
+		}
+	}
+	work, done, e := f.beginCheckpointLocked(ctx, v.Owner)
+	f.mu.Unlock()
+	if e != nil {
+		return z, e
+	}
+	defer done()
+	return m.CleanupCheckpoint(work, c)
+}
+func (f *PersistentFleet) LookupCheckpointCleanup(ctx context.Context, c CheckpointCleanupCommand) (CheckpointCleanupResult, bool, error) {
+	var z CheckpointCleanupResult
+	if !c.Valid() {
+		return z, false, ErrInvalid
+	}
+	f.mu.Lock()
+	m, v, e := f.checkpointSourceLocked(c.StartOperationID, c.StartCommandSHA256, c.DiskOwnerOperationID)
+	if e == nil && f.checkpointActivities[v.Owner] != nil {
+		e = ErrBusy
+	}
+	f.mu.Unlock()
+	if e != nil {
+		return z, false, e
+	}
+	return m.LookupCheckpointCleanup(ctx, c)
+}
+
+func checkpointCleanupInventory(workspace, name string, allowed map[string]bool) error {
+	dir := filepath.Join(workspace, name)
+	info, e := os.Lstat(dir)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !ownedByCurrentUser(info) {
+		return ErrRecoveryRequired
+	}
+	f, e := os.Open(dir)
+	if e != nil {
+		return e
+	}
+	entries, e := f.Readdirnames(2049)
+	f.Close()
+	if e != nil && e != io.EOF || len(entries) > 2048 {
+		return ErrRecoveryRequired
+	}
+	for _, entry := range entries {
+		if !allowed[entry] {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}

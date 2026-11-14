@@ -1,0 +1,207 @@
+source_hashes_verified 771
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/valid
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/symlink
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/hardlink
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/too_large
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/writable
+=== RUN   TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/fifo
+--- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode (0.00s)
+    --- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/valid (0.00s)
+    --- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/symlink (0.00s)
+    --- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/hardlink (0.00s)
+    --- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/too_large (0.00s)
+    --- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/writable (0.00s)
+    --- PASS: TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode/fifo (0.00s)
+=== RUN   TestCheckpointRestoreRejectsInvalidBindingBeforeFilesystem
+--- PASS: TestCheckpointRestoreRejectsInvalidBindingBeforeFilesystem (0.00s)
+=== RUN   TestCheckpointContextReaderCancellation
+--- PASS: TestCheckpointContextReaderCancellation (0.00s)
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel
+--- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel (0.00s)
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/normal-firecracker
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/actual-firecracker-stdout
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/unexpected-stdout-tail
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/failed-exit-tail
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-is-not-version
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stdout-overflow
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-overflow
+--- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream (0.01s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/normal-firecracker (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/actual-firecracker-stdout (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/unexpected-stdout-tail (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/failed-exit-tail (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-is-not-version (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stdout-overflow (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-overflow (0.00s)
+=== RUN   TestCheckpointVersionBufferDoesNotExposeBypass
+--- PASS: TestCheckpointVersionBufferDoesNotExposeBypass (0.00s)
+=== RUN   TestCheckpointVersionDiagnosticIsFirecrackerOnly
+--- PASS: TestCheckpointVersionDiagnosticIsFirecrackerOnly (0.00s)
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/valid
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/mixed
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/wrong_ack
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/stale_ack
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/stale_clock
+=== RUN   TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/bad_exec
+--- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation (0.00s)
+    --- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/valid (0.00s)
+    --- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/mixed (0.00s)
+    --- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/wrong_ack (0.00s)
+    --- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/stale_ack (0.00s)
+    --- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/stale_clock (0.00s)
+    --- PASS: TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation/bad_exec (0.00s)
+=== RUN   TestCheckpointClockCapabilityRejectsMixedResponse
+--- PASS: TestCheckpointClockCapabilityRejectsMixedResponse (0.00s)
+=== RUN   TestCheckpointClockReadyAcceptsBoundRealReadinessMetadata
+--- PASS: TestCheckpointClockReadyAcceptsBoundRealReadinessMetadata (0.00s)
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/early
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/compatibility
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/profile
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/boot
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/challenge
+=== RUN   TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/expired
+--- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation (0.01s)
+    --- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/early (0.00s)
+    --- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/compatibility (0.00s)
+    --- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/profile (0.00s)
+    --- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/boot (0.00s)
+    --- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/challenge (0.00s)
+    --- PASS: TestCheckpointDiscoveryBindsAcceptedSourceAndFreshObservation/expired (0.00s)
+=== RUN   TestCheckpointResumeMachineAuthorityHashOptionalButBound
+--- PASS: TestCheckpointResumeMachineAuthorityHashOptionalButBound (0.00s)
+=== RUN   TestCheckpointLifecycleFence
+=== RUN   TestCheckpointLifecycleFence/absent
+=== RUN   TestCheckpointLifecycleFence/empty
+=== RUN   TestCheckpointLifecycleFence/intent
+=== RUN   TestCheckpointLifecycleFence/unknown
+=== RUN   TestCheckpointLifecycleFence/symlink
+=== RUN   TestCheckpointLifecycleFence/file
+=== RUN   TestCheckpointLifecycleFence/unsafe
+--- PASS: TestCheckpointLifecycleFence (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/absent (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/empty (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/intent (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/unknown (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/symlink (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/file (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/unsafe (0.00s)
+=== RUN   TestCheckpointLifecycleEntryPointsFenceBeforeMutation
+--- PASS: TestCheckpointLifecycleEntryPointsFenceBeforeMutation (0.00s)
+=== RUN   TestCheckpointManagerAdmissionBeforeFilesystemOrBackend
+=== RUN   TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/missing_lock
+=== RUN   TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/closed
+=== RUN   TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/service_canceled
+=== RUN   TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/request_canceled
+--- PASS: TestCheckpointManagerAdmissionBeforeFilesystemOrBackend (0.01s)
+    --- PASS: TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/missing_lock (0.00s)
+    --- PASS: TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/closed (0.00s)
+    --- PASS: TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/service_canceled (0.00s)
+    --- PASS: TestCheckpointManagerAdmissionBeforeFilesystemOrBackend/request_canceled (0.00s)
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/firecracker
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/disk_owner
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/command
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/kernel
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/jailer
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/initrd
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/network
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/resources
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/source_generation
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/start
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/boot
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/profile
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/root
+=== RUN   TestCheckpointManagerRejectsSourceBindingBeforeCapture/data
+--- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture (0.07s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/firecracker (0.01s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/disk_owner (0.01s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/command (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/kernel (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/jailer (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/initrd (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/network (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/resources (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/source_generation (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/start (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/boot (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/profile (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/root (0.00s)
+    --- PASS: TestCheckpointManagerRejectsSourceBindingBeforeCapture/data (0.00s)
+=== RUN   TestCheckpointManagerUncertainIntentNeverRepeatsCapture
+--- PASS: TestCheckpointManagerUncertainIntentNeverRepeatsCapture (0.01s)
+=== RUN   TestCheckpointManagerResumeWithoutSuspendReceiptNeverClaims
+--- PASS: TestCheckpointManagerResumeWithoutSuspendReceiptNeverClaims (0.01s)
+=== RUN   TestCheckpointManagerUncertainShutdownPreservesFence
+=== RUN   TestCheckpointManagerUncertainShutdownPreservesFence/stopped
+=== RUN   TestCheckpointManagerUncertainShutdownPreservesFence/stop_failed
+--- PASS: TestCheckpointManagerUncertainShutdownPreservesFence (0.03s)
+    --- PASS: TestCheckpointManagerUncertainShutdownPreservesFence/stopped (0.01s)
+    --- PASS: TestCheckpointManagerUncertainShutdownPreservesFence/stop_failed (0.02s)
+=== RUN   TestCheckpointManagerShutdownFencesBeforeTrustingStore
+=== RUN   TestCheckpointManagerShutdownFencesBeforeTrustingStore/missing_store
+=== RUN   TestCheckpointManagerShutdownFencesBeforeTrustingStore/corrupt_manifest
+--- PASS: TestCheckpointManagerShutdownFencesBeforeTrustingStore (0.04s)
+    --- PASS: TestCheckpointManagerShutdownFencesBeforeTrustingStore/missing_store (0.02s)
+    --- PASS: TestCheckpointManagerShutdownFencesBeforeTrustingStore/corrupt_manifest (0.02s)
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/host_drift
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/generation_skip
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/assignment_reused
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/profile_absent
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/manifest_pin
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/missing_checkpoint
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/epoch_increment
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/node_drift
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/selfhash
+=== RUN   TestCheckpointCommandsIdentityAndNoColdFallback/early
+--- PASS: TestCheckpointCommandsIdentityAndNoColdFallback (0.01s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/host_drift (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/generation_skip (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/assignment_reused (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/profile_absent (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/manifest_pin (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/missing_checkpoint (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/epoch_increment (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/node_drift (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/selfhash (0.00s)
+    --- PASS: TestCheckpointCommandsIdentityAndNoColdFallback/early (0.00s)
+=== RUN   TestCheckpointResultsRequireExactEvidence
+--- PASS: TestCheckpointResultsRequireExactEvidence (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	1.223s
+Running as unit: agents-cloud-helper.service
+=== RUN   TestManagedCheckpointActualRAMContinuity
+    managed_checkpoint_smoke_linux_test.go:70: retained owned workspace: /var/lib/agents-cloud/agents-cloud-managed-checkpoint-41e96def9479/managed-checkpoint-807678307
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=source-started-ready elapsed=9.387s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=counter-and-disk-markers-established elapsed=9.475s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=suspend-start elapsed=9.484s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=suspend-returned elapsed=20.75s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=source-exit-and-artifacts-verified elapsed=23s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=resume-start elapsed=23.001s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=resume-returned elapsed=36.946s
+    managed_checkpoint_smoke_linux_test.go:217: independent guest /bin/date clock proof: host_before=1794686980 guest=1794686980 host_after=1794686980 tolerance_seconds=3
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=independent-guest-clock-verified elapsed=36.96s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=ram-and-disk-continuity-verified elapsed=36.98s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=manager-closed elapsed=45.247s
+    managed_checkpoint_smoke_linux_test.go:263: manager RAM continuity passed: guest_pid=639 before=100001 after=100025; artifacts retained, CP/helper/CLI not exercised
+--- PASS: TestManagedCheckpointActualRAMContinuity (47.47s)
+PASS
+Finished with result: success
+Main processes terminated with: code=exited/status=0
+Service runtime: 47.477s
+CPU time consumed: 45.106s
+Memory peak: 4.0G
+Memory swap peak: 0B
+runtime_exit_code=0

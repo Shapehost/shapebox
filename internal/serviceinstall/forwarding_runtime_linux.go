@@ -79,6 +79,26 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 	if e := rootPath(workspace, true); e != nil {
 		return e
 	}
+	checkpointHistories := map[string]*hostruntime.CheckpointDrainHistory{}
+	checkpointHistory := func(owner string) (*hostruntime.CheckpointDrainHistory, error) {
+		if value, ok := checkpointHistories[owner]; ok {
+			return value, nil
+		}
+		_, e := os.Lstat(filepath.Join(owner, "persistent-checkpoints"))
+		if os.IsNotExist(e) {
+			checkpointHistories[owner] = nil
+			return nil, nil
+		}
+		if e != nil {
+			return nil, e
+		}
+		value, e := hostruntime.VerifyCollectedCheckpointHistory(ctx, owner)
+		if e != nil {
+			return nil, e
+		}
+		checkpointHistories[owner] = &value
+		return &value, nil
+	}
 	// Bound the traversal and never descend into retained disk trees.
 	count := 0
 	return filepath.WalkDir(workspace, func(path string, d os.DirEntry, e error) error {
@@ -101,6 +121,16 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 		}
 		if d.IsDir() {
 			switch d.Name() {
+			case "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files":
+				history, e := checkpointHistory(filepath.Dir(path))
+				if e != nil {
+					return e
+				}
+				if history == nil {
+					return ErrRecoveryRequired
+				}
+				return filepath.SkipDir
+
 			case "runs":
 				entries, e := os.ReadDir(path)
 				if e != nil || len(entries) != 0 {
@@ -108,6 +138,12 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				}
 				return filepath.SkipDir
 			case "persistent-disks":
+				if history, e := checkpointHistory(filepath.Dir(path)); e != nil {
+					return e
+				} else if history != nil {
+					return filepath.SkipDir
+				}
+
 				disks, e := os.ReadDir(path)
 				if e != nil || len(disks) > 1024 {
 					return ErrRecoveryRequired
@@ -173,6 +209,15 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			if json.Unmarshal(b, &route) != nil || !regexpOperation.MatchString(route.Owner) || !regexpOperation.MatchString(route.OperationID) {
 				return ErrRecoveryRequired
 			}
+			if history, e := checkpointHistory(filepath.Join(filepath.Dir(path), route.Owner)); e != nil {
+				return e
+			} else if history != nil {
+				op, ok := history.Operations[route.OperationID]
+				if !ok || strings.TrimSuffix(d.Name(), ".json") != route.OperationID || history.DiskOwnerOperationID != route.Owner || op.CommandSHA256 != route.CommandSHA256 {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
 			terminal := filepath.Join(filepath.Dir(path), route.Owner, "persistent", route.OperationID+".stopped.json")
 			if e = rootPath(terminal, false); e != nil {
 				return e
@@ -215,6 +260,16 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			return json.Unmarshal(b, value)
 		}
 		if parent == "persistent" {
+			if history, e := checkpointHistory(filepath.Dir(filepath.Dir(path))); e != nil {
+				return e
+			} else if history != nil {
+				var original hostruntime.PersistentStatus
+				op, ok := history.Operations[id]
+				if !ok || read(path, &original) != nil || original.OperationID != id || original.CommandSHA256 != op.CommandSHA256 || original.ProfileSHA256 != op.ProfileSHA256 || !original.StartedAt.Equal(op.StartedAt) {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
 			var original, stopped hostruntime.PersistentStatus
 			if read(path, &original) != nil || read(filepath.Join(filepath.Dir(path), id+".stopped.json"), &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != id || original.OperationID != id || stopped.CommandSHA256 != original.CommandSHA256 || stopped.ProfileSHA256 != original.ProfileSHA256 {
 				return ErrRecoveryRequired
@@ -256,6 +311,15 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				return ErrRecoveryRequired
 			}
 
+			if history, e := checkpointHistory(filepath.Dir(filepath.Dir(path))); e != nil {
+				return e
+			} else if history != nil {
+				op, ok := history.Operations[intent.StartOperationID]
+				if !ok || intent.StartedAt.Before(op.StartedAt) || intent.StartedAt.After(op.ExitedAt) || (resultErr == nil && result.CompletedAt.After(op.ExitedAt)) {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
 			terminal := filepath.Join(filepath.Dir(filepath.Dir(path)), "persistent", intent.StartOperationID+".stopped.json")
 			if read(terminal, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != intent.StartOperationID || intent.StartedAt.Before(stopped.StartedAt) || stopped.StoppedAt == nil || intent.StartedAt.After(*stopped.StoppedAt) || (resultErr == nil && result.CompletedAt.After(*stopped.StoppedAt)) {
 				return ErrRecoveryRequired

@@ -86,8 +86,13 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	if response.StatusCode != http.StatusOK {
 		return errors.New("helper probe rejected")
 	}
-	b, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
-	if err != nil || len(b) > responseLimit {
+	limit := responseLimit
+	// Cleanup binds up to 1024 checkpoint pins; other responses retain the original bound.
+	if path == checkpointPrefix+"cleanup" || path == checkpointPrefix+"cleanup-lookup" {
+		limit = 262144
+	}
+	b, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	if err != nil || len(b) > limit {
 		return errors.New("helper response exceeds bound or was interrupted")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(b))

@@ -30,6 +30,9 @@ func (r DeleteReceipt) Valid() bool {
 func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash, deleteID string) (DeleteReceipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return DeleteReceipt{}, err
+	}
 	if m.guestExecPending() {
 		return DeleteReceipt{}, ErrBusy
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
@@ -100,7 +101,10 @@ func startPersistentSession(ctx context.Context, p Profile, id, commandSHA strin
 func startPreparedPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
 	return startPersistentSessionMode(ctx, p, id, commandSHA, true)
 }
-func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA string, prepared bool) (result persistentBackend, err error) {
+func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA string, prepared bool) (persistentBackend, error) {
+	return startPersistentSessionBoot(ctx, p, id, commandSHA, prepared, nil)
+}
+func startPersistentSessionBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest) (result persistentBackend, err error) {
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
@@ -250,42 +254,62 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA s
 	if e = s.recordLaunchedOwnership(); e != nil {
 		return nil, e
 	}
-	if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); e != nil {
-		return nil, e
-	}
-	bootSource, e := persistentBootSource(p)
-	if e != nil {
-		return nil, e
-	}
-	if e = s.client.ConfigureBoot(ctx, bootSource); e != nil {
-		return nil, e
-	}
-	for _, d := range []firecracker.Drive{{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true}, {DriveID: "data", PathOnHost: "/data.ext4"}} {
-		if e = s.client.ConfigureDrive(ctx, d); e != nil {
+	if restore != nil {
+		if e = loadCheckpointPaused(ctx, s.client, s.checkpointPaused); e != nil {
 			return nil, e
 		}
-	}
-	if e = s.client.ConfigureVsock(ctx, firecracker.Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}); e != nil {
-		return nil, e
-	}
-	if s.network != nil {
-		cfg := s.network.GuestConfig()
-		if e = s.client.ConfigureNetwork(ctx, firecracker.NetworkInterface{IfaceID: "eth0", HostDevName: cfg.TapName, GuestMAC: cfg.MAC}); e != nil {
+	} else {
+		if e = s.client.ConfigureMachine(ctx, firecracker.MachineConfig{VCPUCount: int(p.RuntimeShape().VCPUs), MemSizeMiB: int(p.RuntimeShape().MemoryMiB)}); e != nil {
 			return nil, e
 		}
-	}
-	if e = s.client.Start(ctx); e != nil {
-		return nil, e
+		bootSource, e := persistentBootSource(p)
+		if e != nil {
+			return nil, e
+		}
+		if e = s.client.ConfigureBoot(ctx, bootSource); e != nil {
+			return nil, e
+		}
+		for _, d := range []firecracker.Drive{{DriveID: "root", PathOnHost: "/root.ext4", IsRootDevice: true}, {DriveID: "data", PathOnHost: "/data.ext4"}} {
+			if e = s.client.ConfigureDrive(ctx, d); e != nil {
+				return nil, e
+			}
+		}
+		if e = s.client.ConfigureVsock(ctx, firecracker.Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}); e != nil {
+			return nil, e
+		}
+		if s.network != nil {
+			cfg := s.network.GuestConfig()
+			if e = s.client.ConfigureNetwork(ctx, firecracker.NetworkInterface{IfaceID: "eth0", HostDevName: cfg.TapName, GuestMAC: cfg.MAC}); e != nil {
+				return nil, e
+			}
+		}
+		if e = s.client.Start(ctx); e != nil {
+			return nil, e
+		}
+
 	}
 	guestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	for {
 		r, e := guestRequest(guestCtx, s.vsock, guestprotocol.Request{Version: 1, ID: "persistent-ready", Op: "ready"})
 		if e == nil && containsWord(strings.Join(r.Capabilities, " "), "exec-v1") {
+			if restore != nil && !checkpointClockReady(r, "persistent-ready", restore.Source.GuestBootID) {
+				return nil, fmt.Errorf("checkpoint restored clock capability: %w", ErrRecoveryRequired)
+			}
 			break
 		}
 		if e = waitTick(guestCtx); e != nil {
 			return nil, e
+		}
+	}
+	if restore != nil {
+		clockCtx, clockCancel := context.WithTimeout(ctx, 3*time.Second)
+		e = checkpointSyncClock(clockCtx, func(c context.Context, q guestprotocol.Request) (guestprotocol.Response, error) {
+			return guestRequest(c, s.vsock, q)
+		}, time.Now)
+		clockCancel()
+		if e != nil {
+			return nil, fmt.Errorf("checkpoint guest clock synchronization: %w", e)
 		}
 	}
 	boot, e := guestExec(ctx, s.vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})
@@ -294,6 +318,9 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA s
 	}
 	s.evidence.GuestReady = true
 	s.evidence.GuestBootID = strings.TrimSpace(string(boot))
+	if restore != nil && s.evidence.GuestBootID != restore.Source.GuestBootID {
+		return nil, ErrRecoveryRequired
+	}
 	out, e := guestExec(ctx, s.vsock, "persistent-block", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {f=1} END {exit !f}' /proc/mounts; printf '%s\n' "$1" > /data/persistent-probe; /bin/busybox sync; /bin/busybox cat /data/persistent-probe`, "probe", id})
 	if e != nil || string(out) != id+"\n" {
 		return nil, errors.New("persistent block probe failed")

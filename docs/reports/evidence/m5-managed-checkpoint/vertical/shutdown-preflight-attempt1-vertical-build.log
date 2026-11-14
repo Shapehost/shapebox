@@ -1,0 +1,115 @@
+verified_source_files 1051
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/valid
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/missing-stopped
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/changed-request
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/missing-request
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/changed-terminal
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/uncollected
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/reintroduced-disk
+    checkpoint_shutdown_drain_linux_test.go:40: bad terminal fixture
+--- FAIL: TestCollectedCheckpointGracefulShutdownDrain (0.41s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/valid (0.06s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/missing-stopped (0.06s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/changed-request (0.06s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/missing-request (0.07s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/changed-terminal (0.06s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/uncollected (0.06s)
+    --- FAIL: TestCollectedCheckpointGracefulShutdownDrain/reintroduced-disk (0.06s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	0.447s
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/payload
+--- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName (0.01s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/payload (0.00s)
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/valid
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/missing_result
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/hash
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/start
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/missing_stop
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/cleanup
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/late_result
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/symlink
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_after_stopped_retention
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_hash
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_time
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_output
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_missing_stop
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_future
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_after_stop
+=== RUN   TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_with_invalid_result
+--- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner (0.02s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/valid (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/missing_result (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/hash (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/start (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/missing_stop (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/cleanup (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/late_result (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/symlink (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_after_stopped_retention (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_hash (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_time (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_output (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_missing_stop (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_future (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_after_stop (0.00s)
+    --- PASS: TestForwardingDrainCompletedExecRequiresStoppedOwner/expired_with_invalid_result (0.00s)
+=== RUN   TestForwardingDrainDoesNotSkipUnfinishedModernLineage
+--- PASS: TestForwardingDrainDoesNotSkipUnfinishedModernLineage (0.00s)
+=== RUN   TestForwardingDrainDoesNotSkipUnfinishedShutdown
+--- PASS: TestForwardingDrainDoesNotSkipUnfinishedShutdown (0.00s)
+=== RUN   TestForwardingDrainRejectsUncertainOwnership
+--- PASS: TestForwardingDrainRejectsUncertainOwnership (0.00s)
+=== RUN   TestForwardingDrainCoversLegacyPersistentCgroups
+--- PASS: TestForwardingDrainCoversLegacyPersistentCgroups (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.050s
+FAIL

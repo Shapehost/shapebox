@@ -232,6 +232,9 @@ func (l restartLineage) members(id string) ([]string, error) {
 func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return PersistentStatus{}, err
+	}
 	if m.session == nil && m.guestExecPending() {
 		return PersistentStatus{}, ErrBusy
 	}

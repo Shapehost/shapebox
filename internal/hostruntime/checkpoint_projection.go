@@ -1,0 +1,280 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// checkpointProjection is accounting/recovery metadata, never artifact readiness.
+// A missing completion retains compute and the maximum reserved disk charge.
+type checkpointProjection struct {
+	stopped   map[string]PersistentStatus
+	stops     map[string]checkpointStopIntent
+	present   bool
+	active    bool
+	diskMiB   int64
+	suspends  map[string]SuspendCommand
+	suspended map[string]SuspendResult
+	resumes   map[string]ResumeCommand
+	resumed   map[string]ResumeResult
+	exited    map[string]checkpoint.ExitProof
+	owners    map[string]checkpoint.Ownership
+}
+
+func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
+	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
+}
+func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
+	g := checkpointProjection{stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	dir := filepath.Join(workspace, "persistent-checkpoints")
+	info, e := os.Lstat(dir)
+	if os.IsNotExist(e) {
+		return g, nil
+	}
+	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !ownedByCurrentUser(info) {
+		return g, ErrRecoveryRequired
+	}
+	f, e := os.Open(dir)
+	if e != nil {
+		return g, e
+	}
+	names, e := f.Readdirnames(8193)
+	f.Close()
+	if e != nil && e != io.EOF || len(names) > 8192 {
+		return g, ErrRecoveryRequired
+	}
+	g.present = len(names) > 0
+	if !g.present {
+		return g, nil
+	}
+	for _, name := range names {
+		if e = ctx.Err(); e != nil {
+			return g, e
+		}
+		raw, err := readJournalMode(filepath.Join(dir, name), true)
+		if err != nil {
+			return g, err
+		}
+		switch {
+		case strings.HasSuffix(name, ".suspend-intent.json"):
+			var c SuspendCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Source.SuspendOperationID+".suspend-intent.json" || c.Source.ProfileSHA256 != profile || c.Resources != shape {
+				return g, ErrRecoveryRequired
+			}
+			g.suspends[c.Source.SuspendOperationID] = c
+		case strings.HasSuffix(name, ".suspended.json"):
+			var r SuspendResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Source.SuspendOperationID+".suspended.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.suspended[r.Command.Source.SuspendOperationID] = r
+		case strings.HasSuffix(name, ".resume-intent.json"):
+			var c ResumeCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Identity.OperationID+".resume-intent.json" || c.ProfileSHA256 != profile {
+				return g, ErrRecoveryRequired
+			}
+			g.resumes[c.Identity.OperationID] = c
+		case strings.HasSuffix(name, ".resumed.json"):
+			var r ResumeResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Identity.OperationID+".resumed.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.resumed[r.Command.Identity.OperationID] = r
+		case strings.HasSuffix(name, ".checkpoint-stop-intent.json"):
+			id := strings.TrimSuffix(name, ".checkpoint-stop-intent.json")
+			var r checkpointStopIntent
+			if decode(raw, &r) != nil || r.Version != 1 || !operationPattern.MatchString(r.StopOperationID) || r.Runtime.OperationID != id {
+				return g, ErrRecoveryRequired
+			}
+			g.stops[id] = r
+		case strings.HasSuffix(name, ".checkpoint-stopped.json"):
+			id := strings.TrimSuffix(name, ".checkpoint-stopped.json")
+			var r PersistentStatus
+			if decode(raw, &r) != nil || r.OperationID != id || !r.ValidObservation() || r.State != "stopped" || r.Shutdown == nil {
+				return g, ErrRecoveryRequired
+			}
+			g.stopped[id] = r
+		case strings.HasSuffix(name, ".resume-exited.json"):
+			id := strings.TrimSuffix(name, ".resume-exited.json")
+			var r checkpoint.ExitProof
+			if !operationPattern.MatchString(id) || decode(raw, &r) != nil || r.Runtime.OperationID != id || !digestPattern.MatchString(r.ReceiptSHA256) || !checkpointTime(r.ExitedAt) {
+				return g, ErrRecoveryRequired
+			}
+			g.exited[id] = r
+		default:
+			return g, ErrRecoveryRequired
+		}
+	}
+	sourceSeen := map[string]bool{}
+	for id, c := range g.suspends {
+		if sourceSeen[c.Source.StartOperationID] {
+			return g, ErrRecoveryRequired
+		}
+		sourceSeen[c.Source.StartOperationID] = true
+		g.diskMiB += 2 * (c.Resources.MemoryMiB + c.Resources.DiskMiB + 64)
+		r, complete := g.suspended[id]
+		if !complete {
+			g.active = true
+			continue
+		}
+		if !r.ValidFor(c) {
+			return g, ErrRecoveryRequired
+		}
+		store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+		if err != nil {
+			return g, err
+		}
+		_, owner, err := store.ReadOwnershipMetadata(ctx, r.Manifest.CheckpointID, r.Manifest.SHA256())
+		store.Close()
+		if err != nil || owner.SourceExit == nil || *owner.SourceExit != r.SourceExit {
+			return g, errors.Join(ErrRecoveryRequired, err)
+		}
+		g.owners[id] = owner
+		if owner.Resume != nil {
+			g.diskMiB += c.Resources.MemoryMiB + c.Resources.DiskMiB + 64
+			resume, exists := g.resumes[owner.Resume.OperationID]
+			if !exists {
+				g.active = true
+				continue
+			}
+			if resume.ResumeIdentity() != *owner.Resume || resume.ManifestSHA256 != r.Manifest.SHA256() {
+				return g, ErrRecoveryRequired
+			}
+			if owner.ResumeExit == nil {
+				g.active = true
+			} else if exit, ok := g.exited[owner.Resume.OperationID]; !ok || exit != *owner.ResumeExit {
+				return g, ErrRecoveryRequired
+			}
+		}
+	}
+	for id, r := range g.suspended {
+		c, ok := g.suspends[id]
+		if !ok || !r.ValidFor(c) {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, c := range g.resumes {
+		r, ok := g.suspended[c.Manifest.Source.SuspendOperationID]
+		if !ok || r.Manifest.SHA256() != c.ManifestSHA256 {
+			return g, ErrRecoveryRequired
+		}
+		o := g.owners[c.Manifest.Source.SuspendOperationID]
+		if o.Resume == nil || *o.Resume != c.ResumeIdentity() {
+			return g, ErrRecoveryRequired
+		}
+		if r, ok := g.resumed[id]; ok && !r.ValidFor(c) {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id := range g.resumed {
+		if _, ok := g.resumes[id]; !ok {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id := range g.exited {
+		if _, ok := g.resumes[id]; !ok {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, intent := range g.stops {
+		r, ok := g.resumed[id]
+		if !ok || intent.Runtime != r.Runtime || intent.StopOperationID == id {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, status := range g.stopped {
+		r, ok := g.resumed[id]
+		proof, exited := g.exited[id]
+		intent, hasIntent := g.stops[id]
+		if !ok || !exited || !hasIntent || !checkpointStoppedMatches(status, r) || intent.StopOperationID != status.Shutdown.StopOperationID || !status.StoppedAt.Equal(proof.ExitedAt) {
+			return g, ErrRecoveryRequired
+		}
+	}
+	return g, nil
+}
+
+func (m *PersistentManager) checkpointOpenLocked(ctx context.Context) error {
+	if m.closed || m.ctx.Err() != nil {
+		return ErrRecoveryRequired
+	}
+	if m.lock == nil {
+		if m.session != nil {
+			return ErrRecoveryRequired
+		}
+		lock, e := persistentLock(m.p.Workspace)
+		if e != nil {
+			return e
+		}
+		m.lock = lock
+	}
+	if m.session != nil {
+		return nil
+	}
+	g, e := readCheckpointProjection(ctx, m.p)
+	if e != nil {
+		return e
+	}
+	if g.active {
+		return ErrRecoveryRequired
+	}
+	var latest *SuspendResult
+	for id, r := range g.suspended {
+		if g.owners[id].Resume == nil {
+			if latest != nil {
+				return ErrRecoveryRequired
+			}
+			copy := r
+			latest = &copy
+		}
+	}
+	if latest != nil {
+		m.active = PersistentStatus{OperationID: latest.Command.Source.StartOperationID, CommandSHA256: latest.Command.Source.StartCommandSHA256, State: "suspended", GuestBootID: latest.Command.Source.GuestBootID}
+	}
+	return nil
+}
+func (m *PersistentManager) LookupSuspend(ctx context.Context, c SuspendCommand) (SuspendResult, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z SuspendResult
+	if !c.Valid() {
+		return z, false, ErrInvalid
+	}
+	g, e := readCheckpointProjection(ctx, m.p)
+	if e != nil {
+		return z, false, e
+	}
+	r, ok := g.suspended[c.Source.SuspendOperationID]
+	if !ok {
+		return z, false, nil
+	}
+	if !r.ValidFor(c) {
+		return z, false, ErrProfileConflict
+	}
+	return r, true, nil
+}
+func (m *PersistentManager) LookupResume(ctx context.Context, c ResumeCommand) (ResumeResult, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z ResumeResult
+	if !c.Valid() {
+		return z, false, ErrInvalid
+	}
+	g, e := readCheckpointProjection(ctx, m.p)
+	if e != nil {
+		return z, false, e
+	}
+	r, ok := g.resumed[c.Identity.OperationID]
+	if !ok {
+		return z, false, nil
+	}
+	if !r.ValidFor(c) {
+		return z, false, ErrProfileConflict
+	}
+	return r, true, nil
+}

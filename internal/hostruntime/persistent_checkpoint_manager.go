@@ -1,0 +1,325 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+)
+
+// checkpointDirectory never repairs an existing unsafe directory. Both journal
+// and artifacts are private helper-owned state, not tenant-provided paths.
+func checkpointDirectory(workspace, name string) (string, error) {
+	dir := filepath.Join(workspace, name)
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return "", ErrRecoveryRequired
+	}
+	return dir, syncDir(workspace)
+}
+
+// Suspend captures an execution checkpoint and fences its original process.
+// The manager retains its workspace lock: ordinary cold lifecycle operations
+// cannot turn an interrupted checkpoint into a second execution.
+func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (SuspendResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var zero SuspendResult
+	if !c.Valid() {
+		return zero, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if m.closed || m.ctx.Err() != nil {
+		return zero, ErrRecoveryRequired
+	}
+	if m.lock == nil {
+		if err := m.checkpointOpenLocked(ctx); err != nil {
+			return zero, err
+		}
+	}
+	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
+	if err != nil {
+		return zero, err
+	}
+	receiptName := c.Source.SuspendOperationID + ".suspended.json"
+	if raw, err := readJournalMode(filepath.Join(dir, receiptName), true); err == nil {
+		var old SuspendResult
+		if decode(raw, &old) != nil || old.ValidateFor(c) != nil {
+			return zero, ErrProfileConflict
+		}
+		store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+		if err != nil {
+			return zero, err
+		}
+		defer store.Close()
+		owner, err := store.Ownership(ctx, old.Manifest.CheckpointID, old.Manifest.SHA256())
+		if err != nil {
+			return zero, err
+		}
+		if owner.SourceExit == nil || *owner.SourceExit != old.SourceExit {
+			return zero, ErrRecoveryRequired
+		}
+		return old, nil
+	} else if !os.IsNotExist(err) {
+		return zero, err
+	}
+	// Any prior intent requires explicit reconciliation; retries never repeat Pause
+	// or snapshot capture after an ambiguous write or lost acknowledgement.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return zero, err
+	}
+	if len(entries) != 0 {
+		graph, err := readCheckpointProjection(ctx, m.p)
+		if err != nil {
+			return zero, err
+		}
+		prior, ok := graph.resumed[c.Source.StartOperationID]
+		if !ok || prior.Command.SHA256() != c.Source.StartCommandSHA256 || prior.Command.Identity.MachineGeneration != c.Source.Generation || prior.Command.Identity.AssignmentID != c.Source.AssignmentID || prior.Command.Identity.AssignmentEpoch != c.Source.AssignmentEpoch {
+			return zero, ErrRecoveryRequired
+		}
+		for _, old := range graph.suspends {
+			if old.Source.StartOperationID == c.Source.StartOperationID {
+				return zero, ErrRecoveryRequired
+			}
+		}
+	}
+	b, ok := m.session.(persistentCheckpointBackend)
+	if !ok || m.lock == nil || m.active.State != "running" {
+		return zero, ErrBusy
+	}
+	s := c.Source
+	if s.StartOperationID != m.active.OperationID || s.StartCommandSHA256 != m.active.CommandSHA256 || s.GuestBootID != m.active.GuestBootID || s.ProfileSHA256 != profileHash(m.p) || s.NetworkMode != persistentNetworkMode(m.p) || c.Resources != m.p.RuntimeShape() || s.KernelSHA256 != m.p.Kernel.SHA256 || s.RootFSSHA256 != m.p.RootFS.SHA256 || s.DataDiskSHA256 != m.p.DataDisk.SHA256 || s.FirecrackerSHA256 != m.p.Firecracker.SHA256 || s.JailerSHA256 != m.p.Jailer.SHA256 {
+		return zero, ErrProfileConflict
+	}
+	initrd := ""
+	if m.p.Initrd != nil {
+		initrd = m.p.Initrd.SHA256
+	}
+	if s.InitrdSHA256 != initrd {
+		return zero, ErrProfileConflict
+	}
+	lineage, err := readRestartLineage(m.p.Workspace)
+	if err != nil {
+		return zero, err
+	}
+	generation, diskOwner := int64(1), s.StartOperationID
+	if phase, exists := lineage.Records[s.StartOperationID]; exists {
+		if !phase.Launch || phase.Record.Spec.CommandSHA256 != s.StartCommandSHA256 {
+			return zero, ErrRecoveryRequired
+		}
+		generation, diskOwner = phase.Record.Spec.Generation, phase.Record.Spec.DiskOwnerOperationID
+	}
+	if graph, e := readCheckpointProjection(ctx, m.p); e != nil {
+		return zero, e
+	} else if prior, ok := graph.resumed[s.StartOperationID]; ok {
+		generation = prior.Command.Identity.MachineGeneration
+		diskOwner = prior.Command.Manifest.Source.DiskOwnerOperationID
+	}
+	if s.Generation != generation || s.DiskOwnerOperationID != diskOwner {
+		return zero, ErrProfileConflict
+	}
+	actual, err := CurrentCheckpointCompatibility(ctx, m.p)
+	if err != nil {
+		return zero, err
+	}
+	if actual != c.Compatibility {
+		return zero, ErrProfileConflict
+	}
+	artifactRoot, err := checkpointDirectory(m.p.Workspace, "checkpoint-artifacts")
+	if err != nil {
+		return zero, err
+	}
+	store, err := checkpoint.Open(artifactRoot)
+	if err != nil {
+		return zero, err
+	}
+	defer store.Close()
+	if err = writeExclusive(dir, c.Source.SuspendOperationID+".suspend-intent.json", c); err != nil {
+		return zero, err
+	}
+	// This state also fences already-authorized guest requests waiting on mu.
+	m.active.State = "suspending"
+	if err = m.cancelGuestExec(); err != nil {
+		return zero, err
+	}
+	work, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	capture, err := b.CaptureCheckpoint(work, c.CheckpointID, c.Compatibility)
+	if err != nil {
+		return zero, err
+	}
+	defer capture.Close()
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Compatibility: c.Compatibility, Resources: c.Resources, Artifacts: capture.Artifacts, CreatedAt: time.Now().UTC()}
+	manifest, err = store.Publish(work, manifest, capture.Sources())
+	if err != nil {
+		return zero, err
+	}
+	// Publication does not release compute. Only exact owned process exit does.
+	identity, err := b.CheckpointExit(work)
+	if err != nil {
+		return zero, err
+	}
+	proof := checkpoint.ExitProof{Runtime: identity, ExitedAt: time.Now().UTC()}
+	proof.ReceiptSHA256 = snapshotHash(struct {
+		Manifest string
+		Runtime  checkpoint.RuntimeIdentity
+		ExitedAt time.Time
+	}{manifest.SHA256(), identity, proof.ExitedAt})
+	if _, err = store.RecordSourceExit(work, manifest.CheckpointID, manifest.SHA256(), proof); err != nil {
+		return zero, err
+	}
+	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".resume-intent.json"), true); e == nil {
+		var prior ResumeCommand
+		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 {
+			return zero, ErrRecoveryRequired
+		}
+		if _, err = store.RecordResumeExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
+			return zero, err
+		}
+		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
+			return zero, err
+		}
+	} else if !os.IsNotExist(e) {
+		return zero, e
+	}
+	result := SuspendResult{Version: 1, Command: c, Manifest: manifest, SourceExit: proof, CompletedAt: time.Now().UTC()}
+	if err = result.ValidateFor(c); err != nil {
+		return zero, errors.Join(ErrRecoveryRequired, err)
+	}
+	if err = writeExclusive(dir, receiptName, result); err != nil {
+		return zero, err
+	}
+	m.active.State = "suspended"
+	return result, nil
+}
+
+// Resume consumes a checkpoint once. A durable claim without a complete receipt
+// is recovery-required, never permission to launch another VMM from old memory.
+func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (ResumeResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var zero ResumeResult
+	if !c.Valid() {
+		return zero, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if m.closed || m.ctx.Err() != nil {
+		return zero, ErrRecoveryRequired
+	}
+	source := c.Manifest.Source
+	if source.ProfileSHA256 != profileHash(m.p) || source.KernelSHA256 != m.p.Kernel.SHA256 || source.InitrdSHA256 != profileInitrdHash(m.p) || source.RootFSSHA256 != m.p.RootFS.SHA256 || source.DataDiskSHA256 != m.p.DataDisk.SHA256 || source.FirecrackerSHA256 != m.p.Firecracker.SHA256 || source.JailerSHA256 != m.p.Jailer.SHA256 {
+		return zero, ErrProfileConflict
+	}
+	if c.ProfileSHA256 != profileHash(m.p) || c.Manifest.Resources != m.p.RuntimeShape() {
+		return zero, ErrProfileConflict
+	}
+	if m.lock == nil {
+		if err := m.checkpointOpenLocked(ctx); err != nil {
+			return zero, err
+		}
+	}
+	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
+	if err != nil {
+		return zero, err
+	}
+	name := c.Identity.OperationID + ".resumed.json"
+	if raw, err := readJournalMode(filepath.Join(dir, name), true); err == nil {
+		var old ResumeResult
+		if decode(raw, &old) != nil || old.ValidateFor(c) != nil {
+			return zero, ErrProfileConflict
+		}
+		return old, nil
+	} else if !os.IsNotExist(err) {
+		return zero, err
+	}
+	if m.active.State != "suspended" || m.active.OperationID != c.Manifest.Source.StartOperationID {
+		return zero, ErrBusy
+	}
+	var suspended SuspendResult
+	raw, err := readJournalMode(filepath.Join(dir, c.Manifest.Source.SuspendOperationID+".suspended.json"), true)
+	if err != nil || decode(raw, &suspended) != nil || !suspended.ValidFor(suspended.Command) || suspended.Manifest.SHA256() != c.ManifestSHA256 {
+		return zero, ErrRecoveryRequired
+	}
+	current, err := CurrentCheckpointCompatibility(ctx, m.p)
+	if err != nil {
+		return zero, err
+	}
+	if current != c.CurrentCompatibility {
+		return zero, ErrProfileConflict
+	}
+	artifactRoot := filepath.Join(m.p.Workspace, "checkpoint-artifacts")
+	store, err := checkpoint.Open(artifactRoot)
+	if err != nil {
+		return zero, err
+	}
+	defer store.Close()
+	// The source receipt and the independent ownership record must agree.
+	owner, err := store.Ownership(ctx, c.Manifest.CheckpointID, c.ManifestSHA256)
+	if err != nil {
+		return zero, err
+	}
+	if owner.SourceExit == nil || *owner.SourceExit != suspended.SourceExit {
+		return zero, ErrRecoveryRequired
+	}
+	_, fresh, err := store.ClaimResume(ctx, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), current)
+	if err != nil {
+		return zero, err
+	}
+	if !fresh {
+		return zero, ErrRecoveryRequired
+	}
+	if err = writeExclusive(dir, c.Identity.OperationID+".resume-intent.json", c); err != nil {
+		return zero, err
+	}
+	work, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: c.Identity.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: profileHash(m.p), NetworkMode: c.Manifest.Source.NetworkMode, RuntimeProfile: cloneRuntimeProfile(&c.Manifest.Resources), RuntimeProfileSHA256: c.Manifest.Resources.SHA256(), State: "resuming", StartedAt: time.Now().UTC()}
+	session, err := startCheckpointPersistentSession(work, m.p, c.Identity.OperationID, c.SHA256(), c.Manifest, artifactRoot)
+	if session != nil {
+		m.session = session
+		m.active = status
+	}
+	if err != nil {
+		return zero, err
+	}
+	b, ok := session.(persistentCheckpointBackend)
+	if !ok {
+		return zero, ErrRecoveryRequired
+	}
+	evidence, err := session.Inspect(work)
+	if err != nil {
+		return zero, err
+	}
+	identity, err := b.CheckpointRuntimeIdentity(work)
+	if err != nil {
+		return zero, err
+	}
+	status.State = "running"
+	status.Evidence = evidence
+	status.GuestBootID = evidence.GuestBootID
+	result := ResumeResult{Version: 1, Command: c, Status: status, Runtime: identity, CompletedAt: time.Now().UTC()}
+	if err = result.ValidateFor(c); err != nil {
+		return zero, err
+	}
+	if _, err = store.RecordResumeRunning(work, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), identity); err != nil {
+		return zero, err
+	}
+	if err = writeExclusive(dir, name, result); err != nil {
+		return zero, err
+	}
+	m.active = status
+	return result, nil
+}

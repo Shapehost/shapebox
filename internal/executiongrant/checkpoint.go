@@ -1,0 +1,48 @@
+package executiongrant
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"time"
+)
+
+const CheckpointDiscoveryScope = "linux_checkpoint_discovery"
+const CheckpointSuspendScope = "linux_checkpoint_suspend"
+const CheckpointResumeScope = "linux_checkpoint_resume"
+const CheckpointCleanupScope = "linux_checkpoint_cleanup"
+const CheckpointMaxLifetime = 30 * time.Second
+
+func checkpointScope(scope string) bool {
+	return scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope
+}
+
+// SignCheckpoint binds the entire validated immutable command hash. Callers
+// validate their DTO before signing; the primitive boundary avoids a dependency
+// cycle with the privileged runtime, which also verifies these grants.
+func (s *Signer) SignCheckpoint(scope, hash, node, generation, operation string, now, until time.Time) (Grant, error) {
+	if !checkpointScope(scope) || now.IsZero() || !until.After(now) || until.Sub(now) > CheckpointMaxLifetime {
+		return Grant{}, ErrInvalid
+	}
+	g, err := s.Sign(hash, node, generation, operation, now)
+	if err != nil {
+		return Grant{}, err
+	}
+	g.Payload.Scope = scope
+	g.Payload.ExpiresAt = until.UTC()
+	if !validPayload(g.Payload) {
+		return Grant{}, ErrInvalid
+	}
+	g.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(g.Payload)))
+	return g, nil
+}
+
+func VerifyCheckpointFor(public string, g Grant, scope, hash, node, generation, operation string, now time.Time) error {
+	if !checkpointScope(scope) || Verify(public, g, now) != nil {
+		return ErrInvalid
+	}
+	p := g.Payload
+	if p.Scope != scope || p.CommandSHA256 != hash || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != operation {
+		return ErrInvalid
+	}
+	return nil
+}

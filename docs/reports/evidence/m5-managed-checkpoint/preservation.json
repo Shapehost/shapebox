@@ -1,0 +1,7 @@
+{
+  "containers": true,
+  "services": true,
+  "firewall_sha256": true,
+  "container_count": 7,
+  "running_service_count": 54
+}

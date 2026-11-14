@@ -39,6 +39,7 @@ type fleetEntry struct {
 	ProfileSHA256         string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
+	checkpointActivities            map[string]*fleetCheckpointActivity
 	qualification                   *qualificationLane
 	mu                              sync.Mutex
 	ctx                             context.Context
@@ -204,6 +205,8 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	if abortErr != nil {
 		return 0, 0, fleetResources{}, abortErr
 	}
+	checkpointOwners := map[string]checkpointProjection{}
+	checkpointDisk := int64(0)
 	active := map[string]bool{}
 	retained := map[string]bool{}
 	deleted := map[string]bool{}
@@ -227,6 +230,57 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 		m, e := f.manager(v)
 		if e != nil {
 			return 0, 0, fleetResources{}, e
+		}
+		graph, seen := checkpointOwners[v.Owner]
+		if !seen {
+			var err error
+			graph, err = readCheckpointProjection(f.ctx, m.p)
+			if err != nil {
+				return 0, 0, fleetResources{}, err
+			}
+			checkpointOwners[v.Owner] = graph
+			if graph.present {
+				_, completed, err := checkpointCleanupCompleted(m.p, graph)
+				if err != nil {
+					return 0, 0, fleetResources{}, err
+				}
+				if completed {
+					deleted[v.Owner] = true
+				} else {
+					checkpointDisk += graph.diskMiB
+				}
+			}
+		}
+		if deleted[v.Owner] {
+			continue
+		}
+		if graph.present {
+			pending := checkpointRoutePending(v, graph)
+			if pending {
+				lineage, err := readRestartLineage(m.p.Workspace)
+				if err != nil {
+					return 0, 0, fleetResources{}, err
+				}
+				if _, legacy := lineage.Records[v.OperationID]; legacy {
+					pending = false
+				}
+			}
+			if graph.active || pending {
+				active[v.Owner] = true
+			}
+			if pending {
+				claimed := false
+				for _, o := range graph.owners {
+					if o.Resume != nil && o.Resume.OperationID == v.OperationID {
+						claimed = true
+					}
+				}
+				if !claimed {
+					shape := effectiveRuntimeProfile(v.RuntimeProfile)
+					checkpointDisk += shape.MemoryMiB + shape.DiskMiB + 64
+				}
+			}
+			continue
 		}
 		raw, e := readJournalMode(filepath.Join(m.p.Workspace, "persistent-deletions", v.OperationID+".receipt.json"), true)
 		if e == nil {
@@ -270,10 +324,20 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	if err != nil {
 		return 0, 0, fleetResources{}, err
 	}
-	resources.DiskMiB += snapshots + exports
+	for owner, a := range f.checkpointActivities {
+		if a.diskMiB > 0 {
+			if _, persisted := checkpointOwners[owner].suspends[a.suspendID]; !persisted {
+				checkpointDisk += a.diskMiB
+			}
+		}
+	}
+	resources.DiskMiB += snapshots + exports + checkpointDisk
 	return int64(len(active)), int64(len(retained)), resources, nil
 }
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	if f.checkpointActivities[owner] != nil {
+		return ErrBusy
+	}
 	aborts, err := readPublicationImportAborts(f.p.Workspace)
 	if err != nil {
 		return err
@@ -444,6 +508,13 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if !ok || previous.Owner != s.DiskOwnerOperationID || previous.CommandSHA256 != s.PreviousCommandSHA256 || previous.NetworkMode != mode || !sameRuntimeProfile(previous.RuntimeProfile, shape) {
 		return zero, ErrProfileConflict
 	}
+	checkpointManager, err := f.manager(previous)
+	if err != nil {
+		return zero, err
+	}
+	if err = checkpointLifecycleFence(checkpointManager.p.Workspace); err != nil {
+		return zero, err
+	}
 	want := fleetEntry{RuntimeProfile: cloneRuntimeProfile(shape), RuntimeProfileSHA256: profileRuntimeHash(shape), RuntimeUID: previous.RuntimeUID, RuntimeGID: previous.RuntimeGID, Version: 1, Owner: previous.Owner, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
 	existing, exists := entries[s.OperationID]
 	if exists && !sameFleetEntry(existing, want) {
@@ -498,7 +569,10 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m, _, e := f.lookup(id)
+	m, v, e := f.lookup(id)
+	if e == nil && f.checkpointActivities[v.Owner] != nil {
+		return PersistentStatus{}, ErrBusy
+	}
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -507,7 +581,10 @@ func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentSta
 func (f *PersistentFleet) Stop(ctx context.Context, id string) (PersistentStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m, _, e := f.lookup(id)
+	m, v, e := f.lookup(id)
+	if e == nil && f.checkpointActivities[v.Owner] != nil {
+		return PersistentStatus{}, ErrBusy
+	}
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -520,6 +597,9 @@ func (f *PersistentFleet) Delete(ctx context.Context, id, hash, deleteID string)
 	m, v, e := f.lookup(id)
 	if e != nil {
 		return DeleteReceipt{}, e
+	}
+	if f.checkpointActivities[v.Owner] != nil {
+		return DeleteReceipt{}, ErrBusy
 	}
 	if v.CommandSHA256 != hash {
 		return DeleteReceipt{}, ErrProfileConflict
@@ -536,6 +616,11 @@ func (f *PersistentFleet) Close() error {
 	f.mu.Lock()
 	f.closed = true
 	f.cancel()
+	checkpointDone := make([]chan struct{}, 0, len(f.checkpointActivities))
+	for _, a := range f.checkpointActivities {
+		a.cancel()
+		checkpointDone = append(checkpointDone, a.done)
+	}
 	exportDone := f.exportLease
 	importDone := f.publicationImportLease
 	var laneDone chan struct{}
@@ -543,6 +628,13 @@ func (f *PersistentFleet) Close() error {
 		laneDone = f.qualification.done
 	}
 	f.mu.Unlock()
+	for _, done := range checkpointDone {
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			return ErrBusy
+		}
+	}
 	if exportDone != nil {
 		select {
 		case <-exportDone:

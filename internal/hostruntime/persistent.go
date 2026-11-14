@@ -86,6 +86,9 @@ func (m *PersistentManager) Close() error {
 func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return PersistentStatus{}, err
+	}
 	if m.session == nil && m.guestExecPending() {
 		return PersistentStatus{}, ErrBusy
 	}
@@ -224,6 +227,14 @@ func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentS
 		}
 		return m.inspectLocked(ctx)
 	}
+	if graph, err := readCheckpointProjection(ctx, m.p); err != nil {
+		return PersistentStatus{}, err
+	} else if graph.present {
+		if stopped, ok := graph.stopped[id]; ok {
+			return stopped, nil
+		}
+		return PersistentStatus{}, ErrRecoveryRequired
+	}
 	lock, e := persistentLock(m.p.Workspace)
 	if e != nil {
 		return PersistentStatus{}, e
@@ -251,6 +262,9 @@ func (m *PersistentManager) inspectLocked(ctx context.Context) (PersistentStatus
 func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return PersistentStatus{}, err
+	}
 	if e := ctx.Err(); e != nil {
 		return PersistentStatus{}, e
 	}
@@ -298,6 +312,9 @@ func (m *PersistentManager) historicalLocked(id string) (PersistentStatus, error
 func (m *PersistentManager) stopLocked() error {
 	if e := m.cancelGuestExec(); e != nil {
 		return e
+	}
+	if handled, err := m.stopCheckpointLocked(); handled {
+		return err
 	}
 	if m.session == nil {
 		return nil

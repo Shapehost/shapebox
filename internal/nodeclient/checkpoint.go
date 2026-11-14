@@ -1,0 +1,607 @@
+package nodeclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type CheckpointRuntime struct {
+	Cleanup       func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
+	CleanupLookup func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
+	Discover      func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
+	Suspend       func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error)
+	Resume        func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.ResumeResult, error)
+	SuspendLookup func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error)
+	ResumeLookup  func(context.Context, string, machines.Command) (hostruntime.ResumeResult, bool, error)
+}
+
+func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.checkpointRuntime = r
+}
+
+type checkpointState struct {
+	Cleanup         *hostruntime.CheckpointCleanupCommand  `json:"cleanup,omitempty"`
+	CleanupResult   *hostruntime.CheckpointCleanupResult   `json:"cleanup_result,omitempty"`
+	Version         int                                    `json:"version"`
+	Phase           string                                 `json:"phase"`
+	CheckpointID    string                                 `json:"checkpoint_id"`
+	SHA256          string                                 `json:"sha256"`
+	Discovery       *hostruntime.CheckpointDiscovery       `json:"discovery,omitempty"`
+	Suspend         *hostruntime.SuspendCommand            `json:"suspend,omitempty"`
+	Resume          *machines.Command                      `json:"resume,omitempty"`
+	Intent          bool                                   `json:"intent"`
+	DiscoveryResult *hostruntime.CheckpointDiscoveryResult `json:"discovery_result,omitempty"`
+	SuspendResult   *hostruntime.SuspendResult             `json:"suspend_result,omitempty"`
+	ResumeResult    *hostruntime.ResumeResult              `json:"resume_result,omitempty"`
+	Completed       bool                                   `json:"completed"`
+}
+
+func (s checkpointState) result() any {
+	switch s.Phase {
+	case "cleanup":
+		if s.CleanupResult != nil {
+			return s.CleanupResult
+		}
+	case "discovery":
+		if s.DiscoveryResult != nil {
+			return s.DiscoveryResult
+		}
+	case "suspend":
+		if s.SuspendResult != nil {
+			return s.SuspendResult
+		}
+	case "resume":
+		if s.ResumeResult != nil {
+			return s.ResumeResult
+		}
+	}
+	return nil
+}
+func (s checkpointState) binding() (node, generation, op, hash string) {
+	switch s.Phase {
+	case "cleanup":
+		if s.Cleanup != nil {
+			d := s.Cleanup
+			return d.NodeID, d.NodeGenerationSHA256, d.OperationID, d.SHA256()
+		}
+	case "discovery":
+		if s.Discovery != nil {
+			d := s.Discovery
+			return d.Source.NodeID, d.Source.NodeGenerationSHA256, d.Source.SuspendOperationID, d.SHA256()
+		}
+	case "suspend":
+		if s.Suspend != nil {
+			d := s.Suspend
+			return d.Source.NodeID, d.Source.NodeGenerationSHA256, d.Source.SuspendOperationID, d.SHA256()
+		}
+	case "resume":
+		if s.Resume != nil && s.Resume.CheckpointResume != nil {
+			d := s.Resume.CheckpointResume
+			return d.Manifest.Source.NodeID, d.Manifest.Source.NodeGenerationSHA256, d.Identity.OperationID, d.SHA256()
+		}
+	}
+	return
+}
+func (s checkpointState) valid() bool {
+	_, _, _, hash := s.binding()
+	if s.Version != 1 || hash == "" || hash != s.SHA256 {
+		return false
+	}
+	if s.Phase != "cleanup" && (s.Cleanup != nil || s.CleanupResult != nil) {
+		return false
+	}
+	switch s.Phase {
+	case "cleanup":
+		if !s.Cleanup.Valid() || s.Discovery != nil || s.Suspend != nil || s.Resume != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.CleanupResult != nil && !s.CleanupResult.ValidFor(*s.Cleanup) {
+			return false
+		}
+		found := false
+		for _, pin := range s.Cleanup.Checkpoints {
+			if pin.CheckpointID == s.CheckpointID {
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+
+	case "discovery":
+		if !s.Discovery.Valid() || s.CheckpointID != s.Discovery.CheckpointID || s.Suspend != nil || s.Resume != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.DiscoveryResult != nil && !s.DiscoveryResult.ValidFor(*s.Discovery) {
+			return false
+		}
+	case "suspend":
+		if !s.Suspend.Valid() || s.CheckpointID != s.Suspend.CheckpointID || s.Discovery != nil || s.Resume != nil || s.DiscoveryResult != nil || s.ResumeResult != nil || s.SuspendResult != nil && !s.SuspendResult.ValidFor(*s.Suspend) {
+			return false
+		}
+	case "resume":
+		if !s.Resume.Valid() || s.Resume.Version != 5 || s.CheckpointID != s.Resume.CheckpointResume.Manifest.CheckpointID || s.Discovery != nil || s.Suspend != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil && !s.ResumeResult.ValidFor(*s.Resume.CheckpointResume) {
+			return false
+		}
+	default:
+		return false
+	}
+	return (s.result() == nil || s.Intent) && (!s.Completed || s.result() != nil)
+}
+func (s checkpointState) key() string { return s.Phase + "-" + s.SHA256 }
+func (c *Client) saveCheckpoint(s checkpointState) error {
+	if !s.valid() {
+		return errors.New("invalid checkpoint journal")
+	}
+	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
+	if e := c.ensureCommandInbox(dir); e != nil {
+		return e
+	}
+	path := filepath.Join(dir, s.key()+".json")
+	if _, e := readCheckpointState(path); e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	raw, e := json.Marshal(s)
+	if e != nil || len(raw) > checkpointWireLimit {
+		return errors.New("checkpoint journal bound")
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	regularBytes, cleanupBytes := 0, 0
+	for _, entry := range entries {
+		if entry.Name() == s.key()+".json" || strings.HasPrefix(entry.Name(), ".pending-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("invalid checkpoint inventory")
+		}
+		if strings.HasPrefix(entry.Name(), "cleanup-") {
+			cleanupBytes += int(info.Size())
+		} else {
+			regularBytes += int(info.Size())
+		}
+	}
+	if s.Phase == "cleanup" {
+		cleanupBytes += len(raw)
+	} else {
+		regularBytes += len(raw)
+	}
+	if regularBytes > 8<<20 || cleanupBytes > checkpointWireLimit {
+		return errors.New("checkpoint aggregate journal bound")
+	}
+	f, e := os.CreateTemp(dir, ".pending-")
+	if e != nil {
+		return e
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	defer f.Close()
+	if e = f.Chmod(0600); e != nil {
+		return e
+	}
+	if _, e = f.Write(raw); e != nil {
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	if e = os.Rename(name, path); e != nil {
+		return e
+	}
+	return syncQualificationDir(dir)
+}
+func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
+	return c.readCheckpointInventory(false)
+}
+
+func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkpointState, error) {
+	out := map[string]checkpointState{}
+	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
+	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+		return out, nil
+	} else if e != nil {
+		return nil, e
+	}
+	f, e := os.Open(dir)
+	if e != nil {
+		return nil, e
+	}
+	entries, e := f.ReadDir(4097)
+	f.Close()
+	if (e != nil && !errors.Is(e, io.EOF)) || len(entries) > 4096 {
+		return nil, errors.New("checkpoint inventory bound")
+	}
+	regularBytes, cleanupBytes := 0, 0
+	c.mu.Lock()
+	node := c.state.NodeID
+	c.mu.Unlock()
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		raw, e := readCheckpointState(path)
+		if e != nil {
+			return nil, e
+		}
+		if strings.HasPrefix(entry.Name(), ".pending-") {
+			if e = os.Remove(path); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		var s checkpointState
+		if decodeCommandFile(raw, &s) != nil || !s.valid() || entry.Name() != s.key()+".json" {
+			return nil, errors.New("invalid checkpoint inbox")
+		}
+		n, _, _, _ := s.binding()
+		if n != node {
+			return nil, errors.New("checkpoint node changed")
+		}
+		if pruneCompleted && s.Completed {
+			if e = os.Remove(path); e != nil {
+				return nil, e
+			}
+			if e = syncQualificationDir(dir); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		if s.Phase == "cleanup" {
+			cleanupBytes += len(raw)
+		} else {
+			regularBytes += len(raw)
+		}
+		if regularBytes > 8<<20 || cleanupBytes > checkpointWireLimit {
+			return nil, errors.New("checkpoint aggregate journal bound")
+		}
+		out[s.key()] = s
+	}
+	if len(out) > 2048 {
+		return nil, errors.New("checkpoint retention bound")
+	}
+	return out, syncQualificationDir(dir)
+}
+func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
+	s := checkpointState{Version: 1, CheckpointID: o.ID}
+	switch o.State {
+	case "cleaning":
+		s.Phase = "cleanup"
+		s.Cleanup = o.CleanupCommand
+	case "discovering":
+		s.Phase = "discovery"
+		s.Discovery = &o.Discovery
+	case "suspending":
+		s.Phase = "suspend"
+		s.Suspend = o.SuspendCommand
+	case "resuming":
+		s.Phase = "resume"
+		s.Resume = o.ResumeCommand
+	default:
+		return s, errors.New("invalid checkpoint phase")
+	}
+	node, _, _, hash := s.binding()
+	s.SHA256 = hash
+	if !s.valid() || node != o.NodeID {
+		return s, errors.New("invalid checkpoint delivery")
+	}
+	return s, nil
+}
+func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
+	if s.Completed {
+		return nil
+	}
+	c.mu.Lock()
+	r, socket := c.checkpointRuntime, c.cfg.HelperSocket
+	c.mu.Unlock()
+	if socket == "" {
+		return errors.New("checkpoint helper unavailable")
+	}
+	if s.result() == nil {
+		switch s.Phase {
+		case "cleanup":
+			if r.CleanupLookup == nil {
+				return errors.New("checkpoint cleanup lookup unavailable")
+			}
+			v, found, e := r.CleanupLookup(ctx, socket, *s.Cleanup)
+			if e != nil {
+				return e
+			}
+			if found {
+				s.Intent = true
+				s.CleanupResult = &v
+			}
+
+		case "suspend":
+			if r.SuspendLookup == nil {
+				return errors.New("checkpoint lookup unavailable")
+			}
+			v, found, e := r.SuspendLookup(ctx, socket, *s.Suspend)
+			if e != nil {
+				return e
+			}
+			if found {
+				s.Intent = true
+				s.SuspendResult = &v
+			}
+		case "resume":
+			if r.ResumeLookup == nil {
+				return errors.New("checkpoint lookup unavailable")
+			}
+			v, found, e := r.ResumeLookup(ctx, socket, *s.Resume)
+			if e != nil {
+				return e
+			}
+			if found {
+				s.Intent = true
+				s.ResumeResult = &v
+			}
+		}
+		if s.result() != nil {
+			if e := c.saveCheckpoint(s); e != nil {
+				return e
+			}
+		}
+	}
+	if s.result() == nil {
+		var auth struct {
+			Grant executiongrant.Grant `json:"grant"`
+		}
+		if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/"+s.Phase+"-authorize", map[string]string{"checkpoint_id": s.CheckpointID, "command_sha256": s.SHA256}, &auth); e != nil {
+			return e
+		}
+		node, generation, op, _ := s.binding()
+		p := auth.Grant.Payload
+		scope := map[string]string{"cleanup": executiongrant.CheckpointCleanupScope, "discovery": executiongrant.CheckpointDiscoveryScope, "suspend": executiongrant.CheckpointSuspendScope, "resume": executiongrant.CheckpointResumeScope}[s.Phase]
+		now := time.Now()
+		if p.Scope != scope || p.CommandSHA256 != s.SHA256 || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != op || !now.Before(p.ExpiresAt) || p.IssuedAt.After(now.Add(5*time.Second)) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.CheckpointMaxLifetime {
+			return errors.New("checkpoint authority binding")
+		}
+		if s.Phase == "resume" {
+			if e := c.prepareCheckpointResume(ctx, *s.Resume); e != nil {
+				return e
+			}
+		}
+		s.Intent = true
+		if e := c.saveCheckpoint(s); e != nil {
+			return e
+		}
+		switch s.Phase {
+		case "cleanup":
+			if r.Cleanup == nil {
+				return errors.New("checkpoint cleanup unavailable")
+			}
+			v, e := r.Cleanup(ctx, socket, *s.Cleanup, auth.Grant)
+			if e != nil {
+				return e
+			}
+			s.CleanupResult = &v
+
+		case "discovery":
+			if r.Discover == nil {
+				return errors.New("checkpoint discovery unavailable")
+			}
+			v, e := r.Discover(ctx, socket, *s.Discovery, auth.Grant)
+			if e != nil {
+				return e
+			}
+			s.DiscoveryResult = &v
+		case "suspend":
+			if r.Suspend == nil {
+				return errors.New("checkpoint suspend unavailable")
+			}
+			v, e := r.Suspend(ctx, socket, *s.Suspend, auth.Grant)
+			if e != nil {
+				return e
+			}
+			s.SuspendResult = &v
+		case "resume":
+			if r.Resume == nil {
+				return errors.New("checkpoint resume unavailable")
+			}
+			v, e := r.Resume(ctx, socket, *s.Resume, auth.Grant)
+			if e != nil {
+				return e
+			}
+			s.ResumeResult = &v
+		}
+		if e := c.saveCheckpoint(s); e != nil {
+			return e
+		}
+	}
+	var ack struct {
+		Checkpoint machines.CheckpointOperation `json:"checkpoint"`
+		Replayed   bool                         `json:"replayed"`
+	}
+	if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/"+s.Phase+"-complete", s.result(), &ack); e != nil {
+		return e
+	}
+	o := ack.Checkpoint
+	node, _, _, _ := s.binding()
+	if o.ID != s.CheckpointID || o.NodeID != node {
+		return errors.New("checkpoint completion binding")
+	}
+	switch s.Phase {
+	case "cleanup":
+		if o.CleanupReceipt == nil || !sameCheckpointJSON(o.CleanupReceipt, s.CleanupResult) {
+			return errors.New("checkpoint cleanup completion")
+		}
+
+	case "discovery":
+		if o.Discovery.SHA256() != s.SHA256 || o.SuspendCommand == nil || !o.SuspendCommand.Valid() || o.SuspendCommand.CheckpointID != s.CheckpointID || o.SuspendCommand.Source != s.Discovery.Source || o.SuspendCommand.Resources != s.Discovery.Resources || o.SuspendCommand.Compatibility != s.DiscoveryResult.Compatibility {
+			return errors.New("checkpoint discovery completion")
+		}
+	case "suspend":
+		if o.SuspendReceipt == nil || *o.SuspendReceipt != *s.SuspendResult {
+			return errors.New("checkpoint suspend completion")
+		}
+	case "resume":
+		if o.ResumeReceipt == nil || !sameCheckpointJSON(o.ResumeReceipt, s.ResumeResult) {
+			return errors.New("checkpoint resume completion")
+		}
+		if e := c.incorporateCheckpointResume(ctx, *s.Resume, *s.ResumeResult); e != nil {
+			return e
+		}
+	}
+	s.Completed = true
+	return c.saveCheckpoint(s)
+}
+func sameCheckpointJSON(a, b any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
+	c.checkpointMu.Lock()
+	defer c.checkpointMu.Unlock()
+	c.mu.Lock()
+	open, node := c.lock != nil, c.state.NodeID
+	c.mu.Unlock()
+	if !open {
+		return errors.New("client closed")
+	}
+	records, e := c.readCheckpointInventory(true)
+	if e != nil {
+		return e
+	}
+	keys := make([]string, 0, len(records))
+	for k, s := range records {
+		n, _, _, _ := s.binding()
+		if n != node {
+			return errors.New("checkpoint node changed")
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	// A durable validated CP ACK makes these local phase caches disposable.
+	// Authoritative helper receipts still recover exact re-delivery without mutation.
+	if e := c.compactCheckpointRecords(records, func(s checkpointState) bool { return s.Completed }); e != nil {
+		return e
+	}
+
+	// At most one pending completion and one distinct cleanup are attempted.
+	// A failed ACK remains durable and is always returned, even if cleanup succeeds.
+	var pendingErr error
+	failedKey := ""
+	defer func() { resultErr = errors.Join(pendingErr, resultErr) }()
+	// Durable mutation results survive lost CP replies, independently of delivery.
+	for _, k := range keys {
+		s, exists := records[k]
+		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
+			pendingErr = c.flushCheckpoint(ctx, s)
+			if pendingErr == nil {
+				return nil
+			}
+			failedKey = s.key()
+			break
+		}
+	}
+	var next struct {
+		Checkpoint *machines.CheckpointOperation `json:"checkpoint"`
+	}
+	if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/next", struct{}{}, &next); e != nil {
+		return e
+	}
+	if next.Checkpoint == nil {
+		return nil
+	}
+	current := next.Checkpoint
+	if current.NodeID != node {
+		return errors.New("invalid current checkpoint challenge")
+	}
+	// Time alone is insufficient: authenticated delivery must prove this exact
+	// checkpoint's old discovery was replaced by a different valid challenge.
+	if e := c.compactCheckpointRecords(records, func(old checkpointState) bool {
+		return current.Discovery.Valid() && current.Discovery.Source.NodeID == node && current.Discovery.CheckpointID == current.ID && old.Phase == "discovery" && old.CheckpointID == current.ID && old.SHA256 != current.Discovery.SHA256() && !time.Now().Before(old.Discovery.ExpiresAt)
+	}); e != nil {
+		return e
+	}
+	s, e := checkpointAssigned(*next.Checkpoint)
+	if e != nil {
+		return e
+	}
+	n, _, _, _ := s.binding()
+	if n != node {
+		return errors.New("foreign checkpoint delivery")
+	}
+	if pendingErr != nil && (s.Phase != "cleanup" || s.key() == failedKey) {
+		return nil
+	}
+	if old, ok := records[s.key()]; ok {
+		return c.flushCheckpoint(ctx, old)
+	}
+	regular, regularBytes, cleanupCount := 0, 0, 0
+	for _, record := range records {
+		if record.Phase != "cleanup" {
+			regular++
+			raw, _ := json.Marshal(record)
+			regularBytes += len(raw)
+		} else {
+			cleanupCount++
+		}
+	}
+	if len(records) >= 2048 || (s.Phase == "cleanup" && cleanupCount >= 1) || (s.Phase != "cleanup" && (regular >= 16 || regularBytes > (8<<20)-checkpointWireLimit)) {
+		return errors.New("checkpoint retention bound")
+	}
+	if e = c.saveCheckpoint(s); e != nil {
+		return e
+	}
+	return c.flushCheckpoint(ctx, s)
+}
+func (c *Client) RunCheckpointWorker(ctx context.Context, onError func()) {
+	for ctx.Err() == nil {
+		work, cancel := context.WithTimeout(ctx, 100*time.Second)
+		e := c.ReconcileCheckpoints(work)
+		cancel()
+		if e != nil && ctx.Err() == nil && onError != nil {
+			onError()
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// checkpointMu serializes this operation with all journal writes. Never prune
+// unresolved mutation intents/results. One separately reserved cleanup record
+// cannot be consumed by discovery/suspend/resume records.
+func (c *Client) compactCheckpointRecords(records map[string]checkpointState, eligible func(checkpointState) bool) error {
+	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
+	changed := false
+	for key, record := range records {
+		if !eligible(record) {
+			continue
+		}
+		path := filepath.Join(dir, key+".json")
+		raw, e := readCheckpointState(path)
+		if e != nil {
+			return e
+		}
+		var actual checkpointState
+		if decodeCommandFile(raw, &actual) != nil || !actual.valid() || !sameCheckpointJSON(actual, record) {
+			return errors.New("checkpoint changed during compaction")
+		}
+		if e = os.Remove(path); e != nil {
+			return e
+		}
+		delete(records, key)
+		changed = true
+	}
+	if changed {
+		return syncQualificationDir(dir)
+	}
+	return nil
+}

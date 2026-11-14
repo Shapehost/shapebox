@@ -73,7 +73,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != input.CommandSHA256 || !runtimeProfileMatches(c.Template, input.Status) {
+	if c.SHA256() != input.CommandSHA256 || !commandRuntimeProfileMatches(c, input.Status) {
 		return empty, false, ErrConflict
 	}
 	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() {
@@ -160,7 +160,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
-	applied := m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
+	applied := m.ObservedState != "suspended" && m.ObservedState != "resuming" && m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
 	if applied {
 		if m.ObservedRevision == math.MaxInt64 {
 			return empty, false, ErrConflict
@@ -267,4 +267,13 @@ func runtimeProfileMatches(t TemplateSpec, s hostruntime.PersistentStatus) bool 
 		return false
 	}
 	return t.RuntimeProfile == nil || *t.RuntimeProfile == *s.RuntimeProfile
+}
+
+// Checkpoint resumes explicitly bind the effective manifest shape. Other command
+// versions retain their original omitted-versus-explicit profile semantics.
+func commandRuntimeProfileMatches(c Command, s hostruntime.PersistentStatus) bool {
+	if c.Version == 5 {
+		return c.CheckpointResume != nil && s.RuntimeProfile != nil && *s.RuntimeProfile == c.CheckpointResume.Manifest.Resources && s.RuntimeProfileSHA256 == c.CheckpointResume.Manifest.Source.RuntimeProfileSHA256
+	}
+	return runtimeProfileMatches(c.Template, s)
 }

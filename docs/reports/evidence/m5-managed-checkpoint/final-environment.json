@@ -1,0 +1,31 @@
+{
+  "source_commit": "dcfa6131ca39da3c6675d7876a0b2fb727310056",
+  "source_hashes_verified_after": 771,
+  "runtime_process_proofs": [
+    {
+      "operation": "be0a7398cec1fa731d375da320d1d0f1",
+      "pid": 81560,
+      "start_ticks": 4536718,
+      "owned_process_absent": true,
+      "cgroup_absent": true,
+      "namespace_absent": true
+    },
+    {
+      "operation": "96c2cafc80dfdaacfa5347404ad62d74",
+      "pid": 81595,
+      "start_ticks": 4539531,
+      "owned_process_absent": true,
+      "cgroup_absent": true,
+      "namespace_absent": true
+    }
+  ],
+  "ownership_phase": "resume_exited",
+  "helper_unit": "LoadState=not-found\nActiveState=inactive",
+  "network_namespaces_absent": true,
+  "forwarding": 0,
+  "retained_workspace": "/var/lib/agents-cloud/agents-cloud-managed-checkpoint-41e96def9479/managed-checkpoint-807678307",
+  "retained_artifacts": true,
+  "product_gc_qualified": false,
+  "full_cp_helper_cli_qualified": false,
+  "disk_free_bytes": 19199348736
+}

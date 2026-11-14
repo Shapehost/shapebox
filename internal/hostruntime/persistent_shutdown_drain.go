@@ -19,6 +19,16 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 	if e := ctx.Err(); e != nil {
 		return e
 	}
+	var checkpointHistory *CheckpointDrainHistory
+	if _, err := os.Lstat(filepath.Join(workspace, "persistent-checkpoints")); err == nil {
+		history, err := VerifyCollectedCheckpointHistory(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		checkpointHistory = &history
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	dir := filepath.Join(workspace, "persistent-shutdown")
 	if e := trusted(dir, true); e != nil {
 		return e
@@ -67,6 +77,12 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 			return ErrRecoveryRequired
 		}
 		terminal := filepath.Join(workspace, "persistent", id+".stopped.json")
+		if checkpointHistory != nil {
+			if _, ok := checkpointHistory.Operations[id]; !ok {
+				return ErrRecoveryRequired
+			}
+			terminal = filepath.Join(workspace, "persistent-checkpoints", id+".checkpoint-stopped.json")
+		}
 		if e = trusted(filepath.Dir(terminal), true); e != nil {
 			return e
 		}
@@ -76,6 +92,12 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 		}
 		if !stopped.ValidObservation() || stopped.OperationID != id || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.Shutdown == nil || stopped.Shutdown.Outcome != "guest_shutdown_observed" {
 			return ErrRecoveryRequired
+		}
+		if checkpointHistory != nil {
+			op := checkpointHistory.Operations[id]
+			if stopped.CommandSHA256 != op.CommandSHA256 || stopped.ProfileSHA256 != op.ProfileSHA256 || !stopped.StartedAt.Equal(op.StartedAt) || stopped.StoppedAt == nil || !stopped.StoppedAt.Equal(op.ExitedAt) {
+				return ErrRecoveryRequired
+			}
 		}
 		proof := stopped.Shutdown
 		intent := ShutdownEvidence{Version: 1, StopOperationID: proof.StopOperationID, StartOperationID: id, StartCommandSHA256: proof.StartCommandSHA256, GuestBootID: proof.GuestBootID}

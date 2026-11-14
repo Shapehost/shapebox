@@ -68,6 +68,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, checkpointPrefix) {
+		h.serveCheckpoint(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, fileStreamPrefix) {
 		h.serveFileStream(w, r)
 		return
@@ -137,6 +141,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c := in.Command
+		if c.Version == 5 {
+			http.Error(w, "checkpoint resume requires its dedicated authority", 403)
+			return
+		}
 		s := c.Template
 		if c.NodeID != h.trust.NodeID || !s.QualifiedRuntimeProfile() {
 			http.Error(w, "unsupported runtime identity or resource profile", 403)

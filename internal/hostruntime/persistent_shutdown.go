@@ -123,6 +123,9 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, stopID string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return m.stopCheckpointAuthorizedLocked(ctx, id, commandSHA, stopID)
+	}
 	if e := ctx.Err(); e != nil {
 		return PersistentStatus{}, e
 	}
@@ -182,14 +185,29 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 }
 func (f *PersistentFleet) StopAuthorized(ctx context.Context, id, hash, stopID string) (PersistentStatus, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	m, entry, e := f.lookup(id)
 	if e != nil {
+		f.mu.Unlock()
 		return PersistentStatus{}, e
 	}
+	if f.checkpointActivities[entry.Owner] != nil {
+		f.mu.Unlock()
+		return PersistentStatus{}, ErrBusy
+	}
 	if entry.CommandSHA256 != hash {
+		f.mu.Unlock()
 		return PersistentStatus{}, ErrProfileConflict
 	}
+	if checkpointLifecycleFence(m.p.Workspace) != nil {
+		work, done, err := f.beginCheckpointLocked(ctx, entry.Owner)
+		f.mu.Unlock()
+		if err != nil {
+			return PersistentStatus{}, err
+		}
+		defer done()
+		return m.StopAuthorized(work, id, hash, stopID)
+	}
+	defer f.mu.Unlock()
 	defer f.releaseIdle()
 	return m.StopAuthorized(ctx, id, hash, stopID)
 }

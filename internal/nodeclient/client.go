@@ -69,6 +69,8 @@ type Client struct {
 	publicationMu             sync.Mutex
 	publicationBackend        publicationBackendSettings
 	publicationRuntime        PublicationRuntime
+	checkpointMu              sync.Mutex
+	checkpointRuntime         CheckpointRuntime
 	snapshotMu                sync.Mutex
 	runtimeSnapshot           RuntimeSnapshot
 	runtimeSnapshotLookup     RuntimeSnapshotLookup

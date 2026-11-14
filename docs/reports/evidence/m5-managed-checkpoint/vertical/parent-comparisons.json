@@ -1,0 +1,38 @@
+[
+  {
+    "before": "before",
+    "after": "after-expand",
+    "equal": {
+      "containers": true,
+      "services": true,
+      "firewall_sha256": true
+    }
+  },
+  {
+    "before": "before-128",
+    "after": "after-128",
+    "equal": {
+      "containers": true,
+      "services": true,
+      "firewall_sha256": true
+    }
+  },
+  {
+    "before": "before",
+    "after": "after-attempt3",
+    "equal": {
+      "containers": true,
+      "services": true,
+      "firewall_sha256": true
+    }
+  },
+  {
+    "before": "before-vm-recovery",
+    "after": "after-vm-recovery",
+    "equal": {
+      "containers": true,
+      "services": true,
+      "firewall_sha256": true
+    }
+  }
+]

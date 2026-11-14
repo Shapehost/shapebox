@@ -1,0 +1,25 @@
+{
+  "mode": "manual-quarantine",
+  "moved": [
+    "/opt/agents-cloud-services",
+    "/etc/agents-cloud-services",
+    "/var/lib/agents-cloud/service-agent",
+    "/var/lib/agents-cloud/service-install",
+    "/var/lib/agents-cloud/service-network",
+    "/var/lib/agents-cloud-node",
+    "/etc/systemd/system/agents-cloud-node.service",
+    "/etc/systemd/system/agents-cloud-helper.service",
+    "/etc/systemd/system/agents-cloud-network.service"
+  ],
+  "new_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+  "normal_cleanup_verified": false,
+  "ownership_sha256": "8c94b1a6cf6777b88988744aac2ee39c414d1c60d4dfbda9db2f4df66057a3eb",
+  "preflight_passed": true,
+  "prior_boot_id": "d210df66-878d-43b6-9a31-7602cab5afa4",
+  "quarantine_completed": true,
+  "retained_runtime": "/var/lib/agents-cloud/runs/managed-service-split-7b59a63f0d71",
+  "retained_work": "/opt/agents-cloud-lab/service-split-7b59a63f0d71",
+  "run": "service-split-7b59a63f0d71",
+  "runtime_recovery_verified": false,
+  "schema_untouched": true
+}

@@ -1,0 +1,154 @@
+"""Owned, no-NIC managed checkpoint acceptance through the normal CLI/API."""
+import json
+import re
+import secrets
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+# Two cycles retain immutable stores and capture copies while allocating the
+# next resumed private pair/backing. Reflink sharing is not a capacity promise.
+# The second-cycle helper admission has required 44160MiB free in the real lab;
+# 64GiB at entry leaves conservative headroom for prior cycle allocations and
+# the peer. This fixture preflight does not replace live helper disk checks.
+MIN_FREE_BYTES = 64 * 1024**3
+
+def preflight_storage(path='/var/lib/agents-cloud'):
+    check(shutil.disk_usage(path).free >= MIN_FREE_BYTES,
+          'Managed two-cycle checkpoint acceptance requires at least 64 GiB free before installation')
+
+
+def owned_id(value):
+    check(isinstance(value, str) and re.fullmatch('[0-9a-f]{32}', value), 'Invalid managed checkpoint identity')
+    return value
+
+
+def counter_observation(output):
+    fields = output.strip().splitlines()
+    check(len(fields) == 5 and all(v.isdigit() for v in fields[:3]) and fields[4].isdigit(), 'Invalid RAM counter observation')
+    check(re.fullmatch('[0-9a-f-]{36}', fields[3]), 'Invalid guest boot observation')
+    pid, ticks, value = map(int, fields[:3])
+    check(pid > 1 and ticks > 0 and value > 0, 'Counter not running')
+    return dict(pid=pid, start_ticks=ticks, value=value, boot_id=fields[3], unix_time=int(fields[4]))
+
+
+def validate_continuity(before, after):
+    check(all(before[k] == after[k] for k in ('pid', 'start_ticks', 'boot_id')), 'Checkpoint lost running-process identity')
+    check(after['value'] > before['value'], 'RAM counter did not continue')
+    check(after['unix_time'] >= before['unix_time'], 'Guest clock regressed')
+
+
+def exited(runtime):
+    pid, ticks = runtime.get('pid'), runtime.get('start_ticks')
+    check(isinstance(pid, int) and pid > 1 and isinstance(ticks, int) and ticks > 0, 'Invalid source exit identity')
+    try:
+        raw = Path('/proc') / str(pid) / 'stat'
+        fields = raw.read_text().rsplit(')', 1)[1].split()
+        return int(fields[19]) != ticks
+    except FileNotFoundError:
+        return True
+
+
+def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress):
+    mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
+    owner = owned_id(first['operation_id'])
+    workspace = Path(roots) / owner
+    progress.update(completed=False, cycles=[], machine_id=mid, peer_id=peer_id, stage='ram_counter')
+    # This shell's n variable lives in RAM. The tmpfs file is an observation of
+    # that running process, not a restart source or counter reconstruction.
+    script = 'echo $$ > /run/managed-checkpoint-counter.pid; n=100000; while :; do n=$((n+1)); printf "%s\\n" "$n" > /run/managed-checkpoint-counter.next; mv /run/managed-checkpoint-counter.next /run/managed-checkpoint-counter; sleep 1; done'
+    execute(['/bin/sh', '-c', 'set -eu; test ! -e /run/managed-checkpoint-counter.pid; test ! -e /run/managed-checkpoint-counter.sh; umask 077; cat > /run/managed-checkpoint-counter.sh <<\'COUNTER_SCRIPT\'\n' + script + '\nCOUNTER_SCRIPT\nsystemd-run --quiet --collect --unit=agents-cloud-checkpoint-counter --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh /run/managed-checkpoint-counter.sh; sleep 2'])
+    probe = ['/bin/sh', '-c', 'set -eu; p=$(cat /run/managed-checkpoint-counter.pid); printf "%s\\n" "$p"; awk \'{print $22}\' /proc/$p/stat; cat /run/managed-checkpoint-counter; cat /proc/sys/kernel/random/boot_id; date +%s']
+    def observe_counter():
+        host_before = time.time()
+        observed = counter_observation(execute(probe))
+        host_after = time.time()
+        check(host_before - 3 <= observed['unix_time'] <= host_after + 3, 'Guest clock outside authenticated exec bracket')
+        observed.update(host_before=host_before, host_after=host_after)
+        return observed
+    baseline = observe_counter()
+    markers = execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'])
+    peer_boot = execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], machine_id=peer_id).strip()
+    peer_markers = execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'], machine_id=peer_id)
+
+    def cli(action, request_key=None, checkpoint_id=None):
+        args = [str(vmctl), 'user', action, *common, '--project', project, '--timeout', '60s']
+        if checkpoint_id:
+            args += ['--checkpoint', owned_id(checkpoint_id)]
+        else:
+            args += ['--machine', mid, '--request', request_key]
+        result = subprocess.run(args, capture_output=True, timeout=65)
+        check(result.returncode == 0 and len(result.stdout) <= 262144 and len(result.stderr) <= 16384, 'Managed checkpoint CLI failed: ' + action)
+        return json.loads(result.stdout)
+
+    def checkpoint_state(cid, expected):
+        code, row = request('/v1/projects/' + project + '/checkpoints/' + owned_id(cid))
+        check(code == 200, 'Checkpoint status lookup failed')
+        return row if row.get('state') == expected else None
+
+    def peer_unchanged():
+        check(execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], machine_id=peer_id).strip() == peer_boot, 'Checkpoint changed peer boot')
+        check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'], machine_id=peer_id) == peer_markers, 'Checkpoint changed peer disks')
+
+    before = baseline
+    current = first
+    for cycle in range(2):
+        progress['stage'] = 'suspend_' + str(cycle + 1)
+        key = 'managed-suspend-' + secrets.token_hex(8)
+        admitted = cli('suspend', key)['checkpoint']
+        cid = owned_id(admitted['id'])
+        check(cli('suspend', key)['checkpoint']['id'] == cid, 'Suspend exact-key replay changed identity')
+        suspended = wait(lambda: checkpoint_state(cid, 'suspended'), 'Managed suspend did not complete', seconds=300)
+        receipt = suspended.get('suspend_receipt') or {}
+        check(receipt.get('manifest', {}).get('source', {}).get('guest_boot_id') == before['boot_id'], 'Suspend guest identity mismatch')
+        check(exited(receipt['source_exit']['runtime']), 'Source VMM remains alive after suspend')
+        check(state('suspended') is not None, 'Machine did not expose suspended state')
+        sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) THEN RAISE EXCEPTION 'checkpoint suspend accounting mismatch'; END IF; END $$")
+        peer_unchanged()
+        key = 'managed-resume-' + secrets.token_hex(8)
+        resumed_admission = cli('resume', key)['checkpoint']
+        check(cli('resume', key)['checkpoint']['resume_command'] == resumed_admission['resume_command'], 'Resume exact-key replay changed command')
+        resumed = wait(lambda: checkpoint_state(cid, 'running'), 'Managed resume did not complete', seconds=300)
+        current = wait(lambda: state('running'), 'Resumed machine not running')
+        check(current['generation'] == first['generation'] + cycle + 1 and current['assignment_id'] != (first if cycle == 0 else progress['cycles'][-1]['machine'])['assignment_id'], 'Resume incarnation did not advance')
+        check(resumed['resume_command']['version'] == 5 and resumed['resume_command']['action'] == 'machine.resume', 'Cold fallback used')
+        # Allow the restored counter to advance; no process recreation or state write.
+        execute(['/bin/sleep', '2'])
+        after = observe_counter()
+        validate_continuity(before, after)
+        check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker']) == markers, 'Checkpoint disk markers changed')
+        peer_unchanged()
+        status = cli('checkpoint', checkpoint_id=cid)
+        check(status['resume_receipt'] == resumed['resume_receipt'], 'Status receipt changed')
+        progress['cycles'].append(dict(checkpoint_id=cid, machine=current, before=before, after=after, source_exit=receipt['source_exit'], resume_runtime=resumed['resume_receipt']['runtime'], exact_key_replay=True))
+        before = after
+    progress['stage'] = 'stop_and_checkpoint_delete'
+    check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Checkpoint-aware stop rejected')
+    wait(lambda: state('stopped'), 'Checkpoint successor did not stop', seconds=180)
+    check(exited(progress['cycles'][-1]['resume_runtime']), 'Final successor VMM remains alive')
+    key = 'managed-delete-' + secrets.token_hex(8)
+    deleting = cli('checkpoint-delete', key)['checkpoint']
+    cid = owned_id(deleting['id'])
+    deleted = wait(lambda: checkpoint_state(cid, 'retired'), 'Checkpoint cleanup did not complete', seconds=300)
+    check(deleted.get('cleanup_receipt', {}).get('artifacts_removed') is True, 'Checkpoint artifact deletion not proven')
+    check(cli('checkpoint-delete', key)['checkpoint']['id'] == cid, 'Cleanup exact-key replay changed operation')
+    wait(lambda: state('deleted'), 'Checkpoint machine did not become deleted')
+    # Metadata tombstones are retained. Payloads/capture copies/backing must not be.
+    for path in workspace.rglob('*'):
+        if path.name in ('memory.bin', 'state.bin', 'checkpoint-memory.bin', 'checkpoint-state.bin', 'root.ext4', 'rootfs.ext4', 'data.ext4'):
+            check(not path.is_file() and not path.is_symlink(), 'Checkpoint payload or backing remains after cleanup')
+    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id='" + mid + "' AND r.released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL) THEN RAISE EXCEPTION 'checkpoint cleanup retained holds'; END IF; END $$")
+    peer_unchanged()
+    check(request(endpoint + '/' + peer_id + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Peer stop failed')
+    wait(lambda: state('stopped', peer_id), 'Peer did not stop')
+    check(request(endpoint + '/' + peer_id + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Peer delete failed')
+    wait(lambda: state('deleted', peer_id), 'Peer did not delete')
+    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'managed checkpoint fixture retains reservations'; END IF; END $$")
+    progress.update(completed=True, stage='complete', same_ram_process_two_resumes=True, source_and_successor_exited=True, peer_preserved=True, artifacts_removed=True, reservations_released=True, cleanup_receipt=deleted['cleanup_receipt'], lost_ack_injected=False)

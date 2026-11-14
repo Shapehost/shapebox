@@ -104,6 +104,23 @@ func run(args []string) error {
 		return localhelper.RuntimeSnapshot(ctx, path, localhelper.RuntimeSnapshotRequest{Command: command, Grant: grant})
 	})
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
+	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
+		Cleanup: func(ctx context.Context, path string, c hostruntime.CheckpointCleanupCommand, g executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error) {
+			return localhelper.RuntimeCheckpointCleanup(ctx, path, localhelper.RuntimeCheckpointCleanupRequest{Command: c, Grant: g})
+		},
+		CleanupLookup: localhelper.RuntimeCheckpointCleanupLookup,
+		Discover: func(ctx context.Context, path string, c hostruntime.CheckpointDiscovery, g executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error) {
+			return localhelper.RuntimeCheckpointDiscover(ctx, path, localhelper.RuntimeCheckpointDiscoveryRequest{Command: c, Grant: g})
+		},
+		Suspend: func(ctx context.Context, path string, c hostruntime.SuspendCommand, g executiongrant.Grant) (hostruntime.SuspendResult, error) {
+			return localhelper.RuntimeCheckpointSuspend(ctx, path, localhelper.RuntimeCheckpointSuspendRequest{Command: c, Grant: g})
+		},
+		Resume: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.ResumeResult, error) {
+			return localhelper.RuntimeCheckpointResume(ctx, path, localhelper.RuntimeCheckpointResumeRequest{Command: c, Grant: g})
+		},
+		SuspendLookup: localhelper.RuntimeCheckpointSuspendLookup, ResumeLookup: localhelper.RuntimeCheckpointResumeLookup,
+	})
+
 	if cfg.PublicationReconciliation {
 		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
 		if e != nil {
@@ -251,6 +268,17 @@ func run(args []string) error {
 			defer close(workerDone)
 			client.RunSnapshotWorker(workerCtx, func() {
 				fmt.Fprintln(os.Stderr, "Snapshot reconciliation incomplete; retaining exact durable operation for retry")
+			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.LifecycleReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunCheckpointWorker(workerCtx, func() {
+				fmt.Fprintln(os.Stderr, "Checkpoint reconciliation incomplete; retaining exact durable operation for retry")
 			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
