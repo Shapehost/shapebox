@@ -36,6 +36,8 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	PreviewRouteID       string    `json:"preview_route_id,omitempty"`
+	PreviewAttachmentID  string    `json:"preview_attachment_id,omitempty"`
 	FileTransferID       string    `json:"file_transfer_id,omitempty"`
 	DesktopSessionID     string    `json:"desktop_session_id,omitempty"`
 	DesktopAttachmentID  string    `json:"desktop_attachment_id,omitempty"`
@@ -110,6 +112,11 @@ func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([
 func validPayload(p Payload) bool {
 	scoped := false
 	switch p.Scope {
+	case PreviewDiscoveryScope:
+		scoped = hex32.MatchString(p.PreviewRouteID) && p.PreviewAttachmentID == "" && previewOnly(p)
+	case PreviewOpenScope, PreviewRenewScope:
+		scoped = hex32.MatchString(p.PreviewRouteID) && hex32.MatchString(p.PreviewAttachmentID) && previewOnly(p)
+
 	case FileStreamDiscoveryScope, FileStreamPrepareScope, FileStreamWriteScope, FileStreamCommitScope, FileStreamReadScope, FileStreamLookupScope, FileStreamReleaseScope:
 		scoped = hex32.MatchString(p.FileTransferID) && desktopOnly(p) && p.DesktopSessionID == "" && p.DesktopAttachmentID == ""
 	case DesktopDiscoveryScope:
@@ -142,6 +149,13 @@ func validPayload(p Payload) bool {
 		scoped = false
 	}
 	if (fileStreamScope(p.Scope) || p.Scope == FileStreamDiscoveryScope) && p.ExpiresAt.Sub(p.IssuedAt) > FileStreamMaxLifetime {
+		scoped = false
+	}
+	if p.Scope != PreviewDiscoveryScope && p.Scope != PreviewOpenScope && p.Scope != PreviewRenewScope {
+		if p.PreviewRouteID != "" || p.PreviewAttachmentID != "" {
+			scoped = false
+		}
+	} else if p.ExpiresAt.Sub(p.IssuedAt) > PreviewMaxLifetime {
 		scoped = false
 	}
 	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
