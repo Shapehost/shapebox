@@ -64,9 +64,9 @@ is confined to the assigned guest-loopback path; it is not a public unauthentica
 VNC service. Upstream data cannot advance trusted parser state merely because a
 browser sent enough bytes. Validate successful SecurityResult and bounded
 ServerInit geometry/pixel format/name before the normal message phase. Fragmented
-and coalesced messages and declared length overflow must fail closed. Raw-only
-SetEncodings and the permitted pixel format must be validated, not merely their
-message type. Server geometry, rectangle bounds and payload handling also need
+and coalesced messages and declared length overflow must fail closed. Complete bounded SetEncodings lists are rewritten to Raw only; the permitted
+pixel format is validated, not merely its message type. The core accepts
+geometry up to 1280×800; the proposed initial image uses that fixed size. Server geometry, rectangle bounds and payload handling also need
 hostile-server acceptance before claiming bounded browser resource behavior.
 
 The proposed separate binary relay uses chunks no larger than 64 KiB, at most
