@@ -49,7 +49,7 @@ Reuse the established schema/migration, TLS/origin, authentication and protected
 browser connection handoff patterns. The relay in `browser_machine_fixture.py`
 restricts clients to the lab gateway and preserves host policy. Build a small
 separate, explicitly opt-in read-model browser harness around those patterns; this
-harness is not yet implemented. It should:
+harness is now prepared as the opt-in test fixture described below. Its contract is to:
 
 1. Verify the intended isolated VM, ensure the current acceptance fixture has ended,
    create its own private work directory and fresh random schema, and migrate it.
@@ -99,7 +99,7 @@ Never interpret the displayed `released` publication state as deletion.
 
 ## Desktop, mobile and CLI scenarios
 
-Use a desktop viewport around1440×900 and a mobile viewport around390×844. Capture
+Use a desktop viewport around 1440×900 and a mobile viewport around 390×844. Capture
 screenshots and browser console results without credentials or access-bearing URLs.
 
 - Log in as operator and compare every displayed current amount/count to the GET
@@ -146,3 +146,51 @@ CLI/API agreement, stale-action rejection, exact revision verification and owned
 fixture cleanup. Existing DOM-mock tests alone are not browser acceptance. This
 slice adds no automatic retention, remote GC, live snapshot capture, independent-host
 restore or off-host qualification.
+
+## Opt-in CP-only fixture now prepared
+
+The test-only `TestSnapshotRecoveryBrowserFixture` implements the bounded server
+scaffold described above. It creates its own migrated schema, actual auth accounts
+and TLS listener; its handoff is 0600 and its lifetime is limited to 15 minutes.
+The initial catalog is four snapshots and four publications, including a deleted
+local copy with a retained released publication, pending cancellation, cleanup debt
+and stale-action targets. Import presentation remains covered by the separate
+projection tests; this fixture does not pretend to execute an import worker.
+
+First execute its seed contract test against the disposable PostgreSQL configuration:
+
+```sh
+go test -race -tags integration ./internal/httpapi \
+  -run '^TestSnapshotRecoveryBrowser(SeedContracts|PrivateHandoff)$' -count=1 -v
+```
+
+For the browser phase, create a fresh private directory and provide its absolute
+path via `AGENTS_CLOUD_RECOVERY_BROWSER_DIR` together with the protected database
+configuration. Start the test with a timeout exceeding its internal 15 minute limit:
+
+```sh
+go test -tags integration ./internal/httpapi \
+  -run '^TestSnapshotRecoveryBrowserFixture$' -count=1 -timeout 17m -v
+```
+
+The driver consumes `handoff.json` from that directory. The handoff identifies the
+actual origin, login credentials, CA, owned fixture IDs and private control/result/
+completion paths. Do not copy it into reports. Control actions are strictly limited
+to changing these seeded rows (`hold_snapshot`, `verify_publication`,
+`revoke_operator`); no fixture HTTP endpoint is installed. The driver must confirm
+API, CLI, desktop, mobile and stale-action checks before writing completion. The
+server removes credential handoff/control files, closes its listener and drops only
+its generated schema. `fixture-result.json` contains sanitized completion and schema
+cleanup results. Source compilation or an opt-in test skip is not fixture execution.
+
+## Follow-up measurement queue
+
+Measure fresh generation validation separately from this presentation increment.
+Every bounded export/import request currently rehashes the pinned profile artifacts;
+a 3 GiB transfer with 8 MiB chunks and 3 GiB of pinned artifacts implies approximately
+1.125 TiB of logical validation reads per direction. That is an inferred workload,
+not a measured storage-throughput result. Record generation wall time, per-artifact
+bytes/hash duration, cancellation response and concurrency using fixed role/operation
+labels without IDs, paths or secrets. Preserve fresh full hashing, grant checks
+before and after validation, and lease/drain behavior. Metadata caches and sharing
+an earlier validation result between requests are not equivalent guarantees.
