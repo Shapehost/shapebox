@@ -17,6 +17,7 @@ import (
 )
 
 type Config struct {
+	OIDC                     *OIDCConfig    `json:"oidc,omitempty"`
 	Preview                  *PreviewConfig `json:"preview,omitempty"`
 	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
 	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
@@ -58,6 +59,9 @@ func Load(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if e := c.validateOIDC(); e != nil {
+		return e
+	}
 	if e := c.validatePreview(); e != nil {
 		return e
 	}
