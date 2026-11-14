@@ -1,0 +1,8 @@
+ok  	github.com/ccycv/agents-cloud/internal/resourcepolicy	1.010s
+ok  	github.com/ccycv/agents-cloud/internal/installer	1.187s
+--- FAIL: TestForwardingPrivateReadBoundAndType (0.00s)
+    forwarding_journal_linux_test.go:153: nonprivate input accepted
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/serviceinstall	0.050s
+FAIL
+

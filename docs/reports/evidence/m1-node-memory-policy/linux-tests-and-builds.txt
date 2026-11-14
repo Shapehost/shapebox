@@ -1,0 +1,7 @@
+ok  	github.com/ccycv/agents-cloud/internal/resourcepolicy	1.010s
+ok  	github.com/ccycv/agents-cloud/internal/installer	1.196s
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.049s
+193d99e7b01ad3064c68be1eee5659722b4089322ebe1a95f3ea422bbe5e2bb2  bin/control-plane
+751ec2d7ba6b90b539c3fe675145f8c2dd3cae5628cb79cbf828a885778e136d  bin/node-agent
+4c78c8db823b8f8e36b23193885861c99dd0db6157f050929742bcf5e8655bd5  bin/vmctl
+

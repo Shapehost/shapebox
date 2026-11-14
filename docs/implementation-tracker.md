@@ -38,6 +38,10 @@ Mark a task `DONE` only when its acceptance criteria have been demonstrated and 
 | Internal alpha | M4–M6, after earlier gates | Durable disk recovery, qualified suspend/resume and Android product support |
 | Multi-tenant beta | M7, after earlier gates | Reviewed isolation and recovery, measured capacity; public production still depends on findings |
 
+### Explicit node memory policy — verified bounded increment
+
+[Node memory-policy acceptance](reports/m1-node-memory-policy-2026-11-14.md) passed inventory-only run `c06a32ba3305` at `c6e8fd3`: fresh installation, completed replay, 256 MiB kernel/systemd limit, zero swap, refusal of changed kernel limits, same-process recovery, and cleanup. Actual Linux race tests/vet/builds passed; 658 source hashes and current parent state were unchanged. The [configuration guide](node-memory-policy.md) separates node enforcement from host reserve accounting. Runtime trust/capacity generation has source tests; clean runtime activation, OOM recovery, ancestor/helper capacity and generation-bound CP checks remain open. Fresh v2 remains disabled; no milestone exit gate closes.
+
 ## Milestone dashboard
 
 Estimates assume two experienced backend/infrastructure engineers, part-time frontend support, two dedicated test hosts and an isolated object store. They are not deadlines and should be re-estimated after M0.
