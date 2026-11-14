@@ -5,6 +5,11 @@ services, schema, cold restart and final deletion/preservation checks.
 """
 import hashlib
 import json
+import os
+import stat
+import ssl
+import urllib.request
+import urllib.error
 from pathlib import Path
 import secrets
 import signal
@@ -59,6 +64,7 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
                             '--password-stdin'], input=(password+'\n').encode(),capture_output=True,timeout=20)
     check(login.returncode==0, 'Transfer CLI login failed')
     progress['separate_transfer_control_sessions'] = True
+    transfer_request = profile_request(transfer_state, origin, ca_file)
     common = [str(vmctl), 'user']
     flags = ['--origin', origin, '--ca-file', str(ca_file), '--state-dir', str(transfer_state),
              '--project', project_id, '--machine', mid, '--timeout', '240s']
@@ -119,7 +125,7 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     cli('file-download','--output',target,'--name',name,'--request',secrets.token_hex(16),success=False)
     check(digest(target) == expected, 'Existing download was overwritten')
     wrong = '/v1/projects/'+project_id+'/machines/'+peer_id+'/file-transfers/'+uploaded['id']
-    check(request(wrong)[0] in (403,404), 'Cross-machine transfer lookup succeeded')
+    check(transfer_request(wrong)[0] in (403,404), 'Cross-machine transfer lookup succeeded')
     progress.update(download_verified=True, existing_output_preserved=True, cross_machine_denied=True)
     partial_name = 'partial-'+secrets.token_hex(8)
     def interrupt_upload(proc):
@@ -143,26 +149,66 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     progress['zero_length_verified'] = True
     prefix = '/v1/projects/'+project_id+'/machines/'+mid+'/file-transfers'
     cancelled_name = 'cancel-'+secrets.token_hex(8)
-    code, admitted = request(prefix, {'key':secrets.token_hex(32),'action':'put','name':cancelled_name,'size':1,'content_sha256':hashlib.sha256(b'x').hexdigest(),'max_bytes':0})
+    code, admitted = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'put','name':cancelled_name,'size':1,'content_sha256':hashlib.sha256(b'x').hexdigest(),'max_bytes':0})
     check(code in (200,201,202), 'Cancel fixture admission failed')
     cancelled_id = admitted['transfer']['id']
-    code, prepared = request(prefix+'/'+cancelled_id+'/prepare', {})
+    code, prepared = transfer_request(prefix+'/'+cancelled_id+'/prepare', {})
     check(code==200 and prepared['phase']=='allocated', 'Cancel fixture was not prepared')
     cancelled = cli('file-cancel','--transfer-id',cancelled_id)
     check(cancelled['phase']=='released' and cancelled['receipt']['state']=='released', 'Prepared transfer release not confirmed')
     check(execute(['/bin/sh','-c','test ! -e "$1" && printf absent','sh','/data/workspace/'+cancelled_name]).strip()=='absent', 'Canceled upload published a destination')
     progress.update(prepared_cancel_verified=True, cancel_id=cancelled_id, stage='awaiting_cold_restart')
+    code, stale = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'get','name':name,'size':0,'content_sha256':'','max_bytes':64<<20})
+    check(code==202 and stale['transfer']['phase']=='pending_discovery' and stale['transfer']['discovery']['machine_generation']==machine['generation'], 'Old-generation admission not established')
+    stale_id = stale['transfer']['id']
     def verify_cold(second):
         check(second['generation']>machine['generation'], 'Machine generation did not advance')
-        code, _ = request(prefix+'/'+uploaded['id']+'/tickets', {})
-        check(code in (403,404,409), 'Old-generation transfer received fresh stream authority')
+        check(transfer_request(prefix+'/'+stale_id)[0]==200, 'Original issuer cannot inspect old admission')
+        code, _ = transfer_request(prefix+'/'+stale_id+'/prepare', {})
+        check(code==409, 'Old-generation admission received fresh preparation authority')
+        canceled_stale = cli('file-cancel','--transfer-id',stale_id)
+        check(canceled_stale['phase']=='canceled' and not canceled_stale.get('command'), 'Undispatched stale admission not canceled')
         output = private/'cold-download.bin'
         current = cli('file-download','--output',output,'--name',name,'--request',secrets.token_hex(16))
         check(current['phase']=='released' and digest(output)==expected, 'Cold restart file persistence failed')
-        progress.update(cold_restart_verified=True, old_generation_ticket_denied=True,
+        progress.update(cold_restart_verified=True, old_generation_prepare_denied=True,
                         completed=True, stage='complete')
     return verify_cold
 
+
+def profile_request(directory, origin, ca_file):
+    """Use the exact CLI issuer session; never expose its private credentials."""
+    fd = os.open(Path(directory)/'session.json', os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1 and info.st_uid==os.geteuid() and info.st_size<=16384, 'Unsafe transfer session state')
+        with os.fdopen(fd, 'r', closefd=False) as stream:
+            session = json.load(stream)
+    finally:
+        os.close(fd)
+    check(session.get('origin')==origin and session.get('cookie') and session.get('csrf'), 'Transfer session binding differs')
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    browser = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(ca_file))))
+    def call(path, body=None):
+        check(path.startswith('/v1/projects/'), 'Unexpected transfer request path')
+        headers = {'Cookie':'__Host-agents-cloud='+session['cookie']}
+        if body is not None:
+            headers.update({'Origin':origin,'Content-Type':'application/json','X-CSRF-Token':session['csrf']})
+        req = urllib.request.Request(origin+path, headers=headers, data=None if body is None else json.dumps(body).encode())
+        try:
+            response = browser.open(req,timeout=35)
+        except urllib.error.HTTPError as error:
+            response = error
+        except Exception:
+            raise RuntimeError('Transfer profile request failed') from None
+        with response:
+            raw=response.read(65537)
+            check(len(raw)<=65536,'Transfer response exceeded bound')
+            return response.status,json.loads(raw) if raw else {}
+    return call
 
 def verify_roles(*, work, origin, ca_file, sql, password, project_id, machine_id,
                  transfer_id, progress):
