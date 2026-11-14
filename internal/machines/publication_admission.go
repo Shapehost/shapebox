@@ -7,14 +7,21 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 )
 
 // CreatePublication records admission and holds charges/references only. There
 // is deliberately no worker dispatch, network I/O or durability completion here.
 func (s *Store) CreatePublication(ctx context.Context, actor, project, snapshot, key string, backend PublicationBackend) (SnapshotPublication, bool, error) {
+	return s.CreatePublicationWithFormat(ctx, actor, project, snapshot, key, backend, nil)
+}
+
+// CreatePublicationWithFormat binds the requested format to idempotency. Fresh v2 work is not enabled.
+func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project, snapshot, key string, backend PublicationBackend, format *hostruntime.PublicationFormat) (SnapshotPublication, bool, error) {
+	format = clonePublicationFormat(format)
 	var empty SnapshotPublication
-	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(snapshot) || !text(key, 256) || !backend.valid() {
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(snapshot) || !text(key, 256) || !backend.valid() || (format != nil && !format.Valid()) {
 		return empty, false, ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -25,10 +32,7 @@ func (s *Store) CreatePublication(ctx context.Context, actor, project, snapshot,
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
-	request := struct {
-		SnapshotID string             `json:"snapshot_id"`
-		Backend    PublicationBackend `json:"backend"`
-	}{snapshot, backend}
+	request := publicationAdmissionRequest{SnapshotID: snapshot, Backend: backend, PublicationFormat: format}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publish", key, request)
 	if e != nil {
 		return empty, false, e
@@ -39,6 +43,9 @@ func (s *Store) CreatePublication(ctx context.Context, actor, project, snapshot,
 			return empty, false, e
 		}
 		return p, true, tx.Commit()
+	}
+	if e = publicationFormatAdmission(format); e != nil {
+		return empty, false, e
 	}
 	if !backend.Enabled {
 		return empty, false, ErrNoCapacity
@@ -150,7 +157,8 @@ func (s *Store) CreatePublication(ctx context.Context, actor, project, snapshot,
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'snapshot.publish',$3,$4,$5)`, op, project, key, h, string(raw)); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,created_at,issuer_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, publication, op, project, snapshot, node, backend.ID, backend.ConfigSHA256, backend.Scope, spec.SourceManifestSHA256, string(sourceJSON), remote, PublicationStagingMiB, now, actor); e != nil {
+	version, manifestFormat, encoderProfile := publicationFormatColumns(format)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,created_at,issuer_user_id,manifest_version,manifest_format,encoder_profile) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`, publication, op, project, snapshot, node, backend.ID, backend.ConfigSHA256, backend.Scope, spec.SourceManifestSHA256, string(sourceJSON), remote, PublicationStagingMiB, now, actor, version, manifestFormat, encoderProfile); e != nil {
 		return empty, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_reservations(publication_id,project_id,node_id,remote_mib,staging_mib) VALUES($1,$2,$3,$4,$5)`, publication, project, node, remote, PublicationStagingMiB); e != nil {
@@ -172,4 +180,10 @@ func (s *Store) CreatePublication(ctx context.Context, actor, project, snapshot,
 		return empty, false, e
 	}
 	return p, false, tx.Commit()
+}
+
+type publicationAdmissionRequest struct {
+	SnapshotID        string                         `json:"snapshot_id"`
+	Backend           PublicationBackend             `json:"backend"`
+	PublicationFormat *hostruntime.PublicationFormat `json:"publication_format,omitempty"`
 }

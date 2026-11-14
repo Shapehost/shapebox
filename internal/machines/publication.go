@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 )
 
@@ -37,32 +38,40 @@ type PublicationQuota struct {
 	PendingLimit int64 `json:"pending_limit"`
 }
 type SnapshotPublication struct {
-	ID                    string                    `json:"id"`
-	OperationID           string                    `json:"operation_id"`
-	ProjectID             string                    `json:"project_id"`
-	SnapshotID            string                    `json:"snapshot_id"`
-	NodeID                string                    `json:"node_id"`
-	Backend               PublicationBackend        `json:"backend"`
-	SourceManifestSHA256  string                    `json:"source_manifest_sha256"`
-	Source                snapshotexport.SourceSpec `json:"source"`
-	RemoteMiB             int64                     `json:"remote_mib"`
-	StagingMiB            int64                     `json:"staging_mib"`
-	RemoteCleanupRequired bool                      `json:"remote_cleanup_required,omitempty"`
-	State                 string                    `json:"state"`
-	DispatchStartedAt     *time.Time                `json:"dispatch_started_at,omitempty"`
-	CreatedAt             time.Time                 `json:"created_at"`
-	CanceledAt            *time.Time                `json:"canceled_at,omitempty"`
-	CancelOperationID     string                    `json:"cancel_operation_id,omitempty"`
+	PublicationFormat     *hostruntime.PublicationFormat `json:"publication_format,omitempty"`
+	ID                    string                         `json:"id"`
+	OperationID           string                         `json:"operation_id"`
+	ProjectID             string                         `json:"project_id"`
+	SnapshotID            string                         `json:"snapshot_id"`
+	NodeID                string                         `json:"node_id"`
+	Backend               PublicationBackend             `json:"backend"`
+	SourceManifestSHA256  string                         `json:"source_manifest_sha256"`
+	Source                snapshotexport.SourceSpec      `json:"source"`
+	RemoteMiB             int64                          `json:"remote_mib"`
+	StagingMiB            int64                          `json:"staging_mib"`
+	RemoteCleanupRequired bool                           `json:"remote_cleanup_required,omitempty"`
+	State                 string                         `json:"state"`
+	DispatchStartedAt     *time.Time                     `json:"dispatch_started_at,omitempty"`
+	CreatedAt             time.Time                      `json:"created_at"`
+	CanceledAt            *time.Time                     `json:"canceled_at,omitempty"`
+	CancelOperationID     string                         `json:"cancel_operation_id,omitempty"`
 }
 
-const publicationColumns = `id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,created_at,canceled_at,COALESCE(cancel_operation_id,'')`
+const publicationColumns = `id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,created_at,canceled_at,COALESCE(cancel_operation_id,''),manifest_version,manifest_format,encoder_profile`
 
 func scanPublication(row scanner) (SnapshotPublication, error) {
 	var p SnapshotPublication
 	var raw []byte
-	e := row.Scan(&p.ID, &p.OperationID, &p.ProjectID, &p.SnapshotID, &p.NodeID, &p.Backend.ID, &p.Backend.ConfigSHA256, &p.Backend.Scope, &p.SourceManifestSHA256, &raw, &p.RemoteMiB, &p.StagingMiB, &p.State, &p.DispatchStartedAt, &p.CreatedAt, &p.CanceledAt, &p.CancelOperationID)
+	var format hostruntime.PublicationFormat
+	e := row.Scan(&p.ID, &p.OperationID, &p.ProjectID, &p.SnapshotID, &p.NodeID, &p.Backend.ID, &p.Backend.ConfigSHA256, &p.Backend.Scope, &p.SourceManifestSHA256, &raw, &p.RemoteMiB, &p.StagingMiB, &p.State, &p.DispatchStartedAt, &p.CreatedAt, &p.CanceledAt, &p.CancelOperationID, &format.Version, &format.Format, &format.EncoderProfile)
 	if e != nil {
 		return p, e
+	}
+	if format.Version != 1 || format.Format != "raw-zero-v1" || format.EncoderProfile != "" {
+		if !format.Valid() {
+			return SnapshotPublication{}, ErrConflict
+		}
+		p.PublicationFormat = &format
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
@@ -198,4 +207,33 @@ func (s *Store) ListPublications(ctx context.Context, actor, project string) ([]
 		return nil, ErrConflict
 	}
 	return out, tx.Commit()
+}
+
+func clonePublicationFormat(f *hostruntime.PublicationFormat) *hostruntime.PublicationFormat {
+	if f == nil {
+		return nil
+	}
+	v := *f
+	return &v
+}
+func samePublicationFormat(a, b *hostruntime.PublicationFormat) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// Fresh compressed work remains disabled until compatibility and process memory enforcement are qualified.
+func publicationFormatAdmission(f *hostruntime.PublicationFormat) error {
+	if f != nil {
+		return ErrNoCapacity
+	}
+	return nil
+}
+
+func publicationFormatColumns(f *hostruntime.PublicationFormat) (int, string, string) {
+	if f == nil {
+		return 1, "raw-zero-v1", ""
+	}
+	return f.Version, f.Format, f.EncoderProfile
 }

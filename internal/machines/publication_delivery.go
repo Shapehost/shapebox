@@ -87,13 +87,19 @@ func publicationCommand(ctx context.Context, tx *sql.Tx, p SnapshotPublication) 
 	if source.State != "ready" || source.Manifest == nil || source.ManifestSHA256 != p.SourceManifestSHA256 {
 		return z, ErrConflict
 	}
-	c := hostruntime.ExportCommand{Version: 1, PublicationID: p.ID, OperationID: p.OperationID, ProjectID: p.ProjectID, SnapshotID: p.SnapshotID, SnapshotManifestSHA256: p.SourceManifestSHA256, NodeID: p.NodeID, NodeGenerationSHA256: source.Command.SourceNodeGenerationSHA256, QualifiedProfileSHA256: source.Command.QualifiedProfileSHA256, BackendID: p.Backend.ID, BackendConfigSHA256: p.Backend.ConfigSHA256, BackendScope: p.Backend.Scope, Source: p.Source, StagingMiB: p.StagingMiB, RemoteMiB: p.RemoteMiB}
+	c := hostruntime.ExportCommand{Version: 1, PublicationFormat: clonePublicationFormat(p.PublicationFormat), PublicationID: p.ID, OperationID: p.OperationID, ProjectID: p.ProjectID, SnapshotID: p.SnapshotID, SnapshotManifestSHA256: p.SourceManifestSHA256, NodeID: p.NodeID, NodeGenerationSHA256: source.Command.SourceNodeGenerationSHA256, QualifiedProfileSHA256: source.Command.QualifiedProfileSHA256, BackendID: p.Backend.ID, BackendConfigSHA256: p.Backend.ConfigSHA256, BackendScope: p.Backend.Scope, Source: p.Source, StagingMiB: p.StagingMiB, RemoteMiB: p.RemoteMiB}
+	if p.PublicationFormat != nil {
+		c.Version = 2
+	}
 	if !c.Valid() {
 		return z, ErrConflict
 	}
 	return c, nil
 }
 func publicationFresh(ctx context.Context, tx *sql.Tx, p SnapshotPublication, backend PublicationBackend) error {
+	if e := publicationFormatAdmission(p.PublicationFormat); e != nil {
+		return e
+	}
 	if !backend.Enabled || !backend.valid() || backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
 		return ErrNoCapacity
 	}
@@ -150,7 +156,7 @@ func loadPublicationCommand(ctx context.Context, tx *sql.Tx, p SnapshotPublicati
 	if e != nil {
 		return c, e
 	}
-	if len(raw) > 65536 || json.Unmarshal(raw, &c) != nil || !c.Valid() || c.SHA256() != hash || c.PublicationID != p.ID || c.OperationID != p.OperationID || c.ProjectID != p.ProjectID || c.NodeID != p.NodeID || c.SnapshotID != p.SnapshotID || c.Source != p.Source || c.BackendID != p.Backend.ID || c.BackendConfigSHA256 != p.Backend.ConfigSHA256 || c.BackendScope != p.Backend.Scope || c.StagingMiB != p.StagingMiB || c.RemoteMiB != p.RemoteMiB {
+	if len(raw) > 65536 || json.Unmarshal(raw, &c) != nil || !c.Valid() || c.SHA256() != hash || c.PublicationID != p.ID || c.OperationID != p.OperationID || c.ProjectID != p.ProjectID || c.NodeID != p.NodeID || c.SnapshotID != p.SnapshotID || c.Source != p.Source || c.SnapshotManifestSHA256 != p.SourceManifestSHA256 || !samePublicationFormat(c.PublicationFormat, p.PublicationFormat) || c.BackendID != p.Backend.ID || c.BackendConfigSHA256 != p.Backend.ConfigSHA256 || c.BackendScope != p.Backend.Scope || c.StagingMiB != p.StagingMiB || c.RemoteMiB != p.RemoteMiB {
 		return hostruntime.ExportCommand{}, ErrConflict
 	}
 	return c, nil
