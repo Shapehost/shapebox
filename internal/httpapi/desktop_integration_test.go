@@ -126,8 +126,12 @@ func desktopTestBrowser(t *testing.T, c net.Conn) {
 	c.SetDeadline(time.Time{})
 }
 func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
-	for _, mode := range []string{"view", "control"} {
+	for _, mode := range []string{"view", "control", "control_delete"} {
 		t.Run(mode, func(t *testing.T) {
+			deleteMode := mode == "control_delete"
+			if deleteMode {
+				mode = "control"
+			}
 			f, machine, _ := terminalRunningFixture(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -233,12 +237,41 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Fatal("control input not forwarded")
 				}
-				principal, e := f.service.Authenticate(f.ctx, f.token)
-				if e != nil {
-					t.Fatal(e)
-				}
-				if _, e = f.db.ExecContext(f.ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, principal.SessionID); e != nil {
-					t.Fatal(e)
+				if deleteMode {
+					for _, tc := range []struct {
+						path, origin, csrf, media string
+						want                      int
+					}{
+						{path, f.server.URL, "", "application/json", 403},
+						{path, "https://foreign.example", auth.CSRF(f.token), "application/json", 403},
+						{path, f.server.URL, auth.CSRF(f.token), "text/plain", 415},
+						{"/v1/session", f.server.URL, auth.CSRF(f.token), "application/json", 405},
+						{path + "/tickets", f.server.URL, auth.CSRF(f.token), "application/json", 405},
+						{path, f.server.URL, auth.CSRF(f.token), "application/json", 200},
+					} {
+						req, _ := http.NewRequest(http.MethodDelete, f.server.URL+tc.path, nil)
+						req.Header.Set("Origin", tc.origin)
+						req.Header.Set("X-CSRF-Token", tc.csrf)
+						req.Header.Set("Content-Type", tc.media)
+						req.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+						resp, err := http.DefaultClient.Do(req)
+						if err != nil {
+							t.Fatal(err)
+						}
+						io.Copy(io.Discard, resp.Body)
+						resp.Body.Close()
+						if resp.StatusCode != tc.want {
+							t.Fatalf("DELETE %s got %d want %d", tc.path, resp.StatusCode, tc.want)
+						}
+					}
+				} else {
+					principal, e := f.service.Authenticate(f.ctx, f.token)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if _, e = f.db.ExecContext(f.ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, principal.SessionID); e != nil {
+						t.Fatal(e)
+					}
 				}
 			}
 			stream.SetReadDeadline(time.Now().Add(10 * time.Second))

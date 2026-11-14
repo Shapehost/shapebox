@@ -154,11 +154,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+	desktopParts, desktopResource := desktopPath(r.URL.Path)
+	desktopDelete := r.Method == http.MethodDelete && desktopResource && len(desktopParts) == 5 && desktopParts[4] != ""
+	mutation := r.Method == http.MethodPost || desktopDelete
+	if r.Method != http.MethodGet && r.Method != http.MethodPost && !desktopDelete {
 		failure(w, 405, "method_not_allowed")
 		return
 	}
-	if r.Method == http.MethodPost {
+	if mutation {
 		if r.Header.Get("Origin") != h.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			failure(w, 403, "invalid_origin")
 			return
@@ -214,7 +217,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		authError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost {
+	if mutation {
 		expected := auth.CSRF(token)
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(expected)) != 1 {
 			failure(w, 403, "invalid_csrf")
