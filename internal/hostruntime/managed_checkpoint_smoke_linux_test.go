@@ -1,0 +1,197 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"golang.org/x/sys/unix"
+)
+
+// This opt-in test owns one real VMM. Run only with the installed helper stopped.
+// Guest probes deliberately use the backend transport: this is not a signed
+// helper, CP dispatch, CLI or access-authority qualification.
+func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
+	profile := os.Getenv("AGENTS_CLOUD_MANAGED_CHECKPOINT_PROFILE")
+	if profile == "" {
+		t.Skip("requires explicit protected lab profile and stopped helper")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("root required")
+	}
+	parent := os.Getenv("AGENTS_CLOUD_MANAGED_CHECKPOINT_ROOT")
+	if !filepath.IsAbs(parent) || filepath.Clean(parent) != parent || trusted(parent, true) != nil {
+		t.Fatal("protected explicit test parent required")
+	}
+	st, err := os.Lstat(parent)
+	if err != nil || st.Mode().Perm() != 0700 {
+		t.Fatal("private test parent required")
+	}
+	p, err := LoadProfile(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := os.MkdirTemp(parent, "managed-checkpoint-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Journals and immutable artifacts intentionally remain for root inspection.
+	t.Logf("retained owned workspace: %s", work)
+	p.Workspace = work
+	p.PersistentNetworkMode = "isolated_no_nic"
+	p.RestrictedNetwork = false
+	p.networkWorkspace = ""
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	m, err := NewPersistentManager(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			if e := m.Close(); e != nil {
+				t.Errorf("runtime cleanup: %v", e)
+			}
+		}
+	}()
+	id, hash := strings.Repeat("a", 32), strings.Repeat("b", 64)
+	started, err := m.Start(ctx, id, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func(script string) string {
+		t.Helper()
+		b, ok := m.session.(guestExecBackend)
+		if !ok {
+			t.Fatal("missing guest exec backend")
+		}
+		probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
+		defer probeCancel()
+		r, e := b.Exec(probeCtx, guestprotocol.Request{Version: 1, ID: "checkpoint-probe", Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: []string{"/bin/sh", "-c", script}, TimeoutMS: 10000, MaxOutputBytes: 4096}})
+		if e != nil || r.Error != "" || r.Exec == nil {
+			t.Fatalf("guest probe: %v %s", e, r.Error)
+		}
+		if r.Exec.ExitCode != 0 || r.Exec.TimedOut || r.Exec.Canceled || r.Exec.Truncated {
+			t.Fatalf("guest probe failed: %+v", r.Exec)
+		}
+		return strings.TrimSpace(string(r.Exec.Stdout))
+	}
+	// The value lives in the shell variable, never restored from a file. /run is
+	// merely an observation surface. systemd owns the process after Exec returns.
+	probe(`test "$(stat -f -c %T /run)" = tmpfs && printf root-checkpoint > /checkpoint-root-marker && printf data-checkpoint > /data/checkpoint-data-marker && systemd-run --quiet --unit=checkpoint-counter /bin/sh -c 'n=100000; while :; do n=$((n+1)); printf "%s %s\n" "$$" "$n" > /run/checkpoint-counter.next; mv /run/checkpoint-counter.next /run/checkpoint-counter; sleep 0.1; done' && sync`)
+	type sample struct {
+		pid, ticks string
+		value      int64
+	}
+	sampleCounter := func() sample {
+		t.Helper()
+		out := probe(`set -- $(cat /run/checkpoint-counter); printf '%s %s ' "$1" "$2"; awk '{print $22}' /proc/$1/stat`)
+		f := strings.Fields(out)
+		if len(f) != 3 {
+			t.Fatalf("counter sample %q", out)
+		}
+		n, e := strconv.ParseInt(f[1], 10, 64)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return sample{f[0], f[2], n}
+	}
+	// Bounded initial readiness; absence is not a successful counter observation.
+	probe(`i=0; while [ ! -s /run/checkpoint-counter ]; do i=$((i+1)); [ "$i" -lt 50 ] || exit 1; sleep 0.1; done`)
+	before := sampleCounter()
+	compat, err := CurrentCheckpointCompatibility(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := m.session.(persistentCheckpointBackend)
+	sourceIdentity, err := backend.CheckpointRuntimeIdentity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldfd, err := unix.PidfdOpen(sourceIdentity.PID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(oldfd)
+	shape := p.RuntimeShape()
+	c := SuspendCommand{Version: 1, CheckpointID: strings.Repeat("c", 32), Source: checkpoint.Source{ProjectID: id, MachineID: id, Generation: 1, AssignmentID: id, AssignmentEpoch: 1, NodeID: "lab", NodeGenerationSHA256: hash, StartOperationID: id, StartCommandSHA256: hash, SuspendOperationID: strings.Repeat("d", 32), DiskOwnerOperationID: id, ArtifactPolicyID: "lab", NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(p), RuntimeProfileSHA256: shape.SHA256(), KernelSHA256: p.Kernel.SHA256, RootFSSHA256: p.RootFS.SHA256, DataDiskSHA256: p.DataDisk.SHA256, InitrdSHA256: profileInitrdHash(p), FirecrackerSHA256: p.Firecracker.SHA256, JailerSHA256: p.Jailer.SHA256, GuestBootID: started.GuestBootID}, Compatibility: compat, Resources: shape, IssuedAt: time.Now().UTC()}
+	suspended, err := m.Suspend(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = suspended.ValidateFor(c); err != nil {
+		t.Fatal(err)
+	}
+	polls := []unix.PollFd{{Fd: int32(oldfd), Events: unix.POLLIN}}
+	if n, e := unix.Poll(polls, 0); e != nil || n != 1 || polls[0].Revents&unix.POLLIN == 0 {
+		t.Fatal("source not exited before resume", e)
+	}
+	if suspended.SourceExit.Runtime != sourceIdentity {
+		t.Fatal("source exit identity mismatch")
+	}
+	store, err := checkpoint.Open(filepath.Join(work, "checkpoint-artifacts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err = store.Verify(ctx, c.CheckpointID, suspended.Manifest.SHA256()); err != nil {
+		t.Fatal(err)
+	}
+	r := ResumeCommand{Version: 1, ProfileSHA256: profileHash(p), Manifest: suspended.Manifest, ManifestSHA256: suspended.Manifest.SHA256(), Identity: checkpoint.ResumeIdentity{OperationID: strings.Repeat("f", 32), MachineGeneration: 2, AssignmentID: strings.Repeat("e", 32), AssignmentEpoch: 1, NodeGenerationSHA256: hash}, CurrentCompatibility: compat, IssuedAt: time.Now().UTC()}
+	resumed, err := m.Resume(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = resumed.ValidateFor(r); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Status.GuestBootID != started.GuestBootID {
+		t.Fatal("guest cold booted")
+	}
+	after := sampleCounter()
+	deadline := time.Now().Add(5 * time.Second)
+	for after.value <= before.value && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		after = sampleCounter()
+	}
+	if after.pid != before.pid || after.ticks != before.ticks || after.value <= before.value {
+		t.Fatalf("RAM process continuity failed: %+v -> %+v", before, after)
+	}
+	if probe(`cat /checkpoint-root-marker; printf '\n'; cat /data/checkpoint-data-marker`) != "root-checkpoint\ndata-checkpoint" {
+		t.Fatal("disk markers differ")
+	}
+	replay, err := m.Resume(ctx, r)
+	if err != nil || replay.Runtime != resumed.Runtime || replay.CompletedAt != resumed.CompletedAt {
+		t.Fatal("resume replay changed runtime", err)
+	}
+	if _, err = store.Verify(ctx, c.CheckpointID, r.ManifestSHA256); err != nil {
+		t.Fatal("live backing changed", err)
+	}
+	newfd, err := unix.PidfdOpen(resumed.Runtime.PID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(newfd)
+	if err = m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	polls = []unix.PollFd{{Fd: int32(newfd), Events: unix.POLLIN}}
+	if n, e := unix.Poll(polls, 0); e != nil || n != 1 || polls[0].Revents&unix.POLLIN == 0 {
+		t.Fatal("resumed runtime remains", e)
+	}
+	if _, err = store.Verify(context.Background(), c.CheckpointID, r.ManifestSHA256); err != nil {
+		t.Fatal("retained checkpoint changed", err)
+	}
+	t.Log(fmt.Sprintf("manager RAM continuity passed: guest_pid=%s before=%d after=%d; artifacts retained, CP/helper/CLI not exercised", before.pid, before.value, after.value))
+}
