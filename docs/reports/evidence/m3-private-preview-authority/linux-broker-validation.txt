@@ -1,0 +1,20 @@
+=== RUN   TestBrokerDedicatedDiscoveryAndPeerDisconnect
+--- PASS: TestBrokerDedicatedDiscoveryAndPeerDisconnect (0.00s)
+=== RUN   TestDataNonceExactScopeOneUseAndCleanup
+--- PASS: TestDataNonceExactScopeOneUseAndCleanup (0.00s)
+=== RUN   TestCopyCancellationJoinsBlockedDirections
+--- PASS: TestCopyCancellationJoinsBlockedDirections (0.00s)
+=== RUN   TestStreamPacingBurstRateAndCancellation
+--- PASS: TestStreamPacingBurstRateAndCancellation (0.13s)
+=== RUN   TestBinaryStreamRejectsTextAndOversizedMessages
+=== RUN   TestBinaryStreamRejectsTextAndOversizedMessages/text
+=== RUN   TestBinaryStreamRejectsTextAndOversizedMessages/oversized
+--- PASS: TestBinaryStreamRejectsTextAndOversizedMessages (0.00s)
+    --- PASS: TestBinaryStreamRejectsTextAndOversizedMessages/text (0.00s)
+    --- PASS: TestBinaryStreamRejectsTextAndOversizedMessages/oversized (0.00s)
+=== RUN   TestRequestCanonicalPurposeAndExactAck
+--- PASS: TestRequestCanonicalPurposeAndExactAck (0.00s)
+=== RUN   TestLatePairDeliveryAfterCleanupIsClosed
+--- PASS: TestLatePairDeliveryAfterCleanupIsClosed (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/previewrelay	1.147s
