@@ -52,6 +52,8 @@ func checkpointManagerFixture(t *testing.T) (*PersistentManager, SuspendCommand,
 	t.Cleanup(func() { lock.Close() })
 	c.Source.ProfileSHA256 = profileHash(p)
 	r.ProfileSHA256 = profileHash(p)
+	r.Manifest.Source = c.ManifestSource()
+	r.ManifestSHA256 = r.Manifest.SHA256()
 	m := &PersistentManager{ctx: context.Background(), p: p, lock: lock, session: b, active: PersistentStatus{State: "running", OperationID: c.Source.StartOperationID, CommandSHA256: c.Source.StartCommandSHA256, GuestBootID: c.Source.GuestBootID}}
 	return m, c, r, b
 }
@@ -145,5 +147,57 @@ func TestCheckpointManagerResumeWithoutSuspendReceiptNeverClaims(t *testing.T) {
 	}
 	if _, e := os.Stat(filepath.Join(m.p.Workspace, "checkpoint-artifacts")); !os.IsNotExist(e) {
 		t.Fatal("missing source receipt created artifact or claim state", e)
+	}
+}
+
+// Shutdown is allowed to stop the exact owned backend but cannot convert an
+// uncertain checkpoint into ordinary stopped lineage or release the lock.
+type checkpointFenceBackend struct {
+	forbiddenCheckpointBackend
+	stops     int
+	stopError error
+}
+
+func (b *checkpointFenceBackend) Stop() error { b.stops++; return b.stopError }
+func TestCheckpointManagerUncertainShutdownPreservesFence(t *testing.T) {
+	for _, failStop := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stopped", true: "stop failed"}[failStop], func(t *testing.T) {
+			m, c, _, _ := checkpointManagerFixture(t)
+			b := &checkpointFenceBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}}
+			if failStop {
+				b.stopError = errors.New("owned stop failed")
+			}
+			m.session = b
+			m.active.State = "suspending"
+			dir, e := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
+			if e != nil {
+				t.Fatal(e)
+			}
+			name := filepath.Join(dir, c.Source.SuspendOperationID+".suspend-intent.json")
+			if e = writeExclusive(dir, filepath.Base(name), c); e != nil {
+				t.Fatal(e)
+			}
+			before, e := os.ReadFile(name)
+			if e != nil {
+				t.Fatal(e)
+			}
+			e = m.stopLocked()
+			if !errors.Is(e, ErrRecoveryRequired) || b.stops != 1 || b.calls != 0 {
+				t.Fatal("uncertain stop", e)
+			}
+			after, readErr := os.ReadFile(name)
+			if readErr != nil || string(before) != string(after) || m.lock == nil {
+				t.Fatal("intent or ownership lost", readErr)
+			}
+			if failStop && m.session == nil || !failStop && m.session != nil {
+				t.Fatal("wrong process ownership retention")
+			}
+			if _, e = os.Stat(filepath.Join(m.p.Workspace, "persistent")); !os.IsNotExist(e) {
+				t.Fatal("ordinary stopped lineage fabricated", e)
+			}
+			if m.active.State != "suspending" {
+				t.Fatal("uncertainty promoted to terminal state")
+			}
+		})
 	}
 }
