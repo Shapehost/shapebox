@@ -1,10 +1,11 @@
 # M3 file-stream fault acceptance — 14 November 2026
 
-Runtime attempt 1 is active at source `bfe58be` on
-`codex/file-stream-faults`, based on `fe2f099`. Source validation passed as recorded
-below; no new runtime outcome is claimed. The preceding bounded
-[browser](m3-file-stream-ui-2026-11-14.md) and
-[CLI](m3-file-stream-transport-2026-11-14.md) passes remain separate evidence.
+Bounded fault acceptance passed `service-split-cbac2a138f0a` in 503.707467
+seconds at source `bfe58be`: `passed:true`, `cleanup_verified:true`. All 857 source
+entries were reverified, forwarding returned to 0, and no owned network namespaces
+remained. The current parent containers, services and firewall matched the actual
+before-run snapshot. Prior browser/CLI evidence remains separate; full M3-02 and
+M0–M7 are not declared complete.
 
 The current slice targets active authorization revocation and a lost Commit reply
 through the real installed guest path. It advances the original plan's file
@@ -50,7 +51,7 @@ all membership revocation paths.
 
 ## Validation ledger
 
-Implemented source `bfe58be` is running in attempt 1. Local fixture/mode checks
+Implemented source `bfe58be` completed the passing attempt below. Local fixture/mode checks
 passed five tests in 0.220 seconds. Actual Linux race validation of the
 `./scripts/lab/file-stream-fault-client` package passed in 1.017 seconds;
 [build evidence](evidence/m3-file-stream-faults/linux-build.txt) records helper
@@ -60,7 +61,7 @@ The original delivery manifest SHA-256 is
 The [archived source inventory](evidence/m3-file-stream-faults/attempt1-source-manifest.json)
 contains 857 entries; its serialized SHA-256 is `0cf4f86ab6430b9d91f107524aacf61ba19d12515a193074fc70d856630f5fe5`.
 The [parent baseline](evidence/m3-file-stream-faults/parent-before.json) is archived.
-No live fault, final cleanup or after-run preservation result is yet claimed.
+The final live outcome and preservation evidence are recorded below.
 Failures will remain in the ledger even if later maintenance recovery succeeds.
 Evidence archives must contain only sanitized metadata, digests, receipts and
 logs, never credential-bearing handoffs or payload files.
@@ -90,3 +91,26 @@ Two local parser invocations returned exit 2 with the isolated-mode error before
 any host work: the fault flag alone, and the fresh-runtime fault invocation
 combined with `--browser-file-stream`. These are argument-guard checks, not a
 runtime or full fixture test pass.
+
+## Actual fault acceptance
+
+[Final evidence](evidence/m3-file-stream-faults/final-evidence.json) records run
+`service-split-cbac2a138f0a`, 503.707467 seconds, with normal cleanup and both fault
+cases complete. Session revocation occurred after 4063232 payload bytes; the
+transfer failed 2.931758556 seconds later. The revoked session was denied,
+system-owned historical Release was verified, guest payload was absent, and the
+independent control session remained usable.
+
+The lost-Commit case deliberately did not read the reply. Recovery returned the
+exact same committed receipt and independent guest hashing verified the file.
+These observations qualify this injected reply-loss case, not arbitrary process
+crash windows or membership-removal revocation.
+
+The normalized final source manifest SHA-256 remained
+`9ea6d0a12cd99a85f404f3bcc6e45ce8fca94354f5e4a193070ea3ec57c9c809`, with 857 entries
+reverified. Forwarding was `0` and the network-namespace listing was empty.
+[Before](evidence/m3-file-stream-faults/parent-before.json) and
+[after](evidence/m3-file-stream-faults/parent-after.json) actual container/service
+lists and firewall digests compare equal in all three fields
+([comparison](evidence/m3-file-stream-faults/parent-comparison.json)). Historical
+embedded baseline booleans were not used to establish this interval's result.
