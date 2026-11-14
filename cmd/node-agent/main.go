@@ -166,6 +166,7 @@ func run(args []string) error {
 		return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
 	})
 	client.SetFileStreamHelpers(nodeclient.FileStreamHelpers{Discover: localhelper.FileStreamDiscover, Control: localhelper.FileStreamControl, Open: localhelper.FileStreamOpen, Renew: localhelper.FileStreamRenew})
+	client.SetPreviewHelpers(nodeclient.PreviewHelpers{Discover: localhelper.PreviewDiscover, Open: localhelper.PreviewOpen, Renew: localhelper.PreviewRenew})
 	client.SetDesktopHelpers(nodeclient.DesktopHelpers{Discover: localhelper.DesktopDiscover, Open: localhelper.DesktopOpen, Renew: localhelper.DesktopRenew})
 	client.SetRuntimePTY(func(ctx context.Context, path string, q guestpty.Request, g executiongrant.Grant) (guestpty.Result, error) {
 		return localhelper.RuntimePTY(ctx, path, localhelper.RuntimePTYRequest{Request: q, Grant: g})
@@ -282,6 +283,15 @@ func run(args []string) error {
 		go func() {
 			defer close(workerDone)
 			client.RunFileStreamRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "File stream relay unavailable; reconnecting without replay") })
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.PreviewRelay {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunPreviewRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "Preview relay unavailable; reconnecting without replay") })
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
