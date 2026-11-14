@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"golang.org/x/sys/unix"
 )
 
@@ -157,7 +159,17 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	defer clear(keyDER)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	defer clear(keyPEM)
-	cfg := config.Config{Listen: "0.0.0.0:8443", ExternalOrigin: "https://localhost:" + strconv.Itoa(port), DatabaseURLFile: "/run/agents-cloud/database-url", TLSCertFile: "/run/agents-cloud/tls.crt", TLSKeyFile: "/run/agents-cloud/tls.key"}
+	caCert, caKey, e := nodepki.GenerateCA()
+	if e != nil {
+		return e
+	}
+	defer clear(caKey)
+	executionKey, e := executiongrant.GenerateKey()
+	if e != nil {
+		return e
+	}
+	defer clear(executionKey)
+	cfg := config.Config{NodeCACertFile: "/run/agents-cloud/node-ca.crt", NodeCAKeyFile: "/run/agents-cloud/node-ca.key", ExecutionSigningKeyFile: "/run/agents-cloud/execution.key", Listen: "0.0.0.0:8443", ExternalOrigin: "https://localhost:" + strconv.Itoa(port), DatabaseURLFile: "/run/agents-cloud/database-url", TLSCertFile: "/run/agents-cloud/tls.crt", TLSKeyFile: "/run/agents-cloud/tls.key"}
 	if e = cfg.Validate(); e != nil {
 		return e
 	}
@@ -169,7 +181,7 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	for _, item := range []struct {
 		name string
 		b    []byte
-	}{{"config.json", append(raw, '\n')}, {"database-url", []byte(dsn.String() + "\n")}, {"tls.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, {"tls.key", keyPEM}} {
+	}{{"config.json", append(raw, '\n')}, {"database-url", []byte(dsn.String() + "\n")}, {"tls.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, {"tls.key", keyPEM}, {"node-ca.crt", caCert}, {"node-ca.key", caKey}, {"execution.key", executionKey}} {
 		if e = ctx.Err(); e != nil {
 			return e
 		}

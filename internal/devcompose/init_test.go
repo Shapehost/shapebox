@@ -2,12 +2,16 @@ package devcompose
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -60,6 +64,28 @@ func TestInitializeProtectedConfigTLSAndSeparatePassword(t *testing.T) {
 	if !ok || password != string(pass) || len(pass) != 43 || u.Host != "postgres:5432" || u.Path != "/agents_cloud" || u.User.Username() != "agents_cloud" || u.RawQuery != "sslmode=disable" {
 		t.Fatal("DSN/password binding")
 	}
+	if c.NodeCACertFile != "/run/agents-cloud/node-ca.crt" || c.NodeCAKeyFile != "/run/agents-cloud/node-ca.key" || c.ExecutionSigningKeyFile != "/run/agents-cloud/execution.key" {
+		t.Fatal("authority paths")
+	}
+	if _, e := nodepki.LoadIssuer(read("node-ca.crt"), read("node-ca.key")); e != nil {
+		t.Fatal("invalid node issuer", e)
+	}
+	signer, e := executiongrant.NewSigner(read("execution.key"))
+	if e != nil {
+		t.Fatal("invalid execution key", e)
+	}
+	caBlock, _ := pem.Decode(read("node-ca.crt"))
+	if caBlock == nil {
+		t.Fatal("CA PEM")
+	}
+	ca, e := x509.ParseCertificate(caBlock.Bytes)
+	if e != nil {
+		t.Fatal(e)
+	}
+	caPublic, ok := ca.PublicKey.(ed25519.PublicKey)
+	if !ok || base64.RawURLEncoding.EncodeToString(caPublic) == signer.PublicKey() {
+		t.Fatal("node CA and execution authority are not separate")
+	}
 	pair, e := tls.X509KeyPair(read("tls.crt"), read("tls.key"))
 	if e != nil {
 		t.Fatal(e)
@@ -80,7 +106,7 @@ func TestInitializeProtectedConfigTLSAndSeparatePassword(t *testing.T) {
 	if block == nil || block.Type != "PRIVATE KEY" {
 		t.Fatal("key encoding")
 	}
-	for _, name := range []string{"config.json", "database-url", "tls.crt", "tls.key", "initialized.json"} {
+	for _, name := range []string{"config.json", "database-url", "tls.crt", "tls.key", "node-ca.crt", "node-ca.key", "execution.key", "initialized.json"} {
 		st, e := os.Stat(filepath.Join(a, name))
 		if e != nil || st.Mode().Perm() != 0600 {
 			t.Fatal("nonprivate config", name, e)
