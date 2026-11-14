@@ -187,7 +187,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e != nil {
 		return result, e
 	}
-	if e = os.Mkdir(journal, 0700); e != nil {
+	if e = mkdirOwned(journal, 0700); e != nil {
 		return result, e
 	}
 	if e = syncDir(filepath.Dir(journal)); e != nil {
@@ -208,7 +208,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 		path string
 		mode os.FileMode
 	}{{releaseRoot, 0755}, {releaseRoot + "/releases", 0755}, {releaseRoot + "/releases/" + p.Agent.SHA256, 0755}, {configRoot, 0700}, {state, 0700}, {"/var/lib/agents-cloud-node", 0700}} {
-		if e = os.Mkdir(dir.path, dir.mode); e != nil {
+		if e = mkdirOwned(dir.path, dir.mode); e != nil {
 			return result, e
 		}
 		if e = os.Chown(dir.path, 0, 0); e != nil {

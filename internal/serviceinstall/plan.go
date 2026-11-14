@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -332,13 +333,18 @@ func exclusive(path string, b []byte, mode os.FileMode) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("absolute clean destination required")
 	}
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		return e
 	}
 	if n, err := f.Write(b); err != nil || n != len(b) {
 		f.Close()
 		return errors.New("incomplete durable write")
+	}
+	// Apply the intended mode to the newly created descriptor, independent of umask.
+	if e = f.Chmod(mode); e != nil {
+		f.Close()
+		return e
 	}
 	if e = f.Sync(); e != nil {
 		f.Close()
@@ -349,6 +355,35 @@ func exclusive(path string, b []byte, mode os.FileMode) error {
 	}
 	return syncDir(filepath.Dir(path))
 }
+
+// mkdirOwned never adopts an existing directory. Permissions are set on the
+// newly created directory descriptor rather than a potentially replaced path.
+func mkdirOwned(path string, mode os.FileMode) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("absolute clean destination required")
+	}
+	if e := os.Mkdir(path, 0700); e != nil {
+		return e
+	}
+	before, e := os.Lstat(path)
+	if e != nil || !before.IsDir() {
+		return errors.New("new directory unavailable")
+	}
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	after, e := f.Stat()
+	if e != nil || !os.SameFile(before, after) {
+		return errors.New("new directory identity changed")
+	}
+	if e = f.Chmod(mode); e != nil {
+		return e
+	}
+	return f.Sync()
+}
+
 func syncDir(path string) error {
 	f, e := os.Open(path)
 	if e != nil {
