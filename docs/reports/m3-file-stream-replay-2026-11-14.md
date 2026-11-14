@@ -29,7 +29,7 @@ released receipt and staging reuse, cold/lifecycle compatibility, normal final
 cleanup, source/binary identity and current parent/network preservation. No
 credential-bearing handoffs or payloads belong in the evidence archive.
 
-## Integration review and pending validation
+## Historical integration review and source validation
 
 Read-only review of `eb97e8ab9c64b835229338ffeb91657a9d5582e3` found no blocking
 wiring issue. `--file-stream-replay` requires isolated fresh runtime installation,
@@ -40,9 +40,7 @@ slot. Its default arguments preserve existing modes.
 
 The node-owned Go replay client and CP-owned Python fixture reached reviewed
 source `a15d66e`. Native helper race checks passed in 1.320 seconds; vet and Linux
-cross-build passed, along with seven Python fixture/mode tests. Actual Linux source checks subsequently passed as recorded below. Stream interruption, replay and cleanup still
-require runtime evidence; no runtime acceptance is inferred from these checks. Root remains the sole remote executor;
-this worktree must not mutate the currently running retention environment.
+cross-build passed, along with seven Python fixture/mode tests. Actual Linux source checks subsequently passed as recorded below. These source checks preceded the runtime acceptance recorded in this report. Root was the sole remote executor; development remained isolated from the retention run that was active at the time.
 
 ## Remaining gates
 
