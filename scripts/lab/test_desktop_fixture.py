@@ -26,15 +26,15 @@ class DesktopFixtureTests(unittest.TestCase):
                     if changed=='false':value['checks']['viewer_input_refused']=False
                     return value
                 with mock.patch.object(fixture,'_read_private',side_effect=receipt):
-                    if changed=='none':fixture.browser_hold(work,'https://127.0.0.1:1234','private','a'*32,'b'*32,'initial',progress,time.monotonic()+10)
+                    if changed=='none':fixture.browser_hold(work,'https://127.0.0.1:1234','private','a'*32,'b'*32,'initial',progress,time.monotonic()+10,{'relay_ip':'192.0.2.2','relay_port':1234})
                     else:
-                        with self.assertRaisesRegex(RuntimeError,'Invalid desktop browser receipt'):fixture.browser_hold(work,'https://127.0.0.1:1234','private','a'*32,'b'*32,'initial',progress,time.monotonic()+10)
+                        with self.assertRaisesRegex(RuntimeError,'Invalid desktop browser receipt'):fixture.browser_hold(work,'https://127.0.0.1:1234','private','a'*32,'b'*32,'initial',progress,time.monotonic()+10,{'relay_ip':'192.0.2.2','relay_port':1234})
                 self.assertFalse((work/'desktop-browser-connection.json').exists())
                 self.assertEqual('browser' in progress,changed=='none')
     def test_timeout_never_counts_as_browser_proof_and_removes_credentials(self):
         with tempfile.TemporaryDirectory() as temporary:
             work=Path(temporary);progress={}
-            with self.assertRaisesRegex(RuntimeError,'timed out'):fixture.browser_hold(work,'https://127.0.0.1:1234','private','a'*32,'b'*32,'initial',progress,time.monotonic()-1)
+            with self.assertRaisesRegex(RuntimeError,'timed out'):fixture.browser_hold(work,'https://127.0.0.1:1234','private','a'*32,'b'*32,'initial',progress,time.monotonic()-1,{'relay_ip':'192.0.2.2','relay_port':1234})
             self.assertNotIn('browser',progress);self.assertFalse((work/'desktop-browser-connection.json').exists())
     def test_phase_specific_lifecycle_proof(self):
         self.assertIn('reconnected_stream_active',fixture.browser_checks('initial'))
@@ -48,5 +48,39 @@ class DesktopFixtureTests(unittest.TestCase):
         import service_split_smoke as harness
         with mock.patch('sys.argv',['fixture','--desktop-candidate','/candidate','--runtime-install-policy']),mock.patch.object(harness.os,'geteuid',return_value=1):
             with self.assertRaisesRegex(RuntimeError,'Wrong host or user'):harness.main()
+
+class DesktopRelayTests(unittest.TestCase):
+    def test_single_relay_spans_both_phases_and_closes_on_failure(self):
+        for fail in (False,True):
+            events=[];progress={}
+            class Relay:
+                port=4321
+                def __init__(self,*args,**kwargs):
+                    events.append(('open',args,kwargs))
+                def close(self):events.append(('close',))
+            with mock.patch.object(fixture,'_route',return_value=('192.0.2.2','192.0.2.1')),mock.patch.object(fixture,'_Relay',Relay):
+                try:
+                    with fixture.browser_relay('https://127.0.0.1:1234',progress) as endpoint:
+                        events.append(('initial',endpoint.copy()))
+                        events.append(('stop-start',))
+                        self.assertFalse(progress['relay_closed'])
+                        events.append(('cold_restart',endpoint.copy()))
+                        if fail:raise RuntimeError('phase failed')
+                except RuntimeError:
+                    self.assertTrue(fail)
+            self.assertEqual([e[0] for e in events],['open','initial','stop-start','cold_restart','close'])
+            self.assertEqual(events[1][1],events[3][1])
+            self.assertEqual(events[0][2],dict(idle_seconds=90,max_bytes=256<<20,lifetime_seconds=1200))
+            self.assertTrue(progress['relay_closed'])
+    def test_relay_bounds_preserve_defaults_and_refuse_invalid_before_socket(self):
+        import browser_machine_fixture as browser
+        with mock.patch.object(browser.socket,'socket') as socket,mock.patch.object(browser.threading,'Thread'):
+            socket.return_value.getsockname.return_value=('192.0.2.2',1234)
+            relay=browser._Relay('192.0.2.2','192.0.2.1',('127.0.0.1',1234))
+            self.assertEqual((relay.idle_seconds,relay.max_bytes,relay.lifetime_seconds),(30,64<<20,300))
+        for options in ({'idle_seconds':0},{'idle_seconds':91},{'idle_seconds':True},{'max_bytes':0},{'max_bytes':(256<<20)+1},{'lifetime_seconds':1201},{'lifetime_seconds':29}):
+            with mock.patch.object(browser.socket,'socket') as socket:
+                with self.assertRaisesRegex(RuntimeError,'bounds'):browser._Relay('192.0.2.2','192.0.2.1',('127.0.0.1',1234),**options)
+                socket.assert_not_called()
 
 if __name__=='__main__':unittest.main()

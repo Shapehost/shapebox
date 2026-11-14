@@ -67,7 +67,9 @@ def _route():
 
 
 class _Relay:
-    def __init__(self, source, gateway, target):
+    def __init__(self, source, gateway, target, *, idle_seconds=30, max_bytes=64*1024*1024, lifetime_seconds=300):
+        _require(type(idle_seconds) is int and 0 < idle_seconds <= 90 and type(max_bytes) is int and 0 < max_bytes <= 256*1024*1024 and type(lifetime_seconds) is int and idle_seconds <= lifetime_seconds <= 1200, 'Invalid browser relay bounds')
+        self.idle_seconds, self.max_bytes, self.lifetime_seconds = idle_seconds, max_bytes, lifetime_seconds
         self.gateway, self.target = gateway, target
         self.stop = threading.Event()
         self.guard = threading.Lock()
@@ -108,7 +110,7 @@ class _Relay:
                 self.clients.add(upstream)
             client.settimeout(5)
             upstream.settimeout(5)
-            deadline, idle = time.monotonic() + 300, time.monotonic() + 30
+            deadline, idle = time.monotonic() + self.lifetime_seconds, time.monotonic() + self.idle_seconds
             transferred = 0
             while not self.stop.is_set() and time.monotonic() < min(deadline, idle):
                 ready, _, _ = select.select([client, upstream], [], [], .25)
@@ -117,10 +119,10 @@ class _Relay:
                     if not data:
                         return
                     transferred += len(data)
-                    if transferred > 64 * 1024 * 1024:
+                    if transferred > self.max_bytes:
                         return
                     (upstream if source is client else client).sendall(data)
-                    idle = time.monotonic() + 30
+                    idle = time.monotonic() + self.idle_seconds
         except OSError:
             pass
         finally:

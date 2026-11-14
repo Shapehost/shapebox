@@ -1,4 +1,6 @@
 """Fresh desktop candidate acceptance; browser proof is an explicit external receipt."""
+from contextlib import contextmanager
+import ipaddress
 import base64
 import hashlib
 import json
@@ -11,7 +13,7 @@ import subprocess
 import time
 from urllib.parse import urlsplit
 from linux_product_fixture import check,digest
-from browser_machine_fixture import _read_private,_write_private
+from browser_machine_fixture import _read_private,_write_private,_route,_Relay
 
 SHAPE=dict(version=1,vcpus=2,memory_mib=2048,overhead_mib=512,disk_mib=6144,snapshot_mib=6144,pids_max=256)
 SHAPE_SHA=hashlib.sha256(json.dumps(SHAPE,separators=(',',':')).encode()).hexdigest()
@@ -57,13 +59,31 @@ def prepare(fixture,directory):
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA,'firefox_version':'160.0'}
 
-def browser_hold(work,origin,password,project,machine,phase,progress,deadline):
+@contextmanager
+def browser_relay(origin,progress):
+    parsed=urlsplit(origin)
+    check(parsed.scheme=='https' and parsed.hostname in ('127.0.0.1','localhost') and parsed.port and not parsed.username and not parsed.password and parsed.path in ('','/') and not parsed.query and not parsed.fragment,'Desktop browser requires loopback TLS')
+    source,gateway=_route()
+    relay=_Relay(source,gateway,('127.0.0.1',parsed.port),idle_seconds=90,max_bytes=256<<20,lifetime_seconds=1200)
+    progress['relay_closed']=False
+    try:
+        yield {'relay_ip':source,'relay_port':relay.port}
+    finally:
+        try:
+            relay.close()
+            progress['relay_closed']=True
+        except BaseException:
+            progress['completed']=False
+            raise
+
+def browser_hold(work,origin,password,project,machine,phase,progress,deadline,relay=None):
     parsed=urlsplit(origin);check(parsed.scheme=='https' and parsed.hostname in ('127.0.0.1','localhost') and parsed.port and not parsed.username and not parsed.query and not parsed.fragment,'Desktop browser requires loopback TLS')
     info=work.lstat();check(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode)==0o700 and info.st_uid==os.geteuid(),'Unsafe browser workdir')
+    check(isinstance(relay,dict) and set(relay)=={'relay_ip','relay_port'} and type(relay['relay_port']) is int and 0<relay['relay_port']<=65535 and not ipaddress.IPv4Address(relay['relay_ip']).is_loopback,'Desktop parent relay missing')
     required=browser_checks(phase)
     token=secrets.token_hex(16);connection=work/'desktop-browser-connection.json';done=work/('desktop-browser-'+phase+'-done.json')
     check(not connection.exists() and not done.exists(),'Desktop browser files already exist')
-    _write_private(connection,{'origin':origin,'email':'node-lab@example.test','password':password,'project_id':project,'machine_id':machine,'phase':phase,'receipt_id':token,'viewer_email':'desktop-viewer@example.test','required_checks':sorted(required),'completion_file':str(done),'tunnel_required':True})
+    _write_private(connection,{'origin':origin,'email':'node-lab@example.test','password':password,'project_id':project,'machine_id':machine,'phase':phase,'receipt_id':token,'viewer_email':'desktop-viewer@example.test','required_checks':sorted(required),'completion_file':str(done),'tunnel_required':True,**relay})
     progress.update(stage='awaiting_browser_'+phase,browser_receipt_pending=True)
     hold_end=min(deadline,time.monotonic()+1200)
     try:
@@ -107,17 +127,18 @@ def run(*,work,fixture,provenance,request,command,vmctl,origin,password,ca_file,
     check(execute(['/opt/firefox/firefox','--version']).strip()=='Mozilla Firefox 160.0','Desktop browser version differs')
     marker=secrets.token_hex(16);execute(['/bin/sh','-c',"set -eu; systemctl is-active --quiet guest-desktop.service; printf '%s' '"+marker+"' > /data/home/desktop/acceptance-marker; chown 1000:1000 /data/home/desktop/acceptance-marker; chmod 600 /data/home/desktop/acceptance-marker"])
     viewer=secrets.token_hex(16);sql("INSERT INTO auth_users(id,email,password_hash) SELECT '"+viewer+"','desktop-viewer@example.test',password_hash FROM auth_users WHERE email='node-lab@example.test'; INSERT INTO project_memberships(project_id,user_id,role) VALUES('"+project+"','"+viewer+"','viewer')")
-    browser_hold(work,origin,password,project,mid,'initial',progress,deadline)
-    # Browser driver launches Firefox normally. Require a real nonroot content
-    # process with seccomp filtering; do not infer sandboxing from command flags.
-    sandbox=execute(['/bin/sh','-c',"set -eu; found=0; for p in /proc/[0-9]*; do test -r \"$p/cmdline\" || continue; tr '\\000' ' ' < \"$p/cmdline\" | grep -q -- '-contentproc' || continue; grep -q '^Uid:[[:space:]]*1000[[:space:]]' \"$p/status\" || continue; grep -q '^Seccomp:[[:space:]]*2$' \"$p/status\" || continue; found=1; done; test \"$found\" = 1; printf 'nonroot-content-seccomp2\\n'"])
-    check(sandbox.strip()=='nonroot-content-seccomp2','Browser sandbox evidence missing');progress['browser_sandbox']='nonroot_content_process_seccomp2'
-    check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Desktop stop rejected');wait(lambda:state('stopped'),'Desktop did not stop')
-    check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Desktop restart rejected');second=wait(lambda:state('running'),'Desktop did not restart');check(second['generation']>first['generation'],'Desktop incarnation unchanged')
-    check(execute(['/bin/cat','/data/home/desktop/acceptance-marker'])==marker,'Desktop home marker lost')
-    browser_hold(work,origin,password,project,mid,'cold_restart',progress,deadline)
-    check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Desktop deletion rejected');wait(lambda:state('deleted'),'Desktop not deleted')
-    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'desktop reservation retained'; END IF; END $$")
-    check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Desktop source mutated')
-    progress.update(completed=True,stage='complete',home_persisted=True,reservations_released=True,source_images_unchanged=True,first_generation=first['generation'],second_generation=second['generation'])
-    return progress
+    with browser_relay(origin,progress) as relay:
+        browser_hold(work,origin,password,project,mid,'initial',progress,deadline,relay)
+        # Browser driver launches Firefox normally. Require a real nonroot content
+        # process with seccomp filtering; do not infer sandboxing from command flags.
+        sandbox=execute(['/bin/sh','-c',"set -eu; found=0; for p in /proc/[0-9]*; do test -r \"$p/cmdline\" || continue; tr '\\000' ' ' < \"$p/cmdline\" | grep -q -- '-contentproc' || continue; grep -q '^Uid:[[:space:]]*1000[[:space:]]' \"$p/status\" || continue; grep -q '^Seccomp:[[:space:]]*2$' \"$p/status\" || continue; found=1; done; test \"$found\" = 1; printf 'nonroot-content-seccomp2\\n'"])
+        check(sandbox.strip()=='nonroot-content-seccomp2','Browser sandbox evidence missing');progress['browser_sandbox']='nonroot_content_process_seccomp2'
+        check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Desktop stop rejected');wait(lambda:state('stopped'),'Desktop did not stop')
+        check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Desktop restart rejected');second=wait(lambda:state('running'),'Desktop did not restart');check(second['generation']>first['generation'],'Desktop incarnation unchanged')
+        check(execute(['/bin/cat','/data/home/desktop/acceptance-marker'])==marker,'Desktop home marker lost')
+        browser_hold(work,origin,password,project,mid,'cold_restart',progress,deadline,relay)
+        check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Desktop deletion rejected');wait(lambda:state('deleted'),'Desktop not deleted')
+        sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'desktop reservation retained'; END IF; END $$")
+        check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Desktop source mutated')
+        progress.update(completed=True,stage='complete',home_persisted=True,reservations_released=True,source_images_unchanged=True,first_generation=first['generation'],second_generation=second['generation'])
+        return progress

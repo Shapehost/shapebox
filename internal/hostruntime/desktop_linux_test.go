@@ -29,7 +29,7 @@ func TestDesktopTransportFixedPortAndBufferedBytes(t *testing.T) {
 					return
 				}
 				defer c.Close()
-				var request [12]byte
+				var request [len("CONNECT 1025\n")]byte
 				_, e = io.ReadFull(c, request[:])
 				if e == nil && string(request[:]) != "CONNECT 1025\n" {
 					e = ErrInvalid
@@ -56,7 +56,9 @@ func TestDesktopTransportFixedPortAndBufferedBytes(t *testing.T) {
 				c.Close()
 				t.Fatal("invalid connector accepted")
 			}
-			<-done
+			if serverErr := <-done; serverErr != nil {
+				t.Fatal("fake connector failed", serverErr)
+			}
 		})
 	}
 }

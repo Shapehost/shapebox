@@ -338,10 +338,19 @@ rm -f "$root/var/cache/ldconfig/aux-cache"
 # Stable file timestamps/UUID/hash seed improve repeatability, not a reproducibility proof.
 find "$root" "$data" -xdev -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 [[ $(du -sk "$root" | cut -f1) -le 3145728 && $(du -sk "$data" | cut -f1) -le 786432 ]] || fail 'Tree exceeds 75 percent image fit budget'
+# Bound allocated-entry command output before formatting; hardlinks are counted
+# conservatively and eight entries are reserved for filesystem-created metadata.
+# At most 32768 ordinary inodes keeps six bounded debugfs commands per inode
+# below the unchanged 32 MiB normalizer output ceiling.
+for tree in "$root" "$data"; do
+  entries=$(find "$tree" -xdev -printf '.' | wc -c)
+  [[ $entries -le 32760 ]] || fail 'Tree exceeds normalizer allocated-entry budget'
+done
 truncate -s 4294967296 root.ext4
 truncate -s 1073741824 data.ext4
 export E2FSPROGS_FAKE_TIME=$SOURCE_DATE_EPOCH MKE2FS_CONFIG=$run/mke2fs.conf
-mke2fs -q -t ext4 -F -b 4096 -I 256 -m 0 -U 63511b6e-600d-45c2-a175-011111111111 -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=63511b6e-600d-45c2-a175-011111111111 -d "$root" root.ext4
+# Keep the existing normalizer inode budget on the larger desktop root.
+mke2fs -q -t ext4 -F -b 4096 -I 256 -N 131072 -m 0 -U 63511b6e-600d-45c2-a175-011111111111 -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=63511b6e-600d-45c2-a175-011111111111 -d "$root" root.ext4
 mke2fs -q -t ext4 -F -b 4096 -I 256 -m 0 -U 63511b6e-600d-45c2-a175-022222222222 -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=63511b6e-600d-45c2-a175-022222222222 -d "$data" data.ext4
 python3 "$run/normalize-linux-ext4.py" "$run/root.ext4"
 python3 "$run/normalize-linux-ext4.py" "$run/data.ext4"
