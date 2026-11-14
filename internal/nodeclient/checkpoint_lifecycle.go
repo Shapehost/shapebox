@@ -16,10 +16,20 @@ import (
 // The CP acknowledgement already exists from dedicated resume authorization;
 // this path neither requests nor exercises generic launch authority.
 func (c *Client) incorporateCheckpointResume(ctx context.Context, command machines.Command, result hostruntime.ResumeResult) error {
+	if command.CheckpointResume == nil || !result.ValidFor(*command.CheckpointResume) {
+		return errors.New("invalid checkpoint lifecycle result")
+	}
+	return c.prepareCheckpointResume(ctx, command)
+}
+
+// prepareCheckpointResume reserves the bounded lifecycle inbox BEFORE privileged
+// resume. The dedicated authorization has already recorded the CP receipt. This
+// is assignment bookkeeping only and never publishes running evidence.
+func (c *Client) prepareCheckpointResume(ctx context.Context, command machines.Command) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.lock == nil || command.Version != 5 || !command.Valid() || command.NodeID != c.state.NodeID || command.CheckpointResume == nil || !result.ValidFor(*command.CheckpointResume) {
-		return errors.New("invalid checkpoint lifecycle incorporation")
+	if c.lock == nil || command.Version != 5 || !command.Valid() || command.NodeID != c.state.NodeID {
+		return errors.New("invalid checkpoint lifecycle reservation")
 	}
 	dir := filepath.Join(c.cfg.StateDirectory, "command-inbox")
 	commands, receipts, err := c.readCommandInbox(dir)

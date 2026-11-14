@@ -3,6 +3,8 @@ package nodeclient
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -113,5 +115,93 @@ func TestCheckpointLifecycleRejectsWrongResultBeforePersistence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(c.cfg.StateDirectory, "command-inbox")); !os.IsNotExist(err) {
 		t.Fatal("invalid result persisted", err)
+	}
+}
+
+func TestCheckpointResumeFullInboxRefusesBeforeHelper(t *testing.T) {
+	command, _ := checkpointLifecycleFixture(t)
+	key, err := executiongrant.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := executiongrant.NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized := 0
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/nodes/checkpoints/resume-authorize" {
+			t.Error("unexpected request", r.URL.Path)
+			http.Error(w, "denied", 403)
+			return
+		}
+		authorized++
+		now := time.Now().UTC()
+		grant, e := signer.SignCheckpoint(executiongrant.CheckpointResumeScope, command.SHA256(), command.NodeID, command.NodeGeneration, command.OperationID, now, now.Add(30*time.Second))
+		if e != nil {
+			t.Error(e)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"grant": grant})
+	}))
+	c := open()
+	defer c.Close()
+	c.cfg.HelperSocket = "/fixture"
+	dir := filepath.Join(c.cfg.StateDirectory, "command-inbox")
+	if err = c.ensureCommandInbox(dir); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1024; i++ {
+		old := testAssignedCommand()
+		old.OperationID = fmt.Sprintf("%032x", i+100)
+		raw, e := canonicalCommand(old)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(filepath.Join(dir, old.OperationID+".command.json"), raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	helperCalls := 0
+	c.SetCheckpointRuntime(CheckpointRuntime{ResumeLookup: func(context.Context, string, machines.Command) (hostruntime.ResumeResult, bool, error) {
+		return hostruntime.ResumeResult{}, false, nil
+	}, Resume: func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.ResumeResult, error) {
+		helperCalls++
+		return hostruntime.ResumeResult{}, nil
+	}})
+	state, e := checkpointAssigned(machines.CheckpointOperation{ID: command.CheckpointResume.Manifest.CheckpointID, NodeID: command.NodeID, State: "resuming", ResumeCommand: &command})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = c.flushCheckpoint(context.Background(), state); e == nil {
+		t.Fatal("full inbox accepted")
+	}
+	if authorized != 1 || helperCalls != 0 {
+		t.Fatal("privileged resume before reservation", authorized, helperCalls)
+	}
+}
+
+func TestCheckpointReservedAssignmentCannotColdStart(t *testing.T) {
+	command, _ := checkpointLifecycleFixture(t)
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/nodes/commands/ack" {
+			t.Error("unexpected fresh authority", r.URL.Path)
+			http.Error(w, "denied", 403)
+			return
+		}
+		json.NewEncoder(w).Encode(machines.CommandReceipt{OperationID: command.OperationID, AssignmentID: command.AssignmentID, NodeID: command.NodeID, CommandSHA256: command.SHA256(), Scope: "assignment_received", ReceivedAt: time.Now().UTC()})
+	}))
+	c := open()
+	defer c.Close()
+	c.cfg.HelperSocket = "/fixture"
+	if err := c.prepareCheckpointResume(context.Background(), command); err != nil {
+		t.Fatal(err)
+	}
+	c.SetRuntimeLookup(func(context.Context, string, string) (*hostruntime.PersistentStatus, error) { return nil, nil })
+	c.SetRuntimeHelpers(func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PersistentStatus, error) {
+		t.Error("cold start called")
+		return hostruntime.PersistentStatus{}, nil
+	}, nil, nil)
+	if _, err := c.RuntimeCommand(context.Background(), command.OperationID, "start"); err == nil {
+		t.Fatal("reserved resume cold-started")
 	}
 }
