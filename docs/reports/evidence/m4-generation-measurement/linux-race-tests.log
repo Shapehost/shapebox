@@ -1,0 +1,1448 @@
+=== RUN   TestArtifactGenerationEqualityUsesContent
+--- PASS: TestArtifactGenerationEqualityUsesContent (0.03s)
+=== RUN   TestEachArtifactChangeInvalidatesGeneration
+=== RUN   TestEachArtifactChangeInvalidatesGeneration/jailer
+=== RUN   TestEachArtifactChangeInvalidatesGeneration/kernel
+=== RUN   TestEachArtifactChangeInvalidatesGeneration/rootfs
+=== RUN   TestEachArtifactChangeInvalidatesGeneration/data_disk
+=== RUN   TestEachArtifactChangeInvalidatesGeneration/helper
+=== RUN   TestEachArtifactChangeInvalidatesGeneration/firecracker
+--- PASS: TestEachArtifactChangeInvalidatesGeneration (0.13s)
+    --- PASS: TestEachArtifactChangeInvalidatesGeneration/jailer (0.02s)
+    --- PASS: TestEachArtifactChangeInvalidatesGeneration/kernel (0.02s)
+    --- PASS: TestEachArtifactChangeInvalidatesGeneration/rootfs (0.02s)
+    --- PASS: TestEachArtifactChangeInvalidatesGeneration/data_disk (0.02s)
+    --- PASS: TestEachArtifactChangeInvalidatesGeneration/helper (0.02s)
+    --- PASS: TestEachArtifactChangeInvalidatesGeneration/firecracker (0.02s)
+=== RUN   TestArtifactsRequiredForQualificationButHistoryRemainsReadable
+=== RUN   TestArtifactsRequiredForQualificationButHistoryRemainsReadable/missing
+=== RUN   TestArtifactsRequiredForQualificationButHistoryRemainsReadable/invalid_digest
+=== RUN   TestArtifactsRequiredForQualificationButHistoryRemainsReadable/wrong_architecture
+=== RUN   TestArtifactsRequiredForQualificationButHistoryRemainsReadable/helper_mismatch
+--- PASS: TestArtifactsRequiredForQualificationButHistoryRemainsReadable (0.06s)
+    --- PASS: TestArtifactsRequiredForQualificationButHistoryRemainsReadable/missing (0.01s)
+    --- PASS: TestArtifactsRequiredForQualificationButHistoryRemainsReadable/invalid_digest (0.01s)
+    --- PASS: TestArtifactsRequiredForQualificationButHistoryRemainsReadable/wrong_architecture (0.01s)
+    --- PASS: TestArtifactsRequiredForQualificationButHistoryRemainsReadable/helper_mismatch (0.01s)
+=== RUN   TestArtifactDriftDuringSmokeCannotPass
+--- PASS: TestArtifactDriftDuringSmokeCannotPass (0.01s)
+=== RUN   TestDelegationRequiresExactSystemdOwnerAndControllers
+--- PASS: TestDelegationRequiresExactSystemdOwnerAndControllers (0.00s)
+=== RUN   TestLegacyProfileCanBeInspectedButNotExecuted
+--- PASS: TestLegacyProfileCanBeInspectedButNotExecuted (0.00s)
+=== RUN   TestDelegatedCgroupIncarnationChangesGeneration
+--- PASS: TestDelegatedCgroupIncarnationChangesGeneration (0.38s)
+=== RUN   TestDelegationMigrationPreservesHistoricalReceipt
+--- PASS: TestDelegationMigrationPreservesHistoricalReceipt (0.02s)
+=== RUN   TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks
+=== RUN   TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks/false
+=== RUN   TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks/true
+--- PASS: TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks (0.00s)
+    --- PASS: TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks/false (0.00s)
+    --- PASS: TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks/true (0.00s)
+=== RUN   TestRuntimeLaunchRequiresAtomicPlacementWithoutJailerCgroupWrites
+--- PASS: TestRuntimeLaunchRequiresAtomicPlacementWithoutJailerCgroupWrites (0.00s)
+=== RUN   TestFenceReplayAfterProfileDriftAndRunDenial
+--- PASS: TestFenceReplayAfterProfileDriftAndRunDenial (0.01s)
+=== RUN   TestFenceRejectsIncompleteAndConflictingHistory
+=== RUN   TestFenceRejectsIncompleteAndConflictingHistory/partial
+=== RUN   TestFenceRejectsIncompleteAndConflictingHistory/unfinished
+=== RUN   TestFenceRejectsIncompleteAndConflictingHistory/collision
+=== RUN   TestFenceRejectsIncompleteAndConflictingHistory/completed
+--- PASS: TestFenceRejectsIncompleteAndConflictingHistory (0.07s)
+    --- PASS: TestFenceRejectsIncompleteAndConflictingHistory/partial (0.00s)
+    --- PASS: TestFenceRejectsIncompleteAndConflictingHistory/unfinished (0.02s)
+    --- PASS: TestFenceRejectsIncompleteAndConflictingHistory/collision (0.03s)
+    --- PASS: TestFenceRejectsIncompleteAndConflictingHistory/completed (0.02s)
+=== RUN   TestDelayedRunAndFenceSerialize
+--- PASS: TestDelayedRunAndFenceSerialize (0.30s)
+=== RUN   TestFenceResidueBlocksBeforeJournalAllocation
+--- PASS: TestFenceResidueBlocksBeforeJournalAllocation (0.00s)
+=== RUN   TestFleetRecoveryRequiresExactRouteAndRetainsUncertainReservation
+--- PASS: TestFleetRecoveryRequiresExactRouteAndRetainsUncertainReservation (0.01s)
+=== RUN   TestFleetMixedProfilesReserveOncePerOwner
+--- PASS: TestFleetMixedProfilesReserveOncePerOwner (0.00s)
+=== RUN   TestRuntimeProfileLegacyEncodingAndExactBinding
+--- PASS: TestRuntimeProfileLegacyEncodingAndExactBinding (0.00s)
+=== RUN   TestRuntimeProfileCgroupLimits
+--- PASS: TestRuntimeProfileCgroupLimits (0.00s)
+=== RUN   TestFleetRoutesReserveUntilTerminalProof
+--- PASS: TestFleetRoutesReserveUntilTerminalProof (0.03s)
+=== RUN   TestFleetUncertaintyRetainsBaseLock
+--- PASS: TestFleetUncertaintyRetainsBaseLock (0.01s)
+=== RUN   TestFleetLegacyOwnershipMustBeRetired
+=== RUN   TestFleetLegacyOwnershipMustBeRetired/uncertain
+=== RUN   TestFleetLegacyOwnershipMustBeRetired/stopped-retained
+--- PASS: TestFleetLegacyOwnershipMustBeRetired (0.01s)
+    --- PASS: TestFleetLegacyOwnershipMustBeRetired/uncertain (0.00s)
+    --- PASS: TestFleetLegacyOwnershipMustBeRetired/stopped-retained (0.01s)
+=== RUN   TestFleetRouteIdentityAndOrphanDirectoryFailClosed
+=== RUN   TestFleetRouteIdentityAndOrphanDirectoryFailClosed/orphan
+=== RUN   TestFleetRouteIdentityAndOrphanDirectoryFailClosed/nonhex-operation
+=== RUN   TestFleetRouteIdentityAndOrphanDirectoryFailClosed/mode-mismatch
+--- PASS: TestFleetRouteIdentityAndOrphanDirectoryFailClosed (0.03s)
+    --- PASS: TestFleetRouteIdentityAndOrphanDirectoryFailClosed/orphan (0.00s)
+    --- PASS: TestFleetRouteIdentityAndOrphanDirectoryFailClosed/nonhex-operation (0.02s)
+    --- PASS: TestFleetRouteIdentityAndOrphanDirectoryFailClosed/mode-mismatch (0.02s)
+=== RUN   TestFleetSuccessorAccountingChargesOneOwner
+--- PASS: TestFleetSuccessorAccountingChargesOneOwner (0.03s)
+=== RUN   TestFleetDeletionProofReleasesOnlyBoundOwner
+--- PASS: TestFleetDeletionProofReleasesOnlyBoundOwner (0.03s)
+=== RUN   TestFleetRejectsDuplicateOwnerUID
+--- PASS: TestFleetRejectsDuplicateOwnerUID (0.02s)
+=== RUN   TestIdleFleetRechecksLegacyOwnershipUnderLock
+--- PASS: TestIdleFleetRechecksLegacyOwnershipUnderLock (0.01s)
+=== RUN   TestFleetDurableProfileAccountingAndRestartBinding
+--- PASS: TestFleetDurableProfileAccountingAndRestartBinding (0.04s)
+=== RUN   TestFleetDurableSuccessorShapeMismatchFailsClosed
+--- PASS: TestFleetDurableSuccessorShapeMismatchFailsClosed (0.02s)
+=== RUN   TestFleetExplicitProfileDeletionReleasesBoundReservation
+--- PASS: TestFleetExplicitProfileDeletionReleasesBoundReservation (0.02s)
+=== RUN   TestCPUGenerationIgnoresFrequencyButBindsFeatures
+--- PASS: TestCPUGenerationIgnoresFrequencyButBindsFeatures (0.00s)
+=== RUN   TestObserveHostGenerationStable
+--- PASS: TestObserveHostGenerationStable (0.22s)
+=== RUN   TestGenerationMeasurementFreshHashAndPrivateLabels
+--- PASS: TestGenerationMeasurementFreshHashAndPrivateLabels (0.00s)
+=== RUN   TestGenerationMeasurementConcurrentCancellationDoesNotHoldCollectorLock
+--- PASS: TestGenerationMeasurementConcurrentCancellationDoesNotHoldCollectorLock (0.00s)
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/workspace
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/filesystem
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/boot
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/machine
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/kernel
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/cpu
+=== RUN   TestGenerationChangeRejectsReplayWithoutRelaunch/helper
+--- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch (0.21s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/workspace (0.04s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/filesystem (0.03s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/boot (0.03s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/machine (0.03s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/kernel (0.03s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/cpu (0.03s)
+    --- PASS: TestGenerationChangeRejectsReplayWithoutRelaunch/helper (0.03s)
+=== RUN   TestGenerationDriftDuringSmokeCannotSucceed
+=== RUN   TestGenerationDriftDuringSmokeCannotSucceed/changed
+=== RUN   TestGenerationDriftDuringSmokeCannotSucceed/unavailable
+--- PASS: TestGenerationDriftDuringSmokeCannotSucceed (0.04s)
+    --- PASS: TestGenerationDriftDuringSmokeCannotSucceed/changed (0.02s)
+    --- PASS: TestGenerationDriftDuringSmokeCannotSucceed/unavailable (0.02s)
+=== RUN   TestGenerationObservationFailureLeavesNoIntent
+--- PASS: TestGenerationObservationFailureLeavesNoIntent (0.01s)
+=== RUN   TestLegacyReceiptIsHistoricalOnly
+--- PASS: TestLegacyReceiptIsHistoricalOnly (0.03s)
+=== RUN   TestCorruptGenerationBlocksWorkspace
+--- PASS: TestCorruptGenerationBlocksWorkspace (0.02s)
+=== RUN   TestPolicyChangeDuringSmokeFailsReceipt
+--- PASS: TestPolicyChangeDuringSmokeFailsReceipt (0.01s)
+=== RUN   TestGuestExecDurableReplayAndCommandBinding
+--- PASS: TestGuestExecDurableReplayAndCommandBinding (0.01s)
+=== RUN   TestGuestExecOrphanIntentAndLostTransportNeverResend
+=== RUN   TestGuestExecOrphanIntentAndLostTransportNeverResend/orphan
+=== RUN   TestGuestExecOrphanIntentAndLostTransportNeverResend/transport
+--- PASS: TestGuestExecOrphanIntentAndLostTransportNeverResend (0.01s)
+    --- PASS: TestGuestExecOrphanIntentAndLostTransportNeverResend/orphan (0.00s)
+    --- PASS: TestGuestExecOrphanIntentAndLostTransportNeverResend/transport (0.00s)
+=== RUN   TestGuestExecExpiredOutputBecomesPermanentTombstone
+--- PASS: TestGuestExecExpiredOutputBecomesPermanentTombstone (0.00s)
+=== RUN   TestGuestExecStopCancelsWithoutLifecycleMutexDeadlock
+--- PASS: TestGuestExecStopCancelsWithoutLifecycleMutexDeadlock (0.00s)
+=== RUN   TestGuestExecUnsafeStateNeverSends
+--- PASS: TestGuestExecUnsafeStateNeverSends (0.00s)
+=== RUN   TestGuestExecExpiredNewCommandAndOversizedReplyFailClosed
+--- PASS: TestGuestExecExpiredNewCommandAndOversizedReplyFailClosed (0.00s)
+=== RUN   TestGuestExecOwnedTransportCancellationClosesConnection
+--- PASS: TestGuestExecOwnedTransportCancellationClosesConnection (0.00s)
+=== RUN   TestGuestFileReplayBindingAndPrivacy
+--- PASS: TestGuestFileReplayBindingAndPrivacy (0.00s)
+=== RUN   TestGuestFileUnknownNeverResendsAndMissingCapability
+=== RUN   TestGuestFileUnknownNeverResendsAndMissingCapability/lost
+=== RUN   TestGuestFileUnknownNeverResendsAndMissingCapability/capability
+--- PASS: TestGuestFileUnknownNeverResendsAndMissingCapability (0.01s)
+    --- PASS: TestGuestFileUnknownNeverResendsAndMissingCapability/lost (0.00s)
+    --- PASS: TestGuestFileUnknownNeverResendsAndMissingCapability/capability (0.00s)
+=== RUN   TestGuestFileCancellationSharesLifecycleFence
+--- PASS: TestGuestFileCancellationSharesLifecycleFence (0.00s)
+=== RUN   TestGuestFileUnfinishedIntentAndAuthorityNeverSend
+--- PASS: TestGuestFileUnfinishedIntentAndAuthorityNeverSend (0.00s)
+=== RUN   TestGuestFilePartialResultExpiresWithoutRedispatch
+--- PASS: TestGuestFilePartialResultExpiresWithoutRedispatch (0.00s)
+=== RUN   TestOwnedPTYEpochAndNoRetry
+--- PASS: TestOwnedPTYEpochAndNoRetry (0.01s)
+=== RUN   TestOwnedPTYCancellationSharesFence
+--- PASS: TestOwnedPTYCancellationSharesFence (0.00s)
+=== RUN   TestOwnedPTYDiscoveryBinding
+--- PASS: TestOwnedPTYDiscoveryBinding (0.00s)
+=== RUN   TestGuestFrameAndHandshake
+--- PASS: TestGuestFrameAndHandshake (0.00s)
+=== RUN   TestGuestRejectsHandshakeAndResponseIdentity
+=== RUN   TestGuestRejectsHandshakeAndResponseIdentity/NO_1
+=== RUN   TestGuestRejectsHandshakeAndResponseIdentity/OK_0
+=== RUN   TestGuestRejectsHandshakeAndResponseIdentity/OK_1_extra
+=== RUN   TestGuestRejectsHandshakeAndResponseIdentity/OK_0001
+=== RUN   TestGuestRejectsHandshakeAndResponseIdentity/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--- PASS: TestGuestRejectsHandshakeAndResponseIdentity (0.00s)
+    --- PASS: TestGuestRejectsHandshakeAndResponseIdentity/NO_1 (0.00s)
+    --- PASS: TestGuestRejectsHandshakeAndResponseIdentity/OK_0 (0.00s)
+    --- PASS: TestGuestRejectsHandshakeAndResponseIdentity/OK_1_extra (0.00s)
+    --- PASS: TestGuestRejectsHandshakeAndResponseIdentity/OK_0001 (0.00s)
+    --- PASS: TestGuestRejectsHandshakeAndResponseIdentity/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (0.00s)
+=== RUN   TestGuestDeadline
+--- PASS: TestGuestDeadline (0.02s)
+=== RUN   TestGuestExecRejectsIncompleteExecution
+--- PASS: TestGuestExecRejectsIncompleteExecution (0.00s)
+=== RUN   TestReplayAndProfileConflict
+--- PASS: TestReplayAndProfileConflict (0.02s)
+=== RUN   TestCleanupFailureBlocksEveryOperation
+--- PASS: TestCleanupFailureBlocksEveryOperation (0.01s)
+=== RUN   TestCleanFailureDurableReceipt
+--- PASS: TestCleanFailureDurableReceipt (0.02s)
+=== RUN   TestUnknownJournalAndMalformedIDFailClosed
+--- PASS: TestUnknownJournalAndMalformedIDFailClosed (0.00s)
+=== RUN   TestIncompleteIntentNeverRuns
+--- PASS: TestIncompleteIntentNeverRuns (0.00s)
+=== RUN   TestProfileHashBindsArtifactsAndUID
+--- PASS: TestProfileHashBindsArtifactsAndUID (0.00s)
+=== RUN   TestMissingRunningEvidenceCannotPass
+=== RUN   TestMissingRunningEvidenceCannotPass/state
+=== RUN   TestMissingRunningEvidenceCannotPass/boot_id
+--- PASS: TestMissingRunningEvidenceCannotPass (0.02s)
+    --- PASS: TestMissingRunningEvidenceCannotPass/state (0.01s)
+    --- PASS: TestMissingRunningEvidenceCannotPass/boot_id (0.01s)
+=== RUN   TestRequiredNetworkEvidenceIsNotOptional
+=== RUN   TestRequiredNetworkEvidenceIsNotOptional/missing
+=== RUN   TestRequiredNetworkEvidenceIsNotOptional/positive-only
+=== RUN   TestRequiredNetworkEvidenceIsNotOptional/missing-counter
+=== RUN   TestRequiredNetworkEvidenceIsNotOptional/complete
+--- PASS: TestRequiredNetworkEvidenceIsNotOptional (0.05s)
+    --- PASS: TestRequiredNetworkEvidenceIsNotOptional/missing (0.01s)
+    --- PASS: TestRequiredNetworkEvidenceIsNotOptional/positive-only (0.01s)
+    --- PASS: TestRequiredNetworkEvidenceIsNotOptional/missing-counter (0.01s)
+    --- PASS: TestRequiredNetworkEvidenceIsNotOptional/complete (0.01s)
+=== RUN   TestMissingOrWrongEffectiveLimitsCannotPass
+=== RUN   TestMissingOrWrongEffectiveLimitsCannotPass/missing
+=== RUN   TestMissingOrWrongEffectiveLimitsCannotPass/memory.max
+=== RUN   TestMissingOrWrongEffectiveLimitsCannotPass/cpu.max
+=== RUN   TestMissingOrWrongEffectiveLimitsCannotPass/pids.max
+--- PASS: TestMissingOrWrongEffectiveLimitsCannotPass (0.05s)
+    --- PASS: TestMissingOrWrongEffectiveLimitsCannotPass/missing (0.01s)
+    --- PASS: TestMissingOrWrongEffectiveLimitsCannotPass/memory.max (0.01s)
+    --- PASS: TestMissingOrWrongEffectiveLimitsCannotPass/cpu.max (0.01s)
+    --- PASS: TestMissingOrWrongEffectiveLimitsCannotPass/pids.max (0.01s)
+=== RUN   TestIncompleteStorageEvidenceCannotPass
+=== RUN   TestIncompleteStorageEvidenceCannotPass/all
+=== RUN   TestIncompleteStorageEvidenceCannotPass/root
+=== RUN   TestIncompleteStorageEvidenceCannotPass/writes
+--- PASS: TestIncompleteStorageEvidenceCannotPass (0.04s)
+    --- PASS: TestIncompleteStorageEvidenceCannotPass/all (0.01s)
+    --- PASS: TestIncompleteStorageEvidenceCannotPass/root (0.01s)
+    --- PASS: TestIncompleteStorageEvidenceCannotPass/writes (0.01s)
+=== RUN   TestInspectionLoaderDoesNotRequireArtifactFiles
+--- PASS: TestInspectionLoaderDoesNotRequireArtifactFiles (0.00s)
+=== RUN   TestLookupMissingDoesNotAllocate
+--- PASS: TestLookupMissingDoesNotAllocate (0.00s)
+=== RUN   TestLookupHistoricalReceiptIgnoresCurrentProfile
+--- PASS: TestLookupHistoricalReceiptIgnoresCurrentProfile (0.01s)
+=== RUN   TestLookupRejectsAnyUnsafeJournalEntry
+=== RUN   TestLookupRejectsAnyUnsafeJournalEntry/unfinished
+=== RUN   TestLookupRejectsAnyUnsafeJournalEntry/corrupt
+=== RUN   TestLookupRejectsAnyUnsafeJournalEntry/symlink
+=== RUN   TestLookupRejectsAnyUnsafeJournalEntry/unknown
+=== RUN   TestLookupRejectsAnyUnsafeJournalEntry/empty
+--- PASS: TestLookupRejectsAnyUnsafeJournalEntry (0.06s)
+    --- PASS: TestLookupRejectsAnyUnsafeJournalEntry/unfinished (0.01s)
+    --- PASS: TestLookupRejectsAnyUnsafeJournalEntry/corrupt (0.01s)
+    --- PASS: TestLookupRejectsAnyUnsafeJournalEntry/symlink (0.01s)
+    --- PASS: TestLookupRejectsAnyUnsafeJournalEntry/unknown (0.01s)
+    --- PASS: TestLookupRejectsAnyUnsafeJournalEntry/empty (0.01s)
+=== RUN   TestLookupBusy
+--- PASS: TestLookupBusy (0.00s)
+=== RUN   TestUncertainNetworkCreationRetainsProtection
+=== RUN   TestUncertainNetworkCreationRetainsProtection/link
+=== RUN   TestUncertainNetworkCreationRetainsProtection/table
+--- PASS: TestUncertainNetworkCreationRetainsProtection (0.00s)
+    --- PASS: TestUncertainNetworkCreationRetainsProtection/link (0.00s)
+    --- PASS: TestUncertainNetworkCreationRetainsProtection/table (0.00s)
+=== RUN   TestFailedNetworkCreationRequiresObservedAbsence
+--- PASS: TestFailedNetworkCreationRequiresObservedAbsence (0.00s)
+=== RUN   TestReservedNetworkOverlap
+--- PASS: TestReservedNetworkOverlap (0.00s)
+=== RUN   TestNetworkPolicyScopesOuterTraffic
+--- PASS: TestNetworkPolicyScopesOuterTraffic (0.00s)
+=== RUN   TestPartialNetworkEvidenceNeverPasses
+--- PASS: TestPartialNetworkEvidenceNeverPasses (0.00s)
+=== RUN   TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup
+--- PASS: TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup (0.08s)
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route
+--- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding (0.09s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy (0.02s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding (0.02s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table (0.02s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route (0.02s)
+=== RUN   TestPersistentNetworkUncertainClaimBlocksReuse
+--- PASS: TestPersistentNetworkUncertainClaimBlocksReuse (0.01s)
+=== RUN   TestPoolFingerprintBindsPolicyNotCounters
+--- PASS: TestPoolFingerprintBindsPolicyNotCounters (0.00s)
+=== RUN   TestPoolPolicyRetainsIsolationForEverySlot
+--- PASS: TestPoolPolicyRetainsIsolationForEverySlot (0.00s)
+=== RUN   TestPoolTransactionLockWaitsAndHonorsCancellation
+--- PASS: TestPoolTransactionLockWaitsAndHonorsCancellation (0.03s)
+=== RUN   TestPoolAmbiguousCreationNeverReleasesSlot
+--- PASS: TestPoolAmbiguousCreationNeverReleasesSlot (0.01s)
+=== RUN   TestPersistentSpoofSourceIsAnotherSubnetHost
+--- PASS: TestPersistentSpoofSourceIsAnotherSubnetHost (0.00s)
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index
+--- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices (0.07s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias (0.02s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index (0.02s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index (0.02s)
+=== RUN   TestPoolGatewayMACRequiresUniqueOwnedUnicastTap
+--- PASS: TestPoolGatewayMACRequiresUniqueOwnedUnicastTap (0.00s)
+=== RUN   TestPoolSpoofMACPinsGatewayAfterFinalLinkReset
+--- PASS: TestPoolSpoofMACPinsGatewayAfterFinalLinkReset (0.00s)
+=== RUN   TestPersistentMACProofSeparatesIPv4FromAutonomousIPv6
+--- PASS: TestPersistentMACProofSeparatesIPv4FromAutonomousIPv6 (0.00s)
+=== RUN   TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput
+--- PASS: TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput (0.00s)
+=== RUN   TestOfflineExt4RealFormattedImage
+--- PASS: TestOfflineExt4RealFormattedImage (0.02s)
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/recovery_required
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/orphan_file
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/external_journal
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/wrong_geometry
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/missing_uuid
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/wrong_checksum_type
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/dirty
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/error_state
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/orphan_list
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/error_history
+=== RUN   TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/unknown_feature
+--- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/recovery_required (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/orphan_file (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/external_journal (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/wrong_geometry (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/missing_uuid (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/wrong_checksum_type (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/dirty (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/error_state (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/orphan_list (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/error_history (0.00s)
+    --- PASS: TestOfflineExt4RejectsDirtyUnknownOrCorruptSuperblocks/unknown_feature (0.00s)
+=== RUN   TestOfflineExt4ReadOnlyBoundedFileInspection
+--- PASS: TestOfflineExt4ReadOnlyBoundedFileInspection (0.00s)
+=== RUN   TestPersistentDeleteReplayAndTerminalStart
+--- PASS: TestPersistentDeleteReplayAndTerminalStart (0.06s)
+=== RUN   TestPersistentDeleteResumesIntentAfterPartialRemoval
+--- PASS: TestPersistentDeleteResumesIntentAfterPartialRemoval (0.03s)
+=== RUN   TestPersistentDeleteRefusesSymlink
+--- PASS: TestPersistentDeleteRefusesSymlink (0.02s)
+=== RUN   TestPersistentDeleteRefusesActiveAndUnknown
+--- PASS: TestPersistentDeleteRefusesActiveAndUnknown (0.01s)
+=== RUN   TestPersistentDeleteRefusesUnfinished
+--- PASS: TestPersistentDeleteRefusesUnfinished (0.00s)
+=== RUN   TestDeletionAllowsPinnedJailerLayout
+--- PASS: TestDeletionAllowsPinnedJailerLayout (0.00s)
+=== RUN   TestPersistentDiskFlushRejectsSymlinkFIFOAndOversize
+--- PASS: TestPersistentDiskFlushRejectsSymlinkFIFOAndOversize (0.00s)
+=== RUN   TestPersistentStopBeforeJailCreationStillVerifiesSources
+--- PASS: TestPersistentStopBeforeJailCreationStillVerifiesSources (0.00s)
+=== RUN   TestOwnershipProcessStatIdentity
+--- PASS: TestOwnershipProcessStatIdentity (0.00s)
+=== RUN   TestOwnershipDiskSealsRejectAliasesAndReplacement
+--- PASS: TestOwnershipDiskSealsRejectAliasesAndReplacement (0.00s)
+=== RUN   TestOwnershipDirectoryRejectsSymlinkAndWidenedMode
+--- PASS: TestOwnershipDirectoryRejectsSymlinkAndWidenedMode (0.00s)
+=== RUN   TestOwnershipCurrentProcessAndPidfd
+--- PASS: TestOwnershipCurrentProcessAndPidfd (0.00s)
+=== RUN   TestPersistentOwnershipImmutableBindingAndCallerLock
+--- PASS: TestPersistentOwnershipImmutableBindingAndCallerLock (0.03s)
+=== RUN   TestPersistentOwnershipValidation
+--- PASS: TestPersistentOwnershipValidation (0.00s)
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/unknownfield
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/partial
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/mode
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/symlink
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/hardlink
+=== RUN   TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/owner
+--- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed (0.08s)
+    --- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/unknownfield (0.02s)
+    --- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/partial (0.01s)
+    --- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/mode (0.01s)
+    --- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/symlink (0.01s)
+    --- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/hardlink (0.01s)
+    --- PASS: TestPersistentOwnershipUnsafeAndCorruptRecordsFailClosed/owner (0.01s)
+=== RUN   TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames
+=== RUN   TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames/symlink
+=== RUN   TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames/mode
+=== RUN   TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames/unknown
+--- PASS: TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames (0.01s)
+    --- PASS: TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames/symlink (0.00s)
+    --- PASS: TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames/mode (0.00s)
+    --- PASS: TestPersistentOwnershipRejectsDirectorySymlinkAndUnknownNames/unknown (0.00s)
+=== RUN   TestPersistentOwnershipNetworkClaimBinding
+--- PASS: TestPersistentOwnershipNetworkClaimBinding (0.00s)
+=== RUN   TestRecoveryNeverConfusesReusedProcessIdentity
+--- PASS: TestRecoveryNeverConfusesReusedProcessIdentity (0.00s)
+=== RUN   TestRecoveryObjectSealRejectsSubstitutionAndOptionalAbsence
+--- PASS: TestRecoveryObjectSealRejectsSubstitutionAndOptionalAbsence (0.00s)
+=== RUN   TestRecoveryNamespaceScanRejectsTaskAndForeignDescriptor
+--- PASS: TestRecoveryNamespaceScanRejectsTaskAndForeignDescriptor (0.00s)
+=== RUN   TestRecoveryCgroupRejectsTasksAndChildGroups
+--- PASS: TestRecoveryCgroupRejectsTasksAndChildGroups (0.00s)
+=== RUN   TestRecoveryNamespaceTopologyRejectsForeignResources
+--- PASS: TestRecoveryNamespaceTopologyRejectsForeignResources (0.00s)
+=== RUN   TestRecoveryRoutesRejectForeignRoutesAndSupportPartialDeletion
+--- PASS: TestRecoveryRoutesRejectForeignRoutesAndSupportPartialDeletion (0.00s)
+=== RUN   TestRecoveryNamespaceTableInventory
+--- PASS: TestRecoveryNamespaceTableInventory (0.00s)
+=== RUN   TestRecoveryOwnerUsesRecordedHelperNotCurrentProcess
+--- PASS: TestRecoveryOwnerUsesRecordedHelperNotCurrentProcess (0.00s)
+=== RUN   TestRecoveryNamespaceAliasSurvivesOriginalRemoval
+--- PASS: TestRecoveryNamespaceAliasSurvivesOriginalRemoval (0.00s)
+=== RUN   TestRecoveryReleasedClaimRemainsReplayable
+--- PASS: TestRecoveryReleasedClaimRemainsReplayable (0.03s)
+=== RUN   TestRecoverStoppedDurableIntentFailureRetryAndReceiptReplay
+--- PASS: TestRecoverStoppedDurableIntentFailureRetryAndReceiptReplay (0.08s)
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/other
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/hash
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/started
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/pending
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/cancelled
+=== RUN   TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/ownership
+--- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof (0.17s)
+    --- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/other (0.03s)
+    --- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/hash (0.03s)
+    --- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/started (0.03s)
+    --- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/pending (0.02s)
+    --- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/cancelled (0.03s)
+    --- PASS: TestRecoverStoppedRejectsOtherUnfinishedAndBindingsBeforeProof/ownership (0.03s)
+=== RUN   TestRecoverStoppedProofDenialCreatesNoRecoveryIntent
+--- PASS: TestRecoverStoppedProofDenialCreatesNoRecoveryIntent (0.07s)
+=== RUN   TestRecoverStoppedRefusesUnsafeRecoveryJournal
+=== RUN   TestRecoverStoppedRefusesUnsafeRecoveryJournal/symlink
+=== RUN   TestRecoverStoppedRefusesUnsafeRecoveryJournal/mode
+=== RUN   TestRecoverStoppedRefusesUnsafeRecoveryJournal/unknown
+--- PASS: TestRecoverStoppedRefusesUnsafeRecoveryJournal (0.12s)
+    --- PASS: TestRecoverStoppedRefusesUnsafeRecoveryJournal/symlink (0.04s)
+    --- PASS: TestRecoverStoppedRefusesUnsafeRecoveryJournal/mode (0.04s)
+    --- PASS: TestRecoverStoppedRefusesUnsafeRecoveryJournal/unknown (0.04s)
+=== RUN   TestRestartHandoffPreservesBothRetainedImages
+--- PASS: TestRestartHandoffPreservesBothRetainedImages (0.13s)
+=== RUN   TestRestartPartialPairRebuildAndCommittedRetirementRecovery
+=== RUN   TestRestartPartialPairRebuildAndCommittedRetirementRecovery/partial-pair
+=== RUN   TestRestartPartialPairRebuildAndCommittedRetirementRecovery/partial-retirement
+--- PASS: TestRestartPartialPairRebuildAndCommittedRetirementRecovery (0.28s)
+    --- PASS: TestRestartPartialPairRebuildAndCommittedRetirementRecovery/partial-pair (0.16s)
+    --- PASS: TestRestartPartialPairRebuildAndCommittedRetirementRecovery/partial-retirement (0.12s)
+=== RUN   TestRestartFencesConsumedOwnerAndUncertainLaunch
+--- PASS: TestRestartFencesConsumedOwnerAndUncertainLaunch (0.13s)
+=== RUN   TestRestartRejectsChangedOrLinkedRetainedSource
+=== RUN   TestRestartRejectsChangedOrLinkedRetainedSource/symlink
+=== RUN   TestRestartRejectsChangedOrLinkedRetainedSource/same-bytes-new-inode
+=== RUN   TestRestartRejectsChangedOrLinkedRetainedSource/hardlink
+--- PASS: TestRestartRejectsChangedOrLinkedRetainedSource (0.09s)
+    --- PASS: TestRestartRejectsChangedOrLinkedRetainedSource/symlink (0.03s)
+    --- PASS: TestRestartRejectsChangedOrLinkedRetainedSource/same-bytes-new-inode (0.03s)
+    --- PASS: TestRestartRejectsChangedOrLinkedRetainedSource/hardlink (0.03s)
+=== RUN   TestRestartChainRetiresDiskBudgetAndDeletesCurrentOwner
+--- PASS: TestRestartChainRetiresDiskBudgetAndDeletesCurrentOwner (0.30s)
+=== RUN   TestRestartDeletionRejectsCorruptLineageBinding
+=== RUN   TestRestartDeletionRejectsCorruptLineageBinding/parent-hash
+=== RUN   TestRestartDeletionRejectsCorruptLineageBinding/child-hash
+=== RUN   TestRestartDeletionRejectsCorruptLineageBinding/profile
+--- PASS: TestRestartDeletionRejectsCorruptLineageBinding (0.42s)
+    --- PASS: TestRestartDeletionRejectsCorruptLineageBinding/parent-hash (0.14s)
+    --- PASS: TestRestartDeletionRejectsCorruptLineageBinding/child-hash (0.14s)
+    --- PASS: TestRestartDeletionRejectsCorruptLineageBinding/profile (0.14s)
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/valid
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/unsupported
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/wrong_boot
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/wrong_id
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/wrong_epoch
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/lost_reply
+=== RUN   TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/journal_failure
+--- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/valid (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/unsupported (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/wrong_boot (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/wrong_id (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/wrong_epoch (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/lost_reply (0.00s)
+    --- PASS: TestShutdownProtocolBindsBootEpochAndPersistsBeforeMutation/journal_failure (0.00s)
+=== RUN   TestOwnedWaitRetainsExactExitAndReapsOnce
+--- PASS: TestOwnedWaitRetainsExactExitAndReapsOnce (0.00s)
+=== RUN   TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
+--- PASS: TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown (0.03s)
+=== RUN   TestShutdownFallbackJournalPrecedesOwnedSignalAndNeverClaimsClean
+--- PASS: TestShutdownFallbackJournalPrecedesOwnedSignalAndNeverClaimsClean (0.00s)
+=== RUN   TestShutdownAlreadyDeadIsUnconfirmedAndNeverSignals
+--- PASS: TestShutdownAlreadyDeadIsUnconfirmedAndNeverSignals (0.00s)
+=== RUN   TestShutdownFilesystemCheckRequiresExactEmptyGroupBeforeOpeningDisks
+--- PASS: TestShutdownFilesystemCheckRequiresExactEmptyGroupBeforeOpeningDisks (0.00s)
+=== RUN   TestShutdownProvenanceNeverInfersCleanFromAckExitOrCleanup
+--- PASS: TestShutdownProvenanceNeverInfersCleanFromAckExitOrCleanup (0.00s)
+=== RUN   TestHistoricalStatusOmitsShutdownEvidence
+--- PASS: TestHistoricalStatusOmitsShutdownEvidence (0.00s)
+=== RUN   TestShutdownOfflineFilesystemProofMustFitQualifiedDiskBudget
+--- PASS: TestShutdownOfflineFilesystemProofMustFitQualifiedDiskBudget (0.00s)
+=== RUN   TestSnapshotExportBoundedReadPinsOriginalInode
+--- PASS: TestSnapshotExportBoundedReadPinsOriginalInode (0.05s)
+=== RUN   TestSnapshotExportBeginReadsReplaysAndReleasesRealPair
+--- PASS: TestSnapshotExportBeginReadsReplaysAndReleasesRealPair (0.15s)
+=== RUN   TestSnapshotExportIdentityAndDecision
+--- PASS: TestSnapshotExportIdentityAndDecision (0.00s)
+=== RUN   TestSnapshotExportClosingRetainsFenceUntilLeaseDrains
+--- PASS: TestSnapshotExportClosingRetainsFenceUntilLeaseDrains (0.06s)
+=== RUN   TestSnapshotExportLookupAndMissingReleaseDoNotMutate
+--- PASS: TestSnapshotExportLookupAndMissingReleaseDoNotMutate (0.00s)
+=== RUN   TestSnapshotExportRestartPreservesIntentAndClosedFleetCannotRelease
+--- PASS: TestSnapshotExportRestartPreservesIntentAndClosedFleetCannotRelease (0.02s)
+=== RUN   TestSnapshotExportCorruptJournalsKeepDeletionFenced
+=== RUN   TestSnapshotExportCorruptJournalsKeepDeletionFenced/orphan-seal
+=== RUN   TestSnapshotExportCorruptJournalsKeepDeletionFenced/prepared-without-seal
+=== RUN   TestSnapshotExportCorruptJournalsKeepDeletionFenced/changed-source-seal
+=== RUN   TestSnapshotExportCorruptJournalsKeepDeletionFenced/released-without-closing
+--- PASS: TestSnapshotExportCorruptJournalsKeepDeletionFenced (0.09s)
+    --- PASS: TestSnapshotExportCorruptJournalsKeepDeletionFenced/orphan-seal (0.01s)
+    --- PASS: TestSnapshotExportCorruptJournalsKeepDeletionFenced/prepared-without-seal (0.02s)
+    --- PASS: TestSnapshotExportCorruptJournalsKeepDeletionFenced/changed-source-seal (0.02s)
+    --- PASS: TestSnapshotExportCorruptJournalsKeepDeletionFenced/released-without-closing (0.03s)
+=== RUN   TestSnapshotExportAbsentCancellationIsAtomicTerminalAcrossRestart
+--- PASS: TestSnapshotExportAbsentCancellationIsAtomicTerminalAcrossRestart (0.02s)
+=== RUN   TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState
+=== RUN   TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/expired
+=== RUN   TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/unsafe-directory
+=== RUN   TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/operation-collision
+=== RUN   TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/mixed-history
+--- PASS: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState (0.04s)
+    --- PASS: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/expired (0.00s)
+    --- PASS: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/unsafe-directory (0.00s)
+    --- PASS: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/operation-collision (0.01s)
+    --- PASS: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/mixed-history (0.03s)
+=== RUN   TestSnapshotExportAbsentCancellationRetainedIdentityBound
+--- PASS: TestSnapshotExportAbsentCancellationRetainedIdentityBound (9.11s)
+=== RUN   TestSnapshotPairCopiesIndependentlyReplaysAndRejectsSubstitution
+--- PASS: TestSnapshotPairCopiesIndependentlyReplaysAndRejectsSubstitution (0.09s)
+=== RUN   TestSnapshotCloneCrashRetainsUncertaintyAndNoOverwrite
+--- PASS: TestSnapshotCloneCrashRetainsUncertaintyAndNoOverwrite (0.05s)
+=== RUN   TestSnapshotDeletionReplaysPartialAbsenceButRefusesChangedInode
+--- PASS: TestSnapshotDeletionReplaysPartialAbsenceButRefusesChangedInode (0.07s)
+=== RUN   TestSnapshotLookupHistoricalExactTerminalOnly
+--- PASS: TestSnapshotLookupHistoricalExactTerminalOnly (0.11s)
+=== RUN   TestSnapshotCaptureUsesQualificationLaneProfile
+=== RUN   TestSnapshotCaptureUsesQualificationLaneProfile/legacy
+=== RUN   TestSnapshotCaptureUsesQualificationLaneProfile/qualification-lane
+--- PASS: TestSnapshotCaptureUsesQualificationLaneProfile (0.05s)
+    --- PASS: TestSnapshotCaptureUsesQualificationLaneProfile/legacy (0.02s)
+    --- PASS: TestSnapshotCaptureUsesQualificationLaneProfile/qualification-lane (0.02s)
+=== RUN   TestSnapshotContractsBindPairAndDeleteSource
+--- PASS: TestSnapshotContractsBindPairAndDeleteSource (0.00s)
+=== RUN   TestSnapshotLedgerRetainsUncertainChargeAndReplaysExactly
+--- PASS: TestSnapshotLedgerRetainsUncertainChargeAndReplaysExactly (0.04s)
+=== RUN   TestSnapshotLegacyInitrdOmittedAndForkPayloadStable
+--- PASS: TestSnapshotLegacyInitrdOmittedAndForkPayloadStable (0.01s)
+=== RUN   TestSnapshotRestoreReferenceFencesDeleteUntilExactPreparedPair
+--- PASS: TestSnapshotRestoreReferenceFencesDeleteUntilExactPreparedPair (0.03s)
+=== RUN   TestSnapshotOrphanPublicationFailsClosedAndPendingOnlyFencesSource
+--- PASS: TestSnapshotOrphanPublicationFailsClosedAndPendingOnlyFencesSource (0.02s)
+=== RUN   TestPersistentObservationSuccessAndFailedStartup
+--- PASS: TestPersistentObservationSuccessAndFailedStartup (0.00s)
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/memory
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/cpu
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/version
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/network
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/command
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/state
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/cgroup
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/unexpected_storage
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/scope
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/operation
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/boot_mismatch
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/not_ready
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/block
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/vm
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/root
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/pids
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/profile
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/zero_start
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/seccomp
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/netns
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/extra_limit
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/unexpected_network
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/boot_invalid
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/chroot
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/no_timestamp
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/equal_timestamp
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/before_timestamp
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/no_cleanup
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/running_cleanup
+=== RUN   TestPersistentObservationRejectsMalformedAndPartialProof/running_stop
+--- PASS: TestPersistentObservationRejectsMalformedAndPartialProof (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/memory (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/cpu (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/version (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/network (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/command (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/state (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/cgroup (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/unexpected_storage (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/scope (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/operation (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/boot_mismatch (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/not_ready (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/block (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/vm (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/root (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/pids (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/profile (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/zero_start (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/seccomp (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/netns (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/extra_limit (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/unexpected_network (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/boot_invalid (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/chroot (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/no_timestamp (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/equal_timestamp (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/before_timestamp (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/no_cleanup (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/running_cleanup (0.00s)
+    --- PASS: TestPersistentObservationRejectsMalformedAndPartialProof/running_stop (0.00s)
+=== RUN   TestPersistentRestrictedNetworkRequiresCompleteProof
+--- PASS: TestPersistentRestrictedNetworkRequiresCompleteProof (0.00s)
+=== RUN   TestPersistentTerminalReplayNeverRelaunches
+--- PASS: TestPersistentTerminalReplayNeverRelaunches (0.01s)
+=== RUN   TestPersistentRestartUncertaintyBlocksWithoutAdoption
+--- PASS: TestPersistentRestartUncertaintyBlocksWithoutAdoption (0.00s)
+=== RUN   TestPersistentShutdownAttemptsCleanupEvenWhenJournalFails
+--- PASS: TestPersistentShutdownAttemptsCleanupEvenWhenJournalFails (0.00s)
+=== RUN   TestPersistentActiveLockExcludesSmoke
+--- PASS: TestPersistentActiveLockExcludesSmoke (0.00s)
+=== RUN   TestPersistentOrphanStartedReceiptBlocks
+--- PASS: TestPersistentOrphanStartedReceiptBlocks (0.01s)
+=== RUN   TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns
+=== RUN   TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns/valid
+=== RUN   TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns/unowned_intent
+=== RUN   TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns/active_mismatch
+--- PASS: TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns (0.05s)
+    --- PASS: TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns/valid (0.02s)
+    --- PASS: TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns/unowned_intent (0.02s)
+    --- PASS: TestPersistentHistoricalObservationWhileAnotherOwnedGuestRuns/active_mismatch (0.01s)
+=== RUN   TestCleanFailedStartPersistsTerminalProofWithoutRelaunch
+--- PASS: TestCleanFailedStartPersistsTerminalProofWithoutRelaunch (0.01s)
+=== RUN   TestPublicationAllocationCrashChild
+    publication_allocation_crash_linux_test.go:43: subprocess entry point
+--- SKIP: TestPublicationAllocationCrashChild (0.00s)
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-193970988
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3567437042
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-4078903686
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2687340803
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3753840331
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1458190078
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2534867324
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1750011374
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2916754607
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1554929243
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-833533903
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3957260870
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2940852580
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-574288817
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2249099758
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1951818386
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/resume
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2368716520
+=== RUN   TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/abort
+    publication_allocation_crash_linux_test.go:280: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2252699142
+--- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries (2.69s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/resume (0.16s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-root-synced/abort (0.10s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/resume (0.16s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/tmp-data-synced/abort (0.11s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/resume (0.18s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/attempt-durable/abort (0.13s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/resume (0.18s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-linked/abort (0.14s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/resume (0.19s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/root-link-durable/abort (0.14s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/resume (0.15s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-linked/abort (0.14s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/resume (0.16s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/data-link-durable/abort (0.14s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/resume (0.15s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/ownership-durable/abort (0.15s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/resume (0.16s)
+    --- PASS: TestPublicationAllocationSIGKILLRecoveryBoundaries/complete-durable/abort (0.16s)
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery/root-unlinked
+    publication_allocation_crash_linux_test.go:310: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2098061774
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery/data-unlinked
+    publication_allocation_crash_linux_test.go:310: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2330747426
+=== RUN   TestPublicationAllocationSIGKILLDuringRecovery/attempt-retired
+    publication_allocation_crash_linux_test.go:310: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2008949639
+--- PASS: TestPublicationAllocationSIGKILLDuringRecovery (0.61s)
+    --- PASS: TestPublicationAllocationSIGKILLDuringRecovery/root-unlinked (0.20s)
+    --- PASS: TestPublicationAllocationSIGKILLDuringRecovery/data-unlinked (0.20s)
+    --- PASS: TestPublicationAllocationSIGKILLDuringRecovery/attempt-retired (0.21s)
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/replacement
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-915462617
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/symlink
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1493029664
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/hardlink
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2545840360
+=== RUN   TestPublicationAllocationRefusesSubstitutedOwnership/directory
+    publication_allocation_crash_linux_test.go:320: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1855758238
+--- PASS: TestPublicationAllocationRefusesSubstitutedOwnership (0.39s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/replacement (0.10s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/symlink (0.10s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/hardlink (0.10s)
+    --- PASS: TestPublicationAllocationRefusesSubstitutedOwnership/directory (0.10s)
+=== RUN   TestPublicationAllocationAttemptBudgetAndCanceledAdmission
+    publication_allocation_crash_linux_test.go:376: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2736479190
+--- PASS: TestPublicationAllocationAttemptBudgetAndCanceledAdmission (0.59s)
+=== RUN   TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans
+=== RUN   TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_supported
+    publication_allocation_crash_linux_test.go:411: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2482935434
+=== RUN   TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_permitted
+    publication_allocation_crash_linux_test.go:411: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2262326238
+--- PASS: TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans (0.10s)
+    --- PASS: TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_supported (0.05s)
+    --- PASS: TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans/operation_not_permitted (0.05s)
+=== RUN   TestPublicationAllocationMissingLinkCapabilityFailsClosed
+    publication_allocation_crash_linux_test.go:430: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3868784122
+--- PASS: TestPublicationAllocationMissingLinkCapabilityFailsClosed (1.07s)
+=== RUN   TestPublicationAllocationVMResetCheckpoint
+    publication_allocation_vmreset_linux_test.go:330: explicit isolated VM reset qualification only
+--- SKIP: TestPublicationAllocationVMResetCheckpoint (0.00s)
+=== RUN   TestPublicationImportAbortPartialPairReplayFencingAndAccounting
+--- PASS: TestPublicationImportAbortPartialPairReplayFencingAndAccounting (0.18s)
+=== RUN   TestPublicationImportAbortBeforeBeginTombstone
+--- PASS: TestPublicationImportAbortBeforeBeginTombstone (0.03s)
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld/missing-seal
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld/replacement
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld/symlink
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld/hardlink
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld/extra
+=== RUN   TestPublicationImportAbortUnsafeOrStartedStaysHeld/runtime-intent
+--- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld (0.66s)
+    --- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld/missing-seal (0.11s)
+    --- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld/replacement (0.12s)
+    --- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld/symlink (0.12s)
+    --- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld/hardlink (0.12s)
+    --- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld/extra (0.11s)
+    --- PASS: TestPublicationImportAbortUnsafeOrStartedStaysHeld/runtime-intent (0.08s)
+=== RUN   TestPublicationImportAbortJoinsOnlyMatchingSeal
+--- PASS: TestPublicationImportAbortJoinsOnlyMatchingSeal (0.26s)
+=== RUN   TestPublicationImportAbortCanceledContextDoesNotMutate
+--- PASS: TestPublicationImportAbortCanceledContextDoesNotMutate (0.08s)
+=== RUN   TestPublicationImportAbortPartialUnlinkRecoveryAndEmptyUnsealedAllocation
+=== RUN   TestPublicationImportAbortPartialUnlinkRecoveryAndEmptyUnsealedAllocation/partial-unlink
+=== RUN   TestPublicationImportAbortPartialUnlinkRecoveryAndEmptyUnsealedAllocation/empty-unsealed
+--- PASS: TestPublicationImportAbortPartialUnlinkRecoveryAndEmptyUnsealedAllocation (0.26s)
+    --- PASS: TestPublicationImportAbortPartialUnlinkRecoveryAndEmptyUnsealedAllocation/partial-unlink (0.14s)
+    --- PASS: TestPublicationImportAbortPartialUnlinkRecoveryAndEmptyUnsealedAllocation/empty-unsealed (0.13s)
+=== RUN   TestPublicationImportAbortReceiptWithoutClosingFailsClosed
+--- PASS: TestPublicationImportAbortReceiptWithoutClosingFailsClosed (0.09s)
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/resume
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/abort
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/resume
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/abort
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/resume
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/abort
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/resume
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/abort
+    publication_import_admission_fleet_linux_test.go:82: requires protected lab profile and stopped helper
+--- PASS: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/resume (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/abort (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/resume (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/abort (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/resume (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/abort (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/resume (0.00s)
+    --- SKIP: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/abort (0.00s)
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/legacy-valid
+    publication_import_admission_fleet_linux_test.go:173: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-import
+    publication_import_admission_fleet_linux_test.go:173: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-restore
+    publication_import_admission_fleet_linux_test.go:173: requires protected lab profile and stopped helper
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-route
+    publication_import_admission_fleet_linux_test.go:173: requires protected lab profile and stopped helper
+--- PASS: TestPublicationAdmissionLegacyReplayAndMalformedRetention (0.00s)
+    --- SKIP: TestPublicationAdmissionLegacyReplayAndMalformedRetention/legacy-valid (0.00s)
+    --- SKIP: TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-import (0.00s)
+    --- SKIP: TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-restore (0.00s)
+    --- SKIP: TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-route (0.00s)
+=== RUN   TestPublicationAdmissionCrashChild
+    publication_import_admission_linux_test.go:31: subprocess only
+--- SKIP: TestPublicationAdmissionCrashChild (0.00s)
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-synced
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2950343927
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-linked
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1697348862
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-durable
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2157426883
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-synced
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1333874645
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-linked
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2559584346
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-durable
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1723894483
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-synced
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2731414848
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-linked
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2966310336
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-durable
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1100655460
+--- PASS: TestPublicationAdmissionSIGKILLAtomicRecords (0.27s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-synced (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-linked (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-durable (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-synced (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-linked (0.02s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-durable (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-synced (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-linked (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-durable (0.03s)
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld/11111111111111111111111111111111.json
+    publication_import_admission_linux_test.go:156: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-479054236
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld/publication-import.json
+    publication_import_admission_linux_test.go:156: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1881748982
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld/restore.json
+    publication_import_admission_linux_test.go:156: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2580335378
+--- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld (0.01s)
+    --- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld/11111111111111111111111111111111.json (0.00s)
+    --- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld/publication-import.json (0.00s)
+    --- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld/restore.json (0.00s)
+=== RUN   TestPublicationAdmissionVMResetCheckpoint
+    publication_import_admission_vmreset_linux_test.go:101: explicit lab VM reset only
+--- SKIP: TestPublicationAdmissionVMResetCheckpoint (0.00s)
+=== RUN   TestPublicationImportWritesSealIntegrityAndLateWriteFence
+--- PASS: TestPublicationImportWritesSealIntegrityAndLateWriteFence (0.17s)
+=== RUN   TestPublicationImportRejectsReplacedSourceAndCanceledWrites
+--- PASS: TestPublicationImportRejectsReplacedSourceAndCanceledWrites (0.10s)
+=== RUN   TestPublicationPreparedCrashChild
+    publication_import_prepared_linux_test.go:32: subprocess only
+--- SKIP: TestPublicationPreparedCrashChild (0.00s)
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2923166679
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1781946800
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-595110336
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2531717005
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-263360986
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-64545609
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3781367110
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-22158268
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3956011538
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1175340596
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-1031391718
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2611805369
+--- PASS: TestPublicationPreparedSealSIGKILLRecovery (2.10s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/resume (0.17s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/abort (0.18s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/resume (0.15s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/abort (0.19s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/resume (0.15s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/abort (0.19s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/resume (0.15s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/abort (0.20s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/resume (0.16s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/abort (0.20s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/resume (0.16s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/abort (0.20s)
+=== RUN   TestPublicationPreparedSealRequiresFullPairBeforePublishing
+    publication_import_prepared_linux_test.go:172: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-3031464276
+--- PASS: TestPublicationPreparedSealRequiresFullPairBeforePublishing (0.12s)
+=== RUN   TestPublicationPreparedLegacyPartialReceiptStaysHeld
+=== RUN   TestPublicationPreparedLegacyPartialReceiptStaysHeld/restore-prepared.json
+    publication_import_prepared_linux_test.go:191: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-2643742860
+=== RUN   TestPublicationPreparedLegacyPartialReceiptStaysHeld/publication-import-prepared.json
+    publication_import_prepared_linux_test.go:191: allocation filesystem type=0xef53 device=64769 directory=/root/snapshot-test-375000952
+--- PASS: TestPublicationPreparedLegacyPartialReceiptStaysHeld (0.23s)
+    --- PASS: TestPublicationPreparedLegacyPartialReceiptStaysHeld/restore-prepared.json (0.11s)
+    --- PASS: TestPublicationPreparedLegacyPartialReceiptStaysHeld/publication-import-prepared.json (0.11s)
+=== RUN   TestPublicationPreparedVMResetCheckpoint
+    publication_import_prepared_vmreset_linux_test.go:51: explicit lab VM reset only
+--- SKIP: TestPublicationPreparedVMResetCheckpoint (0.00s)
+=== RUN   TestPublicationRestoreBindingsAndReceiptOnlyLookup
+--- PASS: TestPublicationRestoreBindingsAndReceiptOnlyLookup (0.00s)
+=== RUN   TestPublicationPreparedCrashBoundarySealsWrites
+--- PASS: TestPublicationPreparedCrashBoundarySealsWrites (0.02s)
+=== RUN   TestPublicationBeginRejectsArtifactPinsBeforeAllocating
+--- PASS: TestPublicationBeginRejectsArtifactPinsBeforeAllocating (0.00s)
+=== RUN   TestFleetCloseWaitsForImportSealBeforeReleasingOwnership
+--- PASS: TestFleetCloseWaitsForImportSealBeforeReleasingOwnership (0.00s)
+=== RUN   TestQualificationReserveIsSeparateAndAlwaysCounted
+--- PASS: TestQualificationReserveIsSeparateAndAlwaysCounted (0.00s)
+=== RUN   TestQualificationFullJournalReplayUsesActualLaneGeneration
+--- PASS: TestQualificationFullJournalReplayUsesActualLaneGeneration (0.03s)
+=== RUN   TestQualificationUnfinishedJournalBlocksStartButKeepsCleanupAvailable
+--- PASS: TestQualificationUnfinishedJournalBlocksStartButKeepsCleanupAvailable (0.01s)
+=== RUN   TestQualificationRunAndFenceCloseRetainLeaseUntilFinished
+=== RUN   TestQualificationRunAndFenceCloseRetainLeaseUntilFinished/run
+=== RUN   TestQualificationRunAndFenceCloseRetainLeaseUntilFinished/fence
+--- PASS: TestQualificationRunAndFenceCloseRetainLeaseUntilFinished (0.00s)
+    --- PASS: TestQualificationRunAndFenceCloseRetainLeaseUntilFinished/run (0.00s)
+    --- PASS: TestQualificationRunAndFenceCloseRetainLeaseUntilFinished/fence (0.00s)
+=== RUN   TestQualificationUnknownPoolClaimCannotBeHiddenByMissingJournal
+--- PASS: TestQualificationUnknownPoolClaimCannotBeHiddenByMissingJournal (0.00s)
+=== RUN   TestQualificationResidueAfterCleanupStaysBlocked
+--- PASS: TestQualificationResidueAfterCleanupStaysBlocked (0.00s)
+=== RUN   TestQualificationKernelInventoryRejectsMetadataFreeResidue
+=== RUN   TestQualificationKernelInventoryRejectsMetadataFreeResidue/orphan-table
+=== RUN   TestQualificationKernelInventoryRejectsMetadataFreeResidue/addressless-veth
+--- PASS: TestQualificationKernelInventoryRejectsMetadataFreeResidue (0.05s)
+    --- PASS: TestQualificationKernelInventoryRejectsMetadataFreeResidue/orphan-table (0.02s)
+    --- PASS: TestQualificationKernelInventoryRejectsMetadataFreeResidue/addressless-veth (0.02s)
+=== RUN   TestQualificationIdleAdmissionChecksKernelResidueForNoNICGuests
+--- PASS: TestQualificationIdleAdmissionChecksKernelResidueForNoNICGuests (0.00s)
+=== RUN   TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks
+=== RUN   TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks/foreign-table
+=== RUN   TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks/foreign-link
+--- PASS: TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks (0.00s)
+    --- PASS: TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks/foreign-table (0.00s)
+    --- PASS: TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks/foreign-link (0.00s)
+=== RUN   TestCandidateGenerationBindsShapeAndSmokeLimits
+--- PASS: TestCandidateGenerationBindsShapeAndSmokeLimits (0.01s)
+=== RUN   TestCandidateWorkspaceBindingCannotAdoptHistoryOrChangeTuple
+--- PASS: TestCandidateWorkspaceBindingCannotAdoptHistoryOrChangeTuple (0.01s)
+=== RUN   TestCandidateReserveAndNewLaunchRequireConfiguredShape
+--- PASS: TestCandidateReserveAndNewLaunchRequireConfiguredShape (0.00s)
+=== RUN   TestCandidateArtifactRoleBoundsAndCombinedBudget
+--- PASS: TestCandidateArtifactRoleBoundsAndCombinedBudget (0.00s)
+=== RUN   TestCandidateReflinkHonorsRoleBound
+--- PASS: TestCandidateReflinkHonorsRoleBound (0.00s)
+=== RUN   TestCandidateGenerationCaptureIncludesConfiguredShape
+--- PASS: TestCandidateGenerationCaptureIncludesConfiguredShape (0.13s)
+=== RUN   TestCandidateRunProducesQualifiedDurableReceipt
+--- PASS: TestCandidateRunProducesQualifiedDurableReceipt (0.07s)
+=== RUN   TestExplicitLegacyBaseRequiresExplicitIdentity
+--- PASS: TestExplicitLegacyBaseRequiresExplicitIdentity (0.00s)
+=== RUN   TestPinnedCopiesAreIndependentAndRejectDrift
+--- PASS: TestPinnedCopiesAreIndependentAndRejectDrift (0.01s)
+=== RUN   TestSerialBoundAndNoResourceAdoption
+--- PASS: TestSerialBoundAndNoResourceAdoption (0.00s)
+=== RUN   TestPinnedCopyRejectsOversizedSourceBeforeCopy
+--- PASS: TestPinnedCopyRejectsOversizedSourceBeforeCopy (0.00s)
+=== RUN   TestReflinkFailureHasNoCopyFallback
+--- PASS: TestReflinkFailureHasNoCopyFallback (0.00s)
+=== RUN   TestReflinkDoesNotOverwriteAndVerifiesContents
+--- PASS: TestReflinkDoesNotOverwriteAndVerifiesContents (0.00s)
+=== RUN   TestCanceledCloneAllocatesNothing
+--- PASS: TestCanceledCloneAllocatesNothing (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	26.140s
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+=== RUN   TestProbeRejectsRedirectWithoutTCPFallback
+--- PASS: TestProbeRejectsRedirectWithoutTCPFallback (0.00s)
+=== RUN   TestProbeResponseBoundsAndProtocol
+=== RUN   TestProbeResponseBoundsAndProtocol/oversized
+=== RUN   TestProbeResponseBoundsAndProtocol/unknown
+=== RUN   TestProbeResponseBoundsAndProtocol/version
+=== RUN   TestProbeResponseBoundsAndProtocol/ready
+=== RUN   TestProbeResponseBoundsAndProtocol/scope
+=== RUN   TestProbeResponseBoundsAndProtocol/trailing
+--- PASS: TestProbeResponseBoundsAndProtocol (0.00s)
+    --- PASS: TestProbeResponseBoundsAndProtocol/oversized (0.00s)
+    --- PASS: TestProbeResponseBoundsAndProtocol/unknown (0.00s)
+    --- PASS: TestProbeResponseBoundsAndProtocol/version (0.00s)
+    --- PASS: TestProbeResponseBoundsAndProtocol/ready (0.00s)
+    --- PASS: TestProbeResponseBoundsAndProtocol/scope (0.00s)
+    --- PASS: TestProbeResponseBoundsAndProtocol/trailing (0.00s)
+=== RUN   TestProbeHonorsEarlierDeadlineAndRejectsUnsafePath
+--- PASS: TestProbeHonorsEarlierDeadlineAndRejectsUnsafePath (0.03s)
+=== RUN   TestFenceRejectsInvalidRequestsBeforeMutation
+--- PASS: TestFenceRejectsInvalidRequestsBeforeMutation (0.00s)
+=== RUN   TestFenceResponseAndPrivateFailure
+--- PASS: TestFenceResponseAndPrivateFailure (0.00s)
+=== RUN   TestGenerationMetricsPeerCredentials
+--- PASS: TestGenerationMetricsPeerCredentials (0.00s)
+=== RUN   TestGenerationMetricsStrictBoundedReadout
+--- PASS: TestGenerationMetricsStrictBoundedReadout (0.00s)
+=== RUN   TestMeasuredGenerationPreservesInvocationAndOperation
+--- PASS: TestMeasuredGenerationPreservesInvocationAndOperation (0.00s)
+=== RUN   TestGenerationRejectsBodyQueryAndMethod
+--- PASS: TestGenerationRejectsBodyQueryAndMethod (0.00s)
+=== RUN   TestGenerationNeverReturnsInvalidObservation
+--- PASS: TestGenerationNeverReturnsInvalidObservation (0.00s)
+=== RUN   TestFleetGenerationCapabilityKeepsQualifiedGeneration
+--- PASS: TestFleetGenerationCapabilityKeepsQualifiedGeneration (0.00s)
+=== RUN   TestFleetGenerationCapabilityFailsClosed
+--- PASS: TestFleetGenerationCapabilityFailsClosed (0.00s)
+=== RUN   TestFleetAdvertisesOnlyHashedConfiguredBase
+--- PASS: TestFleetAdvertisesOnlyHashedConfiguredBase (0.00s)
+=== RUN   TestLookupRejectsUntrustedRequests
+--- PASS: TestLookupRejectsUntrustedRequests (0.00s)
+=== RUN   TestLookupHistoryMissingAndUncertain
+--- PASS: TestLookupHistoryMissingAndUncertain (0.00s)
+=== RUN   TestLookupClientValidatesScopeAndIdentity
+--- PASS: TestLookupClientValidatesScopeAndIdentity (0.00s)
+=== RUN   TestHelperReadinessNotification
+--- PASS: TestHelperReadinessNotification (0.00s)
+=== RUN   TestHelperNotificationFailsClosed
+--- PASS: TestHelperNotificationFailsClosed (0.00s)
+=== RUN   TestOperatorRecoveryStrictInputAndNoRetry
+2026/11/14 02:18:14 explicit runtime recovery refused: unsafe dead-owner proof
+--- PASS: TestOperatorRecoveryStrictInputAndNoRetry (0.00s)
+=== RUN   TestOperatorRecoverySocketPrivateAndReplacementPreserved
+2026/11/14 02:18:14 explicit runtime recovery refused: unsafe dead-owner proof
+--- PASS: TestOperatorRecoverySocketPrivateAndReplacementPreserved (0.00s)
+=== RUN   TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission
+--- PASS: TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission (0.00s)
+=== RUN   TestPolicyIgnoresVolatileCapacityButBindsFloorsAndStorage
+--- PASS: TestPolicyIgnoresVolatileCapacityButBindsFloorsAndStorage (0.00s)
+=== RUN   TestPolicyRejectsFailedMandatoryObservations
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/reboot
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/memory
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/mount
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/status
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/finding
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/clock
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/kvm
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/disk
+=== RUN   TestPolicyRejectsFailedMandatoryObservations/controller
+--- PASS: TestPolicyRejectsFailedMandatoryObservations (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/reboot (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/memory (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/mount (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/status (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/finding (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/clock (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/kvm (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/disk (0.00s)
+    --- PASS: TestPolicyRejectsFailedMandatoryObservations/controller (0.00s)
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/valid
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/scope
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/hash
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/abort-operation
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/node
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/expired
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/spec
+=== RUN   TestPublicationImportAbortAuthorityWithoutCurrentGeneration/unknown
+--- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration (0.05s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/valid (0.01s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/scope (0.01s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/hash (0.01s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/abort-operation (0.01s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/node (0.00s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/expired (0.01s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/spec (0.01s)
+    --- PASS: TestPublicationImportAbortAuthorityWithoutCurrentGeneration/unknown (0.00s)
+=== RUN   TestPublicationImportAbortLookupHistoricalBinding
+--- PASS: TestPublicationImportAbortLookupHistoricalBinding (0.01s)
+=== RUN   TestPublicationRestoreWriterRejectsRangeBeforeAuthorityOrIO
+--- PASS: TestPublicationRestoreWriterRejectsRangeBeforeAuthorityOrIO (0.00s)
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/valid
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/scope
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/digest
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/role
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/index
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/short
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/extra
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/node
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/generation
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/unknown-metadata
+=== RUN   TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/oversized-metadata
+--- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite (0.05s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/valid (0.01s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/scope (0.01s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/digest (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/role (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/index (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/short (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/extra (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/node (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/generation (0.01s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/unknown-metadata (0.00s)
+    --- PASS: TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite/oversized-metadata (0.00s)
+=== RUN   TestPublicationImportLookupWireDoesNotRequireExecutionGrant
+--- PASS: TestPublicationImportLookupWireDoesNotRequireExecutionGrant (0.01s)
+=== RUN   TestPublicationImportUnixWriterMatchesFramedServer
+--- PASS: TestPublicationImportUnixWriterMatchesFramedServer (0.02s)
+=== RUN   TestQualificationSmokeRuntimeHTTPAdmission
+=== RUN   TestQualificationSmokeRuntimeHTTPAdmission/legacy
+=== RUN   TestQualificationSmokeRuntimeHTTPAdmission/qualification
+--- PASS: TestQualificationSmokeRuntimeHTTPAdmission (0.01s)
+    --- PASS: TestQualificationSmokeRuntimeHTTPAdmission/legacy (0.00s)
+    --- PASS: TestQualificationSmokeRuntimeHTTPAdmission/qualification (0.01s)
+=== RUN   TestQualificationReserveRequiresExplicitFleetBudget
+--- PASS: TestQualificationReserveRequiresExplicitFleetBudget (0.00s)
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/valid
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/start-grant
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/wrong-delete
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/wrong-command
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/wrong-node
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/expired
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/malformed
+=== RUN   TestRuntimeDeleteChecksAuthorityBeforeManager/unknown-field
+--- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager (0.02s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/valid (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/start-grant (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/wrong-delete (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/wrong-command (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/wrong-node (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/expired (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/malformed (0.00s)
+    --- PASS: TestRuntimeDeleteChecksAuthorityBeforeManager/unknown-field (0.00s)
+=== RUN   TestRuntimeExecHTTPBoundDoesNotStarveLifecycleAndShutdown
+--- PASS: TestRuntimeExecHTTPBoundDoesNotStarveLifecycleAndShutdown (0.01s)
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/valid
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/start-grant
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/wrong-command
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/wrong-node
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/expired-grant
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/unknown-field
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/query
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/generation
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/bad-result
+=== RUN   TestRuntimeExecAuthorityAndPrivateResponse/invalid-command
+--- PASS: TestRuntimeExecAuthorityAndPrivateResponse (0.02s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/valid (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/start-grant (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/wrong-command (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/wrong-node (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/expired-grant (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/unknown-field (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/query (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/generation (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/bad-result (0.00s)
+    --- PASS: TestRuntimeExecAuthorityAndPrivateResponse/invalid-command (0.00s)
+=== RUN   TestRuntimeFileAndExecShareBoundWithoutStarvingLifecycle
+--- PASS: TestRuntimeFileAndExecShareBoundWithoutStarvingLifecycle (0.01s)
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/valid
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/start-grant
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/exec-grant
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/private-error
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/trailing-json
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/oversize
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/method
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/media
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/wrong-command
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/wrong-node
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/expired-grant
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/unknown-field
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/query
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/generation
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/bad-result
+=== RUN   TestRuntimeFileAuthorityAndPrivateResponse/invalid-command
+--- PASS: TestRuntimeFileAuthorityAndPrivateResponse (0.03s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/valid (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/start-grant (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/exec-grant (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/private-error (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/trailing-json (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/oversize (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/method (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/media (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/wrong-command (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/wrong-node (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/expired-grant (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/unknown-field (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/query (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/generation (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/bad-result (0.00s)
+    --- PASS: TestRuntimeFileAuthorityAndPrivateResponse/invalid-command (0.00s)
+=== RUN   TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership
+=== RUN   TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership/absent
+=== RUN   TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership/owned
+=== RUN   TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership/uncertain
+--- PASS: TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership (0.00s)
+    --- PASS: TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership/absent (0.00s)
+    --- PASS: TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership/owned (0.00s)
+    --- PASS: TestRuntimeLookupSeparatesAbsenceFromUncertainOwnership/uncertain (0.00s)
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/valid
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/start-scope
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/other-pty-scope
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/wrong-node
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/wrong-hash
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/expired
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/generation
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/unknown-field
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/trailing-json
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/oversize
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/method
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/query
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/media
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/bad-result
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/private-error
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-valid
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-start-scope
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-other-pty-scope
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-wrong-node
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-wrong-hash
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-expired
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-generation
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-unknown-field
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-trailing-json
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-oversize
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-method
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-query
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-media
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-bad-result
+=== RUN   TestPTYHelperAuthorityAndPrivateErrors/discovery-private-error
+--- PASS: TestPTYHelperAuthorityAndPrivateErrors (0.06s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/valid (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/start-scope (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/other-pty-scope (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/wrong-node (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/wrong-hash (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/expired (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/generation (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/unknown-field (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/trailing-json (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/oversize (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/method (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/query (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/media (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/bad-result (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/private-error (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-valid (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-start-scope (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-other-pty-scope (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-wrong-node (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-wrong-hash (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-expired (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-generation (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-unknown-field (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-trailing-json (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-oversize (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-method (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-query (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-media (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-bad-result (0.00s)
+    --- PASS: TestPTYHelperAuthorityAndPrivateErrors/discovery-private-error (0.00s)
+=== RUN   TestRuntimeRestartDispatchBindsRetainedPredecessor
+=== RUN   TestRuntimeRestartDispatchBindsRetainedPredecessor/valid
+=== RUN   TestRuntimeRestartDispatchBindsRetainedPredecessor/changed_predecessor
+--- PASS: TestRuntimeRestartDispatchBindsRetainedPredecessor (0.01s)
+    --- PASS: TestRuntimeRestartDispatchBindsRetainedPredecessor/valid (0.00s)
+    --- PASS: TestRuntimeRestartDispatchBindsRetainedPredecessor/changed_predecessor (0.00s)
+=== RUN   TestSnapshotExportUnixReaderPublishesBoundedSparsePair
+--- PASS: TestSnapshotExportUnixReaderPublishesBoundedSparsePair (0.19s)
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/valid
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/length
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/truncated
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/chunked
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/mime
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/identity
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/duplicate
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/checksum
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/redirect
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/status
+=== RUN   TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/oversized-headers
+--- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/valid (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/length (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/truncated (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/chunked (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/mime (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/identity (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/duplicate (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/checksum (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/redirect (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/status (0.00s)
+    --- PASS: TestSnapshotExportBinaryRejectsFramingIdentityAndCorruption/oversized-headers (0.00s)
+=== RUN   TestSnapshotExportBinaryAuthenticatesPeerBeforeRequestAndBoundsDeadline
+--- PASS: TestSnapshotExportBinaryAuthenticatesPeerBeforeRequestAndBoundsDeadline (0.05s)
+=== RUN   TestSnapshotExportReaderRejectsRangesWithoutAuthorityOrIO
+--- PASS: TestSnapshotExportReaderRejectsRangesWithoutAuthorityOrIO (0.00s)
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/valid
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/start-scope
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/release-scope
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/expired
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/changed-generation
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/unknown-field
+=== RUN   TestSnapshotExportHelperRejectsAuthorityBeforeReading/invalid-index
+--- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading (0.01s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/valid (0.00s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/start-scope (0.00s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/release-scope (0.00s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/expired (0.00s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/changed-generation (0.00s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/unknown-field (0.00s)
+    --- PASS: TestSnapshotExportHelperRejectsAuthorityBeforeReading/invalid-index (0.00s)
+=== RUN   TestSnapshotExportLookupCannotGrantBytesAndReleaseBindsDecision
+--- PASS: TestSnapshotExportLookupCannotGrantBytesAndReleaseBindsDecision (0.01s)
+=== RUN   TestSnapshotLookupNeedsExactReceiptButNoFreshQualification
+--- PASS: TestSnapshotLookupNeedsExactReceiptButNoFreshQualification (0.00s)
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/valid
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/start-grant
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-action
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-hash
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-node
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/expired
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/changed-generation
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-result
+=== RUN   TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/delete-after-drift
+--- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation (0.02s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/valid (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/start-grant (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-action (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-hash (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-node (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/expired (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/changed-generation (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/wrong-result (0.00s)
+    --- PASS: TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation/delete-after-drift (0.00s)
+=== RUN   TestAuthorizedStopClientRejectsDifferentStructuredStopEvidence
+--- PASS: TestAuthorizedStopClientRejectsDifferentStructuredStopEvidence (0.00s)
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/valid
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/start-grant
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-stop
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-command
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-node
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/expired
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/malformed
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/unknown-field
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/ownership
+=== RUN   TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-evidence-stop
+--- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager (0.03s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/valid (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/start-grant (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-stop (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-command (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-node (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/expired (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/malformed (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/unknown-field (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/ownership (0.00s)
+    --- PASS: TestRuntimeAuthorizedStopChecksAuthorityBeforeManager/wrong-evidence-stop (0.00s)
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/valid
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/valid_profile
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/valid_profile_bound
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/omitted_profile_bound
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/node
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/resources
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/hash
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/expired
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/generation
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/artifacts
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/unqualified_profile
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/profile_mismatch
+=== RUN   TestRuntimeStartChecksAuthorityBeforeManager/explicit_profile_without_fleet
+--- PASS: TestRuntimeStartChecksAuthorityBeforeManager (0.03s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/valid (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/valid_profile (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/valid_profile_bound (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/omitted_profile_bound (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/node (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/resources (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/hash (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/expired (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/generation (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/artifacts (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/unqualified_profile (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/profile_mismatch (0.00s)
+    --- PASS: TestRuntimeStartChecksAuthorityBeforeManager/explicit_profile_without_fleet (0.00s)
+=== RUN   TestRuntimeInspectStopPreserveOperationScope
+--- PASS: TestRuntimeInspectStopPreserveOperationScope (0.00s)
+=== RUN   TestPeerCredentialAndStrictRequests
+--- PASS: TestPeerCredentialAndStrictRequests (0.00s)
+=== RUN   TestCleanupPreservesReplacement
+--- PASS: TestCleanupPreservesReplacement (0.00s)
+=== RUN   TestExistingLeafRefused
+--- PASS: TestExistingLeafRefused (0.00s)
+=== RUN   TestTrustedPathRejectsSymlinkAndWritableAncestor
+--- PASS: TestTrustedPathRejectsSymlinkAndWritableAncestor (0.00s)
+=== RUN   TestShutdownWaitsForCanceledSmokeCleanup
+--- PASS: TestShutdownWaitsForCanceledSmokeCleanup (5.22s)
+=== RUN   TestSmokeDisabled
+--- PASS: TestSmokeDisabled (0.00s)
+=== RUN   TestSmokeRejectsUntrustedRequestFields
+=== RUN   TestSmokeRejectsUntrustedRequestFields/method
+=== RUN   TestSmokeRejectsUntrustedRequestFields/query
+=== RUN   TestSmokeRejectsUntrustedRequestFields/empty_query
+=== RUN   TestSmokeRejectsUntrustedRequestFields/media
+=== RUN   TestSmokeRejectsUntrustedRequestFields/unknown_field
+=== RUN   TestSmokeRejectsUntrustedRequestFields/uppercase_identity
+=== RUN   TestSmokeRejectsUntrustedRequestFields/path_identity
+=== RUN   TestSmokeRejectsUntrustedRequestFields/missing_identity
+=== RUN   TestSmokeRejectsUntrustedRequestFields/trailing_value
+=== RUN   TestSmokeRejectsUntrustedRequestFields/oversize_whitespace
+=== RUN   TestSmokeRejectsUntrustedRequestFields/empty_body
+--- PASS: TestSmokeRejectsUntrustedRequestFields (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/method (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/query (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/empty_query (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/media (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/unknown_field (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/uppercase_identity (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/path_identity (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/missing_identity (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/trailing_value (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/oversize_whitespace (0.00s)
+    --- PASS: TestSmokeRejectsUntrustedRequestFields/empty_body (0.00s)
+=== RUN   TestSmokeReturnsCleanFailedReceiptWithoutReadiness
+--- PASS: TestSmokeReturnsCleanFailedReceiptWithoutReadiness (0.00s)
+=== RUN   TestSmokeErrorDoesNotExposePrivateDiagnostics
+--- PASS: TestSmokeErrorDoesNotExposePrivateDiagnostics (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.917s

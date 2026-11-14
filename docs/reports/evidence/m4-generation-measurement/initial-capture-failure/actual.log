@@ -1,0 +1,12 @@
+{"id": "service-split-4a246294929b", "passed": false, "cleanup_verified": true}
+
+Traceback (most recent call last):
+  File "<stdin>", line 8, in <module>
+  File "/opt/agents-cloud-lab/publication-worker-source/scripts/lab/service_split_smoke.py", line 674, in main
+    result['generation_metrics']['after']=capture_generation_metrics(result['binary_sha256']['node-agent'],result['generation_metrics']['before'])
+                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/publication-worker-source/scripts/lab/service_split_smoke.py", line 128, in capture_generation_metrics
+    require(identity == baseline['helper_identity'], 'Helper changed during generation measurement')
+  File "/opt/agents-cloud-lab/publication-worker-source/scripts/lab/service_split_smoke.py", line 29, in require
+    raise RuntimeError(message)
+RuntimeError: Helper changed during generation measurement

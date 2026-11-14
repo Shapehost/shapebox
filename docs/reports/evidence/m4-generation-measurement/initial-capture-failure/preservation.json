@@ -1,0 +1,8 @@
+{
+  "containers": true,
+  "services": true,
+  "firewall_sha256": true,
+  "network_equal": true,
+  "source_files": 631,
+  "source_mismatches": []
+}
