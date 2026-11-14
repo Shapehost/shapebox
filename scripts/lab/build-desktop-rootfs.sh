@@ -237,6 +237,8 @@ mkdir -p "$root/opt"
 chmod 0755 "$root/opt"
 tar --no-same-owner --same-permissions -xJf firefox.tar.xz -C "$root/opt"
 [[ -x $root/opt/firefox/firefox ]] || fail 'Firefox archive missing executable'
+# The signed archive root is0700; the nonroot desktop user needs traversal.
+chmod 0755 "$root/opt/firefox"
 ln -s /opt/firefox/firefox "$root/usr/bin/firefox"
 mkdir -p "$root/opt/firefox/distribution" "$root/usr/share/applications"
 chmod 0755 "$root/opt/firefox/distribution" "$root/usr/share/applications"
@@ -295,6 +297,8 @@ ln -s ../guest-agent.service "$root/etc/systemd/system/multi-user.target.wants/g
 # This account is guest-local; no user or service is created on the host.
 chroot "$root" groupadd --gid 1000 desktop
 chroot "$root" useradd --uid 1000 --gid 1000 --home-dir /data/home/desktop --shell /bin/bash --no-create-home desktop
+chroot "$root" runuser -u desktop -- /opt/firefox/firefox --version > firefox-unprivileged-version.txt 2> firefox-unprivileged-version-stderr.txt
+grep -q '^Mozilla Firefox 160.0$' firefox-unprivileged-version.txt || fail 'Nonroot Firefox executable version mismatch'
 mkdir -p "$data/home/desktop/Desktop"
 chmod 0755 "$data/home"
 chown -R 1000:1000 "$data/home/desktop"
@@ -354,7 +358,7 @@ mke2fs -q -t ext4 -F -b 4096 -I 256 -N 131072 -m 0 -U 63511b6e-600d-45c2-a175-01
 mke2fs -q -t ext4 -F -b 4096 -I 256 -m 0 -U 63511b6e-600d-45c2-a175-022222222222 -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=63511b6e-600d-45c2-a175-022222222222 -d "$data" data.ext4
 python3 "$run/normalize-linux-ext4.py" "$run/root.ext4"
 python3 "$run/normalize-linux-ext4.py" "$run/data.ext4"
-sha256sum firefox.tar.xz firefox-KEY firefox-SHA512SUMS firefox-SHA512SUMS.asc firefox-signature-status.txt firefox-version.txt tigervnc-help.txt base.tar.gz ubuntu-SHA256SUMS ubuntu-SHA256SUMS.gpg guest-agent busybox build-script.sh normalize-linux-ext4.py root.ext4.normalization.json data.ext4.normalization.json packages.tsv requested-package-pins.txt apt-inputs.sha256 build-inputs.sha256 mke2fs-version.txt mke2fs-ldd.txt mke2fs-libraries.json mke2fs-libraries.sha256 mke2fs-host-packages.tsv root.ext4 data.ext4 > SHA256SUMS
+sha256sum firefox.tar.xz firefox-KEY firefox-SHA512SUMS firefox-SHA512SUMS.asc firefox-signature-status.txt firefox-version.txt firefox-unprivileged-version.txt tigervnc-help.txt base.tar.gz ubuntu-SHA256SUMS ubuntu-SHA256SUMS.gpg guest-agent busybox build-script.sh normalize-linux-ext4.py root.ext4.normalization.json data.ext4.normalization.json packages.tsv requested-package-pins.txt apt-inputs.sha256 build-inputs.sha256 mke2fs-version.txt mke2fs-ldd.txt mke2fs-libraries.json mke2fs-libraries.sha256 mke2fs-host-packages.tsv root.ext4 data.ext4 > SHA256SUMS
 python3 - "$snapshot_url" "$base_url/$base_name" "$SOURCE_DATE_EPOCH" <<'PY'
 import hashlib,json,pathlib,sys
 hashes={p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in ('firefox-KEY','firefox-SHA512SUMS','firefox-SHA512SUMS.asc','firefox-signature-status.txt','firefox-version.txt','tigervnc-help.txt','packages.tsv','guest-agent','busybox','build-script.sh','normalize-linux-ext4.py','root.ext4.normalization.json','data.ext4.normalization.json','requested-package-pins.txt','build-inputs.sha256','mke2fs-version.txt','mke2fs-ldd.txt','mke2fs-libraries.json','mke2fs-libraries.sha256','mke2fs-host-packages.tsv')}

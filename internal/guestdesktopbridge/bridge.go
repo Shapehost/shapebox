@@ -23,6 +23,7 @@ type EpochProvider func(context.Context) (guestdesktop.Epochs, error)
 type stream struct {
 	identity       guestdesktop.Identity
 	deadline, hard time.Time
+	sourceExpiry   time.Time
 	client, server net.Conn
 	done           chan struct{}
 	cancel         context.CancelFunc
@@ -81,7 +82,8 @@ func (b *Bridge) open(ctx context.Context, q guestdesktop.Open, client net.Conn,
 	}
 	defer client.Close()
 	now := time.Now()
-	if !q.Request().ValidAt(now) {
+	deadline, valid := localLeaseDeadline(q.Request(), now)
+	if !valid {
 		return guestdesktop.ErrInvalid
 	}
 	epochs, e := b.epochs(ctx)
@@ -90,9 +92,9 @@ func (b *Bridge) open(ctx context.Context, q guestdesktop.Open, client net.Conn,
 	}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &stream{identity: q.Identity, deadline: q.ExpiresAt, hard: now.Add(guestdesktop.MaxSession), client: client, done: make(chan struct{}), cancel: cancel}
+	s := &stream{identity: q.Identity, deadline: deadline, sourceExpiry: q.ExpiresAt, hard: now.Add(guestdesktop.MaxSession), client: client, done: make(chan struct{}), cancel: cancel}
 	b.mu.Lock()
-	if !q.Request().ValidAt(time.Now()) {
+	if !time.Now().Before(deadline) || !q.ExpiresAt.After(time.Now()) {
 		b.mu.Unlock()
 		return guestdesktop.ErrInvalid
 	}
@@ -168,7 +170,8 @@ func copyBounded(dst io.Writer, src io.Reader) error {
 }
 func (b *Bridge) Renew(ctx context.Context, q guestdesktop.Renew) error {
 	now := time.Now()
-	if !q.Request().ValidAt(now) {
+	deadline, valid := localLeaseDeadline(q.Request(), now)
+	if !valid {
 		return guestdesktop.ErrInvalid
 	}
 	epochs, e := b.epochs(ctx)
@@ -179,23 +182,30 @@ func (b *Bridge) Renew(ctx context.Context, q guestdesktop.Renew) error {
 	defer b.mu.Unlock()
 	s := b.active
 	now = time.Now()
-	if !q.Request().ValidAt(now) {
+	if !now.Before(deadline) || !q.ExpiresAt.After(now) {
 		return guestdesktop.ErrInvalid
 	}
-	if b.closed || b.ctx.Err() != nil || s == nil || s.identity != q.Identity || !now.Before(s.deadline) || !now.Before(s.hard) || !q.ExpiresAt.After(s.deadline) || q.ExpiresAt.After(s.hard) {
+	if b.closed || b.ctx.Err() != nil || s == nil || s.identity != q.Identity || !now.Before(s.deadline) || !now.Before(s.hard) || !q.ExpiresAt.After(s.sourceExpiry) {
 		return ErrUnavailable
 	}
-	if e = s.client.SetDeadline(q.ExpiresAt); e != nil {
+	if deadline.After(s.hard) {
+		deadline = s.hard
+	}
+	if !deadline.After(s.deadline) {
+		return ErrUnavailable
+	}
+	if e = s.client.SetDeadline(deadline); e != nil {
 		s.cancel()
 		return e
 	}
 	if s.server != nil {
-		if e = s.server.SetDeadline(q.ExpiresAt); e != nil {
+		if e = s.server.SetDeadline(deadline); e != nil {
 			s.cancel()
 			return e
 		}
 	}
-	s.deadline = q.ExpiresAt
+	s.deadline = deadline
+	s.sourceExpiry = q.ExpiresAt
 	return nil
 }
 func (b *Bridge) Close(ctx context.Context) error {
@@ -215,4 +225,18 @@ func (b *Bridge) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// Guest wall time is not the signed-authority boundary. Capture a bounded local
+// monotonic lease once; slow epoch observations must not refresh that lease.
+// The root helper still validates the exact signed expiry against trusted time.
+func localLeaseDeadline(q guestdesktop.Request, now time.Time) (time.Time, bool) {
+	if q.Validate() != nil || !q.ExpiresAt.After(now) {
+		return time.Time{}, false
+	}
+	duration := q.ExpiresAt.Sub(now)
+	if duration > guestdesktop.MaxLease {
+		duration = guestdesktop.MaxLease
+	}
+	return now.Add(duration), true
 }
