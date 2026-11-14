@@ -59,7 +59,7 @@ class BoundaryTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):probe.verify_restart_count()
 
 class ArgumentTests(unittest.TestCase):
-    valid=['--checkpoint-resume-ack','--managed-checkpoint','--runtime-install-policy','--linux-product-candidate','--snapshot-initrd']
+    valid=['--checkpoint-resume-ack','--managed-checkpoint','--runtime-install-policy','--linux-product-candidate=/unused/candidate','--snapshot-initrd=/unused/initrd']
 
     def invoke(self, arguments):
         with mock.patch.object(sys,'argv',['service_split_smoke.py',*arguments]), mock.patch.object(smoke.os,'geteuid',return_value=0), mock.patch.object(smoke.socket,'gethostname',return_value='not-the-lab'), mock.patch.object(smoke.os,'open',side_effect=AssertionError('filesystem action before host guard')), contextlib.redirect_stderr(io.StringIO()):
@@ -72,7 +72,7 @@ class ArgumentTests(unittest.TestCase):
     def test_missing_prerequisites_and_mixed_faults_refused(self):
         for flag in ('--managed-checkpoint','--runtime-install-policy','--linux-product-candidate','--snapshot-initrd'):
             with self.subTest(missing=flag), self.assertRaises(SystemExit):
-                self.invoke([x for x in self.valid if x!=flag])
+                self.invoke([x for x in self.valid if x.split('=',1)[0]!=flag])
         for flag in ('--terminal-node-crash','--paired-snapshots','--file-stream','--node-memory-pressure'):
             with self.subTest(extra=flag), self.assertRaises(SystemExit):
                 self.invoke(self.valid+[flag])
