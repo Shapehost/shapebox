@@ -115,8 +115,8 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     progress.update(upload_id=uploaded['id'], upload_seconds=time.monotonic()-started,
                     bytes=64<<20, sha256=expected, stage='download')
     check(execute(['/usr/bin/sha256sum','/data/workspace/'+name]).split()[0] == expected, 'Guest bytes differ independently')
-    replay = cli('file-upload','--input',big,'--name',name,'--request',retry)
-    check(replay['id'] == uploaded['id'] and replay['receipt'] == uploaded['receipt'], 'Commit replay changed receipt')
+    commit_replay = cli('file-upload','--input',big,'--name',name,'--request',retry)
+    check(commit_replay['id'] == uploaded['id'] and commit_replay['receipt'] == uploaded['receipt'], 'Commit replay changed receipt')
     progress['exact_commit_replay'] = True
     progress['authorization'] = {}
     verify_roles(work=work,origin=origin,ca_file=ca_file,sql=sql,password=password,project_id=project_id,machine_id=mid,transfer_id=uploaded['id'],progress=progress['authorization'])
