@@ -51,3 +51,17 @@ This slice does not authorize in-place upgrade, automatic downgrade, adoption of
 Signed archives are the first packaging increment. Container images and verification, development Compose, control-plane deployment, upgrade/rollback/uninstall boundaries and production trust distribution remain open. Existing embedded dashboard and systemd installer functionality should be credited separately rather than relabelled as signed packaging.
 
 M1-02 OIDC/general account management and M5 managed suspend/resume remain substantive next capabilities. Public preview deployment, independent-host/storage durability, Android and broader M0–M7 qualification remain open.
+
+## Independent verifier bootstrap helper
+
+Use `scripts/release/verify-bootstrap.py` only from independently reviewed/trusted source, not an unsigned downloaded helper. Select a trusted local OpenSSL supporting Ed25519 `pkeyutl -rawin` (the Mac system LibreSSL is not qualification evidence). For example, with all release inputs in an operator-owned protected directory:
+
+```text
+python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap.py --openssl /usr/bin/openssl --trusted-key /PROTECTED/publisher.pem --manifest /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.json --signature /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.sig --companion /PROTECTED/agents-cloud-v1.2.3-linux-amd64.vmctl --version v1.2.3
+```
+
+The helper never executes the companion. It checks Ed25519 PKIX DER/key ID, authenticates the exact domain-prefixed manifest with OpenSSL before parsing, and checks the signed product/version/target and `bin/vmctl` size/hash. Its limited parser is not a replacement for the full archive verifier. Local unit checks mock the OpenSSL invocation; actual OpenSSL interoperability remains a lab acceptance gate.
+
+Every input path must be absolute and canonical, with no symlink components. All parent directories must be root/current-user owned and not group/world writable; files must be singly linked regular no-follow inputs with the same ownership/write restrictions. Thus `/tmp` and `/private/tmp` are not acceptable protected input/extraction parents. The signing builder also rejects ignored files and assume-unchanged/skip-worktree index entries; use a clean isolated checkout and explicit Go 1.27.3 executable with local toolchain selection.
+
+Verification does not defend against a malicious concurrent process with the same effective user or root replacing files after verification. Keep the companion and trusted key in the protected directory until execution, and do not treat the emitted path as an immutable file descriptor or a guarantee about a later reread.
