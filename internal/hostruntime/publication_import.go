@@ -221,6 +221,12 @@ func (f *PersistentFleet) WritePublicationRestoreChunk(ctx context.Context, s Pu
 	return writePublicationChunk(ctx, m.p, s, role, index, payload)
 }
 func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, error) {
+	return f.sealPublicationRestore(ctx, s, publicationAdmissionWrite)
+}
+
+// The writer injection is per-call for package crash tests. Production always
+// uses atomic publication; no externally supplied fault configuration is read.
+func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s PublicationRestoreSpec, publish func(string, string, any) error) (PublicationImportStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var z PublicationImportStatus
@@ -283,11 +289,11 @@ func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s Publicat
 		return z, e
 	}
 	r := snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}
-	if e = snapshotWrite(m.p.Workspace, "restore-prepared.json", r); e != nil {
+	if e = publish(m.p.Workspace, "restore-prepared.json", r); e != nil {
 		return z, e
 	}
 	status.State = "prepared"
-	if e = snapshotWrite(m.p.Workspace, "publication-import-prepared.json", status); e != nil {
+	if e = publish(m.p.Workspace, "publication-import-prepared.json", status); e != nil {
 		return z, e
 	}
 	return status, nil

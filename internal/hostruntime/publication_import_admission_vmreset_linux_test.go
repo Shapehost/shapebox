@@ -194,6 +194,28 @@ func TestPublicationAdmissionVMResetCheckpoint(t *testing.T) {
 			if e = f.Close(); e != nil {
 				t.Fatal(e)
 			}
+			if parts[0] == "route" {
+				// Returning from the precondition runs releaseIdle, unlike a
+				// crash inside Begin. Remove only its exact empty owner dir.
+				owner := filepath.Join(targetDir, s.Restore.OperationID)
+				if _, err := os.Lstat(owner); err == nil {
+					if err = allocationResetPrivateDir(owner); err != nil {
+						t.Fatal(err)
+					}
+					children, err := os.ReadDir(owner)
+					if err != nil || len(children) != 0 {
+						t.Fatal("unexpected route precondition workspace", err)
+					}
+					if err = unix.Rmdir(owner); err != nil {
+						t.Fatal(err)
+					}
+					if err = syncDir(targetDir); err != nil {
+						t.Fatal(err)
+					}
+				} else if !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
 			if e = os.Remove(target); e != nil {
 				t.Fatal(e)
 			}
