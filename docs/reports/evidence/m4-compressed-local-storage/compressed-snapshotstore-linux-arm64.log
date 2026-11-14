@@ -1,0 +1,57 @@
+=== RUN   TestGzipSDKStoredDigestConditionalPutAndReadback
+--- PASS: TestGzipSDKStoredDigestConditionalPutAndReadback (0.00s)
+=== RUN   TestGzipInvalidKeysSizesAndDigestsNeverReachSDK
+--- PASS: TestGzipInvalidKeysSizesAndDigestsNeverReachSDK (0.00s)
+=== RUN   TestGzipOpenUsesSameEightMiBBoundAndCloses
+--- PASS: TestGzipOpenUsesSameEightMiBBoundAndCloses (0.00s)
+=== RUN   TestSDKPublicationAmbiguousWriteAndRestore
+--- PASS: TestSDKPublicationAmbiguousWriteAndRestore (0.12s)
+=== RUN   TestSDKImmutablePutReadbackAndNotFound
+--- PASS: TestSDKImmutablePutReadbackAndNotFound (0.00s)
+=== RUN   TestSDKManifestConflictNeverOverwrites
+--- PASS: TestSDKManifestConflictNeverOverwrites (0.00s)
+=== RUN   TestSDKNoRedirectAndNoAutomaticRetry
+--- PASS: TestSDKNoRedirectAndNoAutomaticRetry (0.00s)
+=== RUN   TestSDKServiceErrorSanitizedAndBounded
+--- PASS: TestSDKServiceErrorSanitizedAndBounded (0.00s)
+=== RUN   TestConfigRejectsUntrustedAddressing
+--- PASS: TestConfigRejectsUntrustedAddressing (0.00s)
+=== RUN   TestInvalidRequestsNeverReachSDK
+--- PASS: TestInvalidRequestsNeverReachSDK (0.00s)
+=== RUN   TestOpenBoundsLengthAndClosesFailures
+--- PASS: TestOpenBoundsLengthAndClosesFailures (0.00s)
+=== RUN   TestSDKRequestDeadline
+--- PASS: TestSDKRequestDeadline (0.11s)
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length-65636
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length--1
+=== RUN   TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length-65636
+--- PASS: TestSDKControlResponsesBoundedBeforeDeserialization (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-404-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/GET-503-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-404-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-503-length-65636 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length--1 (0.00s)
+    --- PASS: TestSDKControlResponsesBoundedBeforeDeserialization/PUT-200-length-65636 (0.00s)
+=== RUN   TestControlResponseTransportPreservesStreamingGET
+--- PASS: TestControlResponseTransportPreservesStreamingGET (0.00s)
+=== RUN   TestControlResponseReadFailureClosesAndSanitizes
+--- PASS: TestControlResponseReadFailureClosesAndSanitizes (0.00s)
+=== RUN   TestControlResponseBoundOverActualHTTP
+=== RUN   TestControlResponseBoundOverActualHTTP/false
+=== RUN   TestControlResponseBoundOverActualHTTP/true
+--- PASS: TestControlResponseBoundOverActualHTTP (0.00s)
+    --- PASS: TestControlResponseBoundOverActualHTTP/false (0.00s)
+    --- PASS: TestControlResponseBoundOverActualHTTP/true (0.00s)
+PASS

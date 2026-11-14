@@ -1,0 +1,5 @@
+=== RUN   TestCompressedOwnedPlanIsDeterministicAndDisjoint
+--- PASS: TestCompressedOwnedPlanIsDeterministicAndDisjoint (0.44s)
+=== RUN   TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO
+--- PASS: TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO (0.00s)
+PASS

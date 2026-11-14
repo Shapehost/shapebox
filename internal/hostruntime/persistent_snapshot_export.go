@@ -16,6 +16,7 @@ var ErrExportBusy = errors.New("snapshot export reader busy")
 var exportName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type ExportCommand struct {
+	PublicationFormat      *PublicationFormat        `json:"publication_format,omitempty"`
 	Version                int                       `json:"version"`
 	PublicationID          string                    `json:"publication_id"`
 	OperationID            string                    `json:"operation_id"`
@@ -34,7 +35,7 @@ type ExportCommand struct {
 }
 
 func (c ExportCommand) Valid() bool {
-	if c.Version != 1 || !operationPattern.MatchString(c.PublicationID) || !operationPattern.MatchString(c.OperationID) || !exportName.MatchString(c.NodeID) || !exportName.MatchString(c.BackendID) || c.Source.Validate() != nil || c.StagingMiB != 40 {
+	if !((c.Version == 1 && c.PublicationFormat == nil) || (c.Version == 2 && c.PublicationFormat != nil && c.PublicationFormat.Valid())) || !operationPattern.MatchString(c.PublicationID) || !operationPattern.MatchString(c.OperationID) || !exportName.MatchString(c.NodeID) || !exportName.MatchString(c.BackendID) || c.Source.Validate() != nil || c.StagingMiB != 40 {
 		return false
 	}
 	for _, s := range []string{c.SnapshotManifestSHA256, c.NodeGenerationSHA256, c.QualifiedProfileSHA256, c.BackendConfigSHA256} {

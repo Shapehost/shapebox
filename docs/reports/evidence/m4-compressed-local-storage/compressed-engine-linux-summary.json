@@ -1,0 +1,20 @@
+[
+  {
+    "package": "snapshotpublication",
+    "revision": "905e5489ca13bc9fc5506d8a318e5532cb25039c",
+    "binary_sha256": "6ad45a88ee5c95bb52418fe3395b0d271968631bdd2dcb8040e5b49de3b825cf",
+    "exit_code": 0,
+    "log": "/tmp/compressed-snapshotpublication-linux-arm64.log",
+    "architecture": "linux/arm64",
+    "scope": "local ephemeral container, no S3 contract environment or lab runtime"
+  },
+  {
+    "package": "snapshotstore",
+    "revision": "905e5489ca13bc9fc5506d8a318e5532cb25039c",
+    "binary_sha256": "e2e4a37d0ef4c5142c40386e9cd9ce28fc9bcb7033365d7e106498a2e013b288",
+    "exit_code": 0,
+    "log": "/tmp/compressed-snapshotstore-linux-arm64.log",
+    "architecture": "linux/arm64",
+    "scope": "local ephemeral container, no S3 contract environment or lab runtime"
+  }
+]

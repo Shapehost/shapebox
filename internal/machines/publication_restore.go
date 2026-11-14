@@ -51,6 +51,9 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 	if e != nil {
 		return empty, false, e
 	}
+	if e = publicationFormatAdmission(p.PublicationFormat); e != nil {
+		return empty, false, e
+	}
 	if !backend.Enabled || !backend.valid() || backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
 		return empty, false, ErrNoCapacity
 	}
@@ -191,7 +194,7 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 	if e = publicationRestoreAvailable(ctx, tx, p); e != nil {
 		return empty, false, e
 	}
-	source := hostruntime.PublicationRestoreSource{PublicationID: p.ID, PublicationManifestSHA256: completion.Decision.ManifestSHA256, BackendID: p.Backend.ID, BackendConfigSHA256: p.Backend.ConfigSHA256, BackendScope: p.Backend.Scope, Snapshot: *r.Manifest}
+	source := hostruntime.PublicationRestoreSource{PublicationFormat: clonePublicationFormat(p.PublicationFormat), PublicationID: p.ID, PublicationManifestSHA256: completion.Decision.ManifestSHA256, BackendID: p.Backend.ID, BackendConfigSHA256: p.Backend.ConfigSHA256, BackendScope: p.Backend.Scope, Snapshot: *r.Manifest}
 	if !source.Valid() || source.SourceSpec() != p.Source {
 		return empty, false, ErrConflict
 	}

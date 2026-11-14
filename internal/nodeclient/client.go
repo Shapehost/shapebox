@@ -59,6 +59,7 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	publicationTransfer       publicationTransferGate
 	publicationRestoreMu      sync.Mutex
 	publicationRestoreRuntime PublicationRestoreRuntime
 	publicationMu             sync.Mutex

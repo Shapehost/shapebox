@@ -1,0 +1,15 @@
+{
+  "container_removed": true,
+  "replacement_schemas_empty": true,
+  "private_configs_removed": true,
+  "existing_containers_unchanged": true,
+  "containers": [
+    "0a03030ad711 voxstyle-postgres-1",
+    "129f507d81fa glow-mobile-pg",
+    "13b0acbe9abf ffmail-localstack-lab-relay",
+    "25517aacc591 bunny-api-proxy-local",
+    "2c8680547bb8 shorty-local-controller-1",
+    "33adf7492ad9 buildx_buildkit_clinica-local-release0",
+    "ffb55405d8f5 voxstyle-redis-1"
+  ]
+}

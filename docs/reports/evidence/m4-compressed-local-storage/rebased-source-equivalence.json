@@ -1,0 +1,7 @@
+{
+  "tested_revision": "b4c0cb119d0c2ff1ac9f74ba22fbfefe62f53d1c",
+  "rebased_revision": "0828821482ed59179ee584fc524ecdabd1b9459d",
+  "files": 21,
+  "mismatches": [],
+  "reason": "Independent compression PR based on merged PR77; no metrics changes included; all tested package/tool bytes unchanged"
+}

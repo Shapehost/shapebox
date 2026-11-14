@@ -90,9 +90,14 @@ func (r publicationTestReader) ReadAt(b []byte, off int64) (int, error) {
 }
 
 func TestPublicationWorkerRecoversLostManifestAndAcknowledgements(t *testing.T) {
-	for _, failure := range []string{"manifest", "complete", "lost_journal", "release_reply", "released"} {
+	for _, failure := range []string{"manifest", "complete", "lost_journal", "release_reply", "released", "manifest_v2", "complete_v2", "lost_journal_v2", "release_reply_v2", "released_v2"} {
 		t.Run(failure, func(t *testing.T) {
 			command := nodePublicationCommand()
+			if strings.HasSuffix(failure, "_v2") {
+				command.Version = 2
+				command.PublicationFormat = nodeV2Format()
+				failure = strings.TrimSuffix(failure, "_v2")
+			}
 			raw, e := executiongrant.GenerateKey()
 			if e != nil {
 				t.Fatal(e)

@@ -19,3 +19,7 @@ The [dispatched cancellation qualifier](reports/m4-publication-cancellation-2026
 [PR #73](https://github.com/ccycv/agents-cloud/pull/73) passed the [managed restore trace](reports/m4-publication-managed-restore-2026-11-14.md): normal API restore booted after local source deletion, reset identity and retained it across cold restart without reimport. Run `c61e0da5391d` passed at `f940396` with cleanup and 583 matching source hashes. This uses the same local fixture and does not qualify independent storage.
 
 [Import abort/drain](reports/m4-publication-import-abort-2026-11-14.md), PR #74, passed run `4cb9df1b2f5f` at `6cdb67c`. Abort preserved the original publication and remote charge; a later separate full reconstruction and exact 41-object fixture cleanup passed. This does not add product GC or independent storage qualification.
+
+## Explicit compressed-format contract
+
+The [opt-in compressed contract](reports/m4-compressed-local-storage-2026-11-14.md) passed run `186cf716dd6e847b8b2a683652ae7e2e` against the same local store. Mixed zero/raw/gzip publication, pinned v1/v2 reconstruction, negative checks and eight-key cleanup passed with unchanged current parent/network state. Use the [separate contract procedure](compressed-storage-contract.md); normal CP/node publication remains v1. Whole-fixture RSS measurements do not qualify worker memory limits, and the existing 40 MiB disk-staging reservation is not a heap limit. Independent storage and managed compressed guest restore remain unqualified.

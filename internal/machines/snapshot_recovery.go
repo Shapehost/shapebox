@@ -166,9 +166,11 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 			v.StorageLabel = "Local storage — not off-host durable"
 		}
 		matching := backend.Enabled && backend.valid() && backend.ID == p.Backend.ID && backend.ConfigSHA256 == p.Backend.ConfigSHA256 && backend.Scope == p.Backend.Scope
-		restore := (p.State == "verified" || p.State == "released") && v.RemoteReservedMiB > 0 && !p.RemoteCleanupRequired && matching
+		restore := (p.State == "verified" || p.State == "released") && v.RemoteReservedMiB > 0 && !p.RemoteCleanupRequired && matching && p.PublicationFormat == nil
 		reason := "The publication has not completed verification."
-		if p.RemoteCleanupRequired {
+		if p.PublicationFormat != nil {
+			reason = "Compressed managed restore is not enabled."
+		} else if p.RemoteCleanupRequired {
 			reason = "Canceled publication objects require cleanup; restoration is unavailable."
 		} else if !matching {
 			reason = "The matching publication backend is not enabled."

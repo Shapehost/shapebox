@@ -35,7 +35,7 @@ var (
 var bucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var regionPattern = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
-var chunkPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/chunks/raw/([0-9a-f]{64})$`)
+var chunkPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/chunks/(?:raw|gzip)/([0-9a-f]{64})$`)
 var manifestPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/publications/[0-9a-f]{32}/manifest-v1\.json$`)
 
 // Config comes from trusted operator configuration, never a tenant request.

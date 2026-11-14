@@ -1,0 +1,27 @@
+{
+  "revision": "b4c0cb119d0c2ff1ac9f74ba22fbfefe62f53d1c",
+  "remote_directory": "/opt/agents-cloud-lab/compressed-contract-b2bcd84cbdef",
+  "files": {
+    "cmd/lab-storage-contract/compressed_v2_linux.go": "1cbac9ab44793857a2330af31e602f54b10f00fc4fefe7b259ed94cf2811900c",
+    "cmd/lab-storage-contract/compressed_v2_linux_test.go": "f87b271f9a2f059ae511e8b8f78b43f65e4acb25e9ea6eb11ad0827f69a9664c",
+    "cmd/lab-storage-contract/main.go": "5e741dedcd82f94a7478d892e96a26944b87f07c94e92cbec9ce191902f9d88c",
+    "go.mod": "a28b7559ee907f4ba390b1d090afadfe93eee4d42afad1ab7d0deb6035380853",
+    "go.sum": "cae118fee24f5f679fc05bcaf696fe66de2a4f75854ae06e1a28aa187f7f1084",
+    "internal/snapshotexport/compressed.go": "25f046f76a9ddda3846609db6aaaa627141982afb74855bd23aeb5a24c3dbed4",
+    "internal/snapshotexport/compressed_memory_test.go": "a949f34c8551664e22f69225ef9f83342c9e9c6320d13b5fc9dccb580b24e955",
+    "internal/snapshotexport/compressed_test.go": "f7be934281376d9038c3bb8c373fc21612322e83e372b35d9dc8705f5361da57",
+    "internal/snapshotexport/manifest.go": "8dd544df1ed0fdf8a9af73b561b674fb1a88efd29ca3a9f12af0da184d47fbd0",
+    "internal/snapshotexport/manifest_test.go": "187fb08c5aec28b81d9d49c0f2a4da17a8aef7269e7d8656b63fd1101bfca59b",
+    "internal/snapshotexport/stream.go": "fd82c742e3aff6fc89ae3f4863d66b33556e8b1a1f27f63aebf4600d079d4612",
+    "internal/snapshotexport/stream_test.go": "ba791b961e05854ad9bb99d7284dd06b4f29cfbf76d93e1b116b03855e7953f3",
+    "internal/snapshotpublication/engine.go": "737ed2c9ef2646887076f37173e16a47c3894c46c8e65434dc6ec3f5e8023663",
+    "internal/snapshotpublication/engine_test.go": "1f95f3d598bcf899ead3d8be87ae36cccdcb5277a732f4109b2f12fbab969dda",
+    "internal/snapshotpublication/pinned_restore_test.go": "d1197ac6600048ce16340ee37d22e5fc69f823f58b46d8561eca8fe20ef97436",
+    "internal/snapshotpublication/versioned.go": "bdd717c1084bc53f7df25bfa90fef9f265b0d4dce05d1cbc059a8f32c5eb0561",
+    "internal/snapshotpublication/versioned_test.go": "db45740a3f2abac5d1b806149a76fe2cde7bb764fb046879e35f02ee6760ac36",
+    "internal/snapshotstore/compressed_test.go": "339f394a5a6ec6c2f5935ad8599b80d2c07577b1a2b065a96046cdbc3cccbcd2",
+    "internal/snapshotstore/publication_test.go": "8f7658d250a8bfa177e358fafddeedcd542d3cf409e7d9c80ebd11fc7b28db53",
+    "internal/snapshotstore/s3.go": "94332523974852d2295a3cc165ae46bfa3b7734a7578a33d194683502e2a1e3f",
+    "internal/snapshotstore/s3_test.go": "8f03b2cb4d5cd6356f89c0f374c42714a7781d6f09dd87de553e1589de60987e"
+  }
+}

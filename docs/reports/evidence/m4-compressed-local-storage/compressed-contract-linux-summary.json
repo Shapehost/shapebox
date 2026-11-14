@@ -1,0 +1,11 @@
+[
+  {
+    "package": "lab-storage-contract",
+    "revision": "e026eded2cc13ddb9eff2c7f773b532d4259ac8d",
+    "binary_sha256": "51994718996599522de269624191b4c624578bff68fb8187884f13c3b52dee33",
+    "exit_code": 0,
+    "log": "/tmp/compressed-lab-storage-contract-linux-arm64.log",
+    "architecture": "linux/arm64",
+    "scope": "local ephemeral container, no S3 contract environment or lab runtime"
+  }
+]

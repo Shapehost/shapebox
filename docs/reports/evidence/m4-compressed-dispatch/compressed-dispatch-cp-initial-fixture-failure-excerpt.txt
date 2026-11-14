@@ -1,0 +1,6 @@
+Transcript excerpt, not original raw log (original path was overwritten during second attempt):
+--- FAIL: TestPublicationFormatHistoricalV2CompletionAndRelease (0.32s)
+    publication_format_integration_test.go:89: release invalid machine request
+FAIL github.com/ccycv/agents-cloud/internal/machines 18.584s
+ok github.com/ccycv/agents-cloud/migrations 1.921s
+Cause: test ExportStatus omitted Version and CommandSHA256; fixture corrected. No production change for this failure.
