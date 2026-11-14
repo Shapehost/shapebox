@@ -235,11 +235,29 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			if read(path, &intent) != nil || intent.Version != 1 || intent.ExecID != id || !regexpOperation.MatchString(intent.StartOperationID) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(intent.CommandSHA256) || intent.StartedAt.IsZero() || !intent.RetainUntil.After(intent.StartedAt) {
 				return ErrRecoveryRequired
 			}
-			if read(filepath.Join(filepath.Dir(path), id+".result.json"), &result) != nil || result.Version != 1 || result.ExecID != id || result.CommandSHA256 != intent.CommandSHA256 || result.Status != "completed" || result.ErrorCode != "" || result.ExitCode == nil || *result.ExitCode < -1 || *result.ExitCode > 255 || !result.StartedAt.Equal(intent.StartedAt) || result.CompletedAt.Before(intent.StartedAt) || len(result.Stdout)+len(result.Stderr) > guestexec.MaxOutputBytes {
+			resultPath := filepath.Join(filepath.Dir(path), id+".result.json")
+			expiredPath := filepath.Join(filepath.Dir(path), id+".expired.json")
+			_, resultErr := os.Lstat(resultPath)
+			_, expiredErr := os.Lstat(expiredPath)
+			expired := expiredErr == nil
+			if expired {
+				var tombstone guestexec.Result
+				if read(expiredPath, &tombstone) != nil || tombstone.Version != 1 || tombstone.ExecID != id || tombstone.CommandSHA256 != intent.CommandSHA256 || tombstone.Status != "rejected" || tombstone.ErrorCode != "result_expired" || !tombstone.StartedAt.Equal(intent.StartedAt) || !tombstone.CompletedAt.Equal(intent.RetainUntil) || time.Now().Before(intent.RetainUntil) || tombstone.ExitCode != nil || tombstone.TimedOut || tombstone.Canceled || tombstone.Truncated || len(tombstone.Stdout)+len(tombstone.Stderr) != 0 {
+					return ErrRecoveryRequired
+				}
+			} else if !os.IsNotExist(expiredErr) {
 				return ErrRecoveryRequired
 			}
+			if resultErr == nil {
+				if read(resultPath, &result) != nil || result.Version != 1 || result.ExecID != id || result.CommandSHA256 != intent.CommandSHA256 || result.Status != "completed" || result.ErrorCode != "" || result.ExitCode == nil || *result.ExitCode < -1 || *result.ExitCode > 255 || !result.StartedAt.Equal(intent.StartedAt) || result.CompletedAt.Before(intent.StartedAt) || len(result.Stdout)+len(result.Stderr) > guestexec.MaxOutputBytes {
+					return ErrRecoveryRequired
+				}
+			} else if !expired || !os.IsNotExist(resultErr) {
+				return ErrRecoveryRequired
+			}
+
 			terminal := filepath.Join(filepath.Dir(filepath.Dir(path)), "persistent", intent.StartOperationID+".stopped.json")
-			if read(terminal, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != intent.StartOperationID || intent.StartedAt.Before(stopped.StartedAt) || stopped.StoppedAt == nil || result.CompletedAt.After(*stopped.StoppedAt) {
+			if read(terminal, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != intent.StartOperationID || intent.StartedAt.Before(stopped.StartedAt) || stopped.StoppedAt == nil || intent.StartedAt.After(*stopped.StoppedAt) || (resultErr == nil && result.CompletedAt.After(*stopped.StoppedAt)) {
 				return ErrRecoveryRequired
 			}
 			return nil
