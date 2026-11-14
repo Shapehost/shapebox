@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
 	"io"
@@ -69,10 +70,10 @@ func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.
 		return c, fmt.Errorf("checkpoint compatibility Jailer version: %w", e)
 	}
 	layout, _ := json.Marshal(struct {
-		Version                    int
-		Root, Data, Vsock, Network string
-		CID                        int
-	}{1, "/root.ext4", "/data.ext4", "/vsock.sock", "isolated_no_nic", 3})
+		Version                                 int
+		Root, Data, Vsock, Network, ClockPolicy string
+		CID                                     int
+	}{1, "/root.ext4", "/data.ext4", "/vsock.sock", "isolated_no_nic", "guest-clock-sync-v1", 3})
 	layoutHash := sha256.Sum256(layout)
 	// Version output is observed from pinned executable descriptors; binary hashes
 	// are separately bound by the command/profile.
@@ -149,6 +150,10 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 	actual, e = CurrentCheckpointCompatibility(ctx, s.p)
 	if e != nil || actual != expected {
 		return nil, ErrRecoveryRequired
+	}
+	ready, e := guestRequest(ctx, s.vsock, guestprotocol.Request{Version: 1, ID: "checkpoint-clock-capability", Op: "ready"})
+	if e != nil || !checkpointClockReady(ready, "checkpoint-clock-capability") {
+		return nil, fmt.Errorf("checkpoint clock capability: %w", ErrRecoveryRequired)
 	}
 	// From this point every failure retains the intent/capture and never resumes.
 	if e = s.client.Pause(ctx); e != nil {
@@ -520,7 +525,7 @@ func loadCheckpointPaused(ctx context.Context, client checkpointLoader, verify f
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	if e := client.LoadSnapshot(ctx, firecracker.LoadSnapshot{MemoryPath: "/checkpoint-memory.bin", StatePath: "/checkpoint-state.bin", ClockRealtime: true, VsockPath: "/vsock.sock"}); e != nil {
+	if e := client.LoadSnapshot(ctx, firecracker.LoadSnapshot{MemoryPath: "/checkpoint-memory.bin", StatePath: "/checkpoint-state.bin", ClockRealtime: false, VsockPath: "/vsock.sock"}); e != nil {
 		return e
 	}
 	if e := verify(ctx); e != nil {

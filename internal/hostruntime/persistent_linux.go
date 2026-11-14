@@ -293,10 +293,23 @@ func startPersistentSessionBoot(ctx context.Context, p Profile, id, commandSHA s
 	for {
 		r, e := guestRequest(guestCtx, s.vsock, guestprotocol.Request{Version: 1, ID: "persistent-ready", Op: "ready"})
 		if e == nil && containsWord(strings.Join(r.Capabilities, " "), "exec-v1") {
+			if restore != nil && !checkpointClockReady(r, "persistent-ready") {
+				return nil, fmt.Errorf("checkpoint restored clock capability: %w", ErrRecoveryRequired)
+			}
 			break
 		}
 		if e = waitTick(guestCtx); e != nil {
 			return nil, e
+		}
+	}
+	if restore != nil {
+		clockCtx, clockCancel := context.WithTimeout(ctx, 3*time.Second)
+		e = checkpointSyncClock(clockCtx, func(c context.Context, q guestprotocol.Request) (guestprotocol.Response, error) {
+			return guestRequest(c, s.vsock, q)
+		}, time.Now)
+		clockCancel()
+		if e != nil {
+			return nil, fmt.Errorf("checkpoint guest clock synchronization: %w", e)
 		}
 	}
 	boot, e := guestExec(ctx, s.vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})

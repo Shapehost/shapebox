@@ -116,7 +116,7 @@ type checkpointLoaderFake struct {
 
 func (f checkpointLoaderFake) LoadSnapshot(_ context.Context, q firecracker.LoadSnapshot) error {
 	*f.calls = append(*f.calls, "load")
-	if q.MemoryPath != "/checkpoint-memory.bin" || q.StatePath != "/checkpoint-state.bin" || q.VsockPath != "/vsock.sock" || !q.ClockRealtime {
+	if q.MemoryPath != "/checkpoint-memory.bin" || q.StatePath != "/checkpoint-state.bin" || q.VsockPath != "/vsock.sock" || q.ClockRealtime {
 		return ErrInvalid
 	}
 	if f.fail {
