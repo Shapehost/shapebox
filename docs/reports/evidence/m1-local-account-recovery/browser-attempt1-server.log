@@ -1,0 +1,6 @@
+=== RUN   TestAccountRecoveryBrowserFixture
+    account_recovery_browser_integration_test.go:211: receipt binding mismatch
+--- FAIL: TestAccountRecoveryBrowserFixture (114.57s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/httpapi	114.817s
+FAIL

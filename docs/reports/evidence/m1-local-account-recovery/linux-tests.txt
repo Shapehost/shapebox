@@ -1,0 +1,9 @@
+ok  	github.com/ccycv/agents-cloud/internal/auth	33.436s
+ok  	github.com/ccycv/agents-cloud/migrations	33.349s
+=== RUN   TestAccountPasswordHTTPAuthorityAndRevocation
+--- PASS: TestAccountPasswordHTTPAuthorityAndRevocation (1.30s)
+=== RUN   TestAccountRecoveryBrowserDatabaseGuard
+--- PASS: TestAccountRecoveryBrowserDatabaseGuard (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.334s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.026s

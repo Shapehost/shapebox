@@ -1,0 +1,4 @@
+=== RUN   TestAccountRecoveryBrowserFixture
+--- PASS: TestAccountRecoveryBrowserFixture (138.88s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	139.159s
