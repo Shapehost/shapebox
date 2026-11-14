@@ -2,7 +2,7 @@
 
 Status: design and implementation in progress. No image, Compose startup, browser acceptance or cleanup result is claimed yet. This is a development deployment, not HA or production registry/trust qualification.
 
-The bundle runs the control plane as UID/GID 61003 using the scratch image's control-plane and vmctl executables. PostgreSQL 16 has no host-published port and is reachable only through the private application network. The dashboard listens on 0.0.0.0:8443 inside its container while Compose publishes only 127.0.0.1:8443, with external origin `https://localhost:8443`.
+The bundle runs the control plane as UID/GID 61003 using the scratch image's control-plane and vmctl executables. PostgreSQL 16 has no host-published port and is reachable only through the internal backend network. Only the control plane also joins a normal frontend bridge so Docker can publish its loopback HTTPS port; this provides ordinary development control-plane outbound networking and is not full network isolation. The dashboard listens on 0.0.0.0:8443 inside its container while Compose publishes only 127.0.0.1:8443, with external origin `https://localhost:8443`.
 
 An explicit one-shot initializer creates random credentials and development TLS material in newly owned named-volume storage. Existing files, foreign ownership or incomplete initialization must fail closed rather than silently replacing credentials or adopting an installation. The initializer must not recursively chown a host directory. Configuration and database credentials retain the existing effective-user ownership and private-mode checks; containerization does not relax `config.ReadSecret`.
 
@@ -63,4 +63,4 @@ Verify and explicitly trust the development certificate for the intended local t
 
 `docker compose -f packaging/compose.yaml down` stops this project while retaining named data volumes. Adding `--volumes` is destructive and removes this project's database/configuration/secret volumes; use it only for an explicitly disposable installation after verifying the project identity and required data retention. No generic Docker prune or host directory chown is part of this procedure.
 
-The YAML fixes development CPU/memory limits (control plane and PostgreSQL each 512 MiB/one CPU). Actual host port behavior on the internal network, initialization, browser trust/login and persistence still require runtime qualification. No container registry publication is performed by this workflow.
+The YAML fixes development CPU/memory limits (control plane and PostgreSQL each 512 MiB/one CPU). Actual loopback HTTPS publishing through the frontend bridge, initialization, browser trust/login and persistence still require runtime qualification. No container registry publication is performed by this workflow.

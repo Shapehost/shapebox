@@ -50,7 +50,7 @@ services:
       - config:/run/agents-cloud:ro
     ports:
       - "127.0.0.1:${AGENTS_HTTPS_PORT:-8443}:8443"
-    networks: [backend]
+    networks: [backend, frontend]
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,6 +81,7 @@ services:
 networks:
   backend:
     internal: true
+  frontend: {}
 volumes:
   config:
   database-secret:
