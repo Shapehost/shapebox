@@ -197,3 +197,11 @@ test("late bootstrap reply after dismissal never populates native form", async (
   assert.equal(h.el("preview-ticket").value, "");
   assert.equal(h.el("preview-open-form").action, undefined);
 });
+
+test("native bootstrap form uses gateway token field", () => {
+  const assets = readFileSync(new URL("./assets.go", import.meta.url), "utf8");
+  assert.match(assets, /id="preview-ticket" type="hidden" name="token"/);
+  assert.doesNotMatch(assets, /id="preview-ticket"[^>]*name="ticket"/);
+  const gateway = readFileSync(new URL("../previewgateway/gateway.go", import.meta.url), "utf8");
+  assert.match(gateway, /r.PostForm.Get\("token"\)/);
+});
