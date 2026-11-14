@@ -459,9 +459,11 @@ def main():
         return path
 
     def sql(statement):
-        proc = subprocess.run(['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-c', statement], env=pg,
+        proc = subprocess.run(['psql', '-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-c', statement], env=pg,
                               capture_output=True, timeout=15)
         require(proc.returncode == 0, 'Owned test schema operation failed')
+        require(len(proc.stdout) <= 65536, 'Owned test schema result exceeds bound')
+        return proc.stdout.decode('utf-8')
 
     def launch():
         nonlocal process
