@@ -2,7 +2,7 @@
 
 ## Current boundary
 
-Work began from `80693c5`. The current increment implements an `internal/checkpoint` foundation: a full checkpoint manifest, durable storage of memory, device state, root disk and data disk, and a single-use ownership journal. Product source `4873b3a` passed native combined race checks in 4.011s and vet. Process tests use synthetic artifacts and real SIGKILL at durable-claim and partial-stage boundaries; they do not run a VMM. Linux/XFS validation remains pending. It does not enable managed suspend/resume, connect the helper to Firecracker, prove guest continuation, or qualify remote durability.
+Work began from `80693c5`. The current increment implements an `internal/checkpoint` foundation: a full checkpoint manifest, durable storage of memory, device state, root disk and data disk, and a single-use ownership journal. Product source `4873b3a` passed native combined race checks in 4.011s and vet. Process tests use synthetic artifacts and real SIGKILL at durable-claim and partial-stage boundaries; they do not run a VMM. Final source `010d006e5e90443ee76c7d0338f250b336941dbd` passed actual Linux/amd64 Go 1.27.3 race tests on XFS in 4.309s and vet; all 13 delivered source hashes matched before and after. See the [validation report](reports/m5-checkpoint-ownership-2026-11-14.md). It does not enable managed suspend/resume, connect the helper to Firecracker, prove guest continuation, or qualify remote durability.
 
 The next vertical increment must connect this foundation to CP admission, node delivery, signed helper operations and explicit CLI suspend/resume. Its acceptance must demonstrate real RAM continuity; an offline disk snapshot followed by cold boot is insufficient. Existing snapshot and restart wire formats and hashes remain unchanged.
 
@@ -12,7 +12,7 @@ The next vertical increment must connect this foundation to CP admission, node d
 
 The store exposes `Publish` and `Verify`, then `Ownership`, `RecordSourceExit`, `ClaimResume`, `RecordResumeRunning`, `RecordResumeExit` and `Retire`. `ResumeIdentity` requires machine generation exactly source+1, a distinct assignment ID with epoch 1, and the unchanged node generation. Exact claim replay is distinct from permission to launch again; a claimed but uncertain execution remains held.
 
-`ExitProof` is a trusted-caller reference containing runtime operation/hash, host boot ID, PID/start ticks, cgroup device/inode, receipt hash and exit time. The store validates identity and ordering; it does **not** observe process death or verify the referenced executor receipt. The future privileged helper must supply that proof after actual exit/drain verification. `Retire` is a logical tombstone that blocks reuse; artifact garbage collection is not implemented.
+`ExitProof` is a trusted-caller reference containing runtime operation/hash, host boot ID, PID/start ticks, cgroup device/inode, receipt hash and exit time. The store validates identity and ordering; it does **not** observe process death or verify the referenced executor receipt. The future privileged helper must supply that proof after actual exit/drain verification. `Retire` is a logical tombstone that blocks reuse; artifact garbage collection is not implemented. Reader cancellation is cooperative: context is checked between reads, but an arbitrary blocked `io.Reader.Read` is not forcibly interrupted. The future executor must own cancellable/bounded input I/O and join it before releasing lifecycle locks.
 
 ## Immutable identity and artifacts
 

@@ -1,0 +1,1 @@
+{"result": "fixture_setup_failed", "manifest_tests_passed": true, "store_tests_executed": false, "error": "fixture looked up absent HOME before explicit protected test parent override", "product_files_changed": false}

@@ -1,0 +1,18 @@
+{
+  "commit": "010d006e5e90443ee76c7d0338f250b336941dbd",
+  "files": {
+    "go.mod": "c0b50beacf6ebf441e3943c04e11ec7c4e95c82607df35cc85f0b15afc184603",
+    "go.sum": "6e7dd942ef3fc21455a3b96e0a88a742ee896e2d08029fbe5ea28ab66059743f",
+    "internal/checkpoint/manifest.go": "0d8845836d7e39e0c1c28879153abe3c348b8b10b344c99e4fb82a32651fc638",
+    "internal/checkpoint/manifest_test.go": "88814bfb4527a7deba7aba0e62ae52e0b2b84f46a34559fd45b548abfcc580dd",
+    "internal/checkpoint/ownership.go": "ef5ea46f551552b84693b393607a44b81cce050f017cf6e1676dda0f550d5a4a",
+    "internal/checkpoint/ownership_test.go": "9c5a568a8530cd7de56745b915222abf6207e866985f3167a8d4db3c532e6c4c",
+    "internal/checkpoint/store.go": "7f45532832541b8eb86c1a9c80be954b7df07050b06467035bfe2503b5e2058e",
+    "internal/checkpoint/store_crash_test.go": "96b1c0fe05481f619cf2a87c254d4fe5cfb13b420dd6719cae03652d67a7e394",
+    "internal/checkpoint/store_linux.go": "2098e2f870b227300fdc279ea2672f1c2d99ec80cef3f1bba7fad0cc0563f9ed",
+    "internal/checkpoint/store_other.go": "28cca0e4922d6dc9c58cc2fef4a5b26079b6a81c0e7c5e3205fe8ee4d6b8c108",
+    "internal/checkpoint/store_test.go": "826ea52e1fd8a1d0b4f3cc86eea557e4d81169ea8bd6ee2873fbdeb898a08c69",
+    "internal/runtimeprofile/shape.go": "92fa04baa73d9f77d5bf20915683400ed71e79ae21f3640b9ec84d4ab1d18742",
+    "internal/runtimeprofile/shape_test.go": "edde7992bc96e8eaaf7c78d70589bbe26b90362af454f04280b6b4066062c393"
+  }
+}
