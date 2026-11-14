@@ -3,6 +3,7 @@ package machines
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
@@ -311,8 +312,34 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='running',resume_receipt=$2 WHERE id=$1`, r.ID, string(raw)); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='running',observed_at=clock_timestamp(),observed_revision=observed_revision+1,runtime_started_at=$2 WHERE id=$1`, r.MachineID, input.Status.StartedAt); e != nil {
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 		return empty, false, e
+	}
+	now = now.UTC()
+	if input.CompletedAt.After(now.Add(5 * time.Second)) {
+		return empty, false, ErrInvalid
+	}
+	// Resume is a dedicated execution path, but its exact verified runtime must
+	// enter the ordinary observation lineage for liveness, stop, and next suspend.
+	var observedRevision int64
+	if e = tx.QueryRowContext(ctx, `UPDATE machines SET observed_state='running',observed_at=$3,observed_revision=observed_revision+1,runtime_started_at=$2 WHERE id=$1 RETURNING observed_revision`, r.MachineID, input.Status.StartedAt, input.CompletedAt).Scan(&observedRevision); e != nil {
+		return empty, false, e
+	}
+	observation := RuntimeObservation{ReportKey: r.ResumeCommand.OperationID, OperationID: r.ResumeCommand.OperationID, CommandSHA256: r.ResumeCommand.SHA256(), ObservedAt: input.CompletedAt, Status: input.Status}
+	report, _ := json.Marshal(observation)
+	reportHash := sha256.Sum256(report)
+	receipt := ObservationReceipt{ReportKey: observation.ReportKey, OperationID: observation.OperationID, MachineID: r.MachineID, NodeID: r.NodeID, CommandSHA: observation.CommandSHA256, ReportedState: "running", ObservedState: "running", Applied: true, ReceivedAt: now, ReservationsHeld: true}
+	observedReceipt, _ := json.Marshal(receipt)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_runtime_observations(operation_id,report_key,machine_id,node_id,request_sha256,report,receipt,applied_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, observation.OperationID, observation.ReportKey, r.MachineID, r.NodeID, reportHash[:], string(report), string(observedReceipt), observedRevision); e != nil {
+		return empty, false, e
+	}
+	var receivedHash string
+	if e = tx.QueryRowContext(ctx, `SELECT command_sha256 FROM machine_command_receipts WHERE operation_id=$1 AND assignment_id=$2 AND node_id=$3`, observation.OperationID, r.ResumeCommand.AssignmentID, r.NodeID).Scan(&receivedHash); e != nil {
+		return empty, false, e
+	}
+	if receivedHash != observation.CommandSHA256 {
+		return empty, false, ErrConflict
 	}
 	var revision int64
 	if e = tx.QueryRowContext(ctx, `UPDATE operations SET status='succeeded',revision=revision+1,observed_state=$2 WHERE id=$1 RETURNING revision`, r.ResumeCommand.OperationID, string(raw)).Scan(&revision); e != nil {

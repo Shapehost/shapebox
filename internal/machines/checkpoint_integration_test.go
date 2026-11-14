@@ -5,6 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"strings"
@@ -277,5 +278,91 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	}
 	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, peer.ID).Scan(&held); e != nil || !held {
 		t.Fatal("unrelated hold released", e)
+	}
+}
+
+func TestManagedCheckpointTwoCyclesSeedObservationAndStop(t *testing.T) {
+	s, db, ctx, cert, current, _ := execStoreFixture(t)
+	original := current
+	for cycle := 0; cycle < 2; cycle++ {
+		key := fmt.Sprintf("cycle-%d", cycle)
+		r, _, e := s.Suspend(ctx, "operator", execProject, current.MachineID, key)
+		if e != nil {
+			t.Fatal("suspend", cycle, e)
+		}
+		h := strings.Repeat("e", 64)
+		compat := checkpoint.Compatibility{Architecture: "amd64", HostID: "lab", HostBootID: "01234567-89ab-cdef-0123-456789abcdee", HostKernel: "6.8", CPUFingerprintSHA256: h, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}
+		d := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: r.Discovery, RequestSHA256: r.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: r.Discovery.Source.ProfileSHA256, GuestBootID: r.Discovery.Source.GuestBootID, ObservedAt: r.Discovery.IssuedAt}
+		r, _, e = s.CompleteCheckpointDiscovery(ctx, cert, d)
+		if e != nil {
+			t.Fatal(e)
+		}
+		sc := *r.SuspendCommand
+		manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
+		suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: sc.IssuedAt}, CompletedAt: sc.IssuedAt}
+		if _, _, e = s.CompleteSuspend(ctx, cert, suspended); e != nil {
+			t.Fatal(e)
+		}
+		r, _, e = s.Resume(ctx, "operator", execProject, current.MachineID, key)
+		if e != nil {
+			t.Fatal(e)
+		}
+		current = *r.ResumeCommand
+		if _, e = s.AuthorizeResume(ctx, cert, r.ID, current.SHA256()); e != nil {
+			t.Fatal(e)
+		}
+		rc := *current.CheckpointResume
+		report := runtimeReport(current, "running", true)
+		shape := rc.Manifest.Resources
+		report.Status.StartedAt = rc.IssuedAt
+		report.Status.ProfileSHA256 = rc.ProfileSHA256
+		report.Status.RuntimeProfile = &shape
+		report.Status.RuntimeProfileSHA256 = shape.SHA256()
+		report.Status.GuestBootID = rc.Manifest.Source.GuestBootID
+		report.Status.Evidence.GuestBootID = report.Status.GuestBootID
+		resumed := hostruntime.ResumeResult{Version: 1, Command: rc, Status: report.Status, Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: compat.HostBootID, PID: 200, StartTicks: 2, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: rc.IssuedAt}
+		if !resumed.ValidFor(rc) {
+			t.Fatal("resume fixture")
+		}
+		if _, _, e = s.CompleteResume(ctx, cert, resumed); e != nil {
+			t.Fatal(e)
+		}
+		if _, replay, e := s.CompleteResume(ctx, cert, resumed); e != nil || !replay {
+			t.Fatal("resume replay", e)
+		}
+		var count int
+		if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$1`, current.OperationID).Scan(&count); e != nil || count != 1 {
+			t.Fatal("resume observation missing or duplicated", count, e)
+		}
+		if current.Generation != int64(cycle+2) || current.DiskOwnerOperationID != original.OperationID {
+			t.Fatal("lineage changed")
+		}
+	}
+	stop, _, e := s.Stop(ctx, "operator", execProject, current.MachineID, "resumed-stop")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeStop(ctx, cert, current.OperationID, current.SHA256()); e != nil {
+		t.Fatal("resume stop authority", e)
+	}
+	var raw []byte
+	if e = db.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE operation_id=$1`, current.OperationID).Scan(&raw); e != nil {
+		t.Fatal(e)
+	}
+	var observed RuntimeObservation
+	if e = json.Unmarshal(raw, &observed); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now().UTC()
+	observed.ReportKey = strings.Repeat("9", 32)
+	observed.ObservedAt = now
+	observed.Status.State = "stopped"
+	observed.Status.StoppedAt = &now
+	observed.Status.Evidence.CleanupVerified = true
+	if _, _, e = s.ObserveRuntime(ctx, cert, observed); e != nil {
+		t.Fatal("resumed liveness stop", e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: current.SHA256(), Status: observed.Status}); e != nil {
+		t.Fatal("resumed stop completion", e)
 	}
 }
