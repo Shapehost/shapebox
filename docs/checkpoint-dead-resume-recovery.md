@@ -1,0 +1,34 @@
+# Same-boot dead resumed-runtime recovery
+
+Status: implementation in progress; actual validation pending. This capability is a narrow extension of signed checkpoint cleanup. It does not authorize resume, cold start, ordinary journal adoption, cross-boot recovery or graceful guest shutdown. The existing failed ACK fixture is evidence of the missing capability, not evidence that recovery works.
+
+## Trigger and authority
+
+A resumed VMM can exit while its checkpoint ownership still says `resume_running`, without a durable `resume-exited` receipt. Mere PID absence is insufficient to release that ownership. Recovery must use the normal dedicated signed `CleanupCheckpoint` authority, bound to the current node/generation, machine, start operation and command hash, disk owner, profile and complete sorted checkpoint pin set.
+
+Before changing ownership, validate that command against the entire durable graph. All suspend and resume intents must have matching typed results. Unknown entries, missing results, foreign pins or inconsistent ancestry remain held. Read-only lookup must not manufacture an exit or perform cleanup. The implementation must hold the manager/workspace lifecycle lock and refuse a live attached manager session.
+
+## Required proof before mutation
+
+- The runtime belongs to the current host boot. A boot change or unavailable boot identity is refused; the older quarantined fixture remains outside this contract.
+- Exact durable ownership binds the resumed operation/hash, process PID/start ticks, executable and owned runtime resources. PID reuse or a still-live process must not be interpreted as death.
+- Every resource selected for cleanup matches protected ownership evidence. Symlinks, replacement inodes, unexpected contents, foreign cgroups/namespaces or ambiguous process ownership fail closed.
+- The complete graph and signed cleanup command remain consistent throughout the serialized operation. Cancellation or a failed proof must retain recoverable evidence and capacity holds.
+
+The implementation should reuse existing exact-resource recovery validators rather than broad directory removal or a special bypass of ownership checks. Tests must establish the actual checks implemented before this contract can be marked qualified.
+
+## Durable outcome
+
+After proving the exact resumed process has exited, persist an immutable exit proof bound to its original runtime identity, then reconcile the ownership journal. This is crash/dead-process recovery evidence: **it is not a graceful-stop receipt and must not claim guest shutdown acknowledgement**. Retries must accept only the same immutable evidence; interrupted recovery must remain replayable without launching a successor or releasing uncollected storage.
+
+Only after the graph is inactive may existing checkpoint cleanup retire and physically collect artifacts/private backing, then publish its typed final cleanup receipt. CP reservations remain held until the normal exact cleanup completion is accepted. Network teardown still requires `VerifyCollectedCheckpointHistory` and normal ownership-aware network recovery; a recovery exit receipt alone is insufficient.
+
+## Acceptance required
+
+1. Source tests for wrong boot, live process, reused PID/start identity, foreign resource identity, missing/changed graph evidence, wrong command/pins and cancellation.
+2. Durable interruption/replay tests around exit-proof publication, ownership update and subsequent collection; no duplicate exit, launch or premature release.
+3. Actual Linux validation of exact resource checks, including process and filesystem identity—not only mocked callbacks.
+4. For the retained same-boot lab failure: record original failed outcome, exact signed cleanup request, actual dead-process proof, typed final cleanup, physical absence, normal network recovery and final scoped teardown. Record this as separate maintenance; never replace the failed ACK-run result.
+5. A new clean ACK-loss/node-crash acceptance run remains required after recovery. No successful injected fault is inferred from repairing the old fixture.
+
+Old-boot recovery, the unexplained prior VM hang, active-I/O checkpoint crash consistency, broader failure boundaries, idle/wake orchestration and full M5/M0–M7 remain open. The local object store is a separately verified loopback prerequisite, not off-host durability.
