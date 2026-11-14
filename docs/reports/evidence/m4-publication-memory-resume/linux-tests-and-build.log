@@ -1,0 +1,14 @@
+{"product_source_files_equal": 601, "original_build_source": "/opt/agents-cloud-lab/publication-final-81ef6f21b4f5", "reused_binary_sha256": {"node-agent": "4e076a210a1b8ba5fc39457373c0cbc7ae115cc954cb08fbc6740daff269afcf", "control-plane": "0c37e3b6897e8ae25ca78af300884829d44eb0198f16c8ce6f9510b1f206f899", "vmctl": "4c89da26a9d62d0e95a1d1a5f8d71ecce5a5385f6d87003560d1731cd080e3be", "guest-agent": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e", "lab-publication-verify": "39c7b69584fa30179b2476dbc45aa2db086a0e239b1f5c22564beb0f798f5220"}}
+5c8a2e03028f6e8f1873f5617d9b285da2704a0c2bd47a3138974b021471187e  bin/lab-publication-observe
+
+............................................
+----------------------------------------------------------------------
+Ran 44 tests in 0.055s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.009s
+
+OK
+

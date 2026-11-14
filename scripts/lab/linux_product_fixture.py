@@ -100,7 +100,8 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json' if state_directory is not None else str(work/'publication-backend.json')
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False):
+    check(not publication_memory_pressure or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication OOM requires isolated fresh publication mode')
     check(node_memory_pressure is None or (preinstalled_runtime and callable(node_memory_pressure)),'Memory pressure requires preinstalled runtime')
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
@@ -110,7 +111,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(not (publication_worker_crash and publication_cancellation),'Publication crash and cancellation conflict')
     check(not (publication_worker_crash or publication_cancellation) or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 2400 if browser_terminal else 1500 if guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -408,11 +409,16 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
             if publication_worker_crash:
                 from publication_crash_fixture import make_callback
                 interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_crash',{}))
+            if publication_memory_pressure:
+                from publication_memory_fixture import make_callback
+                interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_memory_pressure',{}))
             if publication_cancellation:
                 from publication_cancel_fixture import make_callback
                 cancellation=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,wait=wait,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_cancellation',{}))
             def publication(**kwargs):
-                return run_publication(**kwargs,interrupt_upload=interruption,cancel_upload=cancellation,timeout_seconds=1800 if publication_worker_crash or publication_managed_restore else 600)
+                published=run_publication(**kwargs,interrupt_upload=interruption,cancel_upload=cancellation,timeout_seconds=1800 if publication_worker_crash or publication_managed_restore or publication_memory_pressure else 600)
+                if publication_memory_pressure:interruption.finalize(published)
+                return published
             def verify_after_delete(published):
                 if publication_cancellation:
                     record=work/'publication-cancel-cleanup.json'

@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Verified increment: [publication OOM resume](reports/m4-publication-memory-resume-2026-11-14.md) passed `f3455a78c8b4` at `aadbccf` in 1181.551427 seconds, with 47 guest commands. Exact original-node counter/kernel attribution, one automatic restart, same publication journal and terminal acknowledgments, post-deletion reconstruction, 41-object disposal and final replay passed. All 681 source hashes and current parent/VM-network state were preserved. [PR #85](https://github.com/ccycv/agents-cloud/pull/85) records the evidence. Cancellation/drain under OOM is next; natural sizing, import, off-host and v2 gates remain open.
+
 Fresh publication credential installation passed [run e8938537b9ec](reports/m1-publication-service-credentials-2026-11-14.md) at `b87c949`: 47 guest commands, protected fresh credentials, unchanged generated configuration, paired local restore, publication/reconstruction, 41-object cleanup and final replay. All 679 hashes and current parent/VM network state were preserved. [PR #84](https://github.com/ccycv/agents-cloud/pull/84) retains both earlier failed attempts separately. Local storage is ready; publication OOM resume/cancel/drain and independent/off-host gates remain open.
 
 Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.md), 6 November 2026.
