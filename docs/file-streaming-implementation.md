@@ -14,7 +14,8 @@ open; full M3-02/M0–M7 are not complete. Existing file-v1 stays unchanged.
 
 ## Existing boundary and intended result
 
-The current single-file API embeds up to 32 KiB in JSON commands/results. Its
+The preserved legacy file-v1 API embeds up to 32 KiB in JSON commands/results;
+the separately qualified streaming path supports files up to 64 MiB. Its
 small envelopes, private CP payload retention and runtime execution slot must
 not be enlarged to carry streaming files. The new path will carry metadata
 through control authority and bounded binary chunks through a separate stream.
