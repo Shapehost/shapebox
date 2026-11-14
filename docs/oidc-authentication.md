@@ -14,7 +14,7 @@ Unbinding revokes all sessions of the affected user atomically with removing the
 
 No access/refresh token is exposed to browser JavaScript. Do not retain provider tokens unless explicitly necessary for the implemented contract. Logout terminates the local session. Provider-wide logout, immediate IdP account-disable propagation, group synchronization and organizational provisioning are separate capabilities unless explicitly delivered and verified.
 
-The standards basis is [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html) and [OAuth Security BCP RFC9700](https://www.rfc-editor.org/rfc/rfc9700.html). Final supported algorithms, discovery/JWKS networking bounds and exact CLI flags must match the reviewed implementation before operational use.
+The standards basis is [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html) and [OAuth Security BCP RFC9700](https://www.rfc-editor.org/rfc/rfc9700.html). The provider supports RS256 and ES256 in source; this qualification used RS256 only and does not establish ES256 runtime interoperability. Discovery/JWKS networking bounds and CLI flags must match the reviewed implementation before operational use.
 
 ## Intended operator procedure
 
@@ -34,7 +34,7 @@ Add the optional configuration block to the existing protected control-plane con
 }
 ```
 
-The registered callback is the exact dashboard origin plus `/v1/oidc/callback`. The secret file must satisfy the current-user private regular-file reader. The command uses the same protected configuration and already-migrated schema:
+The registered callback is the exact dashboard origin plus `/v1/oidc/callback`. The secret file must satisfy the current-user private regular-file reader and contain the exact client-secret bytes with no trailing newline: bytes are used verbatim. Keep the CLI configuration owned by the current user with mode0600; never put the secret in arguments or environment. Bind targets must already exist; OIDC does not provision initial/new users. The command uses the same protected configuration and already-migrated schema:
 
 ```text
 vmctl auth oidc bind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT --email existing-user@example.test
