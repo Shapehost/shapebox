@@ -103,7 +103,22 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 	}
 	// The value lives in the shell variable, never restored from a file. /run is
 	// merely an observation surface. systemd owns the process after Exec returns.
-	probe(`test "$(stat -f -c %T /run)" = tmpfs && printf root-checkpoint > /checkpoint-root-marker && printf data-checkpoint > /data/checkpoint-data-marker && systemd-run --quiet --unit=checkpoint-counter /bin/sh -c 'n=100000; while :; do n=$((n+1)); printf "%s %s\n" "$$" "$n" > /run/checkpoint-counter.next; mv /run/checkpoint-counter.next /run/checkpoint-counter; sleep 0.1; done' && sync`)
+	probe(`set -e
+ test "$(stat -f -c %T /run)" = tmpfs
+ printf root-checkpoint > /checkpoint-root-marker
+ printf data-checkpoint > /data/checkpoint-data-marker
+ cat > /run/checkpoint-counter.sh <<'COUNTER'
+n=100000
+while :; do
+ n=$((n+1))
+ printf '%s %s\n' "$$" "$n" > /run/checkpoint-counter.next
+ mv /run/checkpoint-counter.next /run/checkpoint-counter
+ sleep 0.1
+done
+COUNTER
+ chmod 0700 /run/checkpoint-counter.sh
+ systemd-run --quiet --unit=checkpoint-counter /bin/sh /run/checkpoint-counter.sh
+ sync`)
 	type sample struct {
 		pid, ticks string
 		value      int64
