@@ -1,9 +1,11 @@
 # Publication import admission journal validation
 
-This increment atomically publishes only the publication-import fleet reservation,
-`publication-import.json`, and `restore.json`. Their formats and exact replay
-identities are unchanged. Allocation records retain their existing atomic writer;
-other generic journal writers and prepared-state records are outside this change.
+This increment atomically publishes the publication-import fleet reservation,
+`publication-import.json`, `restore.json`, `restore-prepared.json`, and
+`publication-import-prepared.json`. Their formats and exact replay identities are
+unchanged. Allocation records retain their existing atomic writer; other generic
+journal writers remain outside this change. Seal hashes the full pair before
+publishing the first prepared receipt and preserves the existing write fence.
 
 ## Test prerequisites
 
@@ -25,7 +27,7 @@ lab data filesystem. The test creates and removes its own private child director
 Run the focused tests:
 
 ```sh
-go test -race ./internal/hostruntime -run 'TestPublicationAdmission' -count=1
+go test -race ./internal/hostruntime -run 'TestPublicationAdmission|TestPublicationPrepared' -count=1
 ```
 
 Without the profile variable, the actual fleet integration cases explicitly skip.
@@ -50,6 +52,28 @@ That cleanup does not consume the malformed restore record as execution authorit
 This increment preserves that existing behavior; it does not claim every malformed
 restore record categorically blocks an explicitly authorized abort.
 
-Remaining gates include Linux execution of these tests, source review, any required
-existing checks, and lab integration acceptance. Prepared-state journal crash windows,
-independent-host recovery and off-host storage qualification remain separate work.
+Linux process validation and source review have passed; see the
+[dated evidence report](reports/m4-import-admission-recovery-2026-11-14.md) for exact
+results and retained failed attempts. All 26 admission and 12 prepared guest-reset cases passed; installed-helper
+acceptance remains pending and is tracked separately there; do not infer their completion from compilation.
+
+The admission reset matrix comprises four actual Begin checkpoints and nine
+reconstructed writer checkpoints, each with resume and abort. The latter first
+validate an actual Begin-generated record, close the fleet, remove only that record
+(and its exact empty owner directory for the route case), sync the removal, then
+interrupt the production atomic writer. Recovery validates absent-or-exact JSON
+before reopening the real fleet. These reconstructed windows are distinct from
+interrupting Begin directly.
+
+The prepared reset matrix enters actual Seal at each of the two receipt writers'
+three atomic boundaries, with resume and abort. Resume independently hashes the
+complete 4 KiB-per-disk fixture after public Seal replay. Both matrices require the
+exact lab VM, protected stable profile, captured tmpfs readiness, a changed boot ID,
+and scoped cleanup. Build and sync the executable and setup before resetting.
+Use the test-only `AGENTS_CLOUD_ADMISSION_RESET_` or
+`AGENTS_CLOUD_PREPARED_RESET_` variables with `ACTION`, `DIRECTORY`, `BOUNDARY`,
+`RECOVERY`, and `PROFILE`; recovery also requires captured `READY_B64`. Require the
+respective recovered output marker and receipt. The test does not itself reset a VM.
+
+Physical-host power loss, independent-host recovery, off-host storage qualification,
+and the original full milestone gates remain open.

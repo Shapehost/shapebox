@@ -1,0 +1,87 @@
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/resume
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/abort
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/resume
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/abort
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/resume
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/abort
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/resume
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/abort
+    publication_import_admission_fleet_linux_test.go:82: root-owned protected namespace required
+--- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/resume (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/route-only/abort (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/resume (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/workspace-noimport/abort (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/resume (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/import-norestore/abort (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/resume (0.00s)
+    --- FAIL: TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/restore-noallocation/abort (0.00s)
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/legacy-valid
+    publication_import_admission_fleet_linux_test.go:172: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-import
+    publication_import_admission_fleet_linux_test.go:172: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-restore
+    publication_import_admission_fleet_linux_test.go:172: root-owned protected namespace required
+=== RUN   TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-route
+    publication_import_admission_fleet_linux_test.go:172: root-owned protected namespace required
+--- FAIL: TestPublicationAdmissionLegacyReplayAndMalformedRetention (0.00s)
+    --- FAIL: TestPublicationAdmissionLegacyReplayAndMalformedRetention/legacy-valid (0.00s)
+    --- FAIL: TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-import (0.00s)
+    --- FAIL: TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-restore (0.00s)
+    --- FAIL: TestPublicationAdmissionLegacyReplayAndMalformedRetention/bad-route (0.00s)
+=== RUN   TestPublicationAdmissionCrashChild
+    publication_import_admission_linux_test.go:31: subprocess only
+--- SKIP: TestPublicationAdmissionCrashChild (0.00s)
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-synced
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-3593154645
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-linked
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-744030029
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-durable
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-996379564
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-synced
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-2473766840
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-linked
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-676549111
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-durable
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-299395540
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-synced
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-2830532845
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-linked
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-2448764541
+=== RUN   TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-durable
+    publication_import_admission_linux_test.go:118: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-793561342
+--- PASS: TestPublicationAdmissionSIGKILLAtomicRecords (0.25s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-synced (0.04s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-linked (0.02s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json/record-durable (0.02s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-synced (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-linked (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/publication-import.json/record-durable (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-synced (0.03s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-linked (0.02s)
+    --- PASS: TestPublicationAdmissionSIGKILLAtomicRecords/restore.json/record-durable (0.03s)
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld/11111111111111111111111111111111.json
+    publication_import_admission_linux_test.go:156: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-1046462898
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld/publication-import.json
+    publication_import_admission_linux_test.go:156: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-416736832
+=== RUN   TestPublicationAdmissionLegacyPartialRecordsStayHeld/restore.json
+    publication_import_admission_linux_test.go:156: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.v6DEAa/allocation-crash-test-1422143652
+--- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld (0.01s)
+    --- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld/11111111111111111111111111111111.json (0.00s)
+    --- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld/publication-import.json (0.00s)
+    --- PASS: TestPublicationAdmissionLegacyPartialRecordsStayHeld/restore.json (0.00s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	0.283s
+FAIL
+

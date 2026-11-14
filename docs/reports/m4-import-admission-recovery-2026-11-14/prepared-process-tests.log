@@ -1,0 +1,63 @@
+=== RUN   TestPublicationPreparedCrashChild
+    publication_import_prepared_linux_test.go:32: subprocess only
+--- SKIP: TestPublicationPreparedCrashChild (0.00s)
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-4215187579
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-3348521448
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-3018762379
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2766691019
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2549742388
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2577361535
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2204924851
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2131356288
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-362388655
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2978932145
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/resume
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-1446217757
+=== RUN   TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/abort
+    publication_import_prepared_linux_test.go:114: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-35908136
+--- PASS: TestPublicationPreparedSealSIGKILLRecovery (1.55s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/resume (0.13s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-synced/abort (0.13s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/resume (0.11s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-linked/abort (0.14s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/resume (0.11s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/restore-prepared.json/record-durable/abort (0.13s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/resume (0.11s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-synced/abort (0.15s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/resume (0.12s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-linked/abort (0.14s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/resume (0.12s)
+    --- PASS: TestPublicationPreparedSealSIGKILLRecovery/publication-import-prepared.json/record-durable/abort (0.15s)
+=== RUN   TestPublicationPreparedSealRequiresFullPairBeforePublishing
+    publication_import_prepared_linux_test.go:172: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-3349685416
+--- PASS: TestPublicationPreparedSealRequiresFullPairBeforePublishing (0.08s)
+=== RUN   TestPublicationPreparedLegacyPartialReceiptStaysHeld
+=== RUN   TestPublicationPreparedLegacyPartialReceiptStaysHeld/restore-prepared.json
+    publication_import_prepared_linux_test.go:191: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-2369577883
+=== RUN   TestPublicationPreparedLegacyPartialReceiptStaysHeld/publication-import-prepared.json
+    publication_import_prepared_linux_test.go:191: allocation filesystem type=0x58465342 device=64784 directory=/var/lib/agents-cloud/runs/allocation-tests.dGBjLi/allocation-crash-test-28976061
+--- PASS: TestPublicationPreparedLegacyPartialReceiptStaysHeld (0.16s)
+    --- PASS: TestPublicationPreparedLegacyPartialReceiptStaysHeld/restore-prepared.json (0.08s)
+    --- PASS: TestPublicationPreparedLegacyPartialReceiptStaysHeld/publication-import-prepared.json (0.08s)
+=== RUN   TestPublicationPreparedVMResetCheckpoint
+    publication_import_prepared_vmreset_linux_test.go:51: explicit lab VM reset only
+--- SKIP: TestPublicationPreparedVMResetCheckpoint (0.00s)
+=== RUN   TestPublicationPreparedCrashBoundarySealsWrites
+--- PASS: TestPublicationPreparedCrashBoundarySealsWrites (0.02s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	2.827s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	9.235s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.152s
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	9.604s
+

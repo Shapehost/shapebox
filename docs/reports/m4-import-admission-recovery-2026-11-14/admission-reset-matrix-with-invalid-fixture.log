@@ -1,0 +1,28 @@
+RESET route-only resume 62619ae93ad1
+PASS route-only resume
+RESET route-only abort 90a0eba9380d
+PASS route-only abort
+RESET workspace-noimport resume 3286ed61dd53
+PASS workspace-noimport resume
+RESET workspace-noimport abort 34f2c43b0716
+PASS workspace-noimport abort
+RESET import-norestore resume df4be3a6c80b
+PASS import-norestore resume
+RESET import-norestore abort ec93f39d173e
+PASS import-norestore abort
+RESET restore-noallocation resume 73156993f9cf
+PASS restore-noallocation resume
+RESET restore-noallocation abort 9a14c7c0de4f
+PASS restore-noallocation abort
+RESET route/record-synced resume 390a4ef7a3b0
+Traceback (most recent call last):
+  File "/tmp/admission-reset-matrix.py", line 47, in <module>
+    output=guest(command(env))
+  File "/tmp/admission-reset-matrix.py", line 11, in guest
+    if p.returncode:raise RuntimeError(p.stdout+p.stderr)
+RuntimeError: === RUN   TestPublicationAdmissionVMResetCheckpoint
+    publication_import_admission_vmreset_linux_test.go:241: smoke recovery required
+--- FAIL: TestPublicationAdmissionVMResetCheckpoint (3.66s)
+FAIL
+
+
