@@ -37,10 +37,11 @@ modes remain excluded by the strict option allowlist. The replay fixture execute
 before pending stale-generation admission, preserving the single guest staging
 slot. Its default arguments preserve existing modes.
 
-The node-owned Go replay client and CP-owned Python fixture are in progress.
-Their actual stream interruption, fresh-ticket replay, source mutation and release
-ordering still require source review and focused validation. No tests or runtime
-acceptance are inferred from mode wiring. Root remains the sole remote executor;
+The node-owned Go replay client and CP-owned Python fixture reached reviewed
+source `a15d66e`. Native helper race checks passed in 1.320 seconds; vet and Linux
+cross-build passed, along with seven Python fixture/mode tests. Actual Linux
+source checks are being prepared. Stream interruption, replay and cleanup still
+require runtime evidence; no runtime acceptance is inferred from these checks. Root remains the sole remote executor;
 this worktree must not mutate the currently running retention environment.
 
 ## Remaining gates
@@ -50,3 +51,7 @@ physical retention, membership-removal revocation or remote snapshot durability.
 Private previews and the remaining M3-02/M0–M7 requirements stay open. Record
 failed attempts separately from later maintenance recovery and preserve bounded
 claims when updating the tracker.
+
+The separate [natural-retention report](m3-file-stream-retention-2026-11-14.md)
+tracks its pending runtime outcome. Replay runtime will not start until that
+owned run completes; this source-validation work does not mutate it.
