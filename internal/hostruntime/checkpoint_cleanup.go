@@ -1,0 +1,56 @@
+package hostruntime
+
+import (
+	"bytes"
+	"encoding/json"
+	"time"
+)
+
+type CheckpointPin struct {
+	CheckpointID   string `json:"checkpoint_id"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+}
+type CheckpointCleanupCommand struct {
+	NodeGenerationSHA256 string          `json:"node_generation_sha256"`
+	Version              int             `json:"version"`
+	OperationID          string          `json:"operation_id"`
+	MachineID            string          `json:"machine_id"`
+	NodeID               string          `json:"node_id"`
+	StartOperationID     string          `json:"start_operation_id"`
+	StartCommandSHA256   string          `json:"start_command_sha256"`
+	DiskOwnerOperationID string          `json:"disk_owner_operation_id"`
+	ProfileSHA256        string          `json:"profile_sha256"`
+	Checkpoints          []CheckpointPin `json:"checkpoints"`
+}
+
+func (c CheckpointCleanupCommand) Valid() bool {
+	if c.Version != 1 || !digestPattern.MatchString(c.NodeGenerationSHA256) || !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.MachineID) || !operationPattern.MatchString(c.StartOperationID) || !operationPattern.MatchString(c.DiskOwnerOperationID) || c.OperationID == c.StartOperationID || c.OperationID == c.DiskOwnerOperationID || !digestPattern.MatchString(c.StartCommandSHA256) || !digestPattern.MatchString(c.ProfileSHA256) || len(c.NodeID) == 0 || len(c.NodeID) > 128 || len(c.Checkpoints) < 1 || len(c.Checkpoints) > 1024 {
+		return false
+	}
+	for i, p := range c.Checkpoints {
+		if !operationPattern.MatchString(p.CheckpointID) || !digestPattern.MatchString(p.ManifestSHA256) || (i > 0 && c.Checkpoints[i-1].CheckpointID >= p.CheckpointID) {
+			return false
+		}
+	}
+	return true
+}
+func (c CheckpointCleanupCommand) SHA256() string {
+	if !c.Valid() {
+		return ""
+	}
+	return snapshotHash(c)
+}
+
+type CheckpointCleanupResult struct {
+	Version          int                      `json:"version"`
+	Command          CheckpointCleanupCommand `json:"command"`
+	Deleted          DeleteReceipt            `json:"deleted"`
+	CompletedAt      time.Time                `json:"completed_at"`
+	ArtifactsRemoved bool                     `json:"artifacts_removed"`
+}
+
+func (r CheckpointCleanupResult) ValidFor(c CheckpointCleanupCommand) bool {
+	a, _ := json.Marshal(r.Command)
+	b, _ := json.Marshal(c)
+	return c.Valid() && r.Version == 1 && bytes.Equal(a, b) && r.Deleted.Valid() && r.Deleted.OriginalOperationID == c.StartOperationID && r.Deleted.CommandSHA256 == c.StartCommandSHA256 && r.Deleted.DeleteOperationID == c.OperationID && r.Deleted.ProfileSHA256 == c.ProfileSHA256 && r.ArtifactsRemoved && checkpointTime(r.Deleted.DeletedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Deleted.DeletedAt)
+}

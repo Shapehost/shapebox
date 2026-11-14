@@ -20,7 +20,7 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
 	if action == "file-upload" || action == "file-download" || action == "file-transfer" || action == "file-cancel" {
@@ -30,7 +30,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
+	case "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -45,6 +45,8 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	project := flags.String("project", "", "project ID")
 	template := flags.String("template", "", "template ID for create")
 	machine := flags.String("machine", "", "machine ID")
+	checkpoint := flags.String("checkpoint", "", "checkpoint ID")
+	discoveryHash := flags.String("discovery-sha256", "", "exact discovery hash for compare-and-swap refresh")
 	publication := flags.String("publication", "", "publication ID")
 	snapshot := flags.String("snapshot", "", "snapshot ID")
 	operation := flags.String("operation", "", "operation ID")
@@ -178,8 +180,11 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		_, e = fmt.Fprintln(out, "Signed out. Local session cleared.")
 		return e
-	case "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication":
+	case "checkpoint", "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication":
 		id := *operation
+		if action == "checkpoint" {
+			id = *checkpoint
+		}
 		if action == "publication" {
 			id = *publication
 		}
@@ -192,6 +197,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		if action == "snapshot-recovery" && !*jsonOutput {
 			return printSnapshotRecovery(out, data)
+		}
+		return print(data)
+	case "checkpoint-refresh":
+		data, e := c.RefreshCheckpointDiscovery(ctx, *project, *checkpoint, *discoveryHash)
+		if e != nil {
+			return e
 		}
 		return print(data)
 	case "watch":

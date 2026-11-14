@@ -1,0 +1,166 @@
+package httpapi
+
+import (
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"net/http"
+	"strings"
+)
+
+func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
+	if !strings.HasPrefix(r.URL.Path, "/v1/projects/") {
+		return false
+	}
+	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
+	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume")
+	catalog := (len(p) == 3 || len(p) == 4) && p[0] != "" && p[1] == "checkpoints" && p[2] != ""
+	if !machine && !catalog {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if h.machines == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if catalog && len(p) == 3 && r.Method == http.MethodGet {
+		v, e := h.machines.GetCheckpoint(r.Context(), actor, p[0], p[2])
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
+		return true
+	}
+	if r.Method != http.MethodPost {
+		failure(w, 405, "method_not_allowed")
+		return true
+	}
+	var v machines.CheckpointOperation
+	var replay bool
+	var e error
+	if machine {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		if p[3] == "suspend" {
+			v, replay, e = h.machines.Suspend(r.Context(), actor, p[0], p[2], in.Key)
+		} else {
+			v, replay, e = h.machines.Resume(r.Context(), actor, p[0], p[2], in.Key)
+		}
+	} else if len(p) == 4 && p[3] == "discovery-refresh" {
+		var in struct {
+			DiscoverySHA256 string `json:"discovery_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.RefreshCheckpointDiscovery(r.Context(), actor, p[0], p[2], in.DiscoverySHA256)
+	} else {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if e != nil {
+		machineError(w, e)
+	} else {
+		writeJSON(w, 202, map[string]any{"checkpoint": v, "replayed": replay})
+	}
+	return true
+}
+func isNodeCheckpointRoute(path string) bool {
+	switch path {
+	case "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+		return true
+	}
+	return false
+}
+
+// The outer machine router enforces POST/JSON, no browser credentials, and mTLS.
+func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !isNodeCheckpointRoute(r.URL.Path) {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if h.machines == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	if strings.HasSuffix(r.URL.Path, "/next") {
+		var in struct{}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.NextCheckpoint(r.Context(), leaf)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"checkpoint": v})
+		}
+		return true
+	}
+	if strings.HasSuffix(r.URL.Path, "-authorize") {
+		var in struct {
+			CheckpointID  string `json:"checkpoint_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/discovery-authorize":
+			g, e := h.machines.AuthorizeCheckpointDiscovery(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"grant": g})
+			}
+		case "/v1/nodes/checkpoints/suspend-authorize":
+			g, e := h.machines.AuthorizeSuspend(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"grant": g})
+			}
+		case "/v1/nodes/checkpoints/resume-authorize":
+			g, e := h.machines.AuthorizeResume(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"grant": g})
+			}
+		}
+		return true
+	}
+	var v machines.CheckpointOperation
+	var replay bool
+	var e error
+	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/discovery-complete":
+		var in hostruntime.CheckpointDiscoveryResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CompleteCheckpointDiscovery(r.Context(), leaf, in)
+	case "/v1/nodes/checkpoints/suspend-complete":
+		var in hostruntime.SuspendResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CompleteSuspend(r.Context(), leaf, in)
+	case "/v1/nodes/checkpoints/resume-complete":
+		var in hostruntime.ResumeResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CompleteResume(r.Context(), leaf, in)
+	}
+	if e != nil {
+		machineError(w, e)
+	} else {
+		writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
+	}
+	return true
+}
