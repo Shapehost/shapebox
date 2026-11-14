@@ -1,0 +1,9 @@
+RESET tmp-root-synced resume acaf58f97aac
+Traceback (most recent call last):
+  File "/tmp/allocation-reset-matrix.py", line 47, in <module>
+    receipt=json.loads(guest('cat '+directory+'/receipt.json'))
+  File "/tmp/allocation-reset-matrix.py", line 11, in guest
+    if p.returncode:raise RuntimeError(p.stdout+p.stderr)
+RuntimeError: cat: /var/lib/agents-cloud/runs/allocation-reset-acaf58f97aac/receipt.json: No such file or directory
+
+

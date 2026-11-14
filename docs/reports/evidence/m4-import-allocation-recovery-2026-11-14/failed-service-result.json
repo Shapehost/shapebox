@@ -1,0 +1,87 @@
+{
+  "id": "service-split-d5014f6911e4",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "83b2db11125714069c2e6ad8d9b6f8092e1064f9009c0bee8bb01a2f67627509",
+  "binary_sha256": {
+    "control-plane": "d9599473c79357342e39057d0372bd9c8a813f8eeaa79131fc1230ef6e1078e4",
+    "vmctl": "1f729408bcf012e7974f135d19f6fc72de769e517a1482142a3b8053fe226363",
+    "node-agent": "925e4f9ca30522e8a253ec939216b64597f6bc35b01a51b896842e1b7a631b8a"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "delegated_cgroups": {
+    "root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "controllers": {
+      "root": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "smoke": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "persistent": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "control_group": "/system.slice/agents-cloud-helper.service",
+    "harness_root_controller_writes": false
+  },
+  "plan_sha256": "439ee66622913135ef2c813e9ce7161a07faae4b606d37e5f24ff154b401a949",
+  "unit_sha256": "5194e6cea5e8898708892bb30beebbd5094653d0caba7c25cb2725de45ca2252",
+  "helper_process_context": {
+    "effective_capabilities": "000001ffffffffff",
+    "bounding_capabilities": "000001ffffffffff",
+    "seccomp": "0",
+    "mount_namespace": "mnt:[4026531841]",
+    "kernel": "6.8.0-149-generic",
+    "cap_dac_read_search": true
+  },
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 1741,
+  "enable_policy_preserved": true,
+  "linux_product_candidate": {
+    "completed": false,
+    "stage": "configuration",
+    "provenance": {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-Iydp08Y5",
+      "manifest_sha256": "6819ac389aed81c8844742935d783aeb4c07528876a838a92868ae1968a75485",
+      "root_sha256": "e8fd83c725e61675fcc4d76cc3b72b3203031531d1a4ecbe91270fd7c4404506",
+      "data_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "shape": {
+        "version": 1,
+        "vcpus": 1,
+        "memory_mib": 1024,
+        "overhead_mib": 512,
+        "disk_mib": 3072,
+        "snapshot_mib": 3072,
+        "pids_max": 64
+      },
+      "shape_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+      "initrd": {
+        "path": "/opt/agents-cloud-lab/snapshot-bin/guest-initramfs-v2.cpio",
+        "sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+        "bytes": 6469632
+      }
+    }
+  },
+  "error": "Candidate qualification failed",
+  "managed_runtime_attempt": {},
+  "cleanup_verified": false,
+  "cleanup_errors": [
+    "[Errno 2] No such file or directory: '/run/netns'",
+    "Persistent ownership unresolved; retaining fixture"
+  ],
+  "total_seconds": 158.796585
+}
+
