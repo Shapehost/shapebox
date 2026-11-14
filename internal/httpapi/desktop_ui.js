@@ -32,7 +32,7 @@ export class DesktopUI {
      const rfb=new RFB(this.el('desktop-screen'),socket,{shared:true});this.rfb=rfb;
      rfb.viewOnly=this.mode==='view';rfb.scaleViewport=true;rfb.resizeSession=false;rfb.clipViewport=false;
      rfb.addEventListener('connect',()=>{if(this.dead||this.socket!==socket)return;clearTimeout(this.timer);this.state(this.mode==='view'?'Connected in view-only mode.':'Connected. Keyboard and pointer control this machine.');});
-     rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.disconnect();this.state('Disconnected. Reconnect checks this session again.');});
+     rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.disconnect();this.state('Disconnected. Reconnect checks this session again.');});
      rfb.addEventListener('credentialsrequired',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Unexpected guest authentication. Connection refused.');});
      rfb.addEventListener('securityfailure',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Desktop handshake refused.');});
     } catch {this.disconnect();this.state('Desktop components could not connect.');}

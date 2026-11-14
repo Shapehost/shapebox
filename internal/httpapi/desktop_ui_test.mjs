@@ -34,3 +34,9 @@ test('late prior-client failures cannot disconnect a replacement attachment',asy
  const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
  await h.ui.connect();h.sockets[0].onopen();const previous=h.rfbs[0];h.ui.disconnect();await h.ui.connect();h.sockets[1].onopen();previous.events.credentialsrequired();previous.events.securityfailure();assert.equal(h.ui.socket,h.sockets[1]);assert.notEqual(h.sockets[1].closed,true);
 });
+
+test('a remote disconnect closes transport without disconnecting an already closed RFB client',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await h.ui.connect();h.sockets[0].onopen();h.rfbs[0].disconnect=()=>{throw Error('RFB is already disconnected');};h.rfbs[0].events.disconnect();
+ assert.equal(h.sockets[0].closed,true);assert.equal(h.ui.socket,null);assert.equal(h.ui.rfb,null);assert.equal(h.element('desktop-connect').disabled,false);
+});
