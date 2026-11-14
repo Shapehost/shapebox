@@ -5,7 +5,8 @@ Status: **bounded integrated desktop acceptance passed** in run
 716.876261s, with normal cleanup verified and 804 source hashes matching.
 Both initial and cold-restart browser receipts passed. Full M3 and original
 M0–M7 exit gates remain open; this is the tested Linux desktop vertical slice.
-Draft PR #90 finalization is pending final documentation review.
+Delivered in [PR #90](https://github.com/ccycv/agents-cloud/pull/90), merged as
+`0dbf00a72efe8c1dee1d0458b0b5baa8ed7878e1` after final revision review.
 
 ## Scope
 
