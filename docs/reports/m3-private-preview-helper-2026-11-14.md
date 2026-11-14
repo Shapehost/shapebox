@@ -9,7 +9,7 @@ public preview routing, browser-origin acceptance or full M3 qualification.
 
 ## Scoped configuration and transport
 
-Hostruntime/localhelper integration implements optional `Profile.PreviewPorts`
+The optional hostruntime `Profile.PreviewPorts` field
 defaults to nil/off, is sorted and bounded to eight explicit ports, and is copied
 immutably. Guest transport implements framing on reserved vsock 1027 with host CID 2 enforcement,
 a distinct guest-agent role and an opt-in candidate service on declared port 8080.
@@ -30,7 +30,7 @@ Rewrite only that owned profile with its existing protection; avoid overwriting
 ports when later candidate preparation runs.
 
 `runtime_install_fixture.verify_installed_runtime()` currently validates installed
-trust/capacity/resource policy and node mode. Add optional exact expected port
+trust/capacity/resource policy and node mode. It includes optional exact expected port
 verification against the installed smoke profile, with nil/off defaults for
 unchanged callers. `installed_configuration_hashes()` already includes
 `smoke-profile.json`, so final same-process service replay checks can prove that
@@ -62,9 +62,9 @@ and all remote execution; other agents perform source work only.
 Dedicated CP authority and relay, separate registrable HTTPS preview origin,
 host-only cookie and POST bootstrap, actual HTTP/WebSocket browser acceptance,
 public DNS/TLS deployment and suspend/wake are still separate. Full M3-04 and
-M0–M7 remain open even if this helper path passes.
+M0–M7 remain open despite this bounded helper acceptance.
 
-## Completed source validation and active runtime attempt 1
+## Initial source validation
 
 The rebased exact source preserves main replay/integrity flags and the fixed
 `commit_replay` variable. Twenty local mode/candidate/lifecycle/runtime fixture
@@ -81,9 +81,9 @@ proof that the installed guest service works.
 
 The [archived source inventory](evidence/m3-private-preview-helper/source-manifest.json)
 contains 898 entries; serialized JSON SHA-256 is `f63b5d8630b50fa1ea5b8980671821936cc132628ee58489debdeaa3939aae16`.
-Runtime attempt 1 failed before preview checks, as recorded below. Signed helper HTTP behavior, active-stream Stop
-closure, cold fencing, normal cleanup and final source/parent preservation remain
-pending. No preview gateway, browser origin or full M3 qualification is claimed.
+Runtime attempt 1 failed before preview checks, as recorded below. Attempt 3 subsequently
+passed the combined helper checks. No preview gateway, browser origin or full M3
+qualification is claimed.
 
 ## Attempt 1 failed before preview acceptance
 
@@ -99,9 +99,9 @@ The [actual parent comparison](evidence/m3-private-preview-helper/parent-compari
 compares the current container/service lists and firewall digest before/after;
 all three match. Historical baseline flags were not substituted for comparison.
 
-The Python readiness timeout is being corrected within the existing guest-exec
-limit. Corrected validation and attempt 2 remain pending. The failed attempt is
-retained independently; cleanup success does not convert it into preview proof.
+Revision `7cd7dc4` corrected the readiness timeout within the existing guest-exec
+limit. The failed attempt remains independent; cleanup success does not convert
+it into preview proof.
 
 ## Attempt 2 failed at active-Stop proof
 
@@ -126,7 +126,9 @@ Corrected readiness/Stop timing and the successful fresh attempt 3 followed belo
 ## Attempt 3 passed — signed helper/guest scope
 
 [Final evidence](evidence/m3-private-preview-helper/attempt3-evidence.json)
-records 409.377608 seconds, `passed:true` and `cleanup_verified:true`.
+records source revision `9fda5e2` (product changes through `3765c69`; later changes
+are test harness and documentation), 409.377608 seconds, `passed:true` and
+`cleanup_verified:true`.
 Initial HTTP and port/epoch/start negatives passed. Lease renewal allowed data
 after initial expiry and closed after renewed expiry. The active-Stop probe used
 heartbeat phase alignment (age 15.045946s), opened at
