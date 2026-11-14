@@ -9,7 +9,9 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"golang.org/x/sys/unix"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -17,7 +19,7 @@ func TestCheckpointRecoveryPinsImmutableBacking(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned backing required")
 	}
-	for _, kind := range []string{"valid", "changed", "symlink", "writable", "hardlink", "size", "jail"} {
+	for _, kind := range []string{"valid", "changed", "symlink", "writable", "hardlink", "size", "jail", "foreign-group"} {
 		t.Run(kind, func(t *testing.T) {
 			p, _, _, _ := checkpointProjectionFixture(t)
 			id := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -43,6 +45,10 @@ func TestCheckpointRecoveryPinsImmutableBacking(t *testing.T) {
 			}
 			path := filepath.Join(jail, "checkpoint-memory.bin")
 			switch kind {
+			case "foreign-group":
+				if e := os.Chown(path, 0, os.Getegid()+1); e != nil {
+					t.Fatal(e)
+				}
 			case "size":
 				manifest.Artifacts.Memory.Bytes++
 			case "jail":
@@ -70,5 +76,30 @@ func TestCheckpointRecoveryPinsImmutableBacking(t *testing.T) {
 				t.Fatal("changed backing accepted")
 			}
 		})
+	}
+}
+
+// The installed helper is UID0/GID61002. Run the real backing checks in a child
+// with that service group, without changing the parent process credentials.
+func TestCheckpointRecoveryBackingServiceGroup(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root child credentials")
+	}
+	if os.Getenv("AGENTS_CHECKPOINT_GROUP_CHILD") == "1" {
+		if os.Getegid() != 61002 {
+			t.Fatal("wrong child group")
+		}
+		TestCheckpointRecoveryPinsImmutableBacking(t)
+		return
+	}
+	executable, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	command := exec.Command(executable, "-test.run=^TestCheckpointRecoveryBackingServiceGroup$", "-test.v")
+	command.Env = append(os.Environ(), "AGENTS_CHECKPOINT_GROUP_CHILD=1")
+	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 0, Gid: 61002, Groups: []uint32{61002}}}
+	if output, e := command.CombinedOutput(); e != nil {
+		t.Fatalf("service group backing: %v\n%s", e, output)
 	}
 }

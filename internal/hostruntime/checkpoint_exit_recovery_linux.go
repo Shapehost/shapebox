@@ -33,7 +33,7 @@ func pinCheckpointRecoveryBacking(ctx context.Context, p Profile, prepared Persi
 		f := os.NewFile(uintptr(fd), item.name)
 		files = append(files, f)
 		var st unix.Stat_t
-		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0444 || st.Uid != 0 || st.Gid != 0 || st.Nlink != 1 || st.Size != item.artifact.Bytes {
+		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0444 || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Nlink != 1 || st.Size != item.artifact.Bytes {
 			closeAll()
 			return nil, ErrRecoveryRequired
 		}
