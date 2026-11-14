@@ -65,6 +65,10 @@ Before abrupt lab resets, sync the test executable and all setup artifacts, then
 
 [Fresh runtime acceptance](reports/m1-fresh-runtime-install-2026-11-14.md) passed run `023fd5ff601e` at `903e109`: new ticket identity reservation, exact preinstalled runtime trust, two jailed Linux guests, package/root/data persistence across cold restart, peer preservation, deletion, final same-process installer replay and cleanup. No generated helper/node configuration was rewritten. Database migration/concurrency and Linux race tests passed; 664 source hashes and current parent/VM-network state were preserved. See the [installation procedure](runtime-installation.md). Memory-pressure recovery, ancestor/helper capacity, generation-bound CP checks and original exit gates remain open; compressed-v2 stays disabled.
 
+### Controlled node OOM — verified bounded increment
+
+[Node memory-pressure acceptance](reports/m1-node-memory-pressure-2026-11-14.md) passed run `b1f8c2cb6bad`: exact original-counter/kernel victim attribution, one automatic node restart, unchanged enrolled identity/configuration, continuing heartbeats, both guest processes/data preserved, subsequent cold restart/deletion and final installer replay. All 668 source hashes and current parent/VM-network state were preserved; cleanup passed. This forced SIGSTOP/protected-stress-child experiment does not prove natural worker sizing or publication journal recovery. Fresh publication credentials, OOM resume/cancel/drain, ancestor/helper capacity, CP evidence and original milestone gates remain open.
+
 ## 3. Read-only Linux inventory worksheet
 
 Run these only against the selected Linux lab host using its verified SSH alias. Resolve host/user/port/identity through existing SSH configuration and deployment documentation. Keep SSH host-key verification enabled. Do not copy private keys into the repository. Commands below inspect prerequisites; they do not install or qualify the platform. Missing commands should be recorded as missing rather than triggering an automatic package installation.

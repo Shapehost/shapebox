@@ -98,7 +98,8 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json'
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None):
+    check(node_memory_pressure is None or (preinstalled_runtime and callable(node_memory_pressure)),'Memory pressure requires preinstalled runtime')
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
@@ -287,6 +288,16 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         check(execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()==peer_boot,'Peer rebooted during first guest lifecycle')
         check(execute(read_markers,machine_id=peer_id)==peer_marker*2,'Peer markers changed during first guest lifecycle')
         progress.setdefault('peer_preserved_after',[]).append(milestone)
+    if node_memory_pressure is not None:
+        progress['stage']='node_memory_pressure'
+        progress['node_memory_pressure']=node_memory_pressure()
+        check(state('running') is not None and state('running',peer_id) is not None,'Guest state changed after node OOM')
+        for index,(machine,record) in enumerate(zip((first,peer_first),started)):
+            check(verify_runtime_ownership(fixture.profile['workspace'],machine,record)==progress['runtime_ownership'][index],'Guest process or owned resources changed during node OOM')
+        check(execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()==before_boot and execute(read_markers)==marker*2,'First guest boot/data changed during node OOM')
+        verify_peer('node_memory_pressure')
+        progress['node_memory_pressure'].update(guest_processes_preserved=True,guest_boots_and_data_preserved=True)
+        progress['stage']='package_installation'
     if terminal_gateway_crash or terminal_node_crash:
         restart=restart_node if terminal_node_crash else restart_gateway
         crash_name='node_crash' if terminal_node_crash else 'gateway_crash'
