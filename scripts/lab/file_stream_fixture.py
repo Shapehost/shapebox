@@ -87,8 +87,10 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
             except subprocess.TimeoutExpired:
                 proc.kill(); proc.communicate(timeout=10)
             raise
-        check((proc.returncode == 0) == success, 'Unexpected transfer CLI result: '+action)
         values = records(stdout)
+        progress['last_cli'] = {'action':action, 'exit_code':proc.returncode,
+                                'phase':values[-1].get('phase') if values else None}
+        check((proc.returncode == 0) == success, 'Unexpected transfer CLI result: '+action)
         check(not success or values, 'Missing transfer completion metadata')
         return values[-1] if values else None
     big = private/'source.bin'
