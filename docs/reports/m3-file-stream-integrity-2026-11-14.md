@@ -37,8 +37,9 @@ new callback executes before the pending old-generation admission, preserving th
 single guest staging slot. Defaults retain existing modes.
 
 Node owns the bounded invalid-stream helper and CP owns the Python fixture.
-Source implementation/review, focused tests and actual Linux validation are
-pending. No test pass is inferred from this wiring inspection.
+Source `eadeaadd` received CP review approval. Actual Linux source validation
+subsequently passed as recorded below. No runtime pass is inferred from wiring
+or package checks.
 
 ## Runtime ledger and remaining gates
 
@@ -53,3 +54,15 @@ Full M3-02 remains open beyond this bounded slice. Independent guest parser
 adversarial coverage, resource exhaustion, membership removal, broader crashes,
 physical retention and preview-origin work retain their separate evidence gates.
 No independent-host/storage durability or complete M0–M7 readiness is claimed.
+
+## Completed Linux source validation, runtime pending
+
+[Linux validation](evidence/m3-file-stream-integrity/linux-validation.txt) records
+race checks passing in 1.022 seconds, vet/build success and seven Python tests
+passing in 0.375 seconds. The [source inventory](evidence/m3-file-stream-integrity/source-manifest.json)
+contains 872 entries. Original delivery digest:
+`f095de4fede08071472a6580d21381ed7db3df1cb86e64a892002b1888e1e040`;
+archived JSON serialization digest: `645bf30441c0b03557dd1be09e5ff20ec86dfaab7f323e55f1a40d59431c4614`.
+Actual malformed-stream runtime outcomes, normal cleanup and parent preservation
+remain pending. The independent active retention run is not modified by this
+source-validation work.
