@@ -1,0 +1,76 @@
+# Codec memory observations (local, not a staging quota qualification)
+
+The opt-in `TestCompressedMemoryMeasurement` runs one named case in a fresh test
+process. It reports baseline heap, sampled peak HeapAlloc/HeapInuse, cumulative
+TotalAlloc delta, toolchain/architecture, encoded size and elapsed time as JSON.
+Sampling every millisecond and at completion yields **lower bounds** on peak live
+heap, not a proof of an allocation ceiling. TotalAlloc is cumulative traffic, not
+live memory. Outputs are kept alive through the final sample. GC may retain dead
+allocations; sampled heap and process RSS are distinct observations.
+
+Build the test binary with the pinned Go 1.27.3 toolchain:
+
+```sh
+go test -c -o /tmp/agents-cloud-codec-memory.test ./internal/snapshotexport
+AGENTS_CLOUD_CODEC_MEMORY_CASE=encode/compressible \
+AGENTS_CLOUD_CODEC_MEMORY_SOURCE="$(git rev-parse HEAD)" \
+/usr/bin/time -l /tmp/agents-cloud-codec-memory.test \
+  -test.run '^TestCompressedMemoryMeasurement$' -test.v
+```
+
+Run each combination of modes `encode`, `reconstruct`, `store-simulation` and
+patterns `zero`, `compressible`, `incompressible` as a separate process. On macOS,
+`time -l` reports process-lifetime maximum resident set size in bytes; retain its
+stderr together with test stdout and exit status. Linux uses a platform-appropriate
+external RSS collector instead of macOS flags. Do not compare unnormalized units.
+Without the opt-in environment, the test skips. No universal timing/RSS threshold
+is asserted, and no production behavior or quota changes.
+
+## Observed local run
+
+All nine fresh-process cases exited 0 under Go 1.27.3, darwin/arm64. The measured
+binary includes the committed codec and an uncommitted measurement test; source
+revision `26ec14c0fd38a1a083a7c54bf706660bea6bd782` plus the measurement test is embedded
+in each record. [Retained JSON observations](reports/evidence/compressed-codec-memory-local.json)
+include baseline values and external RSS. Raw logs are in
+`/tmp/agents-cloud-codec-memory-observations`. No failed measurement attempts occurred.
+Each source root chunk is 8,388,608 logical bytes; reconstruction also includes a
+one-byte zero data disk. Values below are bytes.
+
+| Case | Sampled peak HeapAlloc | Sampled peak HeapInuse | TotalAlloc delta | Process max RSS | Stored bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| encode/zero | 8830216 | 9527296 | 8395152 | 16826368 | 0 |
+| encode/compressible | 18043104 | 18735104 | 17608056 | 17924096 | 12428 |
+| encode/incompressible | 18032824 | 18718720 | 17603040 | 26099712 | 8388608 |
+| reconstruct/zero | 17225600 | 17793024 | 25180352 | 33751040 | 0 |
+| reconstruct/compressible | 43283120 | 43966464 | 42842944 | 43089920 | 12428 |
+| reconstruct/incompressible | 51597176 | 52264960 | 51168936 | 59670528 | 8388608 |
+| store-simulation/zero | 8824992 | 9527296 | 8389944 | 16744448 | 0 |
+| store-simulation/compressible | 26498128 | 27230208 | 26063080 | 26509312 | 12428 |
+| store-simulation/incompressible | 34813392 | 35512320 | 34383832 | 43270144 | 8388608 |
+
+Reconstruct cases deliberately include ScanV2 preparation, retained source bytes
+and in-memory stored-object copies; output writes are discarded. Their RSS is a
+whole-scenario high-water mark, not isolated reconstruction or a production disk
+backend. The store simulation retains caller input, the codec candidate, a copied
+stored object and synchronous decoded readback. It does not execute the actual
+engine or AWS SDK and cannot qualify those paths.
+
+## Buffer accounting and remaining gate
+
+The codec's gzip candidate has capacity `logical_length-1` even when its encoded
+length is small. Actual engine publication can overlap the source chunk (8 MiB),
+that candidate (nearly 8 MiB), encoded readback (up to nearly 8 MiB) and decoded
+readback (8 MiB): approximately 32 MiB of payload storage, before codec state,
+SDK/HTTP copies, metadata, goroutines and GC retention. Raw fallback aliases the
+source, but its abandoned compression candidate may remain allocated until GC.
+The reconstruction adapter's approximately 24 MiB bound concerns live payload
+slices only; this is not a process heap/RSS cap. The observations above demonstrate
+why neither bound alone establishes sufficient staging capacity.
+
+Before any CP admission enablement, measure the actual engine plus S3 path with
+maximum compressible/incompressible chunks, ambiguous PUT readback, cancellation
+and permitted concurrency. Include existing process baseline and runtime overhead
+in the quota/resource model. Preserve logical remote charges; do not reduce quotas
+or claim production capacity from this synthetic experiment. Compression also
+leaves fresh-generation full-artifact hashing unchanged.
