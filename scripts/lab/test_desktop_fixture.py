@@ -83,4 +83,29 @@ class DesktopRelayTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,'bounds'):browser._Relay('192.0.2.2','192.0.2.1',('127.0.0.1',1234),**options)
                 socket.assert_not_called()
 
+class DesktopSigningConfigurationTests(unittest.TestCase):
+    def test_all_runtime_modes_build_protected_signing_config(self):
+        from types import SimpleNamespace
+        from service_split_smoke import configure_execution_signer
+        for mode in ('persistent_runtime','linux_product_candidate','desktop_candidate'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
+                work=Path(directory);config={'listen':'127.0.0.1:1234'};calls=[]
+                flags=dict(persistent_runtime=False,linux_product_candidate=None,desktop_candidate=None);flags[mode]=True if mode=='persistent_runtime' else '/candidate'
+                def command(*args):
+                    calls.append(args)
+                    self.assertEqual(args[:5],('openssl','genpkey','-algorithm','ED25519','-out'))
+                    Path(args[5]).write_text('non-secret fixture input')
+                    Path(args[5]).chmod(0o644)
+                configure_execution_signer(SimpleNamespace(**flags),work,config,command)
+                self.assertEqual(len(calls),1)
+                self.assertEqual(config['execution_signing_key_file'],str(work/'execution-key.pem'))
+                self.assertEqual((work/'execution-key.pem').stat().st_mode&0o777,0o600)
+                with self.assertRaisesRegex(RuntimeError,'already exists'):configure_execution_signer(SimpleNamespace(**flags),work,config,lambda *args:self.fail('existing key overwritten'))
+    def test_inventory_mode_does_not_gain_signer(self):
+        from types import SimpleNamespace
+        from service_split_smoke import configure_execution_signer
+        config={}
+        configure_execution_signer(SimpleNamespace(persistent_runtime=False,linux_product_candidate=None,desktop_candidate=None),Path('/unused'),config,lambda *args:self.fail('unexpected signing input'))
+        self.assertEqual(config,{})
+
 if __name__=='__main__':unittest.main()

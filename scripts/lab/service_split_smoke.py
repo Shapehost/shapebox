@@ -220,6 +220,17 @@ def verify_lab_node_memory(command, plan, unit_pid):
     return {'completed':True,'mode':'inventory_only_experimental','memory_max_bytes':256<<20,'memory_swap_max_bytes':0,'pid':pid,'start_ticks':before,'replay_preserved_process':True,'kernel_drift_rejected':True,'runtime_capacity_bytes':0,'qualification_capacity_bytes':0,'compressed_v2_qualified':False}
 
 
+def configure_execution_signer(options,work,config,run):
+    """All runtime candidates require the same fresh protected signing input."""
+    if not (options.persistent_runtime or options.linux_product_candidate or options.desktop_candidate):
+        return
+    key=work/'execution-key.pem'
+    require(not key.exists() and not key.is_symlink(),'Execution signing input already exists')
+    run('openssl','genpkey','-algorithm','ED25519','-out',str(key))
+    key.chmod(0o600)
+    config['execution_signing_key_file']=str(key)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node-memory-policy',action='store_true')
@@ -378,7 +389,7 @@ def main():
     pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432),
               PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
               PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
-    result = {'id': ident, 'passed': False, 'scope': 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
+    result = {'id': ident, 'passed': False, 'scope': 'isolated VM installed desktop runtime and browser acceptance' if options.desktop_candidate else 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
                                 for name in ('control-plane', 'vmctl', 'node-agent')}}
@@ -581,10 +592,7 @@ def main():
                'database_url_file': str(work / 'database.url'), 'tls_cert_file': str(work / 'tls.pem'),
                'tls_key_file': str(work / 'tls-key.pem'), 'node_ca_cert_file': str(work / 'issuer/ca.pem'),
                'node_ca_key_file': str(work / 'issuer/ca-key.pem')}
-        if options.persistent_runtime or options.linux_product_candidate:
-            command('openssl','genpkey','-algorithm','ED25519','-out',str(work/'execution-key.pem'))
-            (work/'execution-key.pem').chmod(0o600)
-            cfg['execution_signing_key_file']=str(work/'execution-key.pem')
+        configure_execution_signer(options,work,cfg,command)
         publication_destination=None
         if options.snapshot_publication:
             # Field order matches publicationconfig.Destination's canonical Go JSON.
