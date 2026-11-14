@@ -1,0 +1,248 @@
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/url"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const oidcFlowLock int64 = 4703805602101185878
+
+var oidcProviderKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var oidcVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+
+func validOIDCIdentity(issuer, subject string) bool {
+	if len(issuer) == 0 || len(issuer) > 2048 || len(subject) == 0 || len(subject) > 255 || !utf8.ValidString(subject) || !utf8.ValidString(issuer) {
+		return false
+	}
+	u, e := url.Parse(issuer)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || u.String() != issuer {
+		return false
+	}
+	for _, v := range issuer + subject {
+		if unicode.IsControl(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// BindOIDC is a trusted local operator action. Email locates an existing account;
+// no provider email claim is used for linking and no account is created.
+func (s *Service) BindOIDC(ctx context.Context, issuer, subject, email string) error {
+	address, ok := emailAddress(email)
+	if !ok || !validOIDCIdentity(issuer, subject) {
+		return ErrInvalidInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	var user string
+	e = tx.QueryRowContext(ctx, `SELECT id FROM auth_users WHERE email=$1 AND disabled_at IS NULL FOR UPDATE`, address).Scan(&user)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	if e != nil {
+		return e
+	}
+	result, e := tx.ExecContext(ctx, `INSERT INTO auth_oidc_identities(issuer,subject,user_id) VALUES($1,$2,$3) ON CONFLICT(issuer,subject) DO NOTHING`, issuer, subject, user)
+	if e != nil {
+		return e
+	}
+	n, e := result.RowsAffected()
+	if e != nil {
+		return e
+	}
+	var mapped string
+	if e = tx.QueryRowContext(ctx, `SELECT user_id FROM auth_oidc_identities WHERE issuer=$1 AND subject=$2 FOR UPDATE`, issuer, subject).Scan(&mapped); e != nil {
+		return e
+	}
+	if mapped != user {
+		return ErrUnauthorized
+	}
+	if n == 1 {
+		if e = oidcAudit(ctx, tx, user, "bind", issuer, subject); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+func (s *Service) UnbindOIDC(ctx context.Context, issuer, subject string) error {
+	if !validOIDCIdentity(issuer, subject) {
+		return ErrInvalidInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	user, e := lockOIDCUser(ctx, tx, issuer, subject, false)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, `DELETE FROM auth_oidc_identities WHERE issuer=$1 AND subject=$2 AND user_id=$3`, issuer, subject, user.ID); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1`, user.ID); e != nil {
+		return e
+	}
+	if e = oidcAudit(ctx, tx, user.ID, "unbind", issuer, subject); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// LoginOIDC accepts only a subject already authenticated by the configured
+// provider verifier. It does not validate remote tokens itself.
+func (s *Service) LoginOIDC(ctx context.Context, issuer, subject string) (LoginResult, error) {
+	if !validOIDCIdentity(issuer, subject) {
+		return LoginResult{}, ErrUnauthorized
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return LoginResult{}, e
+	}
+	defer tx.Rollback()
+	user, e := lockOIDCUser(ctx, tx, issuer, subject, true)
+	if e != nil {
+		return LoginResult{}, e
+	}
+	result, e := s.newSession(ctx, tx, user)
+	if e != nil {
+		return LoginResult{}, e
+	}
+	if e = tx.Commit(); e != nil {
+		return LoginResult{}, e
+	}
+	return result, nil
+}
+func lockOIDCUser(ctx context.Context, tx *sql.Tx, issuer, subject string, enabled bool) (User, error) {
+	var user User
+	var id string
+	e := tx.QueryRowContext(ctx, `SELECT user_id FROM auth_oidc_identities WHERE issuer=$1 AND subject=$2`, issuer, subject).Scan(&id)
+	if errors.Is(e, sql.ErrNoRows) {
+		return user, ErrUnauthorized
+	}
+	if e != nil {
+		return user, e
+	}
+	var disabled bool
+	e = tx.QueryRowContext(ctx, `SELECT id,email,platform_admin,disabled_at IS NOT NULL FROM auth_users WHERE id=$1 FOR UPDATE`, id).Scan(&user.ID, &user.Email, &user.PlatformAdmin, &disabled)
+	if errors.Is(e, sql.ErrNoRows) {
+		return user, ErrUnauthorized
+	}
+	if e != nil {
+		return user, e
+	}
+	if enabled && disabled {
+		return user, ErrUnauthorized
+	}
+	var mapped string
+	e = tx.QueryRowContext(ctx, `SELECT user_id FROM auth_oidc_identities WHERE issuer=$1 AND subject=$2 FOR UPDATE`, issuer, subject).Scan(&mapped)
+	if errors.Is(e, sql.ErrNoRows) || e == nil && mapped != id {
+		return User{}, ErrUnauthorized
+	}
+	return user, e
+}
+func oidcAudit(ctx context.Context, tx *sql.Tx, user, action, issuer, subject string) error {
+	id, e := identifier()
+	if e != nil {
+		return e
+	}
+	// Subject/issuer are mapping metadata, not bearer credentials. No flow tokens,
+	// authorization codes, verifier, ID token, or access token enter the audit.
+	_, e = tx.ExecContext(ctx, `INSERT INTO auth_oidc_changes(id,user_id,action,issuer,subject) VALUES($1,$2,$3,$4,$5)`, id, user, action, issuer, subject)
+	return e
+}
+
+func (s *Service) CreateOIDCFlow(ctx context.Context, providerKey, state, browser, nonce, verifier string) error {
+	sh, e := tokenHash("oidc-state", state)
+	if e != nil {
+		return ErrInvalidInput
+	}
+	bh, e := tokenHash("oidc-browser", browser)
+	if e != nil {
+		return ErrInvalidInput
+	}
+	if _, ok := tokenBytes(nonce); !ok || !oidcProviderKey.MatchString(providerKey) || !oidcVerifier.MatchString(verifier) {
+		return ErrInvalidInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, oidcFlowLock); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, `DELETE FROM auth_oidc_flows WHERE expires_at<=clock_timestamp()`); e != nil {
+		return e
+	}
+	var count int
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM auth_oidc_flows`).Scan(&count); e != nil {
+		return e
+	}
+	if count >= 1024 {
+		return ErrBusy
+	}
+	r, e := tx.ExecContext(ctx, `INSERT INTO auth_oidc_flows(provider_key,state_hash,browser_hash,nonce,verifier,expires_at) VALUES($1,$2,$3,$4,$5,clock_timestamp()+interval '5 minutes') ON CONFLICT DO NOTHING`, providerKey, sh, bh, nonce, verifier)
+	if e != nil {
+		return e
+	}
+	n, e := r.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n != 1 {
+		return ErrUnauthorized
+	}
+	return tx.Commit()
+}
+func (s *Service) ConsumeOIDCFlow(ctx context.Context, providerKey, state, browser string) (string, string, error) {
+	sh, e := tokenHash("oidc-state", state)
+	if e != nil {
+		return "", "", ErrUnauthorized
+	}
+	bh, e := tokenHash("oidc-browser", browser)
+	if e != nil || !oidcProviderKey.MatchString(providerKey) {
+		return "", "", ErrUnauthorized
+	}
+	var nonce, verifier string
+	// Lock first, then evaluate the database clock after any wait. Commit
+	// consumption before returning to the remote exchange. Wrong browser/provider
+	// attempts do not destroy another browser's outstanding flow.
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return "", "", e
+	}
+	defer tx.Rollback()
+	var locked []byte
+	e = tx.QueryRowContext(ctx, `SELECT state_hash FROM auth_oidc_flows WHERE provider_key=$1 AND state_hash=$2 AND browser_hash=$3 FOR UPDATE`, providerKey, sh, bh).Scan(&locked)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", "", ErrUnauthorized
+	}
+	if e != nil {
+		return "", "", e
+	}
+	e = tx.QueryRowContext(ctx, `DELETE FROM auth_oidc_flows WHERE provider_key=$1 AND state_hash=$2 AND browser_hash=$3 AND expires_at>clock_timestamp() RETURNING nonce,verifier`, providerKey, sh, bh).Scan(&nonce, &verifier)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", "", ErrUnauthorized
+	}
+	if e != nil {
+		return "", "", e
+	}
+	if _, ok := tokenBytes(nonce); !ok || !oidcVerifier.MatchString(verifier) || strings.ContainsRune(verifier, 0) {
+		return "", "", ErrUnauthorized
+	}
+	if e = tx.Commit(); e != nil {
+		return "", "", e
+	}
+	return nonce, verifier, nil
+}
