@@ -1,6 +1,11 @@
 import unittest
-from file_stream_retention_fixture import validate_observation
+from file_stream_retention_fixture import validate_observation, validate_clock
 class RetentionTests(unittest.TestCase):
+ def test_clock_requires_natural_monotonic_elapsed(self):
+  validate_clock(1600,1590,100,1500)
+  for observed,previous,elapsed in ((1600,100,10),(99,100,1),(200,201,100),(100,100,-1)):
+   with self.subTest(observed=observed,elapsed=elapsed),self.assertRaises(RuntimeError):
+    validate_clock(observed,previous,100,elapsed)
  def test_physical_and_durable_proofs_both_required(self):
   r={'id':'owned','command':{'transfer_id':'owned'},'descriptor':{'size':100,'command_sha256':'hash'}}
   v={'version':1,'transfer_id':'owned','command_sha256':'hash','observed_at':'2026-11-14T00:00:00Z','payload':{'present':True,'size':100,'inode':2}}

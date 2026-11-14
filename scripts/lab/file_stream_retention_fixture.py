@@ -27,6 +27,12 @@ finally:
 def instant(value):
     return datetime.datetime.fromisoformat(value.replace('Z','+00:00')).timestamp()
 
+def validate_clock(observed, previous, baseline, elapsed):
+    # Observer exec and scheduling are bounded; clock steps are not retention proof.
+    check(observed >= previous and elapsed >= 0 and abs((observed-baseline)-elapsed) <= 45,
+          'Guest clock diverged from natural elapsed time')
+
+
 def validate_observation(value, record, released):
     check(value.get('version')==1 and value.get('transfer_id')==record['id'] and value.get('command_sha256')==record['descriptor']['command_sha256'],'Retention observer identity differs')
     check(isinstance(value.get('payload'),dict),'Missing physical payload observation')
@@ -63,6 +69,7 @@ def run(*, work, observer, request, execute, progress, parent_deadline, node_pid
         check(p.returncode==0 and len(p.stdout)<=32768,'Retention observer failed')
         return json.loads(p.stdout)
     before=observe();guest_now=validate_observation(before,record,False)
+    baseline_monotonic=time.monotonic();previous_guest=guest_now
     expiry=instant(record['command']['expires_at']);target=expiry+RETENTION_SECONDS
     check(guest_now<expiry,'Prepared command already expired')
     def identity():
@@ -97,14 +104,19 @@ def run(*, work, observer, request, execute, progress, parent_deadline, node_pid
         # All cleanup observations bypass the frozen node and use signed read-only exec.
         retained=None;after=None
         while time.monotonic()<parent_deadline-90:
+            check(watchdog.poll() is None,'Resume watchdog exited during hold')
             value=observe();now=instant(value['observed_at'])
+            validate_clock(now,previous_guest,guest_now,time.monotonic()-baseline_monotonic)
+            previous_guest=now
             check(identity()==start and '\nState:\tT' in Path('/proc/'+str(node_pid)+'/status').read_text(),'Frozen node identity changed or resumed')
             if now<target:
                 validate_observation(value,record,False)
                 check(value['payload']==before['payload'],'Retained payload identity changed')
                 if now>=expiry:retained=value
             elif value['payload'].get('present') is False:
-                validate_observation(value,record,True);after=value;break
+                validate_observation(value,record,True)
+                check(time.monotonic()-baseline_monotonic >= target-guest_now-2,'Natural retention interval did not elapse')
+                after=value;break
             check(now<target+90,'Natural sweep deadline exceeded')
             time.sleep(min(15,max(1,target-now)))
         check(retained is not None and after is not None,'Natural retention boundary not proven')
@@ -117,8 +129,8 @@ def run(*, work, observer, request, execute, progress, parent_deadline, node_pid
         finally:
             os.close(ready_read)
             os.close(watchdog_write)
-            watchdog.wait(timeout=5)
-            os.close(pidfd)
+            try:watchdog.wait(timeout=5)
+            finally:os.close(pidfd)
     deadline=min(parent_deadline,time.monotonic()+60)
     while time.monotonic()<deadline:
         row=read(identifier)['body']
