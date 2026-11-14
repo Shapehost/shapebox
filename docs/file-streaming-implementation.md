@@ -7,8 +7,8 @@ and cold persistence in run `1936fa4b0bbc`, with normal cleanup
 ([UI report](reports/m3-file-stream-ui-2026-11-14.md)). PR #95 qualified active
 issuer-session revocation and lost Commit reply recovery in run `cbac2a138f0a`,
 with normal cleanup ([fault report](reports/m3-file-stream-faults-2026-11-14.md)).
-Natural physical retention runtime attempt 1 is active at `82b796b`; its outcome
-is pending ([retention report](reports/m3-file-stream-retention-2026-11-14.md)).
+Natural physical retention passed run `e3ce80d9526f` at `82b796b` with normal
+cleanup for the owned guest-spool case ([retention report](reports/m3-file-stream-retention-2026-11-14.md)).
 Membership-removal revocation, broader faults and retention obligations remain
 open; full M3-02/M0–M7 are not complete. Existing file-v1 stays unchanged.
 

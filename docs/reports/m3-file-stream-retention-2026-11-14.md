@@ -1,12 +1,13 @@
 # M3 natural file-spool retention — 14 November 2026
 
-This pending increment starts from merged PR #95 (`ca55b8a`). Its preceding
-[revocation/lost-reply acceptance](m3-file-stream-faults-2026-11-14.md) remains
-bounded evidence; natural physical retention expiry was not established by that
-run. Corrected source validation passed and runtime attempt 1 is active as recorded
-below. No retention runtime pass is claimed.
+Bounded natural guest-spool retention passed run `service-split-e3ce80d9526f`
+in 2017.324796 seconds at source `82b796b`, with normal cleanup. All 862 source
+entries matched; forwarding returned to 0, no owned network namespaces remained
+and the owned observer was removed. Actual before/after parent containers,
+services and firewall matched. This extends merged PR #95's bounded fault proof;
+broader M3/M4 retention and M0–M7 remain open.
 
-## Required boundary
+## Acceptance boundary
 
 Prepare an owned guest spool through the real authenticated path. Record its
 immutable command expiry and actual retained bytes. Pause only the exact owned
@@ -94,7 +95,7 @@ is correcting the test to the intended executable `/opt` mount while preserving
 root ownership, exact binary identity and private input constraints. Revalidation
 remains pending and no retention runtime attempt has started.
 
-## Corrected validation and active runtime attempt 1
+## Corrected validation and runtime attempt 1
 
 Source `82b796b` received exact-head review before delivery. The corrected actual
 Linux observer race suite passed in 2.048 seconds, including real UID dropping;
@@ -103,12 +104,37 @@ Five Python tests passed in 1.356 seconds
 ([validation](evidence/m3-file-stream-retention/python-validation.txt)). The two
 prior noexec test failures remain retained and are not converted into passes.
 
-Runtime attempt 1 is active from
+Runtime attempt 1 ran from
 `/opt/agents-cloud-lab/file-stream-retention-runtime-1d1ca2b95f6f`. Root is the sole
 remote executor. The original delivery manifest SHA-256 is
 `cb7d6f73aab019db98718ecacbecc1330245f5341f3e46552f843c0d626d5a82`.
 The [archived inventory](evidence/m3-file-stream-retention/attempt1-source-manifest.json)
 contains 862 entries; its serialized SHA-256 is `7a7ab818e42ebf6be2edf4702a94f33bbc85010744518c8ab0c2154c1c737611`.
 The [current parent baseline](evidence/m3-file-stream-retention/parent-before.json)
-is archived. Natural expiry, physical removal, resumed-node health, capacity reuse,
-normal final cleanup and after-run preservation are still pending observations.
+is archived. The completed natural-expiry and cleanup observations are recorded below.
+
+## Final actual retention outcome
+
+[Final evidence](evidence/m3-file-stream-retention/final-evidence.json) records
+`passed:true` and `cleanup_verified:true` for `service-split-e3ce80d9526f`.
+The command expired at `2026-11-14T14:13:24.627760Z`; its fifteen-minute retention
+boundary was `14:28:24.627760Z`. The same 1 MiB payload (device 65040, inode 53)
+was still present at `14:28:09.5328Z`. Guest release completed at
+`14:28:26.5139Z`, approximately 1.886 seconds after the retention boundary, and
+payload absence was observed at `14:28:28.4448Z` while the exact node remained
+paused. No clock or expiry rewrite accelerated this observation.
+
+CP phase was still `releasing` before node resume. After resume, the exact guest
+release receipt reconciled and a fresh prepared spool demonstrated staging reuse.
+Cold restart compatibility and normal final cleanup passed. The result verifies
+this owned physical-spool retention case, not arbitrary corrupt-journal repair or
+all retention/GC policies.
+
+The final inventory reverified all 862 entries with normalized digest
+`cb7d6f73aab019db98718ecacbecc1330245f5341f3e46552f843c0d626d5a82`.
+Forwarding was 0, owned namespaces were absent and the observer was removed.
+[Actual parent comparison](evidence/m3-file-stream-retention/parent-comparison.json)
+compares current container/service lists and firewall digests from
+[before](evidence/m3-file-stream-retention/parent-before.json) and
+[after](evidence/m3-file-stream-retention/parent-after.json); all three match.
+Historical embedded baseline booleans were not used as interval proof.

@@ -10,4 +10,3 @@ ok  	github.com/ccycv/agents-cloud/scripts/lab/file-stream-retention-observer	2.
 8a7b769116821096d5e95e2e844055e81ca7aa1e1f283dc39992f64ec1b43d2e  bin/guest-agent
 4d4eeeaa891d94961bef788e93ddf25e7a8e27b1b5389018189ea0a871ec95fc  bin/node-agent
 c723e80d07809fa7a19497c2fbfd099126653b81e4f8efb36701ff8cce5db4b2  bin/vmctl
-
