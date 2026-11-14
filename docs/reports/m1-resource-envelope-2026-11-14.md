@@ -28,6 +28,10 @@ Run `32af8bed5792` at harness `31c3bbe` passed fresh qualification, envelope equ
 
 Parent containers and normalized firewall state matched. All previously running parent services remained running; one unrelated `claude-sustained-f3389c0b.service` appeared during the interval. It was not changed by this task. Exact equality of the complete service set is therefore not claimed for this attempt.
 
+## Second live attempt
+
+Run `64c0c4b10cdd` at `67cbd12` failed in 27.051104 seconds after the replacement-node/heartbeat checks, when a fresh helper generation observation returned a non-200 response. The initial adapter discarded the response classification, so whether this was shared-slot contention or an actual generation failure cannot be proved from that receipt. Cleanup passed; all 697 hashes matched and current parent containers, services and firewall state were equal. A harness correction will retry only the explicit `503 smoke busy` response and retain sanitized response classification for all other failures. Actual generation-unavailable responses will not be accepted or retried as normal success.
+
 ## Pending acceptance and limits
 
 The lab harness will opt into the envelope in a fresh installation, verify current accepted evidence and the persisted policy pin, reject each capacity dimension above its helper ceiling, and check identical generation across an ordinary node restart. A bounded change to only the lab node's own leaf limit will test fresh helper observation refusal and historical deletion, with exact restoration in a finally path. This will not claim instantaneous CP invalidation from unreported host drift.
