@@ -293,7 +293,7 @@ func startPersistentSessionBoot(ctx context.Context, p Profile, id, commandSHA s
 	for {
 		r, e := guestRequest(guestCtx, s.vsock, guestprotocol.Request{Version: 1, ID: "persistent-ready", Op: "ready"})
 		if e == nil && containsWord(strings.Join(r.Capabilities, " "), "exec-v1") {
-			if restore != nil && !checkpointClockReady(r, "persistent-ready") {
+			if restore != nil && !checkpointClockReady(r, "persistent-ready", restore.Source.GuestBootID) {
 				return nil, fmt.Errorf("checkpoint restored clock capability: %w", ErrRecoveryRequired)
 			}
 			break

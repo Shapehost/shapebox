@@ -32,7 +32,7 @@ func TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation(t *te
 						clock = clock.Add(4 * time.Second)
 					}
 				} else {
-					if q.Op != "exec" || q.Clock != nil || q.Exec == nil || len(q.Exec.Argv) != 3 || q.Exec.Argv[2] != "+%s" {
+					if q.Op != "exec" || q.Clock != nil || q.Exec == nil || len(q.Exec.Argv) != 3 || q.Exec.Argv[2] != "+%s" || q.Exec.UID == nil || *q.Exec.UID != 0 || q.Exec.GID == nil || *q.Exec.GID != 0 || q.Exec.Cwd != "/" || q.Exec.Env == nil || len(q.Exec.Env) != 0 {
 						t.Fatal("wrong clock observation request")
 					}
 					seconds := instant.Unix()
@@ -61,11 +61,33 @@ func TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation(t *te
 }
 func TestCheckpointClockCapabilityRejectsMixedResponse(t *testing.T) {
 	r := guestprotocol.Response{Version: 1, ID: "ready", Capabilities: []string{"exec-v1", "clock-sync-v1"}}
-	if !checkpointClockReady(r, "ready") {
+	if !checkpointClockReady(r, "ready", "12345678-1234-1234-1234-123456789abc") {
 		t.Fatal("valid readiness refused")
 	}
 	r.Clock = &guestprotocol.ClockRequest{}
-	if checkpointClockReady(r, "ready") {
+	if checkpointClockReady(r, "ready", "12345678-1234-1234-1234-123456789abc") {
 		t.Fatal("mixed readiness accepted")
+	}
+}
+
+func TestCheckpointClockReadyAcceptsBoundRealReadinessMetadata(t *testing.T) {
+	boot := "12345678-1234-1234-1234-123456789abc"
+	base := guestprotocol.Response{Version: 1, ID: "ready", Capabilities: []string{"ready", "exec-v1", "clock-sync-v1", "pty-v1", guestprotocol.ShutdownCapability}, PTYAgentEpoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ShutdownBootID: boot}
+	if !checkpointClockReady(base, "ready", boot) {
+		t.Fatal("legitimate guest readiness rejected")
+	}
+	for _, mutate := range []func(*guestprotocol.Response){
+		func(r *guestprotocol.Response) { r.PTYAgentEpoch = "bad" },
+		func(r *guestprotocol.Response) { r.PTYAgentEpoch = "" },
+		func(r *guestprotocol.Response) { r.ShutdownBootID = "12345678-1234-1234-1234-123456789abd" },
+		func(r *guestprotocol.Response) { r.ShutdownBootID = "" },
+		func(r *guestprotocol.Response) { r.Capabilities = []string{"clock-sync-v1"} },
+		func(r *guestprotocol.Response) { r.Exec = &guestprotocol.ExecResult{} },
+	} {
+		r := base
+		mutate(&r)
+		if checkpointClockReady(r, "ready", boot) {
+			t.Fatal("inconsistent or mixed readiness accepted")
+		}
 	}
 }

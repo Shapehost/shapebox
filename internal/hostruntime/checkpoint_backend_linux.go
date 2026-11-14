@@ -152,7 +152,7 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 		return nil, ErrRecoveryRequired
 	}
 	ready, e := guestRequest(ctx, s.vsock, guestprotocol.Request{Version: 1, ID: "checkpoint-clock-capability", Op: "ready"})
-	if e != nil || !checkpointClockReady(ready, "checkpoint-clock-capability") {
+	if e != nil || !checkpointClockReady(ready, "checkpoint-clock-capability", s.evidence.GuestBootID) {
 		return nil, fmt.Errorf("checkpoint clock capability: %w", ErrRecoveryRequired)
 	}
 	// From this point every failure retains the intent/capture and never resumes.
