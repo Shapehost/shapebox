@@ -31,7 +31,10 @@ func checkpointCleanupMatches(c CheckpointCleanupCommand, p Profile, g checkpoin
 	return checkpointCleanupMatchesProfile(c, profileHash(p), g)
 }
 func checkpointCleanupMatchesProfile(c CheckpointCleanupCommand, profile string, g checkpointProjection) bool {
-	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || g.active || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
+	return !g.active && checkpointCleanupAuthorityMatches(c, profile, g)
+}
+func checkpointCleanupAuthorityMatches(c CheckpointCleanupCommand, profile string, g checkpointProjection) bool {
+	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
 		return false
 	}
 	expected := make([]CheckpointPin, 0, len(g.suspended))
@@ -138,9 +141,31 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
+	if m.closed {
+		return z, ErrRecoveryRequired
+	}
+	if m.lock == nil {
+		var err error
+		m.lock, err = persistentLock(m.p.Workspace)
+		if err != nil {
+			return z, err
+		}
+	}
 	g, e := readCheckpointProjection(ctx, m.p)
 	if e != nil {
 		return z, e
+	}
+	if !checkpointCleanupAuthorityMatches(c, profileHash(m.p), g) {
+		return z, ErrRecoveryRequired
+	}
+	if g.active {
+		if e = m.recoverCheckpointExit(ctx, c, g, checkpointRecoveryResources(false, g.resumed[c.StartOperationID].Command.Manifest), checkpointRecoveryResources(true, g.resumed[c.StartOperationID].Command.Manifest)); e != nil {
+			return z, e
+		}
+		g, e = readCheckpointProjection(ctx, m.p)
+		if e != nil {
+			return z, e
+		}
 	}
 	if !checkpointCleanupMatches(c, m.p, g) {
 		return z, ErrRecoveryRequired

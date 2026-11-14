@@ -1,0 +1,23 @@
+verified_source_files 1064
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	38.241s
+ok  	github.com/ccycv/agents-cloud/internal/checkpoint	15.511s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	7.011s
+cfd1db976bd4bdf11df0e1562070e6a5c9ede4a1684ff4c152eef6d317d3978f  bin/control-plane
+229985ca6dc823e131f79339c983d4ff06ef8582f76d4b0af275d8aba5d3baad  bin/node-agent
+6185d7403f584a3677814ed7810ac732da1c303418db2cdaac7b33100ee863ce  bin/vmctl
+d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e  bin/guest-agent
+5704b01eabe3889f0bb8817f72ff8a460d85f415da4cd4f55a4a3279a3806216  bin/checkpoint-ack-control-plane
+{
+  "lab_only": true,
+  "production_main_sha256": "79fab1f84937b0ab66e4fd84c0db49a0de8a5d9d452b2b23e7bfc4542afda62f",
+  "overlay_main_sha256": "b03433b5bae0334376a2d581051b28f9b8ad91f7ff5e9ac0ff962849a05fbc3e",
+  "binary_sha256": "5704b01eabe3889f0bb8817f72ff8a460d85f415da4cd4f55a4a3279a3806216",
+  "goarch": "amd64",
+  "source_commit": "5972c74ddcc4d02575e72fefefa7eb56a6519a79"
+}
+
+.............................
+----------------------------------------------------------------------
+Ran 29 tests in 0.108s
+
+OK
