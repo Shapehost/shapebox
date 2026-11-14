@@ -63,6 +63,14 @@ class ManagedCheckpointFixtureTests(unittest.TestCase):
         self.assertEqual(found,required)
         source=(Path(__file__).parent/'linux_product_fixture.py').read_text()
         self.assertIn("if paired_snapshots or managed_checkpoint:check(generation['artifacts'].get('initrd')",source)
+    def test_managed_template_uses_existing_no_nic_api_representation(self):
+        tree=ast.parse((Path(__file__).parent/'linux_product_fixture.py').read_text())
+        candidates=[k.value for node in ast.walk(tree) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='dict' for k in node.keywords if k.arg=='network_mode']
+        selected=[v for v in candidates if isinstance(v,ast.IfExp) and ast.unparse(v.test)=='managed_checkpoint']
+        self.assertEqual(len(selected),1)
+        expression=compile(ast.Expression(selected[0]),'<template-network>','eval')
+        self.assertEqual(eval(expression,{'managed_checkpoint':True}),'')
+        self.assertEqual(eval(expression,{'managed_checkpoint':False}),'restricted_ipv4_egress')
     def test_ids_never_form_arbitrary_sql_or_paths(self):
         self.assertEqual(fixture.owned_id('a'*32),'a'*32)
         for value in ('../x',"a' OR true",None,'A'*32):
