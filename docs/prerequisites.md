@@ -61,6 +61,10 @@ Before abrupt lab resets, sync the test executable and all setup artifacts, then
 
 [Node memory-policy acceptance](reports/m1-node-memory-policy-2026-11-14.md) passed inventory-only run `c06a32ba3305` at `c6e8fd3`: fresh installation, completed replay, 256 MiB kernel/systemd limit, zero swap, refusal of changed kernel limits, same-process recovery, and cleanup. Actual Linux race tests/vet/builds passed; 658 source hashes and current parent state were unchanged. The [configuration guide](node-memory-policy.md) separates node enforcement from host reserve accounting. Runtime trust/capacity generation has source tests; clean runtime activation, OOM recovery, ancestor/helper capacity and generation-bound CP checks remain open. Fresh v2 remains disabled; no milestone exit gate closes.
 
+### Fresh runtime installation — verified bounded increment
+
+[Fresh runtime acceptance](reports/m1-fresh-runtime-install-2026-11-14.md) passed run `023fd5ff601e` at `903e109`: new ticket identity reservation, exact preinstalled runtime trust, two jailed Linux guests, package/root/data persistence across cold restart, peer preservation, deletion, final same-process installer replay and cleanup. No generated helper/node configuration was rewritten. Database migration/concurrency and Linux race tests passed; 664 source hashes and current parent/VM-network state were preserved. See the [installation procedure](runtime-installation.md). Memory-pressure recovery, ancestor/helper capacity, generation-bound CP checks and original exit gates remain open; compressed-v2 stays disabled.
+
 ## 3. Read-only Linux inventory worksheet
 
 Run these only against the selected Linux lab host using its verified SSH alias. Resolve host/user/port/identity through existing SSH configuration and deployment documentation. Keep SSH host-key verification enabled. Do not copy private keys into the repository. Commands below inspect prerequisites; they do not install or qualify the platform. Missing commands should be recorded as missing rather than triggering an automatic package installation.

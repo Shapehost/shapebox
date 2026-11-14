@@ -4,6 +4,9 @@ Updated 14 November 2026. The user requested a subagent swarm to build the docum
 
 ## Current verified state
 
+
+Current verified increment: [fresh runtime installation](reports/m1-fresh-runtime-install-2026-11-14.md) at `903e109` passed run `023fd5ff601e` in 342.886353 seconds with 28 guest commands. Reserved enrollment identity and pinned trust were supplied before apply; two Linux guests, cold restart, package/root/data persistence, peer preservation and deletion passed without rewriting generated configuration. Final replay preserved the node process under its 256 MiB limit. All 664 hashes, VM network and current parent state were preserved; cleanup passed. Initial guest build mismatch `8ed7b70f78a1` remains separately recorded. Next: attributed memory-pressure recovery and generation-bound host/CP capacity; fresh v2 and full M0–M7/off-host gates remain open.
+
 ### Explicit node memory policy — verified bounded increment
 
 [Node memory-policy acceptance](reports/m1-node-memory-policy-2026-11-14.md) passed inventory-only run `c06a32ba3305` at `c6e8fd3`: fresh installation, completed replay, 256 MiB kernel/systemd limit, zero swap, refusal of changed kernel limits, same-process recovery, and cleanup. Actual Linux race tests/vet/builds passed; 658 source hashes and current parent state were unchanged. The [configuration guide](node-memory-policy.md) separates node enforcement from host reserve accounting. Runtime trust/capacity generation has source tests; clean runtime activation, OOM recovery, ancestor/helper capacity and generation-bound CP checks remain open. Fresh v2 remains disabled; no milestone exit gate closes.

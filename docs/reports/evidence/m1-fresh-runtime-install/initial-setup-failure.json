@@ -1,0 +1,20 @@
+{
+  "id": "service-split-8ed7b70f78a1",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "6a4ed50f60d82f81428c2be1184d02cbdca9c72fea7afbafdaaec3aba13cecbb",
+  "binary_sha256": {
+    "control-plane": "9566e6d5036fec30c5e1b87df1d5bb63ad1ff4ae138416b65f5008e3bac5377a",
+    "vmctl": "22fed4a9194a0eeb8c743b1619b6a6b5dd2671bd4af0249f56f354340d074be2",
+    "node-agent": "5cc9e68a2ce18dd9a93b11b2bdf6c0f38470e440f66ecf384750c67d1c423683"
+  },
+  "ticket_metadata_replay": true,
+  "error": "Candidate guest-agent differs from tested binary",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 2.700665
+}

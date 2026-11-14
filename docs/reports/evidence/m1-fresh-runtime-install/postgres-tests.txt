@@ -1,0 +1,116 @@
+=== RUN   TestArtifactPolicyReadinessAndDemotion
+=== RUN   TestArtifactPolicyReadinessAndDemotion/policy
+=== RUN   TestArtifactPolicyReadinessAndDemotion/heartbeat
+=== RUN   TestArtifactPolicyReadinessAndDemotion/qualification
+=== RUN   TestArtifactPolicyReadinessAndDemotion/certificate
+=== RUN   TestArtifactPolicyReadinessAndDemotion/generation
+=== RUN   TestArtifactPolicyReadinessAndDemotion/revocation
+=== RUN   TestArtifactPolicyReadinessAndDemotion/legacy
+--- PASS: TestArtifactPolicyReadinessAndDemotion (1.79s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/policy (0.28s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/heartbeat (0.24s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/qualification (0.23s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/certificate (0.25s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/generation (0.25s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/revocation (0.26s)
+    --- PASS: TestArtifactPolicyReadinessAndDemotion/legacy (0.27s)
+=== RUN   TestArtifactPolicyAuthorizationReplayAndConcurrency
+--- PASS: TestArtifactPolicyAuthorizationReplayAndConcurrency (0.25s)
+=== RUN   TestQualificationEpochReplayExpiryAndRevocation
+--- PASS: TestQualificationEpochReplayExpiryAndRevocation (0.28s)
+=== RUN   TestQualificationRejectsIncompleteAndWrongNode
+--- PASS: TestQualificationRejectsIncompleteAndWrongNode (0.26s)
+=== RUN   TestConcurrentQualificationHasOneReceipt
+--- PASS: TestConcurrentQualificationHasOneReceipt (0.25s)
+=== RUN   TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade
+--- PASS: TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade (0.22s)
+=== RUN   TestUnqualifiedStorageCannotRemainCurrent
+--- PASS: TestUnqualifiedStorageCannotRemainCurrent (0.23s)
+=== RUN   TestQualificationStatusRetirementPreservesAcceptedHistory
+--- PASS: TestQualificationStatusRetirementPreservesAcceptedHistory (0.25s)
+=== RUN   TestConcurrentAcceptRetireCannotReviveQualification
+--- PASS: TestConcurrentAcceptRetireCannotReviveQualification (0.24s)
+=== RUN   TestReservedNodeIdentityIssueRedeemReplay
+--- PASS: TestReservedNodeIdentityIssueRedeemReplay (0.25s)
+=== RUN   TestReservedNodeIdentityLegacyAndExpired
+--- PASS: TestReservedNodeIdentityLegacyAndExpired (0.22s)
+=== RUN   TestReservedNodeIdentityConcurrentIssueAndCollision
+--- PASS: TestReservedNodeIdentityConcurrentIssueAndCollision (0.24s)
+=== RUN   TestRotationReplayOverlapAckAndSequence
+--- PASS: TestRotationReplayOverlapAckAndSequence (0.29s)
+=== RUN   TestRotationConcurrentReceiptAndRollback
+--- PASS: TestRotationConcurrentReceiptAndRollback (0.26s)
+=== RUN   TestOverlapExpiresDuringNodeLockWait
+--- PASS: TestOverlapExpiresDuringNodeLockWait (2.26s)
+=== RUN   TestConcurrentDistinctRotationsHaveOneWinner
+--- PASS: TestConcurrentDistinctRotationsHaveOneWinner (0.25s)
+=== RUN   TestIssueReplayAndAdminScope
+--- PASS: TestIssueReplayAndAdminScope (0.21s)
+=== RUN   TestConcurrentRedemptionExactReplayAndFencing
+--- PASS: TestConcurrentRedemptionExactReplayAndFencing (0.25s)
+=== RUN   TestRedeemExpiresAfterLockWait
+--- PASS: TestRedeemExpiresAfterLockWait (2.24s)
+=== RUN   TestRedeemRollbackAndExpiredCertificate
+--- PASS: TestRedeemRollbackAndExpiredCertificate (0.22s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/enrollment	11.851s
+=== RUN   TestCommandDeliveryUpgradePreservesPendingAdmissions
+--- PASS: TestCommandDeliveryUpgradePreservesPendingAdmissions (0.23s)
+=== RUN   TestDeletionUpgradePreservesPendingAdmissions
+--- PASS: TestDeletionUpgradePreservesPendingAdmissions (0.23s)
+=== RUN   TestConcurrentApplyAndReplay
+--- PASS: TestConcurrentApplyAndReplay (0.26s)
+=== RUN   TestChecksumDriftAndUnknownFuture
+=== RUN   TestChecksumDriftAndUnknownFuture/false
+=== RUN   TestChecksumDriftAndUnknownFuture/true
+--- PASS: TestChecksumDriftAndUnknownFuture (0.37s)
+    --- PASS: TestChecksumDriftAndUnknownFuture/false (0.19s)
+    --- PASS: TestChecksumDriftAndUnknownFuture/true (0.19s)
+=== RUN   TestAllOrNothingOnSQLFailure
+--- PASS: TestAllOrNothingOnSQLFailure (0.19s)
+=== RUN   TestCancellationWhileWaitingForMigrationLock
+--- PASS: TestCancellationWhileWaitingForMigrationLock (0.34s)
+=== RUN   TestTemporaryLedgerCannotShadowSelectedSchema
+--- PASS: TestTemporaryLedgerCannotShadowSelectedSchema (0.20s)
+=== RUN   TestTemporarySelectedSchemaRejected
+--- PASS: TestTemporarySelectedSchemaRejected (0.02s)
+=== RUN   TestUpgradeVersionOnePreservesRowsAndLeases
+--- PASS: TestUpgradeVersionOnePreservesRowsAndLeases (0.20s)
+=== RUN   TestFailedUpgradeRollsBackOnlyNewChanges
+--- PASS: TestFailedUpgradeRollsBackOnlyNewChanges (0.23s)
+=== RUN   TestUpgradeVersionTwoAddsAuthWithoutChangingOperations
+--- PASS: TestUpgradeVersionTwoAddsAuthWithoutChangingOperations (0.22s)
+=== RUN   TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes
+--- PASS: TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes (0.20s)
+=== RUN   TestPublicationCancellationUpgradePreservesDispatchHistory
+--- PASS: TestPublicationCancellationUpgradePreservesDispatchHistory (0.19s)
+=== RUN   TestPublicationDispatchUpgradePreservesAdmissionHistory
+--- PASS: TestPublicationDispatchUpgradePreservesAdmissionHistory (0.20s)
+=== RUN   TestPublicationFormatUpgradePreservesVersion25
+--- PASS: TestPublicationFormatUpgradePreservesVersion25 (0.20s)
+=== RUN   TestPublicationRestoreAbortUpgradePreservesRestoreHistory
+--- PASS: TestPublicationRestoreAbortUpgradePreservesRestoreHistory (0.21s)
+=== RUN   TestPublicationRestoreUpgradePreservesPublicationHistory
+--- PASS: TestPublicationRestoreUpgradePreservesPublicationHistory (0.21s)
+=== RUN   TestPublicationUpgradePreservesVersion20AndDefaultsDisabled
+--- PASS: TestPublicationUpgradePreservesVersion20AndDefaultsDisabled (0.21s)
+=== RUN   TestQualificationUpgradePreservesVersionFiveInventory
+--- PASS: TestQualificationUpgradePreservesVersionFiveInventory (0.19s)
+=== RUN   TestReservedNodeIdentityUpgradePreservesLegacyTickets
+--- PASS: TestReservedNodeIdentityUpgradePreservesLegacyTickets (0.20s)
+=== RUN   TestRetirementUpgradePreservesQualificationHistory
+--- PASS: TestRetirementUpgradePreservesQualificationHistory (0.19s)
+=== RUN   TestRotationUpgradeBackfillsAndPreservesNodes
+--- PASS: TestRotationUpgradeBackfillsAndPreservesNodes (0.20s)
+=== RUN   TestRotationUpgradeMissingCertificateRollsBack
+--- PASS: TestRotationUpgradeMissingCertificateRollsBack (0.05s)
+=== RUN   TestRuntimeObservationUpgradePreservesPendingAdmissions
+--- PASS: TestRuntimeObservationUpgradePreservesPendingAdmissions (0.22s)
+=== RUN   TestStopUpgradeFromDeletionSchema
+--- PASS: TestStopUpgradeFromDeletionSchema (0.20s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	6.508s
+=== RUN   TestEnrollmentHTTPRequiresMTLSAndRevocation
+--- PASS: TestEnrollmentHTTPRequiresMTLSAndRevocation (0.45s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	1.837s
