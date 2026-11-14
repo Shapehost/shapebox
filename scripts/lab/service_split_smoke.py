@@ -283,6 +283,7 @@ def main():
     parser.add_argument('--guest-files-api',action='store_true')
     parser.add_argument('--file-stream',action='store_true')
     parser.add_argument('--preview-helper',action='store_true')
+    parser.add_argument('--preview-gateway',action='store_true')
     parser.add_argument('--file-stream-faults',action='store_true')
     parser.add_argument('--file-stream-retention',action='store_true')
     parser.add_argument('--file-stream-replay',action='store_true')
@@ -310,6 +311,7 @@ def main():
     parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
+    if options.preview_gateway and (not (options.runtime_install_policy and options.linux_product_candidate) or any(value for name,value in vars(options).items() if name not in ('preview_gateway','runtime_install_policy','linux_product_candidate'))):parser.error('--preview-gateway requires isolated fresh runtime mode')
     if options.preview_helper and (not (options.runtime_install_policy and options.linux_product_candidate) or any(value for name,value in vars(options).items() if name not in ('preview_helper','runtime_install_policy','linux_product_candidate'))):parser.error('--preview-helper requires isolated fresh runtime mode')
     if options.file_stream_integrity:
         if options.file_stream or not (options.runtime_install_policy and options.linux_product_candidate) or any(value for name,value in vars(options).items() if name not in ('file_stream_integrity','runtime_install_policy','linux_product_candidate')):parser.error('--file-stream-integrity requires isolated fresh runtime mode')
@@ -332,11 +334,11 @@ def main():
     if options.node_memory_policy and any(value for name,value in vars(options).items() if name != "node_memory_policy"):parser.error("--node-memory-policy is an isolated inventory-only mode")
     if options.node_memory_pressure and not options.runtime_install_policy:parser.error('--node-memory-pressure requires --runtime-install-policy')
     if options.runtime_install_policy and options.node_memory_pressure and options.paired_snapshots:parser.error('Node guest-continuity pressure is separate from publication recovery')
-    if options.runtime_install_policy and (not (options.linux_product_candidate or options.desktop_candidate) or any(value for name,value in vars(options).items() if name not in ('preview_helper','file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','desktop_candidate','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
+    if options.runtime_install_policy and (not (options.linux_product_candidate or options.desktop_candidate) or any(value for name,value in vars(options).items() if name not in ('preview_gateway','preview_helper','file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','desktop_candidate','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
     if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
     if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('preview_helper','file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
+        if any(value for name,value in vars(options).items() if name not in ('preview_gateway','preview_helper','file_stream_integrity','file_stream_replay','file_stream_retention','file_stream_faults','browser_file_stream','file_stream','resource_envelope','publication_memory_cancel','publication_memory_pressure','node_memory_pressure','runtime_install_policy','generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
     if options.desktop_candidate:options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
@@ -403,7 +405,7 @@ def main():
     before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
                                  capture_output=True, timeout=10)
     require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
-    if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
+    if options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
         from desktop_fixture import forwarding_preflight
         forwarding_preflight()
     deferred_cleanup=False
@@ -422,7 +424,16 @@ def main():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    origin = 'https://127.0.0.1:' + str(port)
+    origin = ('https://console.control.test:' if options.preview_gateway else 'https://127.0.0.1:') + str(port)
+    preview_base_origin=None
+    preview_port=None
+    if options.preview_gateway:
+        with socket.socket() as preview_sock:
+            preview_sock.bind(('127.0.0.1',0))
+            preview_port=preview_sock.getsockname()[1]
+        require(preview_port != port,'Preview listener must use a distinct port')
+        preview_base_origin='https://preview.test:'+str(preview_port)
+    hosts_guard=None
     ident = 'service-split-' + secrets.token_hex(6)
     work, report = BASE / ident, REPORTS / ident
     work.mkdir(mode=0o700)
@@ -467,7 +478,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--desktop-relay'] if options.desktop_candidate else [])+(['--file-stream-relay'] if options.file_stream or options.browser_file_stream else []),
+        process = subprocess.Popen([str(BIN / 'control-plane'), '--config', str(work / 'server.json')]+(['-terminal-relay'] if options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if options.preview_gateway else [])+(['--desktop-relay'] if options.desktop_candidate else [])+(['--file-stream-relay'] if options.file_stream or options.browser_file_stream else []),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -621,6 +632,10 @@ def main():
                 raise RuntimeError('Control plane required forced cleanup')
 
     try:
+        if options.preview_gateway:
+            from preview_gateway_fixture import HostsGuard
+            hosts_guard=HostsGuard(work,ident)
+            hosts_guard.install()
         command('groupadd','--system','--gid','61002','agents-cloud');group_created=True
         command('useradd','--system','--uid','61002','--gid','61002','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin','agents-cloud');account_created=True
         sql('CREATE SCHEMA ' + schema)
@@ -631,12 +646,14 @@ def main():
         command(str(BIN / 'vmctl'), 'node-ca-init', '--directory', str(work / 'issuer'))
         command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(work / 'tls-key.pem'),
                 '-out', str(work / 'tls.pem'), '-days', '1', '-subj', '/CN=isolated-node-lab',
-                '-addext', 'subjectAltName=IP:127.0.0.1')
+                '-addext', 'subjectAltName=IP:127.0.0.1,DNS:console.control.test,DNS:*.preview.test' if options.preview_gateway else 'subjectAltName=IP:127.0.0.1')
         (work / 'tls-key.pem').chmod(0o600)
         cfg = {'listen': '127.0.0.1:' + str(port), 'external_origin': origin,
                'database_url_file': str(work / 'database.url'), 'tls_cert_file': str(work / 'tls.pem'),
                'tls_key_file': str(work / 'tls-key.pem'), 'node_ca_cert_file': str(work / 'issuer/ca.pem'),
                'node_ca_key_file': str(work / 'issuer/ca-key.pem')}
+        if options.preview_gateway:
+            cfg['preview']={'listen':'127.0.0.1:'+str(preview_port),'base_origin':preview_base_origin,'tls_cert_file':str(work/'tls.pem'),'tls_key_file':str(work/'tls-key.pem')}
         configure_execution_signer(options,work,cfg,command)
         publication_destination=None
         if options.snapshot_publication:
@@ -700,6 +717,7 @@ def main():
             require(replay.get('reserved_node_id')==reserved,'Ticket replay changed reserved identity')
             require(request('/v1/nodes')[1].get('nodes')==[],'Ticket reservation created a node')
             node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+        if options.preview_gateway:node_cfg['preview_relay']=True
         if options.desktop_candidate:node_cfg['desktop_relay']=True
         if options.file_stream or options.browser_file_stream:node_cfg['file_stream_relay']=True
         if options.runtime_install_policy and options.snapshot_publication:
@@ -724,7 +742,7 @@ def main():
             if options.linux_product_candidate:
                 from linux_product_fixture import prepare as prepare_linux_product
                 candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
-                if options.preview_helper:
+                if options.preview_helper or options.preview_gateway:
                     require(json.loads((Path(options.linux_product_candidate)/'build-manifest.json').read_text()).get('preview_ports')==[8080],'Candidate lacks exact preview declaration')
                     runtime_fixture.profile['preview_ports']=[8080]
                     preview_profile=runtime_fixture.root/'profile.json'
@@ -750,7 +768,7 @@ def main():
                 configure_installer(split_config)
             if options.snapshot_publication:split_config['publication']={'backend_file':str(work/'publication-backend.json')}
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
-        if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
+        if options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
             from desktop_fixture import configure_forwarding
             configure_forwarding(split_config)
         private('installer.json',json.dumps(split_config))
@@ -759,7 +777,7 @@ def main():
             forwarding_original=establish_zero(dict(globals(),**locals()))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
-        if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
+        if options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
             from desktop_fixture import record_forwarding
             record_forwarding(plan,work)
         # A foreign fixed root must be rejected before recording or applying changes.
@@ -867,7 +885,7 @@ def main():
             if options.generation_metrics:
                 result['generation_metrics']={'scope':'installed-helper aggregate deltas after intentional initial helper restart and before qualification through successful linux product completion; logical bytes and wall time, not physical I/O or performance qualification','completed':False}
                 generation_capture=GenerationMetricsCapture(result['binary_sha256']['node-agent'],result['generation_metrics'])
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
             if options.runtime_install_policy:
                 from runtime_install_fixture import installed_configuration_hashes,verify_final_runtime_replay
                 final_expected_pid=verify_final_runtime_replay(unit_pid,lambda:command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json')),first_agent_pid,pressure_pid=result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else None,paired_snapshots=options.paired_snapshots,resource_envelope=options.resource_envelope)
@@ -1752,14 +1770,20 @@ def main():
             (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
             print(json.dumps({'id':ident,'passed':False,'cleanup_verified':False,'retained_for_recovery':True}),flush=True)
         runtime_children_verified_before_forwarding=False
-        if (options.managed_forwarding_reboot=='prepare' or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream) and not deferred_cleanup:
+        if (options.managed_forwarding_reboot=='prepare' or options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream) and not deferred_cleanup:
             from managed_forwarding_reboot import before_cleanup
-            if options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
+            if options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
                 from desktop_fixture import cleanup_forwarding as before_cleanup
             try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
             except BaseException as cleanup_error:
                 stop()
                 if service_log:service_log.close()
+                if hosts_guard is not None:
+                    try:
+                        hosts_guard.close()
+                    except BaseException:
+                        result['preview_hosts_restore_failed']=True
+                    result['preview_hosts']=hosts_guard.evidence
                 result.update(passed=False,cleanup_verified=False,retained_for_recovery=True,cleanup_error=str(cleanup_error))
                 (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
                 raise
@@ -1834,6 +1858,10 @@ def main():
                 except BaseException as error:
                     failures.append(str(error))
             try:
+                if hosts_guard is not None:
+                    hosts_guard.close()
+                    result['preview_hosts']=hosts_guard.evidence
+                    require(hosts_guard.restored,'Preview host mappings not restored; retaining work')
                 shutil.rmtree(work)
             except BaseException as error:
                 failures.append(str(error))
