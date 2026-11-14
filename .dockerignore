@@ -1,0 +1,27 @@
+# Only compile inputs and embedded, reviewed web assets enter the build context.
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/**/
+!cmd/**/*.go
+!internal/
+!internal/**/
+!internal/**/*.go
+!internal/httpapi/*.js
+!internal/httpapi/vendor/
+!internal/httpapi/vendor/**
+!migrations/
+!migrations/*.go
+!migrations/*.sql
+# Tests and ephemeral/private material never enter the image build context.
+**/*_test.go
+**/*_test.mjs
+**/.git/**
+**/node_modules/**
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/.env
+**/.env.*
