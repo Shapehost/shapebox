@@ -132,6 +132,9 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if !sameHost(p, observed) {
 		return result, errors.New("host observation changed")
 	}
+	if e = validateHostMemory(p); e != nil {
+		return result, e
+	}
 	journal := filepath.Join(p.Config.Installer.DataDir, "service-install")
 	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
 	result = Result{Status: "Incomplete", PlanDigest: p.Digest, JournalPath: journal}
@@ -335,6 +338,13 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 			return nil, e
 		}
 	}
+	if p.RuntimeTrust != nil {
+		b, err := readRuntimeTrust(*p.RuntimeTrust)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, runtimeTrustFile(b))
+	}
 	preflightBytes, e := readPinned(p.HelperPreflight, maxJSON)
 	if e != nil {
 		return nil, e
@@ -364,6 +374,9 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	}
 	if e = nc.Validate(); e != nil {
 		return nil, e
+	}
+	if err := validateRuntimeNode(p, nc); err != nil {
+		return nil, err
 	}
 	if nc.AutoQualification != p.AutomaticQualification {
 		return nil, errors.New("automatic qualification plan binding changed")
@@ -400,14 +413,11 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	nc.StateDirectory = "/var/lib/agents-cloud-node"
 	nc.HelperSocket = "/run/agents-cloud-helper/helper.sock"
 	node, _ := json.MarshalIndent(nc, "", "  ")
-	helper := map[string]any{"socket_path": "/run/agents-cloud-helper/helper.sock", "allowed_uid": UID, "socket_gid": GID, "preflight_config_file": configRoot + "/preflight.json"}
-	if p.SmokeProfile != nil {
-		helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"
-	}
 	if p.Forwarding != nil {
 		cfg, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
 		files = append(files, inputFile{networkConfigPath, cfg, 0600, false}, inputFile{unitPath(networkUnitName), []byte(p.Forwarding.Unit), 0644, false})
 	}
+	helper := generatedHelperConfig(p)
 	hb, _ := json.MarshalIndent(helper, "", "  ")
 	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, inputFile{configRoot + "/ticket", ticket, 0600, true}, inputFile{configRoot + "/helper.json", hb, 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
 }
@@ -417,4 +427,20 @@ func installationUnits(p Plan) []string {
 		return []string{networkUnitName, helperUnitName, nodeUnitName}
 	}
 	return []string{helperUnitName, nodeUnitName}
+}
+
+func generatedHelperConfig(p Plan) map[string]any {
+	helper := map[string]any{"socket_path": "/run/agents-cloud-helper/helper.sock", "allowed_uid": UID, "socket_gid": GID, "preflight_config_file": configRoot + "/preflight.json"}
+	if p.SmokeProfile != nil {
+		helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"
+	}
+	if p.Config.Runtime != nil {
+		helper["runtime_trust_file"] = configRoot + "/runtime-trust.json"
+		helper["runtime_capacity"] = p.Config.Runtime.Capacity
+		if p.Config.Runtime.QualificationReserve != nil {
+			helper["qualification_reserve"] = p.Config.Runtime.QualificationReserve
+		}
+	}
+
+	return helper
 }

@@ -142,18 +142,34 @@ func TestForwardingPrivateReadBoundAndType(t *testing.T) {
 	if _, e = readForwardingPrivate(p, 16); e == nil {
 		t.Fatal("oversized input accepted")
 	}
-	os.Remove(p)
-	os.Mkdir(p, 0700)
+	if e = os.Remove(p); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Mkdir(p, 0700); e != nil {
+		t.Fatal(e)
+	}
 	if _, e = readForwardingPrivate(p, 16); e == nil {
 		t.Fatal("directory accepted")
 	}
-	os.Remove(p)
-	os.WriteFile(p, []byte("{}"), 0644)
+	if e = os.Remove(p); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(p, []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	// Set the negative fixture explicitly; creation permissions are masked by umask.
+	if e = os.Chmod(p, 0644); e != nil {
+		t.Fatal(e)
+	}
 	if _, e = readForwardingPrivate(p, 16); e == nil {
 		t.Fatal("nonprivate input accepted")
 	}
-	os.Remove(p)
-	os.Symlink("missing", p)
+	if e = os.Remove(p); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink("missing", p); e != nil {
+		t.Fatal(e)
+	}
 	if _, e = readForwardingPrivate(p, 16); e == nil {
 		t.Fatal("symlink accepted")
 	}

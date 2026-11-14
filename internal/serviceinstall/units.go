@@ -1,6 +1,9 @@
 package serviceinstall
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 func renderUnits(p Plan) (string, string) {
 	binary := releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"
@@ -67,6 +70,9 @@ WantedBy=multi-user.target
 `
 	if p.Forwarding != nil {
 		helper = strings.Replace(helper, "After=local-fs.target", "After=local-fs.target "+networkUnitName+"\nRequires="+networkUnitName, 1)
+	}
+	if p.Config.ResourcePolicy != nil {
+		node = strings.Replace(node, "MemoryDenyWriteExecute=yes", "MemoryDenyWriteExecute=yes\nMemoryMax="+strconv.FormatUint(p.Config.ResourcePolicy.Node.MemoryMaxBytes, 10)+"\nMemorySwapMax=0", 1)
 	}
 	node = strings.ReplaceAll(node, "BINARY", binary)
 	node = strings.ReplaceAll(node, "STATE", p.Config.Installer.DataDir+"/service-agent")

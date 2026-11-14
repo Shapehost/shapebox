@@ -57,6 +57,10 @@ The recoverable import allocator requires unnamed-file creation (`O_TMPFILE`), d
 
 Before abrupt lab resets, sync the test executable and all setup artifacts, then record the checkpoint readiness outside the test filesystem. After reboot, recheck the isolated VM's explicit networking prerequisites, including IPv4 forwarding and the protected `/run/netns` directory; volatile settings may have disappeared. The reset harness keeps readiness on `/run` tmpfs and requires a changed guest boot ID. Process-kill and guest-kernel-reset results do not establish physical-host power-loss persistence. This requirement adds no new hardware/provider authorization and does not close P0-09, P0-11, or P0-12.
 
+### Explicit node memory policy — verified bounded increment
+
+[Node memory-policy acceptance](reports/m1-node-memory-policy-2026-11-14.md) passed inventory-only run `c06a32ba3305` at `c6e8fd3`: fresh installation, completed replay, 256 MiB kernel/systemd limit, zero swap, refusal of changed kernel limits, same-process recovery, and cleanup. Actual Linux race tests/vet/builds passed; 658 source hashes and current parent state were unchanged. The [configuration guide](node-memory-policy.md) separates node enforcement from host reserve accounting. Runtime trust/capacity generation has source tests; clean runtime activation, OOM recovery, ancestor/helper capacity and generation-bound CP checks remain open. Fresh v2 remains disabled; no milestone exit gate closes.
+
 ## 3. Read-only Linux inventory worksheet
 
 Run these only against the selected Linux lab host using its verified SSH alias. Resolve host/user/port/identity through existing SSH configuration and deployment documentation. Keep SSH host-key verification enabled. Do not copy private keys into the repository. Commands below inspect prerequisites; they do not install or qualify the platform. Missing commands should be recorded as missing rather than triggering an automatic package installation.

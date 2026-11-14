@@ -4,6 +4,12 @@ Updated 14 November 2026. The user requested a subagent swarm to build the docum
 
 ## Current verified state
 
+### Explicit node memory policy — verified bounded increment
+
+[Node memory-policy acceptance](reports/m1-node-memory-policy-2026-11-14.md) passed inventory-only run `c06a32ba3305` at `c6e8fd3`: fresh installation, completed replay, 256 MiB kernel/systemd limit, zero swap, refusal of changed kernel limits, same-process recovery, and cleanup. Actual Linux race tests/vet/builds passed; 658 source hashes and current parent state were unchanged. The [configuration guide](node-memory-policy.md) separates node enforcement from host reserve accounting. Runtime trust/capacity generation has source tests; clean runtime activation, OOM recovery, ancestor/helper capacity and generation-bound CP checks remain open. Fresh v2 remains disabled; no milestone exit gate closes.
+
+
+
 Current runtime increment: [fresh generation measurement](reports/m4-generation-measurement-2026-11-14.md) passed corrected run `cb29bf827c02` at `f3e12bc` in 1889.454839 seconds, with 65 commands, same-helper counter capture, cleanup, 631 unchanged matching hashes and current parent/network preservation. It measured 901 successful callbacks and 2.700768806 TiB of logical validation reads, with zero active callbacks at both boundaries and peak two. Initial capture failure `4a246294929b` remains separate. This is a frozen v1 runtime baseline; PR #78's local compression contract and PR #79's disabled dispatch/memory-gate foundation have separate source/test evidence. Next: process-memory enforcement and host allocation before managed v2 qualification. Full M0–M7 and off-host gates remain open.
 
 Current source increment: [compressed dispatch identity and shared transfer capacity](reports/m4-compressed-dispatch-foundation-2026-11-14.md), product `805083b`, passed final native race checks, real PostgreSQL publication/restore/recovery and migration checks, and affected builds. Historical v2 identities and cleanup remain valid, while fresh v2 work is hard-denied. A shared cancellable bulk slot now bounds publication/import overlap; it is not a memory limit. Local test schemas/container/private credentials were removed and seven existing local containers were unchanged. Next: explicit node-process memory enforcement, host reserve and generation-bound compatibility before managed v2 qualification. No VM migration 26 or new runtime acceptance is claimed.

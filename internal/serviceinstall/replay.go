@@ -94,14 +94,7 @@ func replay(ctx context.Context, p Plan, journal, state string) (Result, error) 
 	if decode(b, &done) != nil || done.Version != 1 || done.PlanDigest != p.Digest || done.State.Path != state {
 		return result, ErrRecoveryRequired
 	}
-	expected := map[string]bool{releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent": true, configRoot + "/node.json": true, configRoot + "/ticket": true, configRoot + "/server-ca.pem": true, configRoot + "/node-ca.pem": true, configRoot + "/preflight.json": true, configRoot + "/helper.json": true, unitPath(nodeUnitName): true, unitPath(helperUnitName): true}
-	if p.Forwarding != nil {
-		expected[networkConfigPath] = true
-		expected[unitPath(networkUnitName)] = true
-	}
-	if p.SmokeProfile != nil {
-		expected[configRoot+"/smoke-profile.json"] = true
-	}
+	expected := expectedInstalledFiles(p)
 	if len(done.Files) != len(expected) {
 		return result, ErrRecoveryRequired
 	}
@@ -213,6 +206,9 @@ func inspectHealthy(ctx context.Context, p Plan, journal string) (Result, error)
 			return r, errors.New("service GID unavailable")
 		}
 	}
+	if e := verifyNodeMemory(ctx, p, r.Node.MainPID); e != nil {
+		return r, e
+	}
 	r.Status = "SplitServicesRunning"
 	return r, nil
 }
@@ -269,6 +265,11 @@ func validateFileRecord(p Plan, r record) error {
 			return ErrRecoveryRequired
 		}
 		expectedHash = hash(b)
+	case configRoot + "/runtime-trust.json":
+		if p.RuntimeTrust == nil {
+			return ErrRecoveryRequired
+		}
+		expectedHash = p.RuntimeTrust.SHA256
 	case configRoot + "/server-ca.pem":
 		expectedHash = p.ServerCA.SHA256
 	case configRoot + "/node-ca.pem":
@@ -287,4 +288,20 @@ func validateFileRecord(p Plan, r record) error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+func expectedInstalledFiles(p Plan) map[string]bool {
+	expected := map[string]bool{releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent": true, configRoot + "/node.json": true, configRoot + "/ticket": true, configRoot + "/server-ca.pem": true, configRoot + "/node-ca.pem": true, configRoot + "/preflight.json": true, configRoot + "/helper.json": true, unitPath(nodeUnitName): true, unitPath(helperUnitName): true}
+	if p.Forwarding != nil {
+		expected[networkConfigPath] = true
+		expected[unitPath(networkUnitName)] = true
+	}
+	if p.SmokeProfile != nil {
+		expected[configRoot+"/smoke-profile.json"] = true
+	}
+	if p.RuntimeTrust != nil {
+		expected[configRoot+"/runtime-trust.json"] = true
+	}
+
+	return expected
 }

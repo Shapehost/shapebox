@@ -1,0 +1,8 @@
+{
+  "before_observed_at": "2026-11-14T03:47:04.689622+00:00",
+  "after_observed_at": "2026-11-14T03:51:18.103085+00:00",
+  "containers_unchanged": true,
+  "running_services_unchanged": true,
+  "firewall_unchanged": true,
+  "comparison": "immediate current before and after; historical baseline fields excluded"
+}
