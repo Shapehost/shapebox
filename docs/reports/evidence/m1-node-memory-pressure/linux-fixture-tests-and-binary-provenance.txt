@@ -1,0 +1,17 @@
+{"product_source_files_equal": 591, "original_build_source": "/opt/agents-cloud-lab/runtime-install-caaeb02502a6", "reused_binary_sha256": {"node-agent": "5cc9e68a2ce18dd9a93b11b2bdf6c0f38470e440f66ecf384750c67d1c423683", "control-plane": "9566e6d5036fec30c5e1b87df1d5bb63ad1ff4ae138416b65f5008e3bac5377a", "vmctl": "22fed4a9194a0eeb8c743b1619b6a6b5dd2671bd4af0249f56f354340d074be2", "guest-agent": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e"}}
+
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.009s
+
+OK
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 0.013s
+
+OK

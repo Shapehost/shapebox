@@ -46,6 +46,10 @@ Mark a task `DONE` only when its acceptance criteria have been demonstrated and 
 
 [Fresh runtime acceptance](reports/m1-fresh-runtime-install-2026-11-14.md) passed run `023fd5ff601e` at `903e109`: new ticket identity reservation, exact preinstalled runtime trust, two jailed Linux guests, package/root/data persistence across cold restart, peer preservation, deletion, final same-process installer replay and cleanup. No generated helper/node configuration was rewritten. Database migration/concurrency and Linux race tests passed; 664 source hashes and current parent/VM-network state were preserved. See the [installation procedure](runtime-installation.md). Memory-pressure recovery, ancestor/helper capacity, generation-bound CP checks and original exit gates remain open; compressed-v2 stays disabled.
 
+### Controlled node OOM — verified bounded increment
+
+[Node memory-pressure acceptance](reports/m1-node-memory-pressure-2026-11-14.md) passed run `b1f8c2cb6bad`: exact original-counter/kernel victim attribution, one automatic node restart, unchanged enrolled identity/configuration, continuing heartbeats, both guest processes/data preserved, subsequent cold restart/deletion and final installer replay. All 668 source hashes and current parent/VM-network state were preserved; cleanup passed. This forced SIGSTOP/protected-stress-child experiment does not prove natural worker sizing or publication journal recovery. Fresh publication credentials, OOM resume/cancel/drain, ancestor/helper capacity, CP evidence and original milestone gates remain open.
+
 ## Milestone dashboard
 
 Estimates assume two experienced backend/infrastructure engineers, part-time frontend support, two dedicated test hosts and an isolated object store. They are not deadlines and should be re-estimated after M0.
