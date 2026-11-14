@@ -17,6 +17,12 @@ func (s *Store) ReadOwnershipMetadata(ctx context.Context, id, pin string) (Mani
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
 			return ErrStore
 		}
+		if m, o, found, e := collectionOwnershipMetadata(root, id, pin); e != nil {
+			return e
+		} else if found {
+			manifest, ownership = m, o
+			return nil
+		}
 		dir, err := openCheckpointDir(root, id)
 		if err != nil {
 			return err
