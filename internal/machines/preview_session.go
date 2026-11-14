@@ -1,0 +1,323 @@
+package machines
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"net"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var previewLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validPreviewHost(host string) bool {
+	if len(host) > 253 || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if !previewLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+type PreviewTicket struct {
+	Token        string    `json:"-"`
+	RouteID      string    `json:"route_id"`
+	ExpectedHost string    `json:"expected_host"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+type PreviewSession struct {
+	ID           string    `json:"id"`
+	Token        string    `json:"-"`
+	RouteID      string    `json:"route_id"`
+	ExpectedHost string    `json:"expected_host"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+type PreviewAttachment struct {
+	Identity  guestpreview.Identity `json:"identity"`
+	ExpiresAt time.Time             `json:"expires_at"`
+}
+
+func previewTokenHash(token, purpose string) ([]byte, error) {
+	b, e := base64.RawURLEncoding.DecodeString(token)
+	if e != nil || len(b) != 32 || len(token) != 43 || base64.RawURLEncoding.EncodeToString(b) != token {
+		return nil, ErrInvalid
+	}
+	h := sha256.Sum256(append([]byte("agents-cloud/preview-"+purpose+"/v1\x00"), b...))
+	return h[:], nil
+}
+func previewToken(purpose string) (string, []byte, error) {
+	var b [32]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		return "", nil, e
+	}
+	t := base64.RawURLEncoding.EncodeToString(b[:])
+	h, e := previewTokenHash(t, purpose)
+	return t, h, e
+}
+func previewLeaseWindow(ctx context.Context, tx *sql.Tx, r PreviewRoute) (time.Time, time.Time, error) {
+	var now, until time.Time
+	e := tx.QueryRowContext(ctx, `SELECT statement_timestamp(),LEAST(statement_timestamp()+interval '30 seconds',s.expires_at,d.expires_at) FROM auth_sessions s JOIN preview_routes d ON d.id=$2 WHERE s.id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND d.revoked_at IS NULL AND d.expires_at>clock_timestamp()`, r.AuthSessionID, r.ID).Scan(&now, &until)
+	if errors.Is(e, sql.ErrNoRows) {
+		e = ErrUnauthorized
+	}
+	return now.UTC(), until.UTC(), e
+}
+func (s *Store) IssuePreviewTicket(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewTicket, error) {
+	var out PreviewTicket
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	r, e := previewLoad(ctx, tx, p, project, machine, id, true)
+	if e != nil {
+		return out, e
+	}
+	if r.Phase != "ready" || r.Result == nil {
+		return out, ErrConflict
+	}
+	if e = execLock(ctx, tx, "preview-tickets"); e != nil {
+		return out, e
+	}
+	if _, e = tx.ExecContext(ctx, `DELETE FROM preview_tickets WHERE token_hash IN(SELECT token_hash FROM preview_tickets WHERE expires_at<=clock_timestamp() ORDER BY expires_at LIMIT 256)`); e != nil {
+		return out, e
+	}
+	var count, live int
+	if e = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE preview_id=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()) FROM preview_tickets`, id).Scan(&count, &live); e != nil {
+		return out, e
+	}
+	if count >= 4096 || live >= 2 {
+		return out, ErrQuotaExceeded
+	}
+	now, until, e := previewLeaseWindow(ctx, tx, r)
+	if e != nil {
+		return out, e
+	}
+	token, hash, e := previewToken("bootstrap")
+	if e != nil {
+		return out, e
+	}
+	_, e = tx.ExecContext(ctx, `INSERT INTO preview_tickets(token_hash,preview_id,issued_at,expires_at) VALUES($1,$2,$3,$4)`, hash, id, now, until)
+	if e != nil {
+		return out, e
+	}
+	out = PreviewTicket{token, id, r.ExpectedHost, until}
+	return out, tx.Commit()
+}
+
+// ConsumePreviewTicket resolves the issuing principal internally. The separate
+// preview origin must never receive or require the dashboard session cookie.
+func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (PreviewSession, error) {
+	var out PreviewSession
+	hash, e := previewTokenHash(token, "bootstrap")
+	if e != nil || !validPreviewHost(host) {
+		return out, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	var route string
+	if e = tx.QueryRowContext(ctx, `SELECT preview_id FROM preview_tickets WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, hash).Scan(&route); e != nil {
+		return out, ErrUnauthorized
+	}
+	r, e := previewStoredAuthority(ctx, tx, route, host, true)
+	if e != nil {
+		return out, e
+	}
+	if r.Phase != "ready" || r.Result == nil {
+		return out, ErrConflict
+	}
+	var count int
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM preview_browser_sessions WHERE preview_id=$1`, route).Scan(&count); e != nil {
+		return out, e
+	}
+	if count >= 64 {
+		return out, ErrQuotaExceeded
+	}
+	sid, e := id()
+	if e != nil {
+		return out, e
+	}
+	now, _, e := previewLeaseWindow(ctx, tx, r)
+	if e != nil {
+		return out, e
+	}
+	sessionToken, sessionHash, e := previewToken("session")
+	if e != nil {
+		return out, e
+	}
+	var until time.Time
+	e = tx.QueryRowContext(ctx, `INSERT INTO preview_browser_sessions(id,preview_id,token_hash,created_at,expires_at) SELECT $1,$2,$3,$4,LEAST($4::timestamptz+interval '10 minutes',s.expires_at,r.expires_at) FROM auth_sessions s JOIN preview_routes r ON r.id=$2 WHERE s.id=$5 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() RETURNING expires_at`, sid, route, sessionHash, now, r.AuthSessionID).Scan(&until)
+	if e != nil {
+		return out, e
+	}
+	result, e := tx.ExecContext(ctx, `UPDATE preview_tickets SET consumed_at=clock_timestamp(),session_id=$2 WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, hash, sid)
+	if e != nil {
+		return out, e
+	}
+	n, _ := result.RowsAffected()
+	if n != 1 {
+		return out, ErrConflict
+	}
+	out = PreviewSession{sid, sessionToken, route, host, until.UTC()}
+	return out, tx.Commit()
+}
+func previewStoredAuthority(ctx context.Context, tx *sql.Tx, route, host string, fresh bool) (PreviewRoute, error) {
+	r, e := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1 AND expected_host=$2`, route, host))
+	if e != nil {
+		return PreviewRoute{}, ErrUnauthorized
+	}
+	p := auth.Principal{User: auth.User{ID: r.UserID}, SessionID: r.AuthSessionID}
+	return previewLoad(ctx, tx, p, r.Discovery.ProjectID, r.Discovery.MachineID, r.ID, fresh)
+}
+func previewSessionAuthority(ctx context.Context, tx *sql.Tx, token, host string) (PreviewRoute, string, time.Time, error) {
+	var empty PreviewRoute
+	if !validPreviewHost(host) {
+		return empty, "", time.Time{}, ErrInvalid
+	}
+	hash, e := previewTokenHash(token, "session")
+	if e != nil {
+		return empty, "", time.Time{}, e
+	}
+	var route, sid string
+	e = tx.QueryRowContext(ctx, `SELECT preview_id,id FROM preview_browser_sessions WHERE token_hash=$1`, hash).Scan(&route, &sid)
+	if e != nil {
+		return empty, "", time.Time{}, ErrUnauthorized
+	}
+	r, e := previewStoredAuthority(ctx, tx, route, host, true)
+	if e != nil {
+		return empty, "", time.Time{}, e
+	}
+	var expiry time.Time
+	e = tx.QueryRowContext(ctx, `SELECT expires_at FROM preview_browser_sessions WHERE id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`, sid, hash).Scan(&expiry)
+	if errors.Is(e, sql.ErrNoRows) {
+		e = ErrUnauthorized
+	}
+	if e == nil && (r.Phase != "ready" || r.Result == nil) {
+		e = ErrConflict
+	}
+	return r, sid, expiry.UTC(), e
+}
+func previewIdentity(r PreviewRoute, attachment string) guestpreview.Identity {
+	return guestpreview.Identity{Runtime: r.Discovery.Runtime, Target: r.Discovery.Target, Epochs: r.Result.Epochs, RouteID: r.ID, AttachmentID: attachment}
+}
+func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewAttachment, error) {
+	var out PreviewAttachment
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	r, sid, sessionExpiry, e := previewSessionAuthority(ctx, tx, token, host)
+	if e != nil {
+		return out, e
+	}
+	var live, retained int
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id WHERE r.machine_id=$1 AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()),(SELECT count(*) FROM preview_attachments WHERE preview_id=$2)`, r.Discovery.MachineID, r.ID).Scan(&live, &retained)
+	if e != nil {
+		return out, e
+	}
+	if live >= 4 || retained >= 1024 {
+		return out, ErrQuotaExceeded
+	}
+	attachment, e := id()
+	if e != nil {
+		return out, e
+	}
+	now, until, e := previewLeaseWindow(ctx, tx, r)
+	if e != nil {
+		return out, e
+	}
+	if sessionExpiry.Before(until) {
+		until = sessionExpiry
+	}
+	identity := previewIdentity(r, attachment)
+	raw, _ := json.Marshal(identity)
+	_, e = tx.ExecContext(ctx, `INSERT INTO preview_attachments(id,preview_id,session_id,identity,created_at,leased_at,expires_at) VALUES($1,$2,$3,$4,$5,$5,$6)`, attachment, r.ID, sid, string(raw), now, until)
+	if e != nil {
+		return out, e
+	}
+	return PreviewAttachment{identity, until}, tx.Commit()
+}
+func (s *Store) CheckPreviewAttachment(ctx context.Context, token, host, attachment string) (PreviewAttachment, error) {
+	return s.previewAttachment(ctx, token, host, attachment, false)
+}
+func (s *Store) RenewPreviewAttachment(ctx context.Context, token, host, attachment string) (PreviewAttachment, error) {
+	return s.previewAttachment(ctx, token, host, attachment, true)
+}
+func (s *Store) previewAttachment(ctx context.Context, token, host, attachment string, renew bool) (PreviewAttachment, error) {
+	var out PreviewAttachment
+	if !commandID.MatchString(attachment) {
+		return out, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	r, sid, sessionExpiry, e := previewSessionAuthority(ctx, tx, token, host)
+	if e != nil {
+		return out, e
+	}
+	var raw []byte
+	e = tx.QueryRowContext(ctx, `SELECT identity,expires_at FROM preview_attachments WHERE id=$1 AND preview_id=$2 AND session_id=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`, attachment, r.ID, sid).Scan(&raw, &out.ExpiresAt)
+	if errors.Is(e, sql.ErrNoRows) {
+		return out, ErrConflict
+	}
+	if e != nil {
+		return out, e
+	}
+	if previewDecode(raw, &out.Identity) != nil || out.Identity != previewIdentity(r, attachment) {
+		return out, ErrConflict
+	}
+	out.ExpiresAt = out.ExpiresAt.UTC()
+	if renew {
+		now, until, e := previewLeaseWindow(ctx, tx, r)
+		if e != nil {
+			return out, e
+		}
+		if sessionExpiry.Before(until) {
+			until = sessionExpiry
+		}
+		result, e := tx.ExecContext(ctx, `UPDATE preview_attachments SET leased_at=$2,expires_at=$3 WHERE id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND $3>expires_at`, attachment, now, until)
+		if e != nil {
+			return out, e
+		}
+		n, _ := result.RowsAffected()
+		if n != 1 {
+			return out, ErrConflict
+		}
+		out.ExpiresAt = until
+	}
+	return out, tx.Commit()
+}
+
+// Release closes only this browser session's attachment and grants no fresh work.
+func (s *Store) ReleasePreviewAttachment(ctx context.Context, token, host, attachment string) error {
+	hash, e := previewTokenHash(token, "session")
+	if e != nil || !validPreviewHost(host) || !commandID.MatchString(attachment) {
+		return ErrInvalid
+	}
+	result, e := s.db.ExecContext(ctx, `UPDATE preview_attachments a SET revoked_at=COALESCE(a.revoked_at,clock_timestamp()) FROM preview_browser_sessions b,preview_routes r WHERE a.id=$1 AND a.session_id=b.id AND b.token_hash=$2 AND b.preview_id=r.id AND r.expected_host=$3`, attachment, hash, host)
+	if e != nil {
+		return e
+	}
+	n, _ := result.RowsAffected()
+	if n != 1 {
+		return ErrUnauthorized
+	}
+	return nil
+}

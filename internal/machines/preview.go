@@ -1,0 +1,273 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/guestpreview"
+)
+
+// PreviewRoute contains authority metadata, never application bytes.
+// Discovery epochs are trusted enrolled-node reports, not root attestation.
+type PreviewRoute struct {
+	ExpectedHost       string                        `json:"expected_host"`
+	ID                 string                        `json:"id"`
+	UserID             string                        `json:"user_id"`
+	AuthSessionID      string                        `json:"-"`
+	Discovery          guestpreview.Discovery        `json:"discovery"`
+	Result             *guestpreview.DiscoveryResult `json:"discovery_result,omitempty"`
+	DiscoveryExpiresAt time.Time                     `json:"discovery_expires_at"`
+	Phase              string                        `json:"phase"`
+	CreatedAt          time.Time                     `json:"created_at"`
+	ExpiresAt          time.Time                     `json:"expires_at"`
+	RevokedAt          *time.Time                    `json:"revoked_at,omitempty"`
+}
+
+const previewColumns = `expected_host,id,user_id,auth_session_id,discovery,discovery_result,phase,created_at,expires_at,revoked_at,discovery_expires_at`
+
+func previewDecode(raw []byte, v any) error {
+	if len(raw) > guestpreview.MaxEnvelopeBytes {
+		return ErrConflict
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil || d.Decode(&struct{}{}) != io.EOF {
+		return ErrConflict
+	}
+	return nil
+}
+func scanPreview(row scanner) (PreviewRoute, error) {
+	var r PreviewRoute
+	var d, result []byte
+	e := row.Scan(&r.ExpectedHost, &r.ID, &r.UserID, &r.AuthSessionID, &d, &result, &r.Phase, &r.CreatedAt, &r.ExpiresAt, &r.RevokedAt, &r.DiscoveryExpiresAt)
+	if e != nil {
+		return r, e
+	}
+	if !validPreviewHost(r.ExpectedHost) || previewDecode(d, &r.Discovery) != nil || r.Discovery.Validate() != nil || r.Discovery.RouteID != r.ID {
+		return r, ErrConflict
+	}
+	if len(result) > 0 {
+		r.Result = &guestpreview.DiscoveryResult{}
+		if previewDecode(result, r.Result) != nil || !r.Result.ValidFor(r.Discovery) {
+			return r, ErrConflict
+		}
+	}
+	r.DiscoveryExpiresAt = r.DiscoveryExpiresAt.UTC()
+	r.CreatedAt = r.CreatedAt.UTC()
+	r.ExpiresAt = r.ExpiresAt.UTC()
+	return r, nil
+}
+func previewRuntime(project string, c Command) guestpreview.Runtime {
+	return guestpreview.Runtime{ProjectID: project, MachineID: c.MachineID, AssignmentID: c.AssignmentID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration, MachineGeneration: c.Generation, AssignmentEpoch: c.Epoch}
+}
+func previewLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, machine, id string, fresh bool) (PreviewRoute, error) {
+	var empty PreviewRoute
+	if !commandID.MatchString(id) || !commandID.MatchString(machine) {
+		return empty, ErrInvalid
+	}
+	r, e := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1 AND project_id=$2 AND machine_id=$3`, id, project, machine))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, ErrUnauthorized
+	}
+	if e != nil {
+		return empty, e
+	}
+	if r.UserID != p.User.ID || r.AuthSessionID != p.SessionID {
+		return empty, ErrUnauthorized
+	}
+	if e = terminalPrincipal(ctx, tx, p, project); e != nil {
+		return empty, e
+	}
+	if fresh {
+		c, e := execRuntime(ctx, tx, project, machine, "")
+		if e != nil {
+			return empty, e
+		}
+		if previewRuntime(project, c) != r.Discovery.Runtime {
+			return empty, ErrConflict
+		}
+	}
+	r, e = scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1 FOR UPDATE`, id))
+	if e != nil {
+		return empty, e
+	}
+	if fresh {
+		var live bool
+		if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, id).Scan(&live); e != nil {
+			return empty, e
+		}
+		if !live {
+			return empty, ErrConflict
+		}
+	}
+	return r, nil
+}
+func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, machine, key string, port uint16, expectedHost string) (PreviewRoute, bool, error) {
+	var empty PreviewRoute
+	if !text(key, 256) || !commandID.MatchString(machine) || port == 0 || !validPreviewHost(expectedHost) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = terminalPrincipal(ctx, tx, p, project); e != nil {
+		return empty, false, e
+	}
+	if e = execLock(ctx, tx, "preview-project:"+project); e != nil {
+		return empty, false, e
+	}
+	if e = execLock(ctx, tx, "preview-auth:"+p.SessionID); e != nil {
+		return empty, false, e
+	}
+	raw, _ := json.Marshal(struct {
+		Machine string
+		Port    uint16
+		Host    string
+	}{machine, port, expectedHost})
+	hash := sha256.Sum256(raw)
+	var old string
+	var oldHash []byte
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM preview_routes WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&old, &oldHash)
+	if e == nil {
+		if !bytes.Equal(oldHash, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		r, e := previewLoad(ctx, tx, p, project, machine, old, false)
+		if e != nil {
+			return empty, false, e
+		}
+		return r, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	c, e := execRuntime(ctx, tx, project, machine, "")
+	if e != nil {
+		return empty, false, e
+	}
+	var retained, live, machineLive int
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM preview_routes WHERE project_id=$1),(SELECT count(*) FROM preview_routes WHERE auth_session_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()),(SELECT count(*) FROM preview_routes WHERE machine_id=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, project, p.SessionID, machine).Scan(&retained, &live, &machineLive); e != nil {
+		return empty, false, e
+	}
+	if retained >= 1024 || live >= 4 || machineLive >= 4 {
+		return empty, false, ErrQuotaExceeded
+	}
+	id, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	challenge, e := randomPreviewID()
+	if e != nil {
+		return empty, false, e
+	}
+	d := guestpreview.Discovery{Version: 1, Runtime: previewRuntime(project, c), Target: guestpreview.Target{Port: port, Protocol: guestpreview.ProtocolHTTP}, RouteID: id, ChallengeID: challenge}
+	if d.Validate() != nil {
+		return empty, false, ErrConflict
+	}
+	data, _ := json.Marshal(d)
+	r, e := scanPreview(tx.QueryRowContext(ctx, `INSERT INTO preview_routes(id,project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,assignment_id,expected_host,discovery,phase,request_key,request_sha256,created_at,expires_at,discovery_expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_discovery',$11,$12,statement_timestamp(),LEAST(statement_timestamp()+interval '30 minutes',(SELECT expires_at FROM auth_sessions WHERE id=$5)),statement_timestamp()+interval '60 seconds') RETURNING `+previewColumns, id, project, machine, p.User.ID, p.SessionID, c.NodeID, c.OperationID, c.AssignmentID, expectedHost, string(data), key, hash[:]))
+	if e != nil {
+		return empty, false, e
+	}
+	return r, false, tx.Commit()
+}
+func randomPreviewID() (string, error) { return id() }
+func (s *Store) GetPreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return PreviewRoute{}, e
+	}
+	defer tx.Rollback()
+	r, e := previewLoad(ctx, tx, p, project, machine, id, true)
+	if e != nil {
+		return r, e
+	}
+	return r, tx.Commit()
+}
+
+// CompletePreviewDiscovery is callable only with a transport-verified node certificate.
+// It authenticates the current enrolled identity and rechecks the owning principal.
+func (s *Store) CompletePreviewDiscovery(ctx context.Context, leaf *x509.Certificate, result guestpreview.DiscoveryResult) (PreviewRoute, error) {
+	var empty PreviewRoute
+	if !result.ValidFor(result.Discovery) {
+		return empty, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil || node != result.Discovery.NodeID {
+		return empty, ErrUnauthorized
+	}
+	stored, e := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1`, result.Discovery.RouteID))
+	if e != nil {
+		return empty, ErrUnauthorized
+	}
+	p := auth.Principal{User: auth.User{ID: stored.UserID}, SessionID: stored.AuthSessionID}
+	r, e := previewLoad(ctx, tx, p, stored.Discovery.ProjectID, stored.Discovery.MachineID, stored.ID, true)
+	if e != nil {
+		return empty, e
+	}
+	authenticated, e := enrollment.LockIdentity(ctx, tx, leaf)
+	if e != nil || authenticated != node {
+		return empty, ErrUnauthorized
+	}
+	var boot string
+	e = tx.QueryRowContext(ctx, `SELECT report->'status'->>'guest_boot_id' FROM machine_runtime_observations WHERE operation_id=$1 AND COALESCE(report->'status'->>'guest_boot_id','')<>'' ORDER BY received_at,report_key LIMIT 1`, r.Discovery.StartOperationID).Scan(&boot)
+	if e != nil || boot != result.GuestBootID {
+		return empty, ErrConflict
+	}
+	var timely bool
+	if e = tx.QueryRowContext(ctx, `SELECT discovery_authorized_at IS NOT NULL AND discovery_expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, r.ID).Scan(&timely); e != nil {
+		return empty, e
+	}
+	if !timely || r.Discovery != result.Discovery {
+		return empty, ErrConflict
+	}
+	if r.Result != nil {
+		if *r.Result != result {
+			return empty, ErrConflict
+		}
+		return r, tx.Commit()
+	}
+	raw, _ := json.Marshal(result)
+	r, e = scanPreview(tx.QueryRowContext(ctx, `UPDATE preview_routes SET discovery_result=$2,phase='ready' WHERE id=$1 RETURNING `+previewColumns, r.ID, string(raw)))
+	if e != nil {
+		return empty, e
+	}
+	return r, tx.Commit()
+}
+func (s *Store) RevokePreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return PreviewRoute{}, e
+	}
+	defer tx.Rollback()
+	r, e := previewLoad(ctx, tx, p, project, machine, id, false)
+	if e != nil {
+		return r, e
+	}
+	if r.RevokedAt == nil {
+		r, e = scanPreview(tx.QueryRowContext(ctx, `UPDATE preview_routes SET phase='revoked',revoked_at=clock_timestamp() WHERE id=$1 RETURNING `+previewColumns, id))
+		if e != nil {
+			return r, e
+		}
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE preview_attachments SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE preview_id=$1`, id); e != nil {
+		return r, e
+	}
+	return r, tx.Commit()
+}
