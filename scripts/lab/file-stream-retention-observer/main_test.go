@@ -54,7 +54,16 @@ func TestDroppedChildExecutesOwnedPublicBinary(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root required for real credential drop")
 	}
-	directory, e := os.MkdirTemp("/run", "retention-fd-test-")
+	const parent = "/opt/agents-cloud-lab-observers"
+	st, e := os.Lstat(parent)
+	if e != nil {
+		t.Skip("installed observer parent required")
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0755 || owner.Uid != 0 {
+		t.Fatal("unsafe observer test parent")
+	}
+	directory, e := os.MkdirTemp(parent, "test-")
 	if e != nil {
 		t.Fatal(e)
 	}
