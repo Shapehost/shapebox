@@ -1,7 +1,7 @@
 # Development only. Select independently verified images; no credentials in YAML.
 services:
   initialize:
-    platform: linux/amd64
+    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
     environment:
       GOMEMLIMIT: 64MiB
       GOMAXPROCS: "1"
@@ -42,7 +42,7 @@ services:
     restart: "no"
 
   control-plane:
-    platform: linux/amd64
+    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
     environment:
       GOMEMLIMIT: 192MiB
       GOMAXPROCS: "1"
@@ -65,7 +65,7 @@ services:
     restart: "no"
 
   bootstrap:
-    platform: linux/amd64
+    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
     environment:
       GOMEMLIMIT: 96MiB
       GOMAXPROCS: "1"

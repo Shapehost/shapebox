@@ -18,7 +18,17 @@ The explicit rootfs correction uses directories0755 and certificate0444. It rebu
 
 After the frontend correction, actual HTTPS API bootstrap, single-use refusal, local recovery, old-session revocation, old-password denial and new-password login passed on image source `34f4bc`. The first browser load then failed: the control-plane container reported `OOMKilled: true`, exit137 under its 512 MiB cap on the aarch64 host running amd64 emulation. This failed combined attempt is not readiness evidence.
 
-The Compose correction adds explicit Go GC targets (`GOMEMLIMIT`192MiB control plane,96MiB bootstrap,64MiB initializer) and `GOMAXPROCS=1`, with all hard container limits unchanged. These targets are not RSS limits. Argon2 parameters remain unchanged. The executor will recreate the owned stack with its existing database/configuration, verify recovery, and rerun browser acceptance plus bounded repeated API logins. Per-container peak-memory evidence is pending where available.
+The Compose correction adds explicit Go GC targets (`GOMEMLIMIT`192MiB control plane,96MiB bootstrap,64MiB initializer) and `GOMAXPROCS=1`, with all hard container limits unchanged. These targets are not RSS limits. Argon2 parameters remain unchanged. After recreation with these targets, API cookies persisted and browser static assets loaded without another OOM. A control-plane memory sample was 40.54 MiB of512 MiB; this is a point sample, not peak/RSS sizing qualification. Authenticated workspace loading then exposed `/v1/nodes`404 because the initializer had not provisioned a node CA. No full UI pass is claimed.
+
+Correction `752caab` creates a fresh node CA and a separate execution signing key during initialization; it does not adopt or alter existing initialized volumes. A new fresh project/image build is underway. The first stack was stopped while retaining all three volumes, then recreated: an old session still returned200 with new container IDs. It was subsequently removed with scoped `down --volumes`, and its browser closed. All eight original container ID/name pairs remained unchanged.
+
+Two test-client issues were corrected separately: Mac Python LibreSSL could not negotiate the service's TLS1.3 policy, so the executor used curl with the supplied CA and obtained200 without downgrading TLS; MozillaCookieJar ignored curl `#HttpOnly` cookie lines, so the private browser-handoff parser was corrected. Neither required a product security change.
+
+## Emulated amd64 HTTP/2 failure and native-target retry
+
+The fresh `752caab` CA-enabled configuration passed the API checks under amd64 emulation. Chrome HTTP/2 traffic then triggered a Go `SIGSEGV` unexpected fault involving `MIMEHeader.Add` / `http2.newWriterAndRequest`; exit status was2 and `OOMKilled` wasfalse. This is distinct from the earlier memory-limit failure. The cause is unproven; HTTP/2 and TLS policy were not disabled or weakened.
+
+Compose now requires explicit `AGENTS_PLATFORM` (`linux/amd64` or `linux/arm64`) matching the built image. A native arm64 image is being prepared for the aarch64 Docker host. No native arm64 acceptance is claimed yet, and native amd64 Docker full-runtime qualification remains open. Earlier native Linux lab browser evidence concerns other revisions and does not substitute for this container runtime gate.
 
 ## Evidence handling and remaining gates
 

@@ -2,7 +2,7 @@
 
 Status: design and implementation in progress. No image, Compose startup, browser acceptance or cleanup result is claimed yet. This is a development deployment, not HA or production registry/trust qualification.
 
-The bundle runs the control plane as UID/GID 61003 using the scratch image's control-plane and vmctl executables. PostgreSQL 16 has no host-published port and is reachable only through the internal backend network. Only the control plane also joins a normal frontend bridge so Docker can publish its loopback HTTPS port; this provides ordinary development control-plane outbound networking and is not full network isolation. The dashboard listens on 0.0.0.0:8443 inside its container while Compose publishes only 127.0.0.1:8443, with external origin `https://localhost:8443`.
+The bundle runs the explicitly selected native-target control plane as UID/GID 61003 using the scratch image's control-plane and vmctl executables. PostgreSQL 16 has no host-published port and is reachable only through the internal backend network. Only the control plane also joins a normal frontend bridge so Docker can publish its loopback HTTPS port; this provides ordinary development control-plane outbound networking and is not full network isolation. The dashboard listens on 0.0.0.0:8443 inside its container while Compose publishes only 127.0.0.1:8443, with external origin `https://localhost:8443`.
 
 An explicit one-shot initializer creates random credentials and development TLS material in newly owned named-volume storage. Existing files, foreign ownership or incomplete initialization must fail closed rather than silently replacing credentials or adopting an installation. The initializer must not recursively chown a host directory. Configuration and database credentials retain the existing effective-user ownership and private-mode checks; containerization does not relax `config.ReadSecret`.
 
@@ -24,13 +24,14 @@ The exact development command forms below follow the initializer/image contract;
 
 ## Image build
 
-From the repository root, build the first supported runtime target explicitly. The build stage runs natively through `BUILDPLATFORM` and cross-compiles static Linux amd64 executables; this is not qualification of another runtime architecture.
+From the repository root, explicitly select `AGENTS_PLATFORM=linux/amd64` or `linux/arm64` to match the native Docker host CPU and the image being built. The build stage uses `BUILDPLATFORM` and produces static executables for the selected target. Cross-compilation or emulated startup does not qualify native runtime behavior.
 
 ```sh
-docker build --platform linux/amd64 --file packaging/control-plane/Dockerfile --build-arg GO_IMAGE=golang@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 --build-arg REVISION="$(git rev-parse HEAD)" --tag agents-cloud-control-plane:dev .
+export AGENTS_PLATFORM=linux/arm64 # use linux/amd64 on a native amd64 Docker host
+docker build --platform "$AGENTS_PLATFORM" --file packaging/control-plane/Dockerfile --build-arg GO_IMAGE=golang@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 --build-arg REVISION="$(git rev-parse HEAD)" --tag agents-cloud-control-plane:dev .
 ```
 
-The digest selects the reviewed multiarchitecture Go build-image index. Runtime image publication/signing is separate; the local tag is not an independently authenticated publisher identity. Set `AGENTS_CONTROL_PLANE_IMAGE` to the image produced and inspected for this deployment. Initialize, bootstrap and control-plane services explicitly select `linux/amd64`; PostgreSQL uses its reviewed image's native supported architecture.
+The digest selects the reviewed multiarchitecture Go build-image index. Runtime image publication/signing is separate; the local tag is not an independently authenticated publisher identity. Set `AGENTS_CONTROL_PLANE_IMAGE` to the image produced and inspected for this deployment. Initialize, bootstrap and control-plane services require the same explicit `AGENTS_PLATFORM`; PostgreSQL uses its reviewed image's native supported architecture. Native qualification is recorded separately per target.
 
 ## Explicit development workflow
 
@@ -68,3 +69,7 @@ The YAML fixes development CPU/memory limits (control plane and PostgreSQL each 
 ## Development Go memory targets
 
 The control plane sets `GOMEMLIMIT=192MiB` and `GOMAXPROCS=1` inside its unchanged 512 MiB container cap. Bootstrap uses 96 MiB inside 256 MiB; initialization uses 64 MiB inside 128 MiB, both with `GOMAXPROCS=1`. These are Go garbage-collection targets, not hard memory limits or guarantees about RSS/emulation overhead. Docker hard limits remain the enforcement boundary. Password hashing retains its existing Argon2 profile, including 19,456 KiB memory. Actual browser/login repetition and memory observations must qualify this development configuration, especially under amd64 emulation.
+
+## Fresh development keys and certificate lifetime
+
+Fresh initialization creates a private node certificate authority and a separate execution signing key, as well as the dashboard development TLS key/certificate. These distinct keys are generated separately and remain in the protected configuration volume; never export private keys through the certificate/token retrieval procedure. Development TLS certificates last 30 days and are not automatically rotated. Initialization refuses existing volumes, so it is not a key-rotation or certificate-renewal command. Production trust distribution, expiry handling and reviewed rotation remain separate deployment requirements.
