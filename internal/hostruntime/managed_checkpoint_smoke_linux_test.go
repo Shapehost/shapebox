@@ -91,7 +91,8 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 		}
 		probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
 		defer probeCancel()
-		r, e := b.Exec(probeCtx, guestprotocol.Request{Version: 1, ID: "checkpoint-probe", Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: []string{"/bin/sh", "-c", script}, TimeoutMS: 10000, MaxOutputBytes: 4096}})
+		uid, gid := uint32(0), uint32(0)
+		r, e := b.Exec(probeCtx, guestprotocol.Request{Version: 1, ID: "checkpoint-probe", Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: []string{"/bin/sh", "-c", script}, UID: &uid, GID: &gid, Cwd: "/", Env: []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, TimeoutMS: 10000, MaxOutputBytes: 4096}})
 		if e != nil || r.Error != "" || r.Exec == nil {
 			t.Fatalf("guest probe: %v %s", e, r.Error)
 		}
