@@ -1,0 +1,90 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"syscall"
+)
+
+// Phase records and CP acknowledgements can contain both a 1024-pin cleanup command and its receipt.
+const checkpointWireLimit = 512 << 10
+
+func readCheckpointState(path string) ([]byte, error) {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	st, e := file.Stat()
+	if e != nil {
+		return nil, e
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > checkpointWireLimit {
+		return nil, errors.New("unsafe file inbox record")
+	}
+	raw, e := io.ReadAll(io.LimitReader(file, checkpointWireLimit+1))
+	if e != nil || len(raw) > checkpointWireLimit || int64(len(raw)) != st.Size() {
+		return nil, errors.New("invalid file inbox size")
+	}
+	return raw, file.Sync()
+}
+
+func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {
+	switch path {
+	case "/v1/nodes/checkpoints/next",
+		"/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete",
+		"/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete",
+		"/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete",
+		"/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete":
+	default:
+		return errors.New("invalid checkpoint endpoint")
+	}
+
+	raw, e := json.Marshal(input)
+	if e != nil || len(raw) > checkpointWireLimit {
+		return errors.New("invalid checkpoint request size")
+	}
+	c.mu.Lock()
+	if c.lock == nil {
+		c.mu.Unlock()
+		return errors.New("client closed")
+	}
+	client, tr, e := c.httpClient(true)
+	origin := c.cfg.ServerURL
+	c.mu.Unlock()
+	if e != nil {
+		return e
+	}
+	defer tr.CloseIdleConnections()
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, bytes.NewReader(raw))
+	if e != nil {
+		return errors.New("invalid checkpoint endpoint")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	response, e := client.Do(req)
+	if e != nil {
+		return &RequestError{Retryable: true}
+	}
+	defer response.Body.Close()
+	body, e := io.ReadAll(io.LimitReader(response.Body, checkpointWireLimit+1))
+	if e != nil {
+		return &RequestError{Retryable: true}
+	}
+	if len(body) > checkpointWireLimit {
+		return errors.New("checkpoint response exceeds bound")
+	}
+	if response.StatusCode != 200 {
+		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+	}
+	if decodeCommandFile(body, output) != nil {
+		return errors.New("invalid checkpoint response")
+	}
+	return nil
+}

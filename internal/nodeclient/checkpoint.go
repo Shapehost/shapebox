@@ -144,11 +144,11 @@ func (c *Client) saveCheckpoint(s checkpointState) error {
 		return e
 	}
 	path := filepath.Join(dir, s.key()+".json")
-	if _, e := readFileState(path); e != nil && !os.IsNotExist(e) {
+	if _, e := readCheckpointState(path); e != nil && !os.IsNotExist(e) {
 		return e
 	}
 	raw, e := json.Marshal(s)
-	if e != nil || len(raw) > 65536 {
+	if e != nil || len(raw) > checkpointWireLimit {
 		return errors.New("checkpoint journal bound")
 	}
 	f, e := os.CreateTemp(dir, ".pending-")
@@ -194,7 +194,7 @@ func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
 	}
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
-		raw, e := readFileState(path)
+		raw, e := readCheckpointState(path)
 		if e != nil {
 			return nil, e
 		}
@@ -300,7 +300,7 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		var auth struct {
 			Grant executiongrant.Grant `json:"grant"`
 		}
-		if e := c.execPost(ctx, "/v1/nodes/checkpoints/"+s.Phase+"-authorize", map[string]string{"checkpoint_id": s.CheckpointID, "command_sha256": s.SHA256}, &auth); e != nil {
+		if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/"+s.Phase+"-authorize", map[string]string{"checkpoint_id": s.CheckpointID, "command_sha256": s.SHA256}, &auth); e != nil {
 			return e
 		}
 		node, generation, op, _ := s.binding()
@@ -361,7 +361,7 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		Checkpoint machines.CheckpointOperation `json:"checkpoint"`
 		Replayed   bool                         `json:"replayed"`
 	}
-	if e := c.execPost(ctx, "/v1/nodes/checkpoints/"+s.Phase+"-complete", s.result(), &ack); e != nil {
+	if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/"+s.Phase+"-complete", s.result(), &ack); e != nil {
 		return e
 	}
 	o := ack.Checkpoint
@@ -428,7 +428,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 	var next struct {
 		Checkpoint *machines.CheckpointOperation `json:"checkpoint"`
 	}
-	if e = c.execPost(ctx, "/v1/nodes/checkpoints/next", struct{}{}, &next); e != nil {
+	if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/next", struct{}{}, &next); e != nil {
 		return e
 	}
 	if next.Checkpoint == nil {

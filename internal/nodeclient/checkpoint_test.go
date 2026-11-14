@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +164,12 @@ func TestCheckpointLostHelperReplyUsesHistoricalLookup(t *testing.T) {
 func TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant(t *testing.T) {
 	s, _ := nodeCheckpointFixture()
 	c := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("e", 32), MachineID: s.Source.MachineID, NodeID: s.Source.NodeID, NodeGenerationSHA256: s.Source.NodeGenerationSHA256, StartOperationID: s.Source.StartOperationID, StartCommandSHA256: s.Source.StartCommandSHA256, DiskOwnerOperationID: s.Source.DiskOwnerOperationID, ProfileSHA256: s.Source.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: s.CheckpointID, ManifestSHA256: strings.Repeat("a", 64)}}}
+	// Exercise the maximum valid pin list across helper-result journal and CP ACK.
+	c.Checkpoints = nil
+	for i := 0; i < 1023; i++ {
+		c.Checkpoints = append(c.Checkpoints, hostruntime.CheckpointPin{CheckpointID: fmt.Sprintf("%032x", i), ManifestSHA256: strings.Repeat("a", 64)})
+	}
+	c.Checkpoints = append(c.Checkpoints, hostruntime.CheckpointPin{CheckpointID: s.CheckpointID, ManifestSHA256: strings.Repeat("a", 64)})
 	now := time.Now().UTC()
 	result := hostruntime.CheckpointCleanupResult{Version: 1, Command: c, ArtifactsRemoved: true, CompletedAt: now, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}}
 	if !result.ValidFor(c) {
@@ -171,7 +180,7 @@ func TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant(t *testing.T) {
 		case "/v1/nodes/checkpoints/next":
 			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: s.CheckpointID, NodeID: c.NodeID, State: "cleaning", CleanupCommand: &c}})
 		case "/v1/nodes/checkpoints/cleanup-complete":
-			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: s.CheckpointID, NodeID: c.NodeID, State: "deleted", CleanupReceipt: &result}})
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: s.CheckpointID, NodeID: c.NodeID, State: "deleted", CleanupCommand: &c, CleanupReceipt: &result}})
 		default:
 			t.Error("historical cleanup requested fresh authority", r.URL.Path)
 			http.Error(w, "denied", 403)
@@ -184,6 +193,38 @@ func TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant(t *testing.T) {
 		return result, true, nil
 	}})
 	if e := client.ReconcileCheckpoints(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	records, e := client.readCheckpoints()
+	if e != nil || len(records) != 1 {
+		t.Fatal("maximum journal reread", e)
+	}
+	for _, record := range records {
+		raw, _ := json.Marshal(record)
+		if len(raw) <= 256<<10 || !record.Completed {
+			t.Fatal("maximum duplicated receipt not exercised", len(raw))
+		}
+	}
+
+}
+
+func TestCheckpointJournalBoundDoesNotEnlargeOtherInboxes(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "state.json")
+	raw := make([]byte, checkpointWireLimit+1)
+	if e := os.WriteFile(path, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := readCheckpointState(path); e == nil {
+		t.Fatal("oversized checkpoint accepted")
+	}
+	if e := os.WriteFile(path, raw[:70000], 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := readFileState(path); e == nil {
+		t.Fatal("legacy bound enlarged")
+	}
+	if _, e := readCheckpointState(path); e != nil {
 		t.Fatal(e)
 	}
 }
