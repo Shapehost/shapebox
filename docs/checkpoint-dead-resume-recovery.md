@@ -34,3 +34,9 @@ Only after the graph is inactive may existing checkpoint cleanup retire and phys
 An interrupted graceful Stop with an unresolved `persistent-shutdown` intent remains unsupported and refused. This dead-resume path must not synthesize graceful shutdown evidence or treat that intent as completed.
 
 Old-boot recovery, the unexplained prior VM hang, active-I/O checkpoint crash consistency, broader failure boundaries, idle/wake orchestration and full M5/M0–M7 remain open. The local object store is a separately verified loopback prerequisite, not off-host durability.
+
+## Validation ledger
+
+[PR110](https://github.com/ccycv/agents-cloud/pull/110) is a draft stacked on PR109. Source `19d942` received exact-source review with no blocking findings; this is not runtime qualification. Linux delivery verified 1064 source hashes. Actual checkpoint race tests passed in 15.941s and localhelper tests passed in 7.033s.
+
+The full Linux hostruntime run failed after 29.271s: three new recovery fixture cases lacked required protected artifacts, and three existing cases selected a fixture parent through HOME in the HOME-less execution environment. These failed cases remain evidence; fixture corrections are in progress without weakening production ownership checks. No binary build or maintenance execution followed this failed preflight. Actual corrected Linux validation, signed same-boot maintenance and a fresh ACK-fault acceptance run remain pending.
