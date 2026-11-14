@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -352,5 +353,114 @@ func TestCanonicalSemVerBuildMetadataArchive(t *testing.T) {
 	f.m.Archive.Name = "../agents-cloud-v1.2.3+lab.1-linux-amd64.tar.gz"
 	if _, err := Canonical(f.m); err == nil {
 		t.Fatal("metadata archive traversal accepted")
+	}
+}
+
+func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
+	f := releaseFixture(t, nil)
+	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	replacement := f.ap + ".replacement"
+	if err = os.WriteFile(replacement, []byte("untrusted replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(replacement, f.ap); err != nil {
+		t.Fatal(err)
+	}
+	var actual bytes.Buffer
+	if err = unpack(context.Background(), opened, m, func(_ Entry, r io.Reader) error { _, e := io.Copy(&actual, r); return e }); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(actual.Bytes(), f.payload) {
+		t.Fatal("opened archive followed replaced pathname")
+	}
+	if f.verify() == nil {
+		t.Fatal("new verification accepted replacement")
+	}
+}
+
+func TestVerifiedArchiveRejectsInPlaceMutationBeforeUnpack(t *testing.T) {
+	f := releaseFixture(t, nil)
+	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	writer, err := os.OpenFile(f.ap, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// gzip XFL is informational: changing it preserves decompression and every
+	// payload hash. Only the second compressed-content hash detects this mutation.
+	if _, err = writer.WriteAt([]byte{1}, 8); err != nil {
+		writer.Close()
+		t.Fatal(err)
+	}
+	if err = writer.Sync(); err != nil {
+		writer.Close()
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = unpack(context.Background(), opened, m, nil); err == nil {
+		t.Fatal("in-place compressed mutation accepted")
+	}
+}
+
+func TestUnpackCancellationAfterFirstFileStopsFurtherPayload(t *testing.T) {
+	f := releaseFixture(t, nil)
+	var compressed bytes.Buffer
+	gz := gzip.NewWriter(&compressed)
+	tw := tar.NewWriter(gz)
+	f.m.Files = nil
+	for _, name := range []string{"bin/first", "bin/second"} {
+		entry := Entry{Path: name, Size: int64(len(f.payload)), SHA256: digest(f.payload), Mode: 0755}
+		f.m.Files = append(f.m.Files, entry)
+		if err := tw.WriteHeader(&tar.Header{Name: name, Size: entry.Size, Mode: 0755, Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(f.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.m.Archive.Size = int64(compressed.Len())
+	f.m.Archive.SHA256 = digest(compressed.Bytes())
+	if err := os.WriteFile(f.ap, compressed.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.sign(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, opened, err := verifiedArchive(ctx, f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	var copied int64
+	calls := 0
+	err = unpack(ctx, opened, m, func(_ Entry, r io.Reader) error {
+		calls++
+		n, e := io.Copy(io.Discard, r)
+		copied += n
+		if calls == 1 {
+			if e != nil || n != int64(len(f.payload)) {
+				t.Fatal("first entry incomplete", e)
+			}
+			cancel()
+		}
+		return e
+	})
+	if err == nil || copied != int64(len(f.payload)) {
+		t.Fatal("cancellation allowed subsequent file payload", err, copied)
 	}
 }
