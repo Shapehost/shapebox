@@ -1,9 +1,23 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import tempfile
+import time
 from preview_idle_fixture import PreviewIdleCycle, app_identity, validate_warm_receipt, SUSPENDED, WAKE
 
 
 class PreviewIdleTests(unittest.TestCase):
+    def test_constructor_uses_valid_real_relay_bounds_and_closes_listeners(self):
+        with tempfile.TemporaryDirectory() as work, patch('preview_idle_fixture._route',return_value=('127.0.0.1','127.0.0.1')):
+            progress={}
+            fixture=PreviewIdleCycle(work=work,origin='https://console.control.test:8443',password='unit-test-only',project='a'*32,first={'id':'b'*32,'generation':1},peer={'id':'c'*32},execute=Mock(),request=Mock(),wait=Mock(),state=Mock(),sql=Mock(),endpoint='/v1/projects/'+'a'*32+'/machines',progress=progress,parent_deadline=time.monotonic()+2400,preview_base_origin='https://preview.test:8444')
+            try:
+                self.assertEqual(len(fixture.relays),2)
+                self.assertTrue(all(relay.listener.fileno()>=0 for relay in fixture.relays))
+            finally:
+                fixture.cleanup()
+            self.assertTrue(progress['relays_closed'])
+            self.assertTrue(all(relay.listener.fileno()==-1 for relay in fixture.relays))
+
     def test_process_proof_requires_pid_ticks_and_canonical_boot(self):
         raw='123\n456\n01234567-89ab-cdef-0123-456789abcdef\n'
         self.assertEqual(app_identity(raw)['start_ticks'],456)
