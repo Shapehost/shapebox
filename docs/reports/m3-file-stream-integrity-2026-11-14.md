@@ -1,9 +1,10 @@
 # M3 authenticated upload integrity — 14 November 2026
 
-Pending corrected runtime acceptance in `codex/file-stream-integrity`, based on
-`a15d66e`. The first runtime attempt failed before integrity injection; no parser acceptance is claimed. Root is the sole remote
-executor; retention and replay have separate evidence and must complete their
-owned runtime use before this fixture runs.
+Bounded authenticated upload-integrity acceptance passed corrected attempt
+`service-split-eed1f280b89e` in 533.249502 seconds at product `344f1a5`, with normal
+cleanup. All 872 sources matched and actual parent/network preservation passed.
+The first fixture-routing failure remains retained. These observations qualify
+the integrated gateway path, not independent guest-parser rejection or full M3.
 
 ## Required cases and evidence boundary
 
@@ -63,8 +64,7 @@ passing in 0.375 seconds. The [source inventory](evidence/m3-file-stream-integri
 contains 872 entries. Original delivery digest:
 `f095de4fede08071472a6580d21381ed7db3df1cb86e64a892002b1888e1e040`;
 archived JSON serialization digest: `645bf30441c0b03557dd1be09e5ff20ec86dfaab7f323e55f1a40d59431c4614`.
-Actual malformed-stream runtime outcomes, normal cleanup and parent preservation
-remain pending. The independent active retention run is not modified by this
+Corrected actual runtime outcomes are recorded below. The independent active retention run is not modified by this
 source-validation work.
 
 ## Runtime attempt 1 failed before integrity injection
@@ -86,5 +86,32 @@ historical embedded baseline flags. Normal fixture cleanup passed.
 
 Root renamed the receipt variable `commit_replay`, added a mode-flag rebinding
 regression guard and rebased onto the merged PR #97 base. Corrected source is
-`344f1a5`; focused revalidation/resync and a fresh runtime attempt are pending.
+`344f1a5`; focused revalidation/resync and the fresh passing attempt followed below.
 The failed attempt remains retained and supplies no integrity-case acceptance.
+
+## Corrected attempt 2 passed
+
+[Final evidence](evidence/m3-file-stream-integrity/final-evidence.json) records
+`service-split-eed1f280b89e`, 533.249502 seconds, `passed:true` and
+`cleanup_verified:true`. Corrected preflight passed eight tests in 0.401 seconds.
+Wrong-digest, truncated-payload and missing-terminal cases each remained unverified
+in CP, denied Commit, had no guest verified state, and completed exact Release
+with the nil-descriptor receipt. Payload and destination were absent afterward.
+Wrong digest closed at the peer; truncated and missing-terminal cases used local
+disconnection, so socket closure alone is not presented as their rejection proof.
+
+A valid transfer reused capacity, the control session remained usable and cold
+compatibility passed. The replay callback was absent, directly confirming the
+mode-shadowing correction. This does not turn the earlier failed attempt into a
+pass or independently prove downstream guest-parser coverage.
+
+All 872 entries matched corrected normalized manifest
+`651e146b294ea07aa5cc1bff4cbf7af7c0455bede9dde11eb7840eb3cedd763e`
+([sync](evidence/m3-file-stream-integrity/attempt2-source-sync.txt),
+[inventory](evidence/m3-file-stream-integrity/attempt2-source-manifest.json)).
+Forwarding was 0 and no owned network namespaces remained. Actual
+[before](evidence/m3-file-stream-integrity/parent-before-attempt2.json) and
+[after](evidence/m3-file-stream-integrity/parent-after-attempt2.json) container and
+service lists plus firewall digests all matched
+([comparison](evidence/m3-file-stream-integrity/parent-comparison-attempt2.json)).
+Broader parser, resource-exhaustion, membership and full M0–M7 gates remain open.
