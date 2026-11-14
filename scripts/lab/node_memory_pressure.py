@@ -255,7 +255,7 @@ def failure_record(workdir,evidence):
     with os.fdopen(fd,'w') as f:json.dump(evidence,f);f.flush();os.fsync(f.fileno())
 
 
-def induce_node_oom(expected_executable, workdir):
+def induce_node_oom(expected_executable, workdir, *, expected_identity=None):
     global STAGE
     host_guard();available=headroom()
     workdir=Path(workdir)
@@ -266,6 +266,7 @@ def induce_node_oom(expected_executable, workdir):
     protected_directory(Path(executable).parent)
     check(hashlib.sha256(Path(executable).read_bytes()).hexdigest()==Path(executable).parent.name,'Installed executable hash differs')
     props=properties(True);pid=int(props['MainPID']);before=process(pid,executable);cg=protected_directory(LEAF)
+    validate_expected_identity(expected_identity,pid,before['start_ticks'],cg)
     oom_group=read(LEAF+'/memory.oom.group').strip();score=read('/proc/'+str(pid)+'/oom_score_adj').strip()
     check(oom_group in ('0','1') and re.fullmatch(r'-?[0-9]{1,4}',score) and -999<=int(score)<=1000,'Invalid OOM settings')
     check(read(LEAF+'/memory.max').strip()==str(LIMIT) and read(LEAF+'/memory.swap.max').strip()=='0','Effective limits differ')
@@ -295,6 +296,11 @@ def induce_node_oom(expected_executable, workdir):
         raise
     finally:
         os.close(fd)
+
+
+def validate_expected_identity(expected,pid,start_ticks,cgroup_identity):
+    if expected is None:return
+    check(isinstance(expected,dict) and set(expected)=={'pid','start_ticks','cgroup_identity'} and expected=={'pid':pid,'start_ticks':start_ticks,'cgroup_identity':cgroup_identity},'Frozen publication victim identity changed')
 
 
 if __name__=='__main__':
