@@ -110,8 +110,9 @@ func TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort(t *testing.T) {
 						t.Fatal("repeat Begin", e)
 					}
 				} else {
-					receipt, e := f.AbortPublicationRestore(context.Background(), importTestAbort(s))
-					if e != nil || !receipt.ValidFor(importTestAbort(s)) {
+					abort := importTestAbort(s)
+					receipt, e := f.AbortPublicationRestore(context.Background(), abort)
+					if e != nil || !receipt.ValidFor(abort) {
 						t.Fatal(receipt, e)
 					}
 					if _, e = f.BeginPublicationRestore(context.Background(), s); e == nil {
