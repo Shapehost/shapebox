@@ -1,0 +1,2746 @@
+{
+  "id": "service-split-4a246294929b",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "11553a2195cefafc0d95f50aa41be36c178e85156c2c3269de4102fd49911aaf",
+  "binary_sha256": {
+    "control-plane": "3d6a72b6bee6b3e8095f47473946067419622390d7010e86629020a0cee46d02",
+    "vmctl": "7301a9e09dfc925b8e059f051316beec3af00e7af10d919b54d4f7203580de32",
+    "node-agent": "7036edbdc42140647e2a70513306ae744ccefb79abc910be08e026a02d2fa156"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "delegated_cgroups": {
+    "root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "controllers": {
+      "root": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "smoke": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "persistent": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "control_group": "/system.slice/agents-cloud-helper.service",
+    "harness_root_controller_writes": false
+  },
+  "plan_sha256": "45d9dda116d84562861cfa5a5c126e0228d7bd33e525ff48b315022c5c3d1876",
+  "unit_sha256": "2882fdc84ac600e9ebfe0d686884888bfff17d6e428edaca7d07202b944a1d99",
+  "helper_process_context": {
+    "effective_capabilities": "000001ffffffffff",
+    "bounding_capabilities": "000001ffffffffff",
+    "seccomp": "0",
+    "mount_namespace": "mnt:[4026531841]",
+    "kernel": "6.8.0-149-generic",
+    "cap_dac_read_search": true
+  },
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 6960,
+  "enable_policy_preserved": true,
+  "linux_product_candidate": {
+    "completed": true,
+    "stage": "complete",
+    "provenance": {
+      "directory": "/var/lib/agents-cloud/linux-images/candidate-Iydp08Y5",
+      "manifest_sha256": "6819ac389aed81c8844742935d783aeb4c07528876a838a92868ae1968a75485",
+      "root_sha256": "e8fd83c725e61675fcc4d76cc3b72b3203031531d1a4ecbe91270fd7c4404506",
+      "data_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "shape": {
+        "version": 1,
+        "vcpus": 1,
+        "memory_mib": 1024,
+        "overhead_mib": 512,
+        "disk_mib": 3072,
+        "snapshot_mib": 3072,
+        "pids_max": 64
+      },
+      "shape_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+      "initrd": {
+        "path": "/opt/agents-cloud-lab/snapshot-bin/guest-initramfs-v2.cpio",
+        "sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+        "bytes": 6469632
+      }
+    },
+    "qualification": {
+      "key": "df19f9693ae47c710e1169149d607c44",
+      "generation": "cae8340509c2fe9fdcf6ff74b4e4013aad60ce49a6f19ef99d7872eb26b9aa08",
+      "challenge": {
+        "id": "9c1c2bc4b451b25dfd4ff20c1f48f575",
+        "node_id": "ff010a77b84749baf798f8bc57047ca3",
+        "epoch": 1,
+        "generation_sha256": "cae8340509c2fe9fdcf6ff74b4e4013aad60ce49a6f19ef99d7872eb26b9aa08",
+        "issued_at": "2026-11-14T02:21:19.212686Z",
+        "expires_at": "2026-11-14T02:26:19.212686Z"
+      },
+      "started": true,
+      "receipt": {
+        "host_generation": {
+          "runtime_profile": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 1024,
+            "overhead_mib": 512,
+            "disk_mib": 3072,
+            "snapshot_mib": 3072,
+            "pids_max": 64
+          },
+          "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+          "cgroup_device": 28,
+          "cgroup_inode": 6437,
+          "artifacts": {
+            "initrd": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+            "architecture": "amd64",
+            "helper": "7036edbdc42140647e2a70513306ae744ccefb79abc910be08e026a02d2fa156",
+            "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+            "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+            "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+            "rootfs": "e8fd83c725e61675fcc4d76cc3b72b3203031531d1a4ecbe91270fd7c4404506",
+            "data_disk": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17"
+          },
+          "preflight_policy_sha256": "805db72f43a466c3c26ff1ff4cbca115c2e5ef25bd714c831d52554a67c846b2",
+          "version": 1,
+          "boot_id": "7d7469d6-251e-4d28-b263-fa7e5bc3a5a3",
+          "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+          "architecture": "amd64",
+          "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+          "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+          "helper_sha256": "7036edbdc42140647e2a70513306ae744ccefb79abc910be08e026a02d2fa156",
+          "profile_sha256": "9316fcd74322afd61d34404cf09250347d4f16597a26eda269d52ea33e890c1a",
+          "workspace_device": 64784,
+          "workspace_inode": 81074068,
+          "filesystem_type": 1481003842
+        },
+        "generation_sha256": "cae8340509c2fe9fdcf6ff74b4e4013aad60ce49a6f19ef99d7872eb26b9aa08",
+        "version": 2,
+        "scope": "linux_smoke_only",
+        "ready": false,
+        "operation_id": "9c1c2bc4b451b25dfd4ff20c1f48f575",
+        "profile_sha256": "9316fcd74322afd61d34404cf09250347d4f16597a26eda269d52ea33e890c1a",
+        "started_at": "2026-11-14T02:21:20.629040283Z",
+        "completed_at": "2026-11-14T02:21:36.048490896Z",
+        "success": true,
+        "evidence": {
+          "storage": {
+            "source_images_unchanged": true,
+            "mode": "xfs_reflink_v1",
+            "probe_bytes": 1048576,
+            "clone_verified": true,
+            "independent_writes": true,
+            "reopened_verified": true,
+            "root_image_cloned": true,
+            "data_image_cloned": true
+          },
+          "cgroup_limits": {
+            "cpu.max": "100000 100000",
+            "memory.max": "1610612736",
+            "pids.max": "64"
+          },
+          "network": {
+            "tcp_443": true,
+            "ipv6_denied": true,
+            "mode": "restricted_ipv4_egress",
+            "dns": true,
+            "http": true,
+            "private_denied": true,
+            "metadata_denied": true,
+            "gateway_denied": true,
+            "other_port_denied": true,
+            "spoofed_ip_denied": true,
+            "spoofed_mac_denied": true,
+            "counters": {
+              "host_drops": 1,
+              "inter_vm_drops": 1,
+              "ip_spoof_drops": 1,
+              "ipv6_drops": 11,
+              "mac_spoof_drops": 4,
+              "mac_spoof_ipv4_drops": 1,
+              "other_drops": 1,
+              "private_drops": 3
+            }
+          },
+          "guest_ready": true,
+          "block_probe_verified": true,
+          "cleanup_verified": true,
+          "vm_state": "Running",
+          "guest_boot_id": "555e3dda-755e-4069-b36c-6a93d0335443",
+          "runtime_uid": 61001,
+          "seccomp_mode": 2,
+          "cgroup_verified": true,
+          "network_namespace_verified": true,
+          "chroot_verified": true
+        }
+      },
+      "accepted": {
+        "challenge_id": "9c1c2bc4b451b25dfd4ff20c1f48f575",
+        "epoch": 1,
+        "generation_sha256": "cae8340509c2fe9fdcf6ff74b4e4013aad60ce49a6f19ef99d7872eb26b9aa08",
+        "receipt_sha256": "09d1371d10a7326d5c81b45c638240bccbf13c16186a20f48597ea7795682fb6",
+        "accepted_at": "2026-11-14T02:21:36.073577Z",
+        "valid_until": "2026-11-14T02:36:36.073577Z",
+        "scope": "linux_smoke_only",
+        "ready": false
+      }
+    },
+    "qualification_validated": true,
+    "unqualified_shape_and_artifacts_denied": true,
+    "negative_admission_reserved_nothing": true,
+    "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+    "machine_ids": [
+      "f8c08b9715635deaa4d16c7343fa17ee",
+      "6390bbbc2e8f4c69fb69b5358b43959b"
+    ],
+    "third_admission_denied": true,
+    "first_generation": 1,
+    "peer_generation": 1,
+    "machine_running": true,
+    "two_guests_running": true,
+    "exec_ids": [
+      "36d511ba0c8287c7f530aaa899f6a533",
+      "5e7575f0ddb3864822ea0b22393af6e7",
+      "a55b6151a630b5266d197e2ad60079d9",
+      "633fbdb33aaaffdcd2b44167a9b613d3",
+      "5349b18a3960966ab3a40e8cccd13fbb",
+      "1361b6c2909dc1c6c17c180385a81776",
+      "ca60678d8cac0889ccf9304e651f5a20",
+      "d90e85628e67fc581164c3ddf4b172b9",
+      "4245d36467037c90b2fe287395cb25f2",
+      "958f23834f9b368b257d9b1dba79ca2d",
+      "0384c03b4a397f7704c24b3c27d8f8fe",
+      "002ac946bf52e088420fbbecaae51885",
+      "a02a0e7d7bf60d3a2cbf436564be458c",
+      "e73ccc0220281338bc21ba9e7e21dd33",
+      "ac4c419c7ed23ad01c70cd9dc013d62b",
+      "9444a9f450adb9bbca98c235eebce118",
+      "3422102c7d17a61def739666d2b1fd7b",
+      "85075625428b8bbd4117831a8c20eb8b",
+      "a8a8e2930d354818764b43585cb07cce",
+      "6d4b21943484ec14ea538b9f5f6659c0",
+      "c9dcd66010325bb2eefedabe57607255",
+      "17be085c855c951f66074fe06f78efc5",
+      "c3b26a89a2231b3903fa911884232cc8",
+      "1cf3258673482d2cd07e46297ffa51cd",
+      "4fa79c7d92a1a3b0fcb4343ecd3295fe",
+      "3a44d072e554a6a6c158710c34ddc07d",
+      "cf2349affba581de61842d7fdb8a2bc5",
+      "b287e922e23147d0cbf1f555deddf7ea",
+      "836a87dc631c1ac1258cc53e24b0b87a",
+      "367ed678037ca64374c1389a60ec55af",
+      "9d46edc89b9a0998217e1ca6388cd961",
+      "593d1b98489007475a46492d4252e236",
+      "13f34f8eb2a6ccbcd0e1baa5bc9d2837",
+      "eeec3f308982c8b2e172cff3b4dc546e",
+      "90eff3c287520943b62f7c0f8cb0c7f4",
+      "7e809b6c1e6e6321a92651296df7e1a0",
+      "fcf8c2b0d586a81fc539150bae910ec8",
+      "e837dbd7d58d8ba05d3b8bcd4af5e569",
+      "d946e515f1f6656c4459d87cc7133711",
+      "d9d37f3b83397e80e8a8c23870db1d42",
+      "f2450d7039259fef26deb6c896a3f3bd",
+      "d1efc09e78c4e59279a728c06f156dd9",
+      "24293f668aed16903d3a09bd72701272",
+      "04e65cb5e0346843be5f52306d4690bd",
+      "647f1860645281df0900af7bbc1378fc",
+      "2d5c4e3ad281d7df5d3863198aa42ff7",
+      "70a417a8b4616eff1b19e4e249bfac11",
+      "6d9648a8606a470161bd8cbf2a11d82c",
+      "c520ec99c9d9341c0175b3d45dddc64d",
+      "18d07b1c0eefd6c1b1237f0934c392eb",
+      "a690c81ce2474cfec32f237295727204",
+      "7b67eff27f4f68a0175c6ee46898edba",
+      "fe4651f6c458fcb2bc526d7b4c57909f",
+      "754d0d432058933b8a56fccd59b54d37",
+      "b855a6eec8afce3ddb6f66edc02dbce0",
+      "85b618c92be4ad1b4d6cf993e5c6df13",
+      "2607c47df2db54057f33579d7d3a6060",
+      "24c890bbff47ff8ec8d502e2f50b567d",
+      "2647221e209dc642ab47965550f75b4c",
+      "86b577e65aa8b50bd2c5a0ff643149b0",
+      "1b61064aea1c296c7238ad0da2ef0fac",
+      "322868005ce2d893e93d56f1067c9571",
+      "179827f741c58da86133e7df73e5ed65",
+      "a5872fadb37cc184f24ccd0e5ca727e5",
+      "d5cdd7512b4cf84b44a030b808f0a911"
+    ],
+    "exec_attempts": [
+      {
+        "sequence": 1,
+        "request_key": "candidate-7412864e5d2450c1",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "36d511ba0c8287c7f530aaa899f6a533",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 2,
+        "request_key": "candidate-45b539f04f3bd150",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "5e7575f0ddb3864822ea0b22393af6e7",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 3,
+        "request_key": "candidate-f3433842d9e5acb1",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "a55b6151a630b5266d197e2ad60079d9",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 4,
+        "request_key": "candidate-c87078a5ad28708e",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "633fbdb33aaaffdcd2b44167a9b613d3",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 5,
+        "request_key": "candidate-d6c9c69d699e17a0",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "5349b18a3960966ab3a40e8cccd13fbb",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 6,
+        "request_key": "candidate-3c503e38719ef70d",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "1361b6c2909dc1c6c17c180385a81776",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 7,
+        "request_key": "candidate-c1f88499991da807",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "ca60678d8cac0889ccf9304e651f5a20",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 8,
+        "request_key": "candidate-c6d0d36b36df4644",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "d90e85628e67fc581164c3ddf4b172b9",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 9,
+        "request_key": "candidate-444a66b6ddbea605",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "4245d36467037c90b2fe287395cb25f2",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 10,
+        "request_key": "candidate-d5cebc6610af82ea",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "958f23834f9b368b257d9b1dba79ca2d",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 11,
+        "request_key": "candidate-e8f6f8f6620a166f",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "0384c03b4a397f7704c24b3c27d8f8fe",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 12,
+        "request_key": "candidate-ff00ae77b69a8fce",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "002ac946bf52e088420fbbecaae51885",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 13,
+        "request_key": "candidate-068498a8da918c33",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "a02a0e7d7bf60d3a2cbf436564be458c",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 14,
+        "request_key": "candidate-1d9e267ad4e81643",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "e73ccc0220281338bc21ba9e7e21dd33",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false,
+        "package_stdout": "Get:1 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble InRelease [256 kB]\nGet:2 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble/main amd64 Packages [1401 kB]\nGet:3 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble/main Translation-en [513 kB]\nFetched 2170 kB in 1s (1926 kB/s)\nReading package lists...\n",
+        "package_stderr": ""
+      },
+      {
+        "sequence": 15,
+        "request_key": "candidate-d1b9fd736bf12c6d",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "ac4c419c7ed23ad01c70cd9dc013d62b",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false,
+        "package_stdout": "Get:1 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble-updates InRelease [126 kB]\nGet:2 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble-updates/main amd64 Packages [1445 kB]\nGet:3 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble-updates/main Translation-en [315 kB]\nFetched 1885 kB in 1s (1357 kB/s)\nReading package lists...\n",
+        "package_stderr": ""
+      },
+      {
+        "sequence": 16,
+        "request_key": "candidate-8c7d2d1460981b09",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "9444a9f450adb9bbca98c235eebce118",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false,
+        "package_stdout": "Get:1 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble-security InRelease [126 kB]\nGet:2 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble-security/main amd64 Packages [1160 kB]\nGet:3 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble-security/main Translation-en [234 kB]\nFetched 1520 kB in 1s (1606 kB/s)\nReading package lists...\n",
+        "package_stderr": ""
+      },
+      {
+        "sequence": 17,
+        "request_key": "candidate-32d861b718b5db51",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "3422102c7d17a61def739666d2b1fd7b",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false,
+        "package_stdout": "2.10-3build1",
+        "package_stderr": "Reading package lists...\nBuilding dependency tree...\nReading state information...\nThe following NEW packages will be installed:\n  hello\n0 upgraded, 1 newly installed, 0 to remove and 8 not upgraded.\nNeed to get 26.0 kB of archives.\nAfter this operation, 106 kB of additional disk space will be used.\nGet:1 https://snapshot.ubuntu.com/ubuntu/20261111T000000Z noble/main amd64 hello amd64 2.10-3build1 [26.0 kB]\ndebconf: delaying package configuration, since apt-utils is not installed\nFetched 26.0 kB in 0s (58.0 kB/s)\nSelecting previously unselected package hello.\r\n(Reading database ... \r(Reading database ... 5%\r(Reading database ... 10%\r(Reading database ... 15%\r(Reading database ... 20%\r(Reading database ... 25%\r(Reading database ... 30%\r(Reading database ... 35%\r(Reading database ... 40%\r(Reading database ... 45%\r(Reading database ... 50%\r(Reading database ... 55%\r(Reading database ... 60%\r(Reading database ... 65%\r(Reading database ... 70%\r(Reading database ... 75%\r(Reading database ... 80%\r(Reading database ... 85%\r(Reading database ... 90%\r(Reading database ... 95%\r(Reading database ... 100%\r(Reading database ... 6341 files and directories currently installed.)\r\nPreparing to unpack .../hello_2.10-3build1_amd64.deb ...\r\nUnpacking hello (2.10-3build1) ...\r\nSetting up hello (2.10-3build1) ...\r\n"
+      },
+      {
+        "sequence": 18,
+        "request_key": "candidate-305450799bc92495",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "85075625428b8bbd4117831a8c20eb8b",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 19,
+        "request_key": "candidate-eb0dcfb6aa591bec",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "a8a8e2930d354818764b43585cb07cce",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 20,
+        "request_key": "candidate-d594de60d785408b",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "6d4b21943484ec14ea538b9f5f6659c0",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 21,
+        "request_key": "candidate-a71c6193335939d0",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "c9dcd66010325bb2eefedabe57607255",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 22,
+        "request_key": "candidate-ab0995e69fb47b2c",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "17be085c855c951f66074fe06f78efc5",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 23,
+        "request_key": "candidate-c3522ae5d0c22067",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "c3b26a89a2231b3903fa911884232cc8",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 24,
+        "request_key": "candidate-2ed6891d6b7c0878",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "1cf3258673482d2cd07e46297ffa51cd",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 25,
+        "request_key": "candidate-a13845708facbe48",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "4fa79c7d92a1a3b0fcb4343ecd3295fe",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 26,
+        "request_key": "candidate-7e50b6751188d434",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "3a44d072e554a6a6c158710c34ddc07d",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 27,
+        "request_key": "candidate-3444d64b774fe708",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "cf2349affba581de61842d7fdb8a2bc5",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 28,
+        "request_key": "candidate-f01aa90a356adc6c",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "b287e922e23147d0cbf1f555deddf7ea",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 29,
+        "request_key": "candidate-17122a5a666f3878",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "836a87dc631c1ac1258cc53e24b0b87a",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 30,
+        "request_key": "candidate-f5a93091ce091d15",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "367ed678037ca64374c1389a60ec55af",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 31,
+        "request_key": "candidate-403f3e265497926e",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "9d46edc89b9a0998217e1ca6388cd961",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 32,
+        "request_key": "candidate-fc29483ae47e196d",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "593d1b98489007475a46492d4252e236",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 33,
+        "request_key": "candidate-3278dbb1e2abb7ff",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "13f34f8eb2a6ccbcd0e1baa5bc9d2837",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 34,
+        "request_key": "candidate-7baed7031b4c787a",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "eeec3f308982c8b2e172cff3b4dc546e",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 35,
+        "request_key": "candidate-32fe38ea64ff80d0",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "90eff3c287520943b62f7c0f8cb0c7f4",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 36,
+        "request_key": "candidate-f004393464c211ea",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "7e809b6c1e6e6321a92651296df7e1a0",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 37,
+        "request_key": "candidate-64c7d6f7ba816927",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "fcf8c2b0d586a81fc539150bae910ec8",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 38,
+        "request_key": "candidate-c110c1e3f23e2ee7",
+        "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+        "cli_exit_code": 0,
+        "exec_id": "e837dbd7d58d8ba05d3b8bcd4af5e569",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 39,
+        "request_key": "candidate-ecad0101d7d75d8f",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "d946e515f1f6656c4459d87cc7133711",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 40,
+        "request_key": "candidate-6f5976f52fa61f6d",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "d9d37f3b83397e80e8a8c23870db1d42",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 41,
+        "request_key": "candidate-2cf2ed4f210d8d99",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "f2450d7039259fef26deb6c896a3f3bd",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 42,
+        "request_key": "candidate-4e0ac4d42e9dac03",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "d1efc09e78c4e59279a728c06f156dd9",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 43,
+        "request_key": "candidate-b295bdd58de36b1a",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "24293f668aed16903d3a09bd72701272",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 44,
+        "request_key": "candidate-4c51e62fb1b287b8",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "04e65cb5e0346843be5f52306d4690bd",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 45,
+        "request_key": "candidate-c8e179627e3b7990",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "647f1860645281df0900af7bbc1378fc",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 46,
+        "request_key": "candidate-aaa6dc6af2bab4fd",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "2d5c4e3ad281d7df5d3863198aa42ff7",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 47,
+        "request_key": "candidate-89119fcd4e597813",
+        "machine_id": "0936c590ae02c963419265a66ad7fd18",
+        "cli_exit_code": 0,
+        "exec_id": "70a417a8b4616eff1b19e4e249bfac11",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 48,
+        "request_key": "candidate-fa8ebb6fad695f36",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "6d9648a8606a470161bd8cbf2a11d82c",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 49,
+        "request_key": "candidate-2557ede9c8987650",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "c520ec99c9d9341c0175b3d45dddc64d",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 50,
+        "request_key": "candidate-b9bb3f0d8ebfc54e",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "18d07b1c0eefd6c1b1237f0934c392eb",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 51,
+        "request_key": "candidate-dd0ac8ada8d5a69e",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "a690c81ce2474cfec32f237295727204",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 52,
+        "request_key": "candidate-9c7d9331ccd8dcd0",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "7b67eff27f4f68a0175c6ee46898edba",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 53,
+        "request_key": "candidate-f58ca07d6f6bae58",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "fe4651f6c458fcb2bc526d7b4c57909f",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 54,
+        "request_key": "candidate-7f5ccd2aa1cf3db8",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "754d0d432058933b8a56fccd59b54d37",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 55,
+        "request_key": "candidate-1ed0f3cee0f13511",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "b855a6eec8afce3ddb6f66edc02dbce0",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 56,
+        "request_key": "candidate-c1c6dbf8ac3a754d",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "85b618c92be4ad1b4d6cf993e5c6df13",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 57,
+        "request_key": "candidate-89f88cff861e146d",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "2607c47df2db54057f33579d7d3a6060",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 58,
+        "request_key": "candidate-e9cf17fb5d8ce35c",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "24c890bbff47ff8ec8d502e2f50b567d",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 59,
+        "request_key": "candidate-c83904eee8ca6559",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "2647221e209dc642ab47965550f75b4c",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 60,
+        "request_key": "candidate-322605791cb15959",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "86b577e65aa8b50bd2c5a0ff643149b0",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 61,
+        "request_key": "candidate-37316f4d694e11ad",
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "cli_exit_code": 0,
+        "exec_id": "1b61064aea1c296c7238ad0da2ef0fac",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 62,
+        "request_key": "candidate-f71f812679dc2542",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "322868005ce2d893e93d56f1067c9571",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 63,
+        "request_key": "candidate-2b2a70c54178200b",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "179827f741c58da86133e7df73e5ed65",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 64,
+        "request_key": "candidate-0a83fc87eddabb9c",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "a5872fadb37cc184f24ccd0e5ca727e5",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      },
+      {
+        "sequence": 65,
+        "request_key": "candidate-bf6f5ceff23c2a73",
+        "machine_id": "6390bbbc2e8f4c69fb69b5358b43959b",
+        "cli_exit_code": 0,
+        "exec_id": "d5cdd7512b4cf84b44a030b808f0a911",
+        "status": "completed",
+        "exit_code": 0,
+        "timed_out": false,
+        "truncated": false
+      }
+    ],
+    "runtime_ownership": [
+      {
+        "operation_id": "d6b005f99b205207f62d8e53d53807cb",
+        "prepared": {
+          "version": 1,
+          "scope": "persistent_linux_ownership",
+          "operation_id": "d6b005f99b205207f62d8e53d53807cb",
+          "command_sha256": "456b64d6903ba6b209a514f5ab69174e42cdc5e0ac6ac7d69f58c28e47f4377b",
+          "profile_sha256": "fec444c33558e9766b3c7506b6cbb3240eb8d1eb03ac022425abf1923425ecaa",
+          "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+          "network_mode": "restricted_ipv4_egress",
+          "network_claim_sha256": "f9b9725bf5289f6b3fcd697aaeb9a963cb277018bdf78dee3a0912617efb3fb8",
+          "runtime_uid": 200000,
+          "runtime_gid": 200000,
+          "boot_id": "7d7469d6-251e-4d28-b263-fa7e5bc3a5a3",
+          "helper": {
+            "pid": 7024,
+            "start_ticks": 429175
+          },
+          "work": {
+            "device": 64784,
+            "inode": 108471575
+          },
+          "jail": {
+            "device": 64784,
+            "inode": 108471579
+          },
+          "root_disk": {
+            "device": 64784,
+            "inode": 108471582
+          },
+          "data_disk": {
+            "device": 64784,
+            "inode": 108471585
+          },
+          "cgroup": {
+            "device": 28,
+            "inode": 6731
+          },
+          "namespace": {
+            "device": 4,
+            "inode": 4026532525
+          },
+          "root_size": 2147483648,
+          "data_size": 1073741824,
+          "prepared_at_utc": "2026-11-14T02:22:13.351785423Z"
+        },
+        "launched": {
+          "version": 1,
+          "scope": "persistent_linux_launch",
+          "prepared_sha256": "e103d786ad180b65515761b6dcadf63896bcae779a577ecc5da8ab087a58731e",
+          "operation_id": "d6b005f99b205207f62d8e53d53807cb",
+          "process": {
+            "pid": 7237,
+            "start_ticks": 434877
+          },
+          "executable": {
+            "device": 64784,
+            "inode": 108471589
+          },
+          "launched_at": "2026-11-14T02:22:13.459939476Z"
+        },
+        "prepared_sha256": "e103d786ad180b65515761b6dcadf63896bcae779a577ecc5da8ab087a58731e",
+        "prepared_resources_verified": true,
+        "launched_process_verified": true,
+        "network_claim_verified": true
+      },
+      {
+        "operation_id": "78f27348c5694524e2d6a2110479b252",
+        "prepared": {
+          "version": 1,
+          "scope": "persistent_linux_ownership",
+          "operation_id": "78f27348c5694524e2d6a2110479b252",
+          "command_sha256": "54c5f4410016438e043d297e65a216e3aa63231dcde3226ac9c7145a289f2396",
+          "profile_sha256": "1d3e3e4bbc072b29a262d24af3b968188022f0d69993aa1f28163f76ae28fb7b",
+          "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+          "network_mode": "restricted_ipv4_egress",
+          "network_claim_sha256": "f3803e51d18fd5caa0830db3586c6e09762c4fe5514c9524da17e096651fb1ad",
+          "runtime_uid": 200001,
+          "runtime_gid": 200001,
+          "boot_id": "7d7469d6-251e-4d28-b263-fa7e5bc3a5a3",
+          "helper": {
+            "pid": 7024,
+            "start_ticks": 429175
+          },
+          "work": {
+            "device": 64784,
+            "inode": 50658767
+          },
+          "jail": {
+            "device": 64784,
+            "inode": 50658770
+          },
+          "root_disk": {
+            "device": 64784,
+            "inode": 50658772
+          },
+          "data_disk": {
+            "device": 64784,
+            "inode": 50658773
+          },
+          "cgroup": {
+            "device": 28,
+            "inode": 6780
+          },
+          "namespace": {
+            "device": 4,
+            "inode": 4026532598
+          },
+          "root_size": 2147483648,
+          "data_size": 1073741824,
+          "prepared_at_utc": "2026-11-14T02:23:02.591683308Z"
+        },
+        "launched": {
+          "version": 1,
+          "scope": "persistent_linux_launch",
+          "prepared_sha256": "45e64fdbadc31c5cab972243051d9d6a017b207d2161c7e1fc0e4b26ba2e297f",
+          "operation_id": "78f27348c5694524e2d6a2110479b252",
+          "process": {
+            "pid": 7317,
+            "start_ticks": 439801
+          },
+          "executable": {
+            "device": 64784,
+            "inode": 50658775
+          },
+          "launched_at": "2026-11-14T02:23:02.69849318Z"
+        },
+        "prepared_sha256": "45e64fdbadc31c5cab972243051d9d6a017b207d2161c7e1fc0e4b26ba2e297f",
+        "prepared_resources_verified": true,
+        "launched_process_verified": true,
+        "network_claim_verified": true
+      }
+    ],
+    "distinct_boot_ids": true,
+    "distinct_runtime_uids": true,
+    "root_data_peer_isolation": true,
+    "markers_written": true,
+    "bidirectional_peer_ping_denied": true,
+    "package": "hello",
+    "package_version": "2.10-3build1",
+    "package_installed": true,
+    "peer_package_unchanged": true,
+    "paired_snapshots": {
+      "completed": true,
+      "stage": "complete",
+      "durability": "local_ready",
+      "application_consistency": false,
+      "ssh_source_fixture": "sentinel_not_running_ssh_server",
+      "clean_stop": {
+        "completed": false,
+        "stage": "negative_setup",
+        "scope": "guest_shutdown_and_ext4_superblock",
+        "application_consistency": false,
+        "pages_proven_dirty": false,
+        "stop_attempts": [
+          {
+            "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+            "request_key": "650cd62bea8c52c00e87eb8bf2b14944",
+            "positive": true,
+            "http_status": 202,
+            "stop_operation_id": "c3c3cc356be01abb8ba019b75a24c91d",
+            "status": {
+              "shutdown": {
+                "version": 1,
+                "stop_operation_id": "c3c3cc356be01abb8ba019b75a24c91d",
+                "start_operation_id": "d6b005f99b205207f62d8e53d53807cb",
+                "start_command_sha256": "456b64d6903ba6b209a514f5ab69174e42cdc5e0ac6ac7d69f58c28e47f4377b",
+                "guest_boot_id": "0fda86fc-b8e0-4e1d-a530-e975746f2a16",
+                "agent_epoch": "68337d8b083d7480f4f9715a783c4d51",
+                "request_sha256": "c7bdf750a2046a5fc4895bae44d16314061f23fa0dcc516626ca7094e58cc9af",
+                "guest_accepted": true,
+                "guest_drained": true,
+                "guest_synced": true,
+                "process_exited": true,
+                "exit_code": 0,
+                "outcome": "guest_shutdown_observed",
+                "forced": false,
+                "root_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175011111111111",
+                  "filesystem_bytes": 2147483648,
+                  "block_size": 4096,
+                  "superblock_sha256": "b39f4e26bd7ade5a40f71e377caa462cb64748bc18ba18dd385843466cf21523",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                },
+                "data_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175022222222222",
+                  "filesystem_bytes": 1073741824,
+                  "block_size": 4096,
+                  "superblock_sha256": "a1a90f71c1fe0cc51c2d8642591bce06d4ef99c8cf560facbe3a01fdca393ec0",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                }
+              },
+              "runtime_profile": {
+                "version": 1,
+                "vcpus": 1,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "disk_mib": 3072,
+                "snapshot_mib": 3072,
+                "pids_max": 64
+              },
+              "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+              "command_sha256": "456b64d6903ba6b209a514f5ab69174e42cdc5e0ac6ac7d69f58c28e47f4377b",
+              "network_mode": "restricted_ipv4_egress",
+              "version": 1,
+              "scope": "persistent_linux_runtime",
+              "operation_id": "d6b005f99b205207f62d8e53d53807cb",
+              "profile_sha256": "fec444c33558e9766b3c7506b6cbb3240eb8d1eb03ac022425abf1923425ecaa",
+              "state": "stopped",
+              "guest_boot_id": "0fda86fc-b8e0-4e1d-a530-e975746f2a16",
+              "evidence": {
+                "cgroup_limits": {
+                  "cpu.max": "100000 100000",
+                  "memory.max": "1610612736",
+                  "pids.max": "64"
+                },
+                "network": {
+                  "tcp_443": true,
+                  "ipv6_denied": true,
+                  "mode": "restricted_ipv4_egress",
+                  "dns": true,
+                  "http": true,
+                  "private_denied": true,
+                  "metadata_denied": true,
+                  "gateway_denied": true,
+                  "other_port_denied": true,
+                  "spoofed_ip_denied": true,
+                  "spoofed_mac_denied": true,
+                  "counters": {
+                    "host_drops": 1,
+                    "inter_vm_drops": 1,
+                    "ip_spoof_drops": 1,
+                    "ipv6_drops": 12,
+                    "mac_spoof_drops": 4,
+                    "mac_spoof_ipv4_drops": 1,
+                    "other_drops": 1,
+                    "private_drops": 3
+                  }
+                },
+                "guest_ready": true,
+                "block_probe_verified": true,
+                "cleanup_verified": true,
+                "vm_state": "Running",
+                "guest_boot_id": "0fda86fc-b8e0-4e1d-a530-e975746f2a16",
+                "runtime_uid": 200000,
+                "seccomp_mode": 2,
+                "cgroup_verified": true,
+                "network_namespace_verified": true,
+                "chroot_verified": true
+              },
+              "started_at": "2026-11-14T02:22:11.75103831Z",
+              "stopped_at": "2026-11-14T02:24:49.79290313Z"
+            }
+          },
+          {
+            "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+            "request_key": "2812b12f54e157a7046f300dd9d30c37",
+            "positive": true,
+            "http_status": 202,
+            "stop_operation_id": "83a87e3d559760d43e5938f48a0dc4cd",
+            "status": {
+              "shutdown": {
+                "version": 1,
+                "stop_operation_id": "83a87e3d559760d43e5938f48a0dc4cd",
+                "start_operation_id": "a8fc7c7b90de46c5312b4d98846c476b",
+                "start_command_sha256": "9dabaed584e9fef04250b68fef20300c16397d63d30509811d878cb680ad2462",
+                "guest_boot_id": "587d0589-de01-4baf-8b85-be17f6dcd290",
+                "agent_epoch": "2001dd40dd4933ba64cc3770c9acb29b",
+                "request_sha256": "e5aba8cfae0dc518fd2dbe628cb753d30d2c1a6dec8a72726d365936f491fd23",
+                "guest_accepted": true,
+                "guest_drained": true,
+                "guest_synced": true,
+                "process_exited": true,
+                "exit_code": 0,
+                "outcome": "guest_shutdown_observed",
+                "forced": false,
+                "root_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175011111111111",
+                  "filesystem_bytes": 2147483648,
+                  "block_size": 4096,
+                  "superblock_sha256": "4e0342a7f5142068394d4888c74f84badb655f9dfdc51af5f311458d03a7901d",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                },
+                "data_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175022222222222",
+                  "filesystem_bytes": 1073741824,
+                  "block_size": 4096,
+                  "superblock_sha256": "5d09246b3459cb509b25861bfab4515b9870eae73b3e3af93a9cb9fe9f7f7c67",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                }
+              },
+              "runtime_profile": {
+                "version": 1,
+                "vcpus": 1,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "disk_mib": 3072,
+                "snapshot_mib": 3072,
+                "pids_max": 64
+              },
+              "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+              "command_sha256": "9dabaed584e9fef04250b68fef20300c16397d63d30509811d878cb680ad2462",
+              "network_mode": "restricted_ipv4_egress",
+              "version": 1,
+              "scope": "persistent_linux_runtime",
+              "operation_id": "a8fc7c7b90de46c5312b4d98846c476b",
+              "profile_sha256": "fec444c33558e9766b3c7506b6cbb3240eb8d1eb03ac022425abf1923425ecaa",
+              "state": "stopped",
+              "guest_boot_id": "587d0589-de01-4baf-8b85-be17f6dcd290",
+              "evidence": {
+                "cgroup_limits": {
+                  "cpu.max": "100000 100000",
+                  "memory.max": "1610612736",
+                  "pids.max": "64"
+                },
+                "network": {
+                  "tcp_443": true,
+                  "ipv6_denied": true,
+                  "mode": "restricted_ipv4_egress",
+                  "dns": true,
+                  "http": true,
+                  "private_denied": true,
+                  "metadata_denied": true,
+                  "gateway_denied": true,
+                  "other_port_denied": true,
+                  "spoofed_ip_denied": true,
+                  "spoofed_mac_denied": true,
+                  "counters": {
+                    "host_drops": 1,
+                    "inter_vm_drops": 1,
+                    "ip_spoof_drops": 1,
+                    "ipv6_drops": 11,
+                    "mac_spoof_drops": 4,
+                    "mac_spoof_ipv4_drops": 1,
+                    "other_drops": 1,
+                    "private_drops": 3
+                  }
+                },
+                "guest_ready": true,
+                "block_probe_verified": true,
+                "cleanup_verified": true,
+                "vm_state": "Running",
+                "guest_boot_id": "587d0589-de01-4baf-8b85-be17f6dcd290",
+                "runtime_uid": 200000,
+                "seccomp_mode": 2,
+                "cgroup_verified": true,
+                "network_namespace_verified": true,
+                "chroot_verified": true
+              },
+              "started_at": "2026-11-14T02:34:44.899684692Z",
+              "stopped_at": "2026-11-14T02:35:29.418678124Z"
+            }
+          },
+          {
+            "machine_id": "0936c590ae02c963419265a66ad7fd18",
+            "request_key": "7e852d7b598a2e39e39fbe832ab8427e",
+            "positive": true,
+            "http_status": 202,
+            "stop_operation_id": "c5d6bbea4356f36a4980d4f86351cd73",
+            "status": {
+              "shutdown": {
+                "version": 1,
+                "stop_operation_id": "c5d6bbea4356f36a4980d4f86351cd73",
+                "start_operation_id": "04d12483fbd9426ae880c08516ffd4ce",
+                "start_command_sha256": "80f993584cf68c6e58a6f0b220d3dfe54b3e6a24107eafb699a48cd0a6b39335",
+                "guest_boot_id": "66b7400e-5b8d-4fea-a70d-8759c4afc4db",
+                "agent_epoch": "b8678291754ed9ce369e779331ecaaf4",
+                "request_sha256": "775057ffe4e7664f05ed3daba665f1e7e605d2e31fd076886b2b91f5b218dc81",
+                "guest_accepted": true,
+                "guest_drained": true,
+                "guest_synced": true,
+                "process_exited": true,
+                "exit_code": 0,
+                "outcome": "guest_shutdown_observed",
+                "forced": false,
+                "root_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175011111111111",
+                  "filesystem_bytes": 2147483648,
+                  "block_size": 4096,
+                  "superblock_sha256": "cddbdabef815926f5aab53b95d1913453f6ab03ec11cee55031c5a616f4c59f6",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                },
+                "data_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175022222222222",
+                  "filesystem_bytes": 1073741824,
+                  "block_size": 4096,
+                  "superblock_sha256": "0d589d8619f81baf4a3bde2a8c3e0028c826433887f3540d7df874113a1e1f41",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                }
+              },
+              "runtime_profile": {
+                "version": 1,
+                "vcpus": 1,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "disk_mib": 3072,
+                "snapshot_mib": 3072,
+                "pids_max": 64
+              },
+              "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+              "command_sha256": "80f993584cf68c6e58a6f0b220d3dfe54b3e6a24107eafb699a48cd0a6b39335",
+              "network_mode": "restricted_ipv4_egress",
+              "version": 1,
+              "scope": "persistent_linux_runtime",
+              "operation_id": "04d12483fbd9426ae880c08516ffd4ce",
+              "profile_sha256": "f94465eaa453221854c1a110c6e810a86865999defeb14e859ef81dda514d818",
+              "state": "stopped",
+              "guest_boot_id": "66b7400e-5b8d-4fea-a70d-8759c4afc4db",
+              "evidence": {
+                "cgroup_limits": {
+                  "cpu.max": "100000 100000",
+                  "memory.max": "1610612736",
+                  "pids.max": "64"
+                },
+                "network": {
+                  "tcp_443": true,
+                  "ipv6_denied": true,
+                  "mode": "restricted_ipv4_egress",
+                  "dns": true,
+                  "http": true,
+                  "private_denied": true,
+                  "metadata_denied": true,
+                  "gateway_denied": true,
+                  "other_port_denied": true,
+                  "spoofed_ip_denied": true,
+                  "spoofed_mac_denied": true,
+                  "counters": {
+                    "host_drops": 1,
+                    "inter_vm_drops": 1,
+                    "ip_spoof_drops": 1,
+                    "ipv6_drops": 11,
+                    "mac_spoof_drops": 4,
+                    "mac_spoof_ipv4_drops": 1,
+                    "other_drops": 1,
+                    "private_drops": 3
+                  }
+                },
+                "guest_ready": true,
+                "block_probe_verified": true,
+                "cleanup_verified": true,
+                "vm_state": "Running",
+                "guest_boot_id": "66b7400e-5b8d-4fea-a70d-8759c4afc4db",
+                "runtime_uid": 200002,
+                "seccomp_mode": 2,
+                "cgroup_verified": true,
+                "network_namespace_verified": true,
+                "chroot_verified": true
+              },
+              "started_at": "2026-11-14T02:35:41.238520808Z",
+              "stopped_at": "2026-11-14T02:36:42.067758668Z"
+            }
+          },
+          {
+            "machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+            "request_key": "0a631239e09cd215bb97eb7270d103f4",
+            "positive": true,
+            "http_status": 202,
+            "stop_operation_id": "63b00beced4fe8e0e78599a431850b24",
+            "status": {
+              "shutdown": {
+                "version": 1,
+                "stop_operation_id": "63b00beced4fe8e0e78599a431850b24",
+                "start_operation_id": "34842ae2f25eefb40fa35fe48ce7f958",
+                "start_command_sha256": "841707b614b0cd785f22520cfe6eff391804193201d2a88d8d01aedb7100c840",
+                "guest_boot_id": "74b33452-8404-4ccc-bae1-9b9998b558c3",
+                "agent_epoch": "8edea3c48bd1fbf3444a3584111cf294",
+                "request_sha256": "2d4c7c82e2648c79c71268ab31baece330a98377022ca6d49e465d9a22693b88",
+                "guest_accepted": true,
+                "guest_drained": true,
+                "guest_synced": true,
+                "process_exited": true,
+                "exit_code": 0,
+                "outcome": "guest_shutdown_observed",
+                "forced": false,
+                "root_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175011111111111",
+                  "filesystem_bytes": 2147483648,
+                  "block_size": 4096,
+                  "superblock_sha256": "d0c8c28279db8a5709f7191c3d7e6b5e336c5a237e7962331ce2fb3fc53e70f0",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                },
+                "data_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175022222222222",
+                  "filesystem_bytes": 1073741824,
+                  "block_size": 4096,
+                  "superblock_sha256": "1a2180051839328d2be70e69956f77d3150447503285836a4a9905c87f94e9a3",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                }
+              },
+              "runtime_profile": {
+                "version": 1,
+                "vcpus": 1,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "disk_mib": 3072,
+                "snapshot_mib": 3072,
+                "pids_max": 64
+              },
+              "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+              "command_sha256": "841707b614b0cd785f22520cfe6eff391804193201d2a88d8d01aedb7100c840",
+              "network_mode": "restricted_ipv4_egress",
+              "version": 1,
+              "scope": "persistent_linux_runtime",
+              "operation_id": "34842ae2f25eefb40fa35fe48ce7f958",
+              "profile_sha256": "fec444c33558e9766b3c7506b6cbb3240eb8d1eb03ac022425abf1923425ecaa",
+              "state": "stopped",
+              "guest_boot_id": "74b33452-8404-4ccc-bae1-9b9998b558c3",
+              "evidence": {
+                "cgroup_limits": {
+                  "cpu.max": "100000 100000",
+                  "memory.max": "1610612736",
+                  "pids.max": "64"
+                },
+                "network": {
+                  "tcp_443": true,
+                  "ipv6_denied": true,
+                  "mode": "restricted_ipv4_egress",
+                  "dns": true,
+                  "http": true,
+                  "private_denied": true,
+                  "metadata_denied": true,
+                  "gateway_denied": true,
+                  "other_port_denied": true,
+                  "spoofed_ip_denied": true,
+                  "spoofed_mac_denied": true,
+                  "counters": {
+                    "host_drops": 1,
+                    "inter_vm_drops": 1,
+                    "ip_spoof_drops": 1,
+                    "ipv6_drops": 11,
+                    "mac_spoof_drops": 4,
+                    "mac_spoof_ipv4_drops": 1,
+                    "other_drops": 1,
+                    "private_drops": 3
+                  }
+                },
+                "guest_ready": true,
+                "block_probe_verified": true,
+                "cleanup_verified": true,
+                "vm_state": "Running",
+                "guest_boot_id": "74b33452-8404-4ccc-bae1-9b9998b558c3",
+                "runtime_uid": 200000,
+                "seccomp_mode": 2,
+                "cgroup_verified": true,
+                "network_namespace_verified": true,
+                "chroot_verified": true
+              },
+              "started_at": "2026-11-14T02:37:24.992379755Z",
+              "stopped_at": "2026-11-14T02:38:09.376183504Z"
+            }
+          },
+          {
+            "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+            "request_key": "3602a5dcc460d0c31368e3c851f827ec",
+            "positive": true,
+            "http_status": 202,
+            "stop_operation_id": "7ab32979f06da3223f985b730f5f10fa",
+            "status": {
+              "shutdown": {
+                "version": 1,
+                "stop_operation_id": "7ab32979f06da3223f985b730f5f10fa",
+                "start_operation_id": "fb430d5d13f1045242b531729a438414",
+                "start_command_sha256": "bc557787498430f732a4d6fd762d7b709cc0afbe21508dbe307edcf1c168e734",
+                "guest_boot_id": "c2034bc0-8d68-48ea-b925-c144c73a227f",
+                "agent_epoch": "9c35bcc591125d0fcb2b72ec09915bfa",
+                "request_sha256": "65dc3098c20975cfa1d5e4dba8ae28fb31dc5a5392e67848a292929b7255c4e7",
+                "guest_accepted": true,
+                "guest_drained": true,
+                "guest_synced": true,
+                "process_exited": true,
+                "exit_code": 0,
+                "outcome": "guest_shutdown_observed",
+                "forced": false,
+                "root_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175011111111111",
+                  "filesystem_bytes": 2147483648,
+                  "block_size": 4096,
+                  "superblock_sha256": "ee25deffc7ecac61aea60d60c958a7f87370a5241a8958fab2c064af2fa4a79d",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                },
+                "data_filesystem": {
+                  "version": 1,
+                  "scope": "ext4_superblock_clean_v1",
+                  "uuid": "63511b6e600d45c2a175022222222222",
+                  "filesystem_bytes": 1073741824,
+                  "block_size": 4096,
+                  "superblock_sha256": "d6cb18390e00f8d44fa7e36c0a9e9c2678e2dc028de9e111b18abd3d57026be4",
+                  "cleanly_unmounted": true,
+                  "checksum_verified": true,
+                  "orphans_absent": true,
+                  "errors_absent": true
+                }
+              },
+              "runtime_profile": {
+                "version": 1,
+                "vcpus": 1,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "disk_mib": 3072,
+                "snapshot_mib": 3072,
+                "pids_max": 64
+              },
+              "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+              "command_sha256": "bc557787498430f732a4d6fd762d7b709cc0afbe21508dbe307edcf1c168e734",
+              "network_mode": "restricted_ipv4_egress",
+              "version": 1,
+              "scope": "persistent_linux_runtime",
+              "operation_id": "fb430d5d13f1045242b531729a438414",
+              "profile_sha256": "50971f4d2fb3d16d23cc935d4e550252b2be2a00c346bcc1aaadd25c7031dfc6",
+              "state": "stopped",
+              "guest_boot_id": "c2034bc0-8d68-48ea-b925-c144c73a227f",
+              "evidence": {
+                "cgroup_limits": {
+                  "cpu.max": "100000 100000",
+                  "memory.max": "1610612736",
+                  "pids.max": "64"
+                },
+                "network": {
+                  "tcp_443": true,
+                  "ipv6_denied": true,
+                  "mode": "restricted_ipv4_egress",
+                  "dns": true,
+                  "http": true,
+                  "private_denied": true,
+                  "metadata_denied": true,
+                  "gateway_denied": true,
+                  "other_port_denied": true,
+                  "spoofed_ip_denied": true,
+                  "spoofed_mac_denied": true,
+                  "counters": {
+                    "host_drops": 1,
+                    "inter_vm_drops": 1,
+                    "ip_spoof_drops": 1,
+                    "ipv6_drops": 12,
+                    "mac_spoof_drops": 4,
+                    "mac_spoof_ipv4_drops": 1,
+                    "other_drops": 1,
+                    "private_drops": 3
+                  }
+                },
+                "guest_ready": true,
+                "block_probe_verified": true,
+                "cleanup_verified": true,
+                "vm_state": "Running",
+                "guest_boot_id": "c2034bc0-8d68-48ea-b925-c144c73a227f",
+                "runtime_uid": 200003,
+                "seccomp_mode": 2,
+                "cgroup_verified": true,
+                "network_namespace_verified": true,
+                "chroot_verified": true
+              },
+              "started_at": "2026-11-14T02:49:41.022265424Z",
+              "stopped_at": "2026-11-14T02:50:25.483712211Z"
+            }
+          }
+        ],
+        "positive": {
+          "machine_generation": 1,
+          "proof": {
+            "version": 1,
+            "stop_operation_id": "7ab32979f06da3223f985b730f5f10fa",
+            "start_operation_id": "fb430d5d13f1045242b531729a438414",
+            "start_command_sha256": "bc557787498430f732a4d6fd762d7b709cc0afbe21508dbe307edcf1c168e734",
+            "guest_boot_id": "c2034bc0-8d68-48ea-b925-c144c73a227f",
+            "agent_epoch": "9c35bcc591125d0fcb2b72ec09915bfa",
+            "request_sha256": "65dc3098c20975cfa1d5e4dba8ae28fb31dc5a5392e67848a292929b7255c4e7",
+            "guest_accepted": true,
+            "guest_drained": true,
+            "guest_synced": true,
+            "process_exited": true,
+            "exit_code": 0,
+            "outcome": "guest_shutdown_observed",
+            "forced": false,
+            "root_filesystem": {
+              "version": 1,
+              "scope": "ext4_superblock_clean_v1",
+              "uuid": "63511b6e600d45c2a175011111111111",
+              "filesystem_bytes": 2147483648,
+              "block_size": 4096,
+              "superblock_sha256": "ee25deffc7ecac61aea60d60c958a7f87370a5241a8958fab2c064af2fa4a79d",
+              "cleanly_unmounted": true,
+              "checksum_verified": true,
+              "orphans_absent": true,
+              "errors_absent": true
+            },
+            "data_filesystem": {
+              "version": 1,
+              "scope": "ext4_superblock_clean_v1",
+              "uuid": "63511b6e600d45c2a175022222222222",
+              "filesystem_bytes": 1073741824,
+              "block_size": 4096,
+              "superblock_sha256": "d6cb18390e00f8d44fa7e36c0a9e9c2678e2dc028de9e111b18abd3d57026be4",
+              "cleanly_unmounted": true,
+              "checksum_verified": true,
+              "orphans_absent": true,
+              "errors_absent": true
+            }
+          },
+          "stop_completed": true,
+          "prepared": {
+            "version": 1,
+            "scope": "persistent_linux_ownership",
+            "operation_id": "fb430d5d13f1045242b531729a438414",
+            "command_sha256": "bc557787498430f732a4d6fd762d7b709cc0afbe21508dbe307edcf1c168e734",
+            "profile_sha256": "50971f4d2fb3d16d23cc935d4e550252b2be2a00c346bcc1aaadd25c7031dfc6",
+            "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+            "network_mode": "restricted_ipv4_egress",
+            "network_claim_sha256": "3d30651b845c76a9ea4269f64710e4f40c3b80fd9f493c8520db238cb6e9ef19",
+            "runtime_uid": 200003,
+            "runtime_gid": 200003,
+            "boot_id": "7d7469d6-251e-4d28-b263-fa7e5bc3a5a3",
+            "helper": {
+              "pid": 7024,
+              "start_ticks": 429175
+            },
+            "work": {
+              "device": 64784,
+              "inode": 80661164
+            },
+            "jail": {
+              "device": 64784,
+              "inode": 80661167
+            },
+            "root_disk": {
+              "device": 64784,
+              "inode": 80673194
+            },
+            "data_disk": {
+              "device": 64784,
+              "inode": 80673195
+            },
+            "cgroup": {
+              "device": 28,
+              "inode": 7459
+            },
+            "namespace": {
+              "device": 4,
+              "inode": 4026532525
+            },
+            "root_size": 2147483648,
+            "data_size": 1073741824,
+            "prepared_at_utc": "2026-11-14T02:49:41.167592423Z"
+          }
+        }
+      },
+      "snapshot_id": "87f445d1d152e2405deb5cf20bd897ab",
+      "manifest": {
+        "version": 1,
+        "command": {
+          "version": 1,
+          "action": "create",
+          "operation_id": "6aa033e66c798e7a88904127d576e982",
+          "snapshot_id": "87f445d1d152e2405deb5cf20bd897ab",
+          "project_id": "25970381f235771428c773fca5720d7d",
+          "source_machine_id": "f8c08b9715635deaa4d16c7343fa17ee",
+          "source_generation": 1,
+          "source_assignment_id": "5a1e6f3e0ed5dc9e4e70a0215f550b32",
+          "source_assignment_epoch": 1,
+          "source_start_operation_id": "d6b005f99b205207f62d8e53d53807cb",
+          "source_start_command_sha256": "456b64d6903ba6b209a514f5ab69174e42cdc5e0ac6ac7d69f58c28e47f4377b",
+          "disk_owner_operation_id": "d6b005f99b205207f62d8e53d53807cb",
+          "source_node_id": "ff010a77b84749baf798f8bc57047ca3",
+          "source_node_generation_sha256": "cae8340509c2fe9fdcf6ff74b4e4013aad60ce49a6f19ef99d7872eb26b9aa08",
+          "stop_operation_id": "c3c3cc356be01abb8ba019b75a24c91d",
+          "shutdown_evidence_sha256": "159ee6fe94886c6e43b43f3d314d4310f9f901e93bf52ddb7164c4c7e662e664",
+          "qualified_profile_sha256": "9316fcd74322afd61d34404cf09250347d4f16597a26eda269d52ea33e890c1a",
+          "artifact_policy_id": "22283817617241a07df6f36a9a3b2dc6",
+          "initrd_sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+          "kernel_sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+          "rootfs_sha256": "e8fd83c725e61675fcc4d76cc3b72b3203031531d1a4ecbe91270fd7c4404506",
+          "data_disk_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+          "runtime_profile": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 1024,
+            "overhead_mib": 512,
+            "disk_mib": 3072,
+            "snapshot_mib": 3072,
+            "pids_max": 64
+          },
+          "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+          "issued_at": "2026-11-14T02:24:57.519065Z"
+        },
+        "consistency": "offline",
+        "durability": "local_ready",
+        "root": {
+          "bytes": 2147483648,
+          "sha256": "9f2c7dba13ecdd344a08b13e229592abdbb47bad83f89ba9aafc68b3c01a4404"
+        },
+        "data": {
+          "bytes": 1073741824,
+          "sha256": "821c2843524124a13db97cf71360c819e3026b858322a15a12627608efaa5f9b"
+        },
+        "created_at": "2026-11-14T02:25:00.828634289Z"
+      },
+      "manifest_sha256": "769b3c01086cf9d2c9d2bd28928cb2cf0f8e0aaeaef4746b8716c66e1be10fc1",
+      "capture_replay": true,
+      "publication": {
+        "completed": true,
+        "stage": "released",
+        "backend_scope": "local",
+        "off_host": false,
+        "worker_interruption_tested": false,
+        "publication_id": "81aa2be5c2c2b12c0f846756770b175e",
+        "operation_id": "998ec3bb9b0083505902e842b2759918",
+        "source_manifest_sha256": "769b3c01086cf9d2c9d2bd28928cb2cf0f8e0aaeaef4746b8716c66e1be10fc1",
+        "backend": {
+          "id": "local-lab-service-split-4a246294929b",
+          "config_sha256": "4f82d6a20ab7a1d97c0071d3b53c3dbc053fdb2dae117f447a8d7f9c7e811d13",
+          "scope": "local"
+        },
+        "remote_mib": 3072,
+        "staging_mib": 40,
+        "admission_replayed": true,
+        "transfer_reference_exclusion": true,
+        "admission_holds_verified": true,
+        "exact_identity_recovered": true,
+        "source_reference_released": true,
+        "staging_released": true,
+        "remote_charge_retained": false,
+        "remote_reconstruction_verified": true,
+        "verification_record": "/opt/agents-cloud-lab/service-split-4a246294929b/publication-verification.json",
+        "remote_charge_released_by_disposable_fixture": true,
+        "reconstruction": {
+          "boot_tested": false,
+          "cleanup_completed": true,
+          "completed": true,
+          "exact_objects_deleted": 41,
+          "full_disk_hashes_verified": true,
+          "manifest_sha256": "84bdc5a3240844a6d267c8af179bb675020094a5b49ece7c1df6c0e9d6dfba44",
+          "off_host": false,
+          "publication_id": "81aa2be5c2c2b12c0f846756770b175e",
+          "scratch_removed": true,
+          "remote_charge_released_by_disposable_fixture": true
+        }
+      },
+      "source_diverged": true,
+      "restored_machine_id": "0936c590ae02c963419265a66ad7fd18",
+      "restore_reference_exclusion": true,
+      "identity_before_guest_agent": true,
+      "fresh_os_and_ssh_identity": true,
+      "old_pair_restored": true,
+      "source_divergence_preserved_after_restore": true,
+      "cold_restart_identity_stable": true,
+      "snapshot_charge_survived_source_delete": true,
+      "managed_publication_restore": {
+        "completed": true,
+        "stage": "complete",
+        "publication_id": "81aa2be5c2c2b12c0f846756770b175e",
+        "source_machine_deleted": true,
+        "local_snapshot_deleted": true,
+        "prior_local_restore_deleted": true,
+        "off_host": false,
+        "machine_id": "df6a0364bea46f2203865b152e9d4d78",
+        "operation_id": "fb430d5d13f1045242b531729a438414",
+        "initial_import_staging_and_reference_held": true,
+        "admission_replay": true,
+        "fresh_os_and_ssh_identity": true,
+        "identity_before_guest_agent": true,
+        "captured_pair_restored": true,
+        "publication_manifest_sha256": "84bdc5a3240844a6d267c8af179bb675020094a5b49ece7c1df6c0e9d6dfba44",
+        "cold_restart_identity_stable": true,
+        "cold_restart_reimported": false,
+        "machine_deleted": true,
+        "import_reference_released": true,
+        "remote_charge_retained": true
+      },
+      "all_machines_deleted": true,
+      "snapshot_deleted": true,
+      "all_reservations_released": true,
+      "local_machine_snapshot_reservations_released": true,
+      "publication_remote_charge_retained": false,
+      "disposable_remote_objects_deleted": true
+    },
+    "peer_preserved_after": [
+      "snapshot_source_clean_stop",
+      "snapshot_restore",
+      "source_verified_after_restore",
+      "managed_publication_restore",
+      "managed_publication_restore_cold_restart",
+      "managed_publication_restore_deleted"
+    ],
+    "source_images_unchanged": true,
+    "reservations_released": true,
+    "local_machine_snapshot_reservations_released": true,
+    "publication_remote_charge_retained": false,
+    "deleted": true
+  },
+  "generation_metrics": {
+    "scope": "installed-helper process aggregate deltas around linux product fixture; logical bytes and wall time, not physical I/O or performance qualification",
+    "completed": false,
+    "before": {
+      "helper_identity": {
+        "pid": 6948,
+        "start_ticks": 429144,
+        "executable_sha256": "7036edbdc42140647e2a70513306ae744ccefb79abc910be08e026a02d2fa156",
+        "mount_namespace": "mnt:[4026531841]",
+        "boot_id": "7d7469d6-251e-4d28-b263-fa7e5bc3a5a3"
+      },
+      "metrics": {
+        "scope": "process_lifetime_fresh_generation_validation",
+        "operation_labels": [
+          "observation",
+          "export",
+          "import",
+          "other"
+        ],
+        "artifact_role_labels": [
+          "firecracker",
+          "jailer",
+          "kernel",
+          "rootfs",
+          "data",
+          "initrd",
+          "helper"
+        ],
+        "outcome_labels": [
+          "success",
+          "error",
+          "canceled",
+          "deadline"
+        ],
+        "duration_bucket_upper_nanoseconds": [
+          1000000,
+          10000000,
+          100000000,
+          1000000000,
+          10000000000,
+          60000000000,
+          600000000000
+        ],
+        "measurement": {
+          "version": 1,
+          "operations": [
+            {
+              "count": 0,
+              "bytes": 0,
+              "nanoseconds": 0,
+              "outcomes": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "duration_buckets": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "cancellation_nanoseconds": 0,
+              "cancellation_samples": 0
+            },
+            {
+              "count": 0,
+              "bytes": 0,
+              "nanoseconds": 0,
+              "outcomes": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "duration_buckets": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "cancellation_nanoseconds": 0,
+              "cancellation_samples": 0
+            },
+            {
+              "count": 0,
+              "bytes": 0,
+              "nanoseconds": 0,
+              "outcomes": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "duration_buckets": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "cancellation_nanoseconds": 0,
+              "cancellation_samples": 0
+            },
+            {
+              "count": 0,
+              "bytes": 0,
+              "nanoseconds": 0,
+              "outcomes": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "duration_buckets": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "cancellation_nanoseconds": 0,
+              "cancellation_samples": 0
+            }
+          ],
+          "artifacts": [
+            [
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              }
+            ],
+            [
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              }
+            ],
+            [
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              }
+            ],
+            [
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              },
+              {
+                "count": 0,
+                "bytes": 0,
+                "nanoseconds": 0,
+                "outcomes": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "duration_buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "cancellation_nanoseconds": 0,
+                "cancellation_samples": 0
+              }
+            ]
+          ],
+          "active": 0,
+          "max_active": 0
+        }
+      },
+      "observed_unix_ns": 1794622876318443510,
+      "read_elapsed_ns": 36635276,
+      "reader_uid": 61002
+    }
+  },
+  "error": "Helper changed during generation measurement",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 1892.321311
+}

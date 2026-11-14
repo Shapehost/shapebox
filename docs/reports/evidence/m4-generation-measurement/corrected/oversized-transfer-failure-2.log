@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/tmp/m0-guest-recovery.py", line 7, in <module>
+    r=call({'execute':'guest-exec','arguments':{'path':'/bin/bash','arg':['-lc',command],'capture-output':True}})
+  File "/tmp/m0-guest-recovery.py", line 5, in call
+    if p.returncode:raise RuntimeError(p.stderr[:2000])
+RuntimeError: Connection to 192.168.50.141 closed by remote host.
+client_loop: send disconnect: Broken pipe

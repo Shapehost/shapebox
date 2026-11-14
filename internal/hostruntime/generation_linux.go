@@ -117,10 +117,14 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 		return g, e
 	}
 	// /proc/self/exe deliberately pins the running executable, even after a path replacement.
+	helperMetric := beginGenerationArtifact(generationArtifactContext(ctx, 6))
 	executable, e := generationRead("/proc/self/exe", 128<<20)
 	if e != nil {
+		helperMetric(int64(len(executable)), e)
 		return g, e
 	}
+	helperSHA := generationDigest(executable)
+	helperMetric(int64(len(executable)), nil)
 	var st unix.Stat_t
 	if e = unix.Lstat(p.Workspace, &st); e != nil {
 		return g, e
@@ -132,7 +136,7 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 	if e = unix.Statfs(p.Workspace, &fs); e != nil {
 		return g, e
 	}
-	g = HostGeneration{RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: generationDigest(executable), ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
+	g = HostGeneration{RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: helperSHA, ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
 	g.CgroupDevice, g.CgroupInode, e = verify(ctx, p)
 	if e != nil {
 		return HostGeneration{}, e

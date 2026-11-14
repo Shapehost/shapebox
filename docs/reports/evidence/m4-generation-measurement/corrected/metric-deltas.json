@@ -1,0 +1,769 @@
+{
+  "source_revision": "f3e12bc76f3eadf7beacb0a545168a0ef506cc8e",
+  "go_product_revision": "f08c0fd47e6f4ce75e61651a6565ed41f75063da",
+  "scope": "installed-helper aggregate deltas after intentional initial helper restart and before qualification through successful linux product completion; logical bytes and wall time, not physical I/O or performance qualification",
+  "helper_identity": {
+    "pid": 10737,
+    "start_ticks": 655921,
+    "executable_sha256": "7036edbdc42140647e2a70513306ae744ccefb79abc910be08e026a02d2fa156",
+    "mount_namespace": "mnt:[4026531841]",
+    "boot_id": "7d7469d6-251e-4d28-b263-fa7e5bc3a5a3"
+  },
+  "reader_uid": 61002,
+  "interval_seconds": 1882.920541743,
+  "total_fixture_seconds": 1889.454839,
+  "active_before": 0,
+  "active_after": 0,
+  "process_max_active_before": 0,
+  "process_max_active_after": 2,
+  "operations": {
+    "observation": {
+      "count": 56,
+      "bytes": 0,
+      "nanoseconds": 77269360204,
+      "outcomes": [
+        56,
+        0,
+        0,
+        0
+      ],
+      "duration_buckets": [
+        0,
+        0,
+        0,
+        0,
+        56,
+        0,
+        0,
+        0
+      ],
+      "cancellation_nanoseconds": 0,
+      "cancellation_samples": 0,
+      "artifacts": {
+        "firecracker": {
+          "count": 56,
+          "bytes": 197517824,
+          "nanoseconds": 93930343,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            56,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "jailer": {
+          "count": 56,
+          "bytes": 122150336,
+          "nanoseconds": 58026629,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            25,
+            31,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "kernel": {
+          "count": 56,
+          "bytes": 2479656256,
+          "nanoseconds": 1111058948,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            56,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "rootfs": {
+          "count": 56,
+          "bytes": 120259084288,
+          "nanoseconds": 50339184708,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            56,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "data": {
+          "count": 56,
+          "bytes": 60129542144,
+          "nanoseconds": 23794643578,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            56,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "initrd": {
+          "count": 56,
+          "bytes": 362299392,
+          "nanoseconds": 174125606,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            56,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "helper": {
+          "count": 56,
+          "bytes": 1015227584,
+          "nanoseconds": 953903753,
+          "outcomes": [
+            56,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            1,
+            55,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        }
+      },
+      "logical_bytes": 184565477824
+    },
+    "export": {
+      "count": 385,
+      "bytes": 0,
+      "nanoseconds": 522724271664,
+      "outcomes": [
+        385,
+        0,
+        0,
+        0
+      ],
+      "duration_buckets": [
+        0,
+        0,
+        0,
+        0,
+        385,
+        0,
+        0,
+        0
+      ],
+      "cancellation_nanoseconds": 0,
+      "cancellation_samples": 0,
+      "artifacts": {
+        "firecracker": {
+          "count": 385,
+          "bytes": 1357935040,
+          "nanoseconds": 636137050,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            385,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "jailer": {
+          "count": 385,
+          "bytes": 839783560,
+          "nanoseconds": 392832612,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            231,
+            154,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "kernel": {
+          "count": 385,
+          "bytes": 17047636760,
+          "nanoseconds": 7398994140,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            385,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "rootfs": {
+          "count": 385,
+          "bytes": 826781204480,
+          "nanoseconds": 338135712229,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            385,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "data": {
+          "count": 385,
+          "bytes": 413390602240,
+          "nanoseconds": 163551783995,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            385,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "initrd": {
+          "count": 385,
+          "bytes": 2490808320,
+          "nanoseconds": 1191131741,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            385,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "helper": {
+          "count": 385,
+          "bytes": 6979689640,
+          "nanoseconds": 6321078875,
+          "outcomes": [
+            385,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            385,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        }
+      },
+      "logical_bytes": 1268887660040
+    },
+    "import": {
+      "count": 386,
+      "bytes": 0,
+      "nanoseconds": 522824486661,
+      "outcomes": [
+        386,
+        0,
+        0,
+        0
+      ],
+      "duration_buckets": [
+        0,
+        0,
+        0,
+        0,
+        386,
+        0,
+        0,
+        0
+      ],
+      "cancellation_nanoseconds": 0,
+      "cancellation_samples": 0,
+      "artifacts": {
+        "firecracker": {
+          "count": 386,
+          "bytes": 1361462144,
+          "nanoseconds": 622700062,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            386,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "jailer": {
+          "count": 386,
+          "bytes": 841964816,
+          "nanoseconds": 389154676,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            277,
+            109,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "kernel": {
+          "count": 386,
+          "bytes": 17091916336,
+          "nanoseconds": 7328665121,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            386,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "rootfs": {
+          "count": 386,
+          "bytes": 828928688128,
+          "nanoseconds": 338579380991,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            386,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "data": {
+          "count": 386,
+          "bytes": 414464344064,
+          "nanoseconds": 164011815044,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            386,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "initrd": {
+          "count": 386,
+          "bytes": 2497277952,
+          "nanoseconds": 1198350916,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            386,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "helper": {
+          "count": 386,
+          "bytes": 6997818704,
+          "nanoseconds": 5562867705,
+          "outcomes": [
+            386,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            2,
+            384,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        }
+      },
+      "logical_bytes": 1272183472144
+    },
+    "other": {
+      "count": 74,
+      "bytes": 0,
+      "nanoseconds": 103673752393,
+      "outcomes": [
+        74,
+        0,
+        0,
+        0
+      ],
+      "duration_buckets": [
+        0,
+        0,
+        0,
+        0,
+        74,
+        0,
+        0,
+        0
+      ],
+      "cancellation_nanoseconds": 0,
+      "cancellation_samples": 0,
+      "artifacts": {
+        "firecracker": {
+          "count": 74,
+          "bytes": 261005696,
+          "nanoseconds": 130779082,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            74,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "jailer": {
+          "count": 74,
+          "bytes": 161412944,
+          "nanoseconds": 80950544,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            4,
+            70,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "kernel": {
+          "count": 74,
+          "bytes": 3276688624,
+          "nanoseconds": 1542123659,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            74,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "rootfs": {
+          "count": 74,
+          "bytes": 158913789952,
+          "nanoseconds": 68115433798,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            74,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "data": {
+          "count": 74,
+          "bytes": 79456894976,
+          "nanoseconds": 31420095822,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            0,
+            74,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "initrd": {
+          "count": 74,
+          "bytes": 478752768,
+          "nanoseconds": 228855126,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            74,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        },
+        "helper": {
+          "count": 74,
+          "bytes": 1341550736,
+          "nanoseconds": 1168149176,
+          "outcomes": [
+            74,
+            0,
+            0,
+            0
+          ],
+          "duration_buckets": [
+            0,
+            0,
+            74,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "cancellation_nanoseconds": 0,
+          "cancellation_samples": 0
+        }
+      },
+      "logical_bytes": 243890095696
+    }
+  }
+}

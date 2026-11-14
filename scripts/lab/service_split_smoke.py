@@ -45,6 +45,151 @@ def require_no_persistent_namespaces(path=Path('/run/netns')):
         os.close(descriptor)
 
 
+def validate_generation_metrics(raw):
+    require(len(raw) <= 65536, 'Generation metrics exceed bound')
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, 'Duplicate generation metric field')
+            result[key] = value
+        return result
+    value = json.loads(raw, object_pairs_hook=unique)
+    expected = {
+        'scope': 'process_lifetime_fresh_generation_validation',
+        'operation_labels': ['observation', 'export', 'import', 'other'],
+        'artifact_role_labels': ['firecracker', 'jailer', 'kernel', 'rootfs', 'data', 'initrd', 'helper'],
+        'outcome_labels': ['success', 'error', 'canceled', 'deadline'],
+        'duration_bucket_upper_nanoseconds': [1000000, 10000000, 100000000, 1000000000, 10000000000, 60000000000, 600000000000],
+    }
+    require(type(value) is dict and set(value) == set(expected) | {'measurement'}, 'Unknown generation metric fields')
+    for key, item in expected.items():
+        require(value[key] == item, 'Unknown generation metric labels or buckets')
+    measurement = value['measurement']
+    require(type(measurement) is dict and set(measurement) == {'version', 'operations', 'artifacts', 'active', 'max_active'} and type(measurement['version']) is int and measurement['version'] == 1, 'Invalid generation measurement schema')
+    def uint(item):
+        require(type(item) is int and 0 <= item < 2**64, 'Invalid generation metric counter')
+    for key in ('active', 'max_active'):
+        uint(measurement[key])
+    require(measurement['active'] <= measurement['max_active'], 'Invalid generation concurrency')
+    def metric(item):
+        require(type(item) is dict and set(item) == {'count', 'bytes', 'nanoseconds', 'outcomes', 'duration_buckets', 'cancellation_nanoseconds', 'cancellation_samples'}, 'Invalid generation metric shape')
+        for key in ('count', 'bytes', 'nanoseconds', 'cancellation_nanoseconds', 'cancellation_samples'):
+            uint(item[key])
+        for key, size in (('outcomes', 4), ('duration_buckets', 8)):
+            require(type(item[key]) is list and len(item[key]) == size, 'Invalid generation metric bucket count')
+            for count in item[key]:
+                uint(count)
+            require(sum(item[key]) == item['count'], 'Inconsistent generation metric count')
+        require(item['cancellation_samples'] <= item['count'], 'Invalid cancellation samples')
+    require(type(measurement['operations']) is list and len(measurement['operations']) == 4 and type(measurement['artifacts']) is list and len(measurement['artifacts']) == 4, 'Invalid operation cardinality')
+    for item in measurement['operations']:
+        metric(item)
+    for roles in measurement['artifacts']:
+        require(type(roles) is list and len(roles) == 7, 'Invalid artifact cardinality')
+        for item in roles:
+            metric(item)
+    return value
+
+
+def generation_helper_identity(expected_sha256):
+    pid = int(subprocess.check_output(['systemctl', 'show', 'agents-cloud-helper.service', '--property=MainPID', '--value'], text=True, timeout=5))
+    require(pid > 0, 'Generation measurement helper absent')
+    proc = Path('/proc') / str(pid)
+    def start_ticks():
+        raw = (proc / 'stat').read_text()
+        return int(raw[raw.rfind(')') + 2:].split()[19])
+    ticks = start_ticks()
+    fields = dict(line.split(':', 1) for line in (proc / 'status').read_text().splitlines() if ':' in line)
+    require(set(fields['Uid'].split()) == {'0'}, 'Generation measurement helper not root')
+    expected = Path('/opt/agents-cloud-services/releases') / expected_sha256 / 'node-agent'
+    require(os.readlink(proc / 'exe') == str(expected), 'Generation measurement helper executable changed')
+    digest = hashlib.sha256()
+    with (proc / 'exe').open('rb') as executable:
+        total = 0
+        for block in iter(lambda: executable.read(1 << 20), b''):
+            total += len(block)
+            require(total <= 128 << 20, 'Helper executable exceeds measurement bound')
+            digest.update(block)
+    require(digest.hexdigest() == expected_sha256 and start_ticks() == ticks, 'Generation measurement helper identity changed')
+    return {'pid': pid, 'start_ticks': ticks, 'executable_sha256': digest.hexdigest(), 'mount_namespace': os.readlink(proc / 'ns/mnt'), 'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+
+
+GENERATION_METRICS_CONNECT = """def connect_metrics(wait_initial):
+    deadline=time.monotonic()+10
+    while True:
+        client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        client.settimeout(max(.001,min(10,deadline-time.monotonic())) if wait_initial else 10)
+        try:
+            client.connect('/run/agents-cloud-helper/helper.sock')
+            client.settimeout(10)
+            return client
+        except OSError as error:
+            client.close()
+            if not wait_initial or error.errno not in (errno.ENOENT,errno.ECONNREFUSED):
+                raise
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise TimeoutError('helper initial connect deadline') from None
+            time.sleep(min(.05,remaining))
+"""
+
+
+def capture_generation_metrics(expected_sha256, baseline=None):
+    """Read existing counters as node UID, binding the same installed helper.
+
+    The caller captures after the fixture intentionally restarts its helper, before
+    qualification/runtime work, and after successful
+    completion, before helper cleanup. These aggregate deltas include concurrent
+    helper generation checks; logical read bytes are not physical disk I/O and
+    wall time is not isolated CPU hash time or a performance qualification.
+    """
+    # This fixed GET only reads aggregates. It never requests generation validation.
+    identity = generation_helper_identity(expected_sha256)
+    if baseline is not None:
+        require(identity == baseline['helper_identity'], 'Helper changed during generation measurement')
+    script = "import http.client,socket,sys,errno,time\n" + GENERATION_METRICS_CONNECT + "\nconnection=http.client.HTTPConnection('helper',timeout=10)\nconnection.sock=connect_metrics(" + str(baseline is None) + ")\n" + """connection.request('GET','/v1/linux-smoke/generation-metrics')
+response=connection.getresponse()
+body=response.read(65537)
+if response.status!=200 or len(body)>65536 or response.getheader('Cache-Control')!='no-store':sys.exit(2)
+sys.stdout.buffer.write(body)
+connection.close()
+"""
+    def demote():
+        os.setgroups([61002]); os.setgid(61002); os.setuid(61002)
+    started = time.monotonic_ns()
+    response = subprocess.run(['/usr/bin/python3', '-c', script], capture_output=True, timeout=25 if baseline is None else 15, preexec_fn=demote, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
+    require(response.returncode == 0, 'Allowed node UID could not read generation metrics')
+    metrics = validate_generation_metrics(response.stdout)
+    require(generation_helper_identity(expected_sha256) == identity, 'Helper changed while reading generation metrics')
+    if baseline is not None:
+        previous = baseline['metrics']['measurement']
+        current = metrics['measurement']
+        for old, new in zip(previous['operations'] + [item for roles in previous['artifacts'] for item in roles], current['operations'] + [item for roles in current['artifacts'] for item in roles]):
+            for key in old:
+                require(all(b >= a for a, b in zip(old[key], new[key])) if type(old[key]) is list else new[key] >= old[key], 'Generation counters decreased')
+        require(current['max_active'] >= previous['max_active'], 'Generation concurrency peak decreased')
+    return {'helper_identity': identity, 'metrics': metrics, 'observed_unix_ns': time.time_ns(), 'read_elapsed_ns': time.monotonic_ns() - started, 'reader_uid': 61002}
+
+
+class GenerationMetricsCapture:
+    """One baseline after the intentional restart, one same-process final read."""
+    def __init__(self, expected_sha256, evidence):
+        self.expected_sha256 = expected_sha256
+        self.evidence = evidence
+        self.started = False
+
+    def after_helper_restart(self):
+        require(not self.started, 'Generation baseline callback invoked twice')
+        self.started = True
+        self.evidence['before'] = capture_generation_metrics(self.expected_sha256)
+
+    def finish(self):
+        require(self.started and 'before' in self.evidence, 'Generation baseline callback missing or incomplete')
+        require(not self.evidence.get('completed'), 'Generation final capture invoked twice')
+        self.evidence['after'] = capture_generation_metrics(self.expected_sha256, self.evidence['before'])
+        self.evidence['completed'] = True
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime-smoke',action='store_true')
@@ -89,10 +234,13 @@ def main():
     parser.add_argument('--explicit-runtime-profile',action='store_true')
     parser.add_argument('--managed-forwarding-reboot', choices=('prepare','resume'))
     parser.add_argument('--checkpoint')
+    parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
+    if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
+    if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
+        if any(value for name,value in vars(options).items() if name not in ('generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
     if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash,options.terminal_node_crash,options.terminal_guest_crash,options.helper_crash_recovery,options.graceful_shutdown,options.paired_snapshots))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal, --terminal-gateway-crash --terminal-node-crash and --terminal-guest-crash and --helper-crash-recovery and --graceful-shutdown are mutually exclusive')
@@ -554,7 +702,13 @@ def main():
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort)
+            generation_capture=None
+            if options.generation_metrics:
+                result['generation_metrics']={'scope':'installed-helper aggregate deltas after intentional initial helper restart and before qualification through successful linux product completion; logical bytes and wall time, not physical I/O or performance qualification','completed':False}
+                generation_capture=GenerationMetricsCapture(result['binary_sha256']['node-agent'],result['generation_metrics'])
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None)
+            if options.generation_metrics:
+                generation_capture.finish()
             result['passed']=True
             return
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
