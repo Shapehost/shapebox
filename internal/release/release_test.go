@@ -341,3 +341,16 @@ func TestExtractionRefusesSymlinkDestinationAndUnsafeParent(t *testing.T) {
 		t.Fatal("writable ancestor accepted")
 	}
 }
+
+func TestCanonicalSemVerBuildMetadataArchive(t *testing.T) {
+	f := releaseFixture(t, nil)
+	f.m.Version = "v1.2.3+lab.1"
+	f.m.Archive.Name = "agents-cloud-v1.2.3+lab.1-linux-amd64.tar.gz"
+	if _, err := Canonical(f.m); err != nil {
+		t.Fatal("valid SemVer archive rejected", err)
+	}
+	f.m.Archive.Name = "../agents-cloud-v1.2.3+lab.1-linux-amd64.tar.gz"
+	if _, err := Canonical(f.m); err == nil {
+		t.Fatal("metadata archive traversal accepted")
+	}
+}
