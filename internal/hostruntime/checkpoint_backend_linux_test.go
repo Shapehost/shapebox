@@ -179,6 +179,9 @@ func TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream(t *testing.T) {
 		pass                 bool
 	}{
 		{"normal-firecracker", "Firecracker v1.16.0", "[anonymous-instance:main] Firecracker exiting successfully. exit_code=0", true},
+		{"actual-firecracker-stdout", "Firecracker v1.16.0\n\n2026-11-14T19:51:40.143619702 [anonymous-instance:main] Firecracker exiting successfully. exit_code=0", "", true},
+		{"unexpected-stdout-tail", "Firecracker v1.16.0\nunrecognized diagnostic", "", false},
+		{"failed-exit-tail", "Firecracker v1.16.0\n2026-11-14T19:51:40.143619702 [anonymous-instance:main] Firecracker exiting successfully. exit_code=1", "", false},
 		{"stderr-is-not-version", "unexpected", "Firecracker v1.16.0", false},
 		{"stdout-overflow", strings.Repeat("x", 1025), "", false},
 		{"stderr-overflow", "Firecracker v1.16.0", strings.Repeat("x", 1025), false},
@@ -210,5 +213,21 @@ func TestCheckpointVersionBufferDoesNotExposeBypass(t *testing.T) {
 	n, e := io.Copy(&output, strings.NewReader(strings.Repeat("x", 1025)))
 	if e == nil || n != 0 || output.String() != "" {
 		t.Fatalf("unbounded copy accepted: %d %v", n, e)
+	}
+}
+
+func TestCheckpointVersionDiagnosticIsFirecrackerOnly(t *testing.T) {
+	tail := "\n2026-11-14T19:51:40.143619702 [anonymous-instance:main] Firecracker exiting successfully. exit_code=0"
+	for _, raw := range []string{"Jailer v1.16.0" + tail, "Firecracker v1.15.0" + tail, "Firecracker v1.16.0" + tail + tail} {
+		name := "Firecracker"
+		if strings.HasPrefix(raw, "Jailer") {
+			name = "Jailer"
+		}
+		if _, e := checkpointVersionOutput(name, raw); e == nil {
+			t.Fatal("unexpected version or diagnostic accepted")
+		}
+	}
+	if v, e := checkpointVersionOutput("Jailer", "\nJailer v1.16.0\n"); e != nil || v != "Jailer v1.16.0" {
+		t.Fatal(v, e)
 	}
 }

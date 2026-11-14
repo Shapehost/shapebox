@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -344,11 +345,7 @@ func checkpointBinaryVersion(ctx context.Context, a Artifact, name string) (stri
 	if e = cmd.Run(); e != nil {
 		return "", e
 	}
-	v := strings.TrimSpace(stdout.String())
-	if v != name+" v1.16.0" {
-		return "", ErrRecoveryRequired
-	}
-	return v, nil
+	return checkpointVersionOutput(name, stdout.String())
 }
 
 type checkpointVersionBuffer struct{ buffer bytes.Buffer }
@@ -532,4 +529,22 @@ func loadCheckpointPaused(ctx context.Context, client checkpointLoader, verify f
 		return e
 	}
 	return client.Resume(ctx)
+}
+
+var checkpointFirecrackerExit = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9} \[anonymous-instance:main\] Firecracker exiting successfully\. exit_code=0$`)
+
+func checkpointVersionOutput(name, output string) (string, error) {
+	expected := name + " v1.16.0"
+	text := strings.TrimSpace(output)
+	if text == expected {
+		return expected, nil
+	}
+	if name != "Firecracker" {
+		return "", ErrRecoveryRequired
+	}
+	first, tail, ok := strings.Cut(text, "\n")
+	if !ok || first != expected || !checkpointFirecrackerExit.MatchString(strings.TrimSpace(tail)) {
+		return "", ErrRecoveryRequired
+	}
+	return expected, nil
 }
