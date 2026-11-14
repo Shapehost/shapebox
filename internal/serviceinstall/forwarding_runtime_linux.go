@@ -134,6 +134,11 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					}
 				}
 				return filepath.SkipDir
+			case "persistent-shutdown":
+				if e := hostruntime.VerifyCompletedShutdownHistory(ctx, filepath.Dir(path)); e != nil {
+					return e
+				}
+				return filepath.SkipDir
 			case "persistent-lineage":
 				if e := hostruntime.VerifyDeletedRestartHistory(ctx, filepath.Dir(path)); e != nil {
 					return e

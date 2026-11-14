@@ -113,3 +113,27 @@ func TestForwardingDrainDoesNotSkipUnfinishedModernLineage(t *testing.T) {
 		t.Fatal("unfinished modern lineage skipped")
 	}
 }
+
+func TestForwardingDrainDoesNotSkipUnfinishedShutdown(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned /run fixture required")
+	}
+	dir, e := os.MkdirTemp("/run", "agents-cloud-shutdown-drain-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(dir)
+	shutdown := filepath.Join(dir, "persistent-shutdown")
+	if e = os.Mkdir(shutdown, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = drainedWorkspace(context.Background(), dir); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(shutdown, strings.Repeat("a", 32)+".intent.json"), []byte(`{}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = drainedWorkspace(context.Background(), dir); e == nil {
+		t.Fatal("unfinished shutdown skipped")
+	}
+}
