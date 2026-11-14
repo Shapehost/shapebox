@@ -237,6 +237,30 @@ def forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,cleanup
     return verified
 
 
+def cleanup_preview_after_forwarding_failure(stop, service_log, hosts_guard, result):
+    """Attempt exact host restoration even when process stop or log close fails."""
+    try:
+        stop()
+    except BaseException:
+        result['preview_gateway_stop_failed']=True
+    finally:
+        try:
+            if service_log is not None:
+                service_log.close()
+        except BaseException:
+            result['preview_gateway_log_close_failed']=True
+        finally:
+            if hosts_guard is not None:
+                try:
+                    hosts_guard.close()
+                    if not hosts_guard.restored:
+                        result['preview_hosts_restore_failed']=True
+                except BaseException:
+                    result['preview_hosts_restore_failed']=True
+                finally:
+                    result['preview_hosts']=hosts_guard.evidence
+
+
 def configure_execution_signer(options,work,config,run):
     """All runtime candidates require the same fresh protected signing input."""
     if not (options.persistent_runtime or options.linux_product_candidate or options.desktop_candidate):
@@ -1776,14 +1800,7 @@ def main():
                 from desktop_fixture import cleanup_forwarding as before_cleanup
             try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
             except BaseException as cleanup_error:
-                stop()
-                if service_log:service_log.close()
-                if hosts_guard is not None:
-                    try:
-                        hosts_guard.close()
-                    except BaseException:
-                        result['preview_hosts_restore_failed']=True
-                    result['preview_hosts']=hosts_guard.evidence
+                cleanup_preview_after_forwarding_failure(stop,service_log,hosts_guard,result)
                 result.update(passed=False,cleanup_verified=False,retained_for_recovery=True,cleanup_error=str(cleanup_error))
                 (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
                 raise
