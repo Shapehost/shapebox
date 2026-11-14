@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Opt-in CP-only seeded-schema acceptance. No node, helper or runtime operations.
 import assert from 'node:assert/strict';
-import {readFile,writeFile,lstat,mkdir,rename} from 'node:fs/promises';
+import {readFile,writeFile,lstat,mkdir,rename,rm} from 'node:fs/promises';
 import {resolve,dirname,join,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
@@ -18,7 +18,8 @@ export async function main(args){
  for(const key of ['ca_file','control_file','control_result_file','completion_file'])assert(dirname(h[key])===dirname(handoff)&&isAbsolute(h[key]),'fixture path outside private handoff');await privatePath(h.ca_file);
  assert(isAbsolute(options['--vmctl']),'absolute vmctl path required');
  const {chromium}=await loadBrowser(options['--playwright']);const browser=await chromium.launch({headless:true});
- const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',desktop:false,mobile:false,api:false,cli:false,stale_actions:false,completed:false};
+ let ownedCLIState=null;
+ const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,completed:false};
  try{
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1440,height:900}});const page=await context.newPage();page.setDefaultTimeout(15000);
  async function login(email){await page.goto(h.origin+'/login');await page.locator('#email').fill(email);await page.locator('#password').fill(h.password);await page.locator('#submit').click();await page.locator('#workspace').waitFor({state:'visible'});await page.locator('#password').evaluate(input=>input.value='');}
@@ -29,7 +30,7 @@ export async function main(args){
  let v=(await api(base+'/snapshot-recovery')).value;
  assert.equal(snapshot(v,ids.ready_snapshot).local_reserved_mib,256);assert.equal(snapshot(v,ids.deleted_snapshot).local_available,false);assert.equal(snapshot(v,ids.deleted_snapshot).local_reserved_mib,0);assert.equal(snapshot(v,ids.held_snapshot).actions.delete.eligible,false);
  const released=publication(v,ids.released_publication);assert.equal(released.publication.state,'released');assert.equal(released.remote_reserved_mib,256);assert.equal(released.staging_reserved_mib,0);assert.equal(released.source_reference_held,false);assert.equal(released.off_host_durable,false);
- assert.equal(publication(v,ids.cleanup_publication).source_reference_held,true);report.api=true;
+ const cleanup=publication(v,ids.cleanup_publication);assert.equal(cleanup.source_reference_held,false);assert.equal(cleanup.remote_reserved_mib,256);assert.equal(cleanup.staging_reserved_mib,0);assert.equal(cleanup.publication.remote_cleanup_required,true);report.api=true;
  const row=id=>page.locator('#recovery-list li').filter({has:page.locator('strong',{hasText:id})});
  assert.match(await row(ids.released_publication).innerText(),/Verified; source export released/);assert.match(await row(ids.released_publication).innerText(),/256 MiB/);assert(await row(ids.held_snapshot).getByRole('button',{name:'Delete',exact:true}).isDisabled());
  assert.equal(await page.locator('#machine-template img').count(),0);assert.match(await page.locator('#machine-template').textContent(),/<img src=x onerror=alert\(1\)>/);
@@ -37,7 +38,7 @@ export async function main(args){
  await page.screenshot({path:join(output,'desktop.png'),fullPage:true});report.desktop=true;
  await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');await row(ids.released_publication).scrollIntoViewIfNeeded();await page.screenshot({path:join(output,'mobile.png'),fullPage:true});report.mobile=true;await page.setViewportSize({width:1440,height:900});
  // Keep CLI credentials in stdin and owner-only client state; never log output.
- const state=join(output,'cli-state');await mkdir(state,{mode:0o700});
+ const state=join(output,'cli-state');await mkdir(state,{mode:0o700});ownedCLIState=state;
  const flags=['--origin',h.origin,'--ca-file',h.ca_file,'--state-dir',state];
  function cli(command,extra=[],input){const r=spawnSync(options['--vmctl'],['user',command,...flags,...extra],{input,encoding:'utf8',timeout:30000,maxBuffer:2<<20});assert.equal(r.status,0,'CLI command failed (private output suppressed)');return r.stdout;}
  cli('login',['--email',h.email,'--password-stdin'],h.password+'\n');const human=cli('snapshot-recovery',['--project',h.project_id]);assert.match(human,/verified; source export released/);assert.match(human,/off-host durability NOT qualified/);const json=JSON.parse(cli('snapshot-recovery',['--project',h.project_id,'--json']));for(const category of ['snapshots','publications','restores'])assert.deepEqual(json[category],v[category]);assert.equal(json.project_id,v.project_id);cli('logout');report.cli=true;
@@ -57,6 +58,6 @@ export async function main(args){
  for(const email of [h.viewer_email,h.foreign_email]){const loggedOut=page.waitForEvent('load');await page.locator('#logout').click();await loggedOut;await login(email);assert.equal((await api(base+'/snapshot-recovery')).status,403);assert.equal(await page.locator('#recovery-list li').count(),0);}
  await context.close();report.completed=true;
  await writeFile(join(output,'result.json'),JSON.stringify(report,null,2),{mode:0o600,flag:'wx'});await writeFile(h.completion_file,JSON.stringify(report),{mode:0o600,flag:'wx'});console.log('Seeded control-plane desktop/mobile/API/CLI checks completed.');
- }finally{await browser.close();}
+ }finally{try{await browser.close();}finally{if(ownedCLIState)await rm(ownedCLIState,{recursive:true,force:false});}}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main(process.argv.slice(2)).catch(()=>{console.error('Snapshot recovery acceptance failed; no completion receipt written. Private error details suppressed.');process.exitCode=1;});
