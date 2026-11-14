@@ -2,6 +2,9 @@
 services:
   initialize:
     platform: linux/amd64
+    environment:
+      GOMEMLIMIT: 64MiB
+      GOMAXPROCS: "1"
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "0:0"
@@ -40,6 +43,9 @@ services:
 
   control-plane:
     platform: linux/amd64
+    environment:
+      GOMEMLIMIT: 192MiB
+      GOMAXPROCS: "1"
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     user: "61003:61003"
     command: ["--config", "/run/agents-cloud/config.json"]
@@ -60,6 +66,9 @@ services:
 
   bootstrap:
     platform: linux/amd64
+    environment:
+      GOMEMLIMIT: 96MiB
+      GOMAXPROCS: "1"
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "61003:61003"
