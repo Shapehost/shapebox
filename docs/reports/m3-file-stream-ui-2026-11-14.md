@@ -2,7 +2,8 @@
 
 The dashboard file-transfer source and isolated acceptance harness are implemented.
 Runtime attempt 1 at source `92ff0a9` failed its browser hold and normal cleanup.
-Browser acceptance remains open; maintenance recovery is pending. The earlier bounded CLI pass in PR #93 is separate
+Browser acceptance remains open. Separate maintenance recovery subsequently passed;
+the original normal-cleanup failure remains unchanged. The earlier bounded CLI pass in PR #93 is separate
 [evidence](m3-file-stream-transport-2026-11-14.md), not proof of this browser UI.
 
 ## Implemented behavior
@@ -22,15 +23,19 @@ unchanged. Source tests do not establish browser behavior or guest persistence.
 
 ## Source validation and delivery
 
-- Final source inventory: 852 files; manifest SHA-256
+- Initial delivered source inventory: 852 files; original delivery manifest SHA-256
   `72d0f495b7e32d2b4dd3aaa8f19ac1552d4036009e0e434d204e74637898db8c`.
+  The [archived normalized JSON](evidence/m3-file-stream-ui/source-manifest.json)
+  retains those initial entries; its serialized SHA-256 is
+  `0f4f5229de7cae96665064dca146bedddebc9e7850c95483a52e0088a429ec99`.
+  This is not a manifest for the later recovery source.
 - Delivered control-plane SHA-256:
   `9c50ff1f3dd323c326163e535dc6573377479a26ca2c8bf83ff61d0df0de49dd`.
 - JavaScript checks: 94 tests passed, including controller, wrapper and existing
   dashboard compatibility coverage.
 - Actual PostgreSQL enabled/disabled capability and authority/gateway tests
   passed in 4.975 seconds. Root retains `/tmp/file-stream-ui-pg-validation.txt`;
-  safe evidence archival is pending.
+  [safe validation evidence is archived](evidence/m3-file-stream-ui/pg-validation.txt).
 - Harness receipt and existing file-fixture checks: six tests passed; affected
   Python sources compiled and `git diff --check` passed.
 
@@ -52,8 +57,14 @@ allowance to 128 MiB without increasing the 64 MiB file limit. Five affected tes
 passed; the corrected source has no successful browser runtime qualification yet.
 
 Cleanup encountered legitimate expired guest-exec journals that the network
-recovery validator rejected. A narrow validation correction is in progress;
-maintenance recovery has not yet been confirmed. The original failure remains
+recovery validator rejected. Correction `7a7c245` was reviewed and passed the actual Linux serviceinstall
+checks in 1.046 seconds ([validation](evidence/m3-file-stream-ui/recovery-validation.txt)).
+Separate [maintenance cleanup](evidence/m3-file-stream-ui/maintenance-cleanup.txt)
+then passed with recovery binary SHA-256
+`c723e80d07809fa7a19497c2fbfd099126653b81e4f8efb36701ff8cce5db4b2`: forwarding
+restored to 0, owned runtime/work/schema removed and current network preserved
+apart from the owned forwarding rollback. The [post-cleanup parent snapshot](evidence/m3-file-stream-ui/parent-after-cleanup.json)
+matched baseline containers, services and firewall. The original failure remains
 retained even if later recovery succeeds.
 
 The [parent snapshot after failure](evidence/m3-file-stream-ui/parent-after-attempt1.json)
@@ -88,8 +99,8 @@ No check is considered passed merely because its receipt field exists in source.
 
 ## Remaining gates
 
-Actual browser receipts, final runtime success and owned-fixture cleanup remain
-pending. The failed-attempt parent comparison passed as recorded above. M3-02 remains in progress. Broader fault/revocation cases, physical
+Actual browser receipts, final runtime success and normal combined cleanup remain
+pending. Maintenance recovery of the failed attempt passed separately. The failed-attempt parent comparison passed as recorded above. M3-02 remains in progress. Broader fault/revocation cases, physical
 retention enforcement, private file previews, independent-host/storage evidence
 and the complete M0–M7 exit gates remain open. No byte-offset resume, atomic
 filesystem snapshot, unlimited browser memory or independent durability is claimed.
