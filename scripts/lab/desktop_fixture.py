@@ -23,6 +23,32 @@ def browser_checks(phase):
     check(phase in ('initial','cold_restart'),'Invalid browser phase')
     return BROWSER_CHECKS | ({'lifecycle_stream_closed','stale_generation_refused'} if phase=='cold_restart' else {'reconnected_stream_active'})
 
+def forwarding_preflight():
+    """Refuse adoption before any fixture provisioning or network mutation."""
+    from managed_forwarding_reboot import DATA,UNIT_ROOT,UNITS,run
+    paths=(DATA/'service-network',UNIT_ROOT/UNITS[2])
+    check(not any(p.exists() or p.is_symlink() for p in paths),'Existing forwarding ownership must not be adopted')
+    state=run('systemctl','show',UNITS[2],'--property=LoadState','--value',check=False)
+    check(state.stdout.strip()==b'not-found','Existing forwarding service must not be adopted')
+
+
+def configure_forwarding(config):
+    config['managed_ipv4_forwarding']=True
+
+
+def record_forwarding(plan,work):
+    from managed_forwarding_reboot import private
+    before=plan['forwarding']['before']
+    check(isinstance(before,dict) and before.get('values',{}).get('ip_forward') in (0,1),'Missing forwarding baseline')
+    private(work/'forwarding-fixture-original.json',before)
+
+
+def cleanup_forwarding(context):
+    # Propagate failure: caller retains configuration and recovery journals.
+    from managed_forwarding_reboot import before_cleanup
+    before_cleanup(context)
+
+
 def runtime_contract(trust):
     return {'trust_file':trust,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':2560,'disk_mib':12288},'qualification_reserve':{'vcpus':2,'memory_mib':2560,'disk_mib':12288}}
 

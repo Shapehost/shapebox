@@ -108,4 +108,48 @@ class DesktopSigningConfigurationTests(unittest.TestCase):
         configure_execution_signer(SimpleNamespace(persistent_runtime=False,linux_product_candidate=None,desktop_candidate=None),Path('/unused'),config,lambda *args:self.fail('unexpected signing input'))
         self.assertEqual(config,{})
 
+class DesktopForwardingTests(unittest.TestCase):
+    def test_explicit_policy_and_private_exact_zero_baseline(self):
+        config={};fixture.configure_forwarding(config)
+        self.assertEqual(config,{'managed_ipv4_forwarding':True})
+        before={'boot_id':'fixture','values':{'ip_forward':0,'eth0/forwarding':0}}
+        with tempfile.TemporaryDirectory() as directory:
+            work=Path(directory)
+            fixture.record_forwarding({'forwarding':{'before':before}},work)
+            record=work/'forwarding-fixture-original.json'
+            self.assertEqual(json.loads(record.read_text()),before)
+            self.assertEqual(record.stat().st_mode&0o777,0o600)
+            with self.assertRaises(FileExistsError):fixture.record_forwarding({'forwarding':{'before':before}},work)
+    def test_foreign_ownership_refused_before_service_probe(self):
+        import managed_forwarding_reboot as forwarding
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for kind in ('directory','broken-link'):
+                path=root/'service-network'
+                if kind=='directory':path.mkdir()
+                else:path.symlink_to(root/'missing')
+                with mock.patch.object(forwarding,'DATA',root),mock.patch.object(forwarding,'UNIT_ROOT',root),mock.patch.object(forwarding,'run') as run:
+                    with self.assertRaisesRegex(RuntimeError,'ownership'):fixture.forwarding_preflight()
+                    run.assert_not_called()
+                if kind=='directory':path.rmdir()
+                else:path.unlink()
+    def test_loaded_foreign_unit_refused_and_absence_accepted(self):
+        import managed_forwarding_reboot as forwarding
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            for state in (b'loaded',b'not-found'):
+                with mock.patch.object(forwarding,'DATA',Path(directory)),mock.patch.object(forwarding,'UNIT_ROOT',Path(directory)),mock.patch.object(forwarding,'run',return_value=SimpleNamespace(stdout=state)):
+                    if state==b'loaded':
+                        with self.assertRaisesRegex(RuntimeError,'service'):fixture.forwarding_preflight()
+                    else:fixture.forwarding_preflight()
+    def test_cleanup_delegates_exact_context_and_propagates_failure(self):
+        import managed_forwarding_reboot as forwarding
+        context={'work':Path('/private-fixture'),'plan':{'forwarding':{}}}
+        for error in (None,RuntimeError('rollback failed')):
+            with mock.patch.object(forwarding,'before_cleanup',side_effect=error) as recover:
+                if error:
+                    with self.assertRaisesRegex(RuntimeError,'rollback failed'):fixture.cleanup_forwarding(context)
+                else:fixture.cleanup_forwarding(context)
+                recover.assert_called_once_with(context)
+
 if __name__=='__main__':unittest.main()

@@ -363,6 +363,9 @@ def main():
     before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
                                  capture_output=True, timeout=10)
     require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
+    if options.desktop_candidate:
+        from desktop_fixture import forwarding_preflight
+        forwarding_preflight()
     deferred_cleanup=False
     forwarding_original=None
     applied = False
@@ -698,12 +701,18 @@ def main():
                 configure_installer(split_config)
             if options.snapshot_publication:split_config['publication']={'backend_file':str(work/'publication-backend.json')}
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
+        if options.desktop_candidate:
+            from desktop_fixture import configure_forwarding
+            configure_forwarding(split_config)
         private('installer.json',json.dumps(split_config))
         if options.managed_forwarding_reboot=='prepare':
             from managed_forwarding_reboot import establish_zero
             forwarding_original=establish_zero(dict(globals(),**locals()))
         command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
+        if options.desktop_candidate:
+            from desktop_fixture import record_forwarding
+            record_forwarding(plan,work)
         # A foreign fixed root must be rejected before recording or applying changes.
         foreign=Path('/etc/agents-cloud-services');foreign.mkdir(mode=0o700)
         sentinel=foreign/'foreign';sentinel.write_text('preserve this foreign installation')
@@ -775,8 +784,8 @@ def main():
         result['exact_helper_peer_uid_verified']=True
 
         # Qualification removes its transient interfaces before strict forwarding replay.
-        if options.auto_qualification:
-            deadline=time.monotonic()+40
+        if options.auto_qualification or options.desktop_candidate:
+            deadline=time.monotonic()+(180 if options.desktop_candidate else 40)
             while time.monotonic()<deadline:
                 current=json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
                 if current.get('qualification',{}).get('accepted'):break
@@ -1693,8 +1702,10 @@ def main():
             if retention_errors:result['retention_errors']=retention_errors
             (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
             print(json.dumps({'id':ident,'passed':False,'cleanup_verified':False,'retained_for_recovery':True}),flush=True)
-        if options.managed_forwarding_reboot=='prepare' and not deferred_cleanup:
+        if (options.managed_forwarding_reboot=='prepare' or options.desktop_candidate) and not deferred_cleanup:
             from managed_forwarding_reboot import before_cleanup
+            if options.desktop_candidate:
+                from desktop_fixture import cleanup_forwarding as before_cleanup
             try:before_cleanup(dict(globals(),**locals()))
             except BaseException as cleanup_error:
                 stop()
