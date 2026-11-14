@@ -171,7 +171,7 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     if replay:
         from file_stream_replay_fixture import run as run_replay
         progress['replay'] = {}
-        run_replay(work=work,vmctl=vmctl,replay_client=Path(vmctl).parent/'file-stream-replay-client',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['replay'],parent_deadline=parent_deadline)
+        run_replay(work=work,vmctl=vmctl,helper=Path(vmctl).parent/'file-stream-replay-client',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['replay'],parent_deadline=parent_deadline)
     code, stale = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'get','name':name,'size':0,'content_sha256':'','max_bytes':64<<20})
     check(code==202 and stale['transfer']['phase']=='pending_discovery' and stale['transfer']['discovery']['machine_generation']==machine['generation'], 'Old-generation admission not established')
     stale_id = stale['transfer']['id']
