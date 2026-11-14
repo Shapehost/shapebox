@@ -159,5 +159,12 @@
     "source_sha256": "f417d45065d169dbf808d4d44b7a994fd11a02f7969b850d493e5159d467563c",
     "archived_sha256": "b0b899203f808306a7704f22db55fa522680fb88e23fd1ba753e02ad9a0c4343",
     "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "vertical-attempt4-quarantine.json",
+    "source_basename": "vertical-attempt4-quarantine.log",
+    "source_sha256": "969f0d7d80cbe586bb2232b3d4491770fed82f33c0813a87f49df8cc1edf3506",
+    "archived_sha256": "2f74292fd3f4c317bd85d9e3130165a0b4e3c20850184ac2c25af639b34f4e80",
+    "kind": "safe lab-only quarantine summary; no runtime recovery or normal cleanup proof"
   }
 ]

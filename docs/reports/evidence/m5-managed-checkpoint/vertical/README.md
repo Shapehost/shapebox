@@ -7,3 +7,5 @@ Both attempts remain failed. Separate maintenance cleanup/network/teardown recei
 Attempt 4 has no terminal result. Its interruption receipt was captured while ACPI recovery was still pending; it is a historical observation, not the final recovery outcome. The report records the subsequently observed scoped reset. Its source inventory is retained. Parent snapshots contain only actual observed container/service/firewall fields; `parent-comparisons.json` recomputes equality for each named interval rather than copying older preservation booleans. All four archived interval comparisons match in those three fields.
 
 `vertical-build.log` is corrected Linux validation at source 024ae80; `shutdown-preflight-attempt1-vertical-build.log` preserves the prior failed fixture run. Neither substitutes for a normal installed end-to-end teardown pass. Attempt 5 remains pending.
+
+The attempt 4 quarantine summary records a manual lab-only move of owned installation paths. Runtime/work/schema and old holds remain retained; both runtime recovery and normal cleanup are explicitly false.
