@@ -34,7 +34,11 @@ Compose now requires explicit `AGENTS_PLATFORM` (`linux/amd64` or `linux/arm64`)
 
 The image labelled arm64 used Go1.27.3 but did not contain an arm64 executable. Its initial authenticated HTTP/2 dashboard worked, but a subsequent sequential login probe exited2 with `OOMKilled: false`. The observed fatal error was `receive on synctest channel from outside bubble`, involving `database/sql` `Tx.awaitDone`; TLS also reported an invalid client finished hash. Cause is not established. This preserves a distinct failed emulated attempt and does not qualify or establish a native-arm64 failure, nor prove that emulation caused the observed fault. No HTTP/2/TLS or password-hashing protection is bypassed as an acceptance substitute.
 
-The executor extracted ELF binaries from both `dev-arm64-af8` and the Go1.27.4 diagnostic image: `e_machine` was62 (x86_64), not183 (AArch64). The Dockerfile's `ARG TARGETARCH=amd64` default overrode automatic platform selection, while image metadata said arm64. The earlier native classification was invalid. The Dockerfile guard is being corrected; actual executable architecture must be verified independently of image metadata before any future native acceptance claim.
+The executor extracted ELF binaries from both `dev-arm64-af8` and the Go1.27.4 diagnostic image: `e_machine` was62 (x86_64), not183 (AArch64). The Dockerfile's `ARG TARGETARCH=amd64` default overrode automatic platform selection, while image metadata said arm64. The earlier native classification was invalid. Architecture correction `e98d9b6` adds exact ELF architecture guards for all three image executables. A fresh true-native build at that frozen source is underway; it is not an accepted native runtime yet. Actual executable architecture must be verified independently of image metadata before any native acceptance claim.
+
+## Initializer concurrency correction
+
+Reviewed correction `ef793f8` closes an initializer metadata race: it acquires the lock before checking whether the owned roots are empty and holds that lock throughout initialization. Deterministic concurrency race tests passed in 1.447s and vet passed. This source correction does not establish fresh native container/runtime acceptance; the final-source qualification remains pending.
 
 ## Evidence handling and remaining gates
 
