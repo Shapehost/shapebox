@@ -47,7 +47,7 @@ def records(stdout):
 
 
 def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
-        request, execute, sql, password, progress, parent_deadline):
+        request, execute, sql, password, progress, parent_deadline, faults=False):
     check(len(machines) == 2, 'Two running guests required')
     machine, peer = machines
     mid, peer_id = machine['id'], peer['id']
@@ -160,6 +160,10 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
     check(cancelled['phase']=='released' and cancelled['receipt']['state']=='released', 'Prepared transfer release not confirmed')
     check(execute(['/bin/sh','-c','test ! -e "$1" && printf absent','sh','/data/workspace/'+cancelled_name]).strip()=='absent', 'Canceled upload published a destination')
     progress.update(prepared_cancel_verified=True, cancel_id=cancelled_id, stage='awaiting_cold_restart')
+    if faults:
+        from file_stream_fault_fixture import run as run_faults
+        progress['faults'] = {}
+        run_faults(work=work,vmctl=vmctl,fault_client=Path(vmctl).parent/'file-stream-fault-client',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['faults'],parent_deadline=parent_deadline)
     code, stale = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'get','name':name,'size':0,'content_sha256':'','max_bytes':64<<20})
     check(code==202 and stale['transfer']['phase']=='pending_discovery' and stale['transfer']['discovery']['machine_generation']==machine['generation'], 'Old-generation admission not established')
     stale_id = stale['transfer']['id']

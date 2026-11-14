@@ -1,0 +1,2 @@
+ok  	github.com/ccycv/agents-cloud/scripts/lab/file-stream-fault-client	1.017s
+c5337542a6707683a9073cef993d76998ac5699ae6c3a0ee2e1c0f2c95d4cf4a  bin/file-stream-fault-client

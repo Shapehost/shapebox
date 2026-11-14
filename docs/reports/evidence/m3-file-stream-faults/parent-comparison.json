@@ -1,0 +1,6 @@
+{
+  "containers_equal": true,
+  "services_equal": true,
+  "firewall_sha256_equal": true,
+  "comparison_scope": "actual current before/after fields; historical embedded baseline flags ignored"
+}
