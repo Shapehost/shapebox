@@ -17,7 +17,8 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 check_sha() { [[ $(sha256sum -- "$1" | cut -d ' ' -f1) == "$2" ]] || fail "Pinned input mismatch: $1"; }
 private_dir() { [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' "$1") == 0:700 ]] || fail 'Unsafe builder directory'; }
 if [[ ${1:-} != --worker ]]; then
-  [[ $# == 1 ]] || fail 'Usage: build-linux-rootfs.sh STATIC_GUEST_AGENT'
+  [[ $# == 1 || ( $# == 2 && $2 == --preview ) ]] || fail 'Usage: build-linux-rootfs.sh STATIC_GUEST_AGENT [--preview]'
+  preview_mode=${2:-}
   for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query findmnt; do command -v "$tool" >/dev/null; done
   [[ -f $1 && ! -L $1 ]] || fail 'Guest agent must be a regular static executable'
   readelf -h "$1" | grep -q 'Advanced Micro Devices X86-64'
@@ -42,10 +43,11 @@ if [[ ${1:-} != --worker ]]; then
     -p PrivateMounts=yes -p MemoryMax=3G -p MemorySwapMax=0 -p CPUQuota=200% \
     -p TasksMax=256 -p RuntimeMaxSec=2400 -p KillMode=control-group \
     /usr/bin/unshare --mount --pid --fork --kill-child=SIGKILL --mount-proc \
-    /bin/bash "$run/build-script.sh" --worker "$run" "$host_mnt_ns" "$host_pid_ns"
+    /bin/bash "$run/build-script.sh" --worker "$run" "$host_mnt_ns" "$host_pid_ns" "$preview_mode"
 fi
-[[ $# == 4 && $2 == "$base"/candidate-* && $(dirname -- "$2") == "$base" ]] || fail 'Invalid worker path'
+[[ $# == 5 && ( $5 == "" || $5 == --preview ) && $2 == "$base"/candidate-* && $(dirname -- "$2") == "$base" ]] || fail 'Invalid worker path'
 run=$2
+preview_mode=$5
 private_dir "$base"; private_dir "$run"
 [[ $(readlink -f "$0") == "$run/build-script.sh" ]] || fail 'Worker must execute its isolated script copy'
 [[ $3 =~ ^mnt:\[[0-9]+\]$ && $4 =~ ^pid:\[[0-9]+\]$ ]] || fail 'Invalid original namespace identifiers'
@@ -256,6 +258,23 @@ WantedBy=multi-user.target
 FILESTREAMUNIT
 chmod 0644 "$root/etc/systemd/system/guest-file-stream.service"
 ln -s ../guest-file-stream.service "$root/etc/systemd/system/multi-user.target.wants/guest-file-stream.service"
+# Explicit candidate-only policy, never an implicit product port allowlist.
+if [[ $preview_mode == --preview ]]; then
+cat > "$root/etc/systemd/system/guest-preview.service" <<'PREVIEWUNIT'
+[Unit]
+Description=Agents Cloud declared private preview bridge
+After=local-fs.target
+[Service]
+ExecStart=/usr/local/bin/guest-agent --preview --preview-ports=8080
+Restart=on-failure
+RestartSec=1
+TimeoutStopSec=5s
+[Install]
+WantedBy=multi-user.target
+PREVIEWUNIT
+chmod 0644 "$root/etc/systemd/system/guest-preview.service"
+ln -s ../guest-preview.service "$root/etc/systemd/system/multi-user.target.wants/guest-preview.service"
+fi
 # Guest agent owns interface/DNS configuration; no competing daemon.
 for unit in systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service systemd-resolved.service NetworkManager.service; do
   ln -sf /dev/null "$root/etc/systemd/system/$unit"
@@ -278,10 +297,10 @@ mke2fs -q -t ext4 -F -b 4096 -I 256 -m 0 -U 63511b6e-600d-45c2-a175-022222222222
 python3 "$run/normalize-linux-ext4.py" "$run/root.ext4"
 python3 "$run/normalize-linux-ext4.py" "$run/data.ext4"
 sha256sum base.tar.gz ubuntu-SHA256SUMS ubuntu-SHA256SUMS.gpg guest-agent busybox build-script.sh normalize-linux-ext4.py root.ext4.normalization.json data.ext4.normalization.json packages.tsv requested-package-pins.txt apt-inputs.sha256 build-inputs.sha256 mke2fs-version.txt mke2fs-ldd.txt mke2fs-libraries.json mke2fs-libraries.sha256 mke2fs-host-packages.tsv root.ext4 data.ext4 > SHA256SUMS
-python3 - "$snapshot_url" "$base_url/$base_name" "$SOURCE_DATE_EPOCH" <<'PY'
+python3 - "$snapshot_url" "$base_url/$base_name" "$SOURCE_DATE_EPOCH" "$preview_mode" <<'PY'
 import hashlib,json,pathlib,sys
 hashes={p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in ('packages.tsv','guest-agent','busybox','build-script.sh','normalize-linux-ext4.py','root.ext4.normalization.json','data.ext4.normalization.json','requested-package-pins.txt','build-inputs.sha256','mke2fs-version.txt','mke2fs-ldd.txt','mke2fs-libraries.json','mke2fs-libraries.sha256','mke2fs-host-packages.tsv')}
-pathlib.Path('build-manifest.json').write_text(json.dumps({'version':1,'base_url':sys.argv[2],'snapshot_url':sys.argv[1],'source_date_epoch':int(sys.argv[3]),'root_bytes':2147483648,'data_bytes':1073741824,'inputs':hashes,'qualified':False,'reproducibility_verified':False},indent=2)+'\n')
+pathlib.Path('build-manifest.json').write_text(json.dumps({'version':1,'base_url':sys.argv[2],'snapshot_url':sys.argv[1],'source_date_epoch':int(sys.argv[3]),'root_bytes':2147483648,'data_bytes':1073741824,'inputs':hashes,'qualified':False,'reproducibility_verified':False,**({'preview_ports':[8080]} if sys.argv[4]=='--preview' else {})},indent=2)+'\n')
 PY
 printf '%s\n' 'UNQUALIFIED: boot, packages, HTTPS, persistence and cleanup require actual acceptance.' 'Reproducibility NOT established: compare two independent builds. Allocated ordinary inode times are normalized with pinned checksum-aware tools, readback, preserved-byte verification and clean filesystem checks.' > QUALIFICATION.txt
 printf 'Candidate images prepared at %s; nothing promoted.\n' "$run"
