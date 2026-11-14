@@ -47,7 +47,7 @@ def records(stdout):
 
 
 def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
-        request, execute, sql, password, progress, parent_deadline, faults=False):
+        request, execute, sql, password, progress, parent_deadline, faults=False, retention=False):
     check(len(machines) == 2, 'Two running guests required')
     machine, peer = machines
     mid, peer_id = machine['id'], peer['id']
@@ -164,6 +164,10 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
         from file_stream_fault_fixture import run as run_faults
         progress['faults'] = {}
         run_faults(work=work,vmctl=vmctl,fault_client=Path(vmctl).parent/'file-stream-fault-client',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['faults'],parent_deadline=parent_deadline)
+    if retention:
+        from file_stream_retention_fixture import run as run_retention
+        progress['retention'] = {}
+        run_retention(work=work,vmctl=vmctl,observer=Path(vmctl).parent/'file-stream-retention-observer',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['retention'],parent_deadline=parent_deadline,source_name=name)
     code, stale = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'get','name':name,'size':0,'content_sha256':'','max_bytes':64<<20})
     check(code==202 and stale['transfer']['phase']=='pending_discovery' and stale['transfer']['discovery']['machine_generation']==machine['generation'], 'Old-generation admission not established')
     stale_id = stale['transfer']['id']
