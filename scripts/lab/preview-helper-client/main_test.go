@@ -21,7 +21,7 @@ func TestProofRequestsAreExactAndPurposeBound(t *testing.T) {
 	}
 	i := guestpreview.Identity{Runtime: guestpreview.Runtime{ProjectID: strings.Repeat("1", 32), MachineID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), StartOperationID: strings.Repeat("4", 32), StartCommandSHA256: strings.Repeat("5", 64), NodeID: "node-1", NodeGenerationSHA256: strings.Repeat("6", 64), MachineGeneration: 1, AssignmentEpoch: 1}, Target: guestpreview.Target{Port: 8080, Protocol: guestpreview.ProtocolHTTP}, Epochs: guestpreview.Epochs{GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("7", 32)}, RouteID: strings.Repeat("8", 32), AttachmentID: strings.Repeat("9", 32)}
 	now := time.Now().UTC()
-	for _, mode := range []string{"http", "lease", "reject-port", "reject-epoch", "reject-start"} {
+	for _, mode := range []string{"http", "lease", "reject-port", "reject-epoch", "reject-start", "reject-stale"} {
 		w, e := prepare(input{Mode: mode, Identity: &i}, s, now)
 		if e != nil || executiongrant.VerifyPreviewOpen(s.PublicKey(), w.Grant, w.Open, now) != nil {
 			t.Fatal(mode, e)

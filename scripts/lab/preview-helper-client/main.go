@@ -143,7 +143,7 @@ func prepare(in input, s *executiongrant.Signer, now time.Time) (envelope, error
 	}
 	i := *in.Identity
 	switch in.Mode {
-	case "http", "lease":
+	case "http", "lease", "reject-stale":
 	case "reject-port":
 		i.Port = 8081
 	case "reject-epoch":
