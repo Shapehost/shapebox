@@ -1,0 +1,12 @@
+{
+  "fresh_fixture_paths_absent": true,
+  "ip_forward": 0,
+  "observation_kind": "root post-run inspection",
+  "owned_network_namespaces": [],
+  "parent_containers_preserved": true,
+  "parent_firewall_preserved": true,
+  "parent_services_preserved": true,
+  "quarantined_attempt4_runtime_and_work_retained": true,
+  "run": "service-split-eb73fe14e91e",
+  "service_units": "all three not-found and inactive"
+}

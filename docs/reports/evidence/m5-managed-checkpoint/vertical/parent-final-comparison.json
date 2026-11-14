@@ -1,0 +1,9 @@
+{
+  "before": "parent-before.json",
+  "after": "parent-final.json",
+  "equal": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  }
+}

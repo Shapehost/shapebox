@@ -166,5 +166,54 @@
     "source_sha256": "969f0d7d80cbe586bb2232b3d4491770fed82f33c0813a87f49df8cc1edf3506",
     "archived_sha256": "2f74292fd3f4c317bd85d9e3130165a0b4e3c20850184ac2c25af639b34f4e80",
     "kind": "safe lab-only quarantine summary; no runtime recovery or normal cleanup proof"
+  },
+  {
+    "file": "vertical-attempt5-result.json",
+    "source_basename": "vertical-attempt5-result.json",
+    "source_sha256": "b9c078b157bfea2dc361ae9750059a0c75cd2613dde5548d3a019c145804c2c6",
+    "archived_sha256": "760dbbe8f2668932485867cf972c9ec9a72123e892be6272c136a7705b0c22a4",
+    "kind": "curated final successful result"
+  },
+  {
+    "file": "vertical-attempt5-source-manifest.json",
+    "source_basename": "vertical-attempt5-source-manifest.json",
+    "source_sha256": "f7cda756dfdaecc768547ffa6618112baae4c52a962b87a086e9f60559c3af59",
+    "archived_sha256": "f7cda756dfdaecc768547ffa6618112baae4c52a962b87a086e9f60559c3af59",
+    "kind": "safe validation log or full source-file hash inventory"
+  },
+  {
+    "file": "vertical-attempt5-vertical-runtime-validation.log",
+    "source_basename": "vertical-attempt5-vertical-runtime-validation.log",
+    "source_sha256": "df21e4a95e5832dfdc14126d8a03aeaa8ed39142c4605488487f134573650c66",
+    "archived_sha256": "028653b04c48301f703b761debcd697d097049ba00fae72dce531983576c0270",
+    "kind": "safe validation log or full source-file hash inventory"
+  },
+  {
+    "file": "vertical-attempt5-vertical-build.log",
+    "source_basename": "vertical-attempt5-vertical-build.log",
+    "source_sha256": "094a878a79508d98d794db89c8d3f4fa982f07913d6a51946c639e038530aece",
+    "archived_sha256": "da7573f4e52fdaf078a8d8736bee579280b074884da665ccc8f1a3aba63f821c",
+    "kind": "safe validation log or full source-file hash inventory"
+  },
+  {
+    "file": "parent-final.json",
+    "source_basename": "managed-checkpoint-vertical-parent-final.json",
+    "source_sha256": "24a48fa6670154a228ff747c07a3ce6699d41638922d7a1ed7311ade43855fbb",
+    "archived_sha256": "8eb4e364368ab626f10673d8138c3b577161e94056eb3f9984e229450b430a75",
+    "kind": "curated actual final interval fields"
+  },
+  {
+    "file": "vertical-attempt5-final-observation.json",
+    "source_basename": "vertical-attempt5-final-observation.json",
+    "source_sha256": "d51ee64c4e9dead635306dd1207acb992054da94cb958dd17a38cb2e0b7bd80c",
+    "archived_sha256": "dba9c2d600240fbaf80010a110e8cf0455d9b2915d49341a25eba6a04885b918",
+    "kind": "safe final inspection or scoped local database cleanup receipt"
+  },
+  {
+    "file": "local-postgres-cleanup.json",
+    "source_basename": "local-postgres-cleanup.json",
+    "source_sha256": "170c2025fcf3638c1ea9270c5d4dae7a5c20702d8640657beefbdb7786bb79d5",
+    "archived_sha256": "075193e485b4a8843f38516354bf60afc2e3241ebcc0408a125e94f59a974c1f",
+    "kind": "safe final inspection or scoped local database cleanup receipt"
   }
 ]
