@@ -37,10 +37,11 @@ export class IdleUI {
     this.root.replaceChildren();
     this.root.append(this.node("h3", "Idle and wake policy"));
     this.note = this.node("p", "Loading policy…"); this.note.setAttribute("role", "status");
-    this.state = this.node("pre", "");
+    this.state = this.node("dl", "");
     this.root.append(this.note, this.state, this.button("Refresh policy", () => this.refresh()));
     if (!this.manage) return;
     this.controls = document.createElement("fieldset");
+    this.controls.append(this.node("p", "Use 0 to disable a limit. Idle limits must be 60–86,400 seconds; maximum running intervals must be 60–604,800 seconds."));
     this.idle = this.input("Idle seconds (0 disables)", 0, 86400);
     this.maximum = this.input("Maximum running interval seconds (0 disables)", 0, 604800);
     this.ttl = this.input("Keepalive seconds (30–300)", 60, 300); this.ttl.min = "30";
@@ -61,22 +62,37 @@ export class IdleUI {
     try {
       const state=await this.api(this.base+"/idle-policy");
       if(this.dead || serial!==this.serial)return;
-      this.state.textContent=JSON.stringify({
-        policy:state.policy,suspension_reason:state.suspension_reason||"none",
-        last_activity_at:state.last_activity_at,idle_deadline:state.idle_deadline,
-        max_runtime_deadline:state.max_runtime_deadline,wake_operation_id:state.wake_operation_id||null,
-        leases:state.leases||[]
-      },null,2);
+      this.renderState(state);
       this.note.textContent="Status refresh does not count as activity. Keepalive cannot extend maximum runtime.";
       if(this.manage){
         this.idle.value=String(state.policy?.idle_seconds||0);this.maximum.value=String(state.policy?.max_runtime_seconds||0);this.leases.replaceChildren();
+        if(!(state.leases||[]).length)this.leases.append(this.node("p","No active keepalive leases."));
         for(const lease of state.leases||[]){
-          const row=this.node("p",lease.id+" · generation "+lease.generation+" · expires "+lease.expires_at);
+          const row=this.node("p","Keepalive "+lease.id.slice(0,8)+" · expires "+this.date(lease.expires_at));
           if(!lease.released_at){row.append(this.button("Renew",()=>this.mutate("/keepalive-leases/"+lease.id+"/renew",{ttl_seconds:Number(this.ttl.value)})),this.button("Release",()=>this.mutate("/keepalive-leases/"+lease.id+"/release",{})));}
           this.leases.append(row);
         }
       }
     } catch(error){if(!this.dead&&serial===this.serial)this.note.textContent=idleError(error);}
+  }
+  date(value) {
+    if(!value)return "Not scheduled";
+    const date=new Date(value);return Number.isNaN(date.getTime())?"Unavailable":date.toLocaleString();
+  }
+  renderState(state) {
+    const duration=seconds=>seconds?seconds.toLocaleString()+" seconds":"Disabled";
+    const reasons={idle:"Idle timeout",max_runtime:"Maximum running interval reached",user:"Explicit user suspension"};
+    const fields=[
+      ["Idle limit",duration(state.policy?.idle_seconds)],
+      ["Maximum running interval",duration(state.policy?.max_runtime_seconds)],
+      ["Suspension reason",reasons[state.suspension_reason]||"None"],
+      ["Last accepted activity",state.last_activity_at?this.date(state.last_activity_at):"No activity recorded"],
+      ["Idle deadline",this.date(state.idle_deadline)],
+      ["Maximum runtime deadline",this.date(state.max_runtime_deadline)],
+      ["Active keepalives",String((state.leases||[]).length)],
+    ];
+    this.state.replaceChildren();
+    for(const [label,value] of fields)this.state.append(this.node("dt",label),this.node("dd",value));
   }
   async mutate(path, body, acquisition=false) {
     if(this.dead||this.busy||!this.manage)return;
@@ -85,6 +101,7 @@ export class IdleUI {
     try {
       const value=await this.api(this.base+path,"POST",body);
       if(this.dead)return;
+      if(path==="/wake" && !["running","resuming"].includes(value.status))throw new Error(value.status||"invalid_response");
       if(acquisition)this.pendingKey=null;
       if(path==="/suspend"||path==="/resume")delete this.lifecycleKeys[path.slice(1)];
       note=value.status==="resuming"?"Wake admitted. Refresh machine state for progress.":"Change accepted.";
