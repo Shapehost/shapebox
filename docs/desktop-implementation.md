@@ -140,8 +140,8 @@ It verifies the upstream banner, exact None-only security offer, successful
 security result and bounded ServerInit before starting normal traffic. The
 client version, security choice and shared ClientInit are checked independently.
 The gateway rewrites complete bounded encoding lists to Raw only, holds each
-client message until validated, and denies viewer input and clipboard in both
-modes. Server updates are restricted to Raw rectangles and Bell; geometry,
+client message until validated, and denies keyboard/pointer input in view mode
+and clipboard in both modes. Server updates are restricted to Raw rectangles and Bell; geometry,
 rectangle count and cumulative pixel bytes are bounded, with 32 KiB pixel chunks.
 
 The relay owns both connections, has a 10-second handshake deadline and
