@@ -96,14 +96,36 @@ class ObservationAdapterTests(unittest.TestCase):
                 wait_for(lambda:replacement_candidate(runtime,{'pid':11,'start_time':'100'}),'replacement timeout',45)
 
 
-    def test_only_generation_unavailable_counts_as_drift(self):
-        runtime = object.__new__(LabRuntime)
-        for response, expected in [({'status':503,'body':'generation unavailable\n'},True),
-                                   ({'status':503,'body':'smoke busy\n'},False),
-                                   ({'status':403,'body':'generation unavailable\n'},False),
-                                   ({'status':200,'body':'{}'},False)]:
-            runtime._observe=lambda:response
-            self.assertEqual(runtime.observe_denied(),expected)
+    def test_busy_then_success_or_exact_drift_denial(self):
+        from unittest.mock import Mock, patch
+        for terminal, drift in [({'status':200,'body':'{"ok":true}'},False),
+                                ({'status':503,'body':'generation unavailable'},True)]:
+            runtime=object.__new__(LabRuntime)
+            runtime._observe=Mock(side_effect=[{'status':503,'body':'smoke busy'},terminal])
+            with patch('publication_crash_fixture.time.sleep'):
+                self.assertEqual(runtime.observe_denied() if drift else runtime.observe(),True if drift else {'ok':True})
+            self.assertEqual(runtime._observe.call_count,2)
+
+    def test_permanent_busy_times_out_for_both_paths(self):
+        from unittest.mock import Mock,patch
+        for drift in (False,True):
+            runtime=object.__new__(LabRuntime)
+            runtime._observe=Mock(return_value={'status':503,'body':'smoke busy'})
+            with patch('publication_crash_fixture.time.monotonic',side_effect=[0,0,46]),patch('publication_crash_fixture.time.sleep'):
+                with self.assertRaisesRegex(RuntimeError,'smoke_busy'):
+                    runtime.observe_denied() if drift else runtime.observe()
+
+    def test_nonbusy_failure_is_not_retried_or_exposed(self):
+        from unittest.mock import Mock
+        for body,kind in [('generation unavailable','generation_unavailable'),('secret arbitrary body','unexpected_response')]:
+            runtime=object.__new__(LabRuntime)
+            runtime._observe=Mock(return_value={'status':503,'body':body})
+            with self.assertRaisesRegex(RuntimeError,'status=503 class='+kind) as failure:runtime.observe()
+            self.assertNotIn('secret',str(failure.exception))
+            self.assertEqual(runtime._observe.call_count,1)
+        runtime._observe=Mock(return_value={'status':403,'body':'generation unavailable'})
+        with self.assertRaisesRegex(RuntimeError,'status=403'):runtime.observe_denied()
+
     def test_actual_drift_adapter_restores_on_body_failure(self):
         import tempfile
         from pathlib import Path

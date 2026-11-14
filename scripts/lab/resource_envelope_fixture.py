@@ -137,15 +137,34 @@ print(json.dumps({'status':r.status,'body':b.decode()}))
         check(completed.returncode == 0, 'Allowed-UID helper observation failed')
         return json.loads(completed.stdout)
 
+    def _nonbusy_observation(self):
+        from publication_crash_fixture import wait_for
+        def attempt():
+            response = self._observe()
+            if response['status'] == 503 and response['body'].strip() == 'smoke busy':
+                return None
+            return response
+        return wait_for(attempt, 'Helper observation timed out: smoke_busy', 45)
+
+    @staticmethod
+    def _failure_class(response):
+        # Never include arbitrary helper response content in failure artifacts.
+        status = response.get('status')
+        status = status if type(status) is int and 100 <= status <= 599 else 'invalid'
+        kind = 'generation_unavailable' if response.get('body', '').strip() == 'generation unavailable' else 'unexpected_response'
+        return 'status=' + str(status) + ' class=' + kind
+
     def observe(self):
-        response = self._observe()
-        check(response['status'] == 200, 'Helper generation unavailable')
+        response = self._nonbusy_observation()
+        check(response['status'] == 200, 'Helper observation failed: ' + self._failure_class(response))
         return json.loads(response['body'])
 
     def observe_denied(self):
-        response = self._observe()
+        response = self._nonbusy_observation()
         # Busy/peer denial is not evidence of enforcement drift detection.
-        return response['status'] == 503 and response['body'].strip() == 'generation unavailable'
+        check(response['status'] == 503 and response['body'].strip() == 'generation unavailable',
+              'Helper drift refusal differs: ' + self._failure_class(response))
+        return True
 
     def restart(self):
         import subprocess
