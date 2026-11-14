@@ -30,7 +30,7 @@ def database_reader(work):
     env = dict(os.environ, PGHOST='127.0.0.1', PGPORT=str(u.port or 5432), PGDATABASE='agents_cloud_test', PGUSER=unquote(u.username or ''), PGPASSWORD=unquote(u.password or ''), PGOPTIONS='-c search_path='+schema)
     def read(identifier):
         check(ID.fullmatch(identifier), 'Invalid owned transfer ID')
-        query = "SELECT json_build_object('body',body,'session',auth_session_id,'project',project_id,'machine',machine_id)::text FROM file_transfers WHERE id='"+identifier+"'"
+        query = "SELECT json_build_object('body',body,'session',auth_session_id,'project',project_id,'machine',machine_id,'attachment_active',COALESCE(attachment_expires_at>clock_timestamp(),false))::text FROM file_transfers WHERE id='"+identifier+"'"
         p = subprocess.run(['psql','-XAt','-v','ON_ERROR_STOP=1','-c',query], env=env, capture_output=True, timeout=10)
         check(p.returncode == 0 and len(p.stdout) <= 32768, 'Fault metadata lookup failed')
         lines = p.stdout.splitlines()
