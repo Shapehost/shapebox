@@ -35,15 +35,19 @@ func resultFixture(t *testing.T) hostruntime.ResumeResult {
 }
 func privateTestDir(t *testing.T) string {
 	t.Helper()
-	home, e := os.UserHomeDir()
+	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	var e error
+	if parent == "" {
+		parent, e = os.UserHomeDir()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	parent, e = filepath.EvalSymlinks(parent)
 	if e != nil {
 		t.Fatal(e)
 	}
-	home, e = filepath.EvalSymlinks(home)
-	if e != nil {
-		t.Fatal(e)
-	}
-	d, e := os.MkdirTemp(home, ".checkpoint-ack-test-")
+	d, e := os.MkdirTemp(parent, ".checkpoint-ack-test-")
 	if e != nil {
 		t.Fatal(e)
 	}
