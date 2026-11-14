@@ -1,6 +1,6 @@
 # M3 private preview gateway integration — 2026-11-14
 
-Status: implemented source and targeted validation; the fresh candidate image has built, while combined runtime/browser acceptance remains pending. This report does not close M3-04 or the M0–M7 plan.
+Status: bounded local HTTPS preview acceptance passed. Run `service-split-21bf958c9fd1` completed in 788.929105s with `passed: true` and `cleanup_verified: true`. This report does not close broader M3-04 or the M0–M7 plan.
 
 The source checkpoint is `3c6c24bbed4bfdea0a10ab5788dec71ba8bf4bcc`. The delivered inventory contains 931 source entries, with manifest SHA-256 `70dcedfa10882b41d8baa040380772c4b9708221a224a0e4a5c0ecab2a0b3c52`. That inventory identifies the pre-runtime checkpoint; it is not evidence of installed behavior or a successful browser session.
 
@@ -54,11 +54,11 @@ Attempt 2, `service-split-8ae7f49e8d09`, failed at the actual browser bootstrap:
 
 Parent preservation is **not established for this interval**: all seven original containers remained, but `f99e2234e7b4` (`admiring_jones`) was additionally present. Services matched; the firewall digest differed. The cause is unknown. No parent application or firewall mutations were performed by this task; the differing snapshot must not be reported as an unchanged parent.
 
-Correction `ef0901f` was reviewed by the node agent. Focused Linux HTTP API checks passed in 1.020s and vet passed. The rebuilt control-plane SHA-256 is `6df0928e3dee7f2ca25180e3773e78343cd101f123009d4cba042c5864f8765a`; its source manifest SHA-256 is `a3d5b5500127209044134363c3f57ffbcb4023f1e69621f4e73d68f690c9ae78`. Attempt 3 uses the same guest image. Its observed browser phases are recorded below; overall runtime and normal-cleanup acceptance remain pending.
+Correction `ef0901f` was reviewed by the node agent. Focused Linux HTTP API checks passed in 1.020s and vet passed. The rebuilt control-plane SHA-256 is `6df0928e3dee7f2ca25180e3773e78343cd101f123009d4cba042c5864f8765a`; its source manifest SHA-256 is `a3d5b5500127209044134363c3f57ffbcb4023f1e69621f4e73d68f690c9ae78`. Attempt 3 uses the same guest image. Its observed browser phases and successful final cleanup are recorded below.
 
-## Attempt 3 browser observations — cleanup pending
+## Attempt 3 accepted local HTTPS behavior
 
-Run `service-split-21bf958c9fd1` delivered receipts for all 20 initial and six cold-phase checks. These are observed browser-phase results, not an overall runtime pass.
+Run `service-split-21bf958c9fd1` delivered receipts for all 20 initial and six cold-phase checks. The final runtime result also passed with normal cleanup.
 
 The native bootstrap submitted the exact dashboard Origin and navigated to the clean `/` URL with the expected guest marker. The Strict host-only cookie, two guest HTTP markers, WebSocket traffic across renewal, and revocation closure were observed. Anonymous, viewer and foreign-project requests were denied; wrong-origin and replayed bootstrap requests were refused. Credential stripping, hostile guest cookie rejection (502), service-worker refusal (403), desktop/mobile display and project-context teardown were checked.
 
@@ -68,14 +68,12 @@ An owned held WebSocket remained open for 66,604ms, below the fixture's 120-seco
 
 Two diagnostic issues remain in the evidence: a probe initially expected create status 201, while the API correctly returned 202; its owned route consumed a session slot. During the cold phase the four-route/session guard correctly returned `quota_exceeded` (409). After recording the stale-route 409, the executor revoked the owned held route and a fresh route succeeded. No limits were changed or bypassed.
 
-Browser sessions and tunnels were closed and the private credential directory removed after both receipts. Normal runtime deletion and cleanup are still pending. The latest parent snapshot during this attempt matched the original seven containers, services and firewall. The extra container seen after attempt 2 had disappeared; its cause remains unknown. This intermediate match does not replace final preservation evidence.
+Browser sessions and tunnels were closed and the private credential directory removed after both receipts. The final result records gateway completion, independently verified initial/cold guest markers, closed relays, removed credentials and completed candidate lifecycle. Normal cleanup passed: host mappings were restored to original SHA-256 `aa4ea922e4f2a1277b5aac898f5af3dc4a2f301213c37290506e6add79d89c11`, forwarding was 0, no owned namespaces remained and owned services were inactive.
 
-## Pending acceptance
+All 931 final source entries were verified against normalized manifest SHA-256 `a3d5b5500127209044134363c3f57ffbcb4023f1e69621f4e73d68f690c9ae78`. The final parent snapshot matched the original seven containers, services and firewall. This final equality does not erase the unexplained extra container/firewall difference after attempt 2; that intermediate interval remains explicitly unqualified.
 
-- Verify the completed candidate and delivered artifacts throughout the runtime acceptance cycle.
-- Preserve final artifacts for the observed dashboard POST bootstrap, HTTP/WebSocket and negative browser checks.
-- Reconcile both browser receipts with the final runtime result; browser-phase completion alone is not overall acceptance.
-- Retain the observed cold-restart stale-authority denial, fresh access and peer-preservation evidence.
-- Verify normal teardown restores exact host mappings and networking, removes owned credentials/services/runtime data, and preserves the existing parent applications.
+## Remaining scope
 
-No successful runtime attempt is recorded at this checkpoint. Public DNS/certificate deployment, suspend/wake, broader hostile-guest qualification and independent-host/storage gates remain separate work.
+This acceptance covers the explicitly configured local HTTPS lab origins, installed helper/node relay, actual browser HTTP/WebSocket behavior, bounded authorization negatives, cold restart and normal teardown. It does not establish public DNS/certificate deployment, production availability, suspend/wake, broader hostile-guest or revocation qualification, independent-host/storage durability, or full M3/M0–M7 completion.
+
+The earlier failed attempts remain in the ledger. No permission, route limit or cleanup guard was bypassed to obtain the final pass.
