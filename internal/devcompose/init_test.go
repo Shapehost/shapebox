@@ -12,10 +12,12 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"golang.org/x/sys/unix"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func roots(t *testing.T) (string, string) {
@@ -193,5 +195,71 @@ func TestInitializationBoundsCancellationAndSymlink(t *testing.T) {
 	}
 	if initialize(context.Background(), a, a, 8443, noChown) == nil {
 		t.Fatal("same volume")
+	}
+}
+
+func TestConcurrentInitializationCannotUndoWinner(t *testing.T) {
+	a, b := roots(t)
+	entered, resume := make(chan struct{}), make(chan struct{})
+	finished := make(chan error, 1)
+	calls := 0
+	chown := func(int, int, int) error {
+		calls++
+		if calls == 1 {
+			close(entered)
+			<-resume
+		}
+		return nil
+	}
+	go func() { finished <- initialize(context.Background(), a, b, 8443, chown) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("initializer did not reach controlled boundary")
+	}
+	loserChowns := 0
+	loserErr := initialize(context.Background(), a, b, 9443, func(int, int, int) error { loserChowns++; return nil })
+	close(resume)
+	if err := <-finished; err != nil {
+		t.Fatal("winner failed", err)
+	}
+	if loserErr == nil || loserChowns != 0 {
+		t.Fatal("concurrent loser mutated volume ownership")
+	}
+	for _, p := range []string{a, b} {
+		st, err := os.Stat(p)
+		if err != nil || st.Mode().Perm() != 0700 {
+			t.Fatal("winner root metadata changed", err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(a, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.Config
+	if err = json.Unmarshal(raw, &cfg); err != nil || cfg.ExternalOrigin != "https://localhost:8443" {
+		t.Fatal("winner configuration changed", err)
+	}
+	if initialize(context.Background(), a, b, 8443, noChown) == nil {
+		t.Fatal("completed winner adopted")
+	}
+}
+
+func TestInitializationLocksDatabaseRootBeforeAnyMutation(t *testing.T) {
+	a, b := roots(t)
+	held, err := openVolume(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(held.fd)
+	calls := 0
+	if initialize(context.Background(), a, b, 8443, func(int, int, int) error { calls++; return nil }) == nil || calls != 0 {
+		t.Fatal("busy database volume admitted")
+	}
+	for _, p := range []string{a, b} {
+		entries, err := os.ReadDir(p)
+		if err != nil || len(entries) != 0 {
+			t.Fatal("busy-root refusal wrote files", err)
+		}
 	}
 }

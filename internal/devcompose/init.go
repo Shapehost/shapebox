@@ -54,6 +54,13 @@ func openVolume(path string) (*volume, error) {
 	if e != nil {
 		return nil, ErrInitialization
 	}
+	// Pin exclusive ownership before observing emptiness. Keep the lock on
+	// this descriptor through all writes, handoff and failure cleanup; a losing
+	// initializer must never restore metadata belonging to a winning initializer.
+	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+		unix.Close(fd)
+		return nil, ErrInitialization
+	}
 	var st unix.Stat_t
 	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) {
 		unix.Close(fd)
