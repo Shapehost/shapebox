@@ -1,0 +1,17 @@
+=== RUN   TestCompressedOwnedPlanIsDeterministicAndDisjoint
+--- PASS: TestCompressedOwnedPlanIsDeterministicAndDisjoint (0.45s)
+=== RUN   TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO
+--- PASS: TestCompressedPlannedBackendRejectsUnknownKeysBeforeIO (0.00s)
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/altered-key
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/partial
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/symlink
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/hardlink
+=== RUN   TestCompressedProtectedRecordReplayAndFailClosed/public-mode
+--- PASS: TestCompressedProtectedRecordReplayAndFailClosed (1.35s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/altered-key (0.44s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/partial (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/symlink (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/hardlink (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/public-mode (0.00s)
+PASS

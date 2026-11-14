@@ -1,0 +1,6 @@
+{
+  "containers": true,
+  "services": true,
+  "firewall_sha256": true,
+  "vm_network_equal": true
+}

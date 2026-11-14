@@ -1,0 +1,79 @@
+=== RUN   TestPublishManifestLastReplayVerifyAndRestore
+--- PASS: TestPublishManifestLastReplayVerifyAndRestore (0.00s)
+=== RUN   TestAmbiguousPutReconcilesSameIdentity
+--- PASS: TestAmbiguousPutReconcilesSameIdentity (0.00s)
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/chunk_before_put
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/manifest_before_put
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/root_digest
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/data_digest
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_extra
+=== RUN   TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_short
+--- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/chunk_before_put (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/manifest_before_put (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/root_digest (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/data_digest (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_extra (0.00s)
+    --- PASS: TestFailureBeforePutAndSourceMismatchNeverPublishManifest/source_short (0.00s)
+=== RUN   TestExistingCorruptChunkCannotBeOverwritten
+--- PASS: TestExistingCorruptChunkCannotBeOverwritten (0.00s)
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/missing
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/short
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/corrupt
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/oversized
+=== RUN   TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/full_disk
+--- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/missing (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/short (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/corrupt (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/oversized (0.00s)
+    --- PASS: TestMissingOrCorruptObjectsFailVerifyButLookupIsMetadataOnly/full_disk (0.00s)
+=== RUN   TestManifestConflictBindingsAndCanonicalBytes
+--- PASS: TestManifestConflictBindingsAndCanonicalBytes (0.00s)
+=== RUN   TestConcurrentExactReplayIsIdempotent
+--- PASS: TestConcurrentExactReplayIsIdempotent (0.00s)
+=== RUN   TestCanceledAndInvalidRequestsHaveNoBackendEffects
+--- PASS: TestCanceledAndInvalidRequestsHaveNoBackendEffects (0.00s)
+=== RUN   TestCancellationAfterPutRetainsSameIdentityForRetry
+--- PASS: TestCancellationAfterPutRetainsSameIdentityForRetry (0.00s)
+=== RUN   TestBackendReadbackIsLengthBoundedAndCloses
+--- PASS: TestBackendReadbackIsLengthBoundedAndCloses (0.03s)
+=== RUN   TestReadOnlyOperationsNeverPut
+--- PASS: TestReadOnlyOperationsNeverPut (0.00s)
+=== RUN   TestPinnedRestoreRejectsWrongManifestBeforeAnyWrite
+--- PASS: TestPinnedRestoreRejectsWrongManifestBeforeAnyWrite (0.00s)
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/changed_manifest
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/corrupt_chunk
+=== RUN   TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/missing_chunk
+--- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk (0.00s)
+    --- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/changed_manifest (0.00s)
+    --- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/corrupt_chunk (0.00s)
+    --- PASS: TestPinnedRestoreUsesSingleManifestReadAndRejectsCorruptChunk/missing_chunk (0.00s)
+=== RUN   TestVersionedV2RoundTripStableLocatorAndV1Compatibility
+--- PASS: TestVersionedV2RoundTripStableLocatorAndV1Compatibility (0.00s)
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_pin
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_version
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/unknown_version
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/changed_manifest
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/corrupt_chunk
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/missing_chunk
+=== RUN   TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/trailing_chunk
+--- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead (0.01s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_pin (0.00s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/wrong_version (0.00s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/unknown_version (0.00s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/changed_manifest (0.00s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/corrupt_chunk (0.00s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/missing_chunk (0.00s)
+    --- PASS: TestVersionedPinnedChecksBeforeWritesAndSingleManifestRead/trailing_chunk (0.00s)
+=== RUN   TestPublishV2AmbiguousPutAndReadbackCorruption
+--- PASS: TestPublishV2AmbiguousPutAndReadbackCorruption (0.00s)
+=== RUN   TestPublishV2UnsupportedProfileNoIOAndNoAlternateLocator
+--- PASS: TestPublishV2UnsupportedProfileNoIOAndNoAlternateLocator (0.00s)
+=== RUN   TestVersionedRestoreRejectsDecodedDigestDespiteValidStoredObject
+--- PASS: TestVersionedRestoreRejectsDecodedDigestDespiteValidStoredObject (0.00s)
+PASS

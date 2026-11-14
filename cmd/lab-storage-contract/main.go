@@ -554,10 +554,16 @@ func main() {
 	mode := flag.String("mode", "", "prepare, verify, negative or cleanup")
 	path := flag.String("record", "", "absolute private record path; parent must already exist")
 	crash := flag.Bool("crash-after-object1", false, "exit77 after first successful raw object PUT")
+	compressed := flag.Bool("compressed-v2", false, "explicit mixed v2 codec contract; separate immutable record mode")
 	flag.Parse()
 	started := time.Now()
 	rep := report{Version: 1, Scope: "local_storage_contract_only", Mode: *mode, Checks: map[string]bool{}}
-	e := run(*mode, *path, *crash, &rep)
+	var e error
+	if *compressed {
+		e = runCompressed(*mode, *path, *crash, &rep)
+	} else {
+		e = run(*mode, *path, *crash, &rep)
+	}
 	rep.Seconds = time.Since(started).Seconds()
 	rep.Passed = e == nil
 	rep.ErrorCode = cleanCode(e)
