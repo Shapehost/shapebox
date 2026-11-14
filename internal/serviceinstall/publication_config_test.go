@@ -114,3 +114,38 @@ func TestPublicationCredentialsPrivateAndNeverHashedInReceipts(t *testing.T) {
 		t.Fatal("foreign publication secret adopted")
 	}
 }
+
+func TestPublicationPlanRoundTripPreservesDestinationBinding(t *testing.T) {
+	original := publicationPlanFixture(t)
+	if !original.Publication.Identity.Enabled {
+		t.Fatal("fixture must reproduce process-local enabled identity")
+	}
+	raw, e := json.Marshal(original)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var restored Plan
+	if e = decode(raw, &restored); e != nil {
+		t.Fatal(e)
+	}
+	if restored.Publication.Identity.Enabled {
+		t.Fatal("process-local enabled flag unexpectedly serialized")
+	}
+	if e = ValidatePlan(restored); e != nil {
+		t.Fatal("serialized plan failed validation", e)
+	}
+	if restored.Digest != original.Digest || planHash(restored) != original.Digest {
+		t.Fatal("roundtrip changed plan digest")
+	}
+	for _, mutate := range []func(*Plan){func(p *Plan) { p.Publication.Identity.ID = "foreign" }, func(p *Plan) { p.Publication.Identity.ConfigSHA256 = strings.Repeat("f", 64) }, func(p *Plan) { p.Publication.Identity.Scope = "independent_unqualified" }} {
+		var changed Plan
+		if e = decode(raw, &changed); e != nil {
+			t.Fatal(e)
+		}
+		mutate(&changed)
+		changed.Digest = planHash(changed)
+		if ValidatePlan(changed) == nil {
+			t.Fatal("persisted destination identity tampering accepted")
+		}
+	}
+}

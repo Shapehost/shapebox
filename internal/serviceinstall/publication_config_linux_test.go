@@ -34,6 +34,24 @@ func TestPublicationFreshProtectedInputs(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Exercise the actual serialized planner/apply boundary, not just an in-memory value.
+	p.Config.Publication = &PublicationConfig{BackendFile: backend}
+	p.Publication = bound
+	p.NodeUnit, p.HelperUnit = renderUnits(p)
+	p.ProposedActions = actions(p)
+	p.Digest = planHash(p)
+	encoded, e := json.Marshal(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var applied Plan
+	if e = decode(encoded, &applied); e != nil {
+		t.Fatal(e)
+	}
+	if e = ValidatePlan(applied); e != nil {
+		t.Fatal(e)
+	}
+	bound = applied.Publication
 	files, e := publicationInputFiles(bound)
 	if e != nil || len(files) != 2 || string(files[1].data) != string(secret) {
 		t.Fatal("fresh secret resolution failed", e)

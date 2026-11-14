@@ -51,7 +51,7 @@ func validatePublicationSource(p *PublicationPlan) error {
 		return e
 	}
 	_, identity, e := publicationconfig.ParseFile(b)
-	if e != nil || identity != p.Identity {
+	if e != nil || !samePublicationDestination(identity, p.Identity) {
 		return errors.New("publication destination identity mismatch")
 	}
 	return nil
@@ -95,7 +95,7 @@ func publicationInputFiles(p *PublicationPlan) ([]inputFile, error) {
 		return nil, e
 	}
 	source, identity, e := publicationconfig.ParseFile(b)
-	if e != nil || source != p.Source || identity != p.Identity {
+	if e != nil || source != p.Source || !samePublicationDestination(identity, p.Identity) {
 		return nil, errors.New("publication source changed")
 	}
 	if e = rootPath(source.CredentialsFile, false); e != nil {
@@ -112,4 +112,10 @@ func publicationInputFiles(p *PublicationPlan) ([]inputFile, error) {
 }
 func publicationFiles(p *PublicationPlan, secret []byte) []inputFile {
 	return []inputFile{{configRoot + "/publication-backend.json", generatedPublicationBackend(p), 0600, false}, {configRoot + "/publication-credentials.json", secret, 0600, true}}
+}
+
+// Enabled is process-local admission policy (json:"-"), not destination identity.
+// Plans bind exactly the three persisted destination identity fields.
+func samePublicationDestination(a, b machines.PublicationBackend) bool {
+	return a.ID == b.ID && a.ConfigSHA256 == b.ConfigSHA256 && a.Scope == b.Scope
 }

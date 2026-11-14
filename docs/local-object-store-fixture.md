@@ -23,3 +23,7 @@ The [dispatched cancellation qualifier](reports/m4-publication-cancellation-2026
 ## Explicit compressed-format contract
 
 The [opt-in compressed contract](reports/m4-compressed-local-storage-2026-11-14.md) passed run `186cf716dd6e847b8b2a683652ae7e2e` against the same local store. Mixed zero/raw/gzip publication, pinned v1/v2 reconstruction, negative checks and eight-key cleanup passed with unchanged current parent/network state. Use the [separate contract procedure](compressed-storage-contract.md); normal CP/node publication remains v1. Whole-fixture RSS measurements do not qualify worker memory limits, and the existing 40 MiB disk-staging reservation is not a heap limit. Independent storage and managed compressed guest restore remain unqualified.
+
+## Fresh service credential installation
+
+The fresh installer path is documented in [runtime installation](runtime-installation.md#optional-publication-credentials). It prepares root-private backend and credential inputs before service apply, then uses the fixed systemd credential pair. This avoids rewriting the generated node configuration after startup. The source tests pass; live acceptance is in progress. The initial attempt `9649a7926640` exposed a serialized destination comparison bug before startup and cleaned up successfully. Keep that failed attempt separate from any corrected result.
