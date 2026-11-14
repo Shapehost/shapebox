@@ -2,6 +2,7 @@ export class PreviewUI {
   constructor({ element, api, project, machine, onDismiss }) {
     this.el = element;
     this.api = api;
+    this.project=project;this.machine=machine;
     this.base =
       "/v1/projects/" + project + "/machines/" + machine + "/previews";
     this.dead = false;
@@ -56,10 +57,10 @@ export class PreviewUI {
     this.render();
     try {
       await fn(serial);
-    } catch {
+    } catch (error) {
       if (!this.dead && serial === this.serial)
         this.el("preview-status").textContent =
-          "Request outcome needs checking. Retry the same request or refresh status.";
+          error?.message==="resume_required"?"Resume required. User and maximum-runtime suspensions do not wake automatically.":error?.message==="capacity_unavailable"?"Wake capacity is unavailable. The checkpoint remains suspended.":"Request outcome needs checking. Retry the same request or refresh status.";
     } finally {
       if (!this.dead && serial === this.serial) {
         this.busy = false;
@@ -78,12 +79,31 @@ export class PreviewUI {
           throw Error("port");
         this.pending = { key: crypto.randomUUID().replaceAll("-", ""), port };
       }
-      const r = await this.api(this.base, "POST", this.pending);
+      let r = await this.api(this.base, "POST", this.pending);
+      if(!this.current(s))return;
+      if(r.status==="resuming"){
+        this.el("preview-status").textContent="Waking from the saved checkpoint…";
+        if(!await this.waitRunning(s))return;
+        r=await this.api(this.base,"POST",this.pending);
+      }
+      if(r.status&&!r.preview)throw Error(r.status);
       if (!this.current(s)) return;
       if (!/^[a-f0-9]{32}$/.test(r.preview?.id)) throw Error("route");
       this.route = r.preview;
       await this.issue(s);
     });
+  }
+  async waitRunning(s) {
+    const deadline=Date.now()+90000;
+    for(let i=0;i<45&&Date.now()<deadline;i++){
+      if(!this.current(s))return false;
+      const result=await this.api("/v1/projects/"+this.project+"/machines");
+      if(!this.current(s))return false;
+      const m=result.machines?.find(v=>v.id===this.machine);
+      if(m?.runtime_current===true&&m.desired_state==="running"&&m.observed_state==="running")return true;
+      await new Promise(r=>setTimeout(r,2000));
+    }
+    throw Error("wake_pending");
   }
   async issue(s) {
     const r = await this.api(

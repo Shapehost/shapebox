@@ -17,7 +17,7 @@ func TestIdleAssetAndDashboardWakeIsolation(t *testing.T) {
 	if !serveIdleAsset(w, r) || w.Code != 405 {
 		t.Fatal("mutation asset accepted")
 	}
-	if !strings.Contains(page, `src="/idle-ui.js"`) || !strings.Contains(script, "wakeAccess") {
+	if !strings.Contains(page, `src="/idle-ui.js"`) || !strings.Contains(script, "openTerminalPanel(m,true):openPreviewPanel(m,true)") {
 		t.Fatal("dashboard integration missing")
 	}
 }

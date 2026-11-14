@@ -211,3 +211,24 @@ test("preview bootstrap keeps opener isolation without suppressing Origin", () =
   assert.match(assets, /id="preview-open-form" method="post" target="_blank" rel="noopener"/);
   assert.doesNotMatch(assets, /id="preview-open-form"[^>]*noreferrer/);
 });
+
+test("preview admission wake retries exact spec only after current runtime",async()=>{
+ const calls=[];let creates=0;
+ const h=harness(async(path,method,body)=>{
+  calls.push({path,method,body});
+  if(path.endsWith('/previews'))return ++creates===1?{status:'resuming'}:{preview:{id}};
+  if(path.endsWith('/machines'))return {machines:[{id:'m',runtime_current:true,desired_state:'running',observed_state:'running'}]};
+  return {bootstrap_url:origin+'/_agents/bootstrap',origin,ticket:'one-use',expires_at:new Date(Date.now()+20000).toISOString()};
+ });
+ await h.ui.prepare();
+ assert.equal(creates,2);assert.deepEqual(calls[0].body,calls[2].body);
+ assert.equal(calls.filter(c=>c.path.includes('bootstrap-tickets')).length,1);
+ assert.equal(h.ui.route.id,id);
+});
+test("preview wake refusal creates no route or ticket",async()=>{
+ for(const reason of ['resume_required','capacity_unavailable']){
+  let calls=0;const h=harness(async()=>{calls++;throw Error(reason)});
+  await h.ui.prepare();assert.equal(calls,1);assert.equal(h.ui.route,null);
+  assert.match(h.el('preview-status').textContent,reason==='resume_required'?/Resume required/:/capacity/);
+ }
+});

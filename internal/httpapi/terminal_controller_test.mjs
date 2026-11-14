@@ -113,3 +113,23 @@ test('unknown transport and wrong-epoch ended reply never claim confirmed closur
 test('disconnect explains actual configured idle boundary without diagnosing shell expiry',async()=>{
  const a=fixture();await a.open();a.c.disconnect();assert.match(a.states.at(-1).message,/60 seconds/);assert.match(a.states.at(-1).message,/unconfirmed/);assert.doesNotMatch(a.states.at(-1).message,/has expired/);
 });
+
+test('terminal wake waits for current runtime then reissues identical admission before ticket',async()=>{
+ const a=fixture(), calls=[];let n=0;
+ a.api.create=async(...args)=>{calls.push(args);return ++n===1?{status:'resuming'}:{terminal:{id}}};
+ a.api.waitRunning=async(p,m,current)=>{assert.equal(a.tickets,0);assert.ok(current());return true};
+ assert.equal(await a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)}),true);
+ assert.deepEqual(calls[0],calls[1]);assert.equal(a.tickets,1);
+});
+test('terminal wake disposal and refusal never create a replacement session or ticket',async()=>{
+ const a=fixture();let finish,n=0;
+ a.api.create=async()=>{n++;return {status:'resuming'}};
+ a.api.waitRunning=()=>new Promise(r=>finish=r);
+ const pending=a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});
+ await new Promise(r=>setImmediate(r));a.c.dispose();finish(true);assert.equal(await pending,false);assert.equal(n,1);assert.equal(a.tickets,0);
+ for(const reason of ['resume_required','capacity_unavailable']){
+  const b=fixture();b.api.create=async()=>{throw Error(reason)};
+  assert.equal(await b.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)}),false);
+  assert.equal(b.tickets,0);assert.match(b.states.at(-1).message,reason==='resume_required'?/Resume required/:/capacity/);
+ }
+});

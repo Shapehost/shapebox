@@ -77,6 +77,23 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			failure(w, 400, "invalid_request")
 			return true
 		}
+		if in.Port == 0 {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		wake, e := h.machines.Wake(r.Context(), p, project, machine)
+		if e != nil {
+			machineError(w, e)
+			return true
+		}
+		if wake.Status != "running" {
+			if wake.Status == "resuming" {
+				writeJSON(w, 202, wake)
+			} else {
+				writeJSON(w, 409, map[string]any{"error": wake.Status, "status": wake.Status, "machine": wake.Machine})
+			}
+			return true
+		}
 		rec, replay, e := h.machines.CreatePreview(r.Context(), p, project, machine, in.Key, in.Port, host)
 		if e == nil {
 			rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
