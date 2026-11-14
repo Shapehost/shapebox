@@ -1,4 +1,4 @@
-# Codec memory observations (local, not a staging quota qualification)
+# Codec memory observations (local, not process-capacity qualification)
 
 The opt-in `TestCompressedMemoryMeasurement` runs one named case in a fresh test
 process. It reports baseline heap, sampled peak HeapAlloc/HeapInuse, cumulative
@@ -66,11 +66,20 @@ SDK/HTTP copies, metadata, goroutines and GC retention. Raw fallback aliases the
 source, but its abandoned compression candidate may remain allocated until GC.
 The reconstruction adapter's approximately 24 MiB bound concerns live payload
 slices only; this is not a process heap/RSS cap. The observations above demonstrate
-why neither bound alone establishes sufficient staging capacity.
+why neither bound alone establishes sufficient node-process memory capacity.
+
+The current `PublicationStagingMiB=40` is a **disk** reservation: publication
+admission charges project/node DiskMiB, and helper export accounting also records
+DiskMiB. It is not a heap/RSS budget or memory enforcement mechanism. Comparing
+these memory observations with 40 MiB does not establish a disk-quota defect, and
+increasing that constant would not enforce process memory. Preserve existing disk
+reservation/release semantics while separately defining node-process memory and
+concurrency accounting and enforcement.
 
 Before any CP admission enablement, measure the actual engine plus S3 path with
 maximum compressible/incompressible chunks, ambiguous PUT readback, cancellation
 and permitted concurrency. Include existing process baseline and runtime overhead
-in the quota/resource model. Preserve logical remote charges; do not reduce quotas
+in that separate memory/concurrency model. This report establishes no actual
+process-memory enforcement. Preserve logical remote charges; do not reduce quotas
 or claim production capacity from this synthetic experiment. Compression also
 leaves fresh-generation full-artifact hashing unchanged.

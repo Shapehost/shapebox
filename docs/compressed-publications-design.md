@@ -63,8 +63,11 @@ saving, discard the candidate and emit raw. A size-cap outcome is a raw fallback
 cancellation or unexpected encoder errors are failures, not fallback triggers.
 Retain at most one logical chunk plus one bounded encoded candidate and codec
 working memory; no full disk staging. Check context during bounded reader/writer
-operations. Record actual peak buffers before assuming existing staging quota is
-sufficient; preserve the logical remote charge, with no compression discount.
+operations. Measure process memory separately from disk staging. The existing
+40 MiB publication staging reservation is charged against DiskMiB, not heap/RSS;
+changing that constant does not establish memory enforcement. Define and qualify
+node-process memory and concurrency accounting/enforcement separately. Preserve
+the disk reservation and logical remote charge, with no compression discount.
 
 Encoded output is not guaranteed to remain byte-identical across future Go
 compressor changes. Bind an explicit encoder profile in new commands (for example
@@ -142,4 +145,5 @@ runtime.Version exactly go1.27.3 and the exact profile constant; decode is not t
 to that compiler. The golden encoded vector is executed under Go1.27.3. No engine,
 S3, CP, worker or admission path enables v2 yet. ReconstructV2 holds at most three
 8 MiB payload buffers plus gzip state and bounded metadata; future engine readback
-buffers must be added before accepting the aggregate staging budget.
+buffers must be added to a separate node-process memory/concurrency model. The
+existing disk staging reservation neither accounts for nor enforces heap usage.
