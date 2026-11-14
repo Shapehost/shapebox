@@ -14,6 +14,7 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
+	recovered map[string]checkpointRecoveredExit
 	stopped   map[string]PersistentStatus
 	stops     map[string]checkpointStopIntent
 	present   bool
@@ -31,7 +32,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
 }
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -57,7 +58,13 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 		if e = ctx.Err(); e != nil {
 			return g, e
 		}
-		raw, err := readJournalMode(filepath.Join(dir, name), true)
+		var raw []byte
+		var err error
+		if strings.HasSuffix(name, ".resume-recovery.json") {
+			raw, err = readCheckpointCleanupFile(filepath.Join(dir, name))
+		} else {
+			raw, err = readJournalMode(filepath.Join(dir, name), true)
+		}
 		if err != nil {
 			return g, err
 		}
@@ -100,6 +107,13 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 				return g, ErrRecoveryRequired
 			}
 			g.stopped[id] = r
+		case strings.HasSuffix(name, ".resume-recovery.json"):
+			id := strings.TrimSuffix(name, ".resume-recovery.json")
+			var r checkpointRecoveredExit
+			if decode(raw, &r) != nil || r.Cleanup.StartOperationID != id {
+				return g, ErrRecoveryRequired
+			}
+			g.recovered[id] = r
 		case strings.HasSuffix(name, ".resume-exited.json"):
 			id := strings.TrimSuffix(name, ".resume-exited.json")
 			var r checkpoint.ExitProof
@@ -149,7 +163,13 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			if owner.ResumeExit == nil {
 				g.active = true
 			} else if exit, ok := g.exited[owner.Resume.OperationID]; !ok || exit != *owner.ResumeExit {
-				return g, ErrRecoveryRequired
+				recovery, exists := g.recovered[owner.Resume.OperationID]
+				if ok || !exists || recovery.Exit != *owner.ResumeExit {
+					return g, ErrRecoveryRequired
+				}
+				// Durable recovery proof exists, but final publication still needs
+				// signed cleanup repair. Keep compute/storage held meanwhile.
+				g.active = true
 			}
 		}
 	}
@@ -169,6 +189,15 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, ErrRecoveryRequired
 		}
 		if r, ok := g.resumed[id]; ok && !r.ValidFor(c) {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, r := range g.recovered {
+		result, ok := g.resumed[id]
+		if !ok || !r.validFor(result) || !checkpointCleanupAuthorityMatches(r.Cleanup, profile, g) {
+			return g, ErrRecoveryRequired
+		}
+		if exit, ok := g.exited[id]; ok && exit != r.Exit {
 			return g, ErrRecoveryRequired
 		}
 	}
