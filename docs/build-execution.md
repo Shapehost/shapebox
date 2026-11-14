@@ -1,5 +1,7 @@
 # Persistent build execution
 
+Desktop authority/lease foundation `083166c` passed local database, race, compatibility, migration and build checks; [report](reports/m3-desktop-authority-2026-11-14.md). Next work must connect the existing protocol, authority and bridge into the dedicated authenticated stream and actual image/browser path. No desktop listener or route is enabled yet.
+
 Desktop protocol core at `483e62f` is implemented and locally tested. Continue the [desktop contract](desktop-implementation.md) with mode-bound authority, independent guest transport, pinned image and noVNC integration; protocol tests do not qualify a working desktop.
 
 Current verified increment: [resource envelope](reports/m1-resource-envelope-2026-11-14.md), run `eaf9219c9536` at `5f34677`, passed in 376.819748 seconds with 28 guest commands, 697 matching hashes, cleanup and current parent/network preservation. Source reviews, native/PostgreSQL/Linux checks and final 71 fixture + 11 memory tests passed. Both earlier harness failures are retained separately in PR #87.

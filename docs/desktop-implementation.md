@@ -1,7 +1,8 @@
 # Linux desktop implementation and acceptance
 
-Status: protocol core implemented at `483e62f`; authorization, image, node/guest
-transport, browser integration and live acceptance remain pending. The original plan's Linux templates
+Status: protocol core `483e62f` and authority/lease foundation `083166c` are
+implemented and locally tested. Route/helper transport integration, image,
+browser integration and live acceptance remain pending. The original plan's Linux templates
 section is §8 in the checked-in file; browser access is §12. Tracker M3-03 and
 the M3 exit gate require a usable desktop, not merely a screenshot or terminal.
 
@@ -157,3 +158,65 @@ version/assets will be pinned during UI integration. The guest server candidate
 is [TigerVNC](https://tigervnc.org/); package and browser artifact pins are not
 yet qualified. The strict Raw-only subset is a deliberate initial contract, not
 a claim to implement all RFB extensions or a measured performance promise.
+
+## Desktop authority and transport foundation contract
+
+Continuation base: `7dc06fd`. This section records the coordinated foundation;
+no public route, node/guest desktop service or browser attachment is enabled by
+these type/store contracts alone.
+
+The shared `guestdesktop` discovery request has version 1, session ID, challenge
+ID, project ID, machine ID, assignment ID, start operation ID and command hash,
+node ID and generation hash, machine generation, assignment epoch and immutable
+mode (`view` or `control`). The request is canonicalized and hashed for its
+separate desktop discovery grant. It does not invent guest or display epochs.
+
+The discovery result repeats the exact request and its hash, then reports actual
+guest boot ID, agent epoch and desktop epoch, plus the fixed capability tuple
+1280×800 / `rgb888-le32` / `rfb3.8-raw-v1`. Desktop epoch denotes the display
+instance, not an attachment, random discovery response or guest-agent restart.
+The first accepted result is immutable for the issued challenge: identical replay
+may succeed, conflicting epochs do not overwrite it. Display replacement requires
+a new discovery/session transition before new authority can be issued.
+
+An attachment identity repeats runtime, session, mode and the three observed
+epochs, adds an attachment ID and omits the discovery challenge. Its grant binds
+the exact identity and stream bounds. Renewal must preserve identity and mode and
+cannot extend beyond the original session/authentication lifetime. Renewing an
+attachment is not permission to switch a backend connection or silently upgrade
+viewing to control. Lost replies and exact retries must not create a second
+backend stream for the same attachment.
+
+Dedicated CP desktop session rows begin in `pending_discovery`. CP must issue and
+retain the discovery challenge before accepting a result. Ticket issuance is
+unavailable until the exact request/result has been bound through the approved
+authenticated completion path. The signed grant authorizes the helper request;
+a result relayed by the enrolled node is a trusted node report, not an
+independently signed root attestation. Completion transport details must remain
+explicit when public/node handlers are implemented.
+
+Separate desktop ticket and attachment stores enforce 30-second one-use tickets,
+30-second renewable leases and current user/auth-session/project/runtime checks.
+Viewer access uses the project's read permission; control requires write
+permission. Check current membership, incarnation, resource qualification and
+absolute session bounds on ticket creation, consumption and renewal. Revocation
+must also be checked independently of incoming data or renewal traffic. A blocked
+frame stream cannot postpone the authorization check indefinitely.
+
+The trusted gateway runs the RFB filter in the mode from accepted attachment
+authority. Neither browser headers nor guest metadata may choose or upgrade that
+mode. Node/helper stream establishment checks the matching grant and exact owned
+runtime endpoint. Each transport lease has bounded queues/deadlines and closes
+both directions on expiry, revocation or owner loss; join forwarding work before
+releasing its attachment slot. This must remain independent of terminal RPC and
+lifecycle dispatch slots.
+
+Foundation acceptance requires mode/epoch/hash substitution negatives, exact
+challenge replay/conflict, foreign principal and stale incarnation refusal,
+one-use concurrent ticket redemption, renewal beyond absolute expiry rejection,
+active demotion/revocation, and bounded cancellation/backpressure tests. Database
+and fake-stream results do not substitute for guest display discovery, signed
+helper integration, noVNC interaction or the combined image/browser/live matrix
+above. Full interactive control and enforced viewing remain the product target.
+
+Authority and guest lease validation is recorded in the [foundation report](reports/m3-desktop-authority-2026-11-14.md). The current bridge has no listener; guest leases and in-memory retired IDs are cleanup/process-lifetime bounds, not durable host authority. The periodic revocation checker, actual epoch supervisor and restart-safe replay boundary must be integrated before exposure.

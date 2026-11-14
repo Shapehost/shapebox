@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Desktop authority foundation: [source and validation](reports/m3-desktop-authority-2026-11-14.md) at `083166c` implements mode/incarnation-bound sessions, authenticated discovery, one-use tickets, short desktop grants and bounded guest leases. Actual PostgreSQL, race, migration and build checks passed; no route or live desktop is enabled. Next: integrate the dedicated stream and pinned image/browser, then run combined acceptance.
+
 Active desktop work: [protocol core and acceptance contract](desktop-implementation.md) implemented at `483e62f`, with race, hostile-protocol, cancellation and bounded fuzz checks. No desktop route, image or live capability is enabled yet. [Evidence](reports/m3-desktop-protocol-core-2026-11-14.md).
 
 Verified increment: [resource-envelope acceptance](reports/m1-resource-envelope-2026-11-14.md) passed run `eaf9219c9536` at `5f34677` in 376.819748 seconds with 28 guest commands. Explicit fresh installation, helper resource evidence, all-three-dimension CP ceilings/pin preservation, restart-stable generation, observation refusal during owned-leaf drift, historical deletion, exact restoration and final replay passed. All 697 source hashes and current parent/network preservation checks matched; cleanup passed. [PR #87](https://github.com/ccycv/agents-cloud/pull/87) retains both failed harness attempts. Next: bounded Linux desktop capability; natural sizing, independent storage, v2 and original M0–M7 gates remain open.
@@ -139,7 +141,7 @@ Source: §§6, 8–9, 12, 14.
 |---|---|---|
 | M3-01 | Implement xterm.js and guest-owned persistent PTYs with resize, reconnect, exit status, bounded output/backpressure and connection limits. | IN_PROGRESS — guest/helper, WebSocket relay, xterm.js, end-state UX and scoped process-loss checks verified; broader failure and lifetime gates remain open |
 | M3-02 | Implement guest-mediated bounded file streaming and persistent /data including documented container-layer placement; avoid host mounts of tenant disks. | IN_PROGRESS — bounded authenticated single-file access verified; larger streaming remains open |
-| M3-03 | Deliver Linux desktop/noVNC with gateway-enforced view-only mode and separate control/data transport resource pools. | IN_PROGRESS — internal RFB framing/viewer core tested; desktop authority, guest transport, image, noVNC and live acceptance remain open |
+| M3-03 | Deliver Linux desktop/noVNC with gateway-enforced view-only mode and separate control/data transport resource pools. | IN_PROGRESS — RFB core and desktop authority/lease foundations tested; route/helper transport integration, image, noVNC and live acceptance remain open |
 | M3-04 | Implement one-use generation-bound session tickets, attach-time authorization, origin/CSRF checks and active revocation; private previews on a separate registrable domain. | IN_PROGRESS — terminal tickets and authorization verified in bounded scope; private previews and broader revocation acceptance remain open |
 | M3-05 | Implement offline coordinated root/data disk snapshots and visible consistency/durability; prove software/files survive disconnect/reconnect and stop/start. | IN_PROGRESS — clean shutdown and persistence verified; bounded local paired capture/fork acceptance passed; wider consistency/durability gates remain open |
 

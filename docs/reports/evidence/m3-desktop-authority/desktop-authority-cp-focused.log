@@ -1,0 +1,6 @@
+--- FAIL: TestDesktopTicketsConcurrentConsumptionGrantAndRevocation (0.39s)
+    desktop_integration_test.go:117: invalid execution grant
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	1.409s
+ok  	github.com/ccycv/agents-cloud/migrations	0.463s [no tests to run]
+FAIL
