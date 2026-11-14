@@ -33,15 +33,26 @@ func checkpointResumeEligible(ctx context.Context, tx *sql.Tx, c Command) error 
 // Resume creates a new assignment and generation from an exact local checkpoint.
 // It never converts an incompatible or unavailable checkpoint into a cold start.
 func (s *Store) Resume(ctx context.Context, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return CheckpointOperation{}, false, e
+	}
+	defer tx.Rollback()
+	r, replayed, e := s.resumeTx(ctx, tx, actor, project, machine, key)
+	if e != nil {
+		return r, replayed, e
+	}
+	return r, replayed, tx.Commit()
+}
+func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
+	var e error
+	if e = idleLock(ctx, tx, machine); e != nil {
 		return empty, false, e
 	}
-	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
@@ -61,7 +72,7 @@ func (s *Store) Resume(ctx context.Context, actor, project, machine, key string)
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return r, true, nil
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -173,5 +184,5 @@ func (s *Store) Resume(ctx context.Context, actor, project, machine, key string)
 	}
 	r.State = "resuming"
 	r.ResumeCommand = &c
-	return r, false, tx.Commit()
+	return r, false, nil
 }

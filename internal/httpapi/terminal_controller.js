@@ -34,13 +34,21 @@
       try {
         // A lost create response retains this immutable idempotency key. Only an
         // explicit user retry repeats it, including after disconnect.
-        const created = await this.api.create(pending.project, pending.machine, pending.spec, pending.key);
+        let created = await this.api.create(pending.project, pending.machine, pending.spec, pending.key);
+        if (created.status === "resuming") {
+          this.state("connecting", "Waking from the saved checkpoint…");
+          if (typeof this.api.waitRunning !== "function") throw Error("wake_pending");
+          const ready = await this.api.waitRunning(pending.project,pending.machine,()=>generation===this.generation&&!this.disposed);
+          if (!ready || generation!==this.generation || this.disposed) return false;
+          created = await this.api.create(pending.project,pending.machine,pending.spec,pending.key);
+        }
+        if (created.status && !created.terminal) throw Error(created.status);
         if (generation !== this.generation || this.disposed) return false;
         const terminal = created.terminal || created;
         if (!hex32.test(terminal.id)) throw Error("Invalid terminal identity");
         this.terminalID = terminal.id; this.pendingCreate = null;
         return await this.attach(generation);
-      } catch (_) { if (generation === this.generation) this.fail("Terminal creation was not confirmed. Retry the same request explicitly."); return false; }
+      } catch (error) { if (generation === this.generation) this.fail(error?.message==="resume_required"?"Resume required. Explicit user or maximum-runtime suspension cannot wake automatically.":error?.message==="capacity_unavailable"?"Wake capacity is unavailable. The checkpoint remains suspended.":"Terminal creation was not confirmed. Retry the same request explicitly."); return false; }
     }
     async reconnect() {
       if (this.disposed || !this.terminalID || this.status === "closed" || this.status === "connecting") return false;

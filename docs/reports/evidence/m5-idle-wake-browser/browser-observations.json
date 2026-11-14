@@ -1,0 +1,51 @@
+{
+  "scope": "CP-only real TLS dashboard with synthetic machine observations; no node, reconciler, VM, or positive runtime wake proof",
+  "fixture_commit": "2330e559a25d688c06749e1985a4689946e38e4d",
+  "fixture_test_seconds": 194.93,
+  "desktop_viewport": [
+    1440,
+    1050
+  ],
+  "mobile_viewport": [
+    390,
+    844
+  ],
+  "horizontal_overflow": false,
+  "screenshots_visually_inspected": true,
+  "expected_console_http_errors": [
+    "401 /v1/session before login",
+    "409 user-suspended POST terminals",
+    "409 max-runtime-suspended POST terminals",
+    "401 /v1/session after logout"
+  ],
+  "unexpected_console_errors": 0,
+  "browser_certificate_validation": "ignoreHTTPSErrors enabled for ephemeral self-signed fixture; not certificate trust qualification",
+  "tls_server_handshake_warnings": "Initial Chromium connection attempts reported unknown certificate; functional page requests then completed in configured test context",
+  "database_independent_checks": {
+    "checks": {
+      "console_clean": true,
+      "desktop": true,
+      "lease_acquired_renewed_released": true,
+      "max_resume_required": true,
+      "mobile": true,
+      "policy_saved": true,
+      "readable_deadlines": true,
+      "session_teardown": true,
+      "user_resume_required": true
+    },
+    "completed": true,
+    "credential_cleanup_completed": true,
+    "leases_released": 1,
+    "policy_verified": true,
+    "refused_terminals_absent": true,
+    "schema_cleanup_completed": true,
+    "scope": "CP-only synthetic machine observations; no runtime wake proof",
+    "sessions_revoked": true
+  },
+  "initial_driver_setup_failures": [
+    "run-code require unavailable",
+    "dynamic import callback unavailable",
+    "stale element reference after automatic machine-list refresh"
+  ],
+  "credential_handling": "Private0600 handoff read via temporary hidden file input; removed before login; no credential values in command arguments or archived output"
+}

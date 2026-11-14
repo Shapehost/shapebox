@@ -1,0 +1,19 @@
+verified_source_files 1085
+ok  	github.com/ccycv/agents-cloud/internal/machines	1.041s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	1.060s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	5.231s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.170s
+ok  	github.com/ccycv/agents-cloud/cmd/control-plane	1.025s
+ok  	github.com/ccycv/agents-cloud/scripts/lab/idle-terminal-client	1.019s
+4adaf650486f21729eb7c0327b03e4957be57614e85985deb05b76df8b0a4cfc  bin/control-plane
+66b5ec2348d2b2e39157f27bd22c4df68ba3840fd63cee2f81801a12acd047c9  bin/node-agent
+779b3b0a03ca550e943f3f506c9c570d54c4e43b9b8a9041221e82ee97796c0a  bin/vmctl
+d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e  bin/guest-agent
+0d3efe55871d6b27008ca10bb1cc84764c0e244fbd48e7ff2931e839c0bcd759  bin/idle-terminal-client
+
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.033s
+
+OK
+

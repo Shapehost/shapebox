@@ -278,6 +278,12 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store) {
 		if fileErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Private file cleanup deferred")
 		}
+		idleBatch, idleCancel := context.WithTimeout(ctx, 5*time.Second)
+		idleErr := store.ReconcileIdle(idleBatch)
+		idleCancel()
+		if idleErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Idle reconciliation deferred")
+		}
 		select {
 		case <-ctx.Done():
 			return

@@ -61,6 +61,23 @@ func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth
 		if !decode(w, r, &in) {
 			return true
 		}
+		if in.OpenSpec.Validate() != nil || len(in.Key) == 0 || len(in.Key) > 256 || strings.ContainsRune(in.Key, 0) {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		wake, e := h.machines.Wake(r.Context(), p, project, machine)
+		if e != nil {
+			machineError(w, e)
+			return true
+		}
+		if wake.Status != "running" {
+			if wake.Status == "resuming" {
+				writeJSON(w, 202, wake)
+			} else {
+				writeJSON(w, 409, map[string]any{"error": wake.Status, "status": wake.Status, "machine": wake.Machine})
+			}
+			return true
+		}
 		rec, replay, e := h.machines.CreateTerminal(r.Context(), p, project, machine, in.Key, in.OpenSpec)
 		if e != nil {
 			machineError(w, e)
@@ -358,6 +375,11 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 		}
 		if _, e = h.machines.AuthorizeTerminal(callCtx, p, project, machine, id, attachment, q.Op); e != nil {
 			return guestpty.Result{}, e
+		}
+		if q.Op == "input" && len(q.Data) > 0 && response.PTY.Status == "running" {
+			if e = h.machines.RecordTerminalInput(callCtx, p, project, machine, id, q.Identity.MachineGeneration, q.Sequence); e != nil && !errors.Is(e, machines.ErrConflict) {
+				return guestpty.Result{}, e
+			}
 		}
 		return *response.PTY, nil
 	}

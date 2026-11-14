@@ -5,11 +5,11 @@ from pathlib import Path
 
 CONFIG = Path('/etc/agents-cloud-services')
 
-def runtime_contract(trust_file,paired_snapshots=False,managed_checkpoint=False):
-    return {'trust_file':trust_file,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':45056 if managed_checkpoint else 21504 if paired_snapshots else 12288},'qualification_reserve':{'vcpus':1,'memory_mib':1536,'disk_mib':6144}}
+def runtime_contract(trust_file,paired_snapshots=False,managed_checkpoint=False,idle_wake=False):
+    return {'trust_file':trust_file,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':37248 if idle_wake else 45056 if managed_checkpoint else 21504 if paired_snapshots else 12288},'qualification_reserve':{'vcpus':1,'memory_mib':1536,'disk_mib':6144}}
 
-def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False,resource_policy=None,managed_checkpoint=False):
-    contract=runtime_contract(str(CONFIG/'runtime-trust.json'),paired_snapshots,managed_checkpoint)
+def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False,resource_policy=None,managed_checkpoint=False,idle_wake=False):
+    contract=runtime_contract(str(CONFIG/'runtime-trust.json'),paired_snapshots,managed_checkpoint,idle_wake)
     expected={'runtime_trust_file':contract['trust_file'],'runtime_capacity':contract['capacity'],'qualification_reserve':contract['qualification_reserve']}
     if any(helper.get(k)!=v for k,v in expected.items()):
         raise RuntimeError('Installed helper runtime contract differs')
@@ -20,11 +20,13 @@ def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=Fal
     if not all(node.get(k) is True for k in ('auto_qualification','runtime_reconciliation','lifecycle_reconciliation','exec_reconciliation')) or node.get('helper_socket')!='/run/agents-cloud-helper/helper.sock':
         raise RuntimeError('Installed node runtime modes differ')
 
+    if idle_wake and node.get('terminal_relay') is not True:
+        raise RuntimeError('Installed idle terminal relay is disabled')
     if publication and (node.get('publication_reconciliation') is not True or node.get('publication_backend_file')!='/run/credentials/agents-cloud-node.service/publication-backend.json'):
         raise RuntimeError('Installed publication configuration differs')
 
-def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None,expected_preview_ports=None,managed_checkpoint=False):
-    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication,resource_policy=resource_policy,managed_checkpoint=managed_checkpoint)
+def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None,expected_preview_ports=None,managed_checkpoint=False,idle_wake=False):
+    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication,resource_policy=resource_policy,managed_checkpoint=managed_checkpoint,idle_wake=idle_wake)
 
     profile=json.loads((CONFIG/'smoke-profile.json').read_text())
     if profile.get('preview_ports') != expected_preview_ports:

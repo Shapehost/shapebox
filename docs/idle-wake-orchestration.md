@@ -1,6 +1,6 @@
 # Idle suspension and wake orchestration
 
-Status: proposed M5-04 contract, **not implemented or qualified**. This design builds on the bounded signed checkpoint lifecycle accepted in PR108. The current lost-ACK/node-crash run is a separate fault gate and remains pending its terminal result. Full M5 and M0–M7 remain open.
+Status: M5-04 implementation, focused PostgreSQL/race checks, installed terminal-triggered idle/wake and desktop/mobile browser acceptance passed; actual private-preview warm-wake remains pending. See the [acceptance report](reports/m5-idle-wake-2026-11-15.md). This builds on the bounded signed checkpoint lifecycle and the separately accepted lost-ACK/node-crash run in PR109. Full M5 and M0–M7 remain open.
 
 ## Original plan requirements
 
@@ -8,28 +8,28 @@ The implementation plan §10, “Auto-suspend,” requires meaningful activity f
 
 Explicitly user-suspended machines remain asleep until explicitly resumed. Idle-suspended machines may wake on authenticated terminal or private-preview requests. Concurrent requests must coalesce into one operation. Lack of capacity is a normal resume error; suspended machines do not retain guaranteed RAM capacity unless a separate reserved-capacity policy is enabled.
 
-## Proposed policy decisions
+## Implemented policy decisions
 
-These are proposed implementation choices, not defaults already promised by the plan:
+These are explicit product choices; enabling a policy remains opt-in:
 
 - Policy is explicit, versioned and opt-in; choose no production timeout or capacity default from lab measurements.
 - Persist suspension reason `user`, `idle` or `max_runtime`. Conservatively require explicit resume after maximum-runtime suspension, as after user suspension, to prevent an automatic wake loop.
-- Maximum runtime measures a documented running interval using CP database time. Keepalive renewal and routine activity cannot extend its deadline. Define restart/resume interval semantics before implementation rather than silently resetting the deadline.
+- Maximum runtime measures a documented running interval using CP database time. Keepalive renewal and routine activity cannot extend its deadline. The interval starts at the first accepted running observation for a generation; replay cannot reset it. Existing running machines begin at migration time. Resume begins a new generation and interval.
 - Authorized users can acquire bounded, expiring keepalive leases. Bind leases to user/auth session, project, machine and relevant generation; membership/session revocation prevents renewal. No indefinite leases.
 - Count accepted actions, not attempted unauthorized requests, inventory polling, passive display refresh, terminal output or background health traffic. Application activity needs an explicit authenticated reporting contract; arbitrary guest traffic is not automatically trusted activity.
 - Wake is a request to the authoritative coordinator, not a second resume implementation. Never cold-start as fallback or replay consumed memory state.
 
 ## Source and API map
 
-Current `internal/machines/checkpoint.go` and `checkpoint_resume.go` already provide immutable suspend/resume commands, machine locking, quota admission and signed execution. Resume idempotency currently follows the caller's key; it is not a machine-wide wake cohort. Factor shared transactional helpers so idle admission and explicit mutations retain the same authority, accounting and ownership checks.
+Current `internal/machines/checkpoint.go` and `checkpoint_resume.go` already provide immutable suspend/resume commands, machine locking, quota admission and signed execution. Shared transactional helpers retain authority, accounting and ownership checks. Wake serializes on the machine and returns the current resume operation; explicit resume already in progress is also returned without another admission.
 
-Add migration-backed policy, last meaningful activity, suspension reason, bounded lease records and a durable wake operation binding to the current machine/checkpoint generation. A CP reconciler evaluates deadlines and rechecks policy, activity, leases and lifecycle under the same transaction lock immediately before suspend admission. Activity arriving after a committed suspend intent must not reverse the ownership transaction.
+Migration 0035 stores policy, last meaningful activity, suspension reason, bounded leases, running intervals and wake operation bindings to the current machine/checkpoint generation. A CP reconciler evaluates deadlines and rechecks policy, activity, leases and lifecycle under the same transaction lock immediately before suspend admission. Activity arriving after a committed suspend intent must not reverse the ownership transaction.
 
-Proposed interfaces are policy read/update, keepalive acquire/renew/release and authenticated `wake`. Exact paths and JSON remain to be agreed before coding. Wake must return the existing operation for concurrent eligible requests; a user-suspended machine returns an explicit-resume requirement, and capacity refusal leaves it suspended with its checkpoint/storage holds intact. Historical operation replay remains distinct from fresh admission authorization.
+Machine-scoped interfaces are GET/POST `idle-policy`, POST `keepalive-leases`, POST `keepalive-leases/{id}/renew` or `/release`, POST `activity`, and POST `wake`. Idle timeout accepts zero or 60–86400 seconds; maximum runtime accepts zero or 60–604800 seconds. Leases last 30–300 seconds, with at most 32 eligible live leases. Expired keys retain exact replay semantics for 24 hours, after which they may be collected. Explicit activity reports bind a stable reporter, current generation and monotonic sequence; replay does not advance activity. Wake must return the existing operation for concurrent eligible requests; a user-suspended machine returns an explicit-resume requirement, and capacity refusal leaves it suspended with its checkpoint/storage holds intact. Historical operation replay remains distinct from fresh admission authorization.
 
 Terminal access must request wake before creating a fresh attachment and reauthorize against the resumed incarnation. Private preview uses the same coordinator but must create/rebind fresh authorized route and attachment identities; old epoch-bound routes or tickets cannot become valid again. A denied viewer or foreign-project request cannot wake a machine merely by reaching a gateway.
 
-CLI and dashboard should expose policy, current suspension reason, idle/max-runtime deadlines, active keepalive expiry, wake operation and useful capacity errors. Show “Resume required” for explicit suspension and a clear capacity refusal rather than an endless spinner. Refreshing status must not itself count as activity.
+CLI and dashboard expose policy, current suspension reason, idle/max-runtime deadlines, active keepalive expiry, wake operation and useful capacity errors. Show “Resume required” for explicit suspension and a clear capacity refusal rather than an endless spinner. Refreshing status must not itself count as activity.
 
 ## Required acceptance
 
