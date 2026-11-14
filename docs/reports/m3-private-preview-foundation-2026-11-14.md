@@ -42,5 +42,9 @@ contains 868 entries; original normalized delivery digest is
 archived JSON serialization digest is `cb31739ad993f460377876624ca4f14e6c5363d8d2258dec7cd4e82c2b513012`.
 
 This is a disabled source foundation: no installed guest listener, helper adapter,
-CP route, preview origin or actual browser acceptance is claimed. Merge is held
-until the separate PR #98 runtime closes, avoiding mixed runtime binary revisions.
+CP route, preview origin or actual browser acceptance is claimed. PR #98 subsequently merged as `3a54817`. The foundation was rebased onto that
+main revision at `752728191239f9338ab6bb512b3a83839b4085a8`.
+`git diff f8133b6 HEAD -- cmd internal go.mod go.sum` was empty at that head:
+the tested Go core remained unchanged. New main lab fixtures are unrelated
+changes; the archived 868-entry inventory is the historical tested snapshot,
+not a claim that every file matches the rebased final tree.
