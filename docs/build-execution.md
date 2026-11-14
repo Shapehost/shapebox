@@ -4,9 +4,11 @@ Updated 14 November 2026. The user requested a subagent swarm to build the docum
 
 ## Current verified state
 
+Current user-visible increment: [snapshot recovery view](reports/m4-snapshot-recovery-view-2026-11-14.md), final product `b3caa9794f0110c67266c58a02ec34604b82becb`, passed fresh desktop/mobile/API/CLI acceptance with driver/server exit 0 and 44 final JavaScript tests. All Go/product source is unchanged from `286cbce`, whose PostgreSQL projection/auth, corrected abort regressions, CLI/vet/build checks passed. Final schema/container/private configuration and credential cleanup passed; seven existing local containers were unchanged; no remote access occurred. Prior fixture clock/config/path failures and pre-cleanup-fix results remain distinct. This seeded CP-only acceptance is not a runtime/off-host qualification. Next: measure fresh generation-validation cost without weakening byte integrity or grant/drain checks; original M0–M7 and independent-host/storage gates remain open.
+
 Current increment: [admission and prepared-receipt recovery](reports/m4-import-admission-recovery-2026-11-14.md), product `cc5360c`. Process tests, 38 bounded guest-reset cases, affected vet/builds and installed-helper run `b8c5d5b670c0` passed. The live run completed in 2555.331091 seconds with 65 guest commands, managed restore and cold restart without reimport, cleanup, 612 matching unchanged hashes and current parent preservation. Retained failed fixture/test attempts remain distinct. Full M0–M7, physical power loss and independent-host/storage gates remain open.
 
-Prepared next increment: isolated `/tmp/agents-cloud-snapshot-view`, source `3d50908`, adds snapshot recovery status/dashboard/CLI. PostgreSQL and actual browser acceptance remain pending; it is not delivered or qualified by the current run.
+Prepared next increment: isolated `/tmp/agents-cloud-generation-measurement`, branch `codex/generation-measurement`, source `2bab1b12bd2192b5d45add961e3c95ba3f486a7b` based on `286cbce`, adds fresh-generation validation measurements without weakening full-byte integrity checks. Source and race review found no blockers; Linux peer execution remains pending. It is separate from the accepted snapshot recovery view and is not qualified by that browser run.
 
 Previous increment: [allocation-stage recovery](reports/m4-import-allocation-recovery-2026-11-14.md), PR #75, passed its separately attributed process/reset/live checks at `2d8574c`; cleanup-only `4165a3a` had separate tests and delivery attribution.
 

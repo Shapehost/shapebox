@@ -1,0 +1,6 @@
+=== RUN   TestSnapshotRecoveryBrowserFixture
+    snapshot_recovery_browser_integration_test.go:203: fixture handler failed
+--- FAIL: TestSnapshotRecoveryBrowserFixture (0.26s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/httpapi	0.602s
+FAIL

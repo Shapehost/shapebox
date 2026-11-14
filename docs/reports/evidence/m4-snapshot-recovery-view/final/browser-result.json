@@ -1,0 +1,11 @@
+{
+  "scope": "seeded control-plane browser and CLI; no runtime or off-host durability proof",
+  "browser_certificate_qualification": false,
+  "cli_ca_validation": true,
+  "desktop": true,
+  "mobile": true,
+  "api": true,
+  "cli": true,
+  "stale_actions": true,
+  "completed": true
+}

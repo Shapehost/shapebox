@@ -1,10 +1,11 @@
 # Snapshot recovery view validation plan
 
-Prepared against source `3284e1c894157fb5b887f2bca6871b75689d9d4f` in the isolated
-`codex/snapshot-recovery-view` worktree. This document is a plan, not evidence that
-PostgreSQL or real-browser acceptance has run. Root owns lab execution after the
-current import-journal acceptance finishes. No second full disk publication is
-necessary to validate this read model and its UI.
+Originally prepared in the isolated `codex/snapshot-recovery-view` worktree.
+The bounded PostgreSQL and real-browser acceptance subsequently passed at
+`b3caa9794f0110c67266c58a02ec34604b82becb`; the observed results below and
+[acceptance report](reports/m4-snapshot-recovery-view-2026-11-14.md) distinguish
+executed checks from remaining gates. No second full disk publication is necessary
+to validate this read model and its UI.
 
 ## Focused source and database checks
 
@@ -219,3 +220,26 @@ Screenshots and the sanitized result cover seeded data, not runtime execution.
 The driver removes its exclusively created CLI state on success or failure; the
 server separately reports schema and private handoff cleanup. A successful driver
 result is incomplete without the server's cleanup result.
+
+## Executed acceptance — final cleanup-corrected revision
+
+The final run at `b3caa9794f0110c67266c58a02ec34604b82becb` passed actual
+desktop/mobile/API/CLI and stale-action checks with driver/server exit 0, final 44
+JavaScript tests, and schema/credential/container/configuration cleanup. The 625-file
+manifest differs from prior `286cbce` only in the driver and its test file. All Go/
+product source is unchanged, so executed PostgreSQL projection/auth and corrected
+abort regressions, CLI/vet/build evidence remains applicable. The driver now
+propagates cleanup errors; six focused driver tests, including injected browser-close and
+state-removal failures, and the fresh actual run were reviewed. Prior runs are archived separately and not substituted for the
+final browser run. See [the report](reports/m4-snapshot-recovery-view-2026-11-14.md).
+
+The local loopback PostgreSQL 16 fixture was removed and seven existing local
+containers retained their identities. No remote lab access, guest runtime,
+host-enrollment acceptance or off-host qualification is claimed.
+
+On macOS use canonical `/private/tmp` paths for CLI state and fixture paths. The
+normal CLI guard rejects the `/tmp` symlink spelling. Synthetic integration
+receipts must use the database-issued command/request/drain timeline, with explicit
+validity assertions, rather than mixing Mac and container clocks. The fixture's
+normal configuration prerequisites are satisfied with private ephemeral test files;
+production validation is not bypassed.

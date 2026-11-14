@@ -1,0 +1,9 @@
+COMMAND ['go', 'test', '-race', '-tags', 'integration', './internal/machines', '-run', '^TestPublicationRestoreAbort', '-count=1', '-v']
+=== RUN   TestPublicationRestoreAbortDrainReceiptReleasesExactHolds
+--- PASS: TestPublicationRestoreAbortDrainReceiptReleasesExactHolds (0.67s)
+=== RUN   TestPublicationRestoreAbortOldStartWinnerPreservesNormalCleanup
+--- PASS: TestPublicationRestoreAbortOldStartWinnerPreservesNormalCleanup (0.55s)
+=== RUN   TestPublicationRestoreAbortTransactionRollbackAndStartRace
+--- PASS: TestPublicationRestoreAbortTransactionRollbackAndStartRace (0.55s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	3.147s
