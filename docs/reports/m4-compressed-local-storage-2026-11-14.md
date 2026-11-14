@@ -3,6 +3,9 @@
 Status: bounded local codec/storage contract passed. Source
 `b4c0cb119d0c2ff1ac9f74ba22fbfefe62f53d1c`; no CP admission enablement,
 managed compressed guest restore, independent-host recovery or full M4 claim.
+The branch was rebased onto merged PR #77 to publish independently of the ongoing
+generation-measurement work. [Source equivalence](evidence/m4-compressed-local-storage/rebased-source-equivalence.json)
+confirms all 21 tested package/tool files are byte-identical after that rebase.
 
 ## Executed source and storage evidence
 
@@ -44,7 +47,9 @@ to the explicit Go 1.27.3 profile. The local tests do not authorize changing the
 format for an existing CP command or publication identity.
 
 Linux process RSS observations are retained in the actual-results resource reports.
-They include fixture source construction, plan regeneration, in-memory objects and
+Measured maximum RSS was 109676 KiB for prepare, 100600 KiB for verify,
+125432 KiB for negative checks and 87048 KiB for cleanup. These measurements
+include fixture source construction, plan regeneration, in-memory objects and
 verification outputs. They are whole-fixture high-water marks, not a worker-memory
 budget or an allocation ceiling. The codec's approximately 24 MiB reconstruction
 payload and engine's approximately 32 MiB publication payload overlap exclude
