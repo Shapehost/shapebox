@@ -1,0 +1,4 @@
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	24.057s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	8.494s
+ok  	github.com/ccycv/agents-cloud/internal/machines	1.326s
+?   	github.com/ccycv/agents-cloud/migrations	[no test files]

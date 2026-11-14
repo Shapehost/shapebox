@@ -153,3 +153,7 @@ The build starts with a lab harness, not an assertion that the orchestrator alre
 ## Installed runtime controller delegation (bounded acceptance verified)
 
 The supported service path uses systemd `Delegate=cpu memory pids` and the explicit profile cgroup root `/sys/fs/cgroup/system.slice/agents-cloud-helper.service`. Do not treat a one-time root controller write as persistent installation acceptance. Product startup must verify/provision only its delegated subtree; planning occurs before that subtree exists. [Contract and required repeated-run evidence](architecture/delegated-runtime-cgroups.md). Two consecutive full runs passed with cleanup and matching source hashes. Separate reboot/forwarding acceptance remains unverified.
+
+## Managed compressed-transfer gate
+
+The [dispatch foundation](reports/m4-compressed-dispatch-foundation-2026-11-14.md) preserves v1 hashes and historical v2 recovery identities while keeping fresh managed v2 work disabled. A shared transfer slot serializes bulk publication/import work. Before enablement, qualify a finite enforced node-process memory policy, separate host memory reserve, and current-generation worker/helper compatibility. The 40 MiB publication staging reservation accounts for disk and cannot satisfy this process-memory prerequisite. Migration 26 has source/local-database acceptance only; it has not been applied to the lab VM by this increment.
