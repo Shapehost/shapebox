@@ -131,6 +131,18 @@ func waitTick(ctx context.Context) error {
 	}
 }
 func verifyRuntime(proc, jail, cg, ns string, p Profile, e *Evidence) error {
+	if err := verifyRuntimeIsolation(proc, jail, cg, ns, p, e); err != nil {
+		return err
+	}
+	if e.GuestBootID == "" {
+		return errors.New("guest boot identity missing")
+	}
+	return nil
+}
+
+// verifyRuntimeIsolation validates host-enforced boundaries without requiring
+// guest execution. Snapshot loads are deliberately paused at this boundary.
+func verifyRuntimeIsolation(proc, jail, cg, ns string, p Profile, e *Evidence) error {
 	tasks, err := os.ReadDir(proc + "/task")
 	if err != nil || len(tasks) == 0 {
 		return errors.New("runtime threads unavailable")
@@ -202,8 +214,5 @@ func verifyRuntime(proc, jail, cg, ns string, p Profile, e *Evidence) error {
 		return errors.New("runtime cgroup membership mismatch")
 	}
 	e.CgroupVerified = true
-	if e.GuestBootID == "" {
-		return errors.New("guest boot identity missing")
-	}
 	return nil
 }

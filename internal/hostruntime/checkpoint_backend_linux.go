@@ -96,7 +96,7 @@ func (s *persistentSession) checkpointPaused(ctx context.Context) error {
 	if e != nil || v.State != "Paused" || v.VMMVersion != "1.16.0" {
 		return ErrRecoveryRequired
 	}
-	if e = verifyRuntime(s.proc, s.jail, s.cg, s.ns, s.p, &s.evidence); e != nil {
+	if e = verifyRuntimeIsolation(s.proc, s.jail, s.cg, s.ns, s.p, &s.evidence); e != nil {
 		return e
 	}
 	if n, e := unix.Poll(poll, 0); e != nil || n != 0 {
