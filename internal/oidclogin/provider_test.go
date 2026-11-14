@@ -20,6 +20,10 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	signingKey := key
+	publishedKey := key
+	keyID := "test"
+	keysUnavailable := false
 	nonce := strings.Repeat("a", 43)
 	verifier := strings.Repeat("b", 43)
 	var issuer string
@@ -32,7 +36,11 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 		case "/.well-known/openid-configuration":
 			json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/auth", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
 		case "/keys":
-			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: "RS256", Use: "sig"}}})
+			if keysUnavailable {
+				http.Error(w, "unavailable", 503)
+				return
+			}
+			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &publishedKey.PublicKey, KeyID: keyID, Algorithm: "RS256", Use: "sig"}}})
 		case "/token":
 			tokenRequests++
 			user, pass, ok := r.BasicAuth()
@@ -43,7 +51,7 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 			if r.Form.Get("code_verifier") != verifier || r.Form.Get("redirect_uri") != "https://dashboard.example/v1/oidc/callback" {
 				t.Error("missing PKCE or redirect binding")
 			}
-			signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: algorithm, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "test"))
+			signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: algorithm, Key: signingKey}, (&jose.SignerOptions{}).WithHeader("kid", keyID))
 			payload, _ := json.Marshal(claims)
 			signed, _ := signer.Sign(payload)
 			raw, _ := signed.CompactSerialize()
@@ -54,10 +62,12 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 	}))
 	defer srv.Close()
 	issuer = srv.URL
-	p, e := newProvider(context.Background(), config.OIDCConfig{Issuer: issuer, ClientID: "client", ClientSecretFile: "/secret"}, "https://dashboard.example", []byte("secret"), srv.Client().Transport)
+	discoveryContext, cancelDiscovery := context.WithCancel(context.Background())
+	p, e := newProvider(discoveryContext, config.OIDCConfig{Issuer: issuer, ClientID: "client", ClientSecretFile: "/secret"}, "https://dashboard.example", []byte("secret"), srv.Client().Transport)
 	if e != nil {
 		t.Fatal(e)
 	}
+	cancelDiscovery() // Subsequent JWKS access must not inherit discovery cancellation.
 	auth := p.AuthURL(nonce, nonce, verifier)
 	if !strings.Contains(auth, "code_challenge_method=S256") || strings.Contains(auth, verifier) {
 		t.Fatal("PKCE missing or verifier exposed")
@@ -96,6 +106,31 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 	if tokenRequests != 9 {
 		t.Fatal(tokenRequests)
 	}
+	secondKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	algorithm = jose.RS256
+	claims = valid()
+	signingKey = secondKey
+	if sub, err := p.VerifyCode(context.Background(), "code", nonce, verifier); err != ErrIdentity || sub != "" {
+		t.Fatal("wrong signature accepted")
+	}
+	publishedKey = secondKey
+	keyID = "rotated"
+	if sub, err := p.VerifyCode(context.Background(), "code", nonce, verifier); err != nil || sub != "subject" {
+		t.Fatal("key rotation failed", err)
+	}
+	keysUnavailable = true
+	keyID = "unknown-during-outage"
+	if sub, err := p.VerifyCode(context.Background(), "code", nonce, verifier); err != ErrIdentity || sub != "" {
+		t.Fatal("unknown key accepted during outage")
+	}
+	keyID = "rotated"
+	if sub, err := p.VerifyCode(context.Background(), "code", nonce, verifier); err != nil || sub != "subject" {
+		t.Fatal("verified cached key unavailable", err)
+	}
+
 }
 
 func TestDiscoveryNetworkBounds(t *testing.T) {
