@@ -13,6 +13,19 @@ import (
 )
 
 func TestDeletedRestartDrainRequiresCompleteExactTerminalChain(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned /run fixture required")
+	}
+	root, e := os.MkdirTemp("/run", "agents-cloud-restart-drain-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chmod(root, 0700); e != nil {
+		os.RemoveAll(root)
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Setenv("TMPDIR", root)
 	for _, change := range []string{"valid", "missing_delete", "missing_phase", "changed_phase", "missing_stop", "wrong_command", "retained_disk", "symlink", "hardlink", "canceled"} {
 		t.Run(change, func(t *testing.T) {
 			m, r := restartFixture(t)
