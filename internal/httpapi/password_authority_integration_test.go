@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"crypto/x509"
 	"errors"
 	"strings"
 	"testing"
@@ -25,7 +26,16 @@ func TestPasswordMutationRevokesPreviewTerminalAndDesktopAuthority(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cert := terminalNodeCert(t, f.db, ctx, "node-a")
+			// Reuse the fixture's current certificate; issuing another would violate
+			// the production single-active-certificate constraint.
+			var certificateDER []byte
+			if err = f.db.QueryRowContext(ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&certificateDER); err != nil {
+				t.Fatal(err)
+			}
+			cert, err := x509.ParseCertificate(certificateDER)
+			if err != nil {
+				t.Fatal(err)
+			}
 			host := "password.preview.test"
 			route, _, err := s.CreatePreview(ctx, p, f.project, machine, "password-preview", 8080, host)
 			if err != nil {
