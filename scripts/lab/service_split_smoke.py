@@ -223,6 +223,7 @@ def verify_lab_node_memory(command, plan, unit_pid):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node-memory-policy',action='store_true')
+    parser.add_argument('--runtime-install-policy',action='store_true')
     parser.add_argument('--runtime-smoke',action='store_true')
     parser.add_argument('--restricted-network',action='store_true')
     parser.add_argument('--qualification',action='store_true')
@@ -269,10 +270,11 @@ def main():
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
     if options.node_memory_policy and any(value for name,value in vars(options).items() if name != "node_memory_policy"):parser.error("--node-memory-policy is an isolated inventory-only mode")
+    if options.runtime_install_policy and (not options.linux_product_candidate or any(value for name,value in vars(options).items() if name not in ('runtime_install_policy','linux_product_candidate'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
     if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
     if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
-        if any(value for name,value in vars(options).items() if name not in ('generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
+        if any(value for name,value in vars(options).items() if name not in ('runtime_install_policy','generation_metrics','linux_product_candidate','guest_files_api','guest_pty','terminal_relay','browser_terminal','terminal_gateway_crash','terminal_node_crash','terminal_guest_crash','helper_crash_recovery','graceful_shutdown','paired_snapshots','snapshot_initrd','snapshot_publication','publication_worker_crash','publication_cancellation','publication_managed_restore','publication_import_abort')):parser.error('--linux-product-candidate permits one of --guest-files-api, --guest-pty, --terminal-relay, --browser-terminal, --terminal-gateway-crash or --terminal-node-crash or --terminal-guest-crash or --helper-crash-recovery or --graceful-shutdown')
         options.runtime_smoke=True;options.restricted_network=True
     if options.guest_pty and not options.linux_product_candidate:parser.error('--guest-pty requires --linux-product-candidate')
     if sum((options.guest_pty,options.guest_files_api,options.terminal_relay,options.browser_terminal,options.terminal_gateway_crash,options.terminal_node_crash,options.terminal_guest_crash,options.helper_crash_recovery,options.graceful_shutdown,options.paired_snapshots))>1:parser.error('--guest-pty, --guest-files-api, --terminal-relay, --browser-terminal, --terminal-gateway-crash --terminal-node-crash and --terminal-guest-crash and --helper-crash-recovery and --graceful-shutdown are mutually exclusive')
@@ -619,6 +621,12 @@ def main():
         if options.guest_exec_api:node_cfg['exec_reconciliation']=True
         if options.runtime_reconciliation:node_cfg['runtime_reconciliation']=True
         if options.auto_qualification:node_cfg.update({'auto_qualification':True,'helper_socket':'/run/agents-cloud-helper/helper.sock'})
+        if options.runtime_install_policy:
+            reserved=ticket.get('reserved_node_id','')
+            require(len(reserved)==32 and all(c in '0123456789abcdef' for c in reserved),'Ticket has no reserved runtime identity')
+            require(replay.get('reserved_node_id')==reserved,'Ticket replay changed reserved identity')
+            require(request('/v1/nodes')[1].get('nodes')==[],'Ticket reservation created a node')
+            node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
         private('node.json', json.dumps(node_cfg))
         install_cfg = {'data_dir': '/var/lib/agents-cloud', 'artifacts': [
             {'kind': 'node-agent', 'path': str(BIN / 'node-agent'),
@@ -638,6 +646,15 @@ def main():
                 if options.paired_snapshots:
                     from paired_snapshot_fixture import prepare_initrd
                     candidate_provenance['initrd']=prepare_initrd(runtime_fixture,options.snapshot_initrd)
+        if options.runtime_install_policy:
+            import base64
+            from runtime_install_fixture import runtime_contract
+            pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'],timeout=10)
+            require(len(pub)==44,'Unexpected execution key')
+            public_key=base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')
+            private('runtime-trust.json',json.dumps({'node_id':reserved,'public_key':public_key}))
+            split_config.update(runtime=runtime_contract(str(work/'runtime-trust.json')),resource_policy=lab_node_memory_policy())
+            split_config['resource_policy']['host']['runtime_budget_bytes']=6<<30
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
         private('installer.json',json.dumps(split_config))
         if options.managed_forwarding_reboot=='prepare':
@@ -732,6 +749,10 @@ def main():
         enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
         require(enabled.stdout.strip() == (b'enabled' if options.managed_forwarding_reboot=='prepare' else b'disabled'), 'Service enablement differs from plan')
         result['enable_policy_preserved'] = True
+        if options.runtime_install_policy:
+            from runtime_install_fixture import installed_configuration_hashes
+            installed_runtime_hashes=installed_configuration_hashes()
+            require(json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())['node_id']==reserved,'Enrolled identity differs from reservation')
         if options.linux_product_candidate:
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
@@ -740,7 +761,13 @@ def main():
             if options.generation_metrics:
                 result['generation_metrics']={'scope':'installed-helper aggregate deltas after intentional initial helper restart and before qualification through successful linux product completion; logical bytes and wall time, not physical I/O or performance qualification','completed':False}
                 generation_capture=GenerationMetricsCapture(result['binary_sha256']['node-agent'],result['generation_metrics'])
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None)
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy)
+            if options.runtime_install_policy:
+                command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json'))
+                require(unit_pid()==first_agent_pid,'Runtime final replay replaced node')
+                from runtime_install_fixture import installed_configuration_hashes
+                require(installed_configuration_hashes()==installed_runtime_hashes,'Runtime installation configuration changed')
+                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':first_agent_pid,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':3072,'qualification_reserve_mib':1536,'compressed_v2_qualified':False}
             if options.generation_metrics:
                 generation_capture.finish()
             result['passed']=True

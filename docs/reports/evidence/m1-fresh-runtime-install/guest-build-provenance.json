@@ -1,0 +1,26 @@
+{
+  "build_source": "/opt/agents-cloud-lab/publication-worker-source",
+  "current_source": "/opt/agents-cloud-lab/runtime-install-caaeb02502a6",
+  "matched_local_dependencies": {
+    "cmd/guest-agent/main.go": "7ad27f7745d9bbf8aa01031dcaa5acdedcf36ae2c4c9a5b14be58a3b5f5f6acc",
+    "go.mod": "a28b7559ee907f4ba390b1d090afadfe93eee4d42afad1ab7d0deb6035380853",
+    "go.sum": "cae118fee24f5f679fc05bcaf696fe66de2a4f75854ae06e1a28aa187f7f1084",
+    "internal/guestfile/command.go": "ede02ae2bb7505b50ae067ebd173180394f1470107a629e4a86fd1f5b4fdfb20",
+    "internal/guestprotocol/clock_linux.go": "5fdb156ba04decc3164976dd6fb88da6e916157c932d7e9869d8769fa4335734",
+    "internal/guestprotocol/file_linux.go": "1439c3a45d8eec1d9a14206017668b5c2a0bd84aa2900a2e88804422633fbc96",
+    "internal/guestprotocol/protocol.go": "8f722715fabe526f5bd8c4176b9fe7f24ec65dae55ca95417d972b5f8ac0820c",
+    "internal/guestprotocol/pty_linux.go": "f83ee77eeac30c2a97f2c45f611ed0d4259059daedd517609c6c2ba08fe7ef76",
+    "internal/guestprotocol/serve_linux.go": "96a557ca80955d2a050c43f19ec160d978e4d206ca4826d380233cba254c622e",
+    "internal/guestprotocol/server_linux.go": "e0e2090cc97e2021b7d823c9da041e2e80488b390fc28aab456e92aa858dda6b",
+    "internal/guestprotocol/shutdown.go": "98d2f0c0977330d5f3c1f6745a2507bf4369c19f59d3ad74656b742ea3bfc68b",
+    "internal/guestprotocol/shutdown_linux.go": "86fd460c455d9581b8a4de026eef764202a8e13b8a10cb613b9c3f71788bdae5",
+    "internal/guestprotocol/vsock_linux.go": "6ba073439924a1348242f326d9dafcbbee74f406ee4cdf52e3a855f81a020fbd",
+    "internal/guestpty/contract.go": "d549e824ffbb9dae7a40d6b36cbab434b4fd07a87a2b44ff3f2f7363643e58d2",
+    "internal/guestpty/discovery.go": "2729a7817a0dc3d3381039b7c727869ac9a8718ce1f63db484d259e2179706cb"
+  },
+  "cgo_enabled": false,
+  "go_version": "go version go1.27.3 linux/amd64",
+  "guest_sha256": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e",
+  "candidate_binary_equal": true,
+  "reason": "same guest sources rebuilt with original absolute build path and static build settings"
+}

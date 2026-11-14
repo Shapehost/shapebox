@@ -375,6 +375,9 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	if e = nc.Validate(); e != nil {
 		return nil, e
 	}
+	if err := validateRuntimeTrustNode(p, nc); err != nil {
+		return nil, err
+	}
 	if err := validateRuntimeNode(p, nc); err != nil {
 		return nil, err
 	}

@@ -54,3 +54,27 @@ func readRuntimeTrust(pin Pin) ([]byte, error) {
 func runtimeTrustFile(b []byte) inputFile {
 	return inputFile{configRoot + "/runtime-trust.json", b, 0600, false}
 }
+
+func validateRuntimeTrustNode(p Plan, c nodeclient.Config) error {
+	if p.Config.Runtime == nil {
+		return nil
+	}
+	if c.ExpectedNodeID == "" || p.RuntimeTrust == nil {
+		return errors.New("runtime installation requires reserved node identity")
+	}
+	b, e := readRuntimeTrust(*p.RuntimeTrust)
+	if e != nil {
+		return e
+	}
+	return runtimeTrustMatchesExpected(b, c.ExpectedNodeID)
+}
+func runtimeTrustMatchesExpected(b []byte, expected string) error {
+	var t struct {
+		NodeID    string `json:"node_id"`
+		PublicKey string `json:"public_key"`
+	}
+	if expected == "" || decode(b, &t) != nil || t.NodeID != expected {
+		return errors.New("runtime trust differs from expected node identity")
+	}
+	return nil
+}

@@ -158,6 +158,9 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 			return p, err
 		}
 	}
+	if err := validateRuntimeTrustNode(p, nc); err != nil {
+		return p, err
+	}
 	if err := validateRuntimeNode(p, nc); err != nil {
 		return p, err
 	}

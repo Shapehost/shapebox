@@ -1,0 +1,6 @@
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	22.822s
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.052s
+9566e6d5036fec30c5e1b87df1d5bb63ad1ff4ae138416b65f5008e3bac5377a  bin/control-plane
+eb0f0157b756f14696034993a816782bb472b0c398ca646b6aff1b23ed2fd0f9  bin/guest-agent
+5cc9e68a2ce18dd9a93b11b2bdf6c0f38470e440f66ecf384750c67d1c423683  bin/node-agent
+22fed4a9194a0eeb8c743b1619b6a6b5dd2671bd4af0249f56f354340d074be2  bin/vmctl

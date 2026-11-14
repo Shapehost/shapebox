@@ -94,11 +94,11 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	}
 	client := server.Client()
 	status, ticket := request(client, "/v1/node-enrollments", map[string]any{"pool": "default", "key": "ticket1", "ttl_seconds": 600}, true)
-	if status != 200 || ticket["token"] == "" {
+	if status != 200 || ticket["token"] == "" || ticket["reserved_node_id"] == nil || len(ticket["reserved_node_id"].(string)) != 32 {
 		t.Fatalf("issue %d %v", status, ticket)
 	}
 	status, replay := request(client, "/v1/node-enrollments", map[string]any{"pool": "default", "key": "ticket1", "ttl_seconds": 600}, true)
-	if status != 200 || replay["token"] != "" || replay["id"] != ticket["id"] {
+	if status != 200 || replay["token"] != "" || replay["id"] != ticket["id"] || replay["reserved_node_id"] != ticket["reserved_node_id"] {
 		t.Fatal("ticket replay disclosed/reissued credential")
 	}
 	nodeKey, csr, err := nodepki.GenerateKeyCSR()
@@ -106,7 +106,7 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, identity := request(client, "/v1/node-enrollments/redeem", map[string]string{"token": ticket["token"].(string), "csr_pem": string(csr)}, false)
-	if status != 200 {
+	if status != 200 || identity["node_id"] != ticket["reserved_node_id"] {
 		t.Fatalf("redeem %d %v", status, identity)
 	}
 	heartbeat := map[string]any{"sequence": 1, "capabilities": map[string]any{"state": "Ready", "os": "linux"}}
