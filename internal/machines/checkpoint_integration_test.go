@@ -1,0 +1,85 @@
+//go:build integration
+
+package machines
+
+import (
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestManagedCheckpointSuspendResumeAuthorityAndHolds(t *testing.T) {
+	s, db, ctx, cert, c, _ := execStoreFixture(t)
+	r, replay, e := s.Suspend(ctx, "operator", execProject, c.MachineID, "checkpoint")
+	if e != nil || replay {
+		t.Fatal(r, e)
+	}
+	same, replay, e := s.Suspend(ctx, "operator", execProject, c.MachineID, "checkpoint")
+	if e != nil || !replay || same.ID != r.ID {
+		t.Fatal("admission replay", e)
+	}
+	if _, _, e = s.Suspend(ctx, "viewer", execProject, c.MachineID, "viewer"); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer", e)
+	}
+	if _, _, e = s.AdmitExec(ctx, "operator", execProject, c.MachineID, "after-suspend", execInput()); !errors.Is(e, ErrConflict) {
+		t.Fatal("fresh exec after suspend", e)
+	}
+	if _, e = s.AuthorizeCheckpointDiscovery(ctx, cert, r.ID, r.Discovery.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	h := strings.Repeat("e", 64)
+	compat := checkpoint.Compatibility{Architecture: "amd64", HostID: "lab", HostBootID: "01234567-89ab-cdef-0123-456789abcdee", HostKernel: "6.8", CPUFingerprintSHA256: h, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}
+	observed := r.Discovery.IssuedAt
+	d := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: r.Discovery, RequestSHA256: r.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: r.Discovery.Source.ProfileSHA256, GuestBootID: r.Discovery.Source.GuestBootID, ObservedAt: observed}
+	r, _, e = s.CompleteCheckpointDiscovery(ctx, cert, d)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeSuspend(ctx, cert, r.ID, r.SuspendCommand.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	var freed bool
+	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&freed); e != nil || freed {
+		t.Fatal("intent freed compute", e)
+	}
+	sc := *r.SuspendCommand
+	now := sc.IssuedAt.Add(time.Microsecond)
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: now, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
+	result := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
+	if !result.ValidFor(sc) {
+		t.Fatal("fixture")
+	}
+	r, _, e = s.CompleteSuspend(ctx, cert, result)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&freed); e != nil || !freed {
+		t.Fatal("source exit did not release compute", e)
+	}
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, r.ID).Scan(&held); e != nil || !held {
+		t.Fatal("checkpoint storage freed", e)
+	}
+	resumed, _, e := s.Resume(ctx, "operator", execProject, c.MachineID, "resume")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if resumed.ResumeCommand == nil || resumed.ResumeCommand.Generation != 2 || resumed.ResumeCommand.AssignmentID == c.AssignmentID || !resumed.ResumeCommand.Valid() {
+		t.Fatal("resume identity")
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, r.ID, resumed.ResumeCommand.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp()`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, r.ID, resumed.ResumeCommand.SHA256()); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("fresh authority survived drift", e)
+	}
+	if _, replay, e = s.CompleteSuspend(ctx, cert, result); e != nil || !replay {
+		t.Fatal("historical source exit denied after drift", e)
+	}
+}

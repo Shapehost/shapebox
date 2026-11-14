@@ -76,6 +76,9 @@ func execLock(ctx context.Context, tx *sql.Tx, key string) error {
 // execRuntime locks the current machine head; stale generations and stale
 // observations cannot create a fresh execution capability.
 func execRuntime(ctx context.Context, tx *sql.Tx, project, machine, start string) (Command, error) {
+	return execRuntimeDesired(ctx, tx, project, machine, start, "running")
+}
+func execRuntimeDesired(ctx context.Context, tx *sql.Tx, project, machine, start, desired string) (Command, error) {
 	var empty Command
 	// Existing cold-start admission locks quota, node, then machine. Preserve
 	// that order; taking the machine first would deadlock against a restart.
@@ -104,7 +107,7 @@ func execRuntime(ctx context.Context, tx *sql.Tx, project, machine, start string
 	if e != nil {
 		return empty, e
 	}
-	if m.DesiredState != "running" || m.ObservedState != "running" || (start != "" && m.CurrentOperationID != start) {
+	if m.DesiredState != desired || m.ObservedState != "running" || (start != "" && m.CurrentOperationID != start) {
 		return empty, ErrConflict
 	}
 	c, e := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
