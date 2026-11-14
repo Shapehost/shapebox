@@ -1,7 +1,7 @@
 # Build only from a reviewed checkout. GO_IMAGE must be independently resolved
 # to a Go 1.27.3 Linux builder image digest; there is no mutable tag default.
 ARG GO_IMAGE
-FROM ${GO_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG GO_IMAGE
 ARG REVISION
 ARG TARGETARCH=amd64
