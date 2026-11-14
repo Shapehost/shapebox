@@ -208,6 +208,15 @@ COUNTER
 		fail(err)
 	}
 	phase("resume-returned")
+	clockBefore := time.Now().Unix()
+	guestClock, clockErr := strconv.ParseInt(probe("/bin/date +%s"), 10, 64)
+	clockAfter := time.Now().Unix()
+	if clockErr != nil || guestClock < clockBefore-3 || guestClock > clockAfter+3 {
+		t.Fatalf("independent guest clock outside host interval: before=%d guest=%d after=%d parse=%v", clockBefore, guestClock, clockAfter, clockErr)
+	}
+	t.Logf("independent guest /bin/date clock proof: host_before=%d guest=%d host_after=%d tolerance_seconds=3", clockBefore, guestClock, clockAfter)
+	phase("independent-guest-clock-verified")
+
 	if err = resumed.ValidateFor(r); err != nil {
 		fail(err)
 	}
