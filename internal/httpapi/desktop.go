@@ -22,6 +22,8 @@ func EnableDesktopRelay(handler http.Handler, b *desktoprelay.Broker, ctx contex
 	h.desktopBroker = b
 	h.desktopContext = ctx
 	h.desktopSlots = make(chan struct{}, 8)
+	h.desktopDataSlots = make(chan struct{}, 16)
+	h.desktopControlSlots = make(chan struct{}, 64)
 	return nil
 }
 func desktopPath(path string) ([]string, bool) {
@@ -153,6 +155,26 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
 			failure(w, 401, "node_identity_required")
 			return true
+		}
+		// Bound active streams and unpaired handshakes before database identity
+		// validation or WebSocket upgrade. This is separate from browser slots.
+		if node {
+			select {
+			case h.desktopControlSlots <- struct{}{}:
+				defer func() { <-h.desktopControlSlots }()
+			default:
+				failure(w, 429, "desktop_control_capacity")
+				return true
+			}
+		}
+		if data {
+			select {
+			case h.desktopDataSlots <- struct{}{}:
+				defer func() { <-h.desktopDataSlots }()
+			default:
+				failure(w, 429, "desktop_data_capacity")
+				return true
+			}
 		}
 		leaf := r.TLS.PeerCertificates[0]
 		check, end := context.WithTimeout(ctx, 4*time.Second)

@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"github.com/ccycv/agents-cloud/internal/auth"
@@ -259,5 +260,151 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				t.Fatal("ticket consumption", consumed, e)
 			}
 		})
+	}
+}
+
+func TestDesktopDataUnpairedHandshakesHaveIndependentBound(t *testing.T) {
+	f, _, _ := terminalRunningFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	f.handler.desktopBroker = desktoprelay.New(ctx)
+	f.handler.desktopContext = ctx
+	f.handler.desktopDataSlots = make(chan struct{}, 16)
+	f.handler.secure = true
+	var der []byte
+	if e := f.db.QueryRowContext(f.ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
+		t.Fatal(e)
+	}
+	leaf, e := x509.ParseCertificate(der)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Inject verified transport metadata for this handler-bound regression only;
+	// this does not count as actual TLS client-certificate qualification.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+		f.handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	f.handler.host = strings.TrimPrefix(server.URL, "http://")
+	var sockets []*websocket.Conn
+	defer func() {
+		for _, c := range sockets {
+			c.CloseNow()
+		}
+	}()
+	dial := func() (*websocket.Conn, *http.Response, error) {
+		return websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/nodes/desktop-data", &websocket.DialOptions{Subprotocols: []string{desktoprelay.DataProtocol}})
+	}
+	for i := 0; i < 16; i++ {
+		c, _, e := dial()
+		if e != nil {
+			t.Fatal("bounded slot admission", i, e)
+		}
+		sockets = append(sockets, c)
+	}
+	c, response, e := dial()
+	if c != nil {
+		c.CloseNow()
+	}
+	if e == nil || response == nil || response.StatusCode != 429 {
+		t.Fatal("unbounded authenticated handshake", e, response)
+	}
+	sockets[0].CloseNow()
+	deadline := time.Now().Add(time.Second)
+	for len(f.handler.desktopDataSlots) != 15 {
+		if time.Now().After(deadline) {
+			t.Fatal("handshake slot not released")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	c, _, e = dial()
+	if e != nil {
+		t.Fatal("released slot not reusable", e)
+	}
+	sockets = append(sockets, c)
+	if e = desktoprelay.WriteJSON(ctx, c, desktoprelay.DataHello{Nonce: strings.Repeat("a", 64), AttachmentID: strings.Repeat("b", 32), RequestSHA256: strings.Repeat("c", 64)}); e != nil {
+		t.Fatal(e)
+	}
+	deadline = time.Now().Add(time.Second)
+	for len(f.handler.desktopDataSlots) != 15 {
+		if time.Now().After(deadline) {
+			t.Fatal("rejected nonce retained slot")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestDesktopControlAdmissionBoundBeforeIdentityDatabaseWait(t *testing.T) {
+	f, _, _ := terminalRunningFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	f.handler.desktopBroker = desktoprelay.New(ctx)
+	f.handler.desktopContext = ctx
+	f.handler.desktopControlSlots = make(chan struct{}, 64)
+	f.handler.secure = true
+	var der []byte
+	if e := f.db.QueryRowContext(f.ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
+		t.Fatal(e)
+	}
+	leaf, e := x509.ParseCertificate(der)
+	if e != nil {
+		t.Fatal(e)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+		f.handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	f.handler.host = strings.TrimPrefix(server.URL, "http://")
+	lock, e := f.db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer lock.Rollback()
+	if _, e = lock.ExecContext(ctx, `SELECT id FROM nodes WHERE id='node-a' FOR UPDATE`); e != nil {
+		t.Fatal(e)
+	}
+	request := func() (int, error) {
+		r, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/nodes/desktop-relay", nil)
+		r.Header.Set("Sec-WebSocket-Protocol", desktoprelay.ControlProtocol)
+		response, e := http.DefaultClient.Do(r)
+		if e != nil {
+			return 0, e
+		}
+		io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		return response.StatusCode, nil
+	}
+	done := make(chan error, 64)
+	for i := 0; i < 64; i++ {
+		go func() { _, e := request(); done <- e }()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(f.handler.desktopControlSlots) != 64 {
+		if time.Now().After(deadline) {
+			t.Fatal("control requests not held before DB", len(f.handler.desktopControlSlots))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	status, e := request()
+	if e != nil || status != 429 {
+		t.Fatal("control admission unbounded", status, e)
+	}
+	if e = lock.Rollback(); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 64; i++ {
+		select {
+		case e := <-done:
+			if e != nil {
+				t.Fatal(e)
+			}
+		case <-ctx.Done():
+			t.Fatal("control requests leaked")
+		}
+	}
+	if len(f.handler.desktopControlSlots) != 0 {
+		t.Fatal("control slots leaked")
 	}
 }

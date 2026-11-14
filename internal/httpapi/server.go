@@ -26,6 +26,8 @@ type Handler struct {
 	desktopBroker        *desktoprelay.Broker
 	desktopContext       context.Context
 	desktopSlots         chan struct{}
+	desktopDataSlots     chan struct{}
+	desktopControlSlots  chan struct{}
 	publicationBackend   machines.PublicationBackend
 	terminalBroker       *terminalrelay.Broker
 	terminalContext      context.Context
