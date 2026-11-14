@@ -10,4 +10,3 @@ c723e80d07809fa7a19497c2fbfd099126653b81e4f8efb36701ff8cce5db4b2  bin/vmctl
 Ran 7 tests in 0.375s
 
 OK
-
