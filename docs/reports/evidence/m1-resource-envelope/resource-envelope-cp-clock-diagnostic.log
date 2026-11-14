@@ -1,0 +1,12 @@
+--- FAIL: TestPublicationNodeBoundsAcrossProjects (0.77s)
+    --- FAIL: TestPublicationNodeBoundsAcrossProjects/pending (0.38s)
+        publication_bounds_integration_test.go:43: synthetic manifest precedes DB command by 41.711ms
+    --- FAIL: TestPublicationNodeBoundsAcrossProjects/lifetime (0.40s)
+        publication_bounds_integration_test.go:43: synthetic manifest precedes DB command by 41.62ms
+--- FAIL: TestSnapshotCaptureLocksQuotaReplayAndDeletion (0.31s)
+    snapshot_integration_test.go:149: synthetic manifest precedes DB command by 20.775ms
+--- FAIL: TestSnapshotPublishedResultSurvivesQualificationDrift (0.29s)
+    snapshot_integration_test.go:325: synthetic manifest precedes DB command by 40.3ms
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	1.707s
+FAIL

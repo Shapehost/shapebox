@@ -142,6 +142,12 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 		return HostGeneration{}, e
 	}
 	g.Artifacts = &RuntimeArtifacts{Initrd: profileInitrdHash(p), Architecture: g.Architecture, Helper: g.HelperSHA256, Firecracker: p.Firecracker.SHA256, Jailer: p.Jailer.SHA256, Kernel: p.Kernel.SHA256, RootFS: p.RootFS.SHA256, DataDisk: p.DataDisk.SHA256}
+	if config, ok := ctx.Value(resourceEnvelopeKey{}).(resourceEnvelopeConfig); ok {
+		g.ResourceEnvelope, e = observeResourceEnvelope(ctx, config, g.HelperSHA256)
+		if e != nil {
+			return HostGeneration{}, e
+		}
+	}
 	if !g.valid() {
 		return HostGeneration{}, errors.New("invalid host generation")
 	}

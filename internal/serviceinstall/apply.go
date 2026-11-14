@@ -457,5 +457,8 @@ func generatedHelperConfig(p Plan) map[string]any {
 		}
 	}
 
+	if p.Config.ResourceEnvelope {
+		helper["resource_policy"] = p.Config.ResourcePolicy
+	}
 	return helper
 }

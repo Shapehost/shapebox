@@ -148,6 +148,9 @@ func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64
 	return check(f.p.Workspace, memoryMiB, diskMiB)
 }
 func (f *PersistentFleet) RunQualification(ctx context.Context, id string, policy PolicyObserver) (Receipt, error) {
+	if !resourceQualificationAllowed(ctx) {
+		return Receipt{}, ErrInvalid
+	}
 	return f.runQualification(ctx, id, policy, func(ctx context.Context, p Profile, id string, policy PolicyObserver) (Receipt, error) {
 		return RunWithPolicy(ctx, p, id, policy)
 	})

@@ -1,0 +1,10 @@
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	28.600s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	(cached)
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	(cached)
+ok  	github.com/ccycv/agents-cloud/internal/resourcepolicy	(cached)
+{"guest_dependencies_verified": 15, "guest_sha256": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e", "guest_reused": true}
+149a5caed1dad3e3f070361c2c7ae1ab95fed31aea8f3f95c10660d23661ee2b  bin/control-plane
+d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e  bin/guest-agent
+87c53e7f279de2bd4a6184ae3662d7c2e323248113c8abb495a530722e0b8d45  bin/node-agent
+b6fd06870068c32f64efb5915d2dc35938fe6af5f271ad8347faa06e6703dac6  bin/vmctl
+

@@ -100,7 +100,8 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json' if state_directory is not None else str(work/'publication-backend.json')
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None):
+    check(resource_envelope_config is None or (preinstalled_runtime and not any((paired_snapshots,publication_destination is not None,node_memory_pressure is not None,publication_memory_pressure,publication_memory_cancel))),'Resource envelope requires isolated fresh runtime mode')
     check(not publication_memory_cancel or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_memory_pressure,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication cancellation OOM requires isolated fresh publication mode')
     check(not publication_memory_pressure or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication OOM requires isolated fresh publication mode')
     check(node_memory_pressure is None or (preinstalled_runtime and callable(node_memory_pressure)),'Memory pressure requires preinstalled runtime')
@@ -126,7 +127,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if preinstalled_runtime:
         check(not any((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,after_initial_helper_restart is not None)),'Preinstalled runtime mode excludes mutation fixtures')
         from runtime_install_fixture import verify_installed_runtime
-        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None)
+        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None)
         progress['preinstalled_runtime_verified']=True
     else:
         check(not identity.get('qualification'),'Candidate adopted prior qualification')
@@ -160,6 +161,17 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     status,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(status==200,'Candidate artifact approval failed')
     status,projects=request('/v1/projects');check(status==200 and len(projects['projects'])==1,'Project unavailable');project=projects['projects'][0]['id']
     check(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':3072,'disk_mib':12288,'maintenance':False})[0]==204,'Candidate capacity failed')
+    resource_probe=None
+    if resource_envelope_config is not None:
+        from resource_envelope_fixture import LabRuntime,verify_capacity_and_restart,verify_drift_cleanup
+        node_sha=digest(vmctl.parent/'node-agent')
+        resource_probe=LabRuntime(work,Path('/opt/agents-cloud-services/releases')/node_sha/'node-agent',resource_envelope_gateway_pid)
+        def assert_capacity(ceiling,pin):
+            check(len(pin)==64 and all(c in '0123456789abcdef' for c in pin),'Invalid policy pin')
+            check(len(node_id)==32 and all(c in '0123456789abcdef' for c in node_id),'Invalid envelope node')
+            check(all(type(ceiling[k]) is int and ceiling[k]>0 for k in ('vcpus','memory_mib','disk_mib')),'Invalid envelope ceiling')
+            sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM node_capacities WHERE node_id='"+node_id+"' AND resource_policy_sha256='"+pin+"' AND vcpus="+str(ceiling['vcpus'])+" AND memory_mib="+str(ceiling['memory_mib'])+" AND disk_mib="+str(ceiling['disk_mib'])+" AND maintenance=false) THEN RAISE EXCEPTION 'resource capacity differs'; END IF; END $$")
+        resource_baseline=verify_capacity_and_restart(config=resource_envelope_config,node_id=node_id,executable_sha256=node_sha,qualification=qualification,observe=resource_probe.observe,restart=resource_probe.restart,request=request,assert_capacity=assert_capacity,progress=progress.setdefault('resource_envelope',{}).setdefault('capacity_restart',{}))
     check(request('/v1/project-quotas/'+project,{'pool':'lab','machines':2,'vcpus':2,'memory_mib':3072,'disk_mib':12288})[0]==204,'Candidate quota failed')
     spec=dict(name='ubuntu-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='restricted_ipv4_egress',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
     status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec});check(status==200,'Candidate template failed')
@@ -500,8 +512,18 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
     verify_peer('first_deletion')
     progress.update(first_deleted=True,stage='peer_deletion')
-    check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer running deletion rejected')
-    wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
+    def delete_peer():
+        check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer deletion rejected')
+        wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
+        sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
+        return {'completed':True,'reservations_released':True}
+    if resource_probe is not None:
+        check(request(endpoint+'/'+peer_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Envelope peer stop rejected')
+        wait(lambda:state('stopped',peer_id),'Envelope peer did not stop')
+        verify_drift_cleanup(baseline=resource_baseline,scoped_drift=resource_probe.scoped_drift,observe_denied=resource_probe.observe_denied,historical_cleanup=delete_peer,observe=resource_probe.observe,progress=progress['resource_envelope'].setdefault('drift_cleanup',{}))
+    else:
+        check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer running deletion rejected')
+        wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
     progress.update(peer_deleted=True,stage='reservation_and_source_checks')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
     check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')

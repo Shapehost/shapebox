@@ -6,12 +6,14 @@ import (
 	"errors"
 	protected "github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
 	"io"
 	"os"
 	"path/filepath"
 )
 
 type Config struct {
+	ResourcePolicy       *resourcepolicy.Policy            `json:"resource_policy,omitempty"`
 	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
 	RuntimeCapacity      *hostruntime.FleetLimits          `json:"runtime_capacity,omitempty"`
 	RuntimeTrustFile     string                            `json:"runtime_trust_file,omitempty"`
@@ -42,6 +44,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
+	if c.ResourcePolicy != nil && (c.ResourcePolicy.ValidateStructure() != nil || c.RuntimeCapacity == nil || !c.RuntimeCapacity.Valid() || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
+		return errors.New("resource envelope requires explicit policy and initialized fleet")
+	}
 	if c.QualificationReserve != nil && (!c.QualificationReserve.Valid() || c.RuntimeCapacity == nil) {
 		return errors.New("qualification reserve requires fixed dedicated budget and fleet capacity")
 	}

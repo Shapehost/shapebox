@@ -1,0 +1,15 @@
+{"product_files_verified": 613, "reused_binary_hashes": {"node-agent": "87c53e7f279de2bd4a6184ae3662d7c2e323248113c8abb495a530722e0b8d45", "control-plane": "149a5caed1dad3e3f070361c2c7ae1ab95fed31aea8f3f95c10660d23661ee2b", "vmctl": "b6fd06870068c32f64efb5915d2dc35938fe6af5f271ad8347faa06e6703dac6", "guest-agent": "d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e"}}
+
+{"matched": 697, "mismatches": []}
+
+.......................................................................
+----------------------------------------------------------------------
+Ran 71 tests in 0.068s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.013s
+
+OK
+

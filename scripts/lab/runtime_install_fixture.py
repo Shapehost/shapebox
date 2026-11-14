@@ -8,11 +8,13 @@ CONFIG = Path('/etc/agents-cloud-services')
 def runtime_contract(trust_file,paired_snapshots=False):
     return {'trust_file':trust_file,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':21504 if paired_snapshots else 12288},'qualification_reserve':{'vcpus':1,'memory_mib':1536,'disk_mib':6144}}
 
-def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False):
+def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False,resource_policy=None):
     contract=runtime_contract(str(CONFIG/'runtime-trust.json'),paired_snapshots)
     expected={'runtime_trust_file':contract['trust_file'],'runtime_capacity':contract['capacity'],'qualification_reserve':contract['qualification_reserve']}
     if any(helper.get(k)!=v for k,v in expected.items()):
         raise RuntimeError('Installed helper runtime contract differs')
+    if helper.get('resource_policy')!=resource_policy:
+        raise RuntimeError('Installed helper resource envelope policy differs')
     if node.get('expected_node_id')!=node_id or trust.get('node_id')!=node_id:
         raise RuntimeError('Installed runtime node identity differs')
     if not all(node.get(k) is True for k in ('auto_qualification','runtime_reconciliation','lifecycle_reconciliation','exec_reconciliation')) or node.get('helper_socket')!='/run/agents-cloud-helper/helper.sock':
@@ -21,8 +23,8 @@ def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=Fal
     if publication and (node.get('publication_reconciliation') is not True or node.get('publication_backend_file')!='/run/credentials/agents-cloud-node.service/publication-backend.json'):
         raise RuntimeError('Installed publication configuration differs')
 
-def verify_installed_runtime(node_id,paired_snapshots=False,publication=False):
-    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication)
+def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None):
+    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication,resource_policy=resource_policy)
 
 
 def installed_configuration_hashes():
@@ -40,14 +42,14 @@ def publication_credential_identity():
     return {'device':info.st_dev,'inode':info.st_ino,'uid':info.st_uid,'gid':info.st_gid,'mode':'0600','content_hash_recorded':False}
 
 
-def verify_final_runtime_replay(unit_pid, apply, initial_pid, *, pressure_pid=None, paired_snapshots=False):
+def verify_final_runtime_replay(unit_pid, apply, initial_pid, *, pressure_pid=None, paired_snapshots=False,resource_envelope=False):
     """Fence replay against its immediate input process after deliberate pauses."""
     before=unit_pid()
     if type(before) is not int or before<=0:
         raise RuntimeError('Runtime node unavailable before final replay')
     # Paired snapshot/publication admission tests deliberately stop/start the node.
     # Normal and pressure-only modes retain their original stronger identity check.
-    expected=before if paired_snapshots else pressure_pid if pressure_pid is not None else initial_pid
+    expected=before if paired_snapshots or resource_envelope else pressure_pid if pressure_pid is not None else initial_pid
     if before!=expected:
         raise RuntimeError('Runtime node changed unexpectedly before final replay')
     apply()

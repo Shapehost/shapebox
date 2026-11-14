@@ -73,7 +73,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 			return preflightPolicy(config, snapshot)
 		}
 		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
-			return hostruntime.ObserveGenerationWithPolicy(ctx, qualificationProfile, policy)
+			return hostruntime.ObserveGenerationWithPolicy(resourceContext(ctx, c), qualificationProfile, policy)
 		}
 		if c.RuntimeTrustFile != "" {
 			trust, e := loadRuntimeTrust(c.RuntimeTrustFile)
@@ -95,7 +95,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 						return e
 					}
 					smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
-						return manager.RunQualification(ctx, id, policy)
+						return manager.RunQualification(resourceContext(ctx, c), id, policy)
 					}
 					lookup = manager.LookupQualification
 					fence = manager.FenceQualification
@@ -113,7 +113,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 		}
 		if smoke == nil {
 			smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
-				return hostruntime.RunWithPolicy(ctx, profile, id, policy)
+				return hostruntime.RunWithPolicy(resourceContext(ctx, c), profile, id, policy)
 			}
 		}
 	}
@@ -375,4 +375,13 @@ func fleetProfileGeneration(observe generationOperation) generationOperation {
 		g.RuntimeProfiles = []string{g.Generation.EffectiveRuntimeProfile().SHA256()}
 		return g, nil
 	}
+}
+
+// Only fresh authority and qualification use the envelope. Historical lookup,
+// stop, drain, release and fence paths retain their existing recovery contracts.
+func resourceContext(ctx context.Context, c Config) context.Context {
+	if c.ResourcePolicy == nil {
+		return ctx
+	}
+	return hostruntime.WithResourceEnvelope(ctx, *c.ResourcePolicy, *c.RuntimeCapacity, c.QualificationReserve)
 }

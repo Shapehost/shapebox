@@ -1,5 +1,10 @@
 # Persistent build execution
 
+Current verified increment: [resource envelope](reports/m1-resource-envelope-2026-11-14.md), run `eaf9219c9536` at `5f34677`, passed in 376.819748 seconds with 28 guest commands, 697 matching hashes, cleanup and current parent/network preservation. Source reviews, native/PostgreSQL/Linux checks and final 71 fixture + 11 memory tests passed. Both earlier harness failures are retained separately in PR #87.
+
+Next substantive Linux MVP increment after resource-envelope acceptance: a separate pinned Linux desktop profile and an authenticated view-only desktop session, matching original plan §7 and tracker M3-03. Preserve the minimal image. Bind transport/session authorization to project and machine incarnation, enforce view-only at a trusted boundary, bound stream resources separately from control traffic, and verify actual display, cross-project denial, reconnect, revocation and stop/start persistence. This local vertical slice does not require an external bucket; independent-host/storage and original milestone gates remain open. Retention/GC and compatible-release plus natural-memory evidence for compressed-v2 remain separate queued work; do not let additional narrow fault fixtures indefinitely replace missing product capabilities.
+
+
 Updated 14 November 2026. The user requested a subagent swarm to build the documented project through a working solution, with a coordinator keeping progress and gates explicit. This queue complements the [milestone tracker](implementation-tracker.md); it does not replace the source plan or declare the product ready.
 
 ## Current verified state

@@ -23,10 +23,11 @@ type Store struct {
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
 type Capacity struct {
-	VCPUs       int64 `json:"vcpus"`
-	MemoryMiB   int64 `json:"memory_mib"`
-	DiskMiB     int64 `json:"disk_mib"`
-	Maintenance bool  `json:"maintenance"`
+	ResourcePolicySHA256 *string `json:"resource_policy_sha256,omitempty"`
+	VCPUs                int64   `json:"vcpus"`
+	MemoryMiB            int64   `json:"memory_mib"`
+	DiskMiB              int64   `json:"disk_mib"`
+	Maintenance          bool    `json:"maintenance"`
 }
 type Quota struct {
 	Pool      string `json:"pool"`

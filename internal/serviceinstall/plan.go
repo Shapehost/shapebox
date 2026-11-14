@@ -36,6 +36,7 @@ type RuntimeConfig struct {
 	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
 }
 type Config struct {
+	ResourceEnvelope      bool                   `json:"resource_envelope,omitempty"`
 	Publication           *PublicationConfig     `json:"publication,omitempty"`
 	Runtime               *RuntimeConfig         `json:"runtime,omitempty"`
 	ResourcePolicy        *resourcepolicy.Policy `json:"resource_policy,omitempty"`
@@ -224,6 +225,9 @@ func safePathText(s string) bool {
 	return true
 }
 func ValidatePlan(p Plan) error {
+	if p.Config.ResourceEnvelope && (p.Config.ResourcePolicy == nil || p.Config.Runtime == nil) {
+		return errors.New("resource envelope requires explicit policy and runtime")
+	}
 	if e := validatePublicationPlan(p); e != nil {
 		return e
 	}
@@ -369,6 +373,9 @@ func actions(p Plan) []string {
 	}
 	if p.Publication != nil {
 		actions = append(actions, "Install managed publication backend and root-private storage credentials through fixed systemd credentials; credential contents and hashes are omitted from plan and receipts; no in-place rotation.")
+	}
+	if p.Config.ResourceEnvelope {
+		actions = append(actions, "Opt in to fresh helper resource-envelope observations; bind policy, host total, initialized fleet/reserve and fixed effective cgroup limits. No compressed-v2 readiness or automatic cap changes.")
 	}
 	return actions
 }
