@@ -89,3 +89,12 @@ scope; see the [helper report](reports/m3-private-preview-helper-2026-11-14.md).
 CP routing/revocation and browser proof are not supplied by this raw bounded
 bridge. Source review, Linux validation and bounded installed helper integration
 passed; public gateway and browser/origin qualification remain pending.
+
+## Default-off authority and relay integration boundary
+
+The [authority report](reports/m3-private-preview-authority-2026-11-14.md) records
+route/session/ticket stores and separate paired node streams. Expected hosts must
+come from trusted future origin configuration; exact host binding alone does not
+prove domain isolation. A `Data.Ready` consumer owns its claimed connection and
+must honor `Data.Context`, close and join on cleanup. No authority HTTP routes or
+browser bootstrap/cookies are enabled by this source foundation.
