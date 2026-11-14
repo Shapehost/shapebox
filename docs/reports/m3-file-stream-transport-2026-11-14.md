@@ -1,10 +1,9 @@
 # M3 bounded file-stream transport — 2026-11-14
 
-Status: affected source validation and the fresh image build passed. Runtime
-attempt 1 failed with verified normal cleanup; integrated acceptance remains
-pending. Attempt 2 at `185ef29` also failed, with verified cleanup. No UI delivery or complete M3-02/M0–M7 gate
-is claimed. Root verified 843 delivered source files. Final tested/reviewed
-commit identities and safe evidence links remain to be attached.
+Status: **bounded CLI file-stream acceptance passed** in run
+`service-split-005db5f2129f` (470.973182s), tested product source `5cc9e14`,
+with verified normal cleanup and all 843 source hashes reverified afterward.
+No web UI delivery or full M3-02/M0–M7 completion is claimed.
 
 ## Implemented scope
 
@@ -23,9 +22,9 @@ staging, fsync and atomically create a new output without overwrite. Local retry
 records contain metadata identity/digests, not payloads or source paths.
 Committed upload replay remains committed; cancel cannot pretend it was undone.
 
-Current controls and source tests do not establish actual guest transfer,
-physical retention enforcement, browser progress/cancel UX or complete lifecycle
-qualification. See [implementation and acceptance design](../file-streaming-implementation.md).
+The combined run below establishes its explicit guest transfer/lifecycle
+observations. It does not establish physical TTL sweeping, browser progress/cancel
+UX or every lifecycle/fault case. See [implementation and acceptance design](../file-streaming-implementation.md).
 
 ## Review/test findings and corrections retained
 
@@ -71,19 +70,19 @@ The fresh Ubuntu candidate completed successfully, as recorded below. That
 build does not establish actual 64 MiB transfer or combined runtime acceptance.
 Attempt 1 normal cleanup is independently verified in its retained result.
 
-## Runtime acceptance still required
+## Runtime acceptance scope
 
-The fixture proposes actual 64 MiB and zero-byte CLI upload/download with exact
+The final fixture exercised actual 64 MiB and zero-byte CLI upload/download with exact
 hashes and independent guest readback, same-machine/peer control progress,
 create-only local output, immutable commit replay, denied roles and a real
 foreign-project route, prepared-before-bytes release and cold persistence. Incarnation denial must
 use a still-pending transfer and its exact issuer session so that neither a
-terminal phase nor a foreign session is the reason for rejection. Source tests for malformed framing/path/replay do not
-replace these observations.
+terminal phase nor a foreign session is the reason for rejection. The final run below records those observations; source tests for malformed
+framing/path/replay remain distinct.
 
-Partial-stream cancellation, active revocation and uncertain cleanup must be
-reported according to what the live fixture actually exercises. A prepared
-cancel does not prove midstream drain. Normal final deletion, staging/accounting
+The final run exercised partial-stream cancellation as well as prepared cancel.
+Active membership revocation during I/O and all uncertain cleanup cases remain
+separate gates; a prepared cancel alone would not prove midstream drain. Normal final deletion, staging/accounting
 release, owned resource cleanup and parent/network preservation are required for
 a combined pass. Maintenance cleanup after failure remains a separate result.
 
@@ -131,10 +130,9 @@ A ticket request against an already committed transfer is denied independently
 of generation and would not prove incarnation fencing. These corrections were exercised in attempt 2 at `185ef29`; its partial
 observations and failed outcome are recorded below. No combined pass is claimed.
 
-Next acceptance requires actual 64 MiB/zero-byte transfer and exact hashes,
-same-machine/peer progress, replay/no-overwrite and role/project negatives,
-correctly scoped cancellation, cold persistence with valid old-incarnation
-negative authority, and normal final cleanup/source/parent verification. UI
+Those were the remaining gates before attempt 3; its final result below records
+actual 64 MiB/zero-byte transfer, concurrency, authorization, cancellation,
+cold persistence and normal cleanup. UI
 and broader M3-02/full-project gates remain open after any bounded CLI pass.
 
 Attempt 2 source manifest SHA-256 is
@@ -168,12 +166,11 @@ These successful checks and normal cleanup do not override the failed result.
 
 Source review identified a mismatch when CP retained the expected upload
 descriptor after the guest returned a released receipt without a descriptor;
-the client correctly rejects inconsistent receipt metadata. A CP correction is
-in progress. This is a source finding, not a claim that captured CLI stderr
-proved that exact cause. Fresh corrected cancellation, zero-byte/cold persistence
-and complete normal-cleanup acceptance remain required.
+the client correctly rejects inconsistent receipt metadata. The CP correction was subsequently validated and exercised in attempt 3 below. This is a source finding, not a claim that captured CLI stderr
+proved that exact cause. Subsequent attempt 3 supplies corrected cancellation, zero-byte/cold persistence
+and normal-cleanup acceptance below.
 
-## Release correction validated — attempt 3 active
+## Release correction validated before attempt 3
 
 Exact correction `5cc9e14` was reviewed with no blocking findings. Actual
 PostgreSQL `TestFileTransfer` race tests passed in 8.008s, including expected
@@ -184,6 +181,41 @@ records the named cases and rebuilt control-plane SHA-256
 
 The new source manifest is
 `4c1903bd0f95b09cd47f903472c761e171588a90fbf2eea1eadb3180d7fae560`.
-Attempt 3 is active; its run ID/outcome and normal-cleanup result remain pending.
-No successful partial cancellation, zero-byte transfer, cold restart or combined
-runtime acceptance is inferred from the database regression pass.
+These database regressions preceded attempt 3. The live observations below,
+not this database pass alone, establish partial cancellation, zero-byte transfer,
+cold persistence and combined normal-cleanup acceptance.
+
+## Final attempt 3 — bounded CLI acceptance passed
+
+[Run result](evidence/m3-file-stream-transport/runtime-attempt3-result.json):
+`service-split-005db5f2129f`, 470.973182s, `passed:true`,
+`cleanup_verified:true`. Product source was `5cc9e14`; final source manifest
+SHA-256 is `4c1903bd0f95b09cd47f903472c761e171588a90fbf2eea1eadb3180d7fae560`.
+All 843 [source entries](evidence/m3-file-stream-transport/source-manifest.json)
+were reverified after the run.
+
+The actual CLI/guest path passed:
+
+- 67108864-byte upload in 38.006261399s and verified download, with SHA-256
+  `281e519df3077b557c6b03f5da83c4e8d397219259615dd7c3308f89cae8f2a6`.
+- Same-machine and peer execution during upload, independent client profiles,
+  exact committed receipt replay and existing local output preservation.
+- Viewer upload/download, outsider, real foreign-project route, private metadata,
+  unauthorized ticket and cross-machine denials.
+- Cancellation and release after 720896 partial-upload bytes, zero-length
+  transfer, and prepared-before-bytes cancellation.
+- Cold-restart persistence and old-generation **Prepare** denial using the valid
+  pending transfer/issuer context, rather than a terminal-ticket rejection.
+- Complete product stage and normal final cleanup. Forwarding was 0 and no owned
+  network namespaces remained.
+
+[Final parent snapshot](evidence/m3-file-stream-transport/parent-after.json)
+matched [baseline](evidence/m3-file-stream-transport/parent-before.json) containers,
+services and firewall. Earlier failed attempts remain retained and are not
+converted into passes by this later run.
+
+Next product increment is the isolated file-transfer UI: capability/role gating,
+verified download save, progress/cancel and exact recovery with browser evidence.
+It has no live acceptance in this report. Broader fault/revocation coverage,
+physical retention enforcement, private previews, independent resources and
+full M0–M7 remain open.

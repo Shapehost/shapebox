@@ -1,9 +1,10 @@
 # Bounded guest file streaming
 
-Status: version-2 contracts, bounded framing, Linux guest engine and grants passed
-source checks on Darwin and Linux. This document
-records agreed design and required acceptance, not an integrated or runtime-
-qualified capability. M3-02 remains open. Existing `file-v1` stays unchanged.
+Status: bounded CLI transport acceptance passed in run `005db5f2129f` at
+`5cc9e14`, with normal cleanup and 843 reverified source hashes. See the
+[transport report](reports/m3-file-stream-transport-2026-11-14.md) for exact
+observations and retained failures. Browser UI and broader fault/retention gates
+remain open; M3-02 is not marked complete. Existing file-v1 stays unchanged.
 
 ## Existing boundary and intended result
 
@@ -135,7 +136,7 @@ integration, CP admission/quotas, transport enforcement or a usable UI/CLI.
 The foundation is merged and source-tested. The next increment connects guest
 bridge/host runtime, signed local helper, CP metadata/admission, node transport
 and CLI. These adapters passed affected source checks, including actual Linux and
-PostgreSQL tests; no installed runtime acceptance is claimed yet. See the
+PostgreSQL tests; bounded CLI runtime acceptance is now recorded in the report. See the
 [validation ledger](reports/m3-file-stream-transport-2026-11-14.md). Existing file-v1 and other guest services must
 retain their behavior.
 
