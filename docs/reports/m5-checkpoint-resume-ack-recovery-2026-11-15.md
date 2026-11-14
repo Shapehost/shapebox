@@ -36,3 +36,9 @@ Source tests cover withheld retries, timeout, wrong route/node, failed handlers,
 PR109 is a draft. Actual Linux preflight at source `92bb` verified 1059 source files, passed barrier race tests in 1.357s and vet, and passed 24 Python checks in 0.116s. The separate lab server built with provenance; all four production binary pins exactly matched PR108. An earlier preflight attempt failed because HOME was absent; its `preflight-attempt1` logs remain retained.
 
 The first actual launch failed in argument parsing before fixture creation: the `--runtime-install-policy` and Linux-candidate option allowlists omitted `checkpoint_resume_ack`. No VMM test started. The successful build and parser failure are retained separately under `launch-attempt1-*` in the owned local evidence state. A harness correction and behavioral parser regression are in progress; no installed fault-recovery result is established.
+
+## Retained observer failure and storage prerequisite
+
+Installed ACK attempt `service-split-1adfd83507d1` failed before the intended node crash: the process observer used strict host-path resolution for the jailed executable `/firecracker`. This does not establish that the fault boundary or node-crash recovery passed. Normal cleanup refused the retained state; the failed run remains held for investigation. A source correction is assigned separately; no metadata or ownership evidence is rewritten to imply recovery.
+
+On 2026-11-15, the previously delivered local object-store fixture (PR67 onward) was found stopped after reboot. Before reactivation, root verified its exact image device/inode/size against the completed receipt, pinned executable SHA and exact service/mount unit text. Only the owned `agents-cloud-local-object-store.service` is being reactivated, followed by the existing preparation validation. Verification is pending; this is restoration of an existing local prerequisite, not new storage, off-host durability or milestone completion.
