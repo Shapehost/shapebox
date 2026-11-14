@@ -305,6 +305,9 @@ func (m *PersistentManager) stopLocked() error {
 	if e := m.cancelGuestExec(); e != nil {
 		return e
 	}
+	if handled, err := m.stopCheckpointLocked(); handled {
+		return err
+	}
 	if m.session == nil {
 		return nil
 	}
