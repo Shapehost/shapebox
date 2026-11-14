@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const source = readFileSync(
+  new URL("./file_stream_ui.js", import.meta.url),
+  "utf8",
+)
+  .replace(/^import .*;\n/, "")
+  .replace("export class FileStreamUI", "class FileStreamUI");
+function harness() {
+  const elements = new Map(),
+    calls = [],
+    revoked = [],
+    downloads = [];
+  let controller;
+  const el = (id) => {
+    if (!elements.has(id))
+      elements.set(id, {
+        value: "",
+        files: [],
+        disabled: false,
+        textContent: "",
+        listeners: {},
+        addEventListener(k, f) {
+          this.listeners[k] = f;
+        },
+        removeEventListener(k, f) {
+          if (this.listeners[k] === f) delete this.listeners[k];
+        },
+      });
+    return elements.get(id);
+  };
+  class Controller {
+    constructor(options) {
+      this.options = options;
+      controller = this;
+    }
+    async upload(q) {
+      calls.push(["upload", q]);
+      this.options.onChange({
+        phase: "sending",
+        transferId: "transfer",
+        bytes: 1,
+        total: 2,
+      });
+    }
+    async download(q) {
+      calls.push(["download", q]);
+    }
+    async retry() {
+      calls.push(["retry"]);
+    }
+    async recover() {
+      calls.push(["recover"]);
+    }
+    async cancel() {
+      calls.push(["cancel"]);
+    }
+    reset() {
+      calls.push(["reset"]);
+      this.options.onChange({ phase: "idle" });
+    }
+  }
+  const window = {};
+  vm.runInNewContext(source, {
+    window,
+    FileStreamController: Controller,
+    Blob,
+    crypto: { randomUUID: () => "a-b-c" },
+    URL: {
+      createObjectURL: () => "blob:verified",
+      revokeObjectURL: (u) => revoked.push(u),
+    },
+    document: {
+      createElement: () => ({
+        click() {
+          downloads.push(this);
+        },
+      }),
+    },
+  });
+  const ui = new window.AgentsFileStreamUI({
+    element: el,
+    api: async () => ({}),
+    project: "p",
+    machine: "m",
+  });
+  return { ui, el, calls, revoked, downloads, controller };
+}
+test("workspace basename and64MiB limit rejectbeforecontroller", async () => {
+  const h = harness();
+  h.el("file-transfer-name").value = "../secret";
+  h.el("file-transfer-input").files = [{ size: 1 }];
+  await h.ui.start("put");
+  assert.equal(h.calls.length, 0);
+  h.el("file-transfer-name").value = "safe";
+  h.el("file-transfer-input").files = [{ size: 64 * 1024 * 1024 + 1 }];
+  await h.ui.start("put");
+  assert.equal(h.calls.length, 0);
+  h.el("file-transfer-input").files = [{ size: 0 }];
+  await h.ui.start("put");
+  assert.equal(h.calls[0][0], "upload");
+  assert.equal(h.calls[0][1].key, "abc");
+});
+test("activeprogress preventsreplacement andexposes cancel", async () => {
+  const h = harness();
+  h.el("file-transfer-name").value = "safe";
+  h.el("file-transfer-input").files = [{ size: 2 }];
+  await h.ui.start("put");
+  assert.equal(h.el("file-transfer-upload").disabled, true);
+  assert.equal(h.el("file-transfer-cancel").disabled, false);
+  assert.match(h.el("file-transfer-progress").textContent, /1 \/ 2/);
+  await h.ui.start("get");
+  assert.equal(h.calls.length, 1);
+  h.controller.options.onChange({
+    phase: "needs_attention",
+    transferId: "transfer",
+  });
+  assert.equal(h.el("file-transfer-retry").disabled, false);
+  assert.equal(h.el("file-transfer-status-check").disabled, false);
+  h.el("file-transfer-retry").listeners.click();
+  await Promise.resolve();
+  assert.equal(h.calls.at(-1)[0], "retry");
+});
+test("verifiedBlob requires explicitsave andurlrevoked ondispose", () => {
+  const h = harness();
+  h.controller.options.onDownload(new Blob(["verified"]), "safe.bin");
+  assert.equal(h.downloads.length, 0);
+  h.ui.save();
+  assert.equal(h.downloads.length, 1);
+  assert.equal(h.downloads[0].download, "safe.bin");
+  h.ui.dispose();
+  assert.deepEqual(h.revoked, ["blob:verified"]);
+  h.controller.options.onDownload(new Blob(["late"]), "late.bin");
+  h.ui.save();
+  assert.equal(h.downloads.length, 1);
+  assert.equal(h.el("file-transfer-input").value, "");
+});
+test("teardown rejects latecallbacks andclearslisteners", () => {
+  const h = harness();
+  h.ui.changed({ phase: "sending", transferId: "secret" });
+  h.ui.dispose();
+  h.controller.options.onChange({ phase: "complete", transferId: "late" });
+  assert.equal(h.el("file-transfer-id").textContent, "");
+  assert.deepEqual(Object.keys(h.el("file-transfer-upload").listeners), []);
+  assert.equal(h.calls.at(-1)[0], "reset");
+});
+
+const dashboard = readFileSync(new URL("./assets.go", import.meta.url), "utf8")
+  .split("const script = `")[1]
+  .split("`")[0];
+test("dashboard capability/role/incarnation gates andteardown", async () => {
+  const elements = new Map();
+  class E {
+    constructor() {
+      this.value = "";
+      this.children = [];
+      this.textContent = "";
+    }
+    addEventListener() {}
+    replaceChildren(...x) {
+      this.children = x;
+    }
+    append(...x) {
+      this.children.push(...x);
+    }
+    setAttribute() {}
+  }
+  const el = (id) => {
+    if (!elements.has(id)) elements.set(id, new E());
+    return elements.get(id);
+  };
+  let disposed = 0;
+  const context = vm.createContext({
+    AbortController,
+    document: { getElementById: el, createElement: () => new E() },
+    window: {
+      addEventListener() {},
+      AgentsFileStreamUI: class {
+        dispose() {
+          disposed++;
+        }
+      },
+    },
+    location: { pathname: "/login" },
+    history: { replaceState() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    crypto: { randomUUID: () => "key" },
+    fetch: async () => ({
+      status: 401,
+      ok: false,
+      json: async () => ({ error: "unauthorized" }),
+    }),
+  });
+  vm.runInContext(dashboard, context);
+  await new Promise((r) => setImmediate(r));
+  const run = (s) => vm.runInContext(s, context);
+  run(
+    "projectID='p';machines=[{id:'m',node_id:'n',generation:1,desired_state:'running',observed_state:'running',runtime_current:true}];canManage=true",
+  );
+  assert.equal(run("fileStreamMachineAllowed(machines[0])"), false);
+  run("fileStreamEnabled=true");
+  assert.equal(run("fileStreamMachineAllowed(machines[0])"), true);
+  run("canManage=false");
+  assert.equal(run("fileStreamMachineAllowed(machines[0])"), false);
+  run(
+    "canManage=true;openFileStreamPanel(machines[0]);machines[0].generation=2;syncFileStreamPanel()",
+  );
+  assert.equal(disposed, 1);
+  assert.equal(el("file-transfer-panel").hidden, true);
+  run("openFileStreamPanel(machines[0]);clearMachines()");
+  assert.equal(disposed, 2);
+});
