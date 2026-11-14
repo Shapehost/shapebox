@@ -224,6 +224,11 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 		s.Prepared = &status
 		return c.savePublicationRestore(command, s)
 	}
+	release, gateErr := c.acquirePublicationTransfer(ctx)
+	if gateErr != nil {
+		return gateErr
+	}
+	defer release()
 	source := spec.Source
 	if settings.Open == nil || !settings.Identity.Enabled || settings.Identity.ID != source.BackendID || settings.Identity.ConfigSHA256 != source.BackendConfigSHA256 || settings.Identity.Scope != source.BackendScope {
 		return errors.New("publication restore backend unavailable or changed")
@@ -241,7 +246,7 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 	}
 	// Authenticate the immutable catalog pin before creating scratch files, then
 	// enforce it again inside reconstruction using exactly one manifest read.
-	publication, err := engine.Lookup(ctx, source.SourceSpec(), source.PublicationID)
+	publication, err := engine.LookupVersioned(ctx, source.SourceSpec(), source.PublicationID, source.EffectiveManifestVersion())
 	if err != nil {
 		return err
 	}
@@ -276,7 +281,7 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 	if err != nil {
 		return err
 	}
-	if _, err = engine.RestorePinnedToScratch(ctx, source.SourceSpec(), source.PublicationID, source.PublicationManifestSHA256, root, data); err != nil {
+	if _, err = engine.RestoreVersionedPinnedToScratch(ctx, source.SourceSpec(), source.PublicationID, source.EffectiveManifestVersion(), source.PublicationManifestSHA256, root, data); err != nil {
 		return err
 	}
 	grant, err = c.publicationRestoreGrant(ctx, command, executiongrant.PublicationRestoreSealScope)
