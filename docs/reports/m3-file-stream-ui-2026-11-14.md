@@ -55,7 +55,7 @@ review found that the relay's 64 MiB aggregate wire cap also counted framing and
 metadata, rejecting a full 64 MiB payload. A diagnostic retry also failed; it is
 not acceptance evidence. Correction `2dc7963` explicitly raises the bounded wire
 allowance to 128 MiB without increasing the 64 MiB file limit. Five affected tests
-passed; the corrected source has no successful browser runtime qualification yet.
+passed; at that checkpoint the corrected source had no successful browser runtime qualification. Attempt 2 below subsequently passed.
 
 Cleanup encountered legitimate expired guest-exec journals that the network
 recovery validator rejected. Correction `7a7c245` was reviewed and passed the actual Linux serviceinstall
