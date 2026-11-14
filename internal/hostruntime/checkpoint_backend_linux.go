@@ -1,0 +1,533 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.Compatibility, error) {
+	var c checkpoint.Compatibility
+	if persistentNetworkMode(p) != "isolated_no_nic" {
+		return c, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return c, e
+	}
+	boot, e := generationRead("/proc/sys/kernel/random/boot_id", 128)
+	if e != nil {
+		return c, e
+	}
+	host, e := generationRead("/etc/machine-id", 128)
+	if e != nil {
+		return c, e
+	}
+	cpu, e := generationRead("/proc/cpuinfo", 4<<20)
+	if e != nil {
+		return c, e
+	}
+	cpuHash, e := cpuIdentity(cpu)
+	if e != nil {
+		return c, e
+	}
+	var micro []string
+	for _, line := range strings.Split(string(cpu), "\n") {
+		a, b, ok := strings.Cut(line, ":")
+		if ok && strings.TrimSpace(a) == "microcode" {
+			micro = append(micro, strings.TrimSpace(b))
+		}
+	}
+	// Missing microcode reporting is explicit and stable, not a fabricated version.
+	microHash := sha256.Sum256([]byte("proc-cpuinfo-microcode-v1\n" + strings.Join(micro, "\n")))
+	var u unix.Utsname
+	if e = unix.Uname(&u); e != nil {
+		return c, e
+	}
+	fc, e := checkpointBinaryVersion(ctx, p.Firecracker, "Firecracker")
+	if e != nil {
+		return c, e
+	}
+	jailer, e := checkpointBinaryVersion(ctx, p.Jailer, "Jailer")
+	if e != nil {
+		return c, e
+	}
+	layout, _ := json.Marshal(struct {
+		Version                    int
+		Root, Data, Vsock, Network string
+		CID                        int
+	}{1, "/root.ext4", "/data.ext4", "/vsock.sock", "isolated_no_nic", 3})
+	layoutHash := sha256.Sum256(layout)
+	// Version output is observed from pinned executable descriptors; binary hashes
+	// are separately bound by the command/profile.
+	c = checkpoint.Compatibility{Architecture: runtime.GOARCH, HostID: generationDigest([]byte(strings.TrimSpace(string(host)))), HostBootID: strings.TrimSpace(string(boot)), HostKernel: unix.ByteSliceToString(u.Release[:]) + " " + unix.ByteSliceToString(u.Version[:]), CPUFingerprintSHA256: cpuHash, MicrocodeFingerprintSHA256: hex.EncodeToString(microHash[:]), FirecrackerVersion: fc, JailerVersion: jailer, DeviceLayoutSHA256: hex.EncodeToString(layoutHash[:])}
+	if !c.Valid() {
+		return checkpoint.Compatibility{}, ErrRecoveryRequired
+	}
+	return c, nil
+}
+
+func (s *persistentSession) checkpointPaused(ctx context.Context) error {
+	if s.stopped || s.pidfd < 0 || s.jailfd < 0 {
+		return ErrRecoveryRequired
+	}
+	poll := []unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}
+	if n, e := unix.Poll(poll, 0); e != nil || n != 0 {
+		return ErrRecoveryRequired
+	}
+	v, e := s.client.Inspect(ctx)
+	if e != nil || v.State != "Paused" || v.VMMVersion != "1.16.0" {
+		return ErrRecoveryRequired
+	}
+	if e = verifyRuntime(s.proc, s.jail, s.cg, s.ns, s.p, &s.evidence); e != nil {
+		return e
+	}
+	if n, e := unix.Poll(poll, 0); e != nil || n != 0 {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func checkpointSpace(p Profile, capture bool) error {
+	var fs unix.Statfs_t
+	if e := unix.Statfs(p.Workspace, &fs); e != nil {
+		return e
+	}
+	// A full capture exists both in private capture staging and committed store.
+	need := uint64(p.RuntimeShape().MemoryMiB+p.RuntimeShape().DiskMiB+64) << 20
+	if capture {
+		need *= 2
+	}
+	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 || fs.Bsize <= 0 || fs.Bavail < uint64(need)/uint64(fs.Bsize)+1 {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, expected checkpoint.Compatibility) (out *checkpointCapture, err error) {
+	if !operationPattern.MatchString(id) || !expected.Valid() {
+		return nil, ErrInvalid
+	}
+	actual, e := CurrentCheckpointCompatibility(ctx, s.p)
+	if e != nil || actual != expected {
+		return nil, errors.Join(ErrRecoveryRequired, e)
+	}
+	if e = checkpointSpace(s.p, true); e != nil {
+		return nil, e
+	}
+	if _, e = s.Inspect(ctx); e != nil {
+		return nil, e
+	}
+	parent := filepath.Join(s.p.Workspace, "checkpoint-captures")
+	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+		return nil, e
+	}
+	if e = trusted(parent, true); e != nil {
+		return nil, e
+	}
+	dir := filepath.Join(parent, id)
+	if e = os.Mkdir(dir, 0700); e != nil {
+		return nil, e
+	}
+	if e = syncDir(parent); e != nil {
+		return nil, e
+	}
+	actual, e = CurrentCheckpointCompatibility(ctx, s.p)
+	if e != nil || actual != expected {
+		return nil, ErrRecoveryRequired
+	}
+	// From this point every failure retains the intent/capture and never resumes.
+	if e = s.client.Pause(ctx); e != nil {
+		return nil, e
+	}
+	if e = s.checkpointPaused(ctx); e != nil {
+		return nil, e
+	}
+	memName, stateName := "checkpoint-"+id+"-memory.bin", "checkpoint-"+id+"-state.bin"
+	for _, n := range []string{memName, stateName} {
+		var st unix.Stat_t
+		if e = unix.Fstatat(s.jailfd, n, &st, unix.AT_SYMLINK_NOFOLLOW); e != unix.ENOENT {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	if e = s.client.CreateFullSnapshot(ctx, firecracker.SnapshotPaths{MemoryPath: "/" + memName, StatePath: "/" + stateName}); e != nil {
+		return nil, e
+	}
+	out = &checkpointCapture{}
+	capture := out
+	defer func() {
+		if err != nil {
+			_ = capture.Close()
+		}
+	}()
+	names := []string{"root.ext4", "data.ext4", memName, stateName}
+	destinations := []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName}
+	limits := []int64{s.p.RuntimeShape().DiskMiB << 20, s.p.RuntimeShape().DiskMiB << 20, s.p.RuntimeShape().MemoryMiB << 20, 64 << 20}
+	artifacts := []*checkpoint.Artifact{&out.Artifacts.Root, &out.Artifacts.Data, &out.Artifacts.Memory, &out.Artifacts.State}
+	for i, name := range names {
+		var src *os.File
+		var seal retainedDiskSeal
+		if i < 2 {
+			src, seal, e = openRetainedDisk(s.jailfd, name, s.p.UID, limits[i])
+		} else {
+			src, seal, e = openCheckpointOutput(s.jailfd, name, s.p.UID, s.p.GID, limits[i])
+		}
+		if e != nil {
+			return nil, e
+		}
+		if i < 2 {
+			want := s.ownership.RootDisk
+			if i == 1 {
+				want = s.ownership.DataDisk
+			}
+			if seal.Device != want.Device || seal.Inode != want.Inode {
+				src.Close()
+				return nil, ErrRecoveryRequired
+			}
+		}
+		if e = src.Sync(); e != nil {
+			src.Close()
+			return nil, e
+		}
+		dst, e := os.OpenFile(filepath.Join(dir, destinations[i]), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if e != nil {
+			src.Close()
+			return nil, e
+		}
+		if i < 2 {
+			e = unix.IoctlFileClone(int(dst.Fd()), int(src.Fd()))
+		} else {
+			_, e = io.CopyBuffer(dst, &checkpointContextReader{ctx, io.NewSectionReader(src, 0, seal.Bytes+1)}, make([]byte, 64<<10))
+		}
+		src.Close()
+		if e == nil {
+			e = dst.Sync()
+		}
+		if e != nil {
+			dst.Close()
+			return nil, e
+		}
+		st, e := dst.Stat()
+		if e != nil || st.Size() != seal.Bytes {
+			dst.Close()
+			return nil, ErrRecoveryRequired
+		}
+		h, e := hashRetained(ctx, dst, retainedDiskSeal{Bytes: seal.Bytes})
+		if e != nil {
+			dst.Close()
+			return nil, e
+		}
+		if i == 2 && h.Bytes != s.p.RuntimeShape().MemoryMiB<<20 {
+			dst.Close()
+			return nil, ErrRecoveryRequired
+		}
+		*artifacts[i] = checkpoint.Artifact{Bytes: h.Bytes, SHA256: h.SHA256}
+		if _, e = dst.Seek(0, io.SeekStart); e != nil {
+			dst.Close()
+			return nil, e
+		}
+		out.files[i] = dst
+		if i >= 2 {
+			var current unix.Stat_t
+			if e = unix.Fstatat(s.jailfd, name, &current, unix.AT_SYMLINK_NOFOLLOW); e != nil || uint64(current.Dev) != seal.Device || current.Ino != seal.Inode || current.Nlink != 1 {
+				return nil, ErrRecoveryRequired
+			}
+			if e = unix.Unlinkat(s.jailfd, name, 0); e != nil {
+				return nil, e
+			}
+			if e = unix.Fsync(s.jailfd); e != nil {
+				return nil, e
+			}
+		}
+	}
+	if e = s.checkpointPaused(ctx); e != nil {
+		return nil, e
+	}
+	if e = syncDir(dir); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
+type checkpointContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r *checkpointContextReader) Read(p []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.r.Read(p)
+}
+
+func (s *persistentSession) CheckpointRuntimeIdentity(ctx context.Context) (checkpoint.RuntimeIdentity, error) {
+	var z checkpoint.RuntimeIdentity
+	if e := ctx.Err(); e != nil {
+		return z, e
+	}
+	if s.pidfd < 0 || s.stopped {
+		return z, ErrRecoveryRequired
+	}
+	launch, e := readPersistentLaunched(s.p.Workspace, s.id)
+	if e != nil || launch.Validate(s.ownership) != nil {
+		return z, ErrRecoveryRequired
+	}
+	process, e := ownershipProcess(launch.Process.PID)
+	if e != nil || process != launch.Process {
+		return z, ErrRecoveryRequired
+	}
+	cgfd, e := openOwnershipPath(s.cg, unix.O_RDONLY|unix.O_DIRECTORY)
+	if e != nil {
+		return z, e
+	}
+	defer unix.Close(cgfd)
+	cg, _, e := ownershipObjectFD(cgfd)
+	if e != nil || cg != s.ownership.Cgroup {
+		return z, ErrRecoveryRequired
+	}
+	if n, e := unix.Poll([]unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}, 0); e != nil || n != 0 {
+		return z, ErrRecoveryRequired
+	}
+	return checkpoint.RuntimeIdentity{OperationID: s.id, CommandSHA256: s.ownership.CommandSHA256, HostBootID: s.ownership.BootID, PID: process.PID, StartTicks: process.StartTicks, CgroupDevice: cg.Device, CgroupInode: cg.Inode}, nil
+}
+func (s *persistentSession) CheckpointExit(ctx context.Context) (checkpoint.RuntimeIdentity, error) {
+	id, e := s.CheckpointRuntimeIdentity(ctx)
+	if e != nil {
+		return id, e
+	}
+	if e = s.Stop(); e != nil {
+		return id, e
+	}
+	if !s.processExited || !s.stopped {
+		return id, ErrRecoveryRequired
+	}
+	return id, nil
+}
+
+func checkpointBinaryVersion(ctx context.Context, a Artifact, name string) (string, error) {
+	fd, e := unix.Open(a.Path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if e != nil {
+		return "", e
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > 128<<20 {
+		return "", ErrRecoveryRequired
+	}
+	h, e := hashRetained(ctx, f, retainedDiskSeal{Bytes: st.Size()})
+	if e != nil || h.SHA256 != a.SHA256 {
+		return "", ErrRecoveryRequired
+	}
+	call, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(call, "/proc/self/fd/3", "--version")
+	cmd.ExtraFiles = []*os.File{f}
+	cmd.Env = []string{}
+	cmd.WaitDelay = time.Second
+	var b checkpointVersionBuffer
+	cmd.Stdout = &b
+	cmd.Stderr = &b
+	if e = cmd.Run(); e != nil {
+		return "", e
+	}
+	v := strings.TrimSpace(b.String())
+	if v != name+" v1.16.0" {
+		return "", ErrRecoveryRequired
+	}
+	return v, nil
+}
+
+type checkpointVersionBuffer struct{ bytes.Buffer }
+
+func (b *checkpointVersionBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > 1024 {
+		return 0, ErrRecoveryRequired
+	}
+	return b.Buffer.Write(p)
+}
+
+func startCheckpointPersistentSession(ctx context.Context, p Profile, id, commandSHA string, m checkpoint.Manifest, artifactRoot string) (persistentBackend, error) {
+	if !m.Valid() || !operationPattern.MatchString(id) || !digestPattern.MatchString(commandSHA) || persistentNetworkMode(p) != "isolated_no_nic" || m.Source.NetworkMode != "isolated_no_nic" || m.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, m) {
+		return nil, ErrInvalid
+	}
+	current, e := CurrentCheckpointCompatibility(ctx, p)
+	if e != nil || current != m.Compatibility {
+		return nil, ErrRecoveryRequired
+	}
+	if e = checkpointSpace(p, false); e != nil {
+		return nil, e
+	}
+	store, e := checkpoint.Open(artifactRoot)
+	if e != nil {
+		return nil, e
+	}
+	defer store.Close()
+	verified, e := store.Verify(ctx, m.CheckpointID, m.SHA256())
+	if e != nil || verified != m {
+		return nil, ErrRecoveryRequired
+	}
+	// Reopen through protected no-follow ancestry, then independently hash every
+	// pinned descriptor against the already verified immutable manifest.
+	if e = trusted(artifactRoot, true); e != nil {
+		return nil, e
+	}
+	root, e := unix.Open(artifactRoot, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer unix.Close(root)
+	dir, e := unix.Openat(root, m.CheckpointID, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer unix.Close(dir)
+	artifacts := []checkpoint.Artifact{m.Artifacts.Root, m.Artifacts.Data, m.Artifacts.Memory, m.Artifacts.State}
+	names := []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName}
+	var files [4]*os.File
+	defer func() {
+		for _, f := range files {
+			if f != nil {
+				f.Close()
+			}
+		}
+	}()
+	for i, n := range names {
+		f, seal, e := openRetainedDisk(dir, n, 0, artifacts[i].Bytes)
+		if e != nil {
+			return nil, e
+		}
+		files[i] = f
+		h, e := hashRetained(ctx, f, seal)
+		if e != nil || h.Bytes != artifacts[i].Bytes || h.SHA256 != artifacts[i].SHA256 {
+			return nil, ErrRecoveryRequired
+		}
+	}
+	parent := filepath.Join(p.Workspace, "persistent-disks")
+	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+		return nil, e
+	}
+	if e = trusted(parent, true); e != nil {
+		return nil, e
+	}
+	work := filepath.Join(parent, id)
+	if e = os.Mkdir(work, 0700); e != nil {
+		return nil, e
+	}
+	jail := filepath.Join(work, "jails", "firecracker", id, "root")
+	if e = os.MkdirAll(jail, 0700); e != nil {
+		return nil, e
+	}
+	destinations := []string{"root.ext4", "data.ext4", "checkpoint-memory.bin", "checkpoint-state.bin"}
+	for i, n := range destinations {
+		out, e := os.OpenFile(filepath.Join(jail, n), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+		if e != nil {
+			return nil, e
+		}
+		if i < 2 {
+			e = unix.IoctlFileClone(int(out.Fd()), int(files[i].Fd()))
+		} else {
+			_, e = io.CopyBuffer(out, &checkpointContextReader{ctx, io.NewSectionReader(files[i], 0, artifacts[i].Bytes+1)}, make([]byte, 64<<10))
+		}
+		if e == nil {
+			var h retainedDiskSeal
+			h, e = hashRetained(ctx, out, retainedDiskSeal{Bytes: artifacts[i].Bytes})
+			if e == nil && h.SHA256 != artifacts[i].SHA256 {
+				e = ErrRecoveryRequired
+			}
+		}
+		if e == nil && i < 2 {
+			e = out.Chown(int(p.UID), int(p.GID))
+		}
+		if e == nil {
+			mode := os.FileMode(0600)
+			if i >= 2 {
+				mode = 0444
+			}
+			e = out.Chmod(mode)
+		}
+		if e == nil {
+			e = out.Sync()
+		}
+		out.Close()
+		if e != nil {
+			return nil, e
+		}
+	}
+	for d := jail; ; d = filepath.Dir(d) {
+		if e = syncDir(d); e != nil {
+			return nil, e
+		}
+		if d == p.Workspace {
+			break
+		}
+	}
+	// Prepared restore storage is never reused after an uncertain launch. Memory
+	// remains a private independent inode until the restored runtime is deleted.
+	return startPersistentSessionBoot(ctx, p, id, commandSHA, true, &m)
+}
+
+// Firecracker chooses creation mode for these two newly created outputs. Pin and
+// validate the exact owned inode before normalizing it to private 0600.
+func openCheckpointOutput(dir int, name string, uid, gid uint32, max int64) (*os.File, retainedDiskSeal, error) {
+	var z retainedDiskSeal
+	fd, e := unix.Openat2(dir, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+	if e != nil {
+		return nil, z, e
+	}
+	f := os.NewFile(uintptr(fd), name)
+	var st unix.Stat_t
+	if e = unix.Fstat(fd, &st); e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uid || st.Gid != gid || st.Nlink != 1 || st.Size <= 0 || st.Size > max || st.Mode&0022 != 0 {
+		f.Close()
+		return nil, z, ErrRecoveryRequired
+	}
+	if e = f.Chmod(0600); e != nil {
+		f.Close()
+		return nil, z, e
+	}
+	return f, retainedDiskSeal{Device: uint64(st.Dev), Inode: st.Ino, Bytes: st.Size}, nil
+}
+
+func checkpointProfileMatches(p Profile, m checkpoint.Manifest) bool {
+	if m.Source.KernelSHA256 != p.Kernel.SHA256 || m.Source.RootFSSHA256 != p.RootFS.SHA256 || m.Source.DataDiskSHA256 != p.DataDisk.SHA256 || m.Source.FirecrackerSHA256 != p.Firecracker.SHA256 || m.Source.JailerSHA256 != p.Jailer.SHA256 {
+		return false
+	}
+	if p.Initrd == nil {
+		return m.Source.InitrdSHA256 == ""
+	}
+	return m.Source.InitrdSHA256 == p.Initrd.SHA256
+}
+
+type checkpointLoader interface {
+	LoadSnapshot(context.Context, firecracker.LoadSnapshot) error
+	Resume(context.Context) error
+}
+
+func loadCheckpointPaused(ctx context.Context, client checkpointLoader, verify func(context.Context) error) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if e := client.LoadSnapshot(ctx, firecracker.LoadSnapshot{MemoryPath: "/checkpoint-memory.bin", StatePath: "/checkpoint-state.bin", ClockRealtime: true, VsockPath: "/vsock.sock"}); e != nil {
+		return e
+	}
+	if e := verify(ctx); e != nil {
+		return e
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	return client.Resume(ctx)
+}
