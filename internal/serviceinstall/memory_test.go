@@ -188,3 +188,23 @@ func TestMemoryProcessCredentials(t *testing.T) {
 		}
 	}
 }
+func TestRuntimeTrustRequiresReservedNode(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	b := []byte(`{"node_id":"` + id + `","public_key":"operator-key"}`)
+	if e := runtimeTrustMatchesExpected(b, id); e != nil {
+		t.Fatal(e)
+	}
+	for _, expected := range []string{"", strings.Repeat("b", 32)} {
+		if runtimeTrustMatchesExpected(b, expected) == nil {
+			t.Fatal("missing/mismatched expected identity accepted")
+		}
+	}
+	p := fixturePlan()
+	if e := validateRuntimeTrustNode(p, nodeclient.Config{}); e != nil {
+		t.Fatal("legacy runtime absent changed", e)
+	}
+	p.Config.Runtime = &RuntimeConfig{}
+	if validateRuntimeTrustNode(p, nodeclient.Config{}) == nil {
+		t.Fatal("runtime with no reserved identity accepted")
+	}
+}

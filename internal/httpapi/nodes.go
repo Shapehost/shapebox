@@ -326,7 +326,11 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			nodeError(w, err)
 			return true
 		}
-		writeJSON(w, 200, map[string]any{"id": ticket.ID, "pool": ticket.Pool, "expires_at": ticket.ExpiresAt, "token": ticket.Token, "token_available": ticket.Token != ""})
+		response := map[string]any{"id": ticket.ID, "pool": ticket.Pool, "expires_at": ticket.ExpiresAt, "token": ticket.Token, "token_available": ticket.Token != ""}
+		if ticket.ReservedNodeID != "" {
+			response["reserved_node_id"] = ticket.ReservedNodeID
+		}
+		writeJSON(w, 200, response)
 	case path == "/v1/nodes" && r.Method == http.MethodGet:
 		nodes, err := h.enrollment.List(r.Context(), actor)
 		if err != nil {

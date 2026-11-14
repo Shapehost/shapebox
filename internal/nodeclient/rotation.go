@@ -91,6 +91,9 @@ func (c *Client) validatePending() error {
 	return nil
 }
 func (c *Client) validateIssued(result issuedIdentity, key []byte) error {
+	if c.cfg.ExpectedNodeID != "" && result.NodeID != c.cfg.ExpectedNodeID {
+		return errors.New("issued node differs from expected identity")
+	}
 	expected, _ := pem.Decode(c.nodeCA)
 	returned, _ := pem.Decode([]byte(result.CAPEM))
 	if expected == nil || returned == nil || !bytes.Equal(expected.Bytes, returned.Bytes) {

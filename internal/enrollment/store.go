@@ -35,10 +35,11 @@ type Store struct {
 func NewStore(db *sql.DB, issuer Issuer) *Store { return &Store{db: db, issuer: issuer} }
 
 type Ticket struct {
-	ID        string    `json:"id"`
-	Pool      string    `json:"pool"`
-	ExpiresAt time.Time `json:"expires_at"`
-	Token     string    `json:"-"`
+	ReservedNodeID string    `json:"reserved_node_id,omitempty"`
+	ID             string    `json:"id"`
+	Pool           string    `json:"pool"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Token          string    `json:"-"`
 }
 type Identity struct {
 	NodeID         string    `json:"node_id"`
@@ -100,7 +101,7 @@ func (s *Store) Issue(ctx context.Context, actor, pool, key string, ttl time.Dur
 	}
 	var t Ticket
 	var seconds int64
-	err = tx.QueryRowContext(ctx, "SELECT id,pool,expires_at,requested_ttl_seconds FROM enrollment_tickets WHERE issuer_user_id=$1 AND idempotency_key=$2", actor, key).Scan(&t.ID, &t.Pool, &t.ExpiresAt, &seconds)
+	err = tx.QueryRowContext(ctx, "SELECT id,pool,expires_at,requested_ttl_seconds,COALESCE(reserved_node_id,'') FROM enrollment_tickets WHERE issuer_user_id=$1 AND idempotency_key=$2", actor, key).Scan(&t.ID, &t.Pool, &t.ExpiresAt, &seconds, &t.ReservedNodeID)
 	if err == nil {
 		if t.Pool != pool || seconds != int64(ttl/time.Second) {
 			return Ticket{}, ErrConflict
@@ -120,8 +121,12 @@ func (s *Store) Issue(ctx context.Context, actor, pool, key string, ttl time.Dur
 	if err != nil {
 		return Ticket{}, err
 	}
+	t.ReservedNodeID, err = randomID()
+	if err != nil {
+		return Ticket{}, err
+	}
 	t.Pool = pool
-	err = tx.QueryRowContext(ctx, `INSERT INTO enrollment_tickets(id,pool,issuer_user_id,idempotency_key,requested_ttl_seconds,token_hash,expires_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+($5::bigint*interval '1 second')) RETURNING expires_at`, t.ID, pool, actor, key, int64(ttl/time.Second), hash).Scan(&t.ExpiresAt)
+	err = tx.QueryRowContext(ctx, `INSERT INTO enrollment_tickets(id,pool,issuer_user_id,idempotency_key,requested_ttl_seconds,token_hash,expires_at,reserved_node_id) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+($5::bigint*interval '1 second'),$7) RETURNING expires_at`, t.ID, pool, actor, key, int64(ttl/time.Second), hash, t.ReservedNodeID).Scan(&t.ExpiresAt)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -162,9 +167,9 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	}
 	var pool string
 	var consumed, expired bool
-	var nodeID sql.NullString
+	var nodeID, reservedNodeID sql.NullString
 	var previous, certPEM, caPEM []byte
-	err = tx.QueryRowContext(ctx, `SELECT pool,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),node_id,csr_sha256,certificate_pem,ca_pem FROM enrollment_tickets WHERE id=$1`, id).Scan(&pool, &consumed, &expired, &nodeID, &previous, &certPEM, &caPEM)
+	err = tx.QueryRowContext(ctx, `SELECT pool,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),node_id,csr_sha256,certificate_pem,ca_pem,reserved_node_id FROM enrollment_tickets WHERE id=$1`, id).Scan(&pool, &consumed, &expired, &nodeID, &previous, &certPEM, &caPEM, &reservedNodeID)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -193,9 +198,12 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if expired || s.issuer == nil {
 		return Identity{}, ErrUnavailable
 	}
-	newID, err := randomID()
-	if err != nil {
-		return Identity{}, err
+	newID := reservedNodeID.String
+	if !reservedNodeID.Valid {
+		newID, err = randomID()
+		if err != nil {
+			return Identity{}, err
+		}
 	}
 	certPEM, caPEM, err = s.issuer.Issue(csr, newID, pool)
 	if err != nil {

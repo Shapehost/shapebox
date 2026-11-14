@@ -31,6 +31,7 @@ import (
 )
 
 type Config struct {
+	ExpectedNodeID            string `json:"expected_node_id,omitempty"`
 	PublicationReconciliation bool   `json:"publication_reconciliation,omitempty"`
 	PublicationBackendFile    string `json:"publication_backend_file,omitempty"`
 	TerminalRelay             bool   `json:"terminal_relay,omitempty"`
@@ -110,6 +111,12 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if c.ExpectedNodeID != "" {
+		b, e := hex.DecodeString(c.ExpectedNodeID)
+		if e != nil || len(b) != 16 || hex.EncodeToString(b) != c.ExpectedNodeID {
+			return errors.New("invalid expected node identity")
+		}
+	}
 	if c.PublicationBackendFile != "" && (!filepath.IsAbs(c.PublicationBackendFile) || filepath.Clean(c.PublicationBackendFile) != c.PublicationBackendFile) {
 		return errors.New("invalid publication backend configuration path")
 	}
@@ -207,6 +214,9 @@ func Open(c Config) (*Client, error) {
 		if client.state.ServerURL != c.ServerURL || client.state.ServerCAHash != hex.EncodeToString(serverHash[:]) || client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) || client.state.Sequence < 0 {
 			return nil, errors.New("node state trust mismatch")
 		}
+	}
+	if c.ExpectedNodeID != "" && client.state.NodeID != "" && c.ExpectedNodeID != client.state.NodeID {
+		return nil, errors.New("installed node differs from expected identity")
 	}
 	csr, err := nodepki.ParseCSR(client.state.CSRPEM)
 	if err != nil {
@@ -398,6 +408,9 @@ func (c *Client) enrollLocked(ctx context.Context) error {
 	if _, err = tls.X509KeyPair([]byte(result.CertificatePEM), c.state.KeyPEM); err != nil {
 		return errors.New("issued key mismatch")
 	}
+	if c.cfg.ExpectedNodeID != "" && result.NodeID != c.cfg.ExpectedNodeID {
+		return errors.New("issued node differs from expected identity")
+	}
 	c.state.NodeID = result.NodeID
 	c.state.CertificatePEM = []byte(result.CertificatePEM)
 	return c.save()
@@ -475,6 +488,9 @@ func (c *Client) EnsureEnrolled(ctx context.Context) error {
 	}
 	if len(c.state.CertificatePEM) == 0 {
 		return c.enrollLocked(ctx)
+	}
+	if c.cfg.ExpectedNodeID != "" && c.state.NodeID != c.cfg.ExpectedNodeID {
+		return errors.New("installed node differs from expected identity")
 	}
 	if len(c.state.NodeID) != 32 {
 		return errors.New("invalid installed node identity")
