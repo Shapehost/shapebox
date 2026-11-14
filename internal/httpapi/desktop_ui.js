@@ -42,7 +42,7 @@ export class DesktopUI {
   } catch {if(!this.dead&&serial===this.serial)this.state('Desktop unavailable. Retry the same session explicitly.');}
   finally {if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}
  }
- disconnect(){++this.serial;clearTimeout(this.timer);const socket=this.socket,rfb=this.rfb;this.socket=null;this.rfb=null;this.busy=false;if(rfb)rfb.disconnect();if(socket){socket.onopen=socket.onclose=socket.onerror=null;socket.close();}this.el('desktop-screen').replaceChildren();this.state('Disconnected. Reconnect checks this session again.');}
+ disconnect(){++this.serial;clearTimeout(this.timer);const socket=this.socket,rfb=this.rfb;this.socket=null;this.rfb=null;this.busy=false;if(rfb){rfb.disconnect();}else if(socket){socket.onopen=socket.onclose=socket.onerror=null;socket.close();}this.el('desktop-screen').replaceChildren();this.state('Disconnected. Reconnect checks this session again.');}
  async close(){if(this.dead||this.busy||!this.id)return;this.disconnect();this.busy=true;const serial=this.serial;this.state('Closing desktop access…');try{await this.api(this.base+'/'+encodeURIComponent(this.id),'DELETE');if(!this.dead&&serial===this.serial){this.id=null;this.key=crypto.randomUUID();this.state('Desktop access closed. Connect creates a new session.');}}finally{if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}}
  dispose(){if(this.dead)return;this.disconnect();this.dead=true;for(const remove of this.listeners)remove();this.listeners=[];}
 }

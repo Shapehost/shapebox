@@ -7,7 +7,7 @@ function harness(api){
  const elements=new Map(),sockets=[],rfbs=[];
  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){}});return elements.get(id);};
  class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];sockets.push(this);}send(v){this.sent.push(v);}close(){this.closed=true;}}
- class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;}}
+ class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;this.socket.close();}}
  const window={};vm.runInNewContext(source,{window,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
  return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element};
 }
@@ -39,4 +39,20 @@ test('a remote disconnect closes transport without disconnecting an already clos
  const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
  await h.ui.connect();h.sockets[0].onopen();h.rfbs[0].disconnect=()=>{throw Error('RFB is already disconnected');};h.rfbs[0].events.disconnect();
  assert.equal(h.sockets[0].closed,true);assert.equal(h.ui.socket,null);assert.equal(h.ui.rfb,null);assert.equal(h.element('desktop-connect').disabled,false);
+});
+
+// noVNC Websock.attach owns rawChannel.onclose. Its disconnect timer is cleared
+// only when that asynchronous browser close event reaches its handler.
+test('local disconnect preserves noVNC close delivery after a replacement connects',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await h.ui.connect();const old=h.sockets[0];old.onopen();const rfb=h.rfbs[0];
+ let timerPending=false,closeDelivered=false;
+ old.onclose=()=>{closeDelivered=true;timerPending=false;rfb.events.disconnect();};
+ const ownedClose=old.onclose;
+ rfb.disconnect=()=>{timerPending=true;old.close();};
+ h.ui.disconnect();assert.equal(old.closed,true);assert.equal(timerPending,true);
+ assert.equal(old.onclose,ownedClose,'noVNC must retain its transport close handler');
+ await h.ui.connect();h.sockets[1].onopen();
+ old.onclose();assert.equal(closeDelivered,true);assert.equal(timerPending,false);
+ assert.equal(h.ui.socket,h.sockets[1]);assert.notEqual(h.sockets[1].closed,true);
 });
