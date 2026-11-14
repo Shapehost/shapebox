@@ -1,6 +1,7 @@
 # Development only. Select independently verified images; no credentials in YAML.
 services:
   initialize:
+    platform: linux/amd64
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "0:0"
@@ -38,6 +39,7 @@ services:
     restart: "no"
 
   control-plane:
+    platform: linux/amd64
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     user: "61003:61003"
     command: ["--config", "/run/agents-cloud/config.json"]
@@ -57,6 +59,7 @@ services:
     restart: "no"
 
   bootstrap:
+    platform: linux/amd64
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "61003:61003"

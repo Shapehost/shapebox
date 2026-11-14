@@ -6,7 +6,7 @@ The bundle runs the control plane as UID/GID 61003 using the scratch image's con
 
 An explicit one-shot initializer creates random credentials and development TLS material in newly owned named-volume storage. Existing files, foreign ownership or incomplete initialization must fail closed rather than silently replacing credentials or adopting an installation. The initializer must not recursively chown a host directory. Configuration and database credentials retain the existing effective-user ownership and private-mode checks; containerization does not relax `config.ReadSecret`.
 
-The application mounts its protected configuration read-only. PostgreSQL receives only its password input and data volume, not the application's TLS private keys or issuer material. A password file is the secret source; plaintext passwords must not appear in Compose YAML, environment values, logs or command arguments. PostgreSQL's `_FILE` variable may identify the file path, not contain its value.
+The application mounts its protected configuration read-only. PostgreSQL receives only its password input and data volume, not the application's TLS private keys or issuer material. A password file is the secret source; plaintext passwords must not appear in Compose YAML, configured container environment values, logs or command arguments. The official PostgreSQL entrypoint internally reads the `_FILE` input into its process environment; this is not a claim that the password never exists in runtime process memory or environment. PostgreSQL's `_FILE` variable may identify the file path, not contain its value.
 
 Development TLS trust export is explicit and contains only a certificate. The private key remains in its protected volume. Creating a certificate or publishing a loopback port does not establish browser trust; actual TLS/browser verification is an acceptance gate. No default administrator or reusable bootstrap credential is shipped. Initial administrator setup requires an explicit protected single-use bootstrap operation.
 
@@ -21,6 +21,16 @@ Development TLS trust export is explicit and contains only a certificate. The pr
 - Demonstrate scoped teardown, clearly distinguishing stopping services while retaining named data volumes from explicit destructive removal of this deployment's volumes. Never delete unrelated images, containers, networks or volumes.
 
 The exact development command forms below follow the initializer/image contract; they are not recorded qualification results. Container registry publication, production signing/trust, managed PostgreSQL/object storage, upgrades, rollback, uninstall/data retention policy and HA remain open M1-03 gates. OIDC and managed suspend/resume remain subsequent product capabilities; independent-host/storage and full M0–M7 are not closed by development Compose.
+
+## Image build
+
+From the repository root, build the first supported runtime target explicitly. The build stage runs natively through `BUILDPLATFORM` and cross-compiles static Linux amd64 executables; this is not qualification of another runtime architecture.
+
+```sh
+docker build --platform linux/amd64 --file packaging/control-plane/Dockerfile --build-arg GO_IMAGE=golang@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 --build-arg REVISION="$(git rev-parse HEAD)" --tag agents-cloud-control-plane:dev .
+```
+
+The digest selects the reviewed multiarchitecture Go build-image index. Runtime image publication/signing is separate; the local tag is not an independently authenticated publisher identity. Set `AGENTS_CONTROL_PLANE_IMAGE` to the image produced and inspected for this deployment. Initialize, bootstrap and control-plane services explicitly select `linux/amd64`; PostgreSQL uses its reviewed image's native supported architecture.
 
 ## Explicit development workflow
 
