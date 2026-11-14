@@ -20,6 +20,12 @@ export function validateRoute(route,h,previous) {
  return route;
 }
 
+export function validateWSClosure(p) {
+ const opened=Date.parse(p?.opened_at),closed=Date.parse(p?.closed_at),last=Date.parse(p?.last_echo_at);
+ if(!p||p.path!=='/idle-ws'||p.client_max_ms!==480000||p.client_timeout!==false||!Number.isFinite(opened)||!Number.isFinite(closed)||!Number.isFinite(last)||closed<opened||last<opened||closed-last<0||closed-last>15000||closed-opened>=470000||!Number.isSafeInteger(p.echo_count)||p.echo_count<2||!Number.isInteger(p.close_code)||p.close_code<1000||p.close_code>4999||!['empty','nonempty_redacted'].includes(p.close_reason_class))throw Error('old WebSocket closure not qualified');
+ return p;
+}
+
 export async function browserPhase(page,handoffPath) {
  const assert=(v,label)=>{if(!v)throw Error(label)};
  // Playwright's file upload supplies the private file without embedding its
@@ -64,10 +70,21 @@ export async function browserPhase(page,handoffPath) {
   await guest.waitForLoadState('domcontentloaded');await guest.waitForFunction(marker=>document.body.innerText.trim()===marker,h.marker,{timeout:15000});return guest;
  };
  const wsOpen=async guest=>guest.evaluate(async marker=>{
-  return await new Promise(resolve=>{const w=new WebSocket(location.origin.replace('https:','wss:')+'/ws');const deadline=setTimeout(()=>{w.close();resolve(false)},10000);window.__idlePreviewWS={socket:w,closed:false,opened:Date.now()};w.onclose=()=>{window.__idlePreviewWS.closed=true;window.__idlePreviewWS.closedAt=Date.now()};w.onopen=()=>w.send('idle-proof');w.onmessage=e=>{clearTimeout(deadline);resolve(e.data===marker+':idle-proof')};w.onerror=()=>{clearTimeout(deadline);resolve(false)}});
+  return await new Promise(resolve=>{
+   const w=new WebSocket(location.origin.replace('https:','wss:')+'/idle-ws');
+   const observation={opened_at:null,last_echo_at:null,closed_at:null,echo_count:0,close_code:null,close_reason_class:null,client_timeout:false,client_max_ms:480000,path:'/idle-ws'};
+   window.__idlePreviewWS={socket:w,observation};let first=true,interval;
+   const failTimer=setTimeout(()=>{observation.client_timeout=true;w.close();resolve(false)},10000);
+   const hardTimer=setTimeout(()=>{observation.client_timeout=true;w.close()},480000);
+   w.onopen=()=>{observation.opened_at=new Date().toISOString();w.send('idle-proof');interval=setInterval(()=>{if(w.readyState===WebSocket.OPEN)w.send('idle-proof')},5000)};
+   w.onmessage=e=>{if(e.data!==marker+':idle-proof'){w.close();resolve(false);return}observation.last_echo_at=new Date().toISOString();observation.echo_count++;if(first){first=false;clearTimeout(failTimer);resolve(true)}};
+   w.onclose=e=>{clearTimeout(failTimer);clearTimeout(hardTimer);clearInterval(interval);observation.closed_at=new Date().toISOString();observation.close_code=e.code;observation.close_reason_class=e.reason?'nonempty_redacted':'empty';if(first)resolve(false)};
+   w.onerror=()=>{if(first){clearTimeout(failTimer);resolve(false)}};
+  });
  },h.marker);
- const wsDenied=async guest=>guest.evaluate(async()=>await new Promise(resolve=>{let opened=false;const w=new WebSocket(location.origin.replace('https:','wss:')+'/ws');const timer=setTimeout(()=>{w.close();resolve(false)},8000);w.onopen=()=>{opened=true;w.close()};w.onclose=()=>{clearTimeout(timer);resolve(!opened)};w.onerror=()=>{};}));
- let route,receiptOrigin;
+ const wsObservation=async guest=>guest.evaluate(()=>window.__idlePreviewWS?.observation);
+ const wsDenied=async guest=>guest.evaluate(async()=>await new Promise(resolve=>{let opened=false;const w=new WebSocket(location.origin.replace('https:','wss:')+'/idle-ws');const timer=setTimeout(()=>{w.close();resolve(false)},8000);w.onopen=()=>{opened=true;w.close()};w.onclose=()=>{clearTimeout(timer);resolve(!opened)};w.onerror=()=>{};}));
+ let route,receiptOrigin,wsProof;
  if(h.phase==='initial'){
   assert(!await page.evaluate(()=>!!window.__idlePreviewProof),'initial context already used');
   if(await page.getByRole('button',{name:'Sign in',exact:true}).isVisible()){
@@ -79,7 +96,7 @@ export async function browserPhase(page,handoffPath) {
   const unused=await fetchJSON(base+'/previews/'+route.id+'/bootstrap-tickets','POST',{});assert(unused.status===201&&typeof unused.value.ticket==='string','unused ticket unavailable');
   await page.evaluate(({route,origin,unused,user,sessionCSRF})=>{window.__idlePreviewProof={route,origin,unused,user,sessionCSRF};},{route,origin:created.origin,unused:unused.value,user:session.value.user.id,sessionCSRF:session.value.csrf});checks.unused_old_ticket_retained=true;
   await page.setViewportSize({width:1440,height:1000});await page.locator('#preview-panel').scrollIntoViewIfNeeded();await screenshot('desktop');checks.desktop=true;
-  await page.setViewportSize({width:390,height:844});await screenshot('mobile');checks.mobile=true;
+  await page.setViewportSize({width:390,height:844});await screenshot('mobile');checks.mobile=true;wsProof=await wsObservation(guest);
  } else {
   const retained=await page.evaluate(()=>window.__idlePreviewProof?{route:window.__idlePreviewProof.route,origin:window.__idlePreviewProof.origin,user:window.__idlePreviewProof.user}:null);
   assert(retained,'initial browser context lost');assert(h.previous_route?.route_id===retained.route.id&&h.previous_route?.preview_host===new URL(retained.origin).hostname,'prior receipt binding changed');route=retained.route;receiptOrigin=retained.origin;
@@ -87,7 +104,7 @@ export async function browserPhase(page,handoffPath) {
   const guest=page.context().pages().find(p=>{try{return new URL(p.url()).origin===retained.origin}catch{return false}});assert(guest,'original preview tab lost');
   if(h.phase==='suspended'){
    const before=await current();assert(before.desired_state==='suspended'&&before.observed_state==='suspended'&&before.generation===h.generation,'machine not suspended');
-   assert(await guest.evaluate(()=>window.__idlePreviewWS?.closed===true),'old websocket still active');checks.old_ws_closed=true;
+   wsProof=await wsObservation(guest);validateWSClosure(wsProof);checks.old_ws_closed=true;
    const ticket=await fetchJSON(base+'/previews/'+route.id+'/bootstrap-tickets','POST',{});assert([403,409].includes(ticket.status),'old route issued ticket');checks.old_route_ticket_denied=true;
    const cookie=(await page.context().cookies(retained.origin)).find(c=>c.name==='__Host-agents-cloud-preview');assert(cookie&&cookie.expires>Date.now()/1000,'old preview cookie expired before negative');
    const status=await guest.evaluate(async()=>{const r=await fetch('/',{cache:'no-store'});return r.status});assert([401,403,409].includes(status),'old cookie HTTP accepted');checks.old_cookie_http_denied=true;
@@ -107,18 +124,18 @@ export async function browserPhase(page,handoffPath) {
    const created=await prepare(true);validateRoute(created.route,h,retained.route);assert(created.origin!==retained.origin,'old origin reused');route=created.route;receiptOrigin=created.origin;checks.current_generation_route=true;
    const fresh=await openPreview();checks.new_bootstrap=true;await fresh.screenshot({path:'output/playwright/preview-idle-wake-app.png'});checks.current_http_guest_marker=true;assert(await wsOpen(fresh),'fresh websocket failed');checks.current_ws_echo=true;
    const old=await fetchJSON(base+'/previews/'+retained.route.id+'/bootstrap-tickets','POST',{});assert([403,409].includes(old.status),'old route revived');const oldGet=await fetchJSON(base+'/previews/'+retained.route.id);assert([403,409].includes(oldGet.status),'old route GET revived');const oldCookie=await guest.evaluate(async()=>{const r=await fetch('/',{cache:'no-store'});return r.status});assert([401,403,409].includes(oldCookie),'old cookie revived after resume');checks.old_route_still_denied=true;
-   await page.setViewportSize({width:390,height:844});await page.locator('#preview-panel').scrollIntoViewIfNeeded();await screenshot('mobile');checks.mobile=true;
+   await page.setViewportSize({width:390,height:844});await page.locator('#preview-panel').scrollIntoViewIfNeeded();await screenshot('mobile');checks.mobile=true;wsProof=await wsObservation(fresh);
   }
  }
  // The root browser operator audits console output and images before accepting
  // this candidate receipt; this driver never claims unseen console evidence.
  const binding={project_id:h.project_id,machine_id:h.machine_id,generation:h.generation,phase:h.phase,receipt_id:h.receipt_id};
- return {...binding,route_id:route.id,preview_host:new URL(receiptOrigin).hostname,checks,operator_checks_required:h.required_checks.filter(k=>checks[k]!==true)};
+ return {...binding,route_id:route.id,preview_host:new URL(receiptOrigin).hostname,ws_observation:wsProof,checks,operator_checks_required:h.required_checks.filter(k=>checks[k]!==true)};
 }
 
 export function makeRunCode(handoffPath) {
  if(!path.isAbsolute(handoffPath))throw Error('absolute private handoff required');
- return `async (page) => { const validateHandoff = ${validateHandoff.toString()}; const validateRoute = ${validateRoute.toString()}; return await (${browserPhase.toString()})(page, ${JSON.stringify(handoffPath)}); }`;
+ return `async (page) => { const validateHandoff = ${validateHandoff.toString()}; const validateRoute = ${validateRoute.toString()}; const validateWSClosure = ${validateWSClosure.toString()}; return await (${browserPhase.toString()})(page, ${JSON.stringify(handoffPath)}); }`;
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
  try {

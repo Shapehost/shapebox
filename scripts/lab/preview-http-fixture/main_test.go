@@ -95,3 +95,42 @@ func TestStreamFlushesAndJoinsCancellation(t *testing.T) {
 		t.Fatal("missing initial flushed marker")
 	}
 }
+
+func TestIdleWebSocketRequiresExplicitLifetimeAndBoundsFrames(t *testing.T) {
+	for _, duration := range []time.Duration{time.Second, 2 * time.Minute, 11 * time.Minute, -time.Second} {
+		if _, e := handlerWithIdleWS("idle", duration); e == nil {
+			t.Fatal("unsupported lifetime accepted")
+		}
+	}
+	ordinary, _ := handler("idle")
+	w := httptest.NewRecorder()
+	ordinary.ServeHTTP(w, httptest.NewRequest("GET", "/idle-ws", nil))
+	if w.Code != 404 {
+		t.Fatal("idle endpoint enabled by default")
+	}
+	h, e := handlerWithIdleWS("idle", 10*time.Minute)
+	if e != nil {
+		t.Fatal(e)
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/idle-ws", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.CloseNow()
+	for n := 0; n < 128; n++ {
+		if e = c.Write(ctx, websocket.MessageText, []byte("passive")); e != nil {
+			t.Fatal("echo write", n, e)
+		}
+		kind, b, e := c.Read(ctx)
+		if e != nil || kind != websocket.MessageText || string(b) != "idle:passive" {
+			t.Fatal("echo", n, e)
+		}
+	}
+	if _, _, e = c.Read(ctx); e == nil {
+		t.Fatal("frame bound not enforced")
+	}
+}
