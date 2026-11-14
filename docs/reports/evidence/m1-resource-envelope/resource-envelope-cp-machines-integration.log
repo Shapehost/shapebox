@@ -1,0 +1,12 @@
+--- FAIL: TestPublicationNodeBoundsAcrossProjects (0.79s)
+    --- FAIL: TestPublicationNodeBoundsAcrossProjects/pending (0.40s)
+        publication_bounds_integration_test.go:44: invalid machine request
+    --- FAIL: TestPublicationNodeBoundsAcrossProjects/lifetime (0.39s)
+        publication_bounds_integration_test.go:44: invalid machine request
+--- FAIL: TestSnapshotCaptureLocksQuotaReplayAndDeletion (0.30s)
+    snapshot_integration_test.go:156: invalid machine request
+--- FAIL: TestSnapshotPublishedResultSurvivesQualificationDrift (0.32s)
+    snapshot_integration_test.go:335: published result denied after drift invalid machine request
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	72.456s
+FAIL

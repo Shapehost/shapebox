@@ -1,0 +1,10 @@
+--- FAIL: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState (0.04s)
+    --- FAIL: TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState/unsafe-directory (0.01s)
+        persistent_snapshot_export_test.go:286: accepted unsafe-directory
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	25.636s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.915s
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.099s
+ok  	github.com/ccycv/agents-cloud/internal/resourcepolicy	1.009s
+FAIL
+

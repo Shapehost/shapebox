@@ -1,0 +1,6 @@
+# github.com/ccycv/agents-cloud/internal/machines [github.com/ccycv/agents-cloud/internal/machines.test]
+internal/machines/resource_capacity_integration_test.go:253:17: s.Restart undefined (type *Store has no field or method Restart)
+FAIL	github.com/ccycv/agents-cloud/internal/machines [build failed]
+ok  	github.com/ccycv/agents-cloud/migrations	6.442s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	15.992s
+FAIL

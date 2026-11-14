@@ -1,5 +1,7 @@
 # Persistent build execution
 
+Current work: [resource envelope](reports/m1-resource-envelope-2026-11-14.md), product `9b1790c`, harness `31c3bbe`. Source reviews and native/PostgreSQL/Linux validation passed; live acceptance is running inside the existing isolated VM. Preserve pending status until exact receipts and cleanup are collected.
+
 Updated 14 November 2026. The user requested a subagent swarm to build the documented project through a working solution, with a coordinator keeping progress and gates explicit. This queue complements the [milestone tracker](implementation-tracker.md); it does not replace the source plan or declare the product ready.
 
 ## Current verified state
