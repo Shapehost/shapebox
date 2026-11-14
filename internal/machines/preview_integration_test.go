@@ -225,3 +225,72 @@ func TestPreviewBrowserCapabilityCannotBypassCurrentAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewConcurrentAttachmentsAcrossRoutesShareFourSlots(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	sessions := make([]PreviewSession, 2)
+	for n, host := range []string{"first.preview.test", "second.preview.test"} {
+		r, _, e := s.CreatePreview(ctx, p, execProject, start.MachineID, host, 8080, host)
+		if e != nil {
+			t.Fatal(e)
+		}
+		d, _, e := s.PreviewDiscovery(ctx, p, execProject, start.MachineID, r.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = s.CompletePreviewDiscovery(ctx, cert, previewResult(d)); e != nil {
+			t.Fatal(e)
+		}
+		ticket, e := s.IssuePreviewTicket(ctx, p, execProject, start.MachineID, r.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		sessions[n], e = s.ConsumePreviewTicket(ctx, ticket.Token, host)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	type result struct {
+		attachment PreviewAttachment
+		err        error
+	}
+	results := make(chan result, 8)
+	begin := make(chan struct{})
+	var wg sync.WaitGroup
+	for n := 0; n < 8; n++ {
+		session := sessions[n%2]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-begin
+			a, e := s.AttachPreview(ctx, session.Token, session.ExpectedHost)
+			results <- result{a, e}
+		}()
+	}
+	close(begin)
+	wg.Wait()
+	close(results)
+	accepted, rejected := 0, 0
+	ids := map[string]bool{}
+	for r := range results {
+		if r.err == nil {
+			accepted++
+			if ids[r.attachment.Identity.AttachmentID] {
+				t.Fatal("duplicate attachment")
+			}
+			ids[r.attachment.Identity.AttachmentID] = true
+		} else if errors.Is(r.err, ErrQuotaExceeded) {
+			rejected++
+		} else {
+			t.Fatal("unexpected concurrent admission error", r.err)
+		}
+	}
+	if accepted != 4 || rejected != 4 {
+		t.Fatalf("accepted=%d rejected=%d", accepted, rejected)
+	}
+	var durable int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id WHERE r.machine_id=$1 AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()`, start.MachineID).Scan(&durable); e != nil || durable != 4 {
+		t.Fatal("durable concurrent slot count", durable, e)
+	}
+}
