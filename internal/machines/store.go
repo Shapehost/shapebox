@@ -65,7 +65,7 @@ func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
 	return q, e
 }
 func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Capacity) error {
-	if !text(actor, 128) || !text(node, 128) || !capacityValid(c) {
+	if !text(actor, 128) || !text(node, 128) || !capacityValid(c) || (c.ResourcePolicySHA256 != nil && !commandHash.MatchString(*c.ResourcePolicySHA256)) {
 		return ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -82,6 +82,24 @@ func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Cap
 	} else if e != nil {
 		return e
 	}
+	var oldPin sql.NullString
+	var oldCapacity Capacity
+	omittedPin := c.ResourcePolicySHA256 == nil
+	e = tx.QueryRowContext(ctx, `SELECT resource_policy_sha256,vcpus,memory_mib,disk_mib FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&oldPin, &oldCapacity.VCPUs, &oldCapacity.MemoryMiB, &oldCapacity.DiskMiB)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return e
+	}
+	// A drifted host can still be disabled without changing its reservation
+	// ceiling or policy pin. Re-enabling always requires current evidence.
+	maintenanceOnly := e == nil && omittedPin && c.Maintenance && c.VCPUs == oldCapacity.VCPUs && c.MemoryMiB == oldCapacity.MemoryMiB && c.DiskMiB == oldCapacity.DiskMiB
+	if c.ResourcePolicySHA256 == nil && oldPin.Valid {
+		c.ResourcePolicySHA256 = &oldPin.String
+	}
+	if !maintenanceOnly {
+		if e = resourceCapacityEvidence(ctx, tx, node, c); e != nil {
+			return e
+		}
+	}
 	u, e := usage(ctx, tx, "node_id", node)
 	if e != nil {
 		return e
@@ -89,7 +107,7 @@ func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Cap
 	if c.VCPUs < u.VCPUs || c.MemoryMiB < u.MemoryMiB || c.DiskMiB < u.DiskMiB {
 		return ErrConflict
 	}
-	_, e = tx.ExecContext(ctx, `INSERT INTO node_capacities(node_id,vcpus,memory_mib,disk_mib,maintenance) VALUES($1,$2,$3,$4,$5) ON CONFLICT(node_id) DO UPDATE SET vcpus=EXCLUDED.vcpus,memory_mib=EXCLUDED.memory_mib,disk_mib=EXCLUDED.disk_mib,maintenance=EXCLUDED.maintenance`, node, c.VCPUs, c.MemoryMiB, c.DiskMiB, c.Maintenance)
+	_, e = tx.ExecContext(ctx, `INSERT INTO node_capacities(node_id,vcpus,memory_mib,disk_mib,maintenance,resource_policy_sha256) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(node_id) DO UPDATE SET vcpus=EXCLUDED.vcpus,memory_mib=EXCLUDED.memory_mib,disk_mib=EXCLUDED.disk_mib,maintenance=EXCLUDED.maintenance,resource_policy_sha256=EXCLUDED.resource_policy_sha256`, node, c.VCPUs, c.MemoryMiB, c.DiskMiB, c.Maintenance, c.ResourcePolicySHA256)
 	if e != nil {
 		return e
 	}

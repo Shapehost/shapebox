@@ -39,7 +39,7 @@ func TestPublicationNodeBoundsAcrossProjects(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			manifest := hostruntime.SnapshotManifest{Version: 1, Command: other.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: time.Now().UTC()}
+			manifest := hostruntime.SnapshotManifest{Version: 1, Command: other.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: other.Command.IssuedAt.Add(time.Millisecond)}
 			if _, _, e = s.CompleteSnapshot(ctx, cert, hostruntime.SnapshotResult{Version: 1, OperationID: other.CreateOperationID, CommandSHA256: other.Command.SHA256(), SnapshotID: other.ID, State: "ready", Manifest: &manifest, ManifestSHA256: manifest.SHA256()}); e != nil {
 				t.Fatal(e)
 			}

@@ -94,13 +94,17 @@ var publicationFormatSQL string
 //go:embed 0027_reserved_node_identity.sql
 var reservedNodeIdentitySQL string
 
-const Version int64 = 27
+//go:embed 0028_resource_capacity_policy.sql
+var resourceCapacityPolicySQL string
+
+const Version int64 = 28
 const Version22SHA256 = "ebe4c04b5cf8e747d0d3c3e6beafa7a5ad8c577221bd7de9f538c6437334003c"
 const Version23SHA256 = "ec14245a9eb7cd0b32d51347ae33a40d0c766ddee0f2e39efe2e12f13fbeb6a3"
 const Version24SHA256 = "babd8e96751d312b54dc3b01f27fb043462b4fbffaad1d56218d12231632adb4"
 const Version25SHA256 = "ed7e6422eac0fa7e575b10bc5320cec0cec433cf4d7db565409abbb47911edf8"
 const Version26SHA256 = "67626e72ddb69b05ad1f4e2a43787c33e837a3cd49bfd5c96d4514a33e931417"
-const SHA256 = "8697cadb9524639e0116651f3dc4d37c0eab3fc42aed546d175d5fca70f22a55"
+const Version27SHA256 = "8697cadb9524639e0116651f3dc4d37c0eab3fc42aed546d175d5fca70f22a55"
+const SHA256 = "5da11872ce6ecd3833db65aa8fa64b5dae638cc28b5cc33358b37f7747fa8f34"
 const Version21SHA256 = "aa069a10f1e56f5de4de0113692cd9b5f92adb6bd9648dad6e54343385d866cf"
 const Version20SHA256 = "c36f929530f9dacf79eb3a1cbbeeef661143ec271b48306b4e5ba1ddbb536c09"
 const Version19SHA256 = "88cce3a2861b7e84f74f079ae4944dd02e68c364a058a3b6210476d202820b47"
@@ -137,7 +141,7 @@ type migration struct {
 // calls serialize, and a successful replay verifies all stored identities.
 // The caller's earlier deadline wins; all operations have a 30-second ceiling.
 func Apply(ctx context.Context, db *sql.DB) error {
-	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", Version6SHA256, qualificationSQL}, {7, "node_artifact_policy", Version7SHA256, artifactPolicySQL}, {8, "qualification_retirement", Version8SHA256, retirementSQL}, {9, "machine_admission", Version9SHA256, machineAdmissionSQL}, {10, "command_receipts", Version10SHA256, commandReceiptsSQL}, {11, "runtime_observations", Version11SHA256, runtimeObservationsSQL}, {12, "machine_deletion", Version12SHA256, machineDeletionSQL}, {13, "machine_stop", Version13SHA256, machineStopSQL}, {14, "machine_incarnations", Version14SHA256, machineIncarnationsSQL}, {15, "machine_network_mode", Version15SHA256, machineNetworkModeSQL}, {16, "guest_exec", Version16SHA256, guestExecSQL}, {17, "runtime_profiles", Version17SHA256, runtimeProfilesSQL}, {18, "guest_files", Version18SHA256, guestFilesSQL}, {19, "terminal_sessions", Version19SHA256, terminalSessionsSQL}, {20, "disk_snapshots", Version20SHA256, diskSnapshotsSQL}, {21, "snapshot_publications", Version21SHA256, snapshotPublicationsSQL}, {22, "publication_dispatch", Version22SHA256, publicationDispatchSQL}, {23, "publication_cancellation", Version23SHA256, publicationCancellationSQL}, {24, "publication_restore", Version24SHA256, publicationRestoreSQL}, {25, "publication_restore_abort", Version25SHA256, publicationRestoreAbortSQL}, {26, "publication_format", Version26SHA256, publicationFormatSQL}, {27, "reserved_node_identity", SHA256, reservedNodeIdentitySQL}})
+	return apply(ctx, db, []migration{{1, "operations", Version1SHA256, operationsSQL}, {2, "operation_transitions", Version2SHA256, transitionsSQL}, {3, "auth", Version3SHA256, authSQL}, {4, "node_enrollment", Version4SHA256, enrollmentSQL}, {5, "node_rotation", Version5SHA256, rotationSQL}, {6, "node_qualification", Version6SHA256, qualificationSQL}, {7, "node_artifact_policy", Version7SHA256, artifactPolicySQL}, {8, "qualification_retirement", Version8SHA256, retirementSQL}, {9, "machine_admission", Version9SHA256, machineAdmissionSQL}, {10, "command_receipts", Version10SHA256, commandReceiptsSQL}, {11, "runtime_observations", Version11SHA256, runtimeObservationsSQL}, {12, "machine_deletion", Version12SHA256, machineDeletionSQL}, {13, "machine_stop", Version13SHA256, machineStopSQL}, {14, "machine_incarnations", Version14SHA256, machineIncarnationsSQL}, {15, "machine_network_mode", Version15SHA256, machineNetworkModeSQL}, {16, "guest_exec", Version16SHA256, guestExecSQL}, {17, "runtime_profiles", Version17SHA256, runtimeProfilesSQL}, {18, "guest_files", Version18SHA256, guestFilesSQL}, {19, "terminal_sessions", Version19SHA256, terminalSessionsSQL}, {20, "disk_snapshots", Version20SHA256, diskSnapshotsSQL}, {21, "snapshot_publications", Version21SHA256, snapshotPublicationsSQL}, {22, "publication_dispatch", Version22SHA256, publicationDispatchSQL}, {23, "publication_cancellation", Version23SHA256, publicationCancellationSQL}, {24, "publication_restore", Version24SHA256, publicationRestoreSQL}, {25, "publication_restore_abort", Version25SHA256, publicationRestoreAbortSQL}, {26, "publication_format", Version26SHA256, publicationFormatSQL}, {27, "reserved_node_identity", Version27SHA256, reservedNodeIdentitySQL}, {28, "resource_capacity_policy", SHA256, resourceCapacityPolicySQL}})
 }
 
 func apply(ctx context.Context, db *sql.DB, plan []migration) error {

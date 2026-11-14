@@ -76,6 +76,9 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 	if e = tx.QueryRowContext(ctx, `SELECT disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&diskCapacity, &maintenance); e != nil {
 		return empty, false, e
 	}
+	if e = qualifiedResourceCapacity(ctx, tx, node); e != nil {
+		return empty, false, e
+	}
 	if maintenance {
 		return empty, false, ErrNoCapacity
 	}

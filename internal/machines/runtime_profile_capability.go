@@ -11,6 +11,9 @@ import (
 // Qualification binds the single configured base shape and artifact tuple.
 // The additional fleet capability is only an authenticated scheduling hint.
 func qualifiedRuntimeProfile(ctx context.Context, tx *sql.Tx, node string, spec TemplateSpec) error {
+	if e := qualifiedResourceCapacity(ctx, tx, node); e != nil {
+		return e
+	}
 	if !spec.QualifiedRuntimeProfile() {
 		return ErrNoCapacity
 	}
