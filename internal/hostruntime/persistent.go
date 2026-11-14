@@ -31,6 +31,7 @@ type persistentBackend interface {
 	Stop() error
 }
 type PersistentManager struct {
+	desktop    *desktopConn
 	execActive *guestExecActivity
 	mu         sync.Mutex
 	ctx        context.Context

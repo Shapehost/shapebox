@@ -120,7 +120,8 @@ func testStopped(t *testing.T, done <-chan error) {
 }
 func TestRelayNegotiationAndRawFramebuffer(t *testing.T) {
 	browser, display, cancel, done := testRelay(t, ModeView)
-	pixel := append([]byte{0, 0, 0, 0}, testPixelFormat()...)
+	// Exact SetPixelFormat emitted by the pinned noVNC 1.7.0 client.
+	pixel := []byte{0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0}
 	testForward(t, browser, display, pixel, pixel)
 	enc := []byte{2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 5}
 	testForward(t, browser, display, enc, []byte{2, 0, 0, 1, 0, 0, 0, 0})

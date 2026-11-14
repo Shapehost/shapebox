@@ -178,6 +178,8 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 	if c.QualificationReserve != nil {
 		runtimeSlots = make(chan struct{}, 4)
 	}
+	desktopStreams := make(chan struct{}, 2)
+	desktopControls := make(chan struct{}, 2)
 	execSlots := make(chan struct{}, 2)
 	importWriteSlots := make(chan struct{}, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +203,21 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			var runtime *runtimeHandler
 			if len(runtimes) > 0 {
 				runtime = runtimes[0]
+			}
+			if strings.HasPrefix(r.URL.Path, desktopPrefix) {
+				gate := desktopControls
+				if r.URL.Path == desktopPrefix+"open" {
+					gate = desktopStreams
+				}
+				select {
+				case gate <- struct{}{}:
+					defer func() { <-gate }()
+				default:
+					http.Error(w, "desktop busy", 503)
+					return
+				}
+				runtime.ServeHTTP(w, r)
+				return
 			}
 			if r.URL.Path == publicationRestorePrefix+"write" {
 				select {

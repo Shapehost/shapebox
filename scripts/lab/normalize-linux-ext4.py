@@ -26,6 +26,19 @@ def require(value, message):
         raise RuntimeError(message)
 
 
+def candidate_image_bytes(image):
+    roots = {
+        pathlib.Path('/var/lib/agents-cloud/linux-images'): 2 << 30,
+        pathlib.Path('/var/lib/agents-cloud/desktop-images'): 4 << 30,
+    }
+    run = image.parent
+    require(run.parent in roots and
+            re.fullmatch(r'candidate-[A-Za-z0-9]+', run.name),
+            'candidate directory required')
+    require(image.name in ('root.ext4', 'data.ext4'), 'unexpected image name')
+    return roots[run.parent] if image.name == 'root.ext4' else 1 << 30
+
+
 def sha(path):
     h = hashlib.sha256()
     with path.open('rb') as f:
@@ -116,8 +129,7 @@ def main():
     require(len(sys.argv) == 2 and os.geteuid() == 0, 'usage: normalize-linux-ext4.py NEW_IMAGE (root only)')
     image = pathlib.Path(sys.argv[1]).absolute()
     run = image.parent
-    require(run.parent == pathlib.Path('/var/lib/agents-cloud/linux-images') and
-            re.fullmatch(r'candidate-[A-Za-z0-9]+', run.name), 'candidate directory required')
+    expected_bytes = candidate_image_bytes(image)
     require(pathlib.Path(__file__).absolute() == run / 'normalize-linux-ext4.py', 'isolated normalizer copy required')
     require(image.name in ('root.ext4', 'data.ext4') and image.resolve() == image,
             'expected non-symlink candidate image')
@@ -128,7 +140,7 @@ def main():
     info = image.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
             stat.S_IMODE(info.st_mode) == 0o600, 'unsafe image ownership/type')
-    require(info.st_size == {'root.ext4': 2 << 30, 'data.ext4': 1 << 30}[image.name], 'unexpected image length')
+    require(info.st_size == expected_bytes, 'unexpected image length')
     for backing in pathlib.Path('/sys/block').glob('loop*/loop/backing_file'):
         text = backing.read_text().strip()
         require(not text or pathlib.Path('/' + text.lstrip('/')).resolve() != image, 'image attached to loop device')

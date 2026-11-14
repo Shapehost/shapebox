@@ -321,6 +321,10 @@ func (f *PersistentFleet) Exec(ctx context.Context, c guestexec.Command, g execu
 // Called with the lifecycle mutex held. The executor publishes its result and
 // closes done without taking that mutex, so cancellation cannot deadlock Stop.
 func (m *PersistentManager) cancelGuestExec() error {
+	if m.desktop != nil {
+		m.desktop.Close()
+		m.desktop = nil
+	}
 	if m.execActive == nil {
 		return nil
 	}

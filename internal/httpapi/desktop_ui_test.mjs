@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const source=readFileSync(new URL('./desktop_ui.js',import.meta.url),'utf8').replace(/^import .*;\n/,'').replace('export class DesktopUI','class DesktopUI');
+function harness(api){
+ const elements=new Map(),sockets=[],rfbs=[];
+ const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){}});return elements.get(id);};
+ class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];sockets.push(this);}send(v){this.sent.push(v);}close(){this.closed=true;}}
+ class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;}}
+ const window={};vm.runInNewContext(source,{window,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
+ return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element};
+}
+test('ticket is first socket message and never placed in URL; noVNC receives an existing channel',async()=>{
+ const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});return path.endsWith('/tickets')?{ticket:'secret-ticket'}:{desktop:{id:'d'}};});
+ await h.ui.connect();const socket=h.sockets[0];assert.equal(socket.url,'wss://cloud.test/v1/projects/p/machines/m/desktops/d/attach');assert.equal(socket.protocol,'agents-cloud-desktop-v1');assert.equal(socket.sent.length,0);
+ socket.onopen();assert.deepEqual(socket.sent,['{"ticket":"secret-ticket"}']);assert.equal(h.rfbs[0].socket,socket);assert.equal(h.rfbs[0].viewOnly,true);assert.equal(h.rfbs[0].resizeSession,false);
+ h.ui.disconnect();assert.equal(socket.closed,true);assert.equal(h.rfbs[0].disconnected,true);await h.ui.connect();assert.equal(calls.filter(c=>c.path.endsWith('/desktops')).length,1);assert.equal(calls.filter(c=>c.path.endsWith('/tickets')).length,2);
+});
+test('dismiss during ticket issue cannot open a late socket',async()=>{
+ let resolve;const h=harness(path=>path.endsWith('/tickets')?new Promise(r=>resolve=r):Promise.resolve({desktop:{id:'d'}}));
+ const pending=h.ui.connect();await new Promise(r=>setImmediate(r));h.ui.dispose();resolve({ticket:'late'});await pending;assert.equal(h.sockets.length,0);
+});
+test('ambiguous create retries the identical key and never creates an automatic replacement',async()=>{
+ const calls=[];let attempt=0;const h=harness(async(path,method,body)=>{calls.push(body);if(++attempt===1)throw Error('lost reply');return {desktop:{id:'d'}};});
+ await h.ui.connect();assert.equal(h.sockets.length,0);await h.ui.connect();assert.equal(calls[0].key,calls[1].key);assert.equal(calls[0].mode,'view');
+});
+test('close access revokes before allowing new session creation',async()=>{
+ const calls=[];const h=harness(async(path,method)=>{calls.push({path,method});return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});
+ await h.ui.connect();await h.ui.close();assert.equal(h.sockets[0].closed,true);assert.equal(calls.at(-1).method,'DELETE');assert.equal(calls.at(-1).path,'/v1/projects/p/machines/m/desktops/d');assert.equal(h.ui.id,null);
+});
+
+test('late prior-client failures cannot disconnect a replacement attachment',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await h.ui.connect();h.sockets[0].onopen();const previous=h.rfbs[0];h.ui.disconnect();await h.ui.connect();h.sockets[1].onopen();previous.events.credentialsrequired();previous.events.securityfailure();assert.equal(h.ui.socket,h.sockets[1]);assert.notEqual(h.sockets[1].closed,true);
+});

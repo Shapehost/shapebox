@@ -16,12 +16,16 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
 
 type Handler struct {
+	desktopBroker        *desktoprelay.Broker
+	desktopContext       context.Context
+	desktopSlots         chan struct{}
 	publicationBackend   machines.PublicationBackend
 	terminalBroker       *terminalrelay.Broker
 	terminalContext      context.Context
@@ -103,6 +107,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusForbidden, "invalid_origin")
 		return
 	}
+	if h.desktopSocket(w, r) {
+		return
+	}
 	if h.terminalSocket(w, r) {
 		return
 	}
@@ -118,6 +125,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if serveDesktopAsset(w, r) {
+			return
+		}
 		if serveTerminalAsset(w, r) {
 			return
 		}
@@ -188,7 +198,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
-		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "terminal_relay_enabled": h.terminalBroker != nil})
+		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 		return
 	}
 	cookies := r.CookiesNamed(h.cookie)
@@ -209,12 +219,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/session":
-		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "terminal_relay_enabled": h.terminalBroker != nil})
+		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
 		projects, err := h.service.Projects(ctx, token)
 		if err != nil {

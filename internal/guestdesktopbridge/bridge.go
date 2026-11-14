@@ -73,6 +73,9 @@ func (b *Bridge) Discover(ctx context.Context, d guestdesktop.Discovery) (guestd
 // Open owns client even on rejection. Its return joins both forwarding loops;
 // the single stream slot is retained until that join completes.
 func (b *Bridge) Open(ctx context.Context, q guestdesktop.Open, client net.Conn) error {
+	return b.open(ctx, q, client, nil)
+}
+func (b *Bridge) open(ctx context.Context, q guestdesktop.Open, client net.Conn, ready func() error) error {
 	if client == nil {
 		return guestdesktop.ErrInvalid
 	}
@@ -143,6 +146,11 @@ func (b *Bridge) Open(ctx context.Context, q guestdesktop.Open, client net.Conn)
 	epochs, e = b.epochs(run)
 	if e != nil || epochs != s.identity.Epochs {
 		return ErrUnavailable
+	}
+	if ready != nil {
+		if e = ready(); e != nil {
+			return e
+		}
 	}
 	done := make(chan error, 2)
 	go func() { done <- copyBounded(server, client) }()
