@@ -72,6 +72,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveFileStream(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, previewPrefix) {
+		h.servePreview(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, desktopPrefix) {
 		h.serveDesktop(w, r)
 		return

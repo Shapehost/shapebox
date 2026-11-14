@@ -69,6 +69,9 @@ func LoadProfile(path string) (Profile, error) {
 	return p, validateProfile(context.Background(), p)
 }
 func validateProfile(ctx context.Context, p Profile) error {
+	if !validPreviewPorts(p.PreviewPorts) {
+		return ErrInvalid
+	}
 	if !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) {
 		return ErrInvalid
 	}

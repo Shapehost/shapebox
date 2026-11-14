@@ -57,6 +57,7 @@ type PersistentFleet struct {
 }
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
+	p = copyPreviewPolicy(p)
 	if !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
 		return nil, ErrInvalid
 	}
