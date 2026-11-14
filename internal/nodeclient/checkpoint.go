@@ -460,7 +460,7 @@ func sameCheckpointJSON(a, b any) bool {
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
 }
-func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
+func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	c.checkpointMu.Lock()
 	defer c.checkpointMu.Unlock()
 	c.mu.Lock()
@@ -488,11 +488,21 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 		return e
 	}
 
+	// At most one pending completion and one distinct cleanup are attempted.
+	// A failed ACK remains durable and is always returned, even if cleanup succeeds.
+	var pendingErr error
+	failedKey := ""
+	defer func() { resultErr = errors.Join(pendingErr, resultErr) }()
 	// Durable mutation results survive lost CP replies, independently of delivery.
 	for _, k := range keys {
 		s, exists := records[k]
 		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
-			return c.flushCheckpoint(ctx, s)
+			pendingErr = c.flushCheckpoint(ctx, s)
+			if pendingErr == nil {
+				return nil
+			}
+			failedKey = s.key()
+			break
 		}
 	}
 	var next struct {
@@ -522,6 +532,9 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 	n, _, _, _ := s.binding()
 	if n != node {
 		return errors.New("foreign checkpoint delivery")
+	}
+	if pendingErr != nil && (s.Phase != "cleanup" || s.key() == failedKey) {
+		return nil
 	}
 	if old, ok := records[s.key()]; ok {
 		return c.flushCheckpoint(ctx, old)

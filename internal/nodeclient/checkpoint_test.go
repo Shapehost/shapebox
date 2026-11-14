@@ -243,3 +243,55 @@ func TestCheckpointJournalBoundDoesNotEnlargeOtherInboxes(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestCheckpointFailedCompletionStillReconcilesDistinctCleanup(t *testing.T) {
+	suspend, suspended := nodeCheckpointFixture()
+	command := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("e", 32), MachineID: suspend.Source.MachineID, NodeID: suspend.Source.NodeID, NodeGenerationSHA256: suspend.Source.NodeGenerationSHA256, StartOperationID: suspend.Source.StartOperationID, StartCommandSHA256: suspend.Source.StartCommandSHA256, DiskOwnerOperationID: suspend.Source.DiskOwnerOperationID, ProfileSHA256: suspend.Source.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: suspend.CheckpointID, ManifestSHA256: suspended.Manifest.SHA256()}}}
+	now := time.Now().UTC()
+	result := hostruntime.CheckpointCleanupResult{Version: 1, Command: command, ArtifactsRemoved: true, CompletedAt: now, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: command.StartOperationID, CommandSHA256: command.StartCommandSHA256, DeleteOperationID: command.OperationID, ProfileSHA256: command.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}}
+	failed, cleaned, lookups := 0, 0, 0
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/suspend-complete":
+			failed++
+			http.Error(w, "retained failed ACK", 503)
+		case "/v1/nodes/checkpoints/next":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: suspend.CheckpointID, NodeID: command.NodeID, State: "cleaning", CleanupCommand: &command}})
+		case "/v1/nodes/checkpoints/cleanup-complete":
+			cleaned++
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: suspend.CheckpointID, NodeID: command.NodeID, State: "deleted", CleanupReceipt: &result}})
+		default:
+			t.Errorf("unexpected mutation/authority %s", r.URL.Path)
+			http.Error(w, "denied", 403)
+		}
+	}))
+	c := open()
+	defer c.Close()
+	c.cfg.HelperSocket = "/fixture"
+	pending := checkpointState{Version: 1, Phase: "suspend", CheckpointID: suspend.CheckpointID, SHA256: suspend.SHA256(), Suspend: &suspend, Intent: true, SuspendResult: &suspended}
+	if err := c.saveCheckpoint(pending); err != nil {
+		t.Fatal(err)
+	}
+	c.SetCheckpointRuntime(CheckpointRuntime{CleanupLookup: func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error) {
+		lookups++
+		return result, true, nil
+	}})
+	if err := c.ReconcileCheckpoints(context.Background()); err == nil {
+		t.Fatal("original failed ACK hidden")
+	}
+	if failed != 1 || cleaned != 1 || lookups != 1 {
+		t.Fatal(failed, cleaned, lookups)
+	}
+	records, err := c.readCheckpoints()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 || !sameCheckpointJSON(records[pending.key()], pending) {
+		t.Fatal("pending evidence changed")
+	}
+	for _, s := range records {
+		if s.Phase == "cleanup" && !s.Completed {
+			t.Fatal("cleanup not durably acknowledged")
+		}
+	}
+}
