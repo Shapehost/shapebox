@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
@@ -29,7 +30,7 @@ func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
 	if !resumed.ValidFor(resume) {
 		t.Fatal("invalid resumed fixture")
 	}
-	exit := checkpoint.ExitProof{Runtime: runtime, ReceiptSHA256: strings.Repeat("e", 64), ExitedAt: resume.IssuedAt}
+	exit := checkpoint.ExitProof{Runtime: runtime, ReceiptSHA256: strings.Repeat("e", 64), ExitedAt: resume.IssuedAt.Add(time.Second)}
 	identity := resume.ResumeIdentity()
 	owner.Resume = &identity
 	owner.Runtime = &runtime
@@ -46,7 +47,7 @@ func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
 	if err := os.RemoveAll(filepath.Join(root, s.Manifest.CheckpointID)); err != nil {
 		t.Fatal(err)
 	}
-	receipt := checkpoint.CollectionReceipt{Version: 1, Manifest: s.Manifest, Ownership: owner, CollectedAt: s.CompletedAt}
+	receipt := checkpoint.CollectionReceipt{Version: 1, Manifest: s.Manifest, Ownership: owner, CollectedAt: resume.IssuedAt.Add(2 * time.Second)}
 	if !receipt.Valid() {
 		t.Fatal("invalid collection fixture")
 	}
@@ -74,8 +75,8 @@ func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
 		t.Fatal(err)
 	}
 	c := CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("9", 32), MachineID: s.Manifest.Source.MachineID, NodeID: s.Manifest.Source.NodeID, NodeGenerationSHA256: s.Manifest.Source.NodeGenerationSHA256, StartOperationID: resume.Identity.OperationID, StartCommandSHA256: resume.SHA256(), DiskOwnerOperationID: s.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: profileHash(p), Checkpoints: []CheckpointPin{{CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256()}}}
-	deleted := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: s.CompletedAt, RuntimeStopped: true, DisksRemoved: true}
-	result := CheckpointCleanupResult{Version: 1, Command: c, Deleted: deleted, CompletedAt: s.CompletedAt, ArtifactsRemoved: true}
+	deleted := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: resume.IssuedAt.Add(2 * time.Second), RuntimeStopped: true, DisksRemoved: true}
+	result := CheckpointCleanupResult{Version: 1, Command: c, Deleted: deleted, CompletedAt: resume.IssuedAt.Add(2 * time.Second), ArtifactsRemoved: true}
 	dir, err = checkpointDirectory(p.Workspace, "checkpoint-deletions")
 	if err != nil {
 		t.Fatal(err)

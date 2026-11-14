@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCollectedCheckpointGracefulShutdownDrain(t *testing.T) {
@@ -29,7 +30,7 @@ func TestCollectedCheckpointGracefulShutdownDrain(t *testing.T) {
 			}
 			resume := result.Command
 			stopped := result.Status
-			ended := resume.IssuedAt
+			ended := resume.IssuedAt.Add(time.Second)
 			stopped.State = "stopped"
 			stopped.StoppedAt = &ended
 			stopped.Evidence.CleanupVerified = true
