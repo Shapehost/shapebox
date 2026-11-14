@@ -1,7 +1,8 @@
 # Private web preview implementation
 
 Status: disabled contract/grant/guest-bridge source implemented through `298b5e`;
-cross-review is in progress and runtime integration remains absent. This document
+cross-review completed; delivered comment-only revision `f8133b6` passed Linux
+race/vet checks. Runtime integration remains absent. This document
 maps the original plan §7 to staged implementation. No preview listener, HTTP API,
 public route, browser capability or production domain is enabled by this slice.
 
@@ -84,4 +85,5 @@ reuse. These are source limits, not actual host memory or traffic qualification.
 No listener or CID authorization adapter is enabled. The future fixed 1027/CID2
 transport still needs authenticated integration. HTTP semantics, dedicated origin,
 CP routing/revocation and browser proof are not supplied by this raw bounded
-bridge. Cross-review and final exact-head validation remain pending.
+bridge. Cross-review and delivered-source Linux validation passed; installed integration
+and browser/origin qualification remain pending.
