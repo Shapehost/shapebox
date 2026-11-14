@@ -4,6 +4,8 @@ Status: bounded allocation-stage recovery passed focused Linux tests, all 24 gue
 
 This increment addresses publication restore allocation after durable import intent. Previously, a crash could leave a named root or data disk before its ownership record became durable. Recovery and abort correctly refused to adopt or delete those uncertain files, but the import could remain stranded with reservations held.
 
+Delivery: [PR #75](https://github.com/ccycv/agents-cloud/pull/75). Product and cleanup revisions are reviewed separately above; final documentation/evidence review and merge status are recorded on the PR.
+
 ## Implementation guarantees
 
 The helper allocates both disks as unnamed files on the destination filesystem. It sizes them, assigns the intended runtime ownership and mode, fsyncs them, and records their exact device/inode/size bindings. Before linking either disk into the jail, it atomically publishes and fsyncs an immutable allocation intent. The intent also binds the command digest, destination directory identity, runtime UID/GID, and expected logical disk digests.
