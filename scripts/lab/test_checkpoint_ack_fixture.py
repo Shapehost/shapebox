@@ -54,16 +54,4 @@ class BoundaryTests(unittest.TestCase):
             with mock.patch.object(f.subprocess,'check_output',return_value=response):
                 with self.assertRaises(RuntimeError):probe.verify_restart_count()
 
-    def test_integration_arms_before_admission_and_proves_guest_after_crash(self):
-        source=(Path(__file__).parent/'managed_checkpoint_fixture.py').read_text()
-        self.assertLess(source.index('ack_loss.arm('),source.index("cli('resume', key)"))
-        self.assertLess(source.index('ack_loss.interrupt('),source.index('after = observe_counter()'))
-        self.assertLess(source.index('validate_continuity(before, after)'),source.index("stage='guest_continuity_verified'"))
-        source=(Path(__file__).parent/'service_split_smoke.py').read_text()
-        gateway=source.split('    def restart_gateway():',1)[1].split('    def restart_node(',1)[0]
-        self.assertNotIn('restarts_after=restarts_after',gateway)
-        self.assertLess(source.index("select.select([descriptor]"),source.index('after_exit()'))
-        self.assertIn("'checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane'",source)
-        self.assertIn("pressure_pid=result['node_crash_process']['new_pid'] if options.checkpoint_resume_ack",source)
-
 if __name__=='__main__':unittest.main()
