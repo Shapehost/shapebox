@@ -107,20 +107,20 @@ def preview_callback_method(callback, name):
         method()
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None):
     check(resource_envelope_config is None or (preinstalled_runtime and not any((paired_snapshots,publication_destination is not None,node_memory_pressure is not None,publication_memory_pressure,publication_memory_cancel))),'Resource envelope requires isolated fresh runtime mode')
     check(not publication_memory_cancel or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_memory_pressure,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication cancellation OOM requires isolated fresh publication mode')
     check(not publication_memory_pressure or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication OOM requires isolated fresh publication mode')
     check(node_memory_pressure is None or (preinstalled_runtime and callable(node_memory_pressure)),'Memory pressure requires preinstalled runtime')
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((preview_helper,browser_file_stream,file_stream,guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
+    check(sum((preview_gateway,preview_helper,browser_file_stream,file_stream,guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
     check(not publication_import_abort or (publication_managed_restore and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Import abort requires managed restore and owned gateway')
     check(not publication_managed_restore or (paired_snapshots and publication_destination is not None and not publication_worker_crash and not publication_cancellation),'Managed restore requires paired publication and excludes crash/cancellation')
     check(not (publication_worker_crash and publication_cancellation),'Publication crash and cancellation conflict')
     check(not (publication_worker_crash or publication_cancellation) or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(2400 if preview_gateway else 3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -134,7 +134,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if preinstalled_runtime:
         check(not any((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,after_initial_helper_restart is not None)),'Preinstalled runtime mode excludes mutation fixtures')
         from runtime_install_fixture import verify_installed_runtime
-        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None,expected_preview_ports=[8080] if preview_helper else None)
+        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None,expected_preview_ports=[8080] if preview_helper or preview_gateway else None)
         progress['preinstalled_runtime_verified']=True
     else:
         check(not identity.get('qualification'),'Candidate adopted prior qualification')
@@ -315,7 +315,12 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         from preview_helper_fixture import run as run_preview_helper
         progress['preview_helper']={}
         verify_preview_cold=run_preview_helper(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,password=password,project_id=project,machines=[first,peer_first],execute=execute,request=request,sql=sql,progress=progress['preview_helper'],parent_deadline=deadline)
+    verify_gateway_cold=None
     try:
+        if preview_gateway:
+            from preview_gateway_fixture import run as run_preview_gateway
+            progress['preview_gateway']={}
+            verify_gateway_cold=run_preview_gateway(work=work,vmctl=vmctl,origin=origin,password=password,project_id=project,machines=[first,peer_first],execute=execute,sql=sql,progress=progress['preview_gateway'],parent_deadline=deadline,preview_base_origin=preview_base_origin)
         if browser_file_stream:
             from file_stream_browser_fixture import run as run_file_browser
             progress['browser_file_stream']={}
@@ -522,6 +527,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         verify_peer('first_cold_restart')
         if graceful is not None:
             graceful.verify_readback()
+        if preview_gateway:
+            verify_gateway_cold(second)
         if preview_helper:
             verify_preview_cold(second)
         if browser_file_stream:
@@ -561,5 +568,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         progress.update({'provenance':provenance,'qualification':qualification,'machine_id':mid,'first_generation':first['generation'],'second_generation':second['generation'],'boot_changed':True,'root_data_preserved':True,'package':'hello','package_version':package,'exec_ids':exec_ids,'deleted':True,'source_images_unchanged':True,'unqualified_shape_and_artifacts_denied':True,'reservations_released':True,'completed':True,'stage':'complete'})
         return progress
     finally:
+        if verify_gateway_cold is not None:
+            preview_callback_method(verify_gateway_cold,'cleanup')
         if preview_helper:
             preview_callback_method(verify_preview_cold,'cleanup')

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"regexp"
 	"syscall"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 var markerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -30,6 +33,42 @@ func handler(marker string) (http.Handler, error) {
 		switch r.URL.Path {
 		case "/":
 			fmt.Fprintln(w, marker)
+		case "/headers":
+			platformCookie := false
+			for _, c := range r.Cookies() {
+				if c.Name == "__Host-agents-cloud" || c.Name == "__Host-agents-cloud-preview" || c.Name == "agents-cloud-dev" {
+					platformCookie = true
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"marker": marker, "authorization_present": r.Header.Get("Authorization") != "", "platform_cookie_present": platformCookie, "forwarded_present": r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-Host") != "" || r.Header.Get("X-Forwarded-For") != ""})
+		case "/cookies":
+			w.Header().Add("Set-Cookie", "__Host-agents-cloud-preview=guest-overwrite; Path=/; Secure; HttpOnly")
+			w.Header().Add("Set-Cookie", "guest-domain=blocked; Domain=preview.test; Path=/; Secure")
+			w.Header().Add("Set-Cookie", "guest-local=allowed; Path=/; Secure; SameSite=Lax")
+			fmt.Fprintln(w, marker)
+		case "/sw.js":
+			// A valid script distinguishes gateway refusal from a missing guest path.
+			w.Header().Set("Content-Type", "application/javascript")
+			fmt.Fprintln(w, `self.addEventListener("fetch", () => {});`)
+		case "/ws":
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			c.SetReadLimit(1024)
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+			defer cancel()
+			for n := 0; n < 64; n++ {
+				kind, payload, err := c.Read(ctx)
+				if err != nil || kind != websocket.MessageText {
+					return
+				}
+				if c.Write(ctx, websocket.MessageText, append([]byte(marker+":"), payload...)) != nil {
+					return
+				}
+			}
 		case "/stream":
 			f, ok := w.(http.Flusher)
 			if !ok {

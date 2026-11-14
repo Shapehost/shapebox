@@ -17,18 +17,19 @@ import (
 )
 
 type Config struct {
-	PublicationBackendID     string `json:"publication_backend_id,omitempty"`
-	PublicationBackendSHA256 string `json:"publication_backend_sha256,omitempty"`
-	PublicationBackendScope  string `json:"publication_backend_scope,omitempty"`
-	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
-	Listen                   string `json:"listen"`
-	ExternalOrigin           string `json:"external_origin"`
-	DatabaseURLFile          string `json:"database_url_file"`
-	TLSCertFile              string `json:"tls_cert_file"`
-	TLSKeyFile               string `json:"tls_key_file"`
-	DevLoopback              bool   `json:"dev_loopback"`
-	NodeCACertFile           string `json:"node_ca_cert_file"`
-	NodeCAKeyFile            string `json:"node_ca_key_file"`
+	Preview                  *PreviewConfig `json:"preview,omitempty"`
+	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
+	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
+	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
+	ExecutionSigningKeyFile  string         `json:"execution_signing_key_file,omitempty"`
+	Listen                   string         `json:"listen"`
+	ExternalOrigin           string         `json:"external_origin"`
+	DatabaseURLFile          string         `json:"database_url_file"`
+	TLSCertFile              string         `json:"tls_cert_file"`
+	TLSKeyFile               string         `json:"tls_key_file"`
+	DevLoopback              bool           `json:"dev_loopback"`
+	NodeCACertFile           string         `json:"node_ca_cert_file"`
+	NodeCAKeyFile            string         `json:"node_ca_key_file"`
 }
 
 func Load(path string) (Config, error) {
@@ -57,6 +58,9 @@ func Load(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if e := c.validatePreview(); e != nil {
+		return e
+	}
 	if c.PublicationBackendID != "" || c.PublicationBackendSHA256 != "" || c.PublicationBackendScope != "" {
 		if c.ExecutionSigningKeyFile == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`).MatchString(c.PublicationBackendID) || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(c.PublicationBackendSHA256) || (c.PublicationBackendScope != "local" && c.PublicationBackendScope != "independent_unqualified") {
 			return errors.New("publication requires explicit backend identity and execution signing")

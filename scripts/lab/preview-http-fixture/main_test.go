@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestFixedPathsAndMarkerValidation(t *testing.T) {
@@ -30,6 +34,49 @@ func TestFixedPathsAndMarkerValidation(t *testing.T) {
 		if tc.code == 200 && w.Body.String() != "fixture-A\n" {
 			t.Fatal(w.Body.String())
 		}
+	}
+}
+
+func TestWebSocketEchoAndBinaryRefusal(t *testing.T) {
+	h, _ := handler("guest-A")
+	s := httptest.NewServer(h)
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	if err = c.Write(ctx, websocket.MessageText, []byte("probe")); err != nil {
+		t.Fatal(err)
+	}
+	kind, body, err := c.Read(ctx)
+	if err != nil || kind != websocket.MessageText || string(body) != "guest-A:probe" {
+		t.Fatal(kind, string(body), err)
+	}
+	if err = c.Write(ctx, websocket.MessageBinary, []byte("refused")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = c.Read(ctx); err == nil {
+		t.Fatal("binary message accepted")
+	}
+}
+
+func TestHeaderProbeReportsPresenceWithoutEchoingValues(t *testing.T) {
+	h, _ := handler("guest-B")
+	r := httptest.NewRequest("GET", "/headers", nil)
+	r.Header.Set("Authorization", "synthetic-sensitive-value")
+	r.Header.Set("Forwarded", "for=synthetic-address")
+	r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud-preview", Value: "synthetic-cookie-value"})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var result map[string]any
+	if json.Unmarshal(w.Body.Bytes(), &result) != nil || result["authorization_present"] != true || result["platform_cookie_present"] != true || result["forwarded_present"] != true {
+		t.Fatal("presence probe failed")
+	}
+	if strings.Contains(w.Body.String(), "synthetic") {
+		t.Fatal("probe echoed sensitive values")
 	}
 }
 func TestStreamFlushesAndJoinsCancellation(t *testing.T) {

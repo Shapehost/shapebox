@@ -1,0 +1,213 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const source = readFileSync(
+  new URL("./preview_ui.js", import.meta.url),
+  "utf8",
+).replace("export class PreviewUI", "class PreviewUI");
+const id = "a".repeat(32),
+  origin = "https://route.preview.example";
+function harness(api) {
+  const elements = new Map(),
+    timers = [];
+  const el = (id) => {
+    if (!elements.has(id))
+      elements.set(id, {
+        value: id === "preview-port" ? "8080" : "",
+        listeners: {},
+        addEventListener(k, f) {
+          this.listeners[k] = f;
+        },
+        removeEventListener(k) {
+          delete this.listeners[k];
+        },
+        removeAttribute(k) {
+          delete this[k];
+        },
+      });
+    return elements.get(id);
+  };
+  const ctx = vm.createContext({
+    window: {},
+    URL,
+    Date,
+    crypto: { randomUUID: () => id },
+    setTimeout: (f) => {
+      timers.push(f);
+      return timers.length;
+    },
+    clearTimeout: () => {},
+  });
+  vm.runInContext(source, ctx);
+  return {
+    ui: new ctx.window.AgentsPreviewUI({
+      element: el,
+      api,
+      project: "p",
+      machine: "m",
+      onDismiss() {},
+    }),
+    el,
+    timers,
+  };
+}
+const ticket = () => ({
+  ticket: "secret",
+  origin,
+  bootstrap_url: origin + "/_agents/bootstrap",
+  expires_at: new Date(Date.now() + 29000).toISOString(),
+});
+test("two-step form contains ticket only in POST body and expires", async () => {
+  const h = harness(async (path) =>
+    path.endsWith("/previews") ? { preview: { id } } : ticket(),
+  );
+  await h.ui.prepare();
+  assert.equal(h.el("preview-open-form").action, origin + "/_agents/bootstrap");
+  assert.equal(h.el("preview-ticket").value, "secret");
+  assert.equal(h.el("preview-open").disabled, false);
+  h.timers.at(-1)();
+  assert.equal(h.el("preview-ticket").value, "");
+  assert.equal(h.el("preview-open").disabled, true);
+  h.ui.dispose();
+});
+test("lost admission retries same key and port", async () => {
+  const calls = [];
+  const h = harness(async (path, method, body) => {
+    if (path.endsWith("/previews")) {
+      calls.push({ ...body });
+      if (calls.length === 1) throw Error();
+      return { preview: { id } };
+    }
+    return ticket();
+  });
+  await h.ui.prepare();
+  h.el("preview-port").value = "9999";
+  await h.ui.prepare();
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(calls[1].port, 8080);
+  h.ui.dispose();
+});
+test("disposed request cannot reveal late ticket", async () => {
+  let resolve;
+  const h = harness(() => new Promise((r) => (resolve = r)));
+  const p = h.ui.prepare();
+  h.ui.dispose();
+  resolve({ preview: { id } });
+  await p;
+  assert.equal(h.el("preview-ticket").value, "");
+  assert.equal(h.el("preview-open").disabled, true);
+});
+test("reject untrusted bootstrap path, origin mismatch and expired ticket", async () => {
+  for (const change of [
+    { bootstrap_url: origin + "/bad" },
+    { bootstrap_url: "https://other.example/_agents/bootstrap" },
+    { expires_at: new Date(0).toISOString() },
+  ]) {
+    const h = harness(async (path) =>
+      path.endsWith("/previews")
+        ? { preview: { id } }
+        : { ...ticket(), ...change },
+    );
+    await h.ui.prepare();
+    assert.equal(h.el("preview-ticket").value, "");
+    assert.equal(h.el("preview-open").disabled, true);
+    h.ui.dispose();
+  }
+});
+test("revoke clears ticket and waits for explicit revoked response", async () => {
+  const h = harness(async (path) =>
+    path.endsWith("/previews")
+      ? { preview: { id } }
+      : path.endsWith("/revoke")
+        ? { id, phase: "revoked" }
+        : ticket(),
+  );
+  await h.ui.prepare();
+  await h.ui.revoke();
+  assert.equal(h.el("preview-ticket").value, "");
+  assert.equal(h.el("preview-status").textContent, "Preview revoked.");
+  h.ui.dispose();
+});
+test("dashboard role, current generation and project fences dispose panel", () => {
+  const assets = readFileSync(new URL("./assets.go", import.meta.url), "utf8");
+  const functions = assets.slice(
+    assets.indexOf("function previewMachineAllowed"),
+    assets.indexOf("function fileStreamMachineAllowed"),
+  );
+  let disposed = 0;
+  const elements = {};
+  const ctx = vm.createContext({
+    previewEnabled: true,
+    canManage: true,
+    projectID: "p",
+    previewTarget: { project: "p", machine: "m", generation: 1, node: "n" },
+    previewPanel: {
+      dispose() {
+        disposed++;
+      },
+    },
+    machines: [
+      {
+        id: "m",
+        generation: 2,
+        node_id: "n",
+        desired_state: "running",
+        observed_state: "running",
+        runtime_current: true,
+      },
+    ],
+    el: (id) => (elements[id] ??= {}),
+  });
+  vm.runInContext(functions, ctx);
+  assert.equal(
+    vm.runInContext("previewMachineAllowed(machines[0])", ctx),
+    true,
+  );
+  vm.runInContext("canManage=false", ctx);
+  assert.equal(
+    vm.runInContext("previewMachineAllowed(machines[0])", ctx),
+    false,
+  );
+  vm.runInContext("canManage=true;syncPreviewPanel()", ctx);
+  assert.equal(disposed, 1);
+  assert.equal(elements["preview-panel"].hidden, true);
+  assert.match(
+    assets,
+    /method="post" target="_blank" rel="noopener"/,
+  );
+});
+test("late bootstrap reply after dismissal never populates native form", async () => {
+  let resolve, notify;
+  const entered = new Promise((r) => (notify = r));
+  const h = harness(async (path) =>
+    path.endsWith("/previews")
+      ? { preview: { id } }
+      : new Promise((r) => {
+          resolve = r;
+          notify();
+        }),
+  );
+  const pending = h.ui.prepare();
+  await entered;
+  assert.equal(typeof resolve, "function");
+  h.ui.dispose();
+  resolve(ticket());
+  await pending;
+  assert.equal(h.el("preview-ticket").value, "");
+  assert.equal(h.el("preview-open-form").action, undefined);
+});
+
+test("native bootstrap form uses gateway token field", () => {
+  const assets = readFileSync(new URL("./assets.go", import.meta.url), "utf8");
+  assert.match(assets, /id="preview-ticket" type="hidden" name="token"/);
+  assert.doesNotMatch(assets, /id="preview-ticket"[^>]*name="ticket"/);
+  const gateway = readFileSync(new URL("../previewgateway/gateway.go", import.meta.url), "utf8");
+  assert.match(gateway, /r.PostForm.Get\("token"\)/);
+});
+
+test("preview bootstrap keeps opener isolation without suppressing Origin", () => {
+  const assets = readFileSync(new URL("./assets.go", import.meta.url), "utf8");
+  assert.match(assets, /id="preview-open-form" method="post" target="_blank" rel="noopener"/);
+  assert.doesNotMatch(assets, /id="preview-open-form"[^>]*noreferrer/);
+});

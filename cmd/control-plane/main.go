@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -27,6 +28,9 @@ import (
 	"github.com/ccycv/agents-cloud/internal/httpapi"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/ccycv/agents-cloud/internal/previewgateway"
+	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -41,6 +45,7 @@ func main() {
 func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
 	fileStreamEnabled := flag.Bool("file-stream-relay", false, "enable bounded authenticated file streaming")
+	previewEnabled := flag.Bool("preview", false, "enable separately isolated private preview gateway")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
 	flag.Parse()
@@ -138,6 +143,29 @@ func run() error {
 	if err != nil {
 		return errors.New("invalid HTTP configuration")
 	}
+	var previewServer *http.Server
+	if *previewEnabled {
+		if cfg.Preview == nil || executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
+			return errors.New("preview requires explicit isolated TLS configuration and node authority")
+		}
+		policy, e := previeworigin.New(cfg.ExternalOrigin, cfg.Preview.BaseOrigin)
+		if e != nil {
+			return errors.New("invalid preview origin policy")
+		}
+		previewBroker := previewrelay.New(relayCtx)
+		if e = httpapi.EnablePreviewRelay(handler, previewBroker, relayCtx, &policy); e != nil {
+			return e
+		}
+		gateway, e := previewgateway.New(relayCtx, policy, machineStore, previewBroker)
+		if e != nil {
+			return errors.New("preview gateway initialization failed")
+		}
+		cert, e := loadPreviewTLS(*cfg.Preview)
+		if e != nil {
+			return e
+		}
+		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
+	}
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
 		server.TLSConfig.ClientCAs = nodeRoots
@@ -168,13 +196,29 @@ func run() error {
 	if err != nil {
 		return errors.New("listener initialization failed")
 	}
+	defer listener.Close()
+	var previewListener net.Listener
+	if previewServer != nil {
+		previewListener, err = net.Listen("tcp", cfg.Preview.Listen)
+		if err != nil {
+			return errors.New("preview listener initialization failed")
+		}
+		defer previewListener.Close()
+		defer previewServer.Close()
+	}
+	defer server.Close()
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cleanupCtx, cancelCleanup := context.WithCancel(stopCtx)
 	cleanupDone := make(chan struct{})
 	go func() { defer close(cleanupDone); maintainExecPrivacy(cleanupCtx, machineStore) }()
 	defer func() { cancelCleanup(); <-cleanupDone }()
-	done := make(chan error, 1)
+	done := make(chan error, 2)
+	serving := 1
+	if previewServer != nil {
+		serving++
+		go func() { done <- previewServer.ServeTLS(previewListener, "", "") }()
+	}
 	go func() {
 		if cfg.DevLoopback {
 			done <- server.Serve(listener)
@@ -183,29 +227,37 @@ func run() error {
 		}
 	}()
 	fmt.Fprintln(os.Stdout, "Agents Cloud control plane is serving")
+	var serveErr error
 	select {
-	case err := <-done:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return errors.New("HTTP server stopped unexpectedly")
+	case serveErr = <-done:
+		serving--
 	case <-stopCtx.Done():
-		cancelRelay()
-		if broker != nil {
-			broker.Close()
-		}
-		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			server.Close()
-			return errors.New("HTTP shutdown deadline exceeded")
-		}
-		err := <-done
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("HTTP shutdown failed")
-		}
-		return nil
 	}
+	cancelRelay()
+	if broker != nil {
+		broker.Close()
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if previewServer != nil {
+		if e := previewServer.Shutdown(shutdown); e != nil {
+			previewServer.Close()
+			serveErr = e
+		}
+	}
+	if e := server.Shutdown(shutdown); e != nil {
+		server.Close()
+		serveErr = e
+	}
+	for ; serving > 0; serving-- {
+		if e := <-done; e != nil && !errors.Is(e, http.ErrServerClosed) {
+			serveErr = e
+		}
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return errors.New("HTTP service stopped or shutdown failed")
+	}
+	return nil
 }
 
 // Retrieval expiry is enforced by the store independently of this bounded
@@ -232,4 +284,44 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// Both TLS configurations are loaded before either listener is opened.
+func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
+	var empty tls.Certificate
+	key, e := config.ReadSecret(p.TLSKeyFile)
+	if e != nil {
+		return empty, errors.New("cannot read protected preview TLS key")
+	}
+	f, e := os.Open(p.TLSCertFile)
+	if e != nil {
+		return empty, errors.New("cannot read preview TLS certificate")
+	}
+	defer f.Close()
+	raw, e := io.ReadAll(io.LimitReader(f, 65537))
+	if e != nil || len(raw) > 65536 {
+		return empty, errors.New("invalid preview TLS certificate")
+	}
+	cert, e := tls.X509KeyPair(raw, key)
+	if e != nil {
+		return empty, errors.New("preview TLS initialization failed")
+	}
+	leaf, e := x509.ParseCertificate(cert.Certificate[0])
+	u, ue := url.Parse(p.BaseOrigin)
+	if e != nil || ue != nil || leaf.VerifyHostname("probe."+u.Hostname()) != nil {
+		return empty, errors.New("preview certificate does not cover route hosts")
+	}
+	// A single probe SAN does not cover the independently generated route hosts.
+	wildcard := "*." + u.Hostname()
+	covered := false
+	for _, name := range leaf.DNSNames {
+		if name == wildcard {
+			covered = true
+			break
+		}
+	}
+	if !covered {
+		return empty, errors.New("preview certificate does not cover route hosts")
+	}
+	return cert, nil
 }

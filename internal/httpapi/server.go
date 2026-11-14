@@ -20,10 +20,18 @@ import (
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
 
 type Handler struct {
+	previewBroker                                                *previewrelay.Broker
+	previewPolicy                                                *previeworigin.Policy
+	previewContext                                               context.Context
+	previewControlSlots                                          chan struct{}
+	previewDataSlots                                             chan struct{}
+	previewManagementSlots                                       chan struct{}
 	fileStreamBroker                                             *filestreamrelay.Broker
 	fileStreamContext                                            context.Context
 	fileStreamSlots, fileStreamDataSlots, fileStreamControlSlots chan struct{}
@@ -98,6 +106,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// xterm creates dynamic style elements for terminal geometry and its palette.
 	// Inline scripts and style attributes remain disallowed by their own policies.
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	if h.previewBroker != nil && h.previewPolicy != nil {
+		source := strings.Replace(h.previewPolicy.BaseOrigin(), "https://", "https://*.", 1)
+		w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "form-action 'self'", "form-action 'self' "+source, 1))
+	}
 	if h.secure {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
@@ -114,6 +126,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.fileStreamSocket(w, r) {
+		return
+	}
+	if h.previewSocket(w, r) {
 		return
 	}
 	if h.desktopSocket(w, r) {
@@ -134,6 +149,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if servePreviewAsset(w, r) {
+			return
+		}
 		if serveFileStreamAsset(w, r) {
 			return
 		}
@@ -151,6 +169,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]string{"status": "serving"})
 			return
 		case "/", "/login", "/setup":
+			if h.previewBroker != nil && h.previewPolicy != nil {
+				// Cross-origin bootstrap needs the dashboard Origin, never its path or query.
+				w.Header().Set("Referrer-Policy", "strict-origin")
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, page)
 			return
@@ -213,7 +235,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
-		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
+		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "preview_enabled": h.previewBroker != nil, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 		return
 	}
 	cookies := r.CookiesNamed(h.cookie)
@@ -234,12 +256,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/session":
-		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
+		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "preview_enabled": h.previewBroker != nil, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
 		projects, err := h.service.Projects(ctx, token)
 		if err != nil {
