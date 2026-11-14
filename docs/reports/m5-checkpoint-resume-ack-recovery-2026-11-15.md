@@ -1,6 +1,8 @@
 # Checkpoint resume acknowledgement recovery — 2026-11-15
 
-Status: lab-only implementation and source review complete at `d0fb12040872a8f34bcb086535e415f39da33102`; actual Linux delivery and installed qualification pending. The merged PR108 baseline is `be7cd4ded8e1df4718aaaf08f9e3709642281ec8`. Its bounded two-cycle signed suspend/resume and normal cleanup pass remains separate from this fault gate. M5 is in progress; this document does not establish fault recovery.
+**Bounded ACK-loss/node-crash acceptance passed.** Fresh run `service-split-4566c6967c82` completed in **365.749418s** at product source `a5a395a94ff1d0344c621e6d415acea15f3819aa`, with normal cleanup true. The exact committed resume reply was withheld, the node was killed and automatically restarted once, and the same successor continued through two RAM-preserving cycles and final typed collection. All five binary pins and 1064 source files were verified before/after. Full M5 remains in progress; this qualifies one specific fault boundary, not every failure or old-boot recovery.
+
+PR108's normal baseline, the earlier failed ACK run and PR110's separate same-boot maintenance remain distinct evidence. The acceptance criteria below define this scoped test; their broader obligations are not implied complete.
 
 ## Exact fault boundary
 
@@ -35,7 +37,7 @@ Source tests cover withheld retries, timeout, wrong route/node, failed handlers,
 
 PR109 is a draft. Actual Linux preflight at source `92bb` verified 1059 source files, passed barrier race tests in 1.357s and vet, and passed 24 Python checks in 0.116s. The separate lab server built with provenance; all four production binary pins exactly matched PR108. An earlier preflight attempt failed because HOME was absent; its `preflight-attempt1` logs remain retained.
 
-The first actual launch failed in argument parsing before fixture creation: the `--runtime-install-policy` and Linux-candidate option allowlists omitted `checkpoint_resume_ack`. No VMM test started. The successful build and parser failure are retained separately under `launch-attempt1-*` in the owned local evidence state. A harness correction and behavioral parser regression are in progress; no installed fault-recovery result is established.
+The first actual launch failed in argument parsing before fixture creation: the `--runtime-install-policy` and Linux-candidate option allowlists omitted `checkpoint_resume_ack`. No VMM test started. The successful build and parser failure are retained separately under `launch-attempt1-*` in the owned local evidence state. A harness correction and behavioral parser regression are in progress; no installed fault-recovery result was established at that checkpoint.
 
 ## Retained observer failure and storage prerequisite
 
@@ -45,4 +47,13 @@ On 2026-11-15, the previously delivered local object-store fixture (PR67 onward)
 
 The failed installed run remains unresolved on the same host boot `ff6f16db-9c08-4d09-91c8-1eb9109166c0`: node and helper are inactive, resumed PID 4052 is absent, but no `resume-exited` receipt exists and ownership remains revision 3, `resume_running`. Helper shutdown logged smoke recovery required and exited with status 1. Process absence alone is not durable ownership release, so no cleanup, adoption or successful recovery is inferred.
 
-Current parent containers, services and firewall match the checkpoint-ACK run's baseline. Recovery requires a product capability to reconcile a dead resumed runtime on the same boot; that implementation is being developed separately. PR109 remains draft. No rerun, adoption or quarantine is authorized by this ledger update.
+Current parent containers, services and firewall match the checkpoint-ACK run's baseline. Recovery requires a product capability to reconcile a dead resumed runtime on the same boot; that implementation is being developed separately. PR109 remained draft at that checkpoint. That historical ledger update authorized no rerun, adoption or quarantine.
+
+
+## Final observed fault recovery
+
+The [curated result](evidence/m5-checkpoint-resume-ack/result.json) records exact CP committed receipt and pending node journal before the crash, controlled post-exit barrier release, identical post-release completion replay and durable journal state `completed`. Node PID **7401 → 7905** exited by signal 9 with exactly one automatic restart; helper **7380** and successor VMM **7794** remained unchanged. No fresh launch occurred.
+
+Guest PID **640**, start ticks **6640** and boot `77cdd9e2-40be-45c0-b8b0-583a02ab5a53` persisted while its in-process counter advanced **100006 → 100047 → 100077** over two cycles. Authorized post-restart exec, independent clock brackets, disk markers, peer preservation, source/successor exits, typed collection, removed artifacts and released reservations passed. The outer result is passed with normal cleanup true, separate from the nested ACK-continuity flag.
+
+The [current parent comparison](evidence/m5-checkpoint-resume-ack/parent-comparison.json) recomputes exact container/service/firewall equality against the ACK-run baseline. Safe source/build/runtime evidence and original-versus-archived hashes are in the [archive](evidence/m5-checkpoint-resume-ack/README.md). The previously quarantined old-boot fixture remains outside this acceptance. Next product work is the [proposed idle/wake vertical](../idle-wake-orchestration.md); broader ownership interruption, active-I/O fault consistency and full M5/M0–M7 remain open.

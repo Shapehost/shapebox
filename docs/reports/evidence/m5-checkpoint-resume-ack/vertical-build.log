@@ -1,0 +1,76 @@
+verified_source_files 1064
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/valid
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/partial
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/live
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-store
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-plan
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-runtime
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-capture
+--- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph (0.50s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/valid (0.09s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/partial (0.05s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/live (0.05s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-store (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-plan (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-runtime (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-capture (0.08s)
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/valid
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/changed
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/symlink
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/writable
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/hardlink
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/size
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/jail
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/foreign-group
+--- PASS: TestCheckpointRecoveryPinsImmutableBacking (0.08s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/valid (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/changed (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/symlink (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/writable (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/hardlink (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/size (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/jail (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/foreign-group (0.01s)
+=== RUN   TestCheckpointRecoveryBackingServiceGroup
+--- PASS: TestCheckpointRecoveryBackingServiceGroup (1.09s)
+=== RUN   TestDeadResumeRecoveryPublishesExactExitAndRepairsLostJournal
+--- PASS: TestDeadResumeRecoveryPublishesExactExitAndRepairsLostJournal (0.95s)
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/pins
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/current
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/live
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/drain
+--- PASS: TestDeadResumeRecoveryRejectsBeforeMutation (1.32s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/pins (0.33s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/current (0.32s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/live (0.33s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/drain (0.34s)
+=== RUN   TestDeadResumeCanceledValidationDoesNotWrite
+--- PASS: TestDeadResumeCanceledValidationDoesNotWrite (0.33s)
+=== RUN   TestDeadResumeDrainFailureRetainsIntentAndReplays
+--- PASS: TestDeadResumeDrainFailureRetainsIntentAndReplays (0.60s)
+=== RUN   TestDeadResumeCanceledAfterDrainRetainsIntentWithoutExit
+--- PASS: TestDeadResumeCanceledAfterDrainRetainsIntentWithoutExit (0.60s)
+=== RUN   TestDeadResumePendingShutdownRefusesBeforeResourceProof
+--- PASS: TestDeadResumePendingShutdownRefusesBeforeResourceProof (0.33s)
+=== RUN   TestCheckpointAuthorizedStopReplaysExactDedicatedProof
+--- PASS: TestCheckpointAuthorizedStopReplaysExactDedicatedProof (0.07s)
+=== RUN   TestRecoveryNeverConfusesReusedProcessIdentity
+--- PASS: TestRecoveryNeverConfusesReusedProcessIdentity (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	6.912s
+ba0cd09f0b775bc9b6a3f2c798f9d4bc6ba17d0b5f470b2323110bf3975c1bd5  bin/control-plane
+bda95d32265f3479d794e83b13458831a73b34065fd3272721c704dfd35b2ac3  bin/node-agent
+a7ffcbde466d4c1b19f0a9c791fa6c8531b393f084eac30680591b7e02c1f843  bin/vmctl
+d6f4b1735d1d56fcf7bcbf7f27933ad42cf3ce0e2384e23e4cee65e72a5a974e  bin/guest-agent
+280022b38f964faf2243c291ab79ccd2e49a473fe5f3d8bd11674e3e38c17d3e  bin/checkpoint-ack-control-plane
+{
+  "lab_only": true,
+  "production_main_sha256": "79fab1f84937b0ab66e4fd84c0db49a0de8a5d9d452b2b23e7bfc4542afda62f",
+  "overlay_main_sha256": "b03433b5bae0334376a2d581051b28f9b8ad91f7ff5e9ac0ff962849a05fbc3e",
+  "binary_sha256": "280022b38f964faf2243c291ab79ccd2e49a473fe5f3d8bd11674e3e38c17d3e",
+  "goarch": "amd64",
+  "source_commit": "a5a395a94ff1d0344c621e6d415acea15f3819aa"
+}
