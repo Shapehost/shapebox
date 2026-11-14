@@ -25,11 +25,8 @@ var memoryDigestOnce sync.Once
 func artifactDigest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func storeFixture(t *testing.T) (*Store, string, Manifest, Sources) {
 	t.Helper()
-	home, e := os.UserHomeDir()
-	if e != nil {
-		t.Fatal(e)
-	}
-	if parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT"); parent != "" {
+	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	if parent != "" {
 		checked, err := Open(parent)
 		if err != nil {
 			t.Fatalf("unsafe checkpoint test parent: %v", err)
@@ -37,9 +34,14 @@ func storeFixture(t *testing.T) (*Store, string, Manifest, Sources) {
 		if err = checked.Close(); err != nil {
 			t.Fatal(err)
 		}
-		home = parent
+	} else {
+		var err error
+		parent, err = os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	root, e := os.MkdirTemp(home, ".checkpoint-test-")
+	root, e := os.MkdirTemp(parent, ".checkpoint-test-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -224,5 +226,15 @@ func TestStoreCancellationDuringCopyRemovesOwnedStaging(t *testing.T) {
 	names, e := os.ReadDir(root)
 	if e != nil || len(names) != 0 {
 		t.Fatal("canceled copy leaked staging", e)
+	}
+}
+
+func TestStoreFixtureExplicitParentWithoutHome(t *testing.T) {
+	_, parent, _, _ := storeFixture(t)
+	t.Setenv("AGENTS_CHECKPOINT_TEST_PARENT", parent)
+	t.Setenv("HOME", "")
+	_, child, _, _ := storeFixture(t)
+	if filepath.Dir(child) != parent {
+		t.Fatal("explicit qualification parent was not used")
 	}
 }
