@@ -1,0 +1,13 @@
+{
+  "project_id": "0995f945b83aec144bd256982e0b807e",
+  "machine_id": "1a85da9224a2ceaaae383d2e96a439db",
+  "generation": 2,
+  "phase": "cold_restart",
+  "receipt_id": "384e20901affbc22990a73cfaa077959",
+  "checks": {
+    "cold_download_hash": true,
+    "old_generation_refused": true,
+    "mobile": true,
+    "console_clean": true
+  }
+}

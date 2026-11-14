@@ -1,0 +1,203 @@
+import { FileStreamController } from "/file-stream-controller.js";
+
+const LIMIT = 64 * 1024 * 1024;
+const activePhases = new Set([
+  "preparing",
+  "sending",
+  "receiving",
+  "canceling",
+]);
+const terminalPhases = new Set([
+  "complete",
+  "committed",
+  "released",
+  "canceled",
+]);
+const names = {
+  idle: "Choose a file to upload, or enter a workspace filename to download.",
+  preparing: "Preparing transfer…",
+  sending: "Uploading…",
+  receiving: "Downloading and verifying…",
+  complete: "Transfer verified.",
+  committed: "Upload committed.",
+  released: "Transfer released.",
+  canceled: "Transfer canceled before dispatch.",
+  allocated: "Upload reserved; bytes are not verified yet.",
+  prepared: "Bytes prepared. Use Retry same transfer to finish.",
+  releasing: "Cancellation is pending. Check status again.",
+  needs_attention:
+    "Transfer outcome needs checking. Check status or retry the same transfer; do not create a replacement.",
+};
+export class FileStreamUI {
+  constructor({ element, api, project, machine, onDismiss = () => {} }) {
+    this.el = element;
+    this.project = project;
+    this.machine = machine;
+    this.dead = false;
+    this.operation = 0;
+    this.phase = "idle";
+    this.transferId = "";
+    this.saved = null;
+    this.handlers = [];
+    this.last = null;
+    this.controller = new FileStreamController({
+      request: (path, body) => {
+        if (this.dead) throw Error("Panel closed");
+        return api(path, body === undefined ? "GET" : "POST", body);
+      },
+      onChange: (s) => this.changed(s),
+      onDownload: (blob, name) => this.downloadReady(blob, name),
+    });
+    this.bind("file-transfer-upload", () => this.start("put"));
+    this.bind("file-transfer-download", () => this.start("get"));
+    this.bind("file-transfer-cancel", () =>
+      this.invoke(() => this.controller.cancel()),
+    );
+    this.bind("file-transfer-status-check", () =>
+      this.invoke(() => this.controller.recover()),
+    );
+    this.bind("file-transfer-retry", () =>
+      this.invoke(() => this.controller.retry()),
+    );
+    this.bind("file-transfer-save", () => this.save());
+    this.bind("file-transfer-dismiss", onDismiss);
+    this.changed({ phase: "idle" });
+  }
+  bind(id, fn) {
+    const f = () => {
+      if (!this.dead) fn();
+    };
+    this.el(id).addEventListener("click", f);
+    this.handlers.push([id, f]);
+  }
+  changed(s) {
+    if (this.dead) return;
+    this.phase = s.phase;
+    this.transferId = s.transferId || this.transferId;
+    const busy = activePhases.has(s.phase),
+      unresolved = !terminalPhases.has(s.phase) && s.phase !== "idle";
+    this.el("file-transfer-status").textContent =
+      names[s.phase] || "Transfer status: " + String(s.phase);
+    this.el("file-transfer-id").textContent = this.transferId
+      ? "Transfer " + this.transferId
+      : "";
+    const known =
+      Number.isSafeInteger(s.bytes) &&
+      Number.isSafeInteger(s.total) &&
+      s.bytes >= 0 &&
+      s.bytes <= s.total &&
+      s.total <= LIMIT;
+    this.el("file-transfer-progress").textContent = known
+      ? s.bytes.toLocaleString() + " / " + s.total.toLocaleString() + " bytes"
+      : "";
+    for (const id of [
+      "file-transfer-upload",
+      "file-transfer-download",
+      "file-transfer-input",
+      "file-transfer-name",
+    ])
+      this.el(id).disabled = busy || unresolved;
+    this.el("file-transfer-cancel").disabled =
+      !unresolved || s.phase === "canceling";
+    this.el("file-transfer-status-check").disabled = busy || !this.transferId;
+    this.el("file-transfer-retry").disabled = busy || !unresolved;
+    this.el("file-transfer-save").disabled = !this.saved;
+  }
+  async invoke(fn) {
+    const operation = ++this.operation;
+    try {
+      await fn();
+    } catch {
+      if (!this.dead && operation === this.operation) {
+        this.phase = "needs_attention";
+        this.changed({ phase: "needs_attention" });
+      }
+    }
+  }
+  async start(action) {
+    if (
+      this.dead ||
+      activePhases.has(this.phase) ||
+      (!terminalPhases.has(this.phase) && this.phase !== "idle")
+    )
+      return;
+    const name = this.el("file-transfer-name").value.trim(),
+      file = this.el("file-transfer-input").files?.[0];
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) {
+      this.el("file-transfer-status").textContent =
+        "Enter one workspace filename using letters, numbers, dots, underscores or hyphens.";
+      return;
+    }
+    if (
+      action === "put" &&
+      (!file ||
+        !Number.isSafeInteger(file.size) ||
+        file.size < 0 ||
+        file.size > LIMIT)
+    ) {
+      this.el("file-transfer-status").textContent =
+        "Choose a file of at most 64 MiB.";
+      return;
+    }
+    this.clearDownload();
+    this.transferId = "";
+    const q = {
+      project: this.project,
+      machine: this.machine,
+      name,
+      key: crypto.randomUUID().replaceAll("-", ""),
+    };
+    if (file && action === "put") q.file = file;
+    this.last = q;
+    await this.invoke(() =>
+      action === "put"
+        ? this.controller.upload(q)
+        : this.controller.download(q),
+    );
+  }
+  downloadReady(blob, name) {
+    if (this.dead) return;
+    if (
+      !(blob instanceof Blob) ||
+      blob.size > LIMIT ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)
+    ) {
+      this.changed({ phase: "needs_attention" });
+      return;
+    }
+    this.clearDownload();
+    this.saved = { blob, name, url: URL.createObjectURL(blob) };
+    this.el("file-transfer-save").disabled = false;
+    this.el("file-transfer-status").textContent =
+      "Download verified. Choose Save verified file.";
+  }
+  save() {
+    if (this.dead || !this.saved) return;
+    const link = document.createElement("a");
+    link.href = this.saved.url;
+    link.download = this.saved.name;
+    link.rel = "noopener";
+    link.click();
+  }
+  clearDownload() {
+    if (this.saved) URL.revokeObjectURL(this.saved.url);
+    this.saved = null;
+    this.el("file-transfer-save").disabled = true;
+  }
+  dispose() {
+    if (this.dead) return;
+    this.dead = true;
+    this.operation++;
+    this.controller.reset();
+    this.clearDownload();
+    this.last = null;
+    this.el("file-transfer-input").value = "";
+    this.el("file-transfer-name").value = "";
+    this.el("file-transfer-id").textContent = "";
+    this.el("file-transfer-progress").textContent = "";
+    for (const [id, fn] of this.handlers)
+      this.el(id).removeEventListener("click", fn);
+    this.handlers = [];
+  }
+}
+window.AgentsFileStreamUI = FileStreamUI;

@@ -1,0 +1,21 @@
+=== RUN   TestFileStreamAssetsBoundaries
+--- PASS: TestFileStreamAssetsBoundaries (0.00s)
+=== RUN   TestFileStreamSessionAndLoginCapability
+=== RUN   TestFileStreamSessionAndLoginCapability/disabled
+=== RUN   TestFileStreamSessionAndLoginCapability/enabled
+--- PASS: TestFileStreamSessionAndLoginCapability (2.69s)
+    --- PASS: TestFileStreamSessionAndLoginCapability/disabled (1.77s)
+    --- PASS: TestFileStreamSessionAndLoginCapability/enabled (0.91s)
+=== RUN   TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit
+--- PASS: TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit (1.25s)
+=== RUN   TestFileStreamGatewayPayloadIntegrityAndCancellation
+=== RUN   TestFileStreamGatewayPayloadIntegrityAndCancellation/verified
+=== RUN   TestFileStreamGatewayPayloadIntegrityAndCancellation/corrupt
+=== RUN   TestFileStreamGatewayPayloadIntegrityAndCancellation/missing_terminal
+--- PASS: TestFileStreamGatewayPayloadIntegrityAndCancellation (0.02s)
+    --- PASS: TestFileStreamGatewayPayloadIntegrityAndCancellation/verified (0.01s)
+    --- PASS: TestFileStreamGatewayPayloadIntegrityAndCancellation/corrupt (0.01s)
+    --- PASS: TestFileStreamGatewayPayloadIntegrityAndCancellation/missing_terminal (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	4.975s
+
