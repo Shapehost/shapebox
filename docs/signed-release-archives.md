@@ -8,7 +8,7 @@ A release signature authenticates bytes to an independently trusted Ed25519 publ
 
 Operators obtain the publisher public key through a separate authenticated channel and pin it as an explicit PEM input. A key downloaded beside the archive cannot bootstrap its own trust. The manifest key ID identifies the selected key; it is not a trust decision. The initial qualification uses a disposable test signing key only. Production key provisioning, custody, rotation/revocation and distribution are not delivered by this slice.
 
-Do not run an unverified downloaded `vmctl` to decide whether that same download is authentic. The release provides a standalone verifier companion that must first be authenticated using the independently trusted public key and an already trusted local OpenSSL executable. Its signed companion bytes bind the exact executable checksum and applicable target/version. Only after successful independent signature and checksum verification may the downloaded verifier execute. Exact companion filenames and commands must follow the finalized producer/CLI contract; never replace this step with executing a bundled self-check.
+Do not run an unverified downloaded `vmctl` to decide whether that same download is authentic. The release provides a standalone verifier companion that must first be authenticated using the independently trusted public key and an already trusted local OpenSSL executable. The independently verified manifest binds the exact `bin/vmctl` checksum/size and applicable target/version; the standalone companion must match that authenticated entry. Only after successful independent signature and checksum verification may the downloaded verifier execute. There is no separate trust-bearing companion manifest: authenticate the release manifest before parsing its `bin/vmctl` entry, then verify the companion size/hash. Never replace this step with executing a bundled self-check.
 
 ## Manifest and archive contract
 
@@ -20,10 +20,16 @@ The format bounds are 64 KiB manifest, 256 MiB archive, 128 MiB per file, 512 Mi
 
 Verification authenticates the manifest and archive before publishing extracted files. Extraction keeps ownership of its private staging directory, uses no-overwrite destination publication, and verifies each expected file. It must not execute binaries, install services, create accounts, alter existing configuration or remove a pre-existing destination. Cancellation and error cleanup remove only resources owned by that invocation.
 
+## Producer outputs
+
+For a selected version, the fixed output basenames are `agents-cloud-<vSemVer>-linux-amd64.tar.gz`, the same base plus `.manifest.json`, `.manifest.sig`, and `.vmctl`. The `.manifest.sig` is raw 64-byte signature data; `.vmctl` is byte-identical to archive entry `bin/vmctl`. The key ID is SHA-256 of the Ed25519 public key's PKIX DER representation.
+
+The producer accepts `--repository`, `--output`, `--version`, `--signing-key-file` and optional `--go`. It requires a new private output directory outside the checkout and clean tracked/untracked Git state before and after building. Four Linux amd64 binaries use CGO disabled, trimpath, disabled VCS embedding and an empty build ID. These inputs describe intended deterministic construction; repeated-build evidence is still required.
+
 ## Operator sequence
 
 1. Select the intended release and target explicitly. Obtain and protect the independently authenticated public key. Keep signing private keys outside the source tree and release output; use protected file/descriptor input, not arguments containing secrets, environment variables or logs.
-2. Independently verify the standalone verifier companion with trusted OpenSSL, then compare its authenticated executable hash with the downloaded `vmctl`. Stop on any mismatch, unsupported algorithm or ambiguous verification result.
+2. Use trusted OpenSSL to verify the raw release signature over the exact domain-prefix/NUL/manifest bytes. Only then parse the authenticated manifest, locate `bin/vmctl`, and compare both its size and SHA-256 with the downloaded `.vmctl` companion. Stop on any mismatch, unsupported algorithm or ambiguous verification result.
 3. Run the authenticated verifier with the selected public key, expected version/target, manifest, raw signature and archive. Do not automatically fetch or trust a replacement key.
 4. Extract only into a new destination. Keep the signed manifest and verification receipt as non-secret provenance. Check explicit failures rather than assuming an existing directory is a successful replay.
 5. Use the existing fresh-only installation procedure with the verified extracted artifacts and separately provisioned protected configuration/ticket inputs. Existing installation/replay checks remain authoritative. Extraction is not installation; service health is not enrollment, runtime qualification or Ready proof.
