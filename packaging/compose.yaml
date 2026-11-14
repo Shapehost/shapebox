@@ -1,0 +1,97 @@
+# Development only. Select independently verified images; no credentials in YAML.
+services:
+  initialize:
+    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    environment:
+      GOMEMLIMIT: 64MiB
+      GOMAXPROCS: "1"
+    image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    profiles: [tools]
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/dev-compose-init"]
+    command: ["--https-port", "${AGENTS_HTTPS_PORT:-8443}"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    mem_limit: 128m
+    cpus: 1
+    volumes:
+      - config:/run/agents-cloud-init/config
+      - database-secret:/run/agents-cloud-init/database-secret
+    restart: "no"
+
+  postgres:
+    image: ${AGENTS_POSTGRES_IMAGE:?Set the reviewed PostgreSQL16 image pinned by digest}
+    environment:
+      POSTGRES_USER: agents_cloud
+      POSTGRES_DB: agents_cloud
+      POSTGRES_PASSWORD_FILE: /run/agents-cloud-postgres/password
+    volumes:
+      - database:/var/lib/postgresql/data
+      - database-secret:/run/agents-cloud-postgres:ro
+    networks: [backend]
+    mem_limit: 512m
+    cpus: 1
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U agents_cloud -d agents_cloud"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+  control-plane:
+    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    environment:
+      GOMEMLIMIT: 192MiB
+      GOMAXPROCS: "1"
+    image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    user: "61003:61003"
+    command: ["--config", "/run/agents-cloud/config.json"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - config:/run/agents-cloud:ro
+    ports:
+      - "127.0.0.1:${AGENTS_HTTPS_PORT:-8443}:8443"
+    networks: [backend, frontend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+    cpus: 1
+    restart: "no"
+
+  bootstrap:
+    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    environment:
+      GOMEMLIMIT: 96MiB
+      GOMAXPROCS: "1"
+    image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    profiles: [tools]
+    user: "61003:61003"
+    entrypoint: ["/usr/local/bin/vmctl"]
+    command: ["bootstrap", "--config", "/run/agents-cloud/config.json", "--token-file", "/run/agents-cloud/bootstrap/token"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - config:/run/agents-cloud
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 1
+    restart: "no"
+
+networks:
+  backend:
+    internal: true
+  frontend: {}
+volumes:
+  config:
+  database-secret:
+  database:

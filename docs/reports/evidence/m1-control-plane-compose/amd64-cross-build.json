@@ -1,0 +1,10 @@
+{
+  "product_commit": "e98d9b621144a6275750c8fa28740f9aae999039",
+  "build_passed": true,
+  "elf_machine": {
+    "control-plane": 62,
+    "vmctl": 62,
+    "dev-compose-init": 62
+  },
+  "native_runtime_tested": false
+}

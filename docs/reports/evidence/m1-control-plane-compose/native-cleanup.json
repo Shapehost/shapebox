@@ -1,0 +1,10 @@
+{
+  "retained_volume_recreation": true,
+  "session_persisted": true,
+  "new_container_ids": true,
+  "scoped_containers_networks_volumes_removed": true,
+  "existing_eight_containers_preserved": true,
+  "browser_closed": true,
+  "authenticated_browser_acceptance": true,
+  "ui_login_form_tested": false
+}
