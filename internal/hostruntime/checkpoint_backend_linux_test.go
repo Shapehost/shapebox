@@ -10,6 +10,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -198,5 +199,16 @@ func TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream(t *testing.T) {
 				t.Fatal("invalid/oversized output accepted")
 			}
 		})
+	}
+}
+
+func TestCheckpointVersionBufferDoesNotExposeBypass(t *testing.T) {
+	var output checkpointVersionBuffer
+	if _, ok := any(&output).(io.ReaderFrom); ok {
+		t.Fatal("ReaderFrom bypasses bounded Write")
+	}
+	n, e := io.Copy(&output, strings.NewReader(strings.Repeat("x", 1025)))
+	if e == nil || n != 0 || output.String() != "" {
+		t.Fatalf("unbounded copy accepted: %d %v", n, e)
 	}
 }

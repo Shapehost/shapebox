@@ -351,13 +351,15 @@ func checkpointBinaryVersion(ctx context.Context, a Artifact, name string) (stri
 	return v, nil
 }
 
-type checkpointVersionBuffer struct{ bytes.Buffer }
+type checkpointVersionBuffer struct{ buffer bytes.Buffer }
+
+func (b *checkpointVersionBuffer) String() string { return b.buffer.String() }
 
 func (b *checkpointVersionBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 1024 {
+	if b.buffer.Len()+len(p) > 1024 {
 		return 0, ErrRecoveryRequired
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 func startCheckpointPersistentSession(ctx context.Context, p Profile, id, commandSHA string, m checkpoint.Manifest, artifactRoot string) (persistentBackend, error) {
