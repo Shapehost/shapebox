@@ -28,6 +28,18 @@ import (
 
 var invalid = errors.New("preview proof failed")
 
+type diagnostic struct {
+	Code       string    `json:"code"`
+	ObservedAt time.Time `json:"observed_at,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at,omitempty"`
+	Bytes      int       `json:"bytes,omitempty"`
+}
+
+func (d diagnostic) Error() string { return d.Code }
+func holdError(code string, expiry time.Time, n int) error {
+	return diagnostic{Code: code, ObservedAt: time.Now().UTC(), ExpiresAt: expiry, Bytes: n}
+}
+
 const socket = "/run/agents-cloud-helper/helper.sock"
 
 type input struct {
@@ -252,16 +264,19 @@ func child(ctx context.Context, w envelope) (any, error) {
 			n, err := response.Body.Read(buffer)
 			total += n
 			if total > 65536 {
-				return nil, invalid
+				return nil, holdError("hold_byte_limit", w.Open.ExpiresAt, total)
 			}
 			if err != nil {
 				closed := time.Now().UTC()
 				var timeout net.Error
 				if errors.As(err, &timeout) && timeout.Timeout() {
-					return nil, invalid
+					return nil, holdError("hold_read_timeout", w.Open.ExpiresAt, total)
 				}
-				if !closed.Before(w.Open.ExpiresAt) || total == 0 {
-					return nil, invalid
+				if !closed.Before(w.Open.ExpiresAt) {
+					return nil, holdError("hold_after_expiry", w.Open.ExpiresAt, total)
+				}
+				if total == 0 {
+					return nil, holdError("hold_empty", w.Open.ExpiresAt, total)
 				}
 				return map[string]any{"stage": "closed", "mode": "hold", "request_sha256": hash, "expires_at": w.Open.ExpiresAt, "observed_at": closed, "bytes": total, "closed_before_expiry": true}, nil
 			}
@@ -353,6 +368,7 @@ func run() error {
 	cmd := exec.CommandContext(ctx, binary, "--child")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{}}}
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.Stderr = os.Stderr
 	cmd.Stdin = bytes.NewReader(wire)
 	if in.Mode == "hold" {
 		pipe, e := cmd.StdoutPipe()
@@ -372,7 +388,7 @@ func run() error {
 			return e
 		}
 		if cmd.Wait() != nil {
-			return invalid
+			return diagnostic{Code: "hold_child_exit"}
 		}
 		return nil
 	}
@@ -385,8 +401,13 @@ func run() error {
 	return e
 }
 func main() {
-	if run() != nil {
-		os.Stderr.WriteString("preview proof failed\n")
+	if err := run(); err != nil {
+		d := diagnostic{Code: "proof_failed"}
+		var known diagnostic
+		if errors.As(err, &known) {
+			d = known
+		}
+		json.NewEncoder(os.Stderr).Encode(d)
 		os.Exit(1)
 	}
 }
@@ -399,7 +420,7 @@ func forwardHold(r io.Reader, out io.Writer, w envelope) error {
 	var opened time.Time
 	for _, stage := range []string{"opened", "closed"} {
 		if !scanner.Scan() {
-			return invalid
+			return diagnostic{Code: "hold_event_invalid"}
 		}
 		var event struct {
 			Stage              string    `json:"stage"`
@@ -411,23 +432,23 @@ func forwardHold(r io.Reader, out io.Writer, w envelope) error {
 			ClosedBeforeExpiry bool      `json:"closed_before_expiry,omitempty"`
 		}
 		if strict(scanner.Bytes(), &event) != nil || event.Stage != stage || event.Mode != "hold" || event.RequestSHA256 != hash || !event.ExpiresAt.Equal(w.Open.ExpiresAt) || event.ObservedAt.IsZero() || !event.ObservedAt.Before(event.ExpiresAt) {
-			return invalid
+			return diagnostic{Code: "hold_event_invalid"}
 		}
 		if stage == "opened" {
 			opened = event.ObservedAt
 		}
 		if event.ObservedAt.Before(opened) {
-			return invalid
+			return diagnostic{Code: "hold_event_invalid"}
 		}
 		if stage == "closed" && (!event.ClosedBeforeExpiry || event.Bytes < 1 || event.Bytes > 65536) {
-			return invalid
+			return diagnostic{Code: "hold_event_invalid"}
 		}
 		if _, e := out.Write(append(append([]byte{}, scanner.Bytes()...), '\n')); e != nil {
 			return e
 		}
 	}
 	if scanner.Scan() || scanner.Err() != nil {
-		return invalid
+		return diagnostic{Code: "hold_event_invalid"}
 	}
 	return nil
 }

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 import unittest
-from preview_helper_fixture import validate_closed,line,runtime,Proof
+from preview_helper_fixture import validate_closed,line,runtime,Proof,wait_poll_window
 
 class PreviewFixtureTests(unittest.TestCase):
     def test_closed_requires_exact_bound_early_close(self):
@@ -30,6 +30,20 @@ class PreviewFixtureTests(unittest.TestCase):
         self.assertIn('seq 1 10',argv[2])
         self.assertIn('wget -T 1',argv[2])
         self.assertNotIn('seq 1 30',argv[2])
+
+    def test_poll_window_is_bounded_and_exact(self):
+        node='a'*32;clock=[0.0];values=iter(['2','14.9','15.0'])
+        def read(query):
+            self.assertIn("WHERE id='"+node+"'",query)
+            self.assertTrue(query.startswith('SELECT EXTRACT'))
+            return next(values)
+        def sleep(value):clock[0]+=value
+        self.assertEqual(wait_poll_window(read,node,200,lambda:clock[0],sleep),15)
+        clock[0]=0
+        with self.assertRaises(RuntimeError):wait_poll_window(lambda q:'29',node,200,lambda:clock[0],sleep)
+        self.assertEqual(clock[0],75)
+        for bad in ('nan','inf','-1','', '2\n3'):
+            with self.subTest(bad=bad),self.assertRaises(RuntimeError):wait_poll_window(lambda q:bad,node,200,lambda:0,sleep)
 
     def test_metadata_reader_bounds_and_partial_deadline(self):
         for code,success in [('print("{}",flush=True)',True),('import sys;sys.stdout.write("x"*4097);sys.stdout.flush()',False),('import sys,time;sys.stdout.write("{");sys.stdout.flush();time.sleep(5)',False)]:

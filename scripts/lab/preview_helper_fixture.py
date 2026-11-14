@@ -2,6 +2,7 @@
 import datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -53,9 +54,21 @@ def validate_closed(opened,closed):
     check(closed.get('request_sha256')==opened.get('request_sha256') and closed.get('expires_at')==opened.get('expires_at'),'Preview hold identity differs')
     check(closed.get('closed_before_expiry') is True and 0<closed.get('bytes',0)<=65536 and instant(opened['observed_at'])<=instant(closed['observed_at'])<instant(opened['expires_at']),'Preview stop not earlier than lease expiry')
 
+def wait_poll_window(sql,node_id,deadline,clock=time.monotonic,sleep=time.sleep):
+    check(re.fullmatch('[0-9a-f]{32}',node_id) is not None,'Invalid preview node identity')
+    end=min(deadline-40,clock()+75)
+    while clock()<end:
+        raw=sql("SELECT EXTRACT(EPOCH FROM(clock_timestamp()-last_heartbeat_at)) FROM nodes WHERE id='"+node_id+"'")
+        try: age=float(raw.strip())
+        except (ValueError,AttributeError):raise RuntimeError('Invalid preview heartbeat observation')
+        check(math.isfinite(age) and age>=0,'Invalid preview heartbeat age')
+        if 15<=age<=22:return age
+        sleep(min(0.5,max(0,end-clock())))
+    raise RuntimeError('Preview heartbeat synchronization deadline')
+
 class Proof:
     def __init__(self,work,helper,project,execute,progress,deadline):
-        self.work=Path(work);self.helper=helper;self.project=project;self.execute=execute;self.progress=progress;self.deadline=deadline;self.hold=None;self.opened=None
+        self.work=Path(work);self.helper=helper;self.project=project;self.execute=execute;self.progress=progress;self.deadline=deadline;self.hold=None;self.opened=None;self.diagnostics=None;self.sql=None
     def input(self,value):
         check(time.monotonic()<self.deadline-40,'Preview fixture deadline')
         path=self.work/('preview-input-'+secrets.token_hex(8)+'.json')
@@ -88,7 +101,10 @@ class Proof:
         return out
     def before_stop(self):
         check(self.hold is None,'Preview hold already active')
-        self.hold=subprocess.Popen(self.args({'mode':'hold','identity':self.fresh(self.first)}),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0,start_new_session=True)
+        self.progress['hold_heartbeat_age_seconds']=wait_poll_window(self.sql,self.first['node_id'],self.deadline)
+        diagnostic_path=self.work/('preview-hold-diagnostic-'+secrets.token_hex(8)+'.jsonl')
+        self.diagnostics=os.fdopen(os.open(diagnostic_path,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),'w+b')
+        self.hold=subprocess.Popen(self.args({'mode':'hold','identity':self.fresh(self.first)}),stdout=subprocess.PIPE,stderr=self.diagnostics,bufsize=0,start_new_session=True)
         try:
             self.opened=line(self.hold,min(self.deadline,time.monotonic()+10))
             check(self.opened.get('stage')=='opened' and instant(self.opened['expires_at'])-time.time()>10,'Preview hold not active')
@@ -101,6 +117,9 @@ class Proof:
             tail,_=self.hold.communicate(timeout=5)
             check(self.hold.returncode==0 and not tail,'Preview hold failed after close')
             self.progress.update(stop_drained_before_expiry=True,hold_closed=closed)
+        except BaseException:
+            self.progress['hold_failure']='closed_metadata_unavailable_or_invalid'
+            raise
         finally:self.cleanup()
     def cleanup(self):
         if self.hold is not None:
@@ -116,7 +135,18 @@ class Proof:
                     import signal
                     os.killpg(p.pid,signal.SIGKILL);p.wait(timeout=5)
                 if p.stdout:p.stdout.close()
+                self.progress['hold_exit_code']=p.returncode
                 self.hold=None
+                if self.diagnostics:
+                    self.diagnostics.seek(0);raw=self.diagnostics.read(4097);self.diagnostics.close();self.diagnostics=None
+                    allowed={'hold_read_timeout','hold_empty','hold_after_expiry','hold_byte_limit','hold_event_invalid','hold_child_exit','proof_failed'}
+                    records=[]
+                    if len(raw)<=4096:
+                        for item in raw.splitlines():
+                            try: record=json.loads(item)
+                            except (ValueError,UnicodeError):continue
+                            if isinstance(record,dict) and record.get('code') in allowed and set(record)<= {'code','observed_at','expires_at','bytes'}:records.append(record)
+                    self.progress['hold_diagnostics']=records
     def __call__(self,second):
         current,marker=self.start(second)
         check(current['guest_boot_id']!=self.first['guest_boot_id'] and current['agent_epoch']!=self.first['agent_epoch'],'Cold preview epochs unchanged')
@@ -132,6 +162,7 @@ def run(*,work,vmctl,project_id,machines,execute,progress,parent_deadline,**unus
     check(helper.parent.parent==Path('/opt/agents-cloud-lab-observers') and re.fullmatch('[0-9a-f]{64}',helper.parent.name) and helper.name=='preview-helper-client','Unexpected installed preview proof binary')
     check(hashlib.sha256(helper.read_bytes()).hexdigest()==helper.parent.name,'Preview proof binary hash mismatch')
     proof=Proof(work,helper,project_id,execute,progress,parent_deadline)
+    proof.sql=unused.get("sql")
     try:
         proof.first,marker=proof.start(machines[0]);proof.peer,proof.peer_marker=proof.start(machines[1])
         proof.http(proof.first,marker);proof.http(proof.peer,proof.peer_marker)
