@@ -1,15 +1,16 @@
 # M3 private-preview guest/helper integration — 14 November 2026
 
-Pending integration on `codex/private-preview-helper`, based on `f8133b6`.
+Implemented source `3765c696da19cdf57233dd316dbc88b56a7ffe4a` on
+`codex/private-preview-helper`, rebased onto merged foundation base `5a8891c`.
 The disabled contract/grant/bridge foundation is separate evidence. This increment
-plans signed helper-to-guest transport, not a publicly usable preview gateway or
+implements signed helper-to-guest transport, not a publicly usable preview gateway or
 browser origin. No runtime success is claimed.
 
 ## Scoped configuration and transport
 
-Node owns hostruntime/localhelper integration: optional `Profile.PreviewPorts`
+Hostruntime/localhelper integration implements optional `Profile.PreviewPorts`
 defaults to nil/off, is sorted and bounded to eight explicit ports, and is copied
-immutably. CP owns guest framing on reserved vsock 1027 with host CID 2 enforcement,
+immutably. Guest transport implements framing on reserved vsock 1027 with host CID 2 enforcement,
 a distinct guest-agent role and an opt-in candidate service on declared port 8080.
 Existing minimal candidate defaults and unrelated modes must remain unchanged.
 
@@ -34,10 +35,10 @@ unchanged callers. `installed_configuration_hashes()` already includes
 `smoke-profile.json`, so final same-process service replay checks can prove that
 the declared-port profile was not mutated during acceptance.
 
-The initial proof callback fits in `linux_product_fixture.run()` after both guests
+The initial proof callback is wired in `linux_product_fixture.run()` after both guests
 are running and peer network/ownership isolation is checked, before optional file
 or snapshot operations. Pass exact machine/start/incarnation and signed-helper
-transport identity. A second callback after cold restart checks new identity and
+transport identity. A second callback after cold restart is wired to check new identity and
 refuses old authority. Final ordinary deletion/resource cleanup remains part of
 the existing enclosing fixture.
 
@@ -61,3 +62,24 @@ Dedicated CP authority and relay, separate registrable HTTPS preview origin,
 host-only cookie and POST bootstrap, actual HTTP/WebSocket browser acceptance,
 public DNS/TLS deployment and suspend/wake are still separate. Full M3-04 and
 M0–M7 remain open even if this helper path passes.
+
+## Completed source validation and active runtime attempt 1
+
+The rebased exact source preserves main replay/integrity flags and the fixed
+`commit_replay` variable. Twenty local mode/candidate/lifecycle/runtime fixture
+tests passed in 1.334 seconds; no remote result is inferred from those tests.
+[Actual Linux preflight](evidence/m3-private-preview-helper/linux-preflight.txt)
+passed guestpreview 1.011s, bridge 1.292s, grants 1.169s, hostruntime 26.073s,
+localhelper 7.018s, preview helper client 1.030s and HTTP fixture 1.009s. The log
+also retains binary identities and Python checks.
+
+The separate opt-in candidate `candidate-SGSB7P3T` built successfully in 41.345s
+([build log](evidence/m3-private-preview-helper/candidate-build.txt)); it was not
+promoted, and normal image defaults remain unchanged. Candidate metadata is not
+proof that the installed guest service works.
+
+The [archived source inventory](evidence/m3-private-preview-helper/source-manifest.json)
+contains 898 entries; serialized JSON SHA-256 is `f63b5d8630b50fa1ea5b8980671821936cc132628ee58489debdeaa3939aae16`.
+Runtime attempt 1 is active. Signed helper HTTP behavior, active-stream Stop
+closure, cold fencing, normal cleanup and final source/parent preservation remain
+pending. No preview gateway, browser origin or full M3 qualification is claimed.
