@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "<stdin>", line 42, in <module>
+  File "/usr/lib/python3.12/pathlib.py", line 1353, in rmdir
+    os.rmdir(self)
+OSError: [Errno 39] Directory not empty: '/var/lib/agents-cloud/runs/managed-service-split-1adfd83507d1/runtime/qualification/operations'

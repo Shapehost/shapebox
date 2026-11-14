@@ -56,7 +56,7 @@ def exited(runtime):
         return True
 
 
-def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress):
+def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     owner = owned_id(first['operation_id'])
     workspace = Path(roots) / owner
@@ -112,9 +112,13 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         check(state('suspended') is not None, 'Machine did not expose suspended state')
         sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) THEN RAISE EXCEPTION 'checkpoint suspend accounting mismatch'; END IF; END $$")
         peer_unchanged()
+        if cycle == 0 and ack_loss is not None:
+            ack_loss.arm(suspended, workspace)
         key = 'managed-resume-' + secrets.token_hex(8)
         resumed_admission = cli('resume', key)['checkpoint']
         check(cli('resume', key)['checkpoint']['resume_command'] == resumed_admission['resume_command'], 'Resume exact-key replay changed command')
+        if cycle == 0 and ack_loss is not None:
+            ack_loss.interrupt(resumed_admission, wait, request, project)
         resumed = wait(lambda: checkpoint_state(cid, 'running'), 'Managed resume did not complete', seconds=300)
         current = wait(lambda: state('running'), 'Resumed machine not running')
         check(current['generation'] == first['generation'] + cycle + 1 and current['assignment_id'] != (first if cycle == 0 else progress['cycles'][-1]['machine'])['assignment_id'], 'Resume incarnation did not advance')
@@ -128,7 +132,11 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         status = cli('checkpoint', checkpoint_id=cid)
         check(status['resume_receipt'] == resumed['resume_receipt'], 'Status receipt changed')
         progress['cycles'].append(dict(checkpoint_id=cid, machine=current, before=before, after=after, source_exit=receipt['source_exit'], resume_runtime=resumed['resume_receipt']['runtime'], exact_key_replay=True))
+        if cycle == 0 and ack_loss is not None:
+            ack_loss.progress.update(completed=True, stage='guest_continuity_verified', before=before, after=after, post_restart_authorized_exec=True)
         before = after
+    if ack_loss is not None:
+        ack_loss.verify_restart_count()
     progress['stage'] = 'stop_and_checkpoint_delete'
     check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Checkpoint-aware stop rejected')
     wait(lambda: state('stopped'), 'Checkpoint successor did not stop', seconds=180)
@@ -151,4 +159,4 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     check(request(endpoint + '/' + peer_id + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Peer delete failed')
     wait(lambda: state('deleted', peer_id), 'Peer did not delete')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'managed checkpoint fixture retains reservations'; END IF; END $$")
-    progress.update(completed=True, stage='complete', same_ram_process_two_resumes=True, source_and_successor_exited=True, peer_preserved=True, artifacts_removed=True, reservations_released=True, cleanup_receipt=deleted['cleanup_receipt'], lost_ack_injected=False)
+    progress.update(completed=True, stage='complete', same_ram_process_two_resumes=True, source_and_successor_exited=True, peer_preserved=True, artifacts_removed=True, reservations_released=True, cleanup_receipt=deleted['cleanup_receipt'], lost_ack_injected=ack_loss is not None)

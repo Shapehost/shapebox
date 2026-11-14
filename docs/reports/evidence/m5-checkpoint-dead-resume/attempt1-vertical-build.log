@@ -1,0 +1,19 @@
+verified_source_files 1064
+--- FAIL: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream (0.00s)
+    checkpoint_backend_linux_test.go:170: $HOME is not defined
+--- FAIL: TestDeadResumeRecoveryPublishesExactExitAndRepairsLostJournal (0.11s)
+    checkpoint_exit_recovery_test.go:73: checkpoint store requires exact protected artifacts
+--- FAIL: TestDeadResumeDrainFailureRetainsIntentAndReplays (0.08s)
+    checkpoint_exit_recovery_test.go:155: retry checkpoint store requires exact protected artifacts
+--- FAIL: TestDeadResumeCanceledAfterDrainRetainsIntentWithoutExit (0.12s)
+    checkpoint_exit_recovery_test.go:173: retry after drained cancellation checkpoint store requires exact protected artifacts
+--- FAIL: TestCheckpointManagerShutdownFencesBeforeTrustingStore (0.00s)
+    --- FAIL: TestCheckpointManagerShutdownFencesBeforeTrustingStore/missing_store (0.00s)
+        persistent_checkpoint_manager_test.go:213: $HOME is not defined
+    --- FAIL: TestCheckpointManagerShutdownFencesBeforeTrustingStore/corrupt_manifest (0.00s)
+        persistent_checkpoint_manager_test.go:213: $HOME is not defined
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	29.271s
+ok  	github.com/ccycv/agents-cloud/internal/checkpoint	15.941s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	7.033s
+FAIL
