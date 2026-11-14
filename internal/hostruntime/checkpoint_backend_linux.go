@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
@@ -32,19 +33,19 @@ func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.
 	}
 	boot, e := generationRead("/proc/sys/kernel/random/boot_id", 128)
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("checkpoint compatibility boot: %w", e)
 	}
 	host, e := generationRead("/etc/machine-id", 128)
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("checkpoint compatibility host: %w", e)
 	}
 	cpu, e := generationRead("/proc/cpuinfo", 4<<20)
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("checkpoint compatibility CPU read: %w", e)
 	}
 	cpuHash, e := cpuIdentity(cpu)
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("checkpoint compatibility CPU identity: %w", e)
 	}
 	var micro []string
 	for _, line := range strings.Split(string(cpu), "\n") {
@@ -61,11 +62,11 @@ func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.
 	}
 	fc, e := checkpointBinaryVersion(ctx, p.Firecracker, "Firecracker")
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("checkpoint compatibility Firecracker version: %w", e)
 	}
 	jailer, e := checkpointBinaryVersion(ctx, p.Jailer, "Jailer")
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("checkpoint compatibility Jailer version: %w", e)
 	}
 	layout, _ := json.Marshal(struct {
 		Version                    int
@@ -77,7 +78,7 @@ func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.
 	// are separately bound by the command/profile.
 	c = checkpoint.Compatibility{Architecture: runtime.GOARCH, HostID: generationDigest([]byte(strings.TrimSpace(string(host)))), HostBootID: strings.TrimSpace(string(boot)), HostKernel: unix.ByteSliceToString(u.Release[:]) + " " + unix.ByteSliceToString(u.Version[:]), CPUFingerprintSHA256: cpuHash, MicrocodeFingerprintSHA256: hex.EncodeToString(microHash[:]), FirecrackerVersion: fc, JailerVersion: jailer, DeviceLayoutSHA256: hex.EncodeToString(layoutHash[:])}
 	if !c.Valid() {
-		return checkpoint.Compatibility{}, ErrRecoveryRequired
+		return checkpoint.Compatibility{}, fmt.Errorf("checkpoint compatibility final validation: %w", ErrRecoveryRequired)
 	}
 	return c, nil
 }
