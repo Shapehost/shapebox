@@ -1,0 +1,17 @@
+{
+  "final_fixture": {
+    "completed": true,
+    "credential_cleanup_completed": true,
+    "schema_cleanup_completed": true
+  },
+  "failed_attempt_cleaned": {
+    "completed": false,
+    "credential_cleanup_completed": true,
+    "schema_cleanup_completed": true
+  },
+  "no_test_schemas_remain": true,
+  "owned_database_container_removed": true,
+  "existing_container_pairs_unchanged": true,
+  "existing_container_count": 8,
+  "no_remote_operations": true
+}

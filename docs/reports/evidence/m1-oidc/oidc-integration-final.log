@@ -1,0 +1,4 @@
+ok  	github.com/ccycv/agents-cloud/internal/auth	4.763s
+ok  	github.com/ccycv/agents-cloud/migrations	2.509s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.267s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	2.844s

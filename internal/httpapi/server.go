@@ -26,6 +26,7 @@ import (
 )
 
 type Handler struct {
+	oidc                                                         *oidcLogin
 	previewBroker                                                *previewrelay.Broker
 	previewPolicy                                                *previeworigin.Policy
 	previewContext                                               context.Context
@@ -67,7 +68,11 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
+	oidc, err := configureOIDC(cfg)
+	if err != nil {
+		return nil, err
+	}
+	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -117,12 +122,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusBadRequest, "invalid_origin")
 		return
 	}
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != h.origin {
 		failure(w, http.StatusForbidden, "invalid_origin")
+		return
+	}
+	if h.oidcRequest(w, r) {
 		return
 	}
 	if h.fileStreamSocket(w, r) {
