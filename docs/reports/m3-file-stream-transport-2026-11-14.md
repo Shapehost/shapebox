@@ -172,3 +172,18 @@ the client correctly rejects inconsistent receipt metadata. A CP correction is
 in progress. This is a source finding, not a claim that captured CLI stderr
 proved that exact cause. Fresh corrected cancellation, zero-byte/cold persistence
 and complete normal-cleanup acceptance remain required.
+
+## Release correction validated — attempt 3 active
+
+Exact correction `5cc9e14` was reviewed with no blocking findings. Actual
+PostgreSQL `TestFileTransfer` race tests passed in 8.008s, including expected
+reserved/partial descriptor replacement and verified-stage release cases
+(3.30s combined). The [safe regression log](evidence/m3-file-stream-transport/release-regression.txt)
+records the named cases and rebuilt control-plane SHA-256
+`4cef9d08c7ab073d0150a52c7c0ce98b192ef9799f88d8da880e1bed56684005`.
+
+The new source manifest is
+`4c1903bd0f95b09cd47f903472c761e171588a90fbf2eea1eadb3180d7fae560`.
+Attempt 3 is active; its run ID/outcome and normal-cleanup result remain pending.
+No successful partial cancellation, zero-byte transfer, cold restart or combined
+runtime acceptance is inferred from the database regression pass.

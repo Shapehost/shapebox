@@ -1,0 +1,16 @@
+=== RUN   TestFileTransferAuthorityStageCommitAndRevocation
+--- PASS: TestFileTransferAuthorityStageCommitAndRevocation (1.04s)
+=== RUN   TestFileTransferUnstartedCancelAndStaleDiscovery
+--- PASS: TestFileTransferUnstartedCancelAndStaleDiscovery (0.95s)
+=== RUN   TestFileTransferRevokedUncommittedSystemCleanup
+--- PASS: TestFileTransferRevokedUncommittedSystemCleanup (1.70s)
+=== RUN   TestFileTransferReleaseReplacesExpectedDescriptor
+=== RUN   TestFileTransferReleaseReplacesExpectedDescriptor/reserved_or_partial
+=== RUN   TestFileTransferReleaseReplacesExpectedDescriptor/verified_stage
+--- PASS: TestFileTransferReleaseReplacesExpectedDescriptor (3.30s)
+    --- PASS: TestFileTransferReleaseReplacesExpectedDescriptor/reserved_or_partial (1.46s)
+    --- PASS: TestFileTransferReleaseReplacesExpectedDescriptor/verified_stage (1.84s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	8.008s
+4cef9d08c7ab073d0150a52c7c0ce98b192ef9799f88d8da880e1bed56684005  bin/control-plane
+
