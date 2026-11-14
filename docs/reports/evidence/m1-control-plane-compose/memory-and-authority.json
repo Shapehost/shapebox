@@ -1,0 +1,104 @@
+{
+  "ten_sequential_password_logins": true,
+  "nodes_api_http": 200,
+  "nodes": {
+    "nodes": []
+  },
+  "oom_killed": false,
+  "sampled_memory_not_peak": [
+    {
+      "MemUsage": "62.52MiB / 512MiB",
+      "MemPerc": "12.21%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "61.45MiB / 512MiB",
+      "MemPerc": "12.00%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "62.02MiB / 512MiB",
+      "MemPerc": "12.11%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "61.88MiB / 512MiB",
+      "MemPerc": "12.09%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "62.45MiB / 512MiB",
+      "MemPerc": "12.20%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "61.88MiB / 512MiB",
+      "MemPerc": "12.09%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "62.45MiB / 512MiB",
+      "MemPerc": "12.20%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "61.88MiB / 512MiB",
+      "MemPerc": "12.09%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "62.45MiB / 512MiB",
+      "MemPerc": "12.20%",
+      "PIDs": "6"
+    },
+    {
+      "MemUsage": "61.88MiB / 512MiB",
+      "MemPerc": "12.09%",
+      "PIDs": "6"
+    }
+  ],
+  "hard_memory_bytes": 536870912,
+  "go_memory_target": "192MiB",
+  "filesystem_modes": {
+    "/etc": {
+      "mode": "0o755",
+      "uid": 0,
+      "gid": 0
+    },
+    "/etc/ssl": {
+      "mode": "0o755",
+      "uid": 0,
+      "gid": 0
+    },
+    "/etc/ssl/certs": {
+      "mode": "0o755",
+      "uid": 0,
+      "gid": 0
+    },
+    "/etc/ssl/certs/ca-certificates.crt": {
+      "mode": "0o444",
+      "uid": 0,
+      "gid": 0
+    },
+    "/run/agents-cloud/tls.key": {
+      "mode": "0o600",
+      "uid": 61003,
+      "gid": 61003
+    },
+    "/run/agents-cloud/database-url": {
+      "mode": "0o600",
+      "uid": 61003,
+      "gid": 61003
+    },
+    "/run/agents-cloud/node-ca.key": {
+      "mode": "0o600",
+      "uid": 61003,
+      "gid": 61003
+    },
+    "/run/agents-cloud/execution.key": {
+      "mode": "0o600",
+      "uid": 61003,
+      "gid": 61003
+    }
+  }
+}

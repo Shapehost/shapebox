@@ -1,0 +1,19 @@
+{
+  "authentication": "verified API login with private cookie state handoff; not UI form entry",
+  "desktop": {
+    "width": 1280,
+    "height": 900,
+    "project_selected": true,
+    "horizontal_overflow": false
+  },
+  "mobile": {
+    "width": 390,
+    "height": 844,
+    "workspace_visible_after_reload": true,
+    "horizontal_overflow": false
+  },
+  "http_protocol": "h2",
+  "running_after_checks": true,
+  "oom_killed": false,
+  "fatal_log_detected": false
+}

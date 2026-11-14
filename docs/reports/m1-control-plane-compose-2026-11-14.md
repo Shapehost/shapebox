@@ -1,6 +1,6 @@
 # M1 development control-plane Compose validation — 2026-11-14
 
-Status: image build and initial volume/database checks observed; application startup and browser/persistence acceptance remain pending. This report does not qualify production container distribution, HA, or completion of M1-03.
+Status: bounded native ARM64 development Compose acceptance passed at product `e98d9b6`. This does not qualify native amd64, production container distribution, HA or full M1-03 completion.
 
 The Docker host is aarch64. Initial runs used emulated Linux amd64. A subsequent image labelled arm64 was initially misclassified as native; extracted ELF inspection later proved its executable was also x86_64. No native-arm64 runtime result is established, and the cause of the emulated failures remains unproven.
 
@@ -34,16 +34,28 @@ Compose now requires explicit `AGENTS_PLATFORM` (`linux/amd64` or `linux/arm64`)
 
 The image labelled arm64 used Go1.27.3 but did not contain an arm64 executable. Its initial authenticated HTTP/2 dashboard worked, but a subsequent sequential login probe exited2 with `OOMKilled: false`. The observed fatal error was `receive on synctest channel from outside bubble`, involving `database/sql` `Tx.awaitDone`; TLS also reported an invalid client finished hash. Cause is not established. This preserves a distinct failed emulated attempt and does not qualify or establish a native-arm64 failure, nor prove that emulation caused the observed fault. No HTTP/2/TLS or password-hashing protection is bypassed as an acceptance substitute.
 
-The executor extracted ELF binaries from both `dev-arm64-af8` and the Go1.27.4 diagnostic image: `e_machine` was62 (x86_64), not183 (AArch64). The Dockerfile's `ARG TARGETARCH=amd64` default overrode automatic platform selection, while image metadata said arm64. The earlier native classification was invalid. Architecture correction `e98d9b6` adds exact ELF architecture guards for all three image executables. A fresh true-native build at that frozen source is underway; it is not an accepted native runtime yet. Actual executable architecture must be verified independently of image metadata before any native acceptance claim.
+The executor extracted ELF binaries from both `dev-arm64-af8` and the Go1.27.4 diagnostic image: `e_machine` was62 (x86_64), not183 (AArch64). The Dockerfile's `ARG TARGETARCH=amd64` default overrode automatic platform selection, while image metadata said arm64. The earlier native classification was invalid. Architecture correction `e98d9b6` adds exact ELF architecture guards for all three image executables. The subsequent true-native qualification at that frozen source passed as recorded below. Actual executable architecture must be verified independently of image metadata before any native acceptance claim.
 
 ## Initializer concurrency correction
 
-Reviewed correction `ef793f8` closes an initializer metadata race: it acquires the lock before checking whether the owned roots are empty and holds that lock throughout initialization. Deterministic concurrency race tests passed in 1.447s and vet passed. This source correction does not establish fresh native container/runtime acceptance; the final-source qualification remains pending.
+Reviewed correction `ef793f8` closes an initializer metadata race: it acquires the lock before checking whether the owned roots are empty and holds that lock throughout initialization. Deterministic concurrency race tests passed in 1.447s and vet passed. This source correction does not establish fresh native container/runtime acceptance; the subsequent native final-source qualification is recorded below.
+
+## Accepted native ARM64 qualification
+
+Final product source `e98d9b6` produced image `e4bbbbb6784dfcbfe836ea2446cd784b87ed599fd54f735e496186c103136e02`. [Extracted ELF evidence](evidence/m1-control-plane-compose/elf-architecture.json) verified all three executables as machine183 (AArch64), independently of image metadata.
+
+[API qualification](evidence/m1-control-plane-compose/native-api.json) and [memory/authority checks](evidence/m1-control-plane-compose/memory-and-authority.json) passed, including ten sequential logins and authenticated nodes200. The memory observation was approximately62 MiB, with `OOMKilled:false`; it is a sample, not peak-memory sizing or a universal capacity guarantee.
+
+[Actual browser checks](evidence/m1-control-plane-compose/native-browser.json) used HTTP/2 and a verified API-login cookie handoff into a private browser context, **not UI login-form entry**. The authenticated desktop1280×900 and mobile390×844 workspace rendered/reloaded without horizontal overflow; the container remained running without OOM or detected fatal logs. [Desktop](evidence/m1-control-plane-compose/native-desktop.png) and [mobile](evidence/m1-control-plane-compose/native-mobile.png) screenshots retain that bounded evidence.
+
+[Cleanup and persistence](evidence/m1-control-plane-compose/native-cleanup.json) verified down/up with retained session and new container IDs, then removed the three owned volumes and owned networks/containers. All eight pre-existing container ID/name pairs were unchanged. The browser closed, and private account/session/token files were removed from all three owned qualification state directories.
+
+Earlier failures and the invalid native classification remain preserved above. Only the final verified ARM64 execution is accepted; native amd64 Docker runtime qualification remains open. TLS/HTTP2 and password-hashing protections were not weakened to obtain acceptance.
 
 ## Evidence handling and remaining gates
 
-Qualification state contains protected runtime credentials. No account/token files or unreviewed operation logs are copied into this report. The executor will supply sanitized receipts and logs for final archival.
+Qualification state contains protected runtime credentials. No account/token files or unreviewed operation logs are copied into this report. Only the supplied sanitized receipts and reviewed screenshots are archived here.
 
-Acceptance still requires actual HTTPS bootstrap/login with explicit local certificate trust, private-file validation under UID61003, persistent sessions/data across restart, recovery boundaries, final scoped teardown and preservation of unrelated containers/networks/volumes. The bundle must retain loopback-only dashboard publishing and no published database port.
+The accepted scope is the supplied native ARM64 API, authenticated browser rendering, restart/persistence and scoped-cleanup evidence. UI login-form entry was not exercised by the browser handoff, and broader deployment/security qualification remains separate. The bundle must retain loopback-only dashboard publishing and no published database port.
 
 See the [Compose runbook](../control-plane-compose.md) for intended commands and destructive-volume-removal boundaries. Registry publication, production image signing/trust, upgrade/rollback/uninstall procedures and broader control-plane deployment remain open. OIDC, managed suspend/resume, independent-host/storage and the full M0–M7 goal remain separate work.

@@ -1,0 +1,35 @@
+{
+  "source_commit": "e98d9b621144a6275750c8fa28740f9aae999039",
+  "image_id": "sha256:e4bbbbb6784dfcbfe836ea2446cd784b87ed599fd54f735e496186c103136e02",
+  "platform": "linux/arm64 native; ELF verified separately",
+  "project": "agents-cloud-qual-8b04e91a2b76",
+  "https_port": 56729,
+  "tls_verified": true,
+  "fresh_initialization": true,
+  "repeat_initialization_refused": true,
+  "single_use_bootstrap": true,
+  "consumed_bootstrap_not_reissued": true,
+  "projects": {
+    "projects": [
+      {
+        "id": "5e013946b44dc297b50d726194195544",
+        "name": "Compose lab",
+        "role": "owner"
+      }
+    ]
+  },
+  "local_recovery": true,
+  "old_session_revoked": true,
+  "old_password_denied": true,
+  "new_password_accepted": true,
+  "nonroot_readonly_cp": true,
+  "postgres_unpublished": true,
+  "loopback_port_only": true,
+  "container_ids": {
+    "control-plane": "a0015fa153db",
+    "postgres": "fe8ed4fd0df4"
+  },
+  "tls_cert_sha256": "851ed2da609eb35acb4c144b037a05ef6f4e5192b5ca9a42067d34601fca7a9c",
+  "browser_pending": false,
+  "browser_evidence": "native-browser.json"
+}
