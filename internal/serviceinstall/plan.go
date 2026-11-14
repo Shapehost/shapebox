@@ -13,6 +13,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,17 +30,25 @@ const maxJSON = 16384
 
 var ErrRecoveryRequired = errors.New("split service installation requires explicit recovery")
 
+type RuntimeConfig struct {
+	TrustFile            string                            `json:"trust_file"`
+	Capacity             hostruntime.FleetLimits           `json:"capacity"`
+	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
+}
 type Config struct {
-	ManagedIPv4Forwarding bool             `json:"managed_ipv4_forwarding,omitempty"`
-	Installer             installer.Config `json:"installer"`
-	HelperPreflightFile   string           `json:"helper_preflight_file"`
-	SmokeProfileFile      string           `json:"smoke_profile_file,omitempty"`
+	Runtime               *RuntimeConfig         `json:"runtime,omitempty"`
+	ResourcePolicy        *resourcepolicy.Policy `json:"resource_policy,omitempty"`
+	ManagedIPv4Forwarding bool                   `json:"managed_ipv4_forwarding,omitempty"`
+	Installer             installer.Config       `json:"installer"`
+	HelperPreflightFile   string                 `json:"helper_preflight_file"`
+	SmokeProfileFile      string                 `json:"smoke_profile_file,omitempty"`
 }
 type Pin struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 }
 type Plan struct {
+	RuntimeTrust           *Pin               `json:"runtime_trust,omitempty"`
 	Forwarding             *ForwardingPlan    `json:"forwarding,omitempty"`
 	AutomaticQualification bool               `json:"automatic_qualification,omitempty"`
 	Version                int                `json:"version"`
@@ -139,6 +148,19 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 	if e != nil {
 		return p, e
 	}
+	if c.Runtime != nil {
+		pin, err := pinPrivate(c.Runtime.TrustFile)
+		if err != nil {
+			return p, err
+		}
+		p.RuntimeTrust = &pin
+		if _, err = readRuntimeTrust(pin); err != nil {
+			return p, err
+		}
+	}
+	if err := validateRuntimeNode(p, nc); err != nil {
+		return p, err
+	}
 	p.AutomaticQualification = nc.AutoQualification
 	if nc.AutoQualification {
 		if c.SmokeProfileFile == "" {
@@ -163,6 +185,9 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 		}
 		p.Forwarding = &ForwardingPlan{Before: before, Unit: networkUnit(p)}
 	}
+	if e = validateHostMemory(p); e != nil {
+		return p, e
+	}
 	p.NodeUnit, p.HelperUnit = renderUnits(p)
 	p.ProposedActions = actions(p)
 	p.Digest = planHash(p)
@@ -185,6 +210,14 @@ func safePathText(s string) bool {
 	return true
 }
 func ValidatePlan(p Plan) error {
+	if err := validateRuntimePlan(p); err != nil {
+		return err
+	}
+	if p.Config.ResourcePolicy != nil {
+		if err := validateMemoryBudget(p, p.Snapshot.MemoryTotalBytes); err != nil {
+			return err
+		}
+	}
 	if p.Config.ManagedIPv4Forwarding != (p.Forwarding != nil) {
 		return errors.New("forwarding plan mismatch")
 	}
@@ -310,6 +343,12 @@ func actions(p Plan) []string {
 	}
 	if p.Forwarding != nil {
 		actions = append(actions, "Opt in to owned per-boot IPv4 forwarding: enable global/default/interface forwarding, preserve all.accept_redirects, reject LRO and unknown kernel fields; interrupted intent requires explicit recovery. No automatic disabling on service stop.")
+	}
+	if p.Config.Runtime != nil {
+		actions = append(actions, "Install pinned root-private runtime trust and explicit fleet capacity; qualification reserve must match the node mode.")
+	}
+	if p.Config.ResourcePolicy != nil {
+		actions = append(actions, "Enforce explicit node process MemoryMax and zero swap; verify systemd and kernel cgroup readback on fresh install and replay. This is not compressed publication readiness.")
 	}
 	return actions
 }

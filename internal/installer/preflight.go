@@ -38,6 +38,7 @@ type Snapshot struct {
 	MountID              string                `json:"mount_id"`
 	DataDevice           uint64                `json:"data_device"`
 	DataInode            uint64                `json:"data_inode"`
+	MemoryTotalBytes     uint64                `json:"memory_total_bytes,omitempty"`
 	MemoryAvailableBytes uint64                `json:"memory_available_bytes"`
 	DiskAvailableBytes   uint64                `json:"disk_available_bytes"`
 	CPUVirtualization    bool                  `json:"cpu_virtualization"`
@@ -135,6 +136,44 @@ func parseMemory(data []byte) (uint64, error) {
 		return 0, errors.New("MemAvailable missing")
 	}
 	return value, nil
+}
+
+// parseMemoryTotal reads stable host capacity, not current free/available memory.
+// Invalid or unavailable capacity is represented as zero by the optional caller.
+func parseMemoryTotal(data []byte) (uint64, error) {
+	if len(data) > 65536 {
+		return 0, errors.New("memory input exceeds bound")
+	}
+	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	var total uint64
+	found := false
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 0 || fields[0] != "MemTotal:" {
+			continue
+		}
+		if found || len(fields) != 3 || fields[2] != "kB" {
+			return 0, errors.New("invalid MemTotal field")
+		}
+		for _, c := range fields[1] {
+			if c < '0' || c > '9' {
+				return 0, errors.New("invalid MemTotal value")
+			}
+		}
+		n, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil || n == 0 || n > (^uint64(0))/1024 {
+			return 0, errors.New("MemTotal overflow or zero")
+		}
+		total = n * 1024
+		found = true
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, errors.New("MemTotal missing")
+	}
+	return total, nil
 }
 func unescapeMount(s string) (string, error) {
 	var out strings.Builder
@@ -350,6 +389,7 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 	}
 	data, err = boundedRead("/proc/meminfo", 65536)
 	if err == nil {
+		s.MemoryTotalBytes, _ = parseMemoryTotal(data)
 		s.MemoryAvailableBytes, err = parseMemory(data)
 	}
 	if err != nil || s.MemoryAvailableBytes < c.MinMemoryBytes {

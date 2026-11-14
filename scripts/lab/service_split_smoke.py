@@ -190,8 +190,39 @@ class GenerationMetricsCapture:
         self.evidence['completed'] = True
 
 
+def lab_node_memory_policy():
+    return {'version':1,'node':{'memory_max_bytes':256<<20,'swap_max_bytes':0,'transfer_slots':1},'host':{'system_reserve_bytes':2<<30,'helper_reserve_bytes':256<<20,'node_reserve_bytes':256<<20,'runtime_budget_bytes':2<<30}}
+
+
+def verify_lab_node_memory(command, plan, unit_pid):
+    leaf=Path('/sys/fs/cgroup/system.slice/agents-cloud-node.service')
+    limit=leaf/'memory.max'
+    pid=unit_pid()
+    require(pid>0,'Memory policy node PID missing')
+    def identity():
+        require(unit_pid()==pid,'Memory policy node restarted')
+        return Path('/proc/'+str(pid)+'/stat').read_text().rsplit(') ',1)[1].split()[19]
+    before=identity()
+    original=limit.read_text().strip()
+    require(original==str(256<<20) and (leaf/'memory.swap.max').read_text().strip()=='0','Effective node memory limits differ')
+    require(Path('/proc/'+str(pid)+'/cgroup').read_text().strip()=='0::/system.slice/agents-cloud-node.service','Node cgroup membership differs')
+    unit=subprocess.check_output(['systemctl','show','agents-cloud-node.service','--property=MemoryMax,MemorySwapMax,ControlGroup'],timeout=10).decode()
+    require(set(unit.strip().splitlines())=={'MemoryMax='+original,'MemorySwapMax=0','ControlGroup=/system.slice/agents-cloud-node.service'},'Systemd memory policy differs')
+    try:
+        # Raise only this owned leaf limit; never reduce below current usage.
+        limit.write_text(str(512<<20))
+        require(command(str(BIN/'vmctl'),'node','service-apply','--plan',str(plan),check=False)!=0,'Replay accepted kernel limit drift')
+        require(identity()==before,'Rejected replay restarted the node')
+    finally:
+        limit.write_text(original)
+    command(str(BIN/'vmctl'),'node','service-apply','--plan',str(plan))
+    require(identity()==before and limit.read_text().strip()==original,'Memory policy replay did not preserve process and limit')
+    return {'completed':True,'mode':'inventory_only_experimental','memory_max_bytes':256<<20,'memory_swap_max_bytes':0,'pid':pid,'start_ticks':before,'replay_preserved_process':True,'kernel_drift_rejected':True,'runtime_capacity_bytes':0,'qualification_capacity_bytes':0,'compressed_v2_qualified':False}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--node-memory-policy',action='store_true')
     parser.add_argument('--runtime-smoke',action='store_true')
     parser.add_argument('--restricted-network',action='store_true')
     parser.add_argument('--qualification',action='store_true')
@@ -237,6 +268,7 @@ def main():
     parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     options=parser.parse_args()
+    if options.node_memory_policy and any(value for name,value in vars(options).items() if name != "node_memory_policy"):parser.error("--node-memory-policy is an isolated inventory-only mode")
     if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
     if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
@@ -595,6 +627,7 @@ def main():
             'min_disk_bytes': 4 * 1024**3, 'enable_service': options.managed_forwarding_reboot=='prepare'}
         private('preflight.json', json.dumps(install_cfg))
         split_config={'installer':install_cfg,'helper_preflight_file':str(work/'preflight.json')}
+        if options.node_memory_policy:split_config['resource_policy']=lab_node_memory_policy()
         if options.runtime_smoke:
             from managed_smoke import ManagedSmoke
             runtime_fixture=ManagedSmoke(ident,BIN/'guest-agent',options.restricted_network)
@@ -695,6 +728,7 @@ def main():
         command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
         require(unit_pid() == first_agent_pid, 'Repeated apply restarted healthy node')
         result['repeat_apply_preserved_service_pid'] = first_agent_pid
+        if options.node_memory_policy:result['node_memory_policy']=verify_lab_node_memory(command,work/'apply-plan.json',unit_pid)
         enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
         require(enabled.stdout.strip() == (b'enabled' if options.managed_forwarding_reboot=='prepare' else b'disabled'), 'Service enablement differs from plan')
         result['enable_policy_preserved'] = True
