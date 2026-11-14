@@ -71,6 +71,9 @@ WantedBy=multi-user.target
 	if p.Forwarding != nil {
 		helper = strings.Replace(helper, "After=local-fs.target", "After=local-fs.target "+networkUnitName+"\nRequires="+networkUnitName, 1)
 	}
+	if p.Publication != nil {
+		node = strings.Replace(node, "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem", "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem\nLoadCredential=publication-backend.json:/etc/agents-cloud-services/publication-backend.json\nLoadCredential=publication-credentials.json:/etc/agents-cloud-services/publication-credentials.json", 1)
+	}
 	if p.Config.ResourcePolicy != nil {
 		node = strings.Replace(node, "MemoryDenyWriteExecute=yes", "MemoryDenyWriteExecute=yes\nMemoryMax="+strconv.FormatUint(p.Config.ResourcePolicy.Node.MemoryMaxBytes, 10)+"\nMemorySwapMax=0", 1)
 	}

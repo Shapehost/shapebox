@@ -42,7 +42,7 @@ func TestHelperObservationIsBoundedReportedOnly(t *testing.T) {
 	}
 }
 func TestCredentialAllowlist(t *testing.T) {
-	for _, name := range []string{"node.json", "ticket", "server-ca.pem", "node-ca.pem"} {
+	for _, name := range []string{"node.json", "ticket", "server-ca.pem", "node-ca.pem", "publication-backend.json", "publication-credentials.json"} {
 		if !credentialPath(credentialDirectory + "/" + name) {
 			t.Fatal(name)
 		}

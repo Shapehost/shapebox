@@ -272,7 +272,8 @@ def main():
     options=parser.parse_args()
     if options.node_memory_policy and any(value for name,value in vars(options).items() if name != "node_memory_policy"):parser.error("--node-memory-policy is an isolated inventory-only mode")
     if options.node_memory_pressure and not options.runtime_install_policy:parser.error('--node-memory-pressure requires --runtime-install-policy')
-    if options.runtime_install_policy and (not options.linux_product_candidate or any(value for name,value in vars(options).items() if name not in ('node_memory_pressure','runtime_install_policy','linux_product_candidate'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
+    if options.runtime_install_policy and options.node_memory_pressure and options.paired_snapshots:parser.error('Node guest-continuity pressure is separate from publication recovery')
+    if options.runtime_install_policy and (not options.linux_product_candidate or any(value for name,value in vars(options).items() if name not in ('node_memory_pressure','runtime_install_policy','linux_product_candidate','paired_snapshots','snapshot_initrd','snapshot_publication'))):parser.error('--runtime-install-policy requires only --linux-product-candidate')
     if options.generation_metrics and not options.linux_product_candidate:parser.error('--generation-metrics requires --linux-product-candidate')
     if options.generation_metrics and (options.helper_crash_recovery or options.graceful_shutdown):parser.error('--generation-metrics requires an unchanged helper process')
     if options.linux_product_candidate:
@@ -637,6 +638,9 @@ def main():
             require(replay.get('reserved_node_id')==reserved,'Ticket replay changed reserved identity')
             require(request('/v1/nodes')[1].get('nodes')==[],'Ticket reservation created a node')
             node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+        if options.runtime_install_policy and options.snapshot_publication:
+            from linux_product_fixture import prepare_publication_backend
+            node_cfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,None,work))
         private('node.json', json.dumps(node_cfg))
         install_cfg = {'data_dir': '/var/lib/agents-cloud', 'artifacts': [
             {'kind': 'node-agent', 'path': str(BIN / 'node-agent'),
@@ -663,8 +667,9 @@ def main():
             require(len(pub)==44,'Unexpected execution key')
             public_key=base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')
             private('runtime-trust.json',json.dumps({'node_id':reserved,'public_key':public_key}))
-            split_config.update(runtime=runtime_contract(str(work/'runtime-trust.json')),resource_policy=lab_node_memory_policy())
+            split_config.update(runtime=runtime_contract(str(work/'runtime-trust.json'),options.paired_snapshots),resource_policy=lab_node_memory_policy())
             split_config['resource_policy']['host']['runtime_budget_bytes']=6<<30
+            if options.snapshot_publication:split_config['publication']={'backend_file':str(work/'publication-backend.json')}
         if options.managed_forwarding_reboot=='prepare':split_config['managed_ipv4_forwarding']=True
         private('installer.json',json.dumps(split_config))
         if options.managed_forwarding_reboot=='prepare':
@@ -762,6 +767,9 @@ def main():
         if options.runtime_install_policy:
             from runtime_install_fixture import installed_configuration_hashes
             installed_runtime_hashes=installed_configuration_hashes()
+            if options.snapshot_publication:
+                from runtime_install_fixture import publication_credential_identity
+                installed_credential_identity=publication_credential_identity()
             require(json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())['node_id']==reserved,'Enrolled identity differs from reservation')
         if options.linux_product_candidate:
             from linux_product_fixture import run as run_linux_product
@@ -773,12 +781,13 @@ def main():
                 generation_capture=GenerationMetricsCapture(result['binary_sha256']['node-agent'],result['generation_metrics'])
             run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None)
             if options.runtime_install_policy:
-                command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json'))
-                final_expected_pid=result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else first_agent_pid
-                require(unit_pid()==final_expected_pid,'Runtime final replay replaced node')
-                from runtime_install_fixture import installed_configuration_hashes
+                from runtime_install_fixture import installed_configuration_hashes,verify_final_runtime_replay
+                final_expected_pid=verify_final_runtime_replay(unit_pid,lambda:command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json')),first_agent_pid,pressure_pid=result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else None,paired_snapshots=options.paired_snapshots)
                 require(installed_configuration_hashes()==installed_runtime_hashes,'Runtime installation configuration changed')
-                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.node_memory_pressure,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':3072,'qualification_reserve_mib':1536,'compressed_v2_qualified':False}
+                if options.snapshot_publication:
+                    require(publication_credential_identity()==installed_credential_identity,'Installed publication credential identity changed')
+                    result['publication_service_credentials']={'completed':True,'credential_identity':installed_credential_identity,'installed_before_service_start':True,'generated_backend_unchanged':True,'secret_content_immutability_claimed':False}
+                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.node_memory_pressure or options.paired_snapshots,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':3072,'qualification_reserve_mib':1536,'compressed_v2_qualified':False}
             if options.generation_metrics:
                 generation_capture.finish()
             result['passed']=True

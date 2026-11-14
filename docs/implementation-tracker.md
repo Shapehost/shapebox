@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Fresh publication credential installation passed [run e8938537b9ec](reports/m1-publication-service-credentials-2026-11-14.md) at `b87c949`: 47 guest commands, protected fresh credentials, unchanged generated configuration, paired local restore, publication/reconstruction, 41-object cleanup and final replay. All 679 hashes and current parent/VM network state were preserved. [PR #84](https://github.com/ccycv/agents-cloud/pull/84) retains both earlier failed attempts separately. Local storage is ready; publication OOM resume/cancel/drain and independent/off-host gates remain open.
+
 Baseline: [implementation plan](../firecracker-orchestrator-implementation-plan.md), 6 November 2026.
 
 Tracker created: 6 November 2026.

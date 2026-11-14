@@ -2,8 +2,8 @@
 
 package nodeclient
 
-import "errors"
+import "github.com/ccycv/agents-cloud/internal/servicecredentials"
 
-func readCredential(string) ([]byte, error) {
-	return nil, errors.New("service credentials require Linux")
+func readCredential(path string) ([]byte, error) {
+	return servicecredentials.Read(path)
 }

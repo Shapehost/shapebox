@@ -65,7 +65,7 @@ def prepare(fixture, directory):
     return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA}
 
 def prepare_publication_backend(destination, state_directory, work):
-    """Copy fixture credentials only into the owned node's private service bind."""
+    """Prepare private installer inputs, optionally also populating the legacy node bind."""
     source=Path('/opt/agents-cloud-lab/secrets/local-object-store.env')
     fd=os.open(source,os.O_RDONLY|os.O_NOFOLLOW)
     try:
@@ -79,23 +79,25 @@ def prepare_publication_backend(destination, state_directory, work):
         check(separator and key in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','S3_BUCKET') and key not in values,'Invalid local storage credential format')
         values[key]=value
     check(values.get('S3_BUCKET')==destination['bucket'] and values.get('AWS_ACCESS_KEY_ID') and values.get('AWS_SECRET_ACCESS_KEY'),'Local storage credential binding missing')
-    check(state_directory.is_dir() and not state_directory.is_symlink() and state_directory.stat().st_uid==61002,'Unexpected node private state directory')
+    if state_directory is not None:
+        check(state_directory.is_dir() and not state_directory.is_symlink() and state_directory.stat().st_uid==61002,'Unexpected node private state directory')
     records={'publication-credentials.json':{'access_key_id':values['AWS_ACCESS_KEY_ID'],'secret_access_key':values['AWS_SECRET_ACCESS_KEY']},
              'publication-backend.json':{'destination':destination,'credentials_file':'/var/lib/agents-cloud-node/publication-credentials.json'}}
-    for name,value in records.items():
-        fd=os.open(state_directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-        try:
-            os.fchown(fd,61002,61002)
-            with os.fdopen(fd,'w',closefd=False) as stream:
-                json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(fd)
-        finally:os.close(fd)
+    if state_directory is not None:
+        for name,value in records.items():
+            fd=os.open(state_directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            try:
+                os.fchown(fd,61002,61002)
+                with os.fdopen(fd,'w',closefd=False) as stream:
+                    json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(fd)
+            finally:os.close(fd)
     # The verifier runs as root after source deletion, outside the node bind.
     records['publication-backend.json']['credentials_file']=str(work/'publication-credentials.json')
     for name,value in records.items():
         fd=os.open(work/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'w') as stream:
             json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(stream.fileno())
-    return '/var/lib/agents-cloud-node/publication-backend.json'
+    return '/var/lib/agents-cloud-node/publication-backend.json' if state_directory is not None else str(work/'publication-backend.json')
 
 
 def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None):
@@ -120,9 +122,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     identity=json.loads(identity_path.read_text())
     node_id=identity['node_id']
     if preinstalled_runtime:
-        check(not any((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots,publication_destination is not None,after_initial_helper_restart is not None)),'Preinstalled runtime mode excludes mutation fixtures')
+        check(not any((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,after_initial_helper_restart is not None)),'Preinstalled runtime mode excludes mutation fixtures')
         from runtime_install_fixture import verify_installed_runtime
-        verify_installed_runtime(node_id)
+        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None)
         progress['preinstalled_runtime_verified']=True
     else:
         check(not identity.get('qualification'),'Candidate adopted prior qualification')

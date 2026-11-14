@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/servicecredentials"
 	"io"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -67,13 +69,25 @@ func storeConfig(d Destination) snapshotstore.Config {
 // readDestination validates configuration without opening the credential file or
 // contacting the destination. Cleanup of durable results needs only identity.
 func readDestination(path string) (File, machines.PublicationBackend, error) {
-	raw, err := config.ReadSecret(path)
+	raw, err := readConfiguration(path, true)
+	if err != nil {
+		return File{}, machines.PublicationBackend{}, errUnavailable
+	}
+	f, identity, err := ParseFile(raw)
+	if err != nil || !validCredentialPair(path, f.CredentialsFile) {
+		return File{}, machines.PublicationBackend{}, errUnavailable
+	}
+	return f, identity, nil
+}
+
+// ParseFile validates bounded backend bytes without reading credentials or making network requests.
+func ParseFile(raw []byte) (File, machines.PublicationBackend, error) {
 	var f File
-	if err != nil || strict(raw, &f) != nil {
+	if len(raw) == 0 || len(raw) > 16384 || strict(raw, &f) != nil {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	identity, err := f.Destination.Identity()
-	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || f.CredentialsFile == path {
+	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -101,12 +115,12 @@ func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error
 	if e != nil {
 		return fail()
 	}
-	raw, e := config.ReadSecret(f.CredentialsFile)
+	raw, e := readConfiguration(f.CredentialsFile, false)
 	if e != nil {
 		return fail()
 	}
 	var secret credentials
-	if strict(raw, &secret) != nil {
+	if ValidateCredentials(raw) != nil || strict(raw, &secret) != nil {
 		return fail()
 	}
 	if len(secret.AccessKeyID) < 1 || len(secret.AccessKeyID) > 256 || len(secret.SecretAccessKey) < 1 || len(secret.SecretAccessKey) > 4096 || len(secret.SessionToken) > 16384 {
@@ -120,4 +134,35 @@ func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error
 		return fail()
 	}
 	return identity, store, nil
+}
+
+// ValidateCredentials checks only syntax and bounds; it does not authenticate to storage.
+func ValidateCredentials(raw []byte) error {
+	var s credentials
+	if len(raw) == 0 || len(raw) > 16384 || strict(raw, &s) != nil || len(s.AccessKeyID) < 1 || len(s.AccessKeyID) > 256 || len(s.SecretAccessKey) < 1 || len(s.SecretAccessKey) > 4096 || len(s.SessionToken) > 16384 {
+		return errUnavailable
+	}
+	return nil
+}
+func serviceNamespace(path string) bool {
+	return path == "/run/credentials" || strings.HasPrefix(path, "/run/credentials/")
+}
+func validCredentialPair(backend, secret string) bool {
+	if serviceNamespace(backend) || serviceNamespace(secret) {
+		return backend == servicecredentials.PublicationBackendPath && secret == servicecredentials.PublicationCredentialsPath
+	}
+	return backend != secret
+}
+func readConfiguration(path string, backend bool) ([]byte, error) {
+	if serviceNamespace(path) {
+		want := servicecredentials.PublicationCredentialsPath
+		if backend {
+			want = servicecredentials.PublicationBackendPath
+		}
+		if path != want {
+			return nil, errUnavailable
+		}
+		return servicecredentials.Read(path)
+	}
+	return config.ReadSecret(path)
 }

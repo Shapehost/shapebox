@@ -265,6 +265,15 @@ func validateFileRecord(p Plan, r record) error {
 			return ErrRecoveryRequired
 		}
 		expectedHash = hash(b)
+	case configRoot + "/publication-backend.json":
+		if p.Publication == nil {
+			return ErrRecoveryRequired
+		}
+		expectedHash = hash(generatedPublicationBackend(p.Publication))
+	case configRoot + "/publication-credentials.json":
+		if p.Publication == nil {
+			return ErrRecoveryRequired
+		}
 	case configRoot + "/runtime-trust.json":
 		if p.RuntimeTrust == nil {
 			return ErrRecoveryRequired
@@ -278,7 +287,7 @@ func validateFileRecord(p Plan, r record) error {
 	if r.UID != 0 || r.Mode != mode {
 		return ErrRecoveryRequired
 	}
-	if r.Path == configRoot+"/ticket" {
+	if r.Path == configRoot+"/ticket" || r.Path == configRoot+"/publication-credentials.json" {
 		if r.SHA256 != "" {
 			return ErrRecoveryRequired
 		}
@@ -303,5 +312,9 @@ func expectedInstalledFiles(p Plan) map[string]bool {
 		expected[configRoot+"/runtime-trust.json"] = true
 	}
 
+	if p.Publication != nil {
+		expected[configRoot+"/publication-backend.json"] = true
+		expected[configRoot+"/publication-credentials.json"] = true
+	}
 	return expected
 }

@@ -1,0 +1,29 @@
+{
+  "id": "service-split-9649a7926640",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "0c214420ef16e74003a11eef4e5392f02e65f3396bd56143433f8ca48fa83876",
+  "binary_sha256": {
+    "control-plane": "25573d5b9aa92349123b1c43d14df1b8a412cf63b159fcb227d909258d99d6f8",
+    "vmctl": "a5e51b2553f9f1fe3f772dd52a3caf241e464f878d84923e0f83160fa3b1b886",
+    "node-agent": "fa8a9c5c5d2bab97a491ea8fa21a2c64e865d2847265740175121183e7fc1ad9"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "command_failures": [
+    {
+      "program": "vmctl",
+      "exit_code": 1,
+      "stderr": "publication destination identity mismatch\n"
+    }
+  ],
+  "error": "Scoped command failed: vmctl",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "0089d2352917067ff8f31a11587067c43876b29fdf379ff4dbfe4a816716b47c"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 5.819951
+}
+

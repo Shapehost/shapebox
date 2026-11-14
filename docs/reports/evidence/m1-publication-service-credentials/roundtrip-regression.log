@@ -1,0 +1,17 @@
+=== RUN   TestPublicationFreshProtectedInputs
+--- PASS: TestPublicationFreshProtectedInputs (0.01s)
+=== RUN   TestPublicationInstallBindingsAndLegacy
+--- PASS: TestPublicationInstallBindingsAndLegacy (0.01s)
+=== RUN   TestPublicationCredentialsPrivateAndNeverHashedInReceipts
+--- PASS: TestPublicationCredentialsPrivateAndNeverHashedInReceipts (0.00s)
+=== RUN   TestPublicationPlanRoundTripPreservesDestinationBinding
+--- PASS: TestPublicationPlanRoundTripPreservesDestinationBinding (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.039s
+
+...................................
+----------------------------------------------------------------------
+Ran 35 tests in 0.025s
+
+OK
+

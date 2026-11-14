@@ -1,0 +1,11 @@
+0c37e3b6897e8ae25ca78af300884829d44eb0198f16c8ce6f9510b1f206f899  bin/control-plane
+39c7b69584fa30179b2476dbc45aa2db086a0e239b1f5c22564beb0f798f5220  bin/lab-publication-verify
+4e076a210a1b8ba5fc39457373c0cbc7ae115cc954cb08fbc6740daff269afcf  bin/node-agent
+4c89da26a9d62d0e95a1d1a5f8d71ecce5a5385f6d87003560d1731cd080e3be  bin/vmctl
+
+.....................................
+----------------------------------------------------------------------
+Ran 37 tests in 0.017s
+
+OK
+

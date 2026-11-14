@@ -1,0 +1,13 @@
+MainPID=0
+Id=agents-cloud-node.service
+LoadState=not-found
+ActiveState=inactive
+
+MainPID=0
+Id=agents-cloud-helper.service
+LoadState=not-found
+ActiveState=inactive
+active
+active
+700 0 0
+
