@@ -1,4 +1,8 @@
 import copy
+import contextlib
+import io
+import sys
+import service_split_smoke as smoke
 import json
 from pathlib import Path
 import tempfile
@@ -53,5 +57,24 @@ class BoundaryTests(unittest.TestCase):
         for response in ('MainPID=124\nNRestarts=1\n','MainPID=123\nNRestarts=2\n'):
             with mock.patch.object(f.subprocess,'check_output',return_value=response):
                 with self.assertRaises(RuntimeError):probe.verify_restart_count()
+
+class ArgumentTests(unittest.TestCase):
+    valid=['--checkpoint-resume-ack','--managed-checkpoint','--runtime-install-policy','--linux-product-candidate','--snapshot-initrd']
+
+    def invoke(self, arguments):
+        with mock.patch.object(sys,'argv',['service_split_smoke.py',*arguments]), mock.patch.object(smoke.os,'geteuid',return_value=0), mock.patch.object(smoke.socket,'gethostname',return_value='not-the-lab'), mock.patch.object(smoke.os,'open',side_effect=AssertionError('filesystem action before host guard')), contextlib.redirect_stderr(io.StringIO()):
+            smoke.main()
+
+    def test_valid_mode_reaches_host_guard_without_filesystem_actions(self):
+        with self.assertRaisesRegex(RuntimeError,'Wrong host or user'):
+            self.invoke(self.valid)
+
+    def test_missing_prerequisites_and_mixed_faults_refused(self):
+        for flag in ('--managed-checkpoint','--runtime-install-policy','--linux-product-candidate','--snapshot-initrd'):
+            with self.subTest(missing=flag), self.assertRaises(SystemExit):
+                self.invoke([x for x in self.valid if x!=flag])
+        for flag in ('--terminal-node-crash','--paired-snapshots','--file-stream','--node-memory-pressure'):
+            with self.subTest(extra=flag), self.assertRaises(SystemExit):
+                self.invoke(self.valid+[flag])
 
 if __name__=='__main__':unittest.main()
