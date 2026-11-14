@@ -20,7 +20,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 )
 
-func publicationRestoreFixture(t *testing.T) (machines.Command, *publicationTestBackend) {
+func publicationRestoreFixture(t *testing.T, version2 ...bool) (machines.Command, *publicationTestBackend) {
 	t.Helper()
 	command := testAssignedCommand()
 	_, snapshot := nodeSnapshotFixture()
@@ -40,6 +40,15 @@ func publicationRestoreFixture(t *testing.T) (machines.Command, *publicationTest
 		t.Fatal(err)
 	}
 	source.PublicationManifestSHA256 = p.ManifestSHA256
+	if len(version2) > 0 && version2[0] {
+		source.PublicationFormat = nodeV2Format()
+		backend.objects = map[string][]byte{}
+		v, e := engine.PublishV2(context.Background(), source.SourceSpec(), source.PublicationID, source.PublicationFormat.EncoderProfile, bytes.NewReader([]byte("root")), bytes.NewReader([]byte("data")))
+		if e != nil {
+			t.Fatal(e)
+		}
+		source.PublicationManifestSHA256 = v.ManifestSHA256
+	}
 	command.Version = 4
 	command.Action = "machine.restore.publication"
 	command.RestoreProjectID = m.Command.ProjectID
@@ -95,9 +104,10 @@ func (w *publicationRestoreTestWriter) WriteAt(p []byte, off int64) (int, error)
 	return copy(w.raw[off:], p), nil
 }
 func TestPublicationRestorePinnedImportRecoveryAndStartGate(t *testing.T) {
-	for _, phase := range []string{"success", "seal_reply", "begin_reply", "wrong_manifest", "backend_mismatch", "bad_grant"} {
+	for _, phase := range []string{"success", "seal_reply", "begin_reply", "wrong_manifest", "backend_mismatch", "bad_grant", "success_v2", "seal_reply_v2", "begin_reply_v2", "wrong_manifest_v2", "backend_mismatch_v2", "bad_grant_v2"} {
 		t.Run(phase, func(t *testing.T) {
-			command, backend := publicationRestoreFixture(t)
+			command, backend := publicationRestoreFixture(t, strings.HasSuffix(phase, "_v2"))
+			phase = strings.TrimSuffix(phase, "_v2")
 			if phase == "wrong_manifest" {
 				command.PublicationRestore.PublicationManifestSHA256 = strings.Repeat("0", 64)
 			}
@@ -335,6 +345,38 @@ func TestPublicationRestoreWorkerDoesNotHoldClientMutexAndJoinsCancellation(t *t
 }
 func TestPublicationRestoreColdRestartNeverImports(t *testing.T) {
 	command, _ := publicationRestoreFixture(t)
+	previous := command.OperationID
+	hash := command.SHA256()
+	command.Version = 2
+	command.Action = "machine.start"
+	command.Generation = 2
+	command.OperationID = strings.Repeat("6", 32)
+	command.PreviousOperationID = previous
+	command.PreviousCommandSHA256 = hash
+	command.DiskOwnerOperationID = previous
+	if !command.Valid() {
+		t.Fatal("invalid cold restart fixture")
+	}
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("cold restart imported publication")
+		http.Error(w, "bad", 400)
+	}))
+	c := open()
+	defer c.Close()
+	seedPublicationRestore(t, c, command)
+	c.mu.Lock()
+	c.cfg.PublicationReconciliation = true
+	c.mu.Unlock()
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := c.publicationRestorePrepared(command); err != nil || !ready {
+		t.Fatal("cold restart gated on publication import", err)
+	}
+}
+
+func TestPublicationRestoreColdRestartV2NeverImports(t *testing.T) {
+	command, _ := publicationRestoreFixture(t, true)
 	previous := command.OperationID
 	hash := command.SHA256()
 	command.Version = 2

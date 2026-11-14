@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	goruntime "runtime"
 	"sort"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 )
 
@@ -189,6 +191,11 @@ func (c *Client) flushPublicationSuccess(ctx context.Context, s publicationState
 	return c.savePublication(s)
 }
 func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings publicationBackendSettings, runtime PublicationRuntime, socket string) error {
+	release, gateErr := c.acquirePublicationTransfer(ctx)
+	if gateErr != nil {
+		return gateErr
+	}
+	defer release()
 	if settings.Open == nil || !publicationBackendMatches(settings.Identity, s.Command) {
 		return errors.New("publication backend unavailable or changed; identity retained")
 	}
@@ -206,16 +213,19 @@ func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings
 	command := s.Command
 	// Verify the same manifest after ambiguity before re-reading source. Metadata
 	// alone never establishes completion; Verify checks every referenced byte.
-	published, e := engine.Lookup(ctx, command.Source, command.PublicationID)
+	published, e := engine.LookupVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
 	if e == nil {
 		if s.Prepared == nil {
 			return errors.New("existing publication lacks prepared source reference")
 		}
-		published, e = engine.Verify(ctx, command.Source, command.PublicationID)
+		published, e = engine.VerifyVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
 		if e != nil {
 			return errors.New("existing publication failed byte verification; identity retained")
 		}
 	} else if errors.Is(e, snapshotpublication.ErrNotFound) {
+		if !publicationEncoderCompatible(command, goruntime.Version()) {
+			return errors.New("publication encoder unavailable; immutable intent and holds retained")
+		}
 		if !settings.Identity.Enabled {
 			return errors.New("publication backend disabled; no new writes")
 		}
@@ -250,7 +260,15 @@ func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings
 		if readerErr != nil {
 			return readerErr
 		}
-		published, e = engine.Publish(ctx, command.Source, command.PublicationID, root, data)
+		if command.PublicationFormat == nil {
+			value, err := engine.Publish(ctx, command.Source, command.PublicationID, root, data)
+			e = err
+			published.ManifestSHA256 = value.ManifestSHA256
+		} else {
+			value, err := engine.PublishV2(ctx, command.Source, command.PublicationID, command.PublicationFormat.EncoderProfile, root, data)
+			e = err
+			published.ManifestSHA256 = value.ManifestSHA256
+		}
 	}
 	if e != nil {
 		return errors.New("publication bytes not verified; intent and charges retained")
@@ -350,4 +368,13 @@ func (c *Client) RunPublicationWorker(ctx context.Context, onError func()) {
 		case <-timer.C:
 		}
 	}
+}
+
+// Encoder compatibility gates new source work only. Historical command validity,
+// manifest verification and terminal cleanup must survive an encoder upgrade.
+func publicationEncoderCompatible(command hostruntime.ExportCommand, toolchain string) bool {
+	if command.PublicationFormat == nil {
+		return command.Version == 1
+	}
+	return command.Version == 2 && command.PublicationFormat.Valid() && command.PublicationFormat.EncoderProfile == snapshotexport.EncoderProfileV2 && toolchain == "go1.27.3"
 }

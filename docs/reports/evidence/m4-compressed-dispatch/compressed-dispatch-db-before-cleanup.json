@@ -1,0 +1,33 @@
+{
+  "container": "agents-cloud-compressed-dispatch-4da9e7c9b404",
+  "state": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 704324,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-14T03:13:03.81040125Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "memory_limit_bytes": 805306368,
+  "nano_cpus": 2000000000,
+  "tmpfs": {
+    "/var/lib/postgresql/data": "rw,nosuid,size=512m"
+  },
+  "test_schemas_remaining": [],
+  "configuration": [
+    "postgres",
+    "-c",
+    "shared_buffers=32MB",
+    "-c",
+    "max_wal_size=64MB",
+    "-c",
+    "min_wal_size=32MB",
+    "-c",
+    "checkpoint_timeout=30s"
+  ]
+}

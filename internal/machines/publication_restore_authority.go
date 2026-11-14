@@ -41,6 +41,9 @@ func publicationRestoreIssuer(ctx context.Context, tx *sql.Tx, c Command) error 
 // Called only after quota and authenticated target-node locks. It does not depend
 // on the source node, its current generation, or a surviving local snapshot pair.
 func publicationRestoreAuthority(ctx context.Context, tx *sql.Tx, c Command) error {
+	if e := publicationFormatAdmission(c.PublicationRestore.PublicationFormat); e != nil {
+		return e
+	}
 	var operationState string
 	var revision int64
 	if e := tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR SHARE`, c.OperationID).Scan(&operationState, &revision); e != nil {
@@ -65,7 +68,7 @@ func publicationRestoreAuthority(ctx context.Context, tx *sql.Tx, c Command) err
 		return e
 	}
 	source := c.PublicationRestore
-	if p.Source != source.SourceSpec() || p.Backend.ID != source.BackendID || p.Backend.ConfigSHA256 != source.BackendConfigSHA256 || p.Backend.Scope != source.BackendScope {
+	if !samePublicationFormat(p.PublicationFormat, source.PublicationFormat) || p.Source != source.SourceSpec() || p.Backend.ID != source.BackendID || p.Backend.ConfigSHA256 != source.BackendConfigSHA256 || p.Backend.Scope != source.BackendScope {
 		return ErrConflict
 	}
 	export, e := loadPublicationCommand(ctx, tx, p)
