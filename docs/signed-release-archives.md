@@ -1,6 +1,6 @@
 # Signed release archives and trust bootstrap
 
-Status: implementation in progress. This contract describes the agreed first M1-03 distribution slice; no build reproducibility, extraction, installation or runtime qualification result is claimed yet. Container/Compose delivery, control-plane deployment, upgrades, rollback and uninstall remain separate required work.
+Status: bounded signed-archive/bootstrap and fresh service installation accepted; see the [validation report](reports/m1-signed-release-archives-2026-11-14.md). This is not Ready/KVM runtime qualification. Container/Compose delivery, control-plane deployment, upgrades, rollback and uninstall remain separate required work.
 
 ## Trust boundary
 
@@ -24,7 +24,7 @@ Verification authenticates the manifest and archive before publishing extracted 
 
 For a selected version, the fixed output basenames are `agents-cloud-<vSemVer>-linux-amd64.tar.gz`, the same base plus `.manifest.json`, `.manifest.sig`, and `.vmctl`. The `.manifest.sig` is raw 64-byte signature data; `.vmctl` is byte-identical to archive entry `bin/vmctl`. The key ID is SHA-256 of the Ed25519 public key's PKIX DER representation.
 
-The producer accepts `--repository`, `--output`, `--version`, `--signing-key-file` and optional `--go`. It requires a new private output directory outside the checkout and clean tracked/untracked Git state before and after building. Four Linux amd64 binaries use CGO disabled, trimpath, disabled VCS embedding and an empty build ID. These inputs describe intended deterministic construction; repeated-build evidence is still required.
+The producer accepts `--repository`, `--output`, `--version`, `--signing-key-file` and optional `--go`. It requires a new private output directory outside the checkout and clean tracked/untracked Git state before and after building. Four Linux amd64 binaries use CGO disabled, trimpath, disabled VCS embedding and an empty build ID. These inputs describe intended deterministic construction; repeated-build equality was observed for the exact final lab inputs; broader reproducibility is not claimed.
 
 ## Operator sequence
 
@@ -60,8 +60,17 @@ Use `scripts/release/verify-bootstrap.py` only from independently reviewed/trust
 python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap.py --openssl /usr/bin/openssl --trusted-key /PROTECTED/publisher.pem --manifest /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.json --signature /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.sig --companion /PROTECTED/agents-cloud-v1.2.3-linux-amd64.vmctl --version v1.2.3
 ```
 
-The helper never executes the companion. It checks Ed25519 PKIX DER/key ID, authenticates the exact domain-prefixed manifest with OpenSSL before parsing, and checks the signed product/version/target and `bin/vmctl` size/hash. Its limited parser is not a replacement for the full archive verifier. Local unit checks mock the OpenSSL invocation; actual OpenSSL interoperability remains a lab acceptance gate.
+The helper never executes the companion. It checks Ed25519 PKIX DER/key ID, authenticates the exact domain-prefixed manifest with OpenSSL before parsing, and checks the signed product/version/target and `bin/vmctl` size/hash. Its limited parser is not a replacement for the full archive verifier. Local unit checks mock the OpenSSL invocation; actual OpenSSL interoperability subsequently passed in the recorded lab qualification.
 
 Every input path must be absolute and canonical, with no symlink components. All parent directories must be root/current-user owned and not group/world writable; files must be singly linked regular no-follow inputs with the same ownership/write restrictions. Thus `/tmp` and `/private/tmp` are not acceptable protected input/extraction parents. The signing builder also rejects ignored files and assume-unchanged/skip-worktree index entries; use a clean isolated checkout and explicit Go 1.27.3 executable with local toolchain selection.
 
 Verification does not defend against a malicious concurrent process with the same effective user or root replacing files after verification. Keep the companion and trusted key in the protected directory until execution, and do not treat the emitted path as an immutable file descriptor or a guarantee about a later reread.
+
+After independently authenticating the companion, the current CLI flags are:
+
+```text
+/PROTECTED/agents-cloud-v1.2.3-linux-amd64.vmctl release verify --manifest /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.json --signature /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.sig --archive /PROTECTED/agents-cloud-v1.2.3-linux-amd64.tar.gz --trusted-key /PROTECTED/publisher.pem --version v1.2.3 --os linux --arch amd64
+/PROTECTED/agents-cloud-v1.2.3-linux-amd64.vmctl release extract --manifest /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.json --signature /PROTECTED/agents-cloud-v1.2.3-linux-amd64.manifest.sig --archive /PROTECTED/agents-cloud-v1.2.3-linux-amd64.tar.gz --trusted-key /PROTECTED/publisher.pem --version v1.2.3 --os linux --arch amd64 --destination /PROTECTED/new-release
+```
+
+These are intended command forms, not recorded installation results. The destination must not exist. Container/Compose packaging is the next substantive queue before OIDC and managed suspend/resume.

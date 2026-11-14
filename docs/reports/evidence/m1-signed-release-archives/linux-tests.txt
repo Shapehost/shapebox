@@ -1,0 +1,8 @@
+ok  	github.com/ccycv/agents-cloud/internal/release	1.215s
+ok  	github.com/ccycv/agents-cloud/internal/releasebuild	1.068s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.028s
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.002s
+
+OK

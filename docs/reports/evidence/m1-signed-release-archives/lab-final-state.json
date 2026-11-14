@@ -1,0 +1,11 @@
+{
+  "source_commit": "4cc08e4a5ae952c91c5630c04be9319d68a5ec3a",
+  "source_clean": true,
+  "artifact_hashes_preserved": true,
+  "test_signing_private_keys_absent": true,
+  "temporary_test_worktree_absent": true,
+  "forwarding": "0",
+  "namespaces": "",
+  "node_state": "inactive",
+  "helper_state": "inactive"
+}

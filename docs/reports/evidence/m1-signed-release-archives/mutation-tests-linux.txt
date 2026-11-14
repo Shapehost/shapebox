@@ -1,0 +1,5 @@
+ok  	github.com/ccycv/agents-cloud/internal/release	1.056s
+ 
+{"test_file_sha256": "f40526e66cfdd07007e6a2e7846ff86329d75108719a8cf343476a09e7b3c0d9", "test_source_commit": "78f88398cba54ee2bcb1558781c015c55452bab8", "original_source_preserved": true, "temporary_test_worktree_removed": true}
+
+Preparing worktree (detached HEAD ccd0e21)

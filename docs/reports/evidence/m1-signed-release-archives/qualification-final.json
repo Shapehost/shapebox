@@ -1,0 +1,142 @@
+{
+  "source_commit": "4cc08e4a5ae952c91c5630c04be9319d68a5ec3a",
+  "version": "v0.0.0-lab+signed.2",
+  "production_key": false,
+  "builds": [
+    {
+      "seconds": 2.201,
+      "result": {
+        "Archive": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-c/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.tar.gz",
+        "Manifest": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-c/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.manifest.json",
+        "Signature": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-c/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.manifest.sig",
+        "Companion": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-c/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.vmctl"
+      }
+    },
+    {
+      "seconds": 1.855,
+      "result": {
+        "Archive": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-d/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.tar.gz",
+        "Manifest": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-d/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.manifest.json",
+        "Signature": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-d/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.manifest.sig",
+        "Companion": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-d/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.vmctl"
+      }
+    }
+  ],
+  "sha256": {
+    "Archive": "92dd3ac58100c7a43e5f19726902af229f885861328b8d6f317142b29c5a2a18",
+    "Manifest": "1774f4d50256548572ddaa5b13e16010d62c54bff9a32933540ffe4079d1f263",
+    "Signature": "eadeff9625c8e0e0454ae7726ef6ff1d17a50b849ba9644932dafbda8caa88c3",
+    "Companion": "430c73f2ebabd9118b1c8253b95e8dea1fd6738d53fba4bdbcbb83d683ede8f8"
+  },
+  "identical_builds": true,
+  "bootstrap": {
+    "companion": "/opt/agents-cloud-lab/signed-release-048fd652aa0a/build-c/agents-cloud-v0.0.0-lab+signed.2-linux-amd64.vmctl",
+    "executed": false,
+    "sha256": "430c73f2ebabd9118b1c8253b95e8dea1fd6738d53fba4bdbcbb83d683ede8f8",
+    "size": 19113470,
+    "verified": true,
+    "version": "v0.0.0-lab+signed.2"
+  },
+  "verify": {
+    "operation": "verify",
+    "manifest": {
+      "format": 1,
+      "product": "agents-cloud",
+      "version": "v0.0.0-lab+signed.2",
+      "source_commit": "4cc08e4a5ae952c91c5630c04be9319d68a5ec3a",
+      "go_version": "go1.27.3",
+      "os": "linux",
+      "arch": "amd64",
+      "key_id": "8d13891b0daa5fe068d4c25b4aabc2fc8c2e204a5c43a57d90b61323d6437893",
+      "archive": {
+        "name": "agents-cloud-v0.0.0-lab+signed.2-linux-amd64.tar.gz",
+        "size": 34838578,
+        "sha256": "92dd3ac58100c7a43e5f19726902af229f885861328b8d6f317142b29c5a2a18"
+      },
+      "files": [
+        {
+          "path": "bin/control-plane",
+          "size": 22381157,
+          "sha256": "181f9b49578be057bd2aca62373d9be040f7f6daf41cb0bdccf901115f2d3b86",
+          "mode": 493
+        },
+        {
+          "path": "bin/guest-agent",
+          "size": 6587513,
+          "sha256": "95b789ab40b8ffc72246a4b8b00622e63e3e3898be7a1215c0286303f42954a5",
+          "mode": 493
+        },
+        {
+          "path": "bin/node-agent",
+          "size": 19026737,
+          "sha256": "ddb8a8e5db8b3ae8746c24356af0b9662b54547d912109ca7615c66044f8c336",
+          "mode": 493
+        },
+        {
+          "path": "bin/vmctl",
+          "size": 19113470,
+          "sha256": "430c73f2ebabd9118b1c8253b95e8dea1fd6738d53fba4bdbcbb83d683ede8f8",
+          "mode": 493
+        }
+      ]
+    }
+  },
+  "extract": {
+    "operation": "extract",
+    "manifest": {
+      "format": 1,
+      "product": "agents-cloud",
+      "version": "v0.0.0-lab+signed.2",
+      "source_commit": "4cc08e4a5ae952c91c5630c04be9319d68a5ec3a",
+      "go_version": "go1.27.3",
+      "os": "linux",
+      "arch": "amd64",
+      "key_id": "8d13891b0daa5fe068d4c25b4aabc2fc8c2e204a5c43a57d90b61323d6437893",
+      "archive": {
+        "name": "agents-cloud-v0.0.0-lab+signed.2-linux-amd64.tar.gz",
+        "size": 34838578,
+        "sha256": "92dd3ac58100c7a43e5f19726902af229f885861328b8d6f317142b29c5a2a18"
+      },
+      "files": [
+        {
+          "path": "bin/control-plane",
+          "size": 22381157,
+          "sha256": "181f9b49578be057bd2aca62373d9be040f7f6daf41cb0bdccf901115f2d3b86",
+          "mode": 493
+        },
+        {
+          "path": "bin/guest-agent",
+          "size": 6587513,
+          "sha256": "95b789ab40b8ffc72246a4b8b00622e63e3e3898be7a1215c0286303f42954a5",
+          "mode": 493
+        },
+        {
+          "path": "bin/node-agent",
+          "size": 19026737,
+          "sha256": "ddb8a8e5db8b3ae8746c24356af0b9662b54547d912109ca7615c66044f8c336",
+          "mode": 493
+        },
+        {
+          "path": "bin/vmctl",
+          "size": 19113470,
+          "sha256": "430c73f2ebabd9118b1c8253b95e8dea1fd6738d53fba4bdbcbb83d683ede8f8",
+          "mode": 493
+        }
+      ]
+    }
+  },
+  "extracted_binaries": {
+    "control-plane": "181f9b49578be057bd2aca62373d9be040f7f6daf41cb0bdccf901115f2d3b86",
+    "node-agent": "ddb8a8e5db8b3ae8746c24356af0b9662b54547d912109ca7615c66044f8c336",
+    "guest-agent": "95b789ab40b8ffc72246a4b8b00622e63e3e3898be7a1215c0286303f42954a5",
+    "vmctl": "430c73f2ebabd9118b1c8253b95e8dea1fd6738d53fba4bdbcbb83d683ede8f8"
+  },
+  "negative_checks": {
+    "collision": true,
+    "wrong-version": true,
+    "wrong-target": true,
+    "wrong-key": true,
+    "bootstrap-wrong-key": true,
+    "tampered-archive": true
+  }
+}
