@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"reflect"
 )
 
 // Metadata frames are strict JSON with a length checked before allocation.
@@ -39,11 +40,19 @@ func ReadMetadata(r io.Reader, value any) error {
 	if len(bytes.TrimSpace(b)) == 0 || bytes.TrimSpace(b)[0] != '{' {
 		return ErrInvalid
 	}
-	decoder := json.NewDecoder(bytes.NewReader(b))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(value) != nil || decoder.Decode(new(any)) != io.EOF {
+	destination := reflect.ValueOf(value)
+	if destination.Kind() != reflect.Pointer || destination.IsNil() || !destination.Elem().CanSet() {
 		return ErrInvalid
 	}
+	fresh := reflect.New(destination.Elem().Type())
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(fresh.Interface()) != nil || decoder.Decode(new(any)) != io.EOF {
+		return ErrInvalid
+	}
+	// Optional fields omitted by the sender must not retain a previous frame's
+	// authority or state. Invalid frames leave the destination untouched.
+	destination.Elem().Set(fresh.Elem())
 	return nil
 }
 func writeAll(w io.Writer, b []byte) error {
@@ -121,6 +130,11 @@ func ReceivePayload(destination io.Writer, r io.Reader, descriptor Descriptor) e
 	for {
 		var header [12]byte
 		if _, err := io.ReadFull(r, header[:]); err != nil {
+			if err == io.EOF {
+				// EOF is not a verified terminal frame. In particular, forwarding
+				// it through io.Pipe must not convert failure to clean EOF.
+				return io.ErrUnexpectedEOF
+			}
 			return err
 		}
 		sequence := binary.BigEndian.Uint64(header[:8])

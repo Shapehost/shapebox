@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/ccycv/agents-cloud/internal/guestdesktopbridge"
+	"github.com/ccycv/agents-cloud/internal/guestfilestreambridge"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 )
 
@@ -18,7 +19,21 @@ func main() {
 	port := flag.Uint("port", 1024, "guest vsock control port")
 	shutdown := flag.Bool("firecracker-shutdown", false, "enable bounded shutdown for a qualified systemd guest")
 	desktop := flag.Bool("desktop", false, "run the fixed supervised guest desktop service")
+	fileStream := flag.Bool("file-stream", false, "run the fixed guest file streaming service")
 	flag.Parse()
+	if *fileStream {
+		if *desktop || *shutdown || *port != 1024 {
+			fmt.Fprintln(os.Stderr, "incompatible file streaming options")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := guestfilestreambridge.Run(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "guest file streaming unavailable")
+			os.Exit(1)
+		}
+		return
+	}
 	if *desktop {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()

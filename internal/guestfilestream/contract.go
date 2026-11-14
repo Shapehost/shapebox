@@ -138,3 +138,45 @@ type Status struct {
 	Descriptor *Descriptor `json:"descriptor,omitempty"`
 	Receipt    *Receipt    `json:"receipt,omitempty"`
 }
+
+// ValidFor binds compact control replies, including the expected PUT descriptor
+// in reserved state (which does not claim bytes have arrived).
+func (s Status) ValidFor(c Command) bool {
+	h, e := c.SHA256()
+	other, x := s.Command.SHA256()
+	if e != nil || x != nil || h != other {
+		return false
+	}
+	if s.Descriptor != nil && !s.Descriptor.ValidFor(c) {
+		return false
+	}
+	if s.Receipt != nil {
+		if !s.Receipt.ValidFor(c) {
+			return false
+		}
+		if s.Descriptor != nil {
+			dh, _ := s.Descriptor.SHA256()
+			if s.Receipt.DescriptorSHA256 != dh {
+				return false
+			}
+		} else if s.Receipt.DescriptorSHA256 != "" {
+			return false
+		}
+	}
+	switch s.State {
+	case "absent", "intent", "allocated", "uncertain", "releasing":
+		return s.Receipt == nil
+	case "reserved":
+		return c.Action == ActionPut && s.Descriptor != nil && s.Receipt == nil
+	case "prepared":
+		return s.Descriptor != nil && s.Receipt == nil
+	case "committed":
+		return c.Action == ActionPut && s.Descriptor != nil && s.Receipt != nil && s.Receipt.State == s.State
+	case "streamed":
+		return c.Action == ActionGet && s.Descriptor != nil && s.Receipt != nil && s.Receipt.State == s.State
+	case "released":
+		return s.Receipt != nil && s.Receipt.State == s.State
+	default:
+		return false
+	}
+}

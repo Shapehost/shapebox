@@ -181,3 +181,37 @@ func TestWireTerminalPreservesReceiptAndRejectsDuplicateChunk(t *testing.T) {
 		t.Fatalf("duplicate offset: %v", err)
 	}
 }
+
+func TestReadMetadataReplacesOptionalFieldsAtomically(t *testing.T) {
+	type message struct {
+		Value    int    `json:"value"`
+		Optional string `json:"optional,omitempty"`
+	}
+	old := message{Value: 1, Optional: "previous-authority"}
+	var wire bytes.Buffer
+	if err := WriteMetadata(&wire, message{Value: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReadMetadata(&wire, &old); err != nil || old.Value != 2 || old.Optional != "" {
+		t.Fatalf("stale field: %+v %v", old, err)
+	}
+	if err := WriteMetadata(&wire, map[string]any{"value": 3, "unknown": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReadMetadata(&wire, &old); err == nil || old.Value != 2 {
+		t.Fatalf("invalid frame mutated output: %+v %v", old, err)
+	}
+}
+
+func TestWireMissingTerminalIsNotCleanEOF(t *testing.T) {
+	data := []byte("complete bytes are not complete protocol")
+	d := wireDescriptor(data)
+	var wire bytes.Buffer
+	if err := SendPayload(&wire, bytes.NewReader(data), d); err != nil {
+		t.Fatal(err)
+	}
+	raw := wire.Bytes()
+	if err := ReceivePayload(io.Discard, bytes.NewReader(raw[:len(raw)-12]), d); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("missing terminal: %v", err)
+	}
+}

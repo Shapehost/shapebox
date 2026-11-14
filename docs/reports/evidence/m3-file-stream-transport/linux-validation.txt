@@ -1,0 +1,13 @@
+ok  	github.com/ccycv/agents-cloud/internal/guestfilestreambridge	1.199s
+ok  	github.com/ccycv/agents-cloud/internal/guestfilestream	2.325s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.158s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	4.970s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.118s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	1.019s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.100s
+ok  	github.com/ccycv/agents-cloud/internal/machines	41.476s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	27.535s
+ok  	github.com/ccycv/agents-cloud/migrations	22.767s
+vet passed
+
+stat /opt/agents-cloud-lab/file-stream-runtime-8fee7ca8e6e6/cmd/node-helper: directory not found

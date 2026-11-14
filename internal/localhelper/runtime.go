@@ -68,6 +68,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, fileStreamPrefix) {
+		h.serveFileStream(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, desktopPrefix) {
 		h.serveDesktop(w, r)
 		return
