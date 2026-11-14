@@ -12,7 +12,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		return false
 	}
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
-	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume")
+	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume" || p[3] == "checkpoint-delete")
 	catalog := (len(p) == 3 || len(p) == 4) && p[0] != "" && p[1] == "checkpoints" && p[2] != ""
 	if !machine && !catalog {
 		return false
@@ -47,6 +47,8 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		}
 		if p[3] == "suspend" {
 			v, replay, e = h.machines.Suspend(r.Context(), actor, p[0], p[2], in.Key)
+		} else if p[3] == "checkpoint-delete" {
+			v, replay, e = h.machines.DeleteCheckpointMachine(r.Context(), actor, p[0], p[2], in.Key)
 		} else {
 			v, replay, e = h.machines.Resume(r.Context(), actor, p[0], p[2], in.Key)
 		}
@@ -71,7 +73,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -124,6 +126,13 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			} else {
 				writeJSON(w, 200, map[string]any{"grant": g})
 			}
+		case "/v1/nodes/checkpoints/cleanup-authorize":
+			g, e := h.machines.AuthorizeCheckpointCleanup(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"grant": g})
+			}
 		case "/v1/nodes/checkpoints/resume-authorize":
 			g, e := h.machines.AuthorizeResume(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
 			if e != nil {
@@ -150,6 +159,12 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			return true
 		}
 		v, replay, e = h.machines.CompleteSuspend(r.Context(), leaf, in)
+	case "/v1/nodes/checkpoints/cleanup-complete":
+		var in hostruntime.CheckpointCleanupResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CompleteCheckpointCleanup(r.Context(), leaf, in)
 	case "/v1/nodes/checkpoints/resume-complete":
 		var in hostruntime.ResumeResult
 		if !decodeFile(w, r, &in) {

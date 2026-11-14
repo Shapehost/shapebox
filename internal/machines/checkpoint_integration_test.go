@@ -215,3 +215,67 @@ func TestManagedCheckpointRefreshRequiresCurrentAuthority(t *testing.T) {
 		t.Fatal("drift freed hold", e)
 	}
 }
+
+func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
+	s, db, ctx, cert, c, template := execStoreFixture(t)
+	peer, _, e := s.Create(ctx, "operator", execProject, "unrelated", template.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	r, _, e := s.Suspend(ctx, "operator", execProject, c.MachineID, "cleanup-source")
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := strings.Repeat("e", 64)
+	compat := checkpoint.Compatibility{Architecture: "amd64", HostID: "lab", HostBootID: "01234567-89ab-cdef-0123-456789abcdee", HostKernel: "6.8", CPUFingerprintSHA256: h, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}
+	discovery := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: r.Discovery, RequestSHA256: r.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: r.Discovery.Source.ProfileSHA256, GuestBootID: r.Discovery.Source.GuestBootID, ObservedAt: r.Discovery.IssuedAt}
+	r, _, e = s.CompleteCheckpointDiscovery(ctx, cert, discovery)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sc := *r.SuspendCommand
+	now := sc.IssuedAt
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: now, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
+	suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
+	if _, _, e = s.CompleteSuspend(ctx, cert, suspended); e != nil {
+		t.Fatal(e)
+	}
+	r, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, c.MachineID, "delete-checkpoint")
+	if e != nil {
+		t.Fatal(e)
+	}
+	same, replay, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, c.MachineID, "delete-checkpoint")
+	if e != nil || !replay || same.CleanupCommand.SHA256() != r.CleanupCommand.SHA256() {
+		t.Fatal("delete admission replay", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp()`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeCheckpointCleanup(ctx, cert, r.ID, r.CleanupCommand.SHA256()); e != nil {
+		t.Fatal("historical cleanup policy drift", e)
+	}
+	cc := *r.CleanupCommand
+	receipt := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}, CompletedAt: now, ArtifactsRemoved: true}
+	bad := receipt
+	bad.Command.Checkpoints = append([]hostruntime.CheckpointPin{}, cc.Checkpoints...)
+	bad.Command.Checkpoints[0].ManifestSHA256 = strings.Repeat("f", 64)
+	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, bad); !errors.Is(e, ErrConflict) {
+		t.Fatal("wrong pin cleanup", e)
+	}
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, r.ID).Scan(&held); e != nil || !held {
+		t.Fatal("bad receipt freed hold", e)
+	}
+	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
+		t.Fatal(e)
+	}
+	if _, replay, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil || !replay {
+		t.Fatal("lost cleanup reply replay", e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NOT NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, r.ID).Scan(&held); e != nil || !held {
+		t.Fatal("checkpoint hold retained", e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, peer.ID).Scan(&held); e != nil || !held {
+		t.Fatal("unrelated hold released", e)
+	}
+}

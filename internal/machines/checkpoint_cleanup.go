@@ -1,0 +1,221 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"time"
+)
+
+func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+	var empty CheckpointOperation
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	hash := sha256.Sum256(raw)
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-delete:"+project+":"+key); e != nil {
+		return empty, false, e
+	}
+	var op string
+	var previous []byte
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM operations WHERE project_id=$1 AND action='machine.checkpoint.delete' AND idempotency_key=$2`, project, key).Scan(&op, &previous)
+	if e == nil {
+		if !bytes.Equal(previous, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE cleanup_operation_id=$1`, op))
+		if e != nil {
+			return empty, false, e
+		}
+		return r, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	var pool, node string
+	if e = tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&pool); e != nil {
+		return empty, false, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
+		return empty, false, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+		return empty, false, e
+	}
+	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, machine))
+	if e != nil {
+		return empty, false, e
+	}
+	if (m.ObservedState != "stopped" && m.ObservedState != "suspended") || (m.DesiredState != "stopped" && m.DesiredState != "suspended") {
+		return empty, false, ErrConflict
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id FOR UPDATE`, machine)
+	if e != nil {
+		return empty, false, e
+	}
+	var pins []hostruntime.CheckpointPin
+	var anchor CheckpointOperation
+	for rows.Next() {
+		r, err := scanCheckpoint(rows)
+		if err != nil {
+			rows.Close()
+			return empty, false, err
+		}
+		if r.State == "retired" {
+			continue
+		}
+		if r.SuspendReceipt == nil || r.State == "discovering" || r.State == "suspending" || r.State == "resuming" || r.State == "cleaning" {
+			rows.Close()
+			return empty, false, ErrConflict
+		}
+		pins = append(pins, hostruntime.CheckpointPin{CheckpointID: r.ID, ManifestSHA256: r.SuspendReceipt.Manifest.SHA256()})
+		if anchor.ID == "" || r.CreatedAt.After(anchor.CreatedAt) {
+			anchor = r
+		}
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return empty, false, e
+	}
+	if len(pins) == 0 {
+		return empty, false, ErrConflict
+	}
+	c, e := loadCommand(ctx, tx, node, m.CurrentOperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	op, e = id()
+	if e != nil {
+		return empty, false, e
+	}
+	cleanup := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: op, MachineID: machine, NodeID: node, NodeGenerationSHA256: c.NodeGeneration, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), DiskOwnerOperationID: anchor.Discovery.Source.DiskOwnerOperationID, ProfileSHA256: anchor.Discovery.Source.ProfileSHA256, Checkpoints: pins}
+	if !cleanup.Valid() {
+		return empty, false, ErrConflict
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.checkpoint.delete',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
+		return empty, false, e
+	}
+	command, _ := json.Marshal(cleanup)
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='cleaning',cleanup_operation_id=$2,cleanup_command=$3 WHERE id=$1`, anchor.ID, op, string(command)); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='deleted',desired_revision=desired_revision+1 WHERE id=$1`, machine); e != nil {
+		return empty, false, e
+	}
+	if e = observationEvent(ctx, tx, op, "operation.requested", 0, command); e != nil {
+		return empty, false, e
+	}
+	anchor.State = "cleaning"
+	anchor.CleanupCommand = &cleanup
+	return anchor, false, tx.Commit()
+}
+func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
+	var empty executiongrant.Grant
+	if s.signer == nil {
+		return empty, ErrNoCapacity
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, e
+	}
+	defer tx.Rollback()
+	r, e := checkpointNode(ctx, tx, leaf, id)
+	if e != nil {
+		return empty, e
+	}
+	if r.CleanupCommand == nil || r.CleanupCommand.SHA256() != hash || (r.State != "cleaning" && r.CleanupReceipt == nil) {
+		return empty, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, e
+	}
+	now = now.UTC()
+	c := r.CleanupCommand
+	g, e := s.signer.SignCheckpoint(executiongrant.CheckpointCleanupScope, hash, c.NodeID, c.NodeGenerationSHA256, c.OperationID, now, now.Add(30*time.Second))
+	if e != nil {
+		return empty, e
+	}
+	return g, tx.Commit()
+}
+func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointCleanupResult) (CheckpointOperation, bool, error) {
+	var empty CheckpointOperation
+	if !input.ValidFor(input.Command) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	var id string
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE cleanup_operation_id=$1`, input.Command.OperationID).Scan(&id); e != nil {
+		return empty, false, e
+	}
+	r, e := checkpointNode(ctx, tx, leaf, id)
+	if e != nil {
+		return empty, false, e
+	}
+	if r.CleanupCommand == nil || !input.ValidFor(*r.CleanupCommand) {
+		return empty, false, ErrConflict
+	}
+	raw, _ := json.Marshal(input)
+	if r.CleanupReceipt != nil {
+		old, _ := json.Marshal(r.CleanupReceipt)
+		if !bytes.Equal(old, raw) {
+			return empty, false, ErrConflict
+		}
+		return r, true, tx.Commit()
+	}
+	if r.State != "cleaning" {
+		return empty, false, ErrConflict
+	}
+	for _, pin := range input.Command.Checkpoints {
+		result, e := tx.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt=$3 WHERE checkpoint_id=$1 AND released_at IS NULL AND EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.id=$1 AND c.machine_id=$2)`, pin.CheckpointID, r.MachineID, string(raw))
+		if e != nil {
+			return empty, false, e
+		}
+		n, e := result.RowsAffected()
+		if e != nil || n != 1 {
+			return empty, false, ErrConflict
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='retired' WHERE id=$1`, pin.CheckpointID); e != nil {
+			return empty, false, e
+		}
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=$2 WHERE id=$1`, id, string(raw)); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=COALESCE(compute_released_at,clock_timestamp()),released_at=clock_timestamp() WHERE machine_id=$1 AND released_at IS NULL`, r.MachineID); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1 AND current_operation_id=$2`, r.MachineID, input.Command.StartOperationID); e != nil {
+		return empty, false, e
+	}
+	var revision int64
+	if e = tx.QueryRowContext(ctx, `UPDATE operations SET status='succeeded',revision=revision+1,observed_state=$2 WHERE id=$1 RETURNING revision`, input.Command.OperationID, string(raw)).Scan(&revision); e != nil {
+		return empty, false, e
+	}
+	if e = observationEvent(ctx, tx, input.Command.OperationID, "operation.transitioned", revision, raw); e != nil {
+		return empty, false, e
+	}
+	r.State = "retired"
+	r.CleanupReceipt = &input
+	return r, false, tx.Commit()
+}
