@@ -31,8 +31,19 @@ func TestGenerationMeasurementFreshHashAndPrivateLabels(t *testing.T) {
 	if e := run(); e != nil {
 		t.Fatal(e)
 	}
+	original, e := os.Stat(path)
+	if e != nil {
+		t.Fatal(e)
+	}
 	if e := os.WriteFile(path, []byte("modified bytes"), 0600); e != nil {
 		t.Fatal(e)
+	}
+	if e := os.Chtimes(path, original.ModTime(), original.ModTime()); e != nil {
+		t.Fatal(e)
+	}
+	changed, e := os.Stat(path)
+	if e != nil || changed.Size() != original.Size() || !changed.ModTime().Equal(original.ModTime()) {
+		t.Fatal("same-size restored-timestamp precondition failed", e)
 	}
 	if e := run(); e == nil {
 		t.Fatal("measurement reused old validation")
