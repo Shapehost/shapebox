@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
 	"path/filepath"
@@ -50,7 +51,11 @@ func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
 		t.Fatal("invalid collection fixture")
 	}
 	for n, v := range map[string]any{s.Manifest.CheckpointID + ".collected.json": receipt, s.Manifest.CheckpointID + ".collection-intent.json": map[string]any{"version": 1, "manifest": s.Manifest, "ownership": owner}} {
-		if err := writeExclusive(root, n, v); err != nil {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(root, n), append(raw, '\n'), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,5 +150,30 @@ func TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph(t *testing.T) 
 				t.Fatal("unsafe history accepted")
 			}
 		})
+	}
+}
+
+func TestCheckpointDrainMetadataMaximumExpectedInventory(t *testing.T) {
+	p, _, _, _ := checkpointProjectionFixture(t)
+	dir, err := checkpointDirectory(p.Workspace, "maximum-metadata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := make(map[string]bool, 3072)
+	for i := 0; i < 3072; i++ {
+		name := fmt.Sprintf("%04d.json", i)
+		allowed[name] = true
+		if err = os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = checkpointDrainMetadataInventory(context.Background(), p.Workspace, "maximum-metadata", allowed); err != nil {
+		t.Fatal("maximum canonical inventory rejected", err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "foreign"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkpointDrainMetadataInventory(context.Background(), p.Workspace, "maximum-metadata", allowed); err == nil {
+		t.Fatal("foreign entry accepted at maximum")
 	}
 }

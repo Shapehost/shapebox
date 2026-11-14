@@ -2,7 +2,9 @@ package hostruntime
 
 import (
 	"context"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -63,7 +65,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	for _, pin := range intent.Checkpoints {
 		receipt, done, e := store.ReadCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
 		if e != nil || !done || !receipt.Valid() {
-			return z, ErrRecoveryRequired
+			return z, fmt.Errorf("checkpoint collection proof: %w", ErrRecoveryRequired)
 		}
 		if first.CheckpointID == "" {
 			first = receipt.Manifest
@@ -71,7 +73,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	}
 	graph, err := readCheckpointProjectionBound(ctx, workspace, intent.ProfileSHA256, first.Resources)
 	if err != nil || !checkpointCleanupMatchesProfile(intent, intent.ProfileSHA256, graph) {
-		return z, ErrRecoveryRequired
+		return z, fmt.Errorf("checkpoint inactive lineage: %w", ErrRecoveryRequired)
 	}
 	z = CheckpointDrainHistory{Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
 	for _, s := range graph.suspended {
@@ -132,9 +134,28 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 // Inventory every skipped metadata directory. A valid receipt cannot authorize
 // unrelated files, symlinks, pending staging directories or reintroduced payloads.
 func checkpointDrainMetadataInventory(ctx context.Context, workspace, name string, allowed map[string]bool) error {
-	if err := checkpointCleanupInventory(workspace, name, allowed); err != nil {
+	if len(allowed) > 3072 {
+		return ErrRecoveryRequired
+	}
+	dir := filepath.Join(workspace, name)
+	if err := trusted(dir, true); err != nil {
 		return err
 	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	names, err := f.Readdirnames(len(allowed) + 1)
+	f.Close()
+	if (err != nil && err != io.EOF) || len(names) != len(allowed) {
+		return ErrRecoveryRequired
+	}
+	for _, n := range names {
+		if !allowed[n] {
+			return ErrRecoveryRequired
+		}
+	}
+
 	for file := range allowed {
 		if err := ctx.Err(); err != nil {
 			return err
