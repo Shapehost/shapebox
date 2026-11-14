@@ -82,6 +82,17 @@ func (f *PersistentFleet) LookupPublicationRestore(ctx context.Context, s Public
 	return z, e == nil, e
 }
 func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, error) {
+	return f.beginPublicationRestore(ctx, s, nil)
+}
+
+// The optional boundary observer is per-call and used only by package tests.
+func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s PublicationRestoreSpec, boundary func(string) error) (PublicationImportStatus, error) {
+	observe := func(point string) error {
+		if boundary != nil {
+			return boundary(point)
+		}
+		return nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var z PublicationImportStatus
@@ -131,8 +142,14 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 			return z, e
 		}
 	}
+	if e = observe("route-only"); e != nil {
+		return z, e
+	}
 	m, e := f.publicationImportManager(s)
 	if e != nil {
+		return z, e
+	}
+	if e = observe("workspace-noimport"); e != nil {
 		return z, e
 	}
 	old, e := readPublicationImport(m.p.Workspace)
@@ -161,7 +178,13 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 	if e = publicationAdmissionWrite(m.p.Workspace, "publication-import.json", z); e != nil {
 		return z, e
 	}
+	if e = observe("import-norestore"); e != nil {
+		return z, e
+	}
 	if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+		return z, e
+	}
+	if e = observe("restore-noallocation"); e != nil {
 		return z, e
 	}
 	if e = allocatePublicationPair(ctx, m.p, s); e != nil {

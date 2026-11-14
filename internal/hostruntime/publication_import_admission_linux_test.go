@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,9 @@ import (
 type admissionCrashInput struct {
 	Dir, Name, Boundary string
 	Value               json.RawMessage
+	Profile             *Profile
+	Spec                PublicationRestoreSpec
+	Limits              FleetLimits
 }
 
 const admissionChildEnv = "AGENTS_CLOUD_ADMISSION_TEST_CHILD"
@@ -34,7 +38,7 @@ func TestPublicationAdmissionCrashChild(t *testing.T) {
 	if e = json.Unmarshal(raw, &in); e != nil {
 		t.Fatal(e)
 	}
-	e = publicationAtomicWrite(in.Dir, in.Name, in.Value, func(point string) error {
+	hook := func(point string) error {
 		if point == in.Boundary {
 			os.Stdout.WriteString("admission-boundary\n")
 			for {
@@ -42,7 +46,17 @@ func TestPublicationAdmissionCrashChild(t *testing.T) {
 			}
 		}
 		return nil
-	})
+	}
+	if in.Profile != nil {
+		f, err := NewPersistentFleet(context.Background(), *in.Profile, in.Limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		_, e = f.beginPublicationRestore(context.Background(), in.Spec, hook)
+	} else {
+		e = publicationAtomicWrite(in.Dir, in.Name, in.Value, hook)
+	}
 	t.Fatalf("returned before boundary: %v", e)
 }
 func admissionKillAt(t *testing.T, in admissionCrashInput) {
@@ -79,7 +93,7 @@ func admissionKillAt(t *testing.T, in admissionCrashInput) {
 			_ = command.Wait()
 			t.Fatal("child exited before boundary")
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(120 * time.Second):
 		_ = command.Process.Kill()
 		_ = command.Wait()
 		t.Fatal("child boundary timeout")
@@ -94,7 +108,7 @@ func admissionKillAt(t *testing.T, in admissionCrashInput) {
 func TestPublicationAdmissionSIGKILLAtomicRecords(t *testing.T) {
 	s := publicationTestSpec()
 	values := map[string]any{
-		s.Restore.OperationID + ".json": fleetEntry{Version: 1, Owner: s.Restore.OperationID, OperationID: s.Restore.OperationID, CommandSHA256: s.Restore.CommandSHA256, RuntimeUID: 12345, RuntimeGID: 12345, RestoreManifestSHA256: s.Restore.ManifestSHA256},
+		s.Restore.OperationID + ".json": fleetEntry{Version: 1, Owner: s.Restore.OperationID, OperationID: s.Restore.OperationID, CommandSHA256: s.Restore.CommandSHA256, RuntimeUID: 710000, RuntimeGID: 720000, ProfileSHA256: profileHash(Profile{}), NetworkMode: "isolated_no_nic", RestoreManifestSHA256: s.Restore.ManifestSHA256},
 		"publication-import.json":       PublicationImportStatus{Version: 1, Spec: s, CommandSHA256: s.Restore.CommandSHA256, State: "receiving"},
 		"restore.json":                  snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot},
 	}
