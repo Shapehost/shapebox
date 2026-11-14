@@ -1,0 +1,225 @@
+// Package previewgateway serves authenticated tenant applications on a separate origin.
+package previewgateway
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"strings"
+	"sync"
+	"time"
+)
+
+const CookieName = "__Host-agents-cloud-preview"
+const BootstrapPath = "/_agents/bootstrap"
+const maxBody = 8 << 20
+
+var errUnavailable = errors.New("preview unavailable")
+
+type authority interface {
+	ConsumePreviewTicket(context.Context, string, string) (machines.PreviewSession, error)
+	AttachPreview(context.Context, string, string) (machines.PreviewAttachment, error)
+	CheckPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error)
+	RenewPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error)
+	AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error)
+	ReleasePreviewAttachment(context.Context, string, string, string) error
+}
+type Gateway struct {
+	ctx    context.Context
+	policy previeworigin.Policy
+	store  authority
+	broker *previewrelay.Broker
+	slots  chan struct{}
+}
+
+func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker) (*Gateway, error) {
+	if ctx == nil || p.BaseOrigin() == "" || s == nil || b == nil {
+		return nil, errUnavailable
+	}
+	return &Gateway{ctx, p, s, b, make(chan struct{}, 32)}, nil
+}
+func security(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+}
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	security(w)
+	host, err := g.policy.RequestHost(r.Host)
+	if err != nil || r.TLS == nil || r.URL.IsAbs() || r.RequestURI == "*" {
+		http.Error(w, "invalid preview host", 421)
+		return
+	}
+	origin, _ := g.policy.OriginForHost(host)
+	if r.TLS.ServerName != "" && r.TLS.ServerName != host {
+		http.Error(w, "invalid preview host", 421)
+		return
+	}
+	select {
+	case g.slots <- struct{}{}:
+		defer func() { <-g.slots }()
+	default:
+		http.Error(w, "preview busy", 503)
+		return
+	}
+	if r.URL.Path == BootstrapPath {
+		g.bootstrap(w, r, host)
+		return
+	}
+	if r.Header.Get("Sec-Fetch-Dest") == "serviceworker" || r.Header.Get("Service-Worker") != "" {
+		http.Error(w, "preview service workers disabled", 403)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/_agents/") || r.Method == "CONNECT" || r.Method == "TRACE" {
+		http.Error(w, "invalid preview request", 405)
+		return
+	}
+	if len(r.Header.Values("Origin")) > 1 {
+		http.Error(w, "preview origin refused", 403)
+		return
+	}
+	if len(r.Header.Get("Origin")) > 0 && r.Header.Get("Origin") != origin {
+		http.Error(w, "preview origin refused", 403)
+		return
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); (site != "" && site != "same-origin" && site != "none") || (site == "" && r.Header.Get("Origin") != origin) {
+		http.Error(w, "preview origin refused", 403)
+		return
+	}
+	upgrade := r.Header.Get("Upgrade") != ""
+	if upgrade && (r.Method != "GET" || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || r.Header.Get("Origin") != origin) {
+		http.Error(w, "preview upgrade refused", 403)
+		return
+	}
+	total := len(r.RequestURI) + len(r.Host)
+	for k, v := range r.Header {
+		total += len(k)
+		for _, s := range v {
+			total += len(s)
+		}
+	}
+	if total > 16<<10 || r.ContentLength > maxBody {
+		http.Error(w, "preview request too large", 413)
+		return
+	}
+	cookies := r.CookiesNamed(CookieName)
+	if len(cookies) != 1 {
+		http.Error(w, "preview authorization required", 401)
+		return
+	}
+	token := cookies[0].Value
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(g.ctx, cancel)
+	defer stop()
+	stream, finish, err := g.attach(ctx, cancel, token, host)
+	if err != nil {
+		http.Error(w, "preview unavailable", 409)
+		return
+	}
+	defer finish()
+	r = r.Clone(ctx)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	var dialMu sync.Mutex
+	used := false
+	transport := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, ResponseHeaderTimeout: 10 * time.Second, DialContext: func(context.Context, string, string) (net.Conn, error) {
+		dialMu.Lock()
+		defer dialMu.Unlock()
+		if used {
+			return nil, errUnavailable
+		}
+		used = true
+		return stream, nil
+	}}
+	defer transport.CloseIdleConnections()
+	proxy := httputil.ReverseProxy{Transport: transport, FlushInterval: -1, Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.Out.URL.Scheme = "http"
+		pr.Out.URL.Host = "guest.invalid"
+		pr.Out.Host = r.Host
+		stripRequest(pr.Out.Header)
+		pr.Out.Header.Set("X-Forwarded-Proto", "https")
+	}, ModifyResponse: func(response *http.Response) error {
+		if err := sanitizeResponse(response); err != nil {
+			return err
+		}
+		securityHeader(response.Header)
+		return nil
+	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		security(w)
+		http.Error(w, "preview upstream unavailable", 502)
+	}}
+	proxy.ServeHTTP(w, r)
+}
+func securityHeader(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+}
+func stripRequest(h http.Header) {
+	for k := range h {
+		lower := strings.ToLower(k)
+		if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") {
+			h.Del(k)
+		}
+	}
+	req := &http.Request{Header: h}
+	cookies := req.Cookies()
+	h.Del("Cookie")
+	for _, c := range cookies {
+		if !strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") && !strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+			req.AddCookie(c)
+		}
+	}
+}
+func sanitizeResponse(r *http.Response) error {
+	for _, raw := range r.Header.Values("Set-Cookie") {
+		c, e := http.ParseSetCookie(raw)
+		if e != nil || c.Domain != "" || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+			return errUnavailable
+		}
+	}
+	for _, key := range []string{"Clear-Site-Data", "Service-Worker-Allowed", "Alt-Svc", "Proxy-Authenticate", "WWW-Authenticate"} {
+		r.Header.Del(key)
+	}
+	return nil
+}
+func (g *Gateway) bootstrap(w http.ResponseWriter, r *http.Request, host string) {
+	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != g.policy.DashboardOrigin()) || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+		http.Error(w, "invalid preview bootstrap", 403)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if r.ParseForm() != nil || len(r.PostForm) != 1 || len(r.PostForm["token"]) != 1 {
+		http.Error(w, "invalid preview bootstrap", 400)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	session, e := g.store.ConsumePreviewTicket(ctx, r.PostForm.Get("token"), host)
+	if e != nil || session.ExpectedHost != host || !session.ExpiresAt.After(time.Now()) {
+		http.Error(w, "preview bootstrap refused", 403)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: session.Token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: session.ExpiresAt})
+	var random [16]byte
+	if _, e := rand.Read(random[:]); e != nil {
+		http.Error(w, "preview unavailable", 503)
+		return
+	}
+	nonce := base64.RawStdEncoding.EncodeToString(random[:])
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	fmt.Fprintf(w, `<!doctype html><meta name="referrer" content="no-referrer"><title>Opening private preview</title><a href="/">Open preview</a><script nonce="%s">location.replace('/')</script>`, nonce)
+}
