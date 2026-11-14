@@ -1,9 +1,9 @@
 # M3 prepared GET spool replay — 14 November 2026
 
 This is a pending implementation and acceptance report for the isolated
-`codex/file-stream-replay` branch. No new live replay result is claimed. The
-separate natural-retention run is still pending its final outcome; its elapsed
-wait or source changes are not evidence for this slice.
+`codex/file-stream-replay` branch. No new live replay result is claimed. The separate natural-retention increment merged as PR #96 at
+`5bf94096e9fb4acaddc8a4fd80e67afd099c105b`; its successful outcome is not evidence
+for this replay slice.
 
 ## Required behavior and observations
 
@@ -52,8 +52,8 @@ failed attempts separately from later maintenance recovery and preserve bounded
 claims when updating the tracker.
 
 The separate [natural-retention report](m3-file-stream-retention-2026-11-14.md)
-tracks its pending runtime outcome. Replay runtime will not start until that
-owned run completes; this source-validation work does not mutate it.
+records its completed bounded acceptance, merged in PR #96. Replay has its own
+runtime and evidence boundaries.
 
 ## Actual Linux source validation
 
@@ -65,3 +65,13 @@ contains 867 entries. Original normalized delivery digest:
 archived JSON serialization digest: `7493adc6c2946a0f8531562bea3d9f94a8f1f7595dbb7b52efa6966d9dc8b72b`.
 These are source/build checks only. No replay microVM runtime, normal cleanup or
 parent preservation outcome is yet claimed.
+
+## Active replay runtime attempt 1
+
+Run `service-split-a4254f0a3994` is active at product source `a15d66e` from
+`/opt/agents-cloud-lab/file-stream-replay-runtime-07565a9165a4`. Its delivery
+inventory contains 867 entries with normalized digest
+`a24832bb9c9a75b0ada038688f2d5868d0e6b6f639579f13e9b152c15c2cbc52`.
+Root observed two microVMs booted at `2026-11-14T14:35:53Z`; that is setup
+progress only. Replay hashes, cleanup and final preservation remain pending.
+No rebase or source mutation is authorized during this frozen run.
