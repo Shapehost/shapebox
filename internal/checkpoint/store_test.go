@@ -29,6 +29,16 @@ func storeFixture(t *testing.T) (*Store, string, Manifest, Sources) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT"); parent != "" {
+		checked, err := Open(parent)
+		if err != nil {
+			t.Fatalf("unsafe checkpoint test parent: %v", err)
+		}
+		if err = checked.Close(); err != nil {
+			t.Fatal(err)
+		}
+		home = parent
+	}
 	root, e := os.MkdirTemp(home, ".checkpoint-test-")
 	if e != nil {
 		t.Fatal(e)
