@@ -22,6 +22,12 @@ The first actual Linux invocation used the delivery shell's restrictive umask077
 
 Node, control plane and CLI were built from the delivered product source. The pinned guest binary was reused only after all 15 recorded guest dependency/module hashes and its exact binary digest matched the prior provenance. This is explicit reuse, not a new guest build.
 
+## First live attempt and correction
+
+Run `32af8bed5792` at harness `31c3bbe` passed fresh qualification, envelope equality, the policy pin, all three over-capacity refusals and omitted/null pin preservation. It failed at the immediate post-restart executable check: systemd's Type=simple restart can return before the process executes the node binary. Cleanup passed and all 697 delivered source hashes matched. The corrected harness `67cbd12` waits at most 45 seconds for the exact approved replacement executable/process, still requiring changed PID and start identity. Tests cover transient pre-exec states and permanent mismatch timeout. All 69 fixture tests pass after the correction. Product code and binaries are unchanged.
+
+Parent containers and normalized firewall state matched. All previously running parent services remained running; one unrelated `claude-sustained-f3389c0b.service` appeared during the interval. It was not changed by this task. Exact equality of the complete service set is therefore not claimed for this attempt.
+
 ## Pending acceptance and limits
 
 The lab harness will opt into the envelope in a fresh installation, verify current accepted evidence and the persisted policy pin, reject each capacity dimension above its helper ceiling, and check identical generation across an ordinary node restart. A bounded change to only the lab node's own leaf limit will test fresh helper observation refusal and historical deletion, with exact restoration in a finally path. This will not claim instantaneous CP invalidation from unreported host drift.
