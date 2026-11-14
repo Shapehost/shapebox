@@ -162,8 +162,8 @@ print(json.dumps({'status':r.status,'body':b.decode()}))
         check(self.runtime.node() == old, 'Node changed before ordinary restart')
         subprocess.run(['systemctl', 'restart', 'agents-cloud-node.service'], check=True,
                        capture_output=True, timeout=45)
-        new = self.runtime.node()
-        check(new['pid'] != old['pid'] and new['start_time'] != old['start_time'], 'Node was not replaced')
+        new = wait_for(lambda: replacement_candidate(self.runtime, old),
+                       'Exact replacement node did not become ready', 45)
         def heartbeat():
             current = json.loads(identity_path.read_text())
             check(all(current.get(k) == identity.get(k) for k in ('node_id','key_pem','csr_pem','certificate_pem')),
@@ -213,3 +213,15 @@ print(json.dumps({'status':r.status,'body':b.decode()}))
                 if descriptor is not None:os.close(descriptor)
                 os.close(directory)
         return drift()
+
+
+def replacement_candidate(runtime, old):
+    """Type=simple restart may return before exec; only exact owned identity passes."""
+    import subprocess
+    try:
+        current = runtime.node()
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if current['pid'] == old['pid'] or current['start_time'] == old['start_time']:
+        return None
+    return current

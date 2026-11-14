@@ -1,7 +1,7 @@
 import copy
 import unittest
 from contextlib import contextmanager
-from resource_envelope_fixture import LabRuntime, configure_installer, policy_digest, verify_capacity_and_restart, verify_drift_cleanup
+from resource_envelope_fixture import replacement_candidate, LabRuntime, configure_installer, policy_digest, verify_capacity_and_restart, verify_drift_cleanup
 
 
 class ResourceFixtureTests(unittest.TestCase):
@@ -73,6 +73,29 @@ class ResourceFixtureTests(unittest.TestCase):
         self.assertFalse(self.progress['completed'])
 
 class ObservationAdapterTests(unittest.TestCase):
+    def test_replacement_wait_rejects_old_and_preexec_before_exact_node(self):
+        from unittest.mock import Mock
+        runtime=Mock()
+        old={'pid':11,'start_time':'100'}
+        new={'pid':12,'start_time':'110'}
+        runtime.node.side_effect=[old,RuntimeError('Node executable ownership differs'),new]
+        self.assertIsNone(replacement_candidate(runtime,old))
+        self.assertIsNone(replacement_candidate(runtime,old))
+        self.assertEqual(replacement_candidate(runtime,old),new)
+
+    def test_permanently_wrong_replacement_never_qualifies(self):
+        from unittest.mock import Mock
+        runtime=Mock()
+        runtime.node.side_effect=RuntimeError('Node executable ownership differs')
+        for _ in range(3):
+            self.assertIsNone(replacement_candidate(runtime,{'pid':11,'start_time':'100'}))
+        from publication_crash_fixture import wait_for
+        from unittest.mock import patch
+        with patch('publication_crash_fixture.time.monotonic',side_effect=[0,0,46]), patch('publication_crash_fixture.time.sleep'):
+            with self.assertRaisesRegex(RuntimeError,'replacement timeout'):
+                wait_for(lambda:replacement_candidate(runtime,{'pid':11,'start_time':'100'}),'replacement timeout',45)
+
+
     def test_only_generation_unavailable_counts_as_drift(self):
         runtime = object.__new__(LabRuntime)
         for response, expected in [({'status':503,'body':'generation unavailable\n'},True),
