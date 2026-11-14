@@ -2,7 +2,7 @@
 
 Status: image build and initial volume/database checks observed; application startup and browser/persistence acceptance remain pending. This report does not qualify production container distribution, HA, or completion of M1-03.
 
-The tested Docker host is aarch64; the control-plane runtime image targets Linux amd64 and runs through emulation. Results must not be presented as native-amd64 host performance or a separately qualified arm64 runtime.
+The Docker host is aarch64. Initial runs used emulated Linux amd64; a subsequent native arm64 run also failed. Neither target has completed this Compose acceptance, and the failures cannot be attributed solely to emulation.
 
 ## Attempt ledger
 
@@ -28,7 +28,11 @@ Two test-client issues were corrected separately: Mac Python LibreSSL could not 
 
 The fresh `752caab` CA-enabled configuration passed the API checks under amd64 emulation. Chrome HTTP/2 traffic then triggered a Go `SIGSEGV` unexpected fault involving `MIMEHeader.Add` / `http2.newWriterAndRequest`; exit status was2 and `OOMKilled` wasfalse. This is distinct from the earlier memory-limit failure. The cause is unproven; HTTP/2 and TLS policy were not disabled or weakened.
 
-Compose now requires explicit `AGENTS_PLATFORM` (`linux/amd64` or `linux/arm64`) matching the built image. A native arm64 image is being prepared for the aarch64 Docker host. No native arm64 acceptance is claimed yet, and native amd64 Docker full-runtime qualification remains open. Earlier native Linux lab browser evidence concerns other revisions and does not substitute for this container runtime gate.
+Compose now requires explicit `AGENTS_PLATFORM` (`linux/amd64` or `linux/arm64`) matching the built image. A native arm64 image is being prepared for the aarch64 Docker host. No native arm64 acceptance is claimed; its failed follow-up is recorded below, and native amd64 Docker full-runtime qualification remains open. Earlier native Linux lab browser evidence concerns other revisions and does not substitute for this container runtime gate.
+
+## Native arm64 follow-up failure
+
+The native arm64 image used Go1.27.3. Its initial authenticated HTTP/2 dashboard worked, but a subsequent sequential login probe exited2 with `OOMKilled: false`. The observed fatal error was `receive on synctest channel from outside bubble`, involving `database/sql` `Tx.awaitDone`; TLS also reported an invalid client finished hash. Cause is not established. This preserves a distinct failed native attempt and does not qualify native arm64 or prove that the earlier amd64 failure was caused by emulation. No HTTP/2/TLS or password-hashing protection is bypassed as an acceptance substitute.
 
 ## Evidence handling and remaining gates
 
