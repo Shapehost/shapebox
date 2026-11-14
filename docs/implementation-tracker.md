@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Current M5 work: [checkpoint ownership foundation](checkpoint-ownership.md) and [pending validation ledger](reports/m5-checkpoint-ownership-2026-11-14.md), based on `80693c5`, implement the full four-artifact store and single-use journal before managed helper wiring. Product `4873b3a` passed native combined race checks (4.011s), vet and synthetic-artifact process interruption cases; Linux/XFS validation is pending. No managed suspend/resume or RAM-continuation acceptance is claimed. The next vertical slice must connect CP/helper/CLI to actual full checkpoint and same-host resume. Bounded OIDC is accepted below; full M0–M7 and independent-host/storage gates remain open.
+
 Current bounded OIDC acceptance: [report](reports/m1-oidc-2026-11-14.md), product `fddee20`, records actual PostgreSQL/race and110 JavaScript checks plus real TLS organization-button→consent→callback browser login, exact mapped identity, project/reload/logout401 and desktop/mobile layout. The corrected fixture passed in138.651s; earlier consent failure and an unexecuted optional local-form probe remain distinct. Owned schemas/container/volumes and private credentials were removed; all eight pre-existing containers remained unchanged, with no SSH actions. Organizational-provider deployment, provider logout/general account gates and full M1/M0–M7 remain open.
 
 Current bounded native ARM64 Compose acceptance: [report](reports/m1-control-plane-compose-2026-11-14.md), product `e98d9b6`, verified all three ELF executables as AArch64, actual API/recovery checks, ten sequential logins, authenticated HTTP/2 desktop/mobile rendering and retained-session restart with new container IDs. Browser authentication used a verified API cookie handoff, not UI form entry. Scoped cleanup removed owned containers/networks/three volumes and private credentials; all eight existing container ID/name pairs remained unchanged. Earlier permission/network/OOM/emulated fatal failures and mistaken architecture classification remain retained. Native amd64 runtime and production registry/trust/upgrade gates remain open; M1-03 is still in progress.
@@ -199,8 +201,8 @@ Source: §§6, 9–10, 13, 17.
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M5-01 | Implement serialized full-checkpoint transaction, local journal/fsync/atomic commit and matching disk-generation capture; verify original runtime exit before releasing RAM. | TODO |
-| M5-02 | Implement exclusive, single-use restore with authenticated artifacts, compatible placement, writable disk clones and immutable memory references pinned for the runtime lifetime. | TODO |
+| M5-01 | Implement serialized full-checkpoint transaction, local journal/fsync/atomic commit and matching disk-generation capture; verify original runtime exit before releasing RAM. | IN_PROGRESS |
+| M5-02 | Implement exclusive, single-use restore with authenticated artifacts, compatible placement, writable disk clones and immutable memory references pinned for the runtime lifetime. | IN_PROGRESS |
 | M5-03 | Implement guest recovery, clock/vsock/session reconnection, readiness stages and explicit incompatible/corrupt restore handling; cold-boot recovery is a separate action. | TODO |
 | M5-04 | Implement idle policies, keepalive leases, maximum runtime, wake coalescing and capacity errors; explicitly user-suspended machines require explicit resume. | TODO |
 | M5-05 | Inject failure before/after every checkpoint/restore step under disk/network activity; prove no state-generation mixing, duplicate runtimes or premature memory-file collection. | TODO |
