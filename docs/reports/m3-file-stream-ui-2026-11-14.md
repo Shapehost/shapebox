@@ -1,10 +1,11 @@
 # M3 browser file-transfer integration — 14 November 2026
 
-The dashboard file-transfer source and isolated acceptance harness are implemented.
-Runtime attempt 1 at source `92ff0a9` failed its browser hold and normal cleanup.
-Browser acceptance remains open. Separate maintenance recovery subsequently passed;
-the original normal-cleanup failure remains unchanged. The earlier bounded CLI pass in PR #93 is separate
-[evidence](m3-file-stream-transport-2026-11-14.md), not proof of this browser UI.
+Bounded browser acceptance passed run `service-split-1936fa4b0bbc` in
+849.660475 seconds at product source `7a7c245`: `passed:true` and
+`cleanup_verified:true`. Initial and cold browser receipts, independent guest
+hashes, relay/credential cleanup and final parent/network preservation passed.
+The first failed attempt and its separate maintenance recovery remain retained.
+Full M3-02 and M0–M7 gates remain open.
 
 ## Implemented behavior
 
@@ -97,10 +98,61 @@ Independent guest execution verifies the uploaded hash at both phases. The norma
 lifecycle then deletes both guests and checks resource release and cleanup.
 No check is considered passed merely because its receipt field exists in source.
 
+## Attempt 2 — bounded browser and normal cleanup acceptance passed
+
+Run `service-split-1936fa4b0bbc` has an accepted
+[initial receipt](evidence/m3-file-stream-ui/runtime-attempt2-initial-receipt.json)
+with all 14 required checks observed. Actual upload and explicit saved download
+covered 67108864 bytes with SHA-256
+`281e519df3077b557c6b03f5da83c4e8d397219259615dd7c3308f89cae8f2a6`
+([saved-download proof](evidence/m3-file-stream-ui/runtime-attempt2-download-proof.json)).
+Zero-length transfers, partial and prepared cancellation with absent guest targets,
+viewer API 403 and hidden controls, foreign-project 403, project/machine teardown,
+progress, desktop and mobile presentation passed. Browser console observations
+contained only expected pre-authentication 401, deliberately aborted ticket
+requests and foreign-project 403; no JavaScript errors were observed.
+
+Safe screenshots are retained at
+`output/playwright/file-stream-ui-2026-11-14/attempt2-desktop-transfer.png` and
+`output/playwright/file-stream-ui-2026-11-14/attempt2-mobile-transfer.png`.
+No credentials, private handoff or downloaded payload were archived.
+
+The [cold receipt](evidence/m3-file-stream-ui/runtime-attempt2-cold-receipt.json)
+records observed generation 2 and mobile download with the same verified
+67108864-byte saved content ([cold download proof](evidence/m3-file-stream-ui/runtime-attempt2-cold-download-proof.json)).
+The same issuer could read the old transfer metadata (GET 200), but preparing its
+old-generation command was refused with 409. Commandless cancellation returned
+`canceled`; a fresh download then succeeded. The cold mobile screenshot is
+`output/playwright/file-stream-ui-2026-11-14/attempt2-cold-mobile.png`.
+
+Console cleanliness means no unexpected JavaScript errors, not zero network
+errors: expected pre-authentication 401, intentionally aborted ticket requests,
+foreign-project 403 and stale-generation 409 were observed. Machine-template
+polling also saw a connection reset while the harness intentionally closed the
+relay between holds. These expected boundary observations are retained rather
+than suppressed or represented as a zero-error network run. The final runtime result below independently confirms deletion and normal cleanup.
+
+## Final runtime result and preservation
+
+[Attempt 2 result](evidence/m3-file-stream-ui/runtime-attempt2-result.json) records
+`passed:true`, `cleanup_verified:true`, browser `completed:true`, initial and cold
+independent guest hashes verified, relays closed and private credentials removed.
+The run lasted 849.660475 seconds at product `7a7c245`. All 852 delivered source
+entries were reverified afterward. The [archived final inventory](evidence/m3-file-stream-ui/attempt2-source-manifest.json)
+is normalized JSON with serialized SHA-256
+`cd10bd0c16de49f6819d42fd446cbe89f56a08ef5c566077a7c305a24465802b`;
+[final binary digests](evidence/m3-file-stream-ui/attempt2-binary-build.txt) are
+retained separately from the initial attempt's inventory/build.
+
+The [final parent snapshot](evidence/m3-file-stream-ui/parent-final.json) matched
+baseline containers, services and firewall. VM forwarding was restored to 0 and
+no owned network namespaces remained. These observations qualify this bounded
+run; they do not convert the earlier failed normal cleanup into a pass.
+
 ## Remaining gates
 
-Actual browser receipts, final runtime success and normal combined cleanup remain
-pending. Maintenance recovery of the failed attempt passed separately. The failed-attempt parent comparison passed as recorded above. M3-02 remains in progress. Broader fault/revocation cases, physical
-retention enforcement, private file previews, independent-host/storage evidence
-and the complete M0–M7 exit gates remain open. No byte-offset resume, atomic
-filesystem snapshot, unlimited browser memory or independent durability is claimed.
+This bounded dashboard acceptance does not close full M3-02. Broader
+fault/revocation cases, physical retention enforcement, private file previews,
+independent-host/storage evidence and complete M0–M7 exit gates remain open.
+No byte-offset resume, atomic filesystem snapshot, unlimited browser memory or
+independent durability is claimed.

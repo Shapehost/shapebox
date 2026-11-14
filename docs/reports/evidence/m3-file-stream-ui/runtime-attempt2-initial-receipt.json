@@ -1,0 +1,23 @@
+{
+  "project_id": "0995f945b83aec144bd256982e0b807e",
+  "machine_id": "1a85da9224a2ceaaae383d2e96a439db",
+  "generation": 1,
+  "phase": "initial",
+  "receipt_id": "d8d12850be55df5a377a03c58879e81a",
+  "checks": {
+    "console_clean": true,
+    "desktop": true,
+    "download_64m_hash": true,
+    "explicit_verified_save": true,
+    "foreign_project_denied": true,
+    "machine_teardown": true,
+    "mobile": true,
+    "partial_cancel_released": true,
+    "prepared_cancel_released": true,
+    "progress": true,
+    "project_teardown": true,
+    "upload_64m": true,
+    "viewer_denied": true,
+    "zero_upload_download": true
+  }
+}
