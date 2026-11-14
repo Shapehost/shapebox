@@ -127,7 +127,7 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 			return z, ErrBusy
 		}
 		v = fleetEntry{Version: 1, Owner: s.Restore.OperationID, OperationID: s.Restore.OperationID, CommandSHA256: s.Restore.CommandSHA256, ProfileSHA256: profileHash(f.p), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + uid - f.limits.UIDBase, NetworkMode: s.Restore.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.Restore.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.Restore.RuntimeProfile), RestoreManifestSHA256: s.Restore.ManifestSHA256}
-		if e = writeExclusive(f.dir, s.Restore.OperationID+".json", v); e != nil {
+		if e = publicationAdmissionWrite(f.dir, s.Restore.OperationID+".json", v); e != nil {
 			return z, e
 		}
 	}
@@ -141,7 +141,7 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 			return z, ErrProfileConflict
 		}
 		if old.State == "receiving" {
-			if e = snapshotWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+			if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
 				return z, e
 			}
 			if e = allocatePublicationPair(ctx, m.p, s); e != nil {
@@ -158,10 +158,10 @@ func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s Publica
 		return z, ErrProfileConflict
 	}
 	z = PublicationImportStatus{Version: 1, Spec: s, CommandSHA256: s.Restore.CommandSHA256, State: "receiving"}
-	if e = snapshotWrite(m.p.Workspace, "publication-import.json", z); e != nil {
+	if e = publicationAdmissionWrite(m.p.Workspace, "publication-import.json", z); e != nil {
 		return z, e
 	}
-	if e = snapshotWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+	if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
 		return z, e
 	}
 	if e = allocatePublicationPair(ctx, m.p, s); e != nil {
