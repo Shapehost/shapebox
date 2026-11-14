@@ -151,6 +151,33 @@ func (c *Client) saveCheckpoint(s checkpointState) error {
 	if e != nil || len(raw) > checkpointWireLimit {
 		return errors.New("checkpoint journal bound")
 	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	regularBytes, cleanupBytes := 0, 0
+	for _, entry := range entries {
+		if entry.Name() == s.key()+".json" || strings.HasPrefix(entry.Name(), ".pending-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("invalid checkpoint inventory")
+		}
+		if strings.HasPrefix(entry.Name(), "cleanup-") {
+			cleanupBytes += int(info.Size())
+		} else {
+			regularBytes += int(info.Size())
+		}
+	}
+	if s.Phase == "cleanup" {
+		cleanupBytes += len(raw)
+	} else {
+		regularBytes += len(raw)
+	}
+	if regularBytes > 8<<20 || cleanupBytes > checkpointWireLimit {
+		return errors.New("checkpoint aggregate journal bound")
+	}
 	f, e := os.CreateTemp(dir, ".pending-")
 	if e != nil {
 		return e
@@ -176,6 +203,10 @@ func (c *Client) saveCheckpoint(s checkpointState) error {
 	return syncQualificationDir(dir)
 }
 func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
+	return c.readCheckpointInventory(false)
+}
+
+func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkpointState, error) {
 	out := map[string]checkpointState{}
 	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
 	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
@@ -187,11 +218,15 @@ func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
 	if e != nil {
 		return nil, e
 	}
-	entries, e := f.ReadDir(2049)
+	entries, e := f.ReadDir(4097)
 	f.Close()
-	if (e != nil && !errors.Is(e, io.EOF)) || len(entries) > 2048 {
+	if (e != nil && !errors.Is(e, io.EOF)) || len(entries) > 4096 {
 		return nil, errors.New("checkpoint inventory bound")
 	}
+	regularBytes, cleanupBytes := 0, 0
+	c.mu.Lock()
+	node := c.state.NodeID
+	c.mu.Unlock()
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		raw, e := readCheckpointState(path)
@@ -208,9 +243,30 @@ func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
 		if decodeCommandFile(raw, &s) != nil || !s.valid() || entry.Name() != s.key()+".json" {
 			return nil, errors.New("invalid checkpoint inbox")
 		}
+		n, _, _, _ := s.binding()
+		if n != node {
+			return nil, errors.New("checkpoint node changed")
+		}
+		if pruneCompleted && s.Completed {
+			if e = os.Remove(path); e != nil {
+				return nil, e
+			}
+			if e = syncQualificationDir(dir); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		if s.Phase == "cleanup" {
+			cleanupBytes += len(raw)
+		} else {
+			regularBytes += len(raw)
+		}
+		if regularBytes > 8<<20 || cleanupBytes > checkpointWireLimit {
+			return nil, errors.New("checkpoint aggregate journal bound")
+		}
 		out[s.key()] = s
 	}
-	if len(out) > 1024 {
+	if len(out) > 2048 {
 		return nil, errors.New("checkpoint retention bound")
 	}
 	return out, syncQualificationDir(dir)
@@ -310,6 +366,11 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		if p.Scope != scope || p.CommandSHA256 != s.SHA256 || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != op || !now.Before(p.ExpiresAt) || p.IssuedAt.After(now.Add(5*time.Second)) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.CheckpointMaxLifetime {
 			return errors.New("checkpoint authority binding")
 		}
+		if s.Phase == "resume" {
+			if e := c.prepareCheckpointResume(ctx, *s.Resume); e != nil {
+				return e
+			}
+		}
 		s.Intent = true
 		if e := c.saveCheckpoint(s); e != nil {
 			return e
@@ -387,6 +448,9 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		if o.ResumeReceipt == nil || !sameCheckpointJSON(o.ResumeReceipt, s.ResumeResult) {
 			return errors.New("checkpoint resume completion")
 		}
+		if e := c.incorporateCheckpointResume(ctx, *s.Resume, *s.ResumeResult); e != nil {
+			return e
+		}
 	}
 	s.Completed = true
 	return c.saveCheckpoint(s)
@@ -405,7 +469,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 	if !open {
 		return errors.New("client closed")
 	}
-	records, e := c.readCheckpoints()
+	records, e := c.readCheckpointInventory(true)
 	if e != nil {
 		return e
 	}
@@ -418,10 +482,16 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// A durable validated CP ACK makes these local phase caches disposable.
+	// Authoritative helper receipts still recover exact re-delivery without mutation.
+	if e := c.compactCheckpointRecords(records, func(s checkpointState) bool { return s.Completed }); e != nil {
+		return e
+	}
+
 	// Durable mutation results survive lost CP replies, independently of delivery.
 	for _, k := range keys {
-		s := records[k]
-		if !s.Completed && s.Phase != "discovery" && s.result() != nil {
+		s, exists := records[k]
+		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
 			return c.flushCheckpoint(ctx, s)
 		}
 	}
@@ -434,6 +504,17 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 	if next.Checkpoint == nil {
 		return nil
 	}
+	current := next.Checkpoint
+	if current.NodeID != node {
+		return errors.New("invalid current checkpoint challenge")
+	}
+	// Time alone is insufficient: authenticated delivery must prove this exact
+	// checkpoint's old discovery was replaced by a different valid challenge.
+	if e := c.compactCheckpointRecords(records, func(old checkpointState) bool {
+		return current.Discovery.Valid() && current.Discovery.Source.NodeID == node && current.Discovery.CheckpointID == current.ID && old.Phase == "discovery" && old.CheckpointID == current.ID && old.SHA256 != current.Discovery.SHA256() && !time.Now().Before(old.Discovery.ExpiresAt)
+	}); e != nil {
+		return e
+	}
 	s, e := checkpointAssigned(*next.Checkpoint)
 	if e != nil {
 		return e
@@ -445,7 +526,17 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) error {
 	if old, ok := records[s.key()]; ok {
 		return c.flushCheckpoint(ctx, old)
 	}
-	if len(records) >= 1024 {
+	regular, regularBytes, cleanupCount := 0, 0, 0
+	for _, record := range records {
+		if record.Phase != "cleanup" {
+			regular++
+			raw, _ := json.Marshal(record)
+			regularBytes += len(raw)
+		} else {
+			cleanupCount++
+		}
+	}
+	if len(records) >= 2048 || (s.Phase == "cleanup" && cleanupCount >= 1) || (s.Phase != "cleanup" && (regular >= 16 || regularBytes > (8<<20)-checkpointWireLimit)) {
 		return errors.New("checkpoint retention bound")
 	}
 	if e = c.saveCheckpoint(s); e != nil {
@@ -469,4 +560,35 @@ func (c *Client) RunCheckpointWorker(ctx context.Context, onError func()) {
 		case <-timer.C:
 		}
 	}
+}
+
+// checkpointMu serializes this operation with all journal writes. Never prune
+// unresolved mutation intents/results. One separately reserved cleanup record
+// cannot be consumed by discovery/suspend/resume records.
+func (c *Client) compactCheckpointRecords(records map[string]checkpointState, eligible func(checkpointState) bool) error {
+	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
+	changed := false
+	for key, record := range records {
+		if !eligible(record) {
+			continue
+		}
+		path := filepath.Join(dir, key+".json")
+		raw, e := readCheckpointState(path)
+		if e != nil {
+			return e
+		}
+		var actual checkpointState
+		if decodeCommandFile(raw, &actual) != nil || !actual.valid() || !sameCheckpointJSON(actual, record) {
+			return errors.New("checkpoint changed during compaction")
+		}
+		if e = os.Remove(path); e != nil {
+			return e
+		}
+		delete(records, key)
+		changed = true
+	}
+	if changed {
+		return syncQualificationDir(dir)
+	}
+	return nil
 }

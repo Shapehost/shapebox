@@ -189,6 +189,15 @@ func TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant(t *testing.T) {
 	client := open()
 	defer client.Close()
 	client.cfg.HelperSocket = "/fixture"
+	// Full regular-operation reservation must not consume the dedicated cleanup slot.
+	for i := 0; i < 16; i++ {
+		command, _ := nodeCheckpointFixture()
+		command.CheckpointID = fmt.Sprintf("%032x", i+1)
+		pending := checkpointState{Version: 1, Phase: "suspend", CheckpointID: command.CheckpointID, SHA256: command.SHA256(), Suspend: &command, Intent: true}
+		if err := client.saveCheckpoint(pending); err != nil {
+			t.Fatal(err)
+		}
+	}
 	client.SetCheckpointRuntime(CheckpointRuntime{CleanupLookup: func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error) {
 		return result, true, nil
 	}})
@@ -196,10 +205,16 @@ func TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant(t *testing.T) {
 		t.Fatal(e)
 	}
 	records, e := client.readCheckpoints()
-	if e != nil || len(records) != 1 {
+	if e != nil || len(records) != 17 {
 		t.Fatal("maximum journal reread", e)
 	}
 	for _, record := range records {
+		if record.Phase != "cleanup" {
+			if record.Completed || !record.Intent {
+				t.Fatal("pending changed")
+			}
+			continue
+		}
 		raw, _ := json.Marshal(record)
 		if len(raw) <= 256<<10 || !record.Completed {
 			t.Fatal("maximum duplicated receipt not exercised", len(raw))
