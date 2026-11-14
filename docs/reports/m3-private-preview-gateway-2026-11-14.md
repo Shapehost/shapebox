@@ -54,14 +54,28 @@ Attempt 2, `service-split-8ae7f49e8d09`, failed at the actual browser bootstrap:
 
 Parent preservation is **not established for this interval**: all seven original containers remained, but `f99e2234e7b4` (`admiring_jones`) was additionally present. Services matched; the firewall digest differed. The cause is unknown. No parent application or firewall mutations were performed by this task; the differing snapshot must not be reported as an unchanged parent.
 
-Correction `ef0901f` was reviewed by the node agent. Focused Linux HTTP API checks passed in 1.020s and vet passed. The rebuilt control-plane SHA-256 is `6df0928e3dee7f2ca25180e3773e78343cd101f123009d4cba042c5864f8765a`; its source manifest SHA-256 is `a3d5b5500127209044134363c3f57ffbcb4023f1e69621f4e73d68f690c9ae78`. Attempt 3 is running with the same guest image. No combined browser/runtime pass is recorded.
+Correction `ef0901f` was reviewed by the node agent. Focused Linux HTTP API checks passed in 1.020s and vet passed. The rebuilt control-plane SHA-256 is `6df0928e3dee7f2ca25180e3773e78343cd101f123009d4cba042c5864f8765a`; its source manifest SHA-256 is `a3d5b5500127209044134363c3f57ffbcb4023f1e69621f4e73d68f690c9ae78`. Attempt 3 uses the same guest image. Its observed browser phases are recorded below; overall runtime and normal-cleanup acceptance remain pending.
+
+## Attempt 3 browser observations — cleanup pending
+
+Run `service-split-21bf958c9fd1` delivered receipts for all 20 initial and six cold-phase checks. These are observed browser-phase results, not an overall runtime pass.
+
+The native bootstrap submitted the exact dashboard Origin and navigated to the clean `/` URL with the expected guest marker. The Strict host-only cookie, two guest HTTP markers, WebSocket traffic across renewal, and revocation closure were observed. Anonymous, viewer and foreign-project requests were denied; wrong-origin and replayed bootstrap requests were refused. Credential stripping, hostile guest cookie rejection (502), service-worker refusal (403), desktop/mobile display and project-context teardown were checked.
+
+The initial foreign-WebSocket attempt from the dashboard was blocked by dashboard CSP and is not gateway rejection evidence. The repeated attempt from the peer guest origin reached the actual WebSocket handshake and received 403. There were no JavaScript exceptions; expected negative HTTP errors and favicon 404 were explicitly classified rather than described as zero network errors.
+
+An owned held WebSocket remained open for 66,604ms, below the fixture's 120-second cap, with the browser and tunnels live across Stop. After cold restart, the old route returned 409 **before** revocation; current-incarnation HTTP/WebSocket access and peer preservation then passed.
+
+Two diagnostic issues remain in the evidence: a probe initially expected create status 201, while the API correctly returned 202; its owned route consumed a session slot. During the cold phase the four-route/session guard correctly returned `quota_exceeded` (409). After recording the stale-route 409, the executor revoked the owned held route and a fresh route succeeded. No limits were changed or bypassed.
+
+Browser sessions and tunnels were closed and the private credential directory removed after both receipts. Normal runtime deletion and cleanup are still pending. The latest parent snapshot during this attempt matched the original seven containers, services and firewall. The extra container seen after attempt 2 had disappeared; its cause remains unknown. This intermediate match does not replace final preservation evidence.
 
 ## Pending acceptance
 
 - Verify the completed candidate and delivered artifacts throughout the runtime acceptance cycle.
-- Exercise actual dashboard preparation and POST bootstrap across distinct HTTPS registrable domains, with no token in URLs or tenant-visible platform cookies.
-- Verify guest HTTP and WebSocket behavior, renewals, active revocation, role/project denial, host/origin isolation and browser console outcomes.
-- Verify cold restart rejects old incarnation authority while fresh preview access works, with the peer preserved.
+- Preserve final artifacts for the observed dashboard POST bootstrap, HTTP/WebSocket and negative browser checks.
+- Reconcile both browser receipts with the final runtime result; browser-phase completion alone is not overall acceptance.
+- Retain the observed cold-restart stale-authority denial, fresh access and peer-preservation evidence.
 - Verify normal teardown restores exact host mappings and networking, removes owned credentials/services/runtime data, and preserves the existing parent applications.
 
 No successful runtime attempt is recorded at this checkpoint. Public DNS/certificate deployment, suspend/wake, broader hostile-guest qualification and independent-host/storage gates remain separate work.
