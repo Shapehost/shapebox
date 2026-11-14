@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// This opt-in test owns one real VMM. Run only with the installed helper stopped.
+// This opt-in test owns one real VMM. Run only with the installed helper stopped,
+// inside the explicitly owned agents-cloud-helper.service delegated unit.
 // Guest probes deliberately use the backend transport: this is not a signed
 // helper, CP dispatch, CLI or access-authority qualification.
 func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
@@ -52,6 +55,9 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 	p.networkWorkspace = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	if err := PrepareDelegatedCgroups(ctx, p); err != nil {
+		t.Fatal(err)
+	}
 	m, err := NewPersistentManager(ctx, p)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +70,15 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 			}
 		}
 	}()
-	id, hash := strings.Repeat("a", 32), strings.Repeat("b", 64)
+	randomHex := func(bytes int) string {
+		t.Helper()
+		b := make([]byte, bytes)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		return hex.EncodeToString(b)
+	}
+	id, hash := randomHex(16), randomHex(32)
 	started, err := m.Start(ctx, id, hash)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +138,7 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 	}
 	defer unix.Close(oldfd)
 	shape := p.RuntimeShape()
-	c := SuspendCommand{Version: 1, CheckpointID: strings.Repeat("c", 32), Source: checkpoint.Source{ProjectID: id, MachineID: id, Generation: 1, AssignmentID: id, AssignmentEpoch: 1, NodeID: "lab", NodeGenerationSHA256: hash, StartOperationID: id, StartCommandSHA256: hash, SuspendOperationID: strings.Repeat("d", 32), DiskOwnerOperationID: id, ArtifactPolicyID: "lab", NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(p), RuntimeProfileSHA256: shape.SHA256(), KernelSHA256: p.Kernel.SHA256, RootFSSHA256: p.RootFS.SHA256, DataDiskSHA256: p.DataDisk.SHA256, InitrdSHA256: profileInitrdHash(p), FirecrackerSHA256: p.Firecracker.SHA256, JailerSHA256: p.Jailer.SHA256, GuestBootID: started.GuestBootID}, Compatibility: compat, Resources: shape, IssuedAt: time.Now().UTC()}
+	c := SuspendCommand{Version: 1, CheckpointID: randomHex(16), Source: checkpoint.Source{ProjectID: id, MachineID: id, Generation: 1, AssignmentID: id, AssignmentEpoch: 1, NodeID: "lab", NodeGenerationSHA256: hash, StartOperationID: id, StartCommandSHA256: hash, SuspendOperationID: randomHex(16), DiskOwnerOperationID: id, ArtifactPolicyID: "lab", NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(p), RuntimeProfileSHA256: shape.SHA256(), KernelSHA256: p.Kernel.SHA256, RootFSSHA256: p.RootFS.SHA256, DataDiskSHA256: p.DataDisk.SHA256, InitrdSHA256: profileInitrdHash(p), FirecrackerSHA256: p.Firecracker.SHA256, JailerSHA256: p.Jailer.SHA256, GuestBootID: started.GuestBootID}, Compatibility: compat, Resources: shape, IssuedAt: time.Now().UTC()}
 	suspended, err := m.Suspend(ctx, c)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +161,7 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 	if _, err = store.Verify(ctx, c.CheckpointID, suspended.Manifest.SHA256()); err != nil {
 		t.Fatal(err)
 	}
-	r := ResumeCommand{Version: 1, ProfileSHA256: profileHash(p), Manifest: suspended.Manifest, ManifestSHA256: suspended.Manifest.SHA256(), Identity: checkpoint.ResumeIdentity{OperationID: strings.Repeat("f", 32), MachineGeneration: 2, AssignmentID: strings.Repeat("e", 32), AssignmentEpoch: 1, NodeGenerationSHA256: hash}, CurrentCompatibility: compat, IssuedAt: time.Now().UTC()}
+	r := ResumeCommand{Version: 1, ProfileSHA256: profileHash(p), Manifest: suspended.Manifest, ManifestSHA256: suspended.Manifest.SHA256(), Identity: checkpoint.ResumeIdentity{OperationID: randomHex(16), MachineGeneration: 2, AssignmentID: randomHex(16), AssignmentEpoch: 1, NodeGenerationSHA256: hash}, CurrentCompatibility: compat, IssuedAt: time.Now().UTC()}
 	resumed, err := m.Resume(ctx, r)
 	if err != nil {
 		t.Fatal(err)
