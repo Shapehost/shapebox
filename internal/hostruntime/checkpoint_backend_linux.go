@@ -338,13 +338,13 @@ func checkpointBinaryVersion(ctx context.Context, a Artifact, name string) (stri
 	cmd.ExtraFiles = []*os.File{f}
 	cmd.Env = []string{}
 	cmd.WaitDelay = time.Second
-	var b checkpointVersionBuffer
-	cmd.Stdout = &b
-	cmd.Stderr = &b
+	var stdout, stderr checkpointVersionBuffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	if e = cmd.Run(); e != nil {
 		return "", e
 	}
-	v := strings.TrimSpace(b.String())
+	v := strings.TrimSpace(stdout.String())
 	if v != name+" v1.16.0" {
 		return "", ErrRecoveryRequired
 	}

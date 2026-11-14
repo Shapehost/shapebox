@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -155,6 +158,44 @@ func TestCheckpointLoadRequiresPausedOwnershipBeforeResume(t *testing.T) {
 			}
 			if failure == "cancel" && !errors.Is(e, context.Canceled) {
 				t.Fatal(e)
+			}
+		})
+	}
+}
+
+func TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream(t *testing.T) {
+	home, e := os.UserHomeDir()
+	if e != nil {
+		t.Fatal(e)
+	}
+	dir, e := os.MkdirTemp(home, ".checkpoint-version-test-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(dir)
+	for _, tc := range []struct {
+		name, stdout, stderr string
+		pass                 bool
+	}{
+		{"normal-firecracker", "Firecracker v1.16.0", "[anonymous-instance:main] Firecracker exiting successfully. exit_code=0", true},
+		{"stderr-is-not-version", "unexpected", "Firecracker v1.16.0", false},
+		{"stdout-overflow", strings.Repeat("x", 1025), "", false},
+		{"stderr-overflow", "Firecracker v1.16.0", strings.Repeat("x", 1025), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := []byte("#!/bin/sh\nprintf '%s\\n' '" + tc.stdout + "'\nprintf '%s\\n' '" + tc.stderr + "' >&2\n")
+			path := filepath.Join(dir, tc.name)
+			if e := os.WriteFile(path, script, 0700); e != nil {
+				t.Fatal(e)
+			}
+			h := sha256.Sum256(script)
+			got, e := checkpointBinaryVersion(context.Background(), Artifact{Path: path, SHA256: hex.EncodeToString(h[:])}, "Firecracker")
+			if tc.pass {
+				if e != nil || got != "Firecracker v1.16.0" {
+					t.Fatalf("normal diagnostics rejected: %q %v", got, e)
+				}
+			} else if e == nil {
+				t.Fatal("invalid/oversized output accepted")
 			}
 		})
 	}
