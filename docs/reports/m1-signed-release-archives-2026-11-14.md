@@ -36,9 +36,9 @@ An initial smoke-wrapper substitution typo failed before the harness and made no
 Executed against the exact final source using the pinned Go toolchain:
 
 ```sh
-go test -race -p1 ./internal/release ./internal/releasebuild ./cmd/vmctl -run 'TestRelease|TestBuild|TestVerify|TestSigned|TestCanonical|TestExtraction|TestKeys|TestVerifiedArchive|TestUnpackCancellation|TestFresh|TestExclusive|TestInstaller' -count=1
-go test -race -p1 ./internal/serviceinstall -count=1
-go vet -p1 ./internal/release ./internal/releasebuild ./cmd/vmctl ./internal/serviceinstall
+go test -race -p 1 ./internal/release ./internal/releasebuild ./cmd/vmctl -run 'TestRelease|TestBuild|TestVerify|TestSigned|TestCanonical|TestExtraction|TestKeys|TestVerifiedArchive|TestUnpackCancellation|TestFresh|TestExclusive|TestInstaller' -count=1
+go test -race -p 1 ./internal/serviceinstall -count=1
+go vet -p 1 ./internal/release ./internal/releasebuild ./cmd/vmctl ./internal/serviceinstall
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/release -p 'test_*.py'
 ```
 
