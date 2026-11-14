@@ -6,7 +6,7 @@ ARG GO_IMAGE
 ARG REVISION
 # Each architecture needs its own runtime qualification; cross-compilation alone
 # does not establish HTTP/2 or browser correctness under CPU emulation.
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOTOOLCHAIN=local GOENV=off GOWORK=off GOMAXPROCS=2
 WORKDIR /src
 RUN printf '%s\n' "$GO_IMAGE" | grep -Eq '^.+@sha256:[0-9a-f]{64}$' \
@@ -21,6 +21,11 @@ COPY migrations/ ./migrations/
 RUN go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/control-plane ./cmd/control-plane \
  && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/vmctl ./cmd/vmctl \
  && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/dev-compose-init ./cmd/dev-compose-init \
+ && case "$TARGETARCH" in amd64) elf_machine=3e00 ;; arm64) elf_machine=b700 ;; *) exit 1 ;; esac \
+ && for binary in /out/control-plane /out/vmctl /out/dev-compose-init; do \
+      test "$(od -An -tx1 -N6 "$binary" | tr -d ' \n')" = 7f454c460201 \
+      && test "$(od -An -tx1 -j18 -N2 "$binary" | tr -d ' \n')" = "$elf_machine" || exit 1; \
+    done \
  && chmod 0555 /out/control-plane /out/vmctl /out/dev-compose-init \
  && test -s /etc/ssl/certs/ca-certificates.crt \
  && install -d -m 0755 /rootfs /rootfs/usr /rootfs/usr/local /rootfs/usr/local/bin /rootfs/etc /rootfs/etc/ssl /rootfs/etc/ssl/certs \
