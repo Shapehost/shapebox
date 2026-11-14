@@ -1,0 +1,396 @@
+package checkpoint
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+var ErrInvalid = errors.New("invalid checkpoint request")
+var ErrConflict = errors.New("checkpoint identity conflict")
+var ErrRecoveryRequired = errors.New("checkpoint store requires exact protected artifacts")
+var ErrBusy = errors.New("checkpoint resource busy")
+var ErrStore = ErrRecoveryRequired
+var storeID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var storeHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+const manifestFileName = "manifest.json"
+
+type Sources struct{ Root, Data, Memory, State io.Reader }
+type Store struct {
+	fd      int
+	gate    chan struct{}
+	closeMu sync.Mutex
+	closed  bool
+}
+
+func Open(root string) (*Store, error) {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return nil, ErrStore
+	}
+	fd, e := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	parts := strings.Split(strings.TrimPrefix(root, "/"), "/")
+	for _, part := range parts {
+		if part == "" {
+			unix.Close(fd)
+			return nil, ErrStore
+		}
+		next, e := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(fd)
+		if e != nil {
+			return nil, e
+		}
+		fd = next
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) != nil || st.Uid != 0 && st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
+			unix.Close(fd)
+			return nil, ErrStore
+		}
+	}
+	if e = privateDirectory(fd); e != nil {
+		unix.Close(fd)
+		return nil, e
+	}
+	return &Store{fd: fd, gate: make(chan struct{}, 1)}, nil
+}
+func (s *Store) Close() error {
+	s.gate <- struct{}{}
+	defer func() { <-s.gate }()
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	return unix.Close(s.fd)
+}
+func (s *Store) withLocked(ctx context.Context, fn func(int) error) error {
+	if ctx == nil {
+		return ErrStore
+	}
+	select {
+	case s.gate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.gate }()
+	if s.closed {
+		return ErrStore
+	}
+	if e := privateDirectory(s.fd); e != nil {
+		return e
+	}
+	for {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		e := unix.Flock(s.fd, unix.LOCK_EX|unix.LOCK_NB)
+		if e == nil {
+			break
+		}
+		if e != unix.EWOULDBLOCK && e != unix.EAGAIN {
+			return e
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	defer unix.Flock(s.fd, unix.LOCK_UN)
+	return fn(s.fd)
+}
+func privateDirectory(fd int) error {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&07777 != 0700 || st.Uid != uint32(os.Geteuid()) {
+		return ErrStore
+	}
+	return nil
+}
+func openCheckpointDir(rootFD int, id string) (int, error) {
+	if !storeID.MatchString(id) {
+		return -1, ErrStore
+	}
+	fd, e := unix.Openat(rootFD, id, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return -1, e
+	}
+	if e = privateDirectory(fd); e != nil {
+		unix.Close(fd)
+		return -1, e
+	}
+	return fd, nil
+}
+func readStoreFile(dir int, name string, max int64) ([]byte, error) {
+	f, e := openStoreFile(dir, name, max)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, max+1))
+	if e != nil || int64(len(b)) > max {
+		return nil, ErrStore
+	}
+	return b, nil
+}
+func openStoreFile(dir int, name string, max int64) (*os.File, error) {
+	fd, e := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size < 0 || st.Size > max {
+		unix.Close(fd)
+		return nil, ErrStore
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+func inventory(dir int, max int) ([]string, error) {
+	fd, e := unix.Openat(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), "checkpoint-directory")
+	defer f.Close()
+	names, e := f.Readdirnames(max + 1)
+	if e != nil && e != io.EOF {
+		return nil, e
+	}
+	if len(names) > max {
+		return nil, ErrStore
+	}
+	return names, nil
+}
+func manifestBytes(m Manifest) ([]byte, error) {
+	if !m.Valid() {
+		return nil, ErrStore
+	}
+	b, e := json.Marshal(m.Canonical())
+	if e != nil || len(b) > 64<<10 {
+		return nil, ErrStore
+	}
+	return b, nil
+}
+func verifyLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, error) {
+	var zero Manifest
+	if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
+		return zero, ErrStore
+	}
+	dir, e := openCheckpointDir(rootFD, id)
+	if e != nil {
+		return zero, e
+	}
+	defer unix.Close(dir)
+	names, e := inventory(dir, 5)
+	if e != nil || len(names) != 5 {
+		return zero, ErrStore
+	}
+	allowed := map[string]bool{RootFileName: true, DataFileName: true, MemoryFileName: true, StateFileName: true, manifestFileName: true}
+	for _, name := range names {
+		if !allowed[name] {
+			return zero, ErrStore
+		}
+	}
+	b, e := readStoreFile(dir, manifestFileName, 64<<10)
+	if e != nil {
+		return zero, e
+	}
+	m, e := DecodeManifest(b)
+	if e != nil || m.CheckpointID != id || m.SHA256() != pin {
+		return zero, ErrStore
+	}
+	for _, item := range artifactList(m) {
+		f, e := openStoreFile(dir, item.name, item.artifact.Bytes)
+		if e != nil {
+			return zero, e
+		}
+		h := sha256.New()
+		n, e := io.CopyBuffer(h, ctxReader{ctx, io.LimitReader(f, item.artifact.Bytes+1)}, make([]byte, 64<<10))
+		f.Close()
+		if e != nil {
+			return zero, e
+		}
+		if n != item.artifact.Bytes || hex.EncodeToString(h.Sum(nil)) != item.artifact.SHA256 {
+			return zero, ErrStore
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		return zero, e
+	}
+	return m, nil
+}
+
+type artifactItem struct {
+	name     string
+	artifact Artifact
+}
+
+func artifactList(m Manifest) []artifactItem {
+	return []artifactItem{{RootFileName, m.Artifacts.Root}, {DataFileName, m.Artifacts.Data}, {MemoryFileName, m.Artifacts.Memory}, {StateFileName, m.Artifacts.State}}
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r ctxReader) Read(b []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.r.Read(b)
+}
+func (s *Store) Verify(ctx context.Context, id, pin string) (m Manifest, err error) {
+	err = s.withLocked(ctx, func(fd int) error { var e error; m, e = verifyLocked(ctx, fd, id, pin); return e })
+	return
+}
+func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manifest, err error) {
+	raw, e := manifestBytes(m)
+	if e != nil {
+		return out, e
+	}
+	pin := m.SHA256()
+	err = s.withLocked(ctx, func(root int) error {
+		existing, e := verifyLocked(ctx, root, m.CheckpointID, pin)
+		if e == nil {
+			out = existing
+			return nil
+		}
+		if !errors.Is(e, unix.ENOENT) {
+			return e
+		}
+		// ENOENT inside an existing partial directory is not permission to repair it.
+		var st unix.Stat_t
+		if e = unix.Fstatat(root, m.CheckpointID, &st, unix.AT_SYMLINK_NOFOLLOW); e == nil {
+			return ErrStore
+		} else if e != unix.ENOENT {
+			return e
+		}
+		if e = unix.Fstatat(root, m.CheckpointID+".ownership.json", &st, unix.AT_SYMLINK_NOFOLLOW); e == nil {
+			return ErrStore
+		} else if e != unix.ENOENT {
+			return e
+		}
+		names, e := inventory(root, 4096)
+		if e != nil {
+			return e
+		}
+		for _, name := range names {
+			if strings.HasPrefix(name, ".checkpoint-stage-") {
+				return ErrStore
+			}
+		}
+		var nonce [16]byte
+		if _, e = rand.Read(nonce[:]); e != nil {
+			return e
+		}
+		stage := ".checkpoint-stage-" + hex.EncodeToString(nonce[:])
+		if e = unix.Mkdirat(root, stage, 0700); e != nil {
+			return e
+		}
+		dir, e := unix.Openat(root, stage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if e != nil {
+			unix.Unlinkat(root, stage, unix.AT_REMOVEDIR)
+			return e
+		}
+		defer unix.Close(dir)
+		published := false
+		var created []string
+		defer func() {
+			if !published {
+				for _, name := range created {
+					unix.Unlinkat(dir, name, 0)
+				}
+				unix.Unlinkat(root, stage, unix.AT_REMOVEDIR)
+			}
+		}()
+		if e = unix.Fchmod(dir, 0700); e != nil {
+			return e
+		}
+		readers := []io.Reader{src.Root, src.Data, src.Memory, src.State}
+		for i, item := range artifactList(m) {
+			if readers[i] == nil {
+				return ErrStore
+			}
+			fd, e := unix.Openat(dir, item.name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+			if e != nil {
+				return e
+			}
+			created = append(created, item.name)
+			f := os.NewFile(uintptr(fd), item.name)
+			h := sha256.New()
+			n, e := io.CopyBuffer(io.MultiWriter(f, h), ctxReader{ctx, io.LimitReader(readers[i], item.artifact.Bytes+1)}, make([]byte, 64<<10))
+			if e == nil && (n != item.artifact.Bytes || hex.EncodeToString(h.Sum(nil)) != item.artifact.SHA256) {
+				e = ErrStore
+			}
+			if e == nil {
+				e = f.Chmod(0600)
+			}
+			if e == nil {
+				e = f.Sync()
+			}
+			ce := f.Close()
+			if e == nil {
+				e = ce
+			}
+			if e != nil {
+				return e
+			}
+		}
+		fd, e := unix.Openat(dir, manifestFileName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+		if e != nil {
+			return e
+		}
+		created = append(created, manifestFileName)
+		f := os.NewFile(uintptr(fd), manifestFileName)
+		n, e := f.Write(raw)
+		if e == nil && n != len(raw) {
+			e = io.ErrShortWrite
+		}
+		if e == nil {
+			e = f.Chmod(0600)
+		}
+		if e == nil {
+			e = f.Sync()
+		}
+		ce := f.Close()
+		if e == nil {
+			e = ce
+		}
+		if e != nil {
+			return e
+		}
+		if e = unix.Fsync(dir); e != nil {
+			return e
+		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if e = publishDirectory(root, stage, m.CheckpointID); e != nil {
+			return e
+		}
+		published = true
+		if e = unix.Fsync(root); e != nil {
+			return e
+		}
+		out = m.Canonical()
+		return nil
+	})
+	return
+}
