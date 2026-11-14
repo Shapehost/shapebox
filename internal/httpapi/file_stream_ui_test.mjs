@@ -213,3 +213,26 @@ test("dashboard capability/role/incarnation gates andteardown", async () => {
   run("openFileStreamPanel(machines[0]);clearMachines()");
   assert.equal(disposed, 2);
 });
+
+test("late upload failure cannot overwrite newer successful cancellation", async () => {
+  const h = harness();
+  let rejectUpload;
+  h.controller.upload = () =>
+    new Promise((resolve, reject) => {
+      rejectUpload = reject;
+      h.controller.options.onChange({ phase: "sending", transferId: "owned" });
+    });
+  h.controller.cancel = async () => {
+    h.controller.options.onChange({ phase: "released", transferId: "owned" });
+  };
+  h.el("file-transfer-name").value = "safe.bin";
+  h.el("file-transfer-input").files = [{ size: 1 }];
+  const uploading = h.ui.start("put");
+  await h.ui.invoke(() => h.controller.cancel());
+  rejectUpload(new Error("stream closed by cancellation"));
+  await uploading;
+  assert.equal(h.ui.phase, "released");
+  assert.equal(h.el("file-transfer-upload").disabled, false);
+  assert.equal(h.el("file-transfer-retry").disabled, true);
+  assert.equal(h.el("file-transfer-id").textContent, "Transfer owned");
+});

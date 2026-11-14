@@ -34,6 +34,7 @@ export class FileStreamUI {
     this.project = project;
     this.machine = machine;
     this.dead = false;
+    this.operation = 0;
     this.phase = "idle";
     this.transferId = "";
     this.saved = null;
@@ -103,10 +104,11 @@ export class FileStreamUI {
     this.el("file-transfer-save").disabled = !this.saved;
   }
   async invoke(fn) {
+    const operation = ++this.operation;
     try {
       await fn();
     } catch {
-      if (!this.dead) {
+      if (!this.dead && operation === this.operation) {
         this.phase = "needs_attention";
         this.changed({ phase: "needs_attention" });
       }
@@ -185,6 +187,7 @@ export class FileStreamUI {
   dispose() {
     if (this.dead) return;
     this.dead = true;
+    this.operation++;
     this.controller.reset();
     this.clearDownload();
     this.last = null;
