@@ -1,0 +1,245 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/coder/websocket"
+	"net/http"
+	"strings"
+	"time"
+)
+
+func EnablePreviewRelay(handler http.Handler, b *previewrelay.Broker, ctx context.Context, policy *previeworigin.Policy) error {
+	h, ok := handler.(*Handler)
+	if !ok || b == nil || ctx == nil || policy == nil || h.machines == nil || !h.secure || policy.DashboardOrigin() != h.origin {
+		return errors.New("preview requires TLS stores and matching policy")
+	}
+	h.previewBroker = b
+	h.previewContext = ctx
+	h.previewPolicy = policy
+	h.previewControlSlots = make(chan struct{}, 64)
+	h.previewDataSlots = make(chan struct{}, 16)
+	h.previewManagementSlots = make(chan struct{}, 16)
+	return nil
+}
+func previewPath(path string) ([]string, bool) {
+	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
+	return p, strings.HasPrefix(path, "/v1/projects/") && len(p) >= 4 && len(p) <= 6 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "previews"
+}
+func (h *Handler) previewDiscover(ctx context.Context, p auth.Principal, project, machine string, rec machines.PreviewRoute) (machines.PreviewRoute, error) {
+	if rec.Result != nil {
+		return rec, nil
+	}
+	d, g, e := h.machines.PreviewDiscovery(ctx, p, project, machine, rec.ID)
+	if e != nil {
+		return rec, e
+	}
+	response, leaf, e := h.previewBroker.Call(ctx, d.NodeID, previewrelay.Request{Discovery: &d, Grant: g})
+	if e != nil || response.Discovery == nil {
+		return rec, errPreviewUnavailable
+	}
+	return h.machines.CompletePreviewDiscovery(ctx, leaf, *response.Discovery)
+}
+
+var errPreviewUnavailable = errors.New("preview unavailable")
+
+func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
+	parts, ok := previewPath(r.URL.Path)
+	if !ok {
+		return false
+	}
+	if h.previewBroker == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	select {
+	case h.previewManagementSlots <- struct{}{}:
+		defer func() { <-h.previewManagementSlots }()
+	default:
+		failure(w, 429, "preview_capacity")
+		return true
+	}
+	project, machine := parts[0], parts[2]
+	if len(parts) == 4 && r.Method == http.MethodPost {
+		var in struct {
+			Key  string `json:"key"`
+			Port uint16 `json:"port"`
+		}
+		if !decode(w, r, &in) {
+			return true
+		}
+		host, e := h.previewPolicy.RouteHost(project, machine, in.Key)
+		if e != nil {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		rec, replay, e := h.machines.CreatePreview(r.Context(), p, project, machine, in.Key, in.Port, host)
+		if e == nil {
+			rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
+		}
+		if e != nil {
+			if errors.Is(e, errPreviewUnavailable) {
+				failure(w, 503, "preview_unavailable")
+			} else {
+				machineError(w, e)
+			}
+		} else {
+			origin, _ := h.previewPolicy.OriginForHost(rec.ExpectedHost)
+			writeJSON(w, 202, map[string]any{"preview": rec, "origin": origin, "replayed": replay})
+		}
+		return true
+	}
+	if len(parts) == 5 && r.Method == http.MethodGet {
+		rec, e := h.machines.GetPreview(r.Context(), p, project, machine, parts[4])
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, rec)
+		}
+		return true
+	}
+	if len(parts) == 6 && r.Method == http.MethodPost {
+		var in struct{}
+		if !decode(w, r, &in) {
+			return true
+		}
+		switch parts[5] {
+		case "revoke":
+			rec, e := h.machines.RevokePreview(r.Context(), p, project, machine, parts[4])
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, rec)
+			}
+			return true
+		case "bootstrap-tickets":
+			rec, e := h.machines.GetPreview(r.Context(), p, project, machine, parts[4])
+			if e == nil {
+				rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
+			}
+			if e != nil {
+				if errors.Is(e, errPreviewUnavailable) {
+					failure(w, 503, "preview_unavailable")
+				} else {
+					machineError(w, e)
+				}
+				return true
+			}
+			ticket, e := h.machines.IssuePreviewTicket(r.Context(), p, project, machine, rec.ID)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				origin, _ := h.previewPolicy.OriginForHost(ticket.ExpectedHost)
+				writeJSON(w, 201, map[string]any{"ticket": ticket.Token, "origin": origin, "bootstrap_url": origin + "/_agents/bootstrap", "expires_at": ticket.ExpiresAt})
+			}
+			return true
+		}
+	}
+	failure(w, 405, "method_not_allowed")
+	return true
+}
+func (h *Handler) previewSocket(w http.ResponseWriter, r *http.Request) bool {
+	node := r.URL.Path == "/v1/nodes/preview-relay"
+	data := r.URL.Path == "/v1/nodes/preview-data"
+	if !node && !data {
+		return false
+	}
+	if h.previewBroker == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	protocol := previewrelay.ControlProtocol
+	if data {
+		protocol = previewrelay.DataProtocol
+	}
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.ForceQuery || !desktopSubprotocol(r, protocol) {
+		failure(w, 400, "invalid_request")
+		return true
+	}
+	if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		failure(w, 401, "node_identity_required")
+		return true
+	}
+	slots := h.previewControlSlots
+	if data {
+		slots = h.previewDataSlots
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		failure(w, 429, "preview_capacity")
+		return true
+	}
+	ctx, cancel := context.WithCancel(h.previewContext)
+	defer cancel()
+	stop := context.AfterFunc(r.Context(), cancel)
+	defer stop()
+	leaf := r.TLS.PeerCertificates[0]
+	check, end := context.WithTimeout(ctx, 4*time.Second)
+	nodeID, e := h.machines.ValidateTerminalNode(check, leaf)
+	end()
+	if e != nil {
+		failure(w, 401, "node_identity_required")
+		return true
+	}
+	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+	if e != nil {
+		return true
+	}
+	defer c.CloseNow()
+	validate := func(ctx context.Context) error {
+		id, e := h.machines.ValidateTerminalNode(ctx, leaf)
+		if e == nil && id != nodeID {
+			return errPreviewUnavailable
+		}
+		return e
+	}
+	if node {
+		h.previewBroker.ServeNode(ctx, nodeID, leaf, c, validate)
+		return true
+	}
+	first, end := context.WithTimeout(ctx, 5*time.Second)
+	var hello previewrelay.DataHello
+	e = previewrelay.ReadJSON(first, c, &hello)
+	end()
+	if e != nil {
+		return true
+	}
+	entry, e := h.previewBroker.Consume(nodeID, hello)
+	if e != nil {
+		return true
+	}
+	ack, end := context.WithTimeout(ctx, 5*time.Second)
+	e = previewrelay.WriteJSON(ack, c, previewrelay.DataAck{Ready: true, Nonce: hello.Nonce, AttachmentID: hello.AttachmentID, RequestSHA256: hello.RequestSHA256})
+	end()
+	if e != nil {
+		return true
+	}
+	stream := previewrelay.Stream(entry.Context, c)
+	defer stream.Close()
+	if entry.Deliver(stream) != nil {
+		return true
+	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return true
+		case <-entry.Context.Done():
+			return true
+		case <-ticker.C:
+			check, end := context.WithTimeout(ctx, 4*time.Second)
+			e := validate(check)
+			end()
+			if e != nil {
+				return true
+			}
+		}
+	}
+}
