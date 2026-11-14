@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,6 +26,23 @@ import (
 // Guest probes deliberately use the backend transport: this is not a signed
 // helper, CP dispatch, CLI or access-authority qualification.
 func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
+	began := time.Now()
+	phase := func(name string) {
+		t.Logf("manager-only phase=%s elapsed=%s", name, time.Since(began).Round(time.Millisecond))
+	}
+	fail := func(err error) {
+		t.Helper()
+		var api *firecracker.APIError
+		if errors.As(err, &api) {
+			fault := api.Fault
+			if len(fault) > 2048 {
+				fault = fault[:2048]
+			}
+			t.Logf("local-lab Firecracker method=%s path=%s status=%d fault=%q", api.Method, api.Path, api.StatusCode, fault)
+		}
+		t.Fatal(err)
+	}
+
 	profile := os.Getenv("AGENTS_CLOUD_MANAGED_CHECKPOINT_PROFILE")
 	if profile == "" {
 		t.Skip("requires explicit protected lab profile and stopped helper")
@@ -41,11 +60,11 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 	}
 	p, err := LoadProfile(profile)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	work, err := os.MkdirTemp(parent, "managed-checkpoint-")
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	// Journals and immutable artifacts intentionally remain for root inspection.
 	t.Logf("retained owned workspace: %s", work)
@@ -56,11 +75,11 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if err := PrepareDelegatedCgroups(ctx, p); err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	m, err := NewPersistentManager(ctx, p)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	closed := false
 	defer func() {
@@ -74,15 +93,16 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 		t.Helper()
 		b := make([]byte, bytes)
 		if _, err := rand.Read(b); err != nil {
-			t.Fatal(err)
+			fail(err)
 		}
 		return hex.EncodeToString(b)
 	}
 	id, hash := randomHex(16), randomHex(32)
 	started, err := m.Start(ctx, id, hash)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
+	phase("source-started-ready")
 	probe := func(script string) string {
 		t.Helper()
 		b, ok := m.session.(guestExecBackend)
@@ -139,28 +159,31 @@ COUNTER
 	// Bounded initial readiness; absence is not a successful counter observation.
 	probe(`i=0; while [ ! -s /run/checkpoint-counter ]; do i=$((i+1)); [ "$i" -lt 50 ] || exit 1; sleep 0.1; done`)
 	before := sampleCounter()
+	phase("counter-and-disk-markers-established")
 	compat, err := CurrentCheckpointCompatibility(ctx, p)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	backend := m.session.(persistentCheckpointBackend)
 	sourceIdentity, err := backend.CheckpointRuntimeIdentity(ctx)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	oldfd, err := unix.PidfdOpen(sourceIdentity.PID, 0)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	defer unix.Close(oldfd)
 	shape := p.RuntimeShape()
 	c := SuspendCommand{Version: 1, CheckpointID: randomHex(16), Source: checkpoint.Source{ProjectID: id, MachineID: id, Generation: 1, AssignmentID: id, AssignmentEpoch: 1, NodeID: "lab", NodeGenerationSHA256: hash, StartOperationID: id, StartCommandSHA256: hash, SuspendOperationID: randomHex(16), DiskOwnerOperationID: id, ArtifactPolicyID: "lab", NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(p), RuntimeProfileSHA256: shape.SHA256(), KernelSHA256: p.Kernel.SHA256, RootFSSHA256: p.RootFS.SHA256, DataDiskSHA256: p.DataDisk.SHA256, InitrdSHA256: profileInitrdHash(p), FirecrackerSHA256: p.Firecracker.SHA256, JailerSHA256: p.Jailer.SHA256, GuestBootID: started.GuestBootID}, Compatibility: compat, Resources: shape, IssuedAt: time.Now().UTC()}
+	phase("suspend-start")
 	suspended, err := m.Suspend(ctx, c)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
+	phase("suspend-returned")
 	if err = suspended.ValidateFor(c); err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	polls := []unix.PollFd{{Fd: int32(oldfd), Events: unix.POLLIN}}
 	if n, e := unix.Poll(polls, 0); e != nil || n != 1 || polls[0].Revents&unix.POLLIN == 0 {
@@ -171,19 +194,22 @@ COUNTER
 	}
 	store, err := checkpoint.Open(filepath.Join(work, "checkpoint-artifacts"))
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	defer store.Close()
 	if _, err = store.Verify(ctx, c.CheckpointID, suspended.Manifest.SHA256()); err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
+	phase("source-exit-and-artifacts-verified")
 	r := ResumeCommand{Version: 1, ProfileSHA256: profileHash(p), Manifest: suspended.Manifest, ManifestSHA256: suspended.Manifest.SHA256(), Identity: checkpoint.ResumeIdentity{OperationID: randomHex(16), MachineGeneration: 2, AssignmentID: randomHex(16), AssignmentEpoch: 1, NodeGenerationSHA256: hash}, CurrentCompatibility: compat, IssuedAt: time.Now().UTC()}
+	phase("resume-start")
 	resumed, err := m.Resume(ctx, r)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
+	phase("resume-returned")
 	if err = resumed.ValidateFor(r); err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	if resumed.Status.GuestBootID != started.GuestBootID {
 		t.Fatal("guest cold booted")
@@ -200,6 +226,7 @@ COUNTER
 	if probe(`cat /checkpoint-root-marker; printf '\n'; cat /data/checkpoint-data-marker`) != "root-checkpoint\ndata-checkpoint" {
 		t.Fatal("disk markers differ")
 	}
+	phase("ram-and-disk-continuity-verified")
 	replay, err := m.Resume(ctx, r)
 	if err != nil || replay.Runtime != resumed.Runtime || replay.CompletedAt != resumed.CompletedAt {
 		t.Fatal("resume replay changed runtime", err)
@@ -209,13 +236,14 @@ COUNTER
 	}
 	newfd, err := unix.PidfdOpen(resumed.Runtime.PID, 0)
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	defer unix.Close(newfd)
 	if err = m.Close(); err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	closed = true
+	phase("manager-closed")
 	polls = []unix.PollFd{{Fd: int32(newfd), Events: unix.POLLIN}}
 	if n, e := unix.Poll(polls, 0); e != nil || n != 1 || polls[0].Revents&unix.POLLIN == 0 {
 		t.Fatal("resumed runtime remains", e)
