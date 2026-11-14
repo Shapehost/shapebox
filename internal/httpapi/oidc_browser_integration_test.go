@@ -111,7 +111,9 @@ func TestOIDCBrowserFixture(t *testing.T) {
 	codes := map[string]url.Values{}
 	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Consent is a same-origin POST; suppressing all referrers can serialize
+		// its browser Origin as null. Preserve origin without exposing URL queries.
+		w.Header().Set("Referrer-Policy", "strict-origin")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
 			json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}})
