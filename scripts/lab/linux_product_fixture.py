@@ -107,20 +107,20 @@ def preview_callback_method(callback, name):
         method()
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False):
     check(resource_envelope_config is None or (preinstalled_runtime and not any((paired_snapshots,publication_destination is not None,node_memory_pressure is not None,publication_memory_pressure,publication_memory_cancel))),'Resource envelope requires isolated fresh runtime mode')
     check(not publication_memory_cancel or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_memory_pressure,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication cancellation OOM requires isolated fresh publication mode')
     check(not publication_memory_pressure or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication OOM requires isolated fresh publication mode')
     check(node_memory_pressure is None or (preinstalled_runtime and callable(node_memory_pressure)),'Memory pressure requires preinstalled runtime')
     progress.update(provenance=provenance, completed=False, stage="configuration")
-    check(sum((preview_gateway,preview_helper,browser_file_stream,file_stream,guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
+    check(sum((managed_checkpoint,preview_gateway,preview_helper,browser_file_stream,file_stream,guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
     check(not publication_import_abort or (publication_managed_restore and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Import abort requires managed restore and owned gateway')
     check(not publication_managed_restore or (paired_snapshots and publication_destination is not None and not publication_worker_crash and not publication_cancellation),'Managed restore requires paired publication and excludes crash/cancellation')
     check(not (publication_worker_crash and publication_cancellation),'Publication crash and cancellation conflict')
     check(not (publication_worker_crash or publication_cancellation) or (publication_destination is not None and isinstance(publication_gateway_pid,int) and publication_gateway_pid>0),'Publication crash requires owned gateway and local backend')
     if guest_pty:progress['guest_pty']={'completed':False,'stage':'awaiting_guests'}
-    deadline=time.monotonic()+(2400 if preview_gateway else 3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    deadline=time.monotonic()+(2400 if managed_checkpoint else 2400 if preview_gateway else 3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -134,7 +134,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     if preinstalled_runtime:
         check(not any((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,after_initial_helper_restart is not None)),'Preinstalled runtime mode excludes mutation fixtures')
         from runtime_install_fixture import verify_installed_runtime
-        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None,expected_preview_ports=[8080] if preview_helper or preview_gateway else None)
+        verify_installed_runtime(node_id,paired_snapshots=paired_snapshots,publication=publication_destination is not None,resource_policy=resource_envelope_config['resource_policy'] if resource_envelope_config else None,expected_preview_ports=[8080] if preview_helper or preview_gateway else None,managed_checkpoint=managed_checkpoint)
         progress['preinstalled_runtime_verified']=True
     else:
         check(not identity.get('qualification'),'Candidate adopted prior qualification')
@@ -167,7 +167,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     progress.update(qualification_validated=True,stage='artifact_approval')
     status,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(status==200,'Candidate artifact approval failed')
     status,projects=request('/v1/projects');check(status==200 and len(projects['projects'])==1,'Project unavailable');project=projects['projects'][0]['id']
-    check(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':3072,'disk_mib':12288,'maintenance':False})[0]==204,'Candidate capacity failed')
+    check(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':3072,'disk_mib':45056 if managed_checkpoint else 12288,'maintenance':False})[0]==204,'Candidate capacity failed')
     resource_probe=None
     if resource_envelope_config is not None:
         from resource_envelope_fixture import LabRuntime,verify_capacity_and_restart,verify_drift_cleanup
@@ -179,8 +179,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
             check(all(type(ceiling[k]) is int and ceiling[k]>0 for k in ('vcpus','memory_mib','disk_mib')),'Invalid envelope ceiling')
             sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM node_capacities WHERE node_id='"+node_id+"' AND resource_policy_sha256='"+pin+"' AND vcpus="+str(ceiling['vcpus'])+" AND memory_mib="+str(ceiling['memory_mib'])+" AND disk_mib="+str(ceiling['disk_mib'])+" AND maintenance=false) THEN RAISE EXCEPTION 'resource capacity differs'; END IF; END $$")
         resource_baseline=verify_capacity_and_restart(config=resource_envelope_config,node_id=node_id,executable_sha256=node_sha,qualification=qualification,observe=resource_probe.observe,restart=resource_probe.restart,request=request,assert_capacity=assert_capacity,progress=progress.setdefault('resource_envelope',{}).setdefault('capacity_restart',{}))
-    check(request('/v1/project-quotas/'+project,{'pool':'lab','machines':2,'vcpus':2,'memory_mib':3072,'disk_mib':12288})[0]==204,'Candidate quota failed')
-    spec=dict(name='ubuntu-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='restricted_ipv4_egress',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
+    check(request('/v1/project-quotas/'+project,{'pool':'lab','machines':2,'vcpus':2,'memory_mib':3072,'disk_mib':45056 if managed_checkpoint else 12288})[0]==204,'Candidate quota failed')
+    spec=dict(name='ubuntu-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='isolated_no_nic' if managed_checkpoint else 'restricted_ipv4_egress',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
     status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec});check(status==200,'Candidate template failed')
     endpoint='/v1/projects/'+project+'/machines'
     badshape=dict(SHAPE);badshape['pids_max']=128
@@ -292,6 +292,13 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     read_markers=['/bin/cat','/candidate-root-marker','/data/candidate-data-marker']
     check(execute(read_markers)==marker*2,'First guest marker isolation failed')
     check(execute(read_markers,machine_id=peer_id)==peer_marker*2,'Peer guest marker isolation failed')
+    if managed_checkpoint:
+        from managed_checkpoint_fixture import run as run_managed_checkpoint
+        progress['managed_checkpoint']={}
+        run_managed_checkpoint(execute=execute,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'])
+        check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Checkpoint candidate source changed')
+        progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,deleted=True)
+        return progress
     progress.update(root_data_peer_isolation=True,markers_written=True,stage='peer_network_isolation')
     # Obtain each target's address through the authenticated exec path, validate
     # the fixed private pool, and require local ping success before peer denial.

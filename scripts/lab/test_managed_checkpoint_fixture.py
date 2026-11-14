@@ -1,0 +1,39 @@
+import ast
+import unittest
+from pathlib import Path
+from unittest import mock
+import managed_checkpoint_fixture as fixture
+
+class ManagedCheckpointFixtureTests(unittest.TestCase):
+    def test_running_counter_identity_and_memory_value(self):
+        before=fixture.counter_observation('101\n400\n5\n01234567-89ab-cdef-0123-456789abcdef\n1000\n')
+        after=dict(before,value=8,unix_time=1005)
+        fixture.validate_continuity(before,after)
+        for key,value in [('pid',102),('start_ticks',401),('boot_id','other'),('value',1),('unix_time',999)]:
+            with self.subTest(key=key),self.assertRaises(RuntimeError):
+                fixture.validate_continuity(before,dict(after,**{key:value}))
+    def test_counter_requires_actual_positive_process_metadata(self):
+        for raw in ('', '1\n2\n3\n01234567-89ab-cdef-0123-456789abcdef\n4', '2\n3\n0\n01234567-89ab-cdef-0123-456789abcdef\n4'):
+            with self.assertRaises(RuntimeError):fixture.counter_observation(raw)
+    def test_exit_checks_start_ticks_not_pid_absence_only(self):
+        # Linux /proc stat tail begins field3; starttime field22 is index19.
+        tail=['S']+['0']*18+['123']
+        with mock.patch.object(Path,'read_text',return_value='99 (owned process) '+' '.join(tail)):
+            self.assertFalse(fixture.exited({'pid':99,'start_ticks':123}))
+            self.assertTrue(fixture.exited({'pid':99,'start_ticks':124}))
+        with mock.patch.object(Path,'read_text',side_effect=PermissionError):
+            with self.assertRaises(PermissionError):fixture.exited({'pid':99,'start_ticks':123})
+    def test_callback_is_wired_to_opt_in_and_before_network_flow(self):
+        source=(Path(__file__).parent/'service_split_smoke.py').read_text()
+        tree=ast.parse(source)
+        calls=[n for n in ast.walk(tree) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='run_linux_product']
+        self.assertTrue(calls)
+        self.assertTrue(any(k.arg=='managed_checkpoint' for k in calls[0].keywords))
+        source=(Path(__file__).parent/'linux_product_fixture.py').read_text()
+        self.assertLess(source.index('run_managed_checkpoint(execute='),source.index("'peer_network_isolation'"))
+    def test_ids_never_form_arbitrary_sql_or_paths(self):
+        self.assertEqual(fixture.owned_id('a'*32),'a'*32)
+        for value in ('../x',"a' OR true",None,'A'*32):
+            with self.assertRaises(RuntimeError):fixture.owned_id(value)
+
+if __name__=='__main__':unittest.main()

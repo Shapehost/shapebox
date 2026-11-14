@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -161,7 +163,7 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 		v, replay, e = h.machines.CompleteSuspend(r.Context(), leaf, in)
 	case "/v1/nodes/checkpoints/cleanup-complete":
 		var in hostruntime.CheckpointCleanupResult
-		if !decodeFile(w, r, &in) {
+		if !decodeCheckpointCleanup(w, r, &in) {
 			return true
 		}
 		v, replay, e = h.machines.CompleteCheckpointCleanup(r.Context(), leaf, in)
@@ -176,6 +178,20 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 		machineError(w, e)
 	} else {
 		writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
+	}
+	return true
+}
+
+// A full 1024-generation cleanup pin set exceeds the ordinary64KiB control
+// envelope; only this typed terminal receipt receives a bounded256KiB allowance.
+func decodeCheckpointCleanup(w http.ResponseWriter, r *http.Request, value any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	defer r.Body.Close()
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if d.Decode(value) != nil || d.Decode(&struct{}{}) != io.EOF {
+		failure(w, 400, "invalid_request")
+		return false
 	}
 	return true
 }
