@@ -1,6 +1,6 @@
 # Checkpoint resume acknowledgement recovery — 2026-11-15
 
-Status: acceptance design, implementation and installed qualification pending. The merged PR108 baseline is `be7cd4ded8e1df4718aaaf08f9e3709642281ec8`. Its bounded two-cycle signed suspend/resume and normal cleanup pass remains separate from this fault gate. M5 is in progress; this document does not establish fault recovery.
+Status: lab-only implementation and source review complete at `d0fb12040872a8f34bcb086535e415f39da33102`; actual Linux delivery and installed qualification pending. The merged PR108 baseline is `be7cd4ded8e1df4718aaaf08f9e3709642281ec8`. Its bounded two-cycle signed suspend/resume and normal cleanup pass remains separate from this fault gate. M5 is in progress; this document does not establish fault recovery.
 
 ## Exact fault boundary
 
@@ -23,3 +23,10 @@ The fault controller must be bounded, owned-run-only, and release blocked reques
 ## Remaining gates
 
 This single lost-ACK/node-crash boundary does not qualify helper interruption, every capture/exit/claim/load/readiness boundary, active disk-I/O crash consistency, mixed cold-restart ancestry or old-boot recovery. The prior quarantined fixture and unresolved ownership holds remain untouched; the cause of attempt 4's VM hang remains unknown. Idle policy, wake coalescing, access reconnect, independent-host/storage and full M0–M7 remain open.
+
+
+## Frozen implementation review
+
+Read-only review of `d0fb12040872a8f34bcb086535e415f39da33102` found no blocking issue. Only lab scripts, barrier package and documentation change; production `cmd` and `internal` sources remain unchanged. A separate Go-overlay-built lab server wraps the real handler and requires the fixed owned host/VM UUID, normal node TLS authority and private controls. The barrier is armed before resume admission, binds node/checkpoint/manifest, captures the validated committed response and withholds matching retries until release after exact node pidfd exit. Timeout does not open the gate.
+
+Source tests cover withheld retries, timeout, wrong route/node, failed handlers, private control guards, wrong nonce, request cancellation, invalid successful receipts and Python boundary/publication/restart-count cases. This records test coverage and source review, not installed behavior. Root supplies actual Linux test/build results and runtime evidence separately. The nested ACK `completed` flag denotes recovered guest continuity; complete acceptance additionally requires the second cycle, typed cleanup and normal outer teardown.
