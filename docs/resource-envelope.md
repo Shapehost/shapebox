@@ -1,6 +1,6 @@
 # Generation-bound resource envelope
 
-Implementation is in progress. No live resource-envelope qualification has been recorded yet. Earlier node OOM and local publication receipts do not qualify this new contract.
+The explicit resource-envelope mode passed [isolated live acceptance](reports/m1-resource-envelope-2026-11-14.md) as run `eaf9219c9536` at source `5f34677`. This bounded evidence does not qualify natural sizing, compressed-v2 or the original milestone exit gates.
 
 An installer configuration explicitly opts in with `resource_envelope: true`, alongside a runtime contract and an explicit resource policy. Existing configurations omit this flag and keep their previous generated helper configuration and plan replay behavior. This increment does not upgrade an existing installation in place.
 
