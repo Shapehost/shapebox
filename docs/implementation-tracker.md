@@ -1,5 +1,9 @@
 # Implementation tracker
 
+Current file-stream transport: affected Linux, PostgreSQL, compatibility and vet checks passed; 843 source files were verified and runtime binaries built. [Source-validation ledger](reports/m3-file-stream-transport-2026-11-14.md). A fresh Ubuntu candidate is building; installed runtime acceptance is pending. CLI source exists, no web UI is delivered, and M3-02 remains open.
+
+Current M3-02 work: file-stream contract/framing/engine/grants foundation is source-tested at base `54b5eee`; guest/helper/CP/node/CLI transport integration is now in progress. [Architecture and proposed runtime acceptance](file-streaming-implementation.md). No integrated runtime pass is claimed; normal cleanup is part of acceptance, and existing file-v1 remains unchanged.
+
 Current file-stream foundation: [source validation report](reports/m3-file-stream-foundation-2026-11-14.md) records passing Linux/Darwin contract, framing, guest engine and grant checks. No listener or product transport is enabled; M3-02 remains open. Next: authenticated helper/node/gateway integration and actual microVM acceptance.
 
 Current bounded desktop acceptance: [run `4443c0b7f898`](reports/m3-desktop-integration-2026-11-14.md) passed in 716.876261s at `e3edbf12679af30e91c8c35a5b0d3d84f45ac20d`. The separate pinned desktop image, authenticated noVNC control, gateway-enforced hostile-viewer refusal, renewal/revocation, cold-restart identity fencing and persistent home passed both browser receipts. Normal cleanup, released holds, 804 matching hashes and exact final parent/network preservation passed. Cold Firefox launch/rendering passed; successful cold web navigation is not claimed. Existing minimal images remain unchanged. Next: M3-02 bounded large-file streaming; full M0–M7 and independent-host/storage gates stay open.

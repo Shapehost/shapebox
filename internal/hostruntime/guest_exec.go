@@ -321,6 +321,9 @@ func (f *PersistentFleet) Exec(ctx context.Context, c guestexec.Command, g execu
 // Called with the lifecycle mutex held. The executor publishes its result and
 // closes done without taking that mutex, so cancellation cannot deadlock Stop.
 func (m *PersistentManager) cancelGuestExec() error {
+	if e := m.cancelFileStream(); e != nil {
+		return e
+	}
 	if m.desktop != nil {
 		m.desktop.Close()
 		m.desktop = nil

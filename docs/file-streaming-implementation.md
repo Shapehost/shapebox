@@ -129,3 +129,93 @@ The optional grant `file_transfer_id` is rejected by legacy scopes; absent-field
 legacy JSON remains unchanged. Linux engine and grant race tests and vet passed; see the [validation report](reports/m3-file-stream-foundation-2026-11-14.md).
 Do not equate an API's presence with completed Linux validation, installed helper
 integration, CP admission/quotas, transport enforcement or a usable UI/CLI.
+
+## Active transport increment (base `54b5eee`)
+
+The foundation is merged and source-tested. The next increment connects guest
+bridge/host runtime, signed local helper, CP metadata/admission, node transport
+and CLI. These adapters passed affected source checks, including actual Linux and
+PostgreSQL tests; no installed runtime acceptance is claimed yet. See the
+[validation ledger](reports/m3-file-stream-transport-2026-11-14.md). Existing file-v1 and other guest services must
+retain their behavior.
+
+Cross-layer decisions must agree before enabling the route:
+
+- Fixed guest endpoint, host CID enforcement and observed boot/agent identity;
+  authority never derives from an untrusted machine ID supplied by the guest.
+- Exact command/descriptor/action/expiry binding through all six grants and
+  transport framing. Prepare's upload descriptor is expectation, not bytes proof.
+  Upload EOF cannot become Commit; fresh Commit authority is mandatory.
+- Metadata-only CP records, authenticated data-stream pairing, full-handler
+  method/Origin/CSRF checks and distinct control versus payload limits.
+- One unresolved staging transfer per guest, including a prepared download
+  spool. Committed PUT or proven Release frees staging; uncertain evidence
+  retains it. Historical receipts and cleanup remain possible without granting
+  a fresh source read or write.
+- Dedicated stream limits and cancellation/join, avoiding lifecycle/exec locks.
+  Lease expiry/revocation/incarnation changes terminate active work. Explicit
+  scheduled Sweep integration is required before claiming physical TTL cleanup.
+- Host/helper journal inventory and normal installer drain must recognize every
+  new terminal record family. Missing or contradictory records remain held;
+  do not defer this requirement until final teardown.
+
+### Proposed isolated runtime fixture
+
+Use a fresh owned installed runtime and current minimal candidate containing the
+new guest agent. Root remains the sole remote executor. Keep payload artifacts
+private and bounded; never copy credential-bearing guest files into evidence.
+
+1. Record source/binary/candidate identity, resource limits, parent/network
+   baseline and available disk before provisioning. Qualify normally.
+2. Through the public CLI/API, upload a deterministic file substantially larger
+   than 32 KiB, including a full 64 MiB boundary case. Verify descriptor/hash and
+   independent guest readback. Download to a private local temporary file and
+   verify exact hash before atomic local completion. Prove zero-length behavior.
+3. Reject a second create of the same basename and denied role/project, stale
+   runtime identity, malformed/oversized/truncated/corrupt streams. Confirm no
+   partial destination or false success. Run concurrent terminal/lifecycle work
+   during a deliberately slow stream to check independent progress.
+4. Cancel/disconnect a transfer before Commit; verify no destination published,
+   then exact-owned Release and capacity reuse. Exercise lost Commit reply with
+   receipt lookup, never re-publication. GET retry reads the prepared spool and
+   never recaptures the mutable source; test source mutation explicitly without
+   claiming atomic snapshot consistency.
+5. Cold restart, then verify the committed file through the new incarnation and
+   reject old authority. Stop/delete normally; assert all transfer I/O joined,
+   staging/spools and relevant reservations released, terminal journals accepted
+   by drain, owned units/paths/namespaces removed and parent/network preserved.
+
+Fault/unit tests may cover unsafe kernel/path cases unsuitable for a live shared
+lab. Report which assertions were actual CLI/guest runtime observations versus
+package tests. A failed run with later maintenance cleanup remains failed; a
+passing vertical receipt requires normal final cleanup. UI progress/cancel and
+browser download behavior, if not implemented in this increment, remain an
+explicit M3-02 follow-up rather than an implied delivered capability.
+
+### CLI implementation in the transport branch
+
+Source now adds `vmctl user file-upload`, `file-download`, `file-transfer` and
+`file-cancel` while preserving file-v1. Upload/download use `--project`,
+`--machine`, `--request` (stable exact retry name) and `--name` (guest basename),
+plus `--input` or `--output`. Status/cancel use `--transfer-id`; cancel maps to
+explicit Release. Standard origin/CA/private state flags apply. Default overall
+timeout is five minutes, bounded to ten; interrupt cancels the context.
+
+Upload hashes through a retained regular-file descriptor with a 64 KiB buffer,
+then framing checks the actual bytes again. Prepare reconciles existing stage:
+allocated permits Write, prepared permits only fresh Commit, committed returns
+its receipt. No offset resume or implicit republication is introduced.
+
+Download writes mode-0600 staging in the destination directory, verifies framing,
+length/digest and final transfer status, fsyncs, then creates the destination
+with a no-overwrite hard link and fsyncs its directory. Exact-owned staging is
+removed on exit; unknown replacement paths are retained. A directory-sync or
+guest-Release failure after publication is reported as such, not described as
+an absent local output. Local retry metadata contains only identity/digest,
+never file bytes or caller paths. Transfer metadata is printed before long I/O
+so cancellation or a lost reply can be followed by status/Release.
+
+Focused source tests cover stable descriptor/path replacement, bounds/symlink/
+cancellation, local atomic create-only output and partial cleanup/substitution,
+metadata-only lost-reply identity and real binary WebSocket upload/download with
+mismatched final status rejection. These tests are not installed runtime proof.

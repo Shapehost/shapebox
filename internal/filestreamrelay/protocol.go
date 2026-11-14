@@ -1,0 +1,128 @@
+// Package filestreamrelay owns independent file transfer control/data slots.
+package filestreamrelay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/desktoprelay"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/coder/websocket"
+	"io"
+	"net"
+)
+
+const ControlProtocol = "agents-cloud-node-file-stream-v2"
+const DataProtocol = "agents-cloud-node-file-data-v2"
+const BrowserProtocol = "agents-cloud-file-stream-v2"
+const MaxControl = 16 << 10
+
+var ErrUnavailable = errors.New("file stream unavailable")
+
+type Operation struct {
+	Action     string         `json:"action"`
+	Command    fs.Command     `json:"command"`
+	Descriptor *fs.Descriptor `json:"descriptor,omitempty"`
+}
+
+func Scope(action string) string {
+	switch action {
+	case "prepare":
+		return executiongrant.FileStreamPrepareScope
+	case "write":
+		return executiongrant.FileStreamWriteScope
+	case "read":
+		return executiongrant.FileStreamReadScope
+	case "commit":
+		return executiongrant.FileStreamCommitScope
+	case "lookup":
+		return executiongrant.FileStreamLookupScope
+	case "release":
+		return executiongrant.FileStreamReleaseScope
+	}
+	return ""
+}
+
+type Request struct {
+	ID        string               `json:"id"`
+	Sequence  uint64               `json:"sequence"`
+	Discovery *fs.Discovery        `json:"discovery,omitempty"`
+	Operation *Operation           `json:"operation,omitempty"`
+	Open      *Operation           `json:"open,omitempty"`
+	Renew     *Operation           `json:"renew,omitempty"`
+	Close     string               `json:"close,omitempty"`
+	Nonce     string               `json:"nonce,omitempty"`
+	Grant     executiongrant.Grant `json:"grant"`
+}
+type Response struct {
+	ID            string              `json:"id"`
+	RequestSHA256 string              `json:"request_sha256"`
+	OK            bool                `json:"ok"`
+	Discovery     *fs.DiscoveryResult `json:"discovery,omitempty"`
+	Status        *fs.Status          `json:"status,omitempty"`
+}
+type DataHello struct {
+	Nonce         string `json:"nonce"`
+	AttachmentID  string `json:"attachment_id"`
+	RequestSHA256 string `json:"request_sha256"`
+}
+
+func (q Request) Binding() (string, string, error) {
+	n := 0
+	node, hash := "", ""
+	var e error
+	if q.Discovery != nil {
+		n++
+		node = q.Discovery.NodeID
+		hash, e = q.Discovery.SHA256()
+	}
+	for _, o := range []*Operation{q.Operation, q.Open, q.Renew} {
+		if o != nil {
+			n++
+			node = o.Command.NodeID
+			hash, e = executiongrant.FileStreamRequestSHA256(Scope(o.Action), o.Command, o.Descriptor, q.Grant.Payload.ExpiresAt)
+			if q.Open == o || q.Renew == o {
+				if o.Action != "write" && o.Action != "read" {
+					return "", "", ErrUnavailable
+				}
+			}
+		}
+	}
+	if q.Close != "" {
+		n++
+		hash = q.Close
+	}
+	if n != 1 || e != nil || len(q.ID) != 32 || q.Sequence == 0 || q.Open != nil && len(q.Nonce) != 64 || q.Open == nil && q.Nonce != "" {
+		return "", "", ErrUnavailable
+	}
+	return node, hash, nil
+}
+func ReadJSON(ctx context.Context, c *websocket.Conn, v any) error {
+	c.SetReadLimit(MaxControl)
+	kind, b, e := c.Read(ctx)
+	if e != nil {
+		return e
+	}
+	if kind != websocket.MessageText || len(b) > MaxControl {
+		return ErrUnavailable
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil || d.Decode(&struct{}{}) != io.EOF {
+		return ErrUnavailable
+	}
+	return nil
+}
+func WriteJSON(ctx context.Context, c *websocket.Conn, v any) error {
+	b, e := json.Marshal(v)
+	if e != nil || len(b) > MaxControl {
+		return ErrUnavailable
+	}
+	return c.Write(ctx, websocket.MessageText, b)
+}
+
+// Reuses bounded binary framing/pacing code, never desktop brokers or slots.
+func Stream(ctx context.Context, c *websocket.Conn) net.Conn { return desktoprelay.Stream(ctx, c) }
+func Copy(ctx context.Context, a, b net.Conn) error          { return desktoprelay.Copy(ctx, a, b) }

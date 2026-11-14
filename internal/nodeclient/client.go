@@ -34,6 +34,7 @@ type Config struct {
 	ExpectedNodeID            string `json:"expected_node_id,omitempty"`
 	PublicationReconciliation bool   `json:"publication_reconciliation,omitempty"`
 	PublicationBackendFile    string `json:"publication_backend_file,omitempty"`
+	FileStreamRelay           bool   `json:"file_stream_relay,omitempty"`
 	DesktopRelay              bool   `json:"desktop_relay,omitempty"`
 	TerminalRelay             bool   `json:"terminal_relay,omitempty"`
 	FileReconciliation        bool   `json:"file_reconciliation,omitempty"`
@@ -71,6 +72,7 @@ type Client struct {
 	runtimeSnapshot           RuntimeSnapshot
 	runtimeSnapshotLookup     RuntimeSnapshotLookup
 	desktopHelpers            DesktopHelpers
+	fileStreamHelpers         FileStreamHelpers
 	runtimePTY                RuntimePTY
 	runtimePTYDiscovery       RuntimePTYDiscovery
 	fileMu                    sync.Mutex
@@ -125,7 +127,7 @@ func (c Config) Validate() error {
 	if c.PublicationReconciliation && (c.PublicationBackendFile == "" || !c.LifecycleReconciliation) {
 		return errors.New("publication reconciliation requires explicit backend and lifecycle configuration")
 	}
-	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.DesktopRelay || c.PublicationReconciliation) && c.HelperSocket == "" {
+	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.DesktopRelay || c.FileStreamRelay || c.PublicationReconciliation) && c.HelperSocket == "" {
 		return errors.New("automatic qualification or reconciliation requires helper socket")
 	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {

@@ -1,0 +1,96 @@
+# M3 bounded file-stream transport — 2026-11-14
+
+Status: affected source validation passed; fresh image build and installed
+runtime acceptance remain pending. No UI delivery or complete M3-02/M0–M7 gate
+is claimed. Root verified 843 delivered source files. Final tested/reviewed
+commit identities and safe evidence links remain to be attached.
+
+## Implemented scope
+
+The version-2 contract/engine now has guest bridge, signed helper/runtime,
+metadata-only CP admission, dedicated node/data relay and CLI integration.
+Explicit bounds are 64 MiB per file, 64 KiB chunks and 16 KiB metadata. Separate
+fresh Commit authority is required after upload byte verification; EOF alone
+cannot publish. Downloads use an immutable private guest spool with bounded
+retention, explicit release and exact full replay rather than offset resume.
+Source capture remains best effort, not an atomic filesystem snapshot.
+
+CLI commands `file-upload`, `file-download`, `file-transfer` and `file-cancel`
+preserve file-v1. Uploads retain the same input descriptor across bounded hash
+and transfer passes. Downloads verify bytes/status in private same-directory
+staging, fsync and atomically create a new output without overwrite. Local retry
+records contain metadata identity/digests, not payloads or source paths.
+Committed upload replay remains committed; cancel cannot pretend it was undone.
+
+Current controls and source tests do not establish actual guest transfer,
+physical retention enforcement, browser progress/cancel UX or complete lifecycle
+qualification. See [implementation and acceptance design](../file-streaming-implementation.md).
+
+## Review/test findings and corrections retained
+
+| Finding | Correction and validation boundary |
+| --- | --- |
+| Reusing a metadata destination could retain omitted fields from an earlier decode | Shared metadata decoding uses a fresh value; strict metadata framing remains bounded |
+| Missing payload terminal frame could become clean EOF through the relay pipe | Protocol distinguishes missing terminator from successful completion; gateway tests separately cover missing-terminal and corrupt payload cases |
+| Separate database clock evaluations could make a computed lifetime exceed its exact bound | Admission and grant windows now derive start/end from one observed database timestamp; exact lifetime limits remain enforced |
+| Attachment expiry could cross between live query and renewal UPDATE; zero affected rows were ignored | Exact live-attachment guarded UPDATE returns current DB time and rejects no-row result before fresh grant signing |
+| Cleanup could reacquire capacity holds for an already committed upload | Automatic cleanup excludes committed state; explicit release returns unchanged committed metadata without a released claim |
+| Released client receipt skipped descriptor binding | Present descriptor requires exact receipt digest; absent descriptor requires empty digest; late committed receipt is allowed only as nonterminal releasing metadata |
+| Existing local output could be discovered only after a guest download spool was prepared | CLI rejects existing output before API admission; exclusive final publication remains race-safe, with bounded authorized release after a later publication failure |
+
+These findings are preserved as source-development history, not failed live
+acceptance attempts. Exact test logs determine their individual proof scope.
+
+## Final reported source validation
+
+The root integrator reported these actual Linux results:
+
+| Check | Result |
+| --- | --- |
+| Guest file-stream bridge | Pass, 1.199s |
+| Shared stream contract/framing/engine | Pass, 2.325s |
+| Execution grants | Pass, 1.158s |
+| User client | Pass, 4.970s |
+| CLI | Pass, 1.118s |
+| Host runtime FileStream checks | Pass, 1.019s |
+| Local helper | Pass, 1.100s |
+| Actual PostgreSQL machines FileTransfer/Desktop/Terminal selection | Pass, 41.476s |
+| Actual PostgreSQL HTTP FileStream/Desktop/Terminal selection | Pass, 27.535s |
+| Migrations | Pass, 22.767s |
+| Affected vet | Pass |
+| Delivered source manifest | 843 files verified |
+
+Do not reconstruct unrecorded invocation flags from these package results.
+Four runtime binaries were built. A separate build command mistakenly named a
+nonexistent `node-helper` final target; that command failure is retained rather
+than described as a successful all-target invocation. The helper is supplied by
+`node-agent`; the valid runtime binary builds are separate evidence.
+
+A new Ubuntu candidate is building. No successful image completion, installed
+streaming listener, actual 64 MiB transfer or normal runtime cleanup is inferred
+from source checks or binary delivery.
+
+## Runtime acceptance still required
+
+The fixture proposes actual 64 MiB and zero-byte CLI upload/download with exact
+hashes and independent guest readback, same-machine/peer control progress,
+create-only local output, immutable commit replay, denied roles and a real
+foreign-project route, prepared-before-bytes release, cold persistence and old
+incarnation ticket denial. Source tests for malformed framing/path/replay do not
+replace these observations.
+
+Partial-stream cancellation, active revocation and uncertain cleanup must be
+reported according to what the live fixture actually exercises. A prepared
+cancel does not prove midstream drain. Normal final deletion, staging/accounting
+release, owned resource cleanup and parent/network preservation are required for
+a combined pass. Maintenance cleanup after failure remains a separate result.
+
+No web UI is implemented in this slice. Independent-host/storage, private
+preview domain isolation, compressed-publication rollout, retention/GC and the
+broader original plan remain open.
+
+## New candidate image
+
+One new pinned Ubuntu candidate built successfully at `/var/lib/agents-cloud/linux-images/candidate-r0EjLL2Z` in 31.997 seconds. It includes the explicit fixed-port guest file-stream service and guest binary SHA-256 `8a7b769116821096d5e95e2e844055e81ca7aa1e1f283dc39992f64ec1b43d2e`. This is a build result, not runtime acceptance or byte-reproducibility proof. Existing candidates were not modified.
+
+Retained source evidence: [Linux validation](evidence/m3-file-stream-transport/linux-validation.txt), [source manifest](evidence/m3-file-stream-transport/source-manifest.json), [fresh parent baseline](evidence/m3-file-stream-transport/parent-before.json).

@@ -31,18 +31,20 @@ type persistentBackend interface {
 	Stop() error
 }
 type PersistentManager struct {
-	desktop    *desktopConn
-	execActive *guestExecActivity
-	mu         sync.Mutex
-	ctx        context.Context
-	cancel     context.CancelFunc
-	p          Profile
-	session    persistentBackend
-	active     PersistentStatus
-	lock       *os.File
-	closed     bool
-	closeErr   error
-	done       chan struct{}
+	desktop        *desktopConn
+	fileStream     *fileStreamConn
+	fileStreamCall *fileStreamCall
+	execActive     *guestExecActivity
+	mu             sync.Mutex
+	ctx            context.Context
+	cancel         context.CancelFunc
+	p              Profile
+	session        persistentBackend
+	active         PersistentStatus
+	lock           *os.File
+	closed         bool
+	closeErr       error
+	done           chan struct{}
 }
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {

@@ -295,6 +295,23 @@ TimeoutStopSec=5s
 WantedBy=multi-user.target
 UNIT
 ln -s ../guest-agent.service "$root/etc/systemd/system/multi-user.target.wants/guest-agent.service"
+cat > "$root/etc/systemd/system/guest-file-stream.service" <<'FILESTREAMUNIT'
+[Unit]
+Description=Agents Cloud guest file streaming
+After=local-fs.target data.mount
+Requires=data.mount
+RequiresMountsFor=/data
+[Service]
+ExecStart=/usr/local/bin/guest-agent --file-stream
+Restart=on-failure
+RestartSec=1
+TimeoutStopSec=15s
+UMask=0022
+[Install]
+WantedBy=multi-user.target
+FILESTREAMUNIT
+chmod 0644 "$root/etc/systemd/system/guest-file-stream.service"
+ln -s ../guest-file-stream.service "$root/etc/systemd/system/multi-user.target.wants/guest-file-stream.service"
 # This account is guest-local; no user or service is created on the host.
 chroot "$root" groupadd --gid 1000 desktop
 chroot "$root" useradd --uid 1000 --gid 1000 --home-dir /data/home/desktop --shell /bin/bash --no-create-home desktop

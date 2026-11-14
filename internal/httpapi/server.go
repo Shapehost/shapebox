@@ -18,30 +18,34 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
 
 type Handler struct {
-	desktopBroker        *desktoprelay.Broker
-	desktopContext       context.Context
-	desktopSlots         chan struct{}
-	desktopDataSlots     chan struct{}
-	desktopControlSlots  chan struct{}
-	publicationBackend   machines.PublicationBackend
-	terminalBroker       *terminalrelay.Broker
-	terminalContext      context.Context
-	terminalSlots        chan struct{}
-	eventStreams         int
-	eventSessions        map[[32]byte]int
-	machines             *machines.Store
-	service              *auth.Service
-	enrollment           *enrollment.Store
-	origin, host, cookie string
-	secure               bool
-	mu                   sync.Mutex
-	tokens               float64
-	last                 time.Time
+	fileStreamBroker                                             *filestreamrelay.Broker
+	fileStreamContext                                            context.Context
+	fileStreamSlots, fileStreamDataSlots, fileStreamControlSlots chan struct{}
+	desktopBroker                                                *desktoprelay.Broker
+	desktopContext                                               context.Context
+	desktopSlots                                                 chan struct{}
+	desktopDataSlots                                             chan struct{}
+	desktopControlSlots                                          chan struct{}
+	publicationBackend                                           machines.PublicationBackend
+	terminalBroker                                               *terminalrelay.Broker
+	terminalContext                                              context.Context
+	terminalSlots                                                chan struct{}
+	eventStreams                                                 int
+	eventSessions                                                map[[32]byte]int
+	machines                                                     *machines.Store
+	service                                                      *auth.Service
+	enrollment                                                   *enrollment.Store
+	origin, host, cookie                                         string
+	secure                                                       bool
+	mu                                                           sync.Mutex
+	tokens                                                       float64
+	last                                                         time.Time
 }
 
 func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (http.Handler, error) {
@@ -107,6 +111,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != h.origin {
 		failure(w, http.StatusForbidden, "invalid_origin")
+		return
+	}
+	if h.fileStreamSocket(w, r) {
 		return
 	}
 	if h.desktopSocket(w, r) {
@@ -224,7 +231,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {

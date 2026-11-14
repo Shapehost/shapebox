@@ -110,7 +110,7 @@ func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([
 func validPayload(p Payload) bool {
 	scoped := false
 	switch p.Scope {
-	case FileStreamPrepareScope, FileStreamWriteScope, FileStreamCommitScope, FileStreamReadScope, FileStreamLookupScope, FileStreamReleaseScope:
+	case FileStreamDiscoveryScope, FileStreamPrepareScope, FileStreamWriteScope, FileStreamCommitScope, FileStreamReadScope, FileStreamLookupScope, FileStreamReleaseScope:
 		scoped = hex32.MatchString(p.FileTransferID) && desktopOnly(p) && p.DesktopSessionID == "" && p.DesktopAttachmentID == ""
 	case DesktopDiscoveryScope:
 		scoped = hex32.MatchString(p.DesktopSessionID) && p.DesktopAttachmentID == "" && desktopOnly(p)
@@ -138,10 +138,10 @@ func validPayload(p Payload) bool {
 	if (p.Scope == DesktopDiscoveryScope || p.Scope == DesktopOpenScope || p.Scope == DesktopRenewScope) && p.ExpiresAt.Sub(p.IssuedAt) > DesktopMaxLifetime {
 		scoped = false
 	}
-	if !fileStreamScope(p.Scope) && p.FileTransferID != "" {
+	if !fileStreamScope(p.Scope) && p.Scope != FileStreamDiscoveryScope && p.FileTransferID != "" {
 		scoped = false
 	}
-	if fileStreamScope(p.Scope) && p.ExpiresAt.Sub(p.IssuedAt) > FileStreamMaxLifetime {
+	if (fileStreamScope(p.Scope) || p.Scope == FileStreamDiscoveryScope) && p.ExpiresAt.Sub(p.IssuedAt) > FileStreamMaxLifetime {
 		scoped = false
 	}
 	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime

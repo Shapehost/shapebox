@@ -50,3 +50,53 @@ func TestReceiptActionAndDescriptorBindings(t *testing.T) {
 		t.Fatal("malformed release digest accepted")
 	}
 }
+
+func TestDiscoveryRequiresObservedEpochsOnlyInResult(t *testing.T) {
+	c := contractCommand()
+	runtime := c.Runtime
+	runtime.GuestBootID = ""
+	runtime.AgentEpoch = ""
+	d := Discovery{Version: Version, TransferID: c.TransferID, ChallengeID: strings.Repeat("b", 32), Runtime: runtime}
+	h, e := d.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := DiscoveryResult{Version: Version, Discovery: d, RequestSHA256: h, GuestBootID: c.GuestBootID, AgentEpoch: c.AgentEpoch}
+	if !r.ValidFor(d) {
+		t.Fatal("valid discovery rejected")
+	}
+	d.AgentEpoch = c.AgentEpoch
+	if d.Validate() == nil {
+		t.Fatal("caller invented epoch")
+	}
+	d.AgentEpoch = ""
+	r.RequestSHA256 = strings.Repeat("a", 64)
+	if r.ValidFor(d) {
+		t.Fatal("challenge response unbound")
+	}
+}
+func TestStatusPreparedAndReceiptPhaseBindings(t *testing.T) {
+	c := contractCommand()
+	h, _ := c.SHA256()
+	d := Descriptor{Version: Version, TransferID: c.TransferID, CommandSHA256: h, Size: c.Size, ContentSHA256: c.ContentSHA256}
+	s := Status{Command: c, State: "reserved", Descriptor: &d}
+	if !s.ValidFor(c) {
+		t.Fatal("expected descriptor refused")
+	}
+	s.State = "committed"
+	if s.ValidFor(c) {
+		t.Fatal("committed without receipt")
+	}
+	s.State = "prepared"
+	if !s.ValidFor(c) {
+		t.Fatal("prepared refused")
+	}
+	s.Descriptor = nil
+	if s.ValidFor(c) {
+		t.Fatal("prepared without digest")
+	}
+	s.State = "unexpected"
+	if s.ValidFor(c) {
+		t.Fatal("unknown state")
+	}
+}

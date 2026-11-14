@@ -1,0 +1,273 @@
+package userclient
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/coder/websocket"
+)
+
+type FileTransferInput struct {
+	Action        string `json:"action"`
+	Name          string `json:"name"`
+	Size          int64  `json:"size"`
+	ContentSHA256 string `json:"content_sha256"`
+	MaxBytes      int64  `json:"max_bytes"`
+}
+type FileTransfer struct {
+	ID         string                      `json:"id"`
+	Input      FileTransferInput           `json:"input"`
+	Command    *guestfilestream.Command    `json:"command,omitempty"`
+	Descriptor *guestfilestream.Descriptor `json:"descriptor,omitempty"`
+	Receipt    *guestfilestream.Receipt    `json:"receipt,omitempty"`
+	Phase      string                      `json:"phase"`
+	ExpiresAt  time.Time                   `json:"expires_at"`
+}
+
+func validTransferInput(in FileTransferInput) bool {
+	if !guestfile.ValidName(in.Name) {
+		return false
+	}
+	switch in.Action {
+	case "put":
+		h, e := hex.DecodeString(in.ContentSHA256)
+		return e == nil && len(h) == 32 && hex.EncodeToString(h) == in.ContentSHA256 && in.Size >= 0 && in.Size <= guestfilestream.MaxFileBytes && in.MaxBytes == 0
+	case "get":
+		return in.Size == 0 && in.ContentSHA256 == "" && in.MaxBytes > 0 && in.MaxBytes <= guestfilestream.MaxFileBytes
+	}
+	return false
+}
+func transferPath(project, machine, id string) (string, error) {
+	if !identifier.MatchString(project) || !identifier.MatchString(machine) || (id != "" && !identifier.MatchString(id)) {
+		return "", errors.New("invalid transfer identifiers")
+	}
+	p := "/v1/projects/" + project + "/machines/" + machine + "/file-transfers"
+	if id != "" {
+		p += "/" + id
+	}
+	return p, nil
+}
+func validateTransfer(t FileTransfer, project, machine, id string) error {
+	switch t.Phase {
+	case "pending_discovery", "ready", "allocated", "prepared", "committed", "releasing", "released", "canceled":
+	default:
+		return errors.New("unknown transfer phase")
+	}
+	if t.Phase == "canceled" && (t.Command != nil || t.Descriptor != nil || t.Receipt != nil) {
+		return errors.New("never-dispatched cancellation has guest state")
+	}
+	if !identifier.MatchString(t.ID) || (id != "" && t.ID != id) || !validTransferInput(t.Input) {
+		return errors.New("invalid transfer metadata")
+	}
+	if (t.Phase == "allocated" || t.Phase == "prepared" || t.Phase == "committed") && (t.Command == nil || t.Descriptor == nil) {
+		return errors.New("transfer stage metadata missing")
+	}
+	if t.Phase == "committed" && (t.Receipt == nil || t.Receipt.State != "committed") {
+		return errors.New("committed receipt missing")
+	}
+	if t.Phase == "released" && (t.Receipt == nil || t.Receipt.State != "released") {
+		return errors.New("released receipt missing")
+	}
+	if t.Receipt != nil && t.Phase != "committed" && t.Phase != "released" && !(t.Phase == "releasing" && t.Receipt.State == "committed") {
+		return errors.New("unexpected terminal receipt")
+	}
+	if t.Command != nil {
+		c := t.Command
+		if c.Validate() != nil || c.TransferID != t.ID || c.ProjectID != project || c.MachineID != machine || c.Action != t.Input.Action || c.Name != t.Input.Name || c.Size != t.Input.Size || c.MaxBytes != t.Input.MaxBytes || c.ContentSHA256 != t.Input.ContentSHA256 {
+			return errors.New("transfer command binding differs")
+		}
+		if t.Descriptor != nil && !t.Descriptor.ValidFor(*c) {
+			return errors.New("transfer descriptor differs")
+		}
+		if t.Receipt != nil {
+			if !t.Receipt.ValidFor(*c) {
+				return errors.New("transfer receipt differs")
+			}
+			if t.Descriptor != nil {
+				h, _ := t.Descriptor.SHA256()
+				if h != t.Receipt.DescriptorSHA256 {
+					return errors.New("receipt digest differs")
+				}
+			} else if t.Receipt.DescriptorSHA256 != "" || t.Receipt.State != "released" {
+				return errors.New("receipt descriptor missing")
+			}
+		}
+	} else if t.Descriptor != nil || t.Receipt != nil {
+		return errors.New("transfer command missing")
+	}
+	return nil
+}
+func (c *Client) CreateFileTransfer(ctx context.Context, request, project, machine string, in FileTransferInput) (FileTransfer, error) {
+	var out FileTransfer
+	if e := c.authenticated(); e != nil {
+		return out, e
+	}
+	if !identifier.MatchString(request) || !validTransferInput(in) {
+		return out, errors.New("invalid transfer request")
+	}
+	path, e := transferPath(project, machine, "")
+	if e != nil {
+		return out, e
+	}
+	raw, _ := json.Marshal(in)
+	sum := sha256.Sum256(raw)
+	hash := hex.EncodeToString(sum[:])
+	file := "request-stream-" + request + ".json"
+	var saved fileRequestIdentity
+	e = c.store.read(file, &saved)
+	if errors.Is(e, os.ErrNotExist) {
+		if e = c.store.requestBudget(); e != nil {
+			return out, e
+		}
+		var key [32]byte
+		if _, e = rand.Read(key[:]); e != nil {
+			return out, e
+		}
+		saved = fileRequestIdentity{1, "file_stream", c.cfg.Origin, c.session.UserID, project, machine, hex.EncodeToString(key[:]), hash}
+		if e = c.store.write(file, saved); e != nil {
+			return out, e
+		}
+	} else if e != nil {
+		return out, e
+	}
+	key, e := hex.DecodeString(saved.Key)
+	if e != nil || len(key) != 32 || saved.Version != 1 || saved.Kind != "file_stream" || saved.Origin != c.cfg.Origin || saved.UserID != c.session.UserID || saved.Project != project || saved.Machine != machine || saved.InputSHA256 != hash {
+		return out, errors.New("request name bound to different transfer or identity")
+	}
+	body, _ := json.Marshal(struct {
+		Key string `json:"key"`
+		FileTransferInput
+	}{saved.Key, in})
+	data, _, e := c.request(ctx, path, "POST", body, true)
+	if e != nil {
+		return out, e
+	}
+	var result struct {
+		Transfer FileTransfer `json:"transfer"`
+	}
+	if json.Unmarshal(data, &result) != nil {
+		return out, errors.New("invalid transfer response")
+	}
+	out = result.Transfer
+	if out.Input != in {
+		return out, errors.New("admitted transfer input differs")
+	}
+	return out, validateTransfer(out, project, machine, "")
+}
+func (c *Client) FileTransferAction(ctx context.Context, project, machine, id, action string) (FileTransfer, error) {
+	var out FileTransfer
+	path, e := transferPath(project, machine, id)
+	if e != nil {
+		return out, e
+	}
+	method := "POST"
+	body := []byte("{}")
+	switch action {
+	case "":
+		method = "GET"
+		body = nil
+	case "prepare", "commit", "release":
+		path += "/" + action
+	default:
+		return out, errors.New("unsupported transfer action")
+	}
+	data, _, e := c.request(ctx, path, method, body, true)
+	if e != nil {
+		return out, e
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return out, errors.New("invalid transfer response")
+	}
+	return out, validateTransfer(out, project, machine, id)
+}
+func (c *Client) StreamFileTransfer(ctx context.Context, project, machine string, t FileTransfer, source io.Reader, destination io.Writer) (guestfilestream.Status, error) {
+	var status guestfilestream.Status
+	if e := validateTransfer(t, project, machine, t.ID); e != nil {
+		return status, e
+	}
+	if t.Command == nil || t.Descriptor == nil {
+		return status, errors.New("transfer not prepared")
+	}
+	if (t.Input.Action == "put" && (source == nil || destination != nil)) || (t.Input.Action == "get" && (source != nil || destination == nil)) {
+		return status, errors.New("invalid transfer stream direction")
+	}
+	path, e := transferPath(project, machine, t.ID)
+	if e != nil {
+		return status, e
+	}
+	raw, _, e := c.request(ctx, path+"/tickets", "POST", []byte("{}"), true)
+	if e != nil {
+		return status, e
+	}
+	var ticket struct {
+		Ticket    string    `json:"ticket"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if json.Unmarshal(raw, &ticket) != nil || ticket.Ticket == "" || !time.Now().Before(ticket.ExpiresAt) {
+		return status, errors.New("invalid transfer ticket")
+	}
+	headers := http.Header{}
+	headers.Set("Origin", c.cfg.Origin)
+	headers.Set("Cookie", (&http.Cookie{Name: c.cookieName(), Value: c.session.Cookie}).String())
+	// Reuse pinned TLS/redirect policy but not the metadata client's 20s timeout.
+	client := *c.http
+	client.Timeout = 0
+	ws, _, e := websocket.Dial(ctx, strings.Replace(strings.Replace(c.cfg.Origin, "https://", "wss://", 1), "http://", "ws://", 1)+path+"/stream", &websocket.DialOptions{HTTPClient: &client, HTTPHeader: headers, Subprotocols: []string{"agents-cloud-file-stream-v2"}})
+	if e != nil {
+		return status, errors.New("transfer stream connection failed")
+	}
+	defer ws.CloseNow()
+	if ws.Subprotocol() != "agents-cloud-file-stream-v2" {
+		return status, errors.New("transfer protocol differs")
+	}
+	first, _ := json.Marshal(struct {
+		Ticket string `json:"ticket"`
+	}{ticket.Ticket})
+	if e = ws.Write(ctx, websocket.MessageText, first); e != nil {
+		return status, errors.New("transfer ticket delivery failed")
+	}
+	stream := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	defer stream.Close()
+	ws.SetReadLimit(guestfilestream.MaxChunkBytes + guestfilestream.MaxMetadataBytes)
+	if t.Input.Action == "put" {
+		e = guestfilestream.SendPayload(stream, source, *t.Descriptor)
+	} else {
+		e = guestfilestream.ReceivePayload(destination, stream, *t.Descriptor)
+	}
+	if e != nil {
+		return status, errors.New("transfer payload failed; inspect transfer status before retry")
+	}
+	if e = guestfilestream.ReadMetadata(stream, &status); e != nil {
+		return status, errors.New("transfer final status missing; inspect transfer status")
+	}
+	h, _ := t.Command.SHA256()
+	got, _ := status.Command.SHA256()
+	if h != got || status.Descriptor == nil || *status.Descriptor != *t.Descriptor {
+		return status, errors.New("stream status binding differs")
+	}
+	if t.Input.Action == "put" {
+		if status.State != "prepared" {
+			return status, errors.New("upload not prepared")
+		}
+	} else {
+		if status.State != "streamed" || status.Receipt == nil || !status.Receipt.ValidFor(*t.Command) || status.Receipt.State != "streamed" {
+			return status, errors.New("download receipt missing")
+		}
+		dh, _ := t.Descriptor.SHA256()
+		if status.Receipt.DescriptorSHA256 != dh {
+			return status, errors.New("download receipt descriptor differs")
+		}
+	}
+	return status, nil
+}

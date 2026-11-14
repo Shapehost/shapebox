@@ -23,6 +23,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	"github.com/ccycv/agents-cloud/internal/httpapi"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
@@ -39,6 +40,7 @@ func main() {
 }
 func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
+	fileStreamEnabled := flag.Bool("file-stream-relay", false, "enable bounded authenticated file streaming")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
 	flag.Parse()
@@ -120,6 +122,12 @@ func run() error {
 	}
 	if *terminalEnabled && err == nil {
 		handler, err = httpapi.NewWithTerminalRelay(auth.NewService(db), cfg, nodeStore, machineStore, broker, relayCtx)
+	}
+	if *fileStreamEnabled && (executionSigner == nil || nodeStore == nil || nodeRoots == nil) {
+		return errors.New("file stream relay requires enrolled node TLS and execution signing authority")
+	}
+	if *fileStreamEnabled && err == nil {
+		err = httpapi.EnableFileStreamRelay(handler, filestreamrelay.New(relayCtx), relayCtx)
 	}
 	if *desktopEnabled && (executionSigner == nil || nodeStore == nil || nodeRoots == nil) {
 		return errors.New("desktop relay requires enrolled node TLS and execution signing authority")
