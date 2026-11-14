@@ -8,7 +8,9 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -87,20 +89,24 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if verify == nil || hash == "" || node != h.trust.NodeID || verify() != nil {
+		log.Print("desktop_helper stage=authority class=refused")
 		http.Error(w, "invalid desktop authority", 403)
 		return
 	}
 	executor, ok := h.manager.(desktopExecutor)
 	if !ok || h.generation == nil {
+		log.Print("desktop_helper stage=executor class=unavailable")
 		http.Error(w, "desktop unavailable", 409)
 		return
 	}
 	observed, e := h.generation(r.Context())
 	if e != nil || !observed.Valid() || observed.SHA256 != generation {
+		log.Printf("desktop_helper stage=generation class=%s", desktopErrorClass(e))
 		http.Error(w, "desktop generation changed", 409)
 		return
 	}
 	if verify() != nil {
+		log.Print("desktop_helper stage=authority_after_generation class=refused")
 		http.Error(w, "desktop authority expired", 403)
 		return
 	}
@@ -131,6 +137,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 	}
 	transport, e := executor.DesktopOpen(ctx, *in.Open, in.Grant, h.trust.PublicKey)
 	if e != nil {
+		log.Printf("desktop_helper stage=open class=%s", desktopErrorClass(e))
 		http.Error(w, "desktop open unavailable", 409)
 		return
 	}
@@ -310,4 +317,27 @@ func (r *desktopHeaderReader) Read(b []byte) (int, error) {
 		r.remaining -= n
 	}
 	return n, e
+}
+
+// Only fixed classifications reach logs; wrapped errors may contain private data.
+func desktopErrorClass(err error) string {
+	if err == nil {
+		return "identity_mismatch"
+	}
+	for _, entry := range []struct {
+		err   error
+		label string
+	}{
+		{context.Canceled, "canceled"}, {context.DeadlineExceeded, "deadline"},
+		{hostruntime.ErrInvalid, "invalid"}, {hostruntime.ErrBusy, "busy"},
+		{hostruntime.ErrRecoveryRequired, "recovery_required"},
+		{hostruntime.ErrGenerationConflict, "generation_conflict"},
+		{hostruntime.ErrProfileConflict, "profile_conflict"},
+		{hostruntime.ErrFenced, "fenced"}, {hostruntime.ErrNotFound, "not_found"},
+	} {
+		if errors.Is(err, entry.err) {
+			return entry.label
+		}
+	}
+	return "unavailable"
 }

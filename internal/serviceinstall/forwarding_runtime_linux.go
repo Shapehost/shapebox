@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Conservative drain verification: unsupported historical restart journals are
@@ -205,6 +207,29 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 		if parent == "persistent" {
 			var original, stopped hostruntime.PersistentStatus
 			if read(path, &original) != nil || read(filepath.Join(filepath.Dir(path), id+".stopped.json"), &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != id || original.OperationID != id || stopped.CommandSHA256 != original.CommandSHA256 || stopped.ProfileSHA256 != original.ProfileSHA256 {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		if parent == "guest-exec" {
+			var intent struct {
+				Version          int       `json:"version"`
+				ExecID           string    `json:"exec_id"`
+				CommandSHA256    string    `json:"command_sha256"`
+				StartOperationID string    `json:"start_operation_id"`
+				StartedAt        time.Time `json:"started_at"`
+				RetainUntil      time.Time `json:"retain_until"`
+			}
+			var result guestexec.Result
+			var stopped hostruntime.PersistentStatus
+			if read(path, &intent) != nil || intent.Version != 1 || intent.ExecID != id || !regexpOperation.MatchString(intent.StartOperationID) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(intent.CommandSHA256) || intent.StartedAt.IsZero() || !intent.RetainUntil.After(intent.StartedAt) {
+				return ErrRecoveryRequired
+			}
+			if read(filepath.Join(filepath.Dir(path), id+".result.json"), &result) != nil || result.Version != 1 || result.ExecID != id || result.CommandSHA256 != intent.CommandSHA256 || result.Status != "completed" || result.ErrorCode != "" || result.ExitCode == nil || *result.ExitCode < -1 || *result.ExitCode > 255 || !result.StartedAt.Equal(intent.StartedAt) || result.CompletedAt.Before(intent.StartedAt) || len(result.Stdout)+len(result.Stderr) > guestexec.MaxOutputBytes {
+				return ErrRecoveryRequired
+			}
+			terminal := filepath.Join(filepath.Dir(filepath.Dir(path)), "persistent", intent.StartOperationID+".stopped.json")
+			if read(terminal, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != intent.StartOperationID || intent.StartedAt.Before(stopped.StartedAt) || stopped.StoppedAt == nil || result.CompletedAt.After(*stopped.StoppedAt) {
 				return ErrRecoveryRequired
 			}
 			return nil

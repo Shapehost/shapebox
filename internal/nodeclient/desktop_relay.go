@@ -10,6 +10,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/coder/websocket"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -151,23 +152,31 @@ func (c *Client) desktopRelayOnce(parent context.Context) error {
 				}
 				mu.Unlock()
 				if !acquired {
+					slog.Info("desktop_node", "stage", "open_capacity", "outcome", "failed")
 					close()
 					break
 				}
 
 				timer := time.AfterFunc(8*time.Second, close)
+				stage := "helper_open"
+				slog.Info("desktop_node", "stage", stage, "outcome", "started")
 				guest, e := helpers.Open(streamCtx, socket, *q.Open, q.Grant)
 				var data *websocket.Conn
 				if e == nil {
+					slog.Info("desktop_node", "stage", "helper_open", "outcome", "ready")
+					stage = "data_dial"
 					data, _, e = websocket.Dial(streamCtx, origin+"/v1/nodes/desktop-data", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{desktoprelay.DataProtocol}, CompressionMode: websocket.CompressionDisabled})
 				}
 				if e == nil && data.Subprotocol() != desktoprelay.DataProtocol {
+					stage = "data_protocol"
 					e = desktoprelay.ErrUnavailable
 				}
 				if e == nil {
+					stage = "data_hello"
 					e = desktoprelay.WriteJSON(streamCtx, data, desktoprelay.DataHello{Nonce: q.Nonce, AttachmentID: q.Open.Identity.AttachmentID, RequestSHA256: hash})
 				}
 				if e == nil {
+					stage = "data_ack"
 					var ack struct {
 						Ready bool `json:"ready"`
 					}
@@ -178,6 +187,7 @@ func (c *Client) desktopRelayOnce(parent context.Context) error {
 				}
 				timer.Stop()
 				if e != nil || streamCtx.Err() != nil {
+					slog.Info("desktop_node", "stage", stage, "outcome", "failed")
 					close()
 					if guest != nil {
 						guest.Close()
@@ -192,6 +202,7 @@ func (c *Client) desktopRelayOnce(parent context.Context) error {
 					break
 				}
 				response.OK = true
+				slog.Info("desktop_node", "stage", "data_ready", "outcome", "ready")
 				wg.Add(1)
 				go func() {
 					defer wg.Done()

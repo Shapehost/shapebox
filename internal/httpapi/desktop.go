@@ -9,6 +9,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/coder/websocket"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -284,6 +285,7 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 	e = desktoprelay.ReadJSON(first, c, &hello)
 	end()
 	if e != nil {
+		slog.Info("desktop_gateway", "stage", "ticket_read", "outcome", "failed")
 		return true
 	}
 	check, end = context.WithTimeout(ctx, 5*time.Second)
@@ -291,6 +293,7 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 	hello.Ticket = ""
 	end()
 	if e != nil {
+		slog.Info("desktop_gateway", "stage", "ticket_consume", "outcome", "failed")
 		return true
 	}
 	defer func() {
@@ -302,6 +305,9 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Conn, p auth.Principal, project, machine, id string, a machines.DesktopAttachment) {
+	stage := "prepare"
+	outcome := "failed"
+	defer func() { slog.Info("desktop_gateway", "stage", stage, "outcome", outcome) }()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	q := guestdesktop.Open{Version: 1, Identity: a.Identity, ExpiresAt: a.ExpiresAt}
@@ -312,15 +318,18 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 	}
 	defer cleanup()
 	check, end := context.WithTimeout(ctx, 5*time.Second)
+	stage = "open_authorize"
 	g, e := h.machines.AuthorizeDesktopRequest(check, p, project, machine, id, q.Request())
 	end()
 	if e != nil {
 		return
 	}
+	stage = "node_open"
 	if _, _, e = h.desktopBroker.Call(ctx, a.Identity.NodeID, desktoprelay.Request{Open: &q, Grant: g, Nonce: nonce}); e != nil {
 		return
 	}
 	check, end = context.WithTimeout(ctx, 4*time.Second)
+	stage = "post_open_authorize"
 	_, e = h.machines.CheckDesktopAttachment(check, p, project, machine, id, a.Identity.AttachmentID)
 	end()
 	if e != nil {
@@ -331,8 +340,10 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 		defer end()
 		h.desktopBroker.Call(closeCtx, a.Identity.NodeID, desktoprelay.Request{Close: a.Identity.AttachmentID})
 	}()
+	stage = "data_wait"
 	select {
 	case server := <-data.Ready:
+		slog.Info("desktop_gateway", "stage", "data_ready", "outcome", "ready")
 		defer server.Close()
 		browserStream := desktoprelay.Stream(ctx, browser)
 		done := make(chan struct{})
@@ -392,7 +403,10 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 			}
 		}()
 
-		desktoprfb.Relay(ctx, browserStream, server, desktoprfb.Mode(a.Identity.Mode))
+		stage = "rfb_relay"
+		if err := desktoprfb.Relay(ctx, browserStream, server, desktoprfb.Mode(a.Identity.Mode)); err == nil {
+			outcome = "completed"
+		}
 		cancel()
 		<-done
 		<-renewDone

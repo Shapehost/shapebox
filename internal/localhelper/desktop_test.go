@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -86,5 +88,27 @@ func TestDesktopHelperFreshAuthorityAndStrictBody(t *testing.T) {
 				t.Fatal("invalid authority reached guest", w.Code, fake.calls)
 			}
 		})
+	}
+}
+
+func TestDesktopErrorClassificationDoesNotExposeWrappedPayload(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{nil, "identity_mismatch"}, {hostruntime.ErrBusy, "busy"},
+		{hostruntime.ErrInvalid, "invalid"}, {hostruntime.ErrRecoveryRequired, "recovery_required"},
+		{hostruntime.ErrGenerationConflict, "generation_conflict"}, {hostruntime.ErrProfileConflict, "profile_conflict"},
+		{hostruntime.ErrFenced, "fenced"}, {hostruntime.ErrNotFound, "not_found"},
+		{context.Canceled, "canceled"}, {context.DeadlineExceeded, "deadline"},
+		{errors.New("private token /path https://secret"), "unavailable"},
+	} {
+		err := tc.err
+		if err != nil {
+			err = fmt.Errorf("private grant payload: %w", err)
+		}
+		if got := desktopErrorClass(err); got != tc.want {
+			t.Fatalf("classification %q want %q", got, tc.want)
+		}
 	}
 }
