@@ -163,6 +163,9 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	if e = idleLock(ctx, tx, machine); e != nil {
+		return empty, false, e
+	}
 	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
 		return empty, false, e
 	}
@@ -216,6 +219,9 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	}
 	r, e := scanExec(tx.QueryRowContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING `+execColumns, identifier, project, machine, actor, key, requestHash[:], c.NodeID, c.OperationID, c.AssignmentID, hash, now, command.ExpiresAt, command.ExpiresAt.Add(guestexec.ResultLifetime), string(encoded)))
 	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET last_activity_at=clock_timestamp(),activity_generation=$2 WHERE machine_id=$1`, machine, c.Generation); e != nil {
 		return empty, false, e
 	}
 	return r, false, tx.Commit()

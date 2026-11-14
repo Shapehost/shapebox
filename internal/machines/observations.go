@@ -167,6 +167,11 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 		}
 		m.ObservedRevision++
 		m.ObservedState = input.Status.State
+		if input.Status.State == "running" {
+			if e = recordRunningInterval(ctx, tx, m.ID, m.Generation); e != nil {
+				return empty, false, e
+			}
+		}
 		_, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state=$2,observed_at=$3,observed_revision=$4,runtime_started_at=$5,runtime_stopped_at=$6 WHERE id=$1`, m.ID, m.ObservedState, input.ObservedAt, m.ObservedRevision, input.Status.StartedAt, input.Status.StoppedAt)
 		if e != nil {
 			return empty, false, e

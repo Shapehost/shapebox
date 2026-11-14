@@ -323,6 +323,9 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 	// Resume is a dedicated execution path, but its exact verified runtime must
 	// enter the ordinary observation lineage for liveness, stop, and next suspend.
 	var observedRevision int64
+	if e = recordRunningInterval(ctx, tx, r.MachineID, input.Command.Identity.MachineGeneration); e != nil {
+		return empty, false, e
+	}
 	if e = tx.QueryRowContext(ctx, `UPDATE machines SET observed_state='running',observed_at=$3,observed_revision=observed_revision+1,runtime_started_at=$2 WHERE id=$1 RETURNING observed_revision`, r.MachineID, input.Status.StartedAt, input.CompletedAt).Scan(&observedRevision); e != nil {
 		return empty, false, e
 	}

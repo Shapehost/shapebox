@@ -58,15 +58,31 @@ func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 // Suspend reserves the full conservative local checkpoint peak before requesting
 // helper discovery. Compute remains charged until an exact source-exit receipt.
 func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return CheckpointOperation{}, false, e
+	}
+	defer tx.Rollback()
+	r, replayed, e := s.suspendTx(ctx, tx, actor, project, machine, key)
+	if e != nil {
+		return r, replayed, e
+	}
+	// An explicit successful replay of the current suspension records explicit
+	// intent, even if its idempotency key originally belonged to idle admission.
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies p SET suspension_reason='user' FROM machines m WHERE p.machine_id=m.id AND m.id=$1 AND m.current_operation_id=$2 AND m.desired_state='suspended'`, machine, r.Discovery.Source.StartOperationID); e != nil {
+		return r, replayed, e
+	}
+	return r, replayed, tx.Commit()
+}
+func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
+	var e error
+	if e = idleLock(ctx, tx, machine); e != nil {
 		return empty, false, e
 	}
-	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
@@ -86,7 +102,7 @@ func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return r, true, nil
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -181,9 +197,12 @@ func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string
 	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='suspended',desired_revision=desired_revision+1 WHERE id=$1`, machine); e != nil {
 		return empty, false, e
 	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_idle_policies(machine_id,issuer_id,activity_generation,suspension_reason) VALUES($1,$2,$3,'user') ON CONFLICT(machine_id) DO UPDATE SET suspension_reason='user',wake_checkpoint_id=NULL,wake_operation_id=NULL`, machine, actor, c.Generation); e != nil {
+		return empty, false, e
+	}
 	payload, _ := json.Marshal(r)
 	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return r, false, nil
 }
