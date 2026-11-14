@@ -27,7 +27,7 @@ The corrected Linux invocation passed release tests in 1.215s, producer tests in
 
 Two real builds of `ccd0e21` completed in 16.377s and 1.846s and produced identical archives with SHA-256 `56b568c6612e71879ebcf3f71d1a04bdf55a4c4f3b87e36ef527ef0bf9f84585`. Actual trusted-OpenSSL bootstrap and wrong-key/version/target, tamper and destination-collision checks passed. The disposable private signing key was removed. Safe evidence is retained under `evidence/m1-signed-release-archives/`. These results qualify that exact archive checkpoint, not the subsequent installer correction.
 
-Fresh-install attempt `4234d31cad1d` failed in 12.083156s with normal cleanup. The existing installer assumed umask022: under the wrapper's private umask077, requested0755 directories became0700 and the requested0555 node executable became0500. The unprivileged node failed with systemd203/EXEC PermissionDenied. This is an installer product bug, not failed archive authentication. Explicit modes for freshly owned paths and a regression corrected this bug; the final release and installation evidence follows. No readiness claim follows from the earlier archive pass.
+Fresh-install attempt `4234d31cad1d` failed in 12.083156s with normal cleanup. The existing installer assumed umask `022`: under the wrapper's private umask `077`, requested `0755` directories became `0700` and the requested `0555` node executable became `0500`. The unprivileged node failed with systemd 203/EXEC PermissionDenied. This is an installer product bug, not failed archive authentication. Explicit modes for freshly owned paths and a regression corrected this bug; the final release and installation evidence follows. No readiness claim follows from the earlier archive pass.
 
 An initial smoke-wrapper substitution typo failed before the harness and made no product change. It remains separate from the actual installer failure.
 
@@ -42,17 +42,17 @@ go vet -p1 ./internal/release ./internal/releasebuild ./cmd/vmctl ./internal/ser
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/release -p 'test_*.py'
 ```
 
-The producer used `--repository`, a separate new `--output` per build, `--version v0.0.0-lab+signed.2`, an external protected `--signing-key-file`, and `--go` selecting the exact Go1.27.3 executable with local toolchain selection. Signing-key contents were never command arguments. The two outputs and test-key lifecycle are recorded in the final qualification receipt.
+The producer used `--repository`, a separate new `--output` per build, `--version v0.0.0-lab+signed.2`, an external protected `--signing-key-file`, and `--go` selecting the exact Go 1.27.3 executable with local toolchain selection. Signing-key contents were never command arguments. The two outputs and test-key lifecycle are recorded in the final qualification receipt.
 
 ## Final accepted release and service installation
 
-[Final Linux tests](evidence/m1-signed-release-archives/linux-tests-final.txt) passed at `4cc08e4`: release1.257s, producer1.120s, CLI1.030s and full service installer2.144s, plus vet and three Python tests. The tests retain the earlier pathname/in-place mutation/cancellation coverage. Actual maximum-size, ENOSPC and injected fsync/cleanup fault execution remain outside this proof.
+[Final Linux tests](evidence/m1-signed-release-archives/linux-tests-final.txt) passed at `4cc08e4`: release 1.257s, producer 1.120s, CLI 1.030s and full service installer 2.144s, plus vet and three Python tests. The tests retain the earlier pathname/in-place mutation/cancellation coverage. Actual maximum-size, ENOSPC and injected fsync/cleanup fault execution remain outside this proof.
 
 Version `v0.0.0-lab+signed.2` was built twice in 2.201s and 1.855s. Both produced archive SHA-256 `92dd3ac58100c7a43e5f19726902af229f885861328b8d6f317142b29c5a2a18`. [Final qualification](evidence/m1-signed-release-archives/qualification-final.json) records repeated-build equality, real trusted-OpenSSL bootstrap and repeated negative checks. Disposable private keys were removed. This demonstrates reproducibility for the selected source/toolchain/input pair, not all environments or a production signing identity.
 
-[Fresh service installation](evidence/m1-signed-release-archives/service-smoke-final.json), `service-split-97ffcf3f8851`, passed under umask077 in 3.685435s with normal cleanup. It verified UID61002 with no capabilities, root helper isolation, private-input denial, exact peer UID, reapply preserving PID, control-plane/agent restart identity sequencing and revocation403. It did **not** qualify Ready state, KVM execution or a guest lifecycle.
+[Fresh service installation](evidence/m1-signed-release-archives/service-smoke-final.json), `service-split-97ffcf3f8851`, passed under umask `077` in 3.685435s with normal cleanup. It verified UID 61002 with no capabilities, root helper isolation, private-input denial, exact peer UID, reapply preserving PID, control-plane/agent restart identity sequencing and revocation 403. It did **not** qualify Ready state, KVM execution or a guest lifecycle.
 
-[Final lab state](evidence/m1-signed-release-archives/lab-final-state.json) records forwarding0, no owned namespaces, inactive owned services, unchanged artifact hashes and preserved clean final source. [Parent preservation](evidence/m1-signed-release-archives/parent-preservation.json) confirms all seven containers,55 services and firewall digest matched before/after. No parent applications were mutated.
+[Final lab state](evidence/m1-signed-release-archives/lab-final-state.json) records forwarding 0, no owned namespaces, inactive owned services, unchanged artifact hashes and preserved clean final source. [Parent preservation](evidence/m1-signed-release-archives/parent-preservation.json) confirms all seven containers, 55 services and firewall digest matched before/after. No parent applications were mutated.
 
 ## Remaining full milestone queue
 
