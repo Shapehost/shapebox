@@ -62,3 +62,21 @@ journals, disk-full cleanup, host reboot, all crash windows, membership removal,
 remote snapshot GC or independent-host durability. Keep those source/test/runtime
 boundaries explicit. Private previews, wider M3-02 acceptance and the remaining
 M0–M7 milestones remain open.
+
+## Retained Linux preflight failure
+
+The first actual Linux observer race check failed before any retention runtime
+started: `TestDroppedChildExecutesPinnedFDThroughPrivateParent` reported
+`fork/exec /proc/self/fd/3: permission denied` (package failure in 0.031s).
+[Original output](evidence/m3-file-stream-retention/linux-preflight-attempt1-failed.txt)
+is retained. The observer owner is correcting execution to a dedicated root-owned
+0755 binary at a verified hash path; private configuration/input protections remain
+unchanged. That correction and Linux revalidation are pending, not a passed test.
+
+Read-only review of integration commits `515df57` and `bc18f55` found no blocking
+mode-wiring issue: strict isolated mode excludes envelope/fault/browser combinations,
+a 3600-second deadline applies only to retention, and installed node PID/hash
+bindings flow to the fixture. CP clock/watchdog revision `d8357e` uses monotonic
+elapsed-time checks alongside guest timestamps, requires a post-expiry retained
+observation and paused-node state through physical removal, and resumes through
+both `finally` and a pidfd watchdog. This source review is not runtime proof.

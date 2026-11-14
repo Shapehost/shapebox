@@ -1,0 +1,6 @@
+--- FAIL: TestDroppedChildExecutesPinnedFDThroughPrivateParent (0.01s)
+    main_test.go:93: fd child failed: fork/exec /proc/self/fd/3: permission denied
+FAIL
+FAIL	github.com/ccycv/agents-cloud/scripts/lab/file-stream-retention-observer	0.031s
+FAIL
+
