@@ -1,0 +1,895 @@
+//go:build linux
+
+package guestfilestream
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"time"
+)
+
+// Engine uses only guest-owned /data-like storage. No caller supplies a path,
+// UID or mode. One unresolved transfer holds the entire staging allowance until
+// publication or explicit release; completed GET spools also retain that hold.
+// Context cancellation interrupts owned stream endpoints and joins their I/O.
+// A kernel filesystem operation already in progress may delay that join.
+type EpochProvider func(context.Context) (guestBootID, agentEpoch string, err error)
+type Engine struct {
+	epochs EpochProvider
+	root   string
+	ctx    context.Context
+	cancel context.CancelFunc
+	slot   chan struct{}
+	once   sync.Once
+}
+type inode struct {
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
+}
+type diskRecord struct {
+	Command    Command     `json:"command"`
+	Identity   *inode      `json:"identity,omitempty"`
+	Descriptor *Descriptor `json:"descriptor,omitempty"`
+	Receipt    *Receipt    `json:"receipt,omitempty"`
+}
+type session struct {
+	e                                  *Engine
+	root, journal, workspace, transfer int
+	ctx                                context.Context
+	finish                             func()
+	command                            Command
+}
+
+func NewEngine(root string, epochs EpochProvider) (*Engine, error) {
+	if epochs == nil || root == "/" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return nil, ErrInvalid
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &Engine{epochs: epochs, root: root, ctx: ctx, cancel: cancel, slot: make(chan struct{}, 1)}
+	return e, nil
+}
+func (e *Engine) Close(ctx context.Context) error {
+	e.once.Do(e.cancel)
+	select {
+	case e.slot <- struct{}{}:
+		<-e.slot
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func openat(dir int, name string, flags int, mode uint32) (int, error) {
+	return unix.Openat2(dir, name, &unix.OpenHow{Flags: uint64(flags | unix.O_CLOEXEC | unix.O_NOFOLLOW), Mode: uint64(mode), Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+}
+func privateDir(fd int) error {
+	var st unix.Stat_t
+	if e := unix.Fstat(fd, &st); e != nil {
+		return e
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != uint32(os.Geteuid()) || st.Mode&0777 != 0700 {
+		return ErrUncertain
+	}
+	return nil
+}
+func statFile(fd int) (inode, int64, error) {
+	var st unix.Stat_t
+	if e := unix.Fstat(fd, &st); e != nil {
+		return inode{}, 0, e
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) || st.Mode&0777 != 0600 || st.Size < 0 || st.Size > MaxFileBytes {
+		return inode{}, 0, ErrUncertain
+	}
+	return inode{uint64(st.Dev), st.Ino}, st.Size, nil
+}
+func makeDir(parent int, name string, mode uint32) (int, error) {
+	if e := unix.Mkdirat(parent, name, mode); e != nil && e != unix.EEXIST {
+		return -1, e
+	}
+	fd, e := openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if e != nil {
+		return -1, e
+	}
+	var st unix.Stat_t
+	if e = unix.Fstat(fd, &st); e != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0777 != mode {
+		unix.Close(fd)
+		return -1, ErrUncertain
+	}
+	if e = unix.Fsync(parent); e != nil {
+		unix.Close(fd)
+		return -1, e
+	}
+	return fd, nil
+}
+func (e *Engine) enter(parent context.Context, c Command) (*session, error) {
+	if parent == nil || c.Validate() != nil {
+		return nil, ErrInvalid
+	}
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(e.ctx, cancel)
+	select {
+	case e.slot <- struct{}{}:
+	case <-ctx.Done():
+		stop()
+		cancel()
+		return nil, ctx.Err()
+	}
+	s := &session{e: e, root: -1, journal: -1, workspace: -1, transfer: -1, ctx: ctx, command: c}
+	s.finish = func() {
+		for _, fd := range []int{s.transfer, s.workspace, s.journal, s.root} {
+			if fd >= 0 {
+				unix.Close(fd)
+			}
+		}
+		stop()
+		cancel()
+		<-e.slot
+	}
+	fail := func(err error) (*session, error) { s.finish(); return nil, err }
+	if ctx.Err() != nil || e.ctx.Err() != nil {
+		return fail(context.Canceled)
+	}
+	anchor, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fail(err)
+	}
+	s.root, err = unix.Openat2(anchor, e.root[1:], &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
+	unix.Close(anchor)
+	if err != nil {
+		return fail(err)
+	}
+	var st unix.Stat_t
+	if err = unix.Fstat(s.root, &st); err != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
+		return fail(ErrUncertain)
+	}
+	s.journal, err = makeDir(s.root, ".agents-cloud-file-stream", 0700)
+	if err != nil {
+		return fail(err)
+	}
+	for {
+		err = unix.Flock(s.journal, unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if err != unix.EWOULDBLOCK {
+			return fail(err)
+		}
+		select {
+		case <-ctx.Done():
+			return fail(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	s.workspace, err = makeDir(s.root, "workspace", 0755)
+	if err != nil {
+		return fail(err)
+	}
+	s.transfer, err = openat(s.journal, c.TransferID, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil && err != unix.ENOENT {
+		return fail(err)
+	}
+	if err == nil {
+		if err = privateDir(s.transfer); err != nil {
+			return fail(err)
+		}
+	}
+	return s, nil
+}
+func readRecord(fd int, name string) (diskRecord, error) {
+	var out diskRecord
+	rawfd, e := openat(fd, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if e != nil {
+		return out, e
+	}
+	f := os.NewFile(uintptr(rawfd), name)
+	defer f.Close()
+	_, size, e := statFile(rawfd)
+	if e != nil || size > MaxMetadataBytes {
+		return out, ErrUncertain
+	}
+	b, e := io.ReadAll(io.LimitReader(f, MaxMetadataBytes+1))
+	if e != nil || int64(len(b)) != size {
+		return out, ErrUncertain
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF {
+		return out, ErrUncertain
+	}
+	return out, nil
+}
+func writeRecord(fd int, name string, r diskRecord) error {
+	b, e := json.Marshal(r)
+	if e != nil || len(b) > MaxMetadataBytes {
+		return ErrInvalid
+	}
+	raw, e := openat(fd, name+".pending", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	f := os.NewFile(uintptr(raw), name)
+	defer f.Close()
+	if _, e = f.Write(b); e != nil {
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	if e = unix.Renameat2(fd, name+".pending", fd, name, unix.RENAME_NOREPLACE); e != nil {
+		return e
+	}
+	return unix.Fsync(fd)
+}
+func (s *session) read(name string) (diskRecord, error) {
+	r, e := readRecord(s.transfer, name)
+	if e == nil && !reflect.DeepEqual(r.Command, s.command) {
+		return r, ErrConflict
+	}
+	return r, e
+}
+func (s *session) write(name string, r diskRecord) error {
+	if e := s.ctx.Err(); e != nil {
+		return e
+	}
+	r.Command = s.command
+	return writeRecord(s.transfer, name, r)
+}
+func entries(fd int, max int) ([]os.DirEntry, error) {
+	dup, e := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(dup), "inventory")
+	defer f.Close()
+	v, e := f.ReadDir(max + 1)
+	if e != nil && e != io.EOF {
+		return nil, e
+	}
+	if len(v) > max {
+		return nil, ErrCapacity
+	}
+	return v, nil
+}
+func (s *session) status() (Status, error) {
+	out := Status{Command: s.command, State: "absent"}
+	if s.transfer < 0 {
+		return out, nil
+	}
+	list, e := entries(s.transfer, 10)
+	if e != nil {
+		return out, e
+	}
+	allowed := map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "release.json": true, "released.json": true, "payload": true}
+	records := map[string]diskRecord{}
+	payload := false
+	for _, v := range list {
+		if !allowed[v.Name()] || v.Type()&os.ModeSymlink != 0 {
+			return out, ErrUncertain
+		}
+		if v.Name() == "payload" {
+			payload = true
+			continue
+		}
+		r, e := s.read(v.Name())
+		if e != nil {
+			return out, e
+		}
+		records[v.Name()] = r
+	}
+	intent, ok := records["intent.json"]
+	if !ok || intent.Identity != nil || intent.Descriptor != nil || intent.Receipt != nil {
+		return out, ErrUncertain
+	}
+	out.State = "intent"
+	allocated, hasAllocated := records["allocated.json"]
+	if hasAllocated {
+		if allocated.Identity == nil || allocated.Identity.Inode == 0 || allocated.Descriptor != nil || allocated.Receipt != nil {
+			return out, ErrUncertain
+		}
+		out.State = "allocated"
+	}
+	prepared, hasPrepared := records["prepared.json"]
+	if hasPrepared {
+		if !hasAllocated || prepared.Descriptor == nil || !prepared.Descriptor.ValidFor(s.command) || prepared.Identity != nil || prepared.Receipt != nil {
+			return out, ErrUncertain
+		}
+		out.State = "prepared"
+		out.Descriptor = prepared.Descriptor
+	}
+	commit, hasCommit := records["commit.json"]
+	if hasCommit {
+		if s.command.Action != ActionPut || !hasPrepared || commit.Identity == nil || *commit.Identity != *allocated.Identity || commit.Descriptor == nil || *commit.Descriptor != *prepared.Descriptor || commit.Receipt != nil {
+			return out, ErrUncertain
+		}
+		out.State = "uncertain"
+	}
+	committed, hasCommitted := records["committed.json"]
+	if hasCommitted {
+		if committed.Identity != nil || !hasCommit || committed.Receipt == nil || !committed.Receipt.ValidFor(s.command) || committed.Receipt.State != "committed" || committed.Descriptor == nil || *committed.Descriptor != *prepared.Descriptor {
+			return out, ErrUncertain
+		}
+		h, _ := prepared.Descriptor.SHA256()
+		if committed.Receipt.DescriptorSHA256 != h {
+			return out, ErrUncertain
+		}
+		out.State = "committed"
+		out.Receipt = committed.Receipt
+	}
+	release, hasRelease := records["release.json"]
+	if hasRelease {
+		if hasCommit && !hasCommitted || release.Identity != nil || release.Descriptor != nil || release.Receipt != nil {
+			return out, ErrUncertain
+		}
+		out.State = "releasing"
+	}
+	released, hasReleased := records["released.json"]
+	if hasReleased {
+		if released.Identity != nil || !hasRelease || released.Receipt == nil || !released.Receipt.ValidFor(s.command) || released.Receipt.State != "released" {
+			return out, ErrUncertain
+		}
+		if hasPrepared {
+			h, _ := prepared.Descriptor.SHA256()
+			if released.Descriptor == nil || *released.Descriptor != *prepared.Descriptor || released.Receipt.DescriptorSHA256 != h {
+				return out, ErrUncertain
+			}
+		} else if released.Descriptor != nil || released.Receipt.DescriptorSHA256 != "" {
+			return out, ErrUncertain
+		}
+		out.State = "released"
+		out.Receipt = released.Receipt
+	}
+	if payload && !hasAllocated || payload && (hasCommitted || hasReleased) || hasAllocated && !payload && !hasCommit && !hasRelease {
+		return out, ErrUncertain
+	}
+	if payload {
+		if e := matchName(s.transfer, "payload", *allocated.Identity); e != nil {
+			return out, ErrUncertain
+		}
+	}
+	return out, nil
+}
+func (s *session) fresh() error {
+	now := time.Now()
+	if !s.command.ExpiresAt.After(now) {
+		return ErrInvalid
+	}
+	remaining := s.command.ExpiresAt.Sub(now)
+	if remaining > MaxLifetime {
+		remaining = MaxLifetime
+	}
+	ctx, cancel := context.WithDeadline(s.ctx, now.Add(remaining))
+	prior := s.finish
+	s.finish = func() { cancel(); prior() }
+	s.ctx = ctx
+	return s.checkEpoch()
+}
+func (s *session) checkEpoch() error {
+	boot, epoch, e := s.e.epochs(s.ctx)
+	if e != nil {
+		return e
+	}
+	if boot != s.command.GuestBootID || epoch != s.command.AgentEpoch {
+		return ErrConflict
+	}
+	return s.ctx.Err()
+}
+func descriptor(c Command, size int64, sha string) Descriptor {
+	h, _ := c.SHA256()
+	return Descriptor{Version, c.TransferID, h, size, sha}
+}
+func receipt(c Command, d *Descriptor, state string) Receipt {
+	h, _ := c.SHA256()
+	dh := ""
+	if d != nil {
+		dh, _ = d.SHA256()
+	}
+	return Receipt{Version, c.TransferID, h, dh, state, time.Now().UTC()}
+}
+func (s *session) capacity() error {
+	list, e := entries(s.journal, MaxTransfers)
+	if e != nil {
+		return e
+	}
+	if len(list) >= MaxTransfers {
+		return ErrCapacity
+	}
+	for _, v := range list {
+		if !idPattern.MatchString(v.Name()) || !v.IsDir() {
+			return ErrUncertain
+		}
+		fd, e := openat(s.journal, v.Name(), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if e != nil {
+			return e
+		}
+		if e = privateDir(fd); e != nil {
+			unix.Close(fd)
+			return e
+		}
+		intent, e := readRecord(fd, "intent.json")
+		if e != nil || intent.Command.Validate() != nil || intent.Command.TransferID != v.Name() {
+			unix.Close(fd)
+			return ErrUncertain
+		}
+		other := &session{transfer: fd, command: intent.Command}
+		state, e := other.status()
+		unix.Close(fd)
+		if e != nil {
+			return e
+		}
+		if state.State != "released" && state.State != "committed" {
+			return ErrCapacity
+		}
+	}
+	return nil
+}
+func (s *session) allocate() (*os.File, inode, error) {
+	fd, e := openat(s.transfer, "payload", unix.O_RDWR|unix.O_CREAT|unix.O_EXCL, 0600)
+	if e != nil {
+		return nil, inode{}, e
+	}
+	f := os.NewFile(uintptr(fd), "payload")
+	identity, _, e := statFile(fd)
+	if e == nil {
+		e = s.write("allocated.json", diskRecord{Identity: &identity})
+	}
+	if e != nil {
+		f.Close()
+		return nil, inode{}, e
+	}
+	return f, identity, nil
+}
+func (s *session) payload() (*os.File, inode, error) {
+	r, e := s.read("allocated.json")
+	if e != nil || r.Identity == nil {
+		return nil, inode{}, ErrUncertain
+	}
+	fd, e := openat(s.transfer, "payload", unix.O_RDWR|unix.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, inode{}, e
+	}
+	f := os.NewFile(uintptr(fd), "payload")
+	identity, _, e := statFile(fd)
+	if e != nil || identity != *r.Identity {
+		f.Close()
+		return nil, inode{}, ErrUncertain
+	}
+	return f, identity, nil
+}
+
+// Prepare returns an expected descriptor for PUT (not proof of received bytes).
+// GET captures a private spool first. Its source metadata recheck is best-effort,
+// not an atomic filesystem or application snapshot.
+func (e *Engine) Prepare(ctx context.Context, c Command) (Descriptor, error) {
+	s, err := e.enter(ctx, c)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	defer func() { s.finish() }()
+	status, err := s.status()
+	if err != nil {
+		return Descriptor{}, err
+	}
+	if status.State != "absent" {
+		if status.Descriptor != nil && (status.State == "prepared" || status.State == "committed") {
+			return *status.Descriptor, nil
+		}
+		if status.State == "intent" && c.Action == ActionPut {
+			return descriptor(c, c.Size, c.ContentSHA256), nil
+		}
+		return Descriptor{}, ErrUncertain
+	}
+	if err = s.fresh(); err != nil {
+		return Descriptor{}, err
+	}
+	if err = s.capacity(); err != nil {
+		return Descriptor{}, err
+	}
+	s.transfer, err = makeDir(s.journal, c.TransferID, 0700)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	if err = s.write("intent.json", diskRecord{}); err != nil {
+		return Descriptor{}, err
+	}
+	if c.Action == ActionPut {
+		return descriptor(c, c.Size, c.ContentSHA256), nil
+	}
+	fd, err := openat(s.workspace, c.Name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	source := os.NewFile(uintptr(fd), "source")
+	defer source.Close()
+	var before unix.Stat_t
+	if err = unix.Fstat(fd, &before); err != nil {
+		return Descriptor{}, err
+	}
+	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 || before.Size < 0 || before.Size > c.MaxBytes {
+		return Descriptor{}, ErrInvalid
+	}
+	spool, _, err := s.allocate()
+	if err != nil {
+		return Descriptor{}, err
+	}
+	defer spool.Close()
+	size, sha, err := copyHashed(s.ctx, spool, source, c.MaxBytes)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	var after unix.Stat_t
+	if err = unix.Fstat(fd, &after); err != nil {
+		return Descriptor{}, err
+	}
+	if before.Dev != after.Dev || before.Ino != after.Ino || before.Size != after.Size || before.Mtim != after.Mtim || before.Ctim != after.Ctim || after.Nlink != 1 {
+		return Descriptor{}, ErrConflict
+	}
+	if err = spool.Sync(); err != nil {
+		return Descriptor{}, err
+	}
+	d := descriptor(c, size, sha)
+	if err = s.checkEpoch(); err != nil {
+		return Descriptor{}, err
+	}
+	if err = s.write("prepared.json", diskRecord{Descriptor: &d}); err != nil {
+		return Descriptor{}, err
+	}
+	return d, nil
+}
+func copyHashed(ctx context.Context, dst io.Writer, src io.Reader, max int64) (int64, string, error) {
+	h := sha256.New()
+	buf := make([]byte, MaxChunkBytes)
+	var total int64
+	for {
+		if e := ctx.Err(); e != nil {
+			return 0, "", e
+		}
+		want := int64(len(buf))
+		if max-total+1 < want {
+			want = max - total + 1
+		}
+		n, e := src.Read(buf[:int(want)])
+		if n < 0 || n > int(want) {
+			return 0, "", ErrInvalid
+		}
+		if n > 0 {
+			total += int64(n)
+			if total > max {
+				return 0, "", ErrInvalid
+			}
+			if _, x := h.Write(buf[:n]); x != nil {
+				return 0, "", x
+			}
+			if x := writeAll(dst, buf[:n]); x != nil {
+				return 0, "", x
+			}
+		}
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return 0, "", e
+		}
+		if n == 0 {
+			return 0, "", io.ErrNoProgress
+		}
+	}
+	return total, hex.EncodeToString(h.Sum(nil)), nil
+}
+func interrupt(ctx context.Context, c io.Closer) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(done); c.Close() })
+	return func() {
+		c.Close()
+		if !stop() {
+			<-done
+		}
+	}
+}
+func (e *Engine) Write(ctx context.Context, c Command, src io.ReadCloser) (Descriptor, error) {
+	if src == nil {
+		return Descriptor{}, ErrInvalid
+	}
+	defer src.Close()
+	s, err := e.enter(ctx, c)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	defer func() { s.finish() }()
+
+	if c.Action != ActionPut {
+		return Descriptor{}, ErrInvalid
+	}
+	status, err := s.status()
+	if err != nil || status.State != "intent" {
+		return Descriptor{}, ErrUncertain
+	}
+	if err = s.fresh(); err != nil {
+		return Descriptor{}, err
+	}
+	defer interrupt(s.ctx, src)()
+	spool, _, err := s.allocate()
+	if err != nil {
+		return Descriptor{}, err
+	}
+	defer spool.Close()
+	size, sha, err := copyHashed(s.ctx, spool, src, c.Size)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	d := descriptor(c, size, sha)
+	if !d.ValidFor(c) {
+		return Descriptor{}, ErrInvalid
+	}
+	if err = spool.Sync(); err != nil {
+		return Descriptor{}, err
+	}
+	if err = s.checkEpoch(); err != nil {
+		return Descriptor{}, err
+	}
+	if err = s.write("prepared.json", diskRecord{Descriptor: &d}); err != nil {
+		return Descriptor{}, err
+	}
+	return d, nil
+}
+func (e *Engine) Lookup(ctx context.Context, c Command) (Status, error) {
+	s, err := e.enter(ctx, c)
+	if err != nil {
+		return Status{}, err
+	}
+	defer func() { s.finish() }()
+	return s.status()
+}
+func (e *Engine) Commit(ctx context.Context, c Command, d Descriptor) (Receipt, error) {
+	s, err := e.enter(ctx, c)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer func() { s.finish() }()
+	if c.Action != ActionPut || !d.ValidFor(c) {
+		return Receipt{}, ErrInvalid
+	}
+	status, err := s.status()
+	if err != nil {
+		return Receipt{}, err
+	}
+	if status.State == "committed" && status.Receipt != nil && status.Descriptor != nil && *status.Descriptor == d {
+		return *status.Receipt, nil
+	}
+	if status.State != "prepared" || status.Descriptor == nil || *status.Descriptor != d {
+		return Receipt{}, ErrUncertain
+	}
+	if err = s.fresh(); err != nil {
+		return Receipt{}, err
+	}
+	f, identity, err := s.payload()
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer f.Close()
+	size, sha, err := copyHashed(s.ctx, io.Discard, f, c.Size)
+	if err != nil || size != d.Size || sha != d.ContentSHA256 {
+		return Receipt{}, ErrUncertain
+	}
+	if err = f.Sync(); err != nil {
+		return Receipt{}, err
+	}
+	if err = s.checkEpoch(); err != nil {
+		return Receipt{}, err
+	}
+	if err = s.write("commit.json", diskRecord{Identity: &identity, Descriptor: &d}); err != nil {
+		return Receipt{}, err
+	}
+	if err = s.ctx.Err(); err != nil {
+		return Receipt{}, err
+	}
+	if err = matchName(s.transfer, "payload", identity); err != nil {
+		return Receipt{}, err
+	}
+	if err = unix.Renameat2(s.transfer, "payload", s.workspace, c.Name, unix.RENAME_NOREPLACE); err != nil {
+		return Receipt{}, err
+	}
+	if err = matchName(s.workspace, c.Name, identity); err != nil {
+		return Receipt{}, ErrUncertain
+	}
+	if unix.Fsync(s.workspace) != nil || unix.Fsync(s.transfer) != nil {
+		return Receipt{}, ErrUncertain
+	}
+	r := receipt(c, &d, "committed")
+	if err = s.write("committed.json", diskRecord{Descriptor: &d, Receipt: &r}); err != nil {
+		return Receipt{}, ErrUncertain
+	}
+	return r, nil
+}
+func matchName(dir int, name string, want inode) error {
+	fd, e := openat(dir, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(fd)
+	got, _, e := statFile(fd)
+	if e != nil || got != want {
+		return ErrUncertain
+	}
+	return nil
+}
+func (e *Engine) Read(ctx context.Context, c Command, d Descriptor, dst io.WriteCloser) (Receipt, error) {
+	if dst == nil {
+		return Receipt{}, ErrInvalid
+	}
+	defer dst.Close()
+	s, err := e.enter(ctx, c)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer func() { s.finish() }()
+
+	if c.Action != ActionGet || !d.ValidFor(c) {
+		return Receipt{}, ErrInvalid
+	}
+	status, err := s.status()
+	if err != nil || status.State != "prepared" || status.Descriptor == nil || *status.Descriptor != d {
+		return Receipt{}, ErrUncertain
+	}
+	if err = s.fresh(); err != nil {
+		return Receipt{}, err
+	}
+	defer interrupt(s.ctx, dst)()
+	f, _, err := s.payload()
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer f.Close()
+	size, sha, err := copyHashed(s.ctx, dst, f, d.Size)
+	if err != nil || size != d.Size || sha != d.ContentSHA256 {
+		return Receipt{}, ErrUncertain
+	}
+	return receipt(c, &d, "streamed"), nil
+}
+func (e *Engine) Release(ctx context.Context, c Command) (Receipt, error) {
+	s, err := e.enter(ctx, c)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer func() { s.finish() }()
+	status, err := s.status()
+	if err != nil {
+		return Receipt{}, err
+	}
+	if status.State == "released" && status.Receipt != nil {
+		return *status.Receipt, nil
+	}
+	if status.State == "absent" || status.State == "uncertain" {
+		return Receipt{}, ErrUncertain
+	}
+	if _, err = s.read("release.json"); err == unix.ENOENT {
+		if err = s.write("release.json", diskRecord{}); err != nil {
+			return Receipt{}, err
+		}
+	} else if err != nil {
+		return Receipt{}, err
+	}
+	allocated, x := s.read("allocated.json")
+	if x == nil {
+		if allocated.Identity == nil {
+			return Receipt{}, ErrUncertain
+		}
+		if err = matchName(s.transfer, "payload", *allocated.Identity); err == nil {
+			if err = unix.Unlinkat(s.transfer, "payload", 0); err != nil {
+				return Receipt{}, err
+			}
+			if err = unix.Fsync(s.transfer); err != nil {
+				return Receipt{}, err
+			}
+		} else if err != unix.ENOENT {
+			return Receipt{}, err
+		}
+	} else if x != unix.ENOENT {
+		return Receipt{}, x
+	} else {
+		if _, err = readRecord(s.transfer, "payload"); err != unix.ENOENT {
+			return Receipt{}, ErrUncertain
+		}
+	}
+	r := receipt(c, status.Descriptor, "released")
+	if err = s.write("released.json", diskRecord{Descriptor: status.Descriptor, Receipt: &r}); err != nil {
+		return Receipt{}, err
+	}
+	return r, nil
+}
+
+// Sweep releases expired spool ownership only after the command's retention
+// deadline. An ambiguous commit or replaced inode remains held for recovery.
+func (e *Engine) Sweep(ctx context.Context, now time.Time) error {
+	if ctx == nil || now.IsZero() {
+		return ErrInvalid
+	}
+	// Discover only bounded metadata through anchored descriptors. Release takes
+	// its own exclusive operation/flock, revalidating exact command and inode.
+	select {
+	case e.slot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	commands, err := e.expiredCommands(ctx, now)
+	<-e.slot
+	if err != nil {
+		return err
+	}
+	for _, c := range commands {
+		if _, err = e.Release(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (e *Engine) expiredCommands(ctx context.Context, now time.Time) ([]Command, error) {
+	if e.ctx.Err() != nil {
+		return nil, context.Canceled
+	}
+	anchor, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(anchor)
+	root, err := unix.Openat2(anchor, e.root[1:], &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(root)
+	var st unix.Stat_t
+	if err = unix.Fstat(root, &st); err != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
+		return nil, ErrUncertain
+	}
+	journal, err := openat(root, ".agents-cloud-file-stream", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err == unix.ENOENT {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(journal)
+	if err = privateDir(journal); err != nil {
+		return nil, err
+	}
+	list, err := entries(journal, MaxTransfers)
+	if err != nil {
+		return nil, err
+	}
+	commands := []Command{}
+	for _, v := range list {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !idPattern.MatchString(v.Name()) || !v.IsDir() {
+			return nil, ErrUncertain
+		}
+		fd, err := openat(journal, v.Name(), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err = privateDir(fd); err != nil {
+			unix.Close(fd)
+			return nil, err
+		}
+		r, err := readRecord(fd, "intent.json")
+		unix.Close(fd)
+		if err != nil {
+			return nil, err
+		}
+		if r.Command.Validate() != nil || r.Command.TransferID != v.Name() {
+			return nil, ErrUncertain
+		}
+		if !now.Before(r.Command.ExpiresAt.Add(Retention)) {
+			commands = append(commands, r.Command)
+		}
+	}
+	return commands, nil
+}

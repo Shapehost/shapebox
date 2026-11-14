@@ -1,0 +1,4 @@
+ok  	github.com/ccycv/agents-cloud/internal/guestfilestream	2.343s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.163s
+ok  	github.com/ccycv/agents-cloud/internal/guestfile	1.019s
+vet passed
