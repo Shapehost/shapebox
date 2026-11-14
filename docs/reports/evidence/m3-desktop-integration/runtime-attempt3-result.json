@@ -1,0 +1,81 @@
+{
+  "id": "service-split-5785049c1d95",
+  "passed": false,
+  "scope": "isolated VM installed desktop runtime and browser acceptance",
+  "harness_sha256": "339d2f1475b209675b730313e5a6e17397cbcab42cc903588a9a40c58d3364e3",
+  "binary_sha256": {
+    "control-plane": "1e8d931200ccb66f770eefca4656f41df252c7873757688fc485e69eeed175a3",
+    "vmctl": "74ec346c2466c70e499b3cca659821f6be7c94551f94c9cf2a546a98b126bd67",
+    "node-agent": "dc069662e8ec51e50cbf9c8958375d612af382847c333ec7c0c42076a2ee19fc"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "delegated_cgroups": {
+    "root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "controllers": {
+      "root": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "smoke": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "persistent": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "control_group": "/system.slice/agents-cloud-helper.service",
+    "harness_root_controller_writes": false
+  },
+  "plan_sha256": "86fabedc999e855d5c0cf2962bee21f5f5ce2fc17b7b766ccde83e69b4bc74ee",
+  "unit_sha256": "611aceb1c9edb8f96583f3911feae42ba0736c0089fd0cf4f8791bb700b2b735",
+  "helper_process_context": {
+    "effective_capabilities": "000001ffffffffff",
+    "bounding_capabilities": "000001ffffffffff",
+    "seccomp": "0",
+    "mount_namespace": "mnt:[4026531841]",
+    "kernel": "6.8.0-149-generic"
+  },
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "repeat_apply_preserved_service_pid": 1249,
+  "enable_policy_preserved": true,
+  "linux_product_candidate": {
+    "completed": false,
+    "stage": "starting",
+    "provenance": {
+      "directory": "/var/lib/agents-cloud/desktop-images/candidate-kod81VE6",
+      "manifest_sha256": "43189a60464190f4951cd5ba15d2daab30b10e3bf7663a506151947e0d82f3bc",
+      "root_sha256": "e3efdb8d09c65eb5e5b6fe7c3ed3cd5b30797e41279d2871b929f48d404c3a5b",
+      "data_sha256": "543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828",
+      "shape": {
+        "version": 1,
+        "vcpus": 2,
+        "memory_mib": 2048,
+        "overhead_mib": 512,
+        "disk_mib": 6144,
+        "snapshot_mib": 6144,
+        "pids_max": 256
+      },
+      "shape_sha256": "35861c6a8738128a779a80de9768da389d851c59b54cf6abf15dc2beb63837f6",
+      "firefox_version": "160.0"
+    }
+  },
+  "error": "Desktop qualification failed",
+  "managed_runtime_attempt": {},
+  "runtime_cleanup": {
+    "network_preserved": true,
+    "baseline_sha256": "8b52aae510665a0c5f7bff8c575c392d6a73e162ac888ec7cd7e6d6ee3b734fb"
+  },
+  "cleanup_verified": true,
+  "total_seconds": 198.69563
+}

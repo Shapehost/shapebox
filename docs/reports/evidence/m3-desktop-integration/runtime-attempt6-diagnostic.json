@@ -1,0 +1,23 @@
+{
+  "run": "service-split-6786bc698468",
+  "acceptance_passed": false,
+  "diagnostic_only": true,
+  "initial_failure": "helper open recovery_required before RFB bytes",
+  "clock_probe": {
+    "host_before_seconds": 1794643869.9304695,
+    "host_after_seconds": 1794643872.992691,
+    "guest_seconds": 1794643868.2623544
+  },
+  "manual_guest_changes": [
+    "Set guest date to sampled host time plus3 seconds",
+    "chmod0755 Firefox application directories only"
+  ],
+  "observed_after_changes": [
+    "XFCE1280x800 rendered",
+    "Pointer launched terminal",
+    "Keyboard entered Firefox command",
+    "Firefox window rendered",
+    "UID1000 Web Content and Isolated Web Co processes reported Seccomp2"
+  ],
+  "cleanup_verified": true
+}

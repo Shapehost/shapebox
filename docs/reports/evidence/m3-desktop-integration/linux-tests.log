@@ -1,0 +1,9 @@
+ok  	github.com/ccycv/agents-cloud/internal/guestdesktopbridge	1.175s
+--- FAIL: TestDesktopTransportFixedPortAndBufferedBytes (0.00s)
+    --- FAIL: TestDesktopTransportFixedPortAndBufferedBytes/OK_1025_ (0.00s)
+        desktop_linux_test.go:48: smoke recovery required
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	27.834s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	6.921s
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.079s
+FAIL

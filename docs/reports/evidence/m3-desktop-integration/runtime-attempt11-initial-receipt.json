@@ -1,0 +1,18 @@
+{
+  "project_id": "c7676721543361d8409f902bbefafa44",
+  "machine_id": "016de2d964e9ea793b4b949822bedee6",
+  "phase": "initial",
+  "receipt_id": "0272cdd51d67f0a41f7e4b78ec961d7d",
+  "checks": {
+    "console_clean": true,
+    "control_input": true,
+    "desktop_rendered": true,
+    "disconnect_closed": true,
+    "firefox_launched": true,
+    "reconnected_stream_active": true,
+    "renewed_over_40_seconds": true,
+    "revocation_closed": true,
+    "viewer_input_refused": true,
+    "viewer_rendered": true
+  }
+}

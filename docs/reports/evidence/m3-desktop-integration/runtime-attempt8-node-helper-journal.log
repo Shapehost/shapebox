@@ -1,0 +1,41 @@
+2026-11-14T08:36:46+00:00 agents-cloud-m0-01 systemd[1]: Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+2026-11-14T08:36:46+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13702, but reception only permitted for main PID 13692
+2026-11-14T08:36:46+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13703, but reception only permitted for main PID 13692
+2026-11-14T08:36:49+00:00 agents-cloud-m0-01 systemd[1]: Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+2026-11-14T08:36:49+00:00 agents-cloud-m0-01 systemd[1]: Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+2026-11-14T08:36:51+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13730, but reception only permitted for main PID 13692
+2026-11-14T08:36:54+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13764, but reception only permitted for main PID 13692
+2026-11-14T08:36:54+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13765, but reception only permitted for main PID 13692
+2026-11-14T08:37:14+00:00 agents-cloud-m0-01 node-agent[13711]: node agent failed: qualification smoke failed; retained receipt requires recovery
+2026-11-14T08:37:14+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Main process exited, code=exited, status=1/FAILURE
+2026-11-14T08:37:14+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Failed with result 'exit-code'.
+2026-11-14T08:37:24+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Scheduled restart job, restart counter is at 1.
+2026-11-14T08:37:24+00:00 agents-cloud-m0-01 systemd[1]: Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+2026-11-14T08:37:26+00:00 agents-cloud-m0-01 node-agent[13853]: node agent failed: qualification smoke failed; retained receipt requires recovery
+2026-11-14T08:37:26+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Main process exited, code=exited, status=1/FAILURE
+2026-11-14T08:37:26+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Failed with result 'exit-code'.
+2026-11-14T08:37:37+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Scheduled restart job, restart counter is at 2.
+2026-11-14T08:37:37+00:00 agents-cloud-m0-01 systemd[1]: Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+2026-11-14T08:37:39+00:00 agents-cloud-m0-01 node-agent[13868]: node agent failed: qualification smoke failed; retained receipt requires recovery
+2026-11-14T08:37:39+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Main process exited, code=exited, status=1/FAILURE
+2026-11-14T08:37:39+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Failed with result 'exit-code'.
+2026-11-14T08:37:49+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Scheduled restart job, restart counter is at 3.
+2026-11-14T08:37:49+00:00 agents-cloud-m0-01 systemd[1]: Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+2026-11-14T08:37:52+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13893, but reception only permitted for main PID 13692
+2026-11-14T08:37:52+00:00 agents-cloud-m0-01 node-agent[13883]: node agent failed: qualification smoke failed; retained receipt requires recovery
+2026-11-14T08:37:52+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Main process exited, code=exited, status=1/FAILURE
+2026-11-14T08:37:52+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Failed with result 'exit-code'.
+2026-11-14T08:38:02+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Scheduled restart job, restart counter is at 4.
+2026-11-14T08:38:02+00:00 agents-cloud-m0-01 systemd[1]: Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+2026-11-14T08:38:05+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Got notification message from PID 13907, but reception only permitted for main PID 13692
+2026-11-14T08:38:05+00:00 agents-cloud-m0-01 node-agent[13897]: node agent failed: qualification smoke failed; retained receipt requires recovery
+2026-11-14T08:38:05+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Main process exited, code=exited, status=1/FAILURE
+2026-11-14T08:38:05+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Failed with result 'exit-code'.
+2026-11-14T08:38:15+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Scheduled restart job, restart counter is at 5.
+2026-11-14T08:38:15+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Start request repeated too quickly.
+2026-11-14T08:38:15+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-node.service: Failed with result 'exit-code'.
+2026-11-14T08:38:15+00:00 agents-cloud-m0-01 systemd[1]: Failed to start agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+2026-11-14T08:39:51+00:00 agents-cloud-m0-01 systemd[1]: Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+2026-11-14T08:39:51+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Deactivated successfully.
+2026-11-14T08:39:51+00:00 agents-cloud-m0-01 systemd[1]: Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+2026-11-14T08:39:51+00:00 agents-cloud-m0-01 systemd[1]: agents-cloud-helper.service: Consumed 48.582s CPU time, 2.5G memory peak, 0B memory swap peak.

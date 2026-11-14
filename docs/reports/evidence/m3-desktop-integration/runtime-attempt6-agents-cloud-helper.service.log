@@ -1,0 +1,80 @@
+agents-cloud-helper.service: Got notification message from PID 2494, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2495, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2621, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2681, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2695, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2807, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2815, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2836, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2854, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2858, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2862, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2864, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2877, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2880, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2886, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2887, but reception only permitted for main PID 2415
+agents-cloud-helper.service: Got notification message from PID 2889, but reception only permitted for main PID 2415
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 3min 30.465s CPU time, 5.5G memory peak, 0B memory swap peak.
+Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Got notification message from PID 5279, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5281, but reception only permitted for main PID 5270
+Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Got notification message from PID 5308, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5343, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5445, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5474, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5584, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5591, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5621, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5628, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5633, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5635, but reception only permitted for main PID 5270
+2026/11/14 08:10:39 desktop_helper stage=open class=recovery_required
+agents-cloud-helper.service: Got notification message from PID 5645, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5661, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5662, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5666, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5681, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5687, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5688, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5699, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5701, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5703, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5707, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5708, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5734, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5735, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5736, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5739, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5740, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5757, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5759, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5760, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5761, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5762, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5763, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5778, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5780, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5795, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5798, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5817, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5821, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5823, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5824, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5825, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5829, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5844, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5845, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5846, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5849, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5864, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5865, but reception only permitted for main PID 5270
+agents-cloud-helper.service: Got notification message from PID 5866, but reception only permitted for main PID 5270
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 8min 21.607s CPU time, 6.3G memory peak, 0B memory swap peak.

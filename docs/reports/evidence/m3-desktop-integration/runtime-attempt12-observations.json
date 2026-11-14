@@ -1,0 +1,49 @@
+{
+  "run": "service-split-4443c0b7f898",
+  "source_commit": "e3edbf12679af30e91c8c35a5b0d3d84f45ac20d",
+  "initial": {
+    "renewal_observed_ms": 41016,
+    "control_marker": "desktop-control-ok",
+    "guest_exec_marker_verified": true,
+    "nonroot_content_seccomp2": true,
+    "disconnect_socket_closed": true,
+    "disconnect_canvas_removed": true,
+    "positive_admin_console_errors": 0,
+    "revocation_http_status": 200,
+    "revocation_closed_ms": 4011,
+    "viewer_control_http_status": 403,
+    "viewer_hostile_input_close_code": 1006,
+    "viewer_rendered": true,
+    "mobile_viewport": [
+      390,
+      844
+    ],
+    "mobile_horizontal_overflow": false
+  },
+  "combined_acceptance": "passed",
+  "cold_restart": {
+    "generation": 2,
+    "old_stream_closed": true,
+    "old_ticket_http_status": 409,
+    "renewal_observed_ms": 41002,
+    "browser_marker_persisted": true,
+    "guest_exec_marker_verified": true,
+    "new_control_marker": "cold-control-ok",
+    "disconnect_socket_closed": true,
+    "disconnect_canvas_removed": true,
+    "revocation_http_status": 200,
+    "revocation_closed_ms": 3044,
+    "viewer_control_http_status": 403,
+    "viewer_hostile_input_close_code": 1006,
+    "viewer_rendered": true,
+    "mobile_viewport": [
+      390,
+      844
+    ],
+    "mobile_horizontal_overflow": false,
+    "nonroot_content_seccomp2": true,
+    "unexpected_console_errors": 0,
+    "firefox_page_navigation_claimed": false
+  },
+  "private_browser_cleanup": true
+}

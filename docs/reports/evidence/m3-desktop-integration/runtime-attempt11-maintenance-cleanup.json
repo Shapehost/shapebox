@@ -1,0 +1,11 @@
+{
+  "run": "service-split-a6d624c1097b",
+  "maintenance_cleanup_verified": true,
+  "original_acceptance_passed": false,
+  "forwarding_restored": 0,
+  "owned_units_and_paths_removed": true,
+  "runtime_already_absent": true,
+  "work_already_absent": true,
+  "account_already_absent": true,
+  "unit_install_record_hashes_verified": true
+}

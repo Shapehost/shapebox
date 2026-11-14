@@ -1,0 +1,54 @@
+{
+  "id": "service-split-9d1238f76fac",
+  "passed": false,
+  "scope": "isolated VM installed desktop runtime and browser acceptance",
+  "harness_sha256": "f18c19a36055ad354d8a86d3649026a8da6828d3fc9ae0b47bd9594cd8fb3640",
+  "binary_sha256": {
+    "control-plane": "eed8f3bc8ff8c2c426401db085a1fdf160fd6f372ce24380b07cf6249d3e2be3",
+    "vmctl": "8fb25fc015fb0867989ec95e81106deb8a9a15a90d3553177b9726c20c9cd54d",
+    "node-agent": "0dba76f3dda2a7f7d0b90d1eb096e8183b768af9b2a8e8d68d81176655b69093"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "delegated_cgroups": {
+    "root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "controllers": {
+      "root": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "smoke": [
+        "cpu",
+        "memory",
+        "pids"
+      ],
+      "persistent": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "control_group": "/system.slice/agents-cloud-helper.service",
+    "harness_root_controller_writes": false
+  },
+  "plan_sha256": "32226c3d4d1283ef0661bc8f3ec95cee9f93bed601aba40550178ecb8e90c375",
+  "unit_sha256": "f45c8b23858fe5c6114b7832abb4fc116e920a0e5723546a1efb94a11da62070",
+  "helper_process_context": {
+    "effective_capabilities": "000001ffffffffff",
+    "bounding_capabilities": "000001ffffffffff",
+    "seccomp": "0",
+    "mount_namespace": "mnt:[4026531841]",
+    "kernel": "6.8.0-149-generic"
+  },
+  "agent_uid": 61002,
+  "agent_effective_capabilities": 0,
+  "helper_uid": 0,
+  "data_root_mode": "0700",
+  "root_inputs_denied": true,
+  "exact_helper_peer_uid_verified": true,
+  "error": "Automatic qualification did not complete",
+  "cleanup_verified": false,
+  "retained_for_recovery": true,
+  "cleanup_error": "Scoped reboot fixture command failed: vmctl"
+}
