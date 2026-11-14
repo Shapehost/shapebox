@@ -57,3 +57,30 @@ func TestPreviewAssetExactLocalRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewReferrerPolicyOnlyEnabledDocuments(t *testing.T) {
+	policy, err := previeworigin.New("https://console.control.test", "https://apps.preview.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, enabled := range []bool{false, true} {
+		h := &Handler{host: "console.control.test", origin: "https://console.control.test"}
+		if enabled {
+			h.previewPolicy = &policy
+			h.previewBroker = previewrelay.New(ctx)
+		}
+		for _, path := range []string{"/", "/login", "/setup", "/app.js", "/healthz", "/preview-ui.js"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "https://console.control.test"+path, nil))
+			want := "no-referrer"
+			if enabled && (path == "/" || path == "/login" || path == "/setup") {
+				want = "strict-origin"
+			}
+			if w.Code != 200 || w.Header().Get("Referrer-Policy") != want {
+				t.Fatalf("enabled=%v path=%s status=%d policy=%s", enabled, path, w.Code, w.Header().Get("Referrer-Policy"))
+			}
+		}
+	}
+}

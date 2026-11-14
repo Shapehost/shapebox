@@ -169,6 +169,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]string{"status": "serving"})
 			return
 		case "/", "/login", "/setup":
+			if h.previewBroker != nil && h.previewPolicy != nil {
+				// Cross-origin bootstrap needs the dashboard Origin, never its path or query.
+				w.Header().Set("Referrer-Policy", "strict-origin")
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, page)
 			return

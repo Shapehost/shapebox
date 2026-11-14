@@ -174,7 +174,7 @@ test("dashboard role, current generation and project fences dispose panel", () =
   assert.equal(elements["preview-panel"].hidden, true);
   assert.match(
     assets,
-    /method="post" target="_blank" rel="noopener noreferrer"/,
+    /method="post" target="_blank" rel="noopener"/,
   );
 });
 test("late bootstrap reply after dismissal never populates native form", async () => {
@@ -204,4 +204,10 @@ test("native bootstrap form uses gateway token field", () => {
   assert.doesNotMatch(assets, /id="preview-ticket"[^>]*name="ticket"/);
   const gateway = readFileSync(new URL("../previewgateway/gateway.go", import.meta.url), "utf8");
   assert.match(gateway, /r.PostForm.Get\("token"\)/);
+});
+
+test("preview bootstrap keeps opener isolation without suppressing Origin", () => {
+  const assets = readFileSync(new URL("./assets.go", import.meta.url), "utf8");
+  assert.match(assets, /id="preview-open-form" method="post" target="_blank" rel="noopener"/);
+  assert.doesNotMatch(assets, /id="preview-open-form"[^>]*noreferrer/);
 });
