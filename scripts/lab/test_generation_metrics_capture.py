@@ -35,6 +35,9 @@ class GenerationCaptureTests(unittest.TestCase):
             self.assertIn("request('GET','/v1/linux-smoke/generation-metrics')", script)
             self.assertNotIn("request('GET','/v1/linux-smoke/generation')", script)
             self.assertEqual(run.call_args.kwargs['timeout'], 15)
+            self.assertEqual(run.call_args_list[0].kwargs['timeout'], 25)
+            self.assertIn('connection.sock=connect_metrics(True)', run.call_args_list[0].args[0][2])
+            self.assertIn('connection.sock=connect_metrics(False)', script)
             with patch('service_split_smoke.os.setgroups') as groups, patch('service_split_smoke.os.setgid') as gid, patch('service_split_smoke.os.setuid') as uid:
                 run.call_args.kwargs['preexec_fn']()
                 groups.assert_called_once_with([61002]); gid.assert_called_once_with(61002); uid.assert_called_once_with(61002)
@@ -46,6 +49,100 @@ class GenerationCaptureTests(unittest.TestCase):
         with patch('service_split_smoke.generation_helper_identity', return_value=identity), patch('service_split_smoke.subprocess.run', return_value=types.SimpleNamespace(returncode=0, stdout=json.dumps(lower).encode())):
             with self.assertRaisesRegex(RuntimeError, 'decreased'):
                 capture_generation_metrics('a' * 64, before)
+
+class GenerationCaptureBoundaryTests(unittest.TestCase):
+    def test_baseline_required_once_and_identity_still_checked(self):
+        from service_split_smoke import GenerationMetricsCapture
+        evidence = {'completed': False}
+        capture = GenerationMetricsCapture('a' * 64, evidence)
+        with self.assertRaisesRegex(RuntimeError, 'missing'):
+            capture.finish()
+        before = {'helper_identity': {'pid': 20}, 'metrics': {}}
+        with patch('service_split_smoke.capture_generation_metrics', return_value=before) as read:
+            capture.after_helper_restart()
+            with self.assertRaisesRegex(RuntimeError, 'twice'):
+                capture.after_helper_restart()
+            read.assert_called_once_with('a' * 64)
+        with patch('service_split_smoke.capture_generation_metrics', side_effect=RuntimeError('helper changed')) as read:
+            with self.assertRaisesRegex(RuntimeError, 'helper changed'):
+                capture.finish()
+            read.assert_called_once_with('a' * 64, before)
+        self.assertFalse(evidence['completed'])
+        with patch('service_split_smoke.capture_generation_metrics', return_value=before):
+            capture.finish()
+            with self.assertRaisesRegex(RuntimeError, 'twice'):
+                capture.finish()
+
+    def test_real_fixture_hook_runs_after_restart_before_node_start(self):
+        import linux_product_fixture
+        from pathlib import Path
+        events = []
+        class ReachedBaseline(Exception):
+            pass
+        def command(*args):
+            events.append(args)
+        def baseline():
+            self.assertEqual(events, [('systemctl', 'stop', 'agents-cloud-node.service'), ('systemctl', 'restart', 'agents-cloud-helper.service')])
+            events.append(('baseline',))
+            raise ReachedBaseline()
+        def read(path, *args, **kwargs):
+            return json.dumps({'node_id': 'node'}) if str(path).endswith('identity.json') else '{}'
+        with patch.object(Path, 'read_text', read), patch.object(Path, 'write_text'), patch.object(Path, 'chmod'), patch('linux_product_fixture.subprocess.check_output', return_value=b'a' * 44):
+            with self.assertRaises(ReachedBaseline):
+                linux_product_fixture.run(work=Path('/private-fixture'), fixture=None, provenance={}, request=lambda *args: self.fail('runtime request before baseline'), command=command, vmctl=None, origin=None, password=None, ca_file=None, sql=None, progress={}, after_initial_helper_restart=baseline)
+        self.assertEqual(events[-1], ('baseline',))
+
+class GenerationConnectTests(unittest.TestCase):
+    def connector(self, errors, wait=True):
+        import errno
+        from service_split_smoke import GENERATION_METRICS_CONNECT
+        clock = [0.0]
+        sockets = []
+        class Client:
+            def __init__(self):
+                self.closed = False
+                sockets.append(self)
+            def settimeout(self, value):
+                self.timeout = value
+            def connect(self, path):
+                self.path = path
+                if errors:
+                    code = errors.pop(0)
+                    if code:
+                        raise OSError(code, 'private error')
+            def close(self):
+                self.closed = True
+        namespace = dict(socket=types.SimpleNamespace(socket=lambda *_: Client(), AF_UNIX=1, SOCK_STREAM=1), errno=errno, time=types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda duration: clock.__setitem__(0, clock[0] + duration)))
+        exec(GENERATION_METRICS_CONNECT, namespace)
+        return lambda: namespace['connect_metrics'](wait), sockets, clock
+
+    def test_initial_transients_retry_then_success_closes_failed_sockets(self):
+        import errno
+        connect, sockets, clock = self.connector([errno.ENOENT, errno.ECONNREFUSED, None])
+        result = connect()
+        self.assertEqual(len(sockets), 3)
+        self.assertTrue(all(s.closed for s in sockets[:2]))
+        self.assertFalse(result.closed)
+        self.assertEqual(result.path, '/run/agents-cloud-helper/helper.sock')
+        self.assertLess(clock[0], 10)
+
+    def test_permission_read_errors_and_final_capture_never_retry(self):
+        import errno
+        for code, wait in ((errno.EACCES, True), (errno.EIO, True), (errno.ENOENT, False), (errno.ECONNREFUSED, False)):
+            connect, sockets, clock = self.connector([code], wait)
+            with self.assertRaises(OSError):
+                connect()
+            self.assertEqual(len(sockets), 1)
+            self.assertTrue(sockets[0].closed)
+            self.assertEqual(clock[0], 0)
+
+    def test_initial_deadline_is_bounded(self):
+        import errno
+        connect, sockets, clock = self.connector([errno.ENOENT] * 1000)
+        with self.assertRaises(TimeoutError):
+            connect()
+        self.assertLessEqual(clock[0], 10)
+        self.assertTrue(all(s.closed for s in sockets))
 
 
 if __name__ == '__main__':

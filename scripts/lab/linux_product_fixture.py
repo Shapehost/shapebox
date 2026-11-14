@@ -98,7 +98,7 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json'
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False):
+def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None):
     progress.update(provenance=provenance, completed=False, stage="configuration")
     check(sum((guest_files_api,guest_pty,terminal_relay,browser_terminal,terminal_gateway_crash,terminal_node_crash,terminal_guest_crash,helper_crash_recovery,graceful_shutdown,paired_snapshots))<=1,'File API, helper PTY, terminal relay, browser terminal, gateway crash, node crash, guest crash and helper recovery modes are mutually exclusive')
     check(publication_destination is None or paired_snapshots,'Publication requires paired snapshots')
@@ -126,6 +126,8 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     cfg.update(runtime_trust_file=str(trust),runtime_capacity={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':21504 if paired_snapshots else 12288},qualification_reserve={'vcpus':1,'memory_mib':1536,'disk_mib':6144})
     cfgpath.write_text(json.dumps(cfg));cfgpath.chmod(0o600)
     command('systemctl','restart','agents-cloud-helper.service')
+    # Baseline belongs to the replacement helper, before node qualification starts.
+    if after_initial_helper_restart is not None:after_initial_helper_restart()
     npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
     if publication_destination is not None:
         ncfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,identity_path.parent,work))

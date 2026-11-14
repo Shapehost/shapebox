@@ -114,10 +114,31 @@ def generation_helper_identity(expected_sha256):
     return {'pid': pid, 'start_ticks': ticks, 'executable_sha256': digest.hexdigest(), 'mount_namespace': os.readlink(proc / 'ns/mnt'), 'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
 
 
+GENERATION_METRICS_CONNECT = """def connect_metrics(wait_initial):
+    deadline=time.monotonic()+10
+    while True:
+        client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        client.settimeout(max(.001,min(10,deadline-time.monotonic())) if wait_initial else 10)
+        try:
+            client.connect('/run/agents-cloud-helper/helper.sock')
+            client.settimeout(10)
+            return client
+        except OSError as error:
+            client.close()
+            if not wait_initial or error.errno not in (errno.ENOENT,errno.ECONNREFUSED):
+                raise
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise TimeoutError('helper initial connect deadline') from None
+            time.sleep(min(.05,remaining))
+"""
+
+
 def capture_generation_metrics(expected_sha256, baseline=None):
     """Read existing counters as node UID, binding the same installed helper.
 
-    The caller captures immediately before run_linux_product and after successful
+    The caller captures after the fixture intentionally restarts its helper, before
+    qualification/runtime work, and after successful
     completion, before helper cleanup. These aggregate deltas include concurrent
     helper generation checks; logical read bytes are not physical disk I/O and
     wall time is not isolated CPU hash time or a performance qualification.
@@ -126,12 +147,7 @@ def capture_generation_metrics(expected_sha256, baseline=None):
     identity = generation_helper_identity(expected_sha256)
     if baseline is not None:
         require(identity == baseline['helper_identity'], 'Helper changed during generation measurement')
-    script = """import http.client,socket,sys
-connection=http.client.HTTPConnection('helper',timeout=10)
-connection.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-connection.sock.settimeout(10)
-connection.sock.connect('/run/agents-cloud-helper/helper.sock')
-connection.request('GET','/v1/linux-smoke/generation-metrics')
+    script = "import http.client,socket,sys,errno,time\n" + GENERATION_METRICS_CONNECT + "\nconnection=http.client.HTTPConnection('helper',timeout=10)\nconnection.sock=connect_metrics(" + str(baseline is None) + ")\n" + """connection.request('GET','/v1/linux-smoke/generation-metrics')
 response=connection.getresponse()
 body=response.read(65537)
 if response.status!=200 or len(body)>65536 or response.getheader('Cache-Control')!='no-store':sys.exit(2)
@@ -141,7 +157,7 @@ connection.close()
     def demote():
         os.setgroups([61002]); os.setgid(61002); os.setuid(61002)
     started = time.monotonic_ns()
-    response = subprocess.run(['/usr/bin/python3', '-c', script], capture_output=True, timeout=15, preexec_fn=demote, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
+    response = subprocess.run(['/usr/bin/python3', '-c', script], capture_output=True, timeout=25 if baseline is None else 15, preexec_fn=demote, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
     require(response.returncode == 0, 'Allowed node UID could not read generation metrics')
     metrics = validate_generation_metrics(response.stdout)
     require(generation_helper_identity(expected_sha256) == identity, 'Helper changed while reading generation metrics')
@@ -153,6 +169,25 @@ connection.close()
                 require(all(b >= a for a, b in zip(old[key], new[key])) if type(old[key]) is list else new[key] >= old[key], 'Generation counters decreased')
         require(current['max_active'] >= previous['max_active'], 'Generation concurrency peak decreased')
     return {'helper_identity': identity, 'metrics': metrics, 'observed_unix_ns': time.time_ns(), 'read_elapsed_ns': time.monotonic_ns() - started, 'reader_uid': 61002}
+
+
+class GenerationMetricsCapture:
+    """One baseline after the intentional restart, one same-process final read."""
+    def __init__(self, expected_sha256, evidence):
+        self.expected_sha256 = expected_sha256
+        self.evidence = evidence
+        self.started = False
+
+    def after_helper_restart(self):
+        require(not self.started, 'Generation baseline callback invoked twice')
+        self.started = True
+        self.evidence['before'] = capture_generation_metrics(self.expected_sha256)
+
+    def finish(self):
+        require(self.started and 'before' in self.evidence, 'Generation baseline callback missing or incomplete')
+        require(not self.evidence.get('completed'), 'Generation final capture invoked twice')
+        self.evidence['after'] = capture_generation_metrics(self.expected_sha256, self.evidence['before'])
+        self.evidence['completed'] = True
 
 
 def main():
@@ -667,12 +702,13 @@ def main():
             from linux_product_fixture import run as run_linux_product
             persistent_cgroup=runtime_fixture.cgroup_root/'persistent'
             result['linux_product_candidate']={'completed':False,'stage':'starting','provenance':candidate_provenance}
+            generation_capture=None
             if options.generation_metrics:
-                result['generation_metrics']={'scope':'installed-helper process aggregate deltas around linux product fixture; logical bytes and wall time, not physical I/O or performance qualification','completed':False,'before':capture_generation_metrics(result['binary_sha256']['node-agent'])}
-            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort)
+                result['generation_metrics']={'scope':'installed-helper aggregate deltas after intentional initial helper restart and before qualification through successful linux product completion; logical bytes and wall time, not physical I/O or performance qualification','completed':False}
+                generation_capture=GenerationMetricsCapture(result['binary_sha256']['node-agent'],result['generation_metrics'])
+            run_linux_product(work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None)
             if options.generation_metrics:
-                result['generation_metrics']['after']=capture_generation_metrics(result['binary_sha256']['node-agent'],result['generation_metrics']['before'])
-                result['generation_metrics']['completed']=True
+                generation_capture.finish()
             result['passed']=True
             return
         identity = json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
