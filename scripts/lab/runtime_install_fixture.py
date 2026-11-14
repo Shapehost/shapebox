@@ -5,11 +5,11 @@ from pathlib import Path
 
 CONFIG = Path('/etc/agents-cloud-services')
 
-def runtime_contract(trust_file):
-    return {'trust_file':trust_file,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':12288},'qualification_reserve':{'vcpus':1,'memory_mib':1536,'disk_mib':6144}}
+def runtime_contract(trust_file,paired_snapshots=False):
+    return {'trust_file':trust_file,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':21504 if paired_snapshots else 12288},'qualification_reserve':{'vcpus':1,'memory_mib':1536,'disk_mib':6144}}
 
-def validate_installed_runtime(node_id, node, helper, trust):
-    contract=runtime_contract(str(CONFIG/'runtime-trust.json'))
+def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False):
+    contract=runtime_contract(str(CONFIG/'runtime-trust.json'),paired_snapshots)
     expected={'runtime_trust_file':contract['trust_file'],'runtime_capacity':contract['capacity'],'qualification_reserve':contract['qualification_reserve']}
     if any(helper.get(k)!=v for k,v in expected.items()):
         raise RuntimeError('Installed helper runtime contract differs')
@@ -18,10 +18,23 @@ def validate_installed_runtime(node_id, node, helper, trust):
     if not all(node.get(k) is True for k in ('auto_qualification','runtime_reconciliation','lifecycle_reconciliation','exec_reconciliation')) or node.get('helper_socket')!='/run/agents-cloud-helper/helper.sock':
         raise RuntimeError('Installed node runtime modes differ')
 
-def verify_installed_runtime(node_id):
-    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')))
+    if publication and (node.get('publication_reconciliation') is not True or node.get('publication_backend_file')!='/run/credentials/agents-cloud-node.service/publication-backend.json'):
+        raise RuntimeError('Installed publication configuration differs')
+
+def verify_installed_runtime(node_id,paired_snapshots=False,publication=False):
+    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication)
+
 
 def installed_configuration_hashes():
     paths=[CONFIG/name for name in ('node.json','helper.json','runtime-trust.json','preflight.json','smoke-profile.json')]
+    if (CONFIG/'publication-backend.json').exists():paths.append(CONFIG/'publication-backend.json')
     paths.extend(Path('/etc/systemd/system')/name for name in ('agents-cloud-node.service','agents-cloud-helper.service'))
     return {str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+
+def publication_credential_identity():
+    path=CONFIG/'publication-credentials.json'
+    info=path.lstat()
+    import stat
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_gid!=0 or stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1:
+        raise RuntimeError('Installed publication credential protections differ')
+    return {'device':info.st_dev,'inode':info.st_ino,'uid':info.st_uid,'gid':info.st_gid,'mode':'0600','content_hash_recorded':False}

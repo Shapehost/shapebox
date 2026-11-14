@@ -36,6 +36,7 @@ type RuntimeConfig struct {
 	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
 }
 type Config struct {
+	Publication           *PublicationConfig     `json:"publication,omitempty"`
 	Runtime               *RuntimeConfig         `json:"runtime,omitempty"`
 	ResourcePolicy        *resourcepolicy.Policy `json:"resource_policy,omitempty"`
 	ManagedIPv4Forwarding bool                   `json:"managed_ipv4_forwarding,omitempty"`
@@ -48,6 +49,7 @@ type Pin struct {
 	SHA256 string `json:"sha256"`
 }
 type Plan struct {
+	Publication            *PublicationPlan   `json:"publication,omitempty"`
 	RuntimeTrust           *Pin               `json:"runtime_trust,omitempty"`
 	Forwarding             *ForwardingPlan    `json:"forwarding,omitempty"`
 	AutomaticQualification bool               `json:"automatic_qualification,omitempty"`
@@ -164,6 +166,15 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 	if err := validateRuntimeNode(p, nc); err != nil {
 		return p, err
 	}
+	if c.Publication != nil {
+		p.Publication, e = buildPublicationPlan(*c.Publication)
+		if e != nil {
+			return p, e
+		}
+	}
+	if e = validatePublicationNode(p, nc); e != nil {
+		return p, e
+	}
 	p.AutomaticQualification = nc.AutoQualification
 	if nc.AutoQualification {
 		if c.SmokeProfileFile == "" {
@@ -213,6 +224,9 @@ func safePathText(s string) bool {
 	return true
 }
 func ValidatePlan(p Plan) error {
+	if e := validatePublicationPlan(p); e != nil {
+		return e
+	}
 	if err := validateRuntimePlan(p); err != nil {
 		return err
 	}
@@ -352,6 +366,9 @@ func actions(p Plan) []string {
 	}
 	if p.Config.ResourcePolicy != nil {
 		actions = append(actions, "Enforce explicit node process MemoryMax and zero swap; verify systemd and kernel cgroup readback on fresh install and replay. This is not compressed publication readiness.")
+	}
+	if p.Publication != nil {
+		actions = append(actions, "Install managed publication backend and root-private storage credentials through fixed systemd credentials; credential contents and hashes are omitted from plan and receipts; no in-place rotation.")
 	}
 	return actions
 }

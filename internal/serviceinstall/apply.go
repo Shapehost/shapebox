@@ -7,6 +7,7 @@ import (
 	protected "github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/installer"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/ccycv/agents-cloud/internal/servicecredentials"
 	"io"
 	"os"
 	"path/filepath"
@@ -375,6 +376,14 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	if e = nc.Validate(); e != nil {
 		return nil, e
 	}
+	if e := validatePublicationNode(p, nc); e != nil {
+		return nil, e
+	}
+	publicationFiles, e := publicationInputFiles(p.Publication)
+	if e != nil {
+		return nil, e
+	}
+	files = append(files, publicationFiles...)
 	if err := validateRuntimeTrustNode(p, nc); err != nil {
 		return nil, err
 	}
@@ -415,6 +424,9 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	nc.TicketFile = prefix + "ticket"
 	nc.StateDirectory = "/var/lib/agents-cloud-node"
 	nc.HelperSocket = "/run/agents-cloud-helper/helper.sock"
+	if p.Publication != nil {
+		nc.PublicationBackendFile = servicecredentials.PublicationBackendPath
+	}
 	node, _ := json.MarshalIndent(nc, "", "  ")
 	if p.Forwarding != nil {
 		cfg, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})

@@ -4,6 +4,8 @@ Updated 14 November 2026. The user requested a subagent swarm to build the docum
 
 ## Current verified state
 
+In progress: fresh publication service credentials and local storage fixture acceptance. Source and fixture tests are under review; live publication through the new installer path is pending. Existing off-host and milestone gates remain open.
+
 
 Current verified increment: [controlled node OOM recovery](reports/m1-node-memory-pressure-2026-11-14.md), harness `2f42bfa`, passed run `b1f8c2cb6bad` in 367.595916 seconds with 32 guest commands. Original cgroup counters and kernel records prove PID 17800 was the OOM victim; the pressure child was reaped in 0.177334293 seconds. Exactly one automatic restart recovered the same identity/heartbeats while both guest processes/data and helper/gateway stayed intact. Final lifecycle, installer replay and cleanup passed; 668 source hashes and current parent/VM-network state were preserved. Nineteen Linux fixture tests passed, with 591 unchanged product/module files binding reused binaries. This is a forced-condition node recovery result, not publication-journal recovery or workload sizing. Next: protected fresh publication credentials, then OOM resume/cancel/drain qualification; full gates stay open.
 

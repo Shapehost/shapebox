@@ -4,6 +4,7 @@ package nodeclient
 
 import (
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/servicecredentials"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -11,12 +12,7 @@ import (
 	"syscall"
 )
 
-func readCredential(path string) ([]byte, error) {
-	if !credentialPath(path) {
-		return nil, errors.New("unsupported service credential path")
-	}
-	return readCredentialFile(path)
-}
+func readCredential(path string) ([]byte, error) { return servicecredentials.Read(path) }
 
 // The caller restricts the public entrypoint to the fixed service credential names.
 func readCredentialFile(path string) ([]byte, error) {
