@@ -203,3 +203,77 @@ func TestCheckpointManagerUncertainShutdownPreservesFence(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointManagerShutdownFencesBeforeTrustingStore(t *testing.T) {
+	for _, mode := range []string{"missing store", "corrupt manifest"} {
+		t.Run(mode, func(t *testing.T) {
+			m, _, c, _ := checkpointManagerFixture(t)
+			home, e := os.UserHomeDir()
+			if e != nil {
+				t.Fatal(e)
+			}
+			workspace, e := os.MkdirTemp(home, ".checkpoint-shutdown-test-")
+			if e != nil {
+				t.Fatal(e)
+			}
+			t.Cleanup(func() { os.RemoveAll(workspace) })
+			m.p.Workspace = workspace
+			c.ProfileSHA256 = profileHash(m.p)
+			c.Manifest.Source.ProfileSHA256 = profileHash(m.p)
+			c.ManifestSHA256 = c.Manifest.SHA256()
+			if !c.Valid() {
+				t.Fatal("fixture resume command")
+			}
+			b := &checkpointFenceBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}}
+			m.session = b
+			m.active.State = "running"
+			m.active.OperationID = c.Identity.OperationID
+			m.active.CommandSHA256 = c.SHA256()
+			dir, e := checkpointDirectory(workspace, "persistent-checkpoints")
+			if e != nil {
+				t.Fatal(e)
+			}
+			name := c.Identity.OperationID + ".resume-intent.json"
+			if e = writeExclusive(dir, name, c); e != nil {
+				t.Fatal(e)
+			}
+			before, e := os.ReadFile(filepath.Join(dir, name))
+			if e != nil {
+				t.Fatal(e)
+			}
+			if mode != "missing store" {
+				root, e := checkpointDirectory(workspace, "checkpoint-artifacts")
+				if e != nil {
+					t.Fatal(e)
+				}
+				// Confirm that parent protection is valid, so the failure below concerns
+				// checkpoint content rather than an unrelated unsafe temporary ancestor.
+				store, e := checkpoint.Open(root)
+				if e != nil {
+					t.Fatal(e)
+				}
+				store.Close()
+				child := filepath.Join(root, c.Manifest.CheckpointID)
+				if e = os.Mkdir(child, 0700); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.WriteFile(filepath.Join(child, "manifest.json"), []byte("malformed"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if e = m.stopLocked(); e == nil {
+				t.Fatal("unreadable store reported success")
+			}
+			if b.stops != 1 || b.calls != 0 || m.session != nil || m.lock == nil {
+				t.Fatal("owned process not fenced or claim released")
+			}
+			after, e := os.ReadFile(filepath.Join(dir, name))
+			if e != nil || string(before) != string(after) {
+				t.Fatal("resume intent changed", e)
+			}
+			if _, e = os.Stat(filepath.Join(workspace, "persistent")); !os.IsNotExist(e) {
+				t.Fatal("fabricated normal stop", e)
+			}
+		})
+	}
+}
