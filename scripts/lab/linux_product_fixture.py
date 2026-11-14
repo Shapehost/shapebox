@@ -100,6 +100,13 @@ def prepare_publication_backend(destination, state_directory, work):
     return '/var/lib/agents-cloud-node/publication-backend.json' if state_directory is not None else str(work/'publication-backend.json')
 
 
+def preview_callback_method(callback, name):
+    """Optional owned preview lifecycle hooks; errors remain acceptance failures."""
+    method = getattr(callback, name, None)
+    if method is not None:
+        method()
+
+
 def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None):
     check(resource_envelope_config is None or (preinstalled_runtime and not any((paired_snapshots,publication_destination is not None,node_memory_pressure is not None,publication_memory_pressure,publication_memory_cancel))),'Resource envelope requires isolated fresh runtime mode')
     check(not publication_memory_cancel or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_memory_pressure,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication cancellation OOM requires isolated fresh publication mode')
@@ -308,243 +315,251 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         from preview_helper_fixture import run as run_preview_helper
         progress['preview_helper']={}
         verify_preview_cold=run_preview_helper(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,password=password,project_id=project,machines=[first,peer_first],execute=execute,request=request,sql=sql,progress=progress['preview_helper'],parent_deadline=deadline)
-    if browser_file_stream:
-        from file_stream_browser_fixture import run as run_file_browser
-        progress['browser_file_stream']={}
-        verify_file_browser_restart=run_file_browser(work=work,origin=origin,password=password,project_id=project,machines=[first,peer_first],execute=execute,sql=sql,progress=progress['browser_file_stream'],parent_deadline=deadline)
-    if file_stream:
-        from file_stream_fixture import run as run_file_stream
-        progress['file_stream']={}
-        verify_file_stream_restart=run_file_stream(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,admin_state_dir=state_dir,project_id=project,machines=[first,peer_first],request=request,execute=execute,sql=sql,password=password,progress=progress['file_stream'],parent_deadline=deadline,faults=file_stream_faults,retention=file_stream_retention,replay=file_stream_replay,integrity=file_stream_integrity,retention_node_pid=retention_node_pid,retention_node_sha256=retention_node_sha256)
-    if node_memory_pressure is not None:
-        progress['stage']='node_memory_pressure'
-        progress['node_memory_pressure']=node_memory_pressure()
-        check(state('running') is not None and state('running',peer_id) is not None,'Guest state changed after node OOM')
-        for index,(machine,record) in enumerate(zip((first,peer_first),started)):
-            check(verify_runtime_ownership(fixture.profile['workspace'],machine,record)==progress['runtime_ownership'][index],'Guest process or owned resources changed during node OOM')
-        check(execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()==before_boot and execute(read_markers)==marker*2,'First guest boot/data changed during node OOM')
-        verify_peer('node_memory_pressure')
-        progress['node_memory_pressure'].update(guest_processes_preserved=True,guest_boots_and_data_preserved=True)
-        progress['stage']='package_installation'
-    if terminal_gateway_crash or terminal_node_crash:
-        restart=restart_node if terminal_node_crash else restart_gateway
-        crash_name='node_crash' if terminal_node_crash else 'gateway_crash'
-        check(callable(restart),'Owned process restart callback missing')
-        from terminal_relay_fixture import run as run_terminal_relay
-        def checked_process_restart():
-            receipt=restart()
-            probe=['/bin/cat','/proc/sys/kernel/random/boot_id','/candidate-root-marker','/data/candidate-data-marker']
-            check(state('running') is not None and state('running',peer_id) is not None,'Guest left running state during relay crash')
-            check(execute(probe)==before_boot+'\n'+marker*2,'First guest boot or data changed during relay crash')
-            check(execute(probe,machine_id=peer_id)==peer_boot+'\n'+peer_marker*2,'Peer boot or data changed during relay crash')
-            progress.setdefault('peer_preserved_after',[]).append(crash_name)
-            receipt.update(guest_boots_preserved=True,peer_data_preserved=True)
-            return receipt
-        progress_key='terminal_'+crash_name
-        progress['stage']=progress_key
-        progress[progress_key]={}
-        verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress[progress_key],parent_deadline=deadline,sql=sql,gateway_crash=terminal_gateway_crash,restart_gateway=checked_process_restart if terminal_gateway_crash else None,node_crash=terminal_node_crash,restart_node=checked_process_restart if terminal_node_crash else None)
-        fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
-        progress['stage']='package_installation'
-    if terminal_guest_crash:
-        from guest_agent_crash_fixture import restart as restart_guest_agent
-        from terminal_relay_fixture import run as run_terminal_relay
-        check(callable(host_process_identity),'Host identity observer absent')
-        def checked_guest_restart(probe_path):
-            host_before=host_process_identity()
-            receipt=restart_guest_agent(execute,probe_path,digest(fixture.guest))
-            probe=['/bin/cat','/proc/sys/kernel/random/boot_id','/candidate-root-marker','/data/candidate-data-marker']
-            check(execute(probe)==before_boot+'\n'+marker*2,'Guest boot or data changed during agent crash')
-            check(execute(probe,machine_id=peer_id)==peer_boot+'\n'+peer_marker*2,'Peer boot or data changed during agent crash')
-            check(host_process_identity()==host_before,'Host process changed during guest agent crash')
-            progress.setdefault('peer_preserved_after',[]).append('guest_agent_crash')
-            receipt.update(guest_boots_preserved=True,peer_data_preserved=True,host_processes_preserved=True)
-            return receipt
-        progress['stage']='terminal_guest_crash'
-        progress['terminal_guest_crash']={}
-        verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress['terminal_guest_crash'],parent_deadline=deadline,sql=sql,guest_crash=True,restart_guest=checked_guest_restart)
-        fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
-        progress['stage']='package_installation'
-    # Keep each signed index update within the existing 30s guest exec bound.
-    # Preserve other suites' lists; do not alter the image's configured sources.
-    execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
-    for suite in ('noble','noble-updates','noble-security'):
-        # The fixture installs hello from main; unrelated universe indexes are
-        # unnecessary and can exceed the bounded guest command deadline.
-        for component in ('main',):
-            source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
-            execute(['/bin/sh','-c','set -eu; printf "%s\\n" "$1" >/tmp/candidate-apt-source.list; apt-get -o Dir::Etc::sourcelist=/tmp/candidate-apt-source.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 update','sh',source],package_diagnostics=True)
-    package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >&2; dpkg-query -W -f=\'${Version}\' hello'],package_diagnostics=True).strip()
-    execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
-    progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
-    execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
-    if helper_crash_recovery:
-        check(callable(recover_helper),'Owned helper crash callback missing')
-        progress.update(stage='helper_crash_recovery',helper_crash_recovery={'completed':False,'stage':'stop_intents'})
-        recovery=progress['helper_crash_recovery']
-        recovery['original_candidate_generation']=progress['qualification']['generation']
-        recovery['original_machine_generations']=[machine['node_generation_sha256'] for machine in (first,peer_first)]
-        check(all(value==recovery['original_candidate_generation'] for value in recovery['original_machine_generations']),'Initial candidate generation binding differs')
-        command('systemctl','stop','agents-cloud-node.service')
-        for machine_id in (mid,peer_id):
-            check(request(endpoint+'/'+machine_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Pre-crash stop intent rejected')
-        recovery['stop_intents_submitted']=True
-        recover_helper(progress['runtime_ownership'][:2],recovery,deadline)
-        # Root recovery changes only host ownership. Existing CP Stop intents
-        # must still reconcile normally; no database-state edits substitute.
-        sql("DO $$ BEGIN IF (SELECT count(*) FROM machine_reservations WHERE released_at IS NULL) <> 2 THEN RAISE EXCEPTION 'recovery released machine reservation'; END IF; END $$")
-        command('systemctl','start','agents-cloud-node.service')
-        stopped_first=wait(lambda:state('stopped'),'Recovered first stop did not reconcile')
-        stopped_peer=wait(lambda:state('stopped',peer_id),'Recovered peer stop did not reconcile')
-        check(stopped_first['generation']==first['generation'] and stopped_peer['generation']==peer_first['generation'],'Recovery changed machine generation before explicit start')
-        from helper_crash_fixture import requalify, stop_completions, start_capture
-        completions=wait(lambda:stop_completions(identity_path.parent,(first,peer_first),progress['runtime_ownership'][:2],node_id),'Recovered Stop server acknowledgements did not become durable')
-        for completion in completions:
-            stop_id=completion['operation_id'];create_id=completion['create_operation_id']
-            sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id JOIN operations o ON o.id=s.operation_id WHERE s.operation_id='"+stop_id+"' AND s.create_operation_id='"+create_id+"' AND s.completed_at IS NOT NULL AND o.status='succeeded' AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL) THEN RAISE EXCEPTION 'stop authority incomplete'; END IF; END $$")
-        recovery.update(stop_intents_completed=True,stop_completions=completions)
-        qualification=requalify(command=command,identity_path=identity_path,wait=wait,request=request,progress=recovery)
-        generation=qualification['receipt']['host_generation']
-        check(generation['runtime_profile_sha256']==SHAPE_SHA and generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Recovered qualification changed candidate artifact tuple')
-        for machine_id in (mid,peer_id):
-            start_capture(request,endpoint+'/'+machine_id+'/start',machine_id,recovery)
-        recovered_first=wait(lambda:state('running'),'Recovered first guest did not cold start')
-        recovered_peer=wait(lambda:state('running',peer_id),'Recovered peer did not cold start')
-        check(recovered_first['generation']==first['generation']+1 and recovered_peer['generation']==peer_first['generation']+1,'Recovered explicit start generation differs')
-        recovered_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
-        recovered_peer_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()
-        check(recovered_boot!=before_boot and recovered_peer_boot!=peer_boot and recovered_boot!=recovered_peer_boot,'Helper-loss recovery adopted an old guest boot')
-        check(execute(read_markers)==marker*2 and execute(read_markers,machine_id=peer_id)==peer_marker*2,'Helper-loss recovery changed retained markers')
-        check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Helper-loss recovery lost installed package')
-        recovery.update(completed=True,stage='cold_starts_verified',explicit_cold_starts=True,old_boots_not_adopted=True,root_data_preserved=True,peer_data_preserved=True,package_preserved=True,retained_reservations=True,initial_generations=[first['generation'],peer_first['generation']],recovered_generations=[recovered_first['generation'],recovered_peer['generation']])
-        first,peer_first=recovered_first,recovered_peer
-        before_boot,peer_boot=recovered_boot,recovered_peer_boot
-        for machine in (first,peer_first):
-            record=json.loads((roots/machine['operation_id']/'persistent'/(machine['current_operation_id']+'.started.json')).read_text())
-            progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],machine,record))
-    if paired_snapshots:
-        from paired_snapshot_fixture import run as run_paired_snapshots
-        progress['paired_snapshots']={}
-        publication=None
-        verify_after_delete=None
-        if publication_destination is not None:
-            from publication_fixture import run as run_publication
-            interruption=None
-            cancellation=None
-            if publication_worker_crash:
-                from publication_crash_fixture import make_callback
-                interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_crash',{}))
-            if publication_memory_pressure:
-                from publication_memory_fixture import make_callback
-                interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_memory_pressure',{}))
-            if publication_cancellation:
-                from publication_cancel_fixture import make_callback
-                cancellation=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,wait=wait,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_cancellation',{}))
-            if publication_memory_cancel:
-                from publication_memory_cancel_fixture import make_callback
-                cancellation=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,wait=wait,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_memory_cancellation',{}))
-            def publication(**kwargs):
-                published=run_publication(**kwargs,interrupt_upload=interruption,cancel_upload=cancellation,timeout_seconds=1800 if publication_worker_crash or publication_managed_restore or publication_memory_pressure else 600)
-                if publication_memory_pressure:interruption.finalize(published)
-                return published
-            def verify_after_delete(published):
-                if publication_cancellation or publication_memory_cancel:
-                    record=work/'publication-cancel-cleanup.json'
-                    completed=subprocess.run([str(vmctl.parent/'lab-publication-cancel-cleanup'),'--record',str(record)],capture_output=True,text=True,timeout=1000)
-                    check(completed.returncode==0,'Canceled publication exact-key cleanup failed')
+    try:
+        if browser_file_stream:
+            from file_stream_browser_fixture import run as run_file_browser
+            progress['browser_file_stream']={}
+            verify_file_browser_restart=run_file_browser(work=work,origin=origin,password=password,project_id=project,machines=[first,peer_first],execute=execute,sql=sql,progress=progress['browser_file_stream'],parent_deadline=deadline)
+        if file_stream:
+            from file_stream_fixture import run as run_file_stream
+            progress['file_stream']={}
+            verify_file_stream_restart=run_file_stream(work=work,vmctl=vmctl,origin=origin,ca_file=ca_file,admin_state_dir=state_dir,project_id=project,machines=[first,peer_first],request=request,execute=execute,sql=sql,password=password,progress=progress['file_stream'],parent_deadline=deadline,faults=file_stream_faults,retention=file_stream_retention,replay=file_stream_replay,integrity=file_stream_integrity,retention_node_pid=retention_node_pid,retention_node_sha256=retention_node_sha256)
+        if node_memory_pressure is not None:
+            progress['stage']='node_memory_pressure'
+            progress['node_memory_pressure']=node_memory_pressure()
+            check(state('running') is not None and state('running',peer_id) is not None,'Guest state changed after node OOM')
+            for index,(machine,record) in enumerate(zip((first,peer_first),started)):
+                check(verify_runtime_ownership(fixture.profile['workspace'],machine,record)==progress['runtime_ownership'][index],'Guest process or owned resources changed during node OOM')
+            check(execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()==before_boot and execute(read_markers)==marker*2,'First guest boot/data changed during node OOM')
+            verify_peer('node_memory_pressure')
+            progress['node_memory_pressure'].update(guest_processes_preserved=True,guest_boots_and_data_preserved=True)
+            progress['stage']='package_installation'
+        if terminal_gateway_crash or terminal_node_crash:
+            restart=restart_node if terminal_node_crash else restart_gateway
+            crash_name='node_crash' if terminal_node_crash else 'gateway_crash'
+            check(callable(restart),'Owned process restart callback missing')
+            from terminal_relay_fixture import run as run_terminal_relay
+            def checked_process_restart():
+                receipt=restart()
+                probe=['/bin/cat','/proc/sys/kernel/random/boot_id','/candidate-root-marker','/data/candidate-data-marker']
+                check(state('running') is not None and state('running',peer_id) is not None,'Guest left running state during relay crash')
+                check(execute(probe)==before_boot+'\n'+marker*2,'First guest boot or data changed during relay crash')
+                check(execute(probe,machine_id=peer_id)==peer_boot+'\n'+peer_marker*2,'Peer boot or data changed during relay crash')
+                progress.setdefault('peer_preserved_after',[]).append(crash_name)
+                receipt.update(guest_boots_preserved=True,peer_data_preserved=True)
+                return receipt
+            progress_key='terminal_'+crash_name
+            progress['stage']=progress_key
+            progress[progress_key]={}
+            verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress[progress_key],parent_deadline=deadline,sql=sql,gateway_crash=terminal_gateway_crash,restart_gateway=checked_process_restart if terminal_gateway_crash else None,node_crash=terminal_node_crash,restart_node=checked_process_restart if terminal_node_crash else None)
+            fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
+            progress['stage']='package_installation'
+        if terminal_guest_crash:
+            from guest_agent_crash_fixture import restart as restart_guest_agent
+            from terminal_relay_fixture import run as run_terminal_relay
+            check(callable(host_process_identity),'Host identity observer absent')
+            def checked_guest_restart(probe_path):
+                host_before=host_process_identity()
+                receipt=restart_guest_agent(execute,probe_path,digest(fixture.guest))
+                probe=['/bin/cat','/proc/sys/kernel/random/boot_id','/candidate-root-marker','/data/candidate-data-marker']
+                check(execute(probe)==before_boot+'\n'+marker*2,'Guest boot or data changed during agent crash')
+                check(execute(probe,machine_id=peer_id)==peer_boot+'\n'+peer_marker*2,'Peer boot or data changed during agent crash')
+                check(host_process_identity()==host_before,'Host process changed during guest agent crash')
+                progress.setdefault('peer_preserved_after',[]).append('guest_agent_crash')
+                receipt.update(guest_boots_preserved=True,peer_data_preserved=True,host_processes_preserved=True)
+                return receipt
+            progress['stage']='terminal_guest_crash'
+            progress['terminal_guest_crash']={}
+            verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress['terminal_guest_crash'],parent_deadline=deadline,sql=sql,guest_crash=True,restart_guest=checked_guest_restart)
+            fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
+            progress['stage']='package_installation'
+        # Keep each signed index update within the existing 30s guest exec bound.
+        # Preserve other suites' lists; do not alter the image's configured sources.
+        execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
+        for suite in ('noble','noble-updates','noble-security'):
+            # The fixture installs hello from main; unrelated universe indexes are
+            # unnecessary and can exceed the bounded guest command deadline.
+            for component in ('main',):
+                source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
+                execute(['/bin/sh','-c','set -eu; printf "%s\\n" "$1" >/tmp/candidate-apt-source.list; apt-get -o Dir::Etc::sourcelist=/tmp/candidate-apt-source.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 update','sh',source],package_diagnostics=True)
+        package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >&2; dpkg-query -W -f=\'${Version}\' hello'],package_diagnostics=True).strip()
+        execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
+        progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
+        execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
+        if helper_crash_recovery:
+            check(callable(recover_helper),'Owned helper crash callback missing')
+            progress.update(stage='helper_crash_recovery',helper_crash_recovery={'completed':False,'stage':'stop_intents'})
+            recovery=progress['helper_crash_recovery']
+            recovery['original_candidate_generation']=progress['qualification']['generation']
+            recovery['original_machine_generations']=[machine['node_generation_sha256'] for machine in (first,peer_first)]
+            check(all(value==recovery['original_candidate_generation'] for value in recovery['original_machine_generations']),'Initial candidate generation binding differs')
+            command('systemctl','stop','agents-cloud-node.service')
+            for machine_id in (mid,peer_id):
+                check(request(endpoint+'/'+machine_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Pre-crash stop intent rejected')
+            recovery['stop_intents_submitted']=True
+            recover_helper(progress['runtime_ownership'][:2],recovery,deadline)
+            # Root recovery changes only host ownership. Existing CP Stop intents
+            # must still reconcile normally; no database-state edits substitute.
+            sql("DO $$ BEGIN IF (SELECT count(*) FROM machine_reservations WHERE released_at IS NULL) <> 2 THEN RAISE EXCEPTION 'recovery released machine reservation'; END IF; END $$")
+            command('systemctl','start','agents-cloud-node.service')
+            stopped_first=wait(lambda:state('stopped'),'Recovered first stop did not reconcile')
+            stopped_peer=wait(lambda:state('stopped',peer_id),'Recovered peer stop did not reconcile')
+            check(stopped_first['generation']==first['generation'] and stopped_peer['generation']==peer_first['generation'],'Recovery changed machine generation before explicit start')
+            from helper_crash_fixture import requalify, stop_completions, start_capture
+            completions=wait(lambda:stop_completions(identity_path.parent,(first,peer_first),progress['runtime_ownership'][:2],node_id),'Recovered Stop server acknowledgements did not become durable')
+            for completion in completions:
+                stop_id=completion['operation_id'];create_id=completion['create_operation_id']
+                sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id JOIN operations o ON o.id=s.operation_id WHERE s.operation_id='"+stop_id+"' AND s.create_operation_id='"+create_id+"' AND s.completed_at IS NOT NULL AND o.status='succeeded' AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL) THEN RAISE EXCEPTION 'stop authority incomplete'; END IF; END $$")
+            recovery.update(stop_intents_completed=True,stop_completions=completions)
+            qualification=requalify(command=command,identity_path=identity_path,wait=wait,request=request,progress=recovery)
+            generation=qualification['receipt']['host_generation']
+            check(generation['runtime_profile_sha256']==SHAPE_SHA and generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Recovered qualification changed candidate artifact tuple')
+            for machine_id in (mid,peer_id):
+                start_capture(request,endpoint+'/'+machine_id+'/start',machine_id,recovery)
+            recovered_first=wait(lambda:state('running'),'Recovered first guest did not cold start')
+            recovered_peer=wait(lambda:state('running',peer_id),'Recovered peer did not cold start')
+            check(recovered_first['generation']==first['generation']+1 and recovered_peer['generation']==peer_first['generation']+1,'Recovered explicit start generation differs')
+            recovered_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip()
+            recovered_peer_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id'],machine_id=peer_id).strip()
+            check(recovered_boot!=before_boot and recovered_peer_boot!=peer_boot and recovered_boot!=recovered_peer_boot,'Helper-loss recovery adopted an old guest boot')
+            check(execute(read_markers)==marker*2 and execute(read_markers,machine_id=peer_id)==peer_marker*2,'Helper-loss recovery changed retained markers')
+            check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Helper-loss recovery lost installed package')
+            recovery.update(completed=True,stage='cold_starts_verified',explicit_cold_starts=True,old_boots_not_adopted=True,root_data_preserved=True,peer_data_preserved=True,package_preserved=True,retained_reservations=True,initial_generations=[first['generation'],peer_first['generation']],recovered_generations=[recovered_first['generation'],recovered_peer['generation']])
+            first,peer_first=recovered_first,recovered_peer
+            before_boot,peer_boot=recovered_boot,recovered_peer_boot
+            for machine in (first,peer_first):
+                record=json.loads((roots/machine['operation_id']/'persistent'/(machine['current_operation_id']+'.started.json')).read_text())
+                progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],machine,record))
+        if paired_snapshots:
+            from paired_snapshot_fixture import run as run_paired_snapshots
+            progress['paired_snapshots']={}
+            publication=None
+            verify_after_delete=None
+            if publication_destination is not None:
+                from publication_fixture import run as run_publication
+                interruption=None
+                cancellation=None
+                if publication_worker_crash:
+                    from publication_crash_fixture import make_callback
+                    interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_crash',{}))
+                if publication_memory_pressure:
+                    from publication_memory_fixture import make_callback
+                    interruption=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_memory_pressure',{}))
+                if publication_cancellation:
+                    from publication_cancel_fixture import make_callback
+                    cancellation=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,wait=wait,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_cancellation',{}))
+                if publication_memory_cancel:
+                    from publication_memory_cancel_fixture import make_callback
+                    cancellation=make_callback(work=work,workspace=Path(fixture.profile['workspace']),request=request,sql=sql,wait=wait,gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),observer_binary=vmctl.parent/'lab-publication-observe',progress=progress['paired_snapshots'].setdefault('worker_memory_cancellation',{}))
+                def publication(**kwargs):
+                    published=run_publication(**kwargs,interrupt_upload=interruption,cancel_upload=cancellation,timeout_seconds=1800 if publication_worker_crash or publication_managed_restore or publication_memory_pressure else 600)
+                    if publication_memory_pressure:interruption.finalize(published)
+                    return published
+                def verify_after_delete(published):
+                    if publication_cancellation or publication_memory_cancel:
+                        record=work/'publication-cancel-cleanup.json'
+                        completed=subprocess.run([str(vmctl.parent/'lab-publication-cancel-cleanup'),'--record',str(record)],capture_output=True,text=True,timeout=1000)
+                        check(completed.returncode==0,'Canceled publication exact-key cleanup failed')
+                        evidence=json.loads(completed.stdout)
+                        check(evidence.get('completed') and evidence.get('cleanup_completed') and evidence.get('publication_id')==published['id'] and evidence.get('remote_reconstruction_verified') is False,'Canceled cleanup evidence mismatch')
+                        sql("DO $$ BEGIN UPDATE snapshot_publication_reservations SET remote_released_at=clock_timestamp() WHERE publication_id='"+published['id']+"' AND remote_released_at IS NULL AND staging_released_at IS NOT NULL; IF NOT FOUND THEN RAISE EXCEPTION 'Canceled fixture remote charge release mismatch'; END IF; END $$;")
+                        evidence['remote_charge_released_by_disposable_fixture']=True
+                        progress['paired_snapshots']['publication'].update(remote_charge_retained=False,remote_charge_released_by_disposable_fixture=True)
+                        return evidence
+                    record=work/'publication-verification.json'
+                    fd=os.open(record,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                    with os.fdopen(fd,'w') as stream:
+                        json.dump({'backend_file':str(work/'publication-backend.json'),'publication':published},stream);stream.flush();os.fsync(stream.fileno())
+                    progress['paired_snapshots']['publication']['verification_record']=str(record)
+                    completed=subprocess.run([str(vmctl.parent/'lab-publication-verify'),'--record',str(record),'--cleanup'],capture_output=True,text=True,timeout=1000)
+                    check(completed.returncode==0,'Publication reconstruction or exact-key cleanup failed')
                     evidence=json.loads(completed.stdout)
-                    check(evidence.get('completed') and evidence.get('cleanup_completed') and evidence.get('publication_id')==published['id'] and evidence.get('remote_reconstruction_verified') is False,'Canceled cleanup evidence mismatch')
-                    sql("DO $$ BEGIN UPDATE snapshot_publication_reservations SET remote_released_at=clock_timestamp() WHERE publication_id='"+published['id']+"' AND remote_released_at IS NULL AND staging_released_at IS NOT NULL; IF NOT FOUND THEN RAISE EXCEPTION 'Canceled fixture remote charge release mismatch'; END IF; END $$;")
+                    check(evidence.get('completed') and evidence.get('cleanup_completed') and evidence.get('publication_id')==published['id'],'Publication reconstruction evidence mismatch')
+                    # This disposable fixture owns one publication in a unique prefix.
+                    # Exact object absence was verified; this is not a product GC API.
+                    check(len(published['id'])==32 and all(c in '0123456789abcdef' for c in published['id']),'Invalid cleanup publication ID')
+                    sql("DO $$ BEGIN UPDATE snapshot_publication_reservations SET remote_released_at=clock_timestamp() WHERE publication_id='"+published['id']+"' AND remote_released_at IS NULL AND staging_released_at IS NOT NULL; IF NOT FOUND THEN RAISE EXCEPTION 'Fixture remote charge release mismatch'; END IF; END $$;")
                     evidence['remote_charge_released_by_disposable_fixture']=True
                     progress['paired_snapshots']['publication'].update(remote_charge_retained=False,remote_charge_released_by_disposable_fixture=True)
                     return evidence
-                record=work/'publication-verification.json'
-                fd=os.open(record,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-                with os.fdopen(fd,'w') as stream:
-                    json.dump({'backend_file':str(work/'publication-backend.json'),'publication':published},stream);stream.flush();os.fsync(stream.fileno())
-                progress['paired_snapshots']['publication']['verification_record']=str(record)
-                completed=subprocess.run([str(vmctl.parent/'lab-publication-verify'),'--record',str(record),'--cleanup'],capture_output=True,text=True,timeout=1000)
-                check(completed.returncode==0,'Publication reconstruction or exact-key cleanup failed')
-                evidence=json.loads(completed.stdout)
-                check(evidence.get('completed') and evidence.get('cleanup_completed') and evidence.get('publication_id')==published['id'],'Publication reconstruction evidence mismatch')
-                # This disposable fixture owns one publication in a unique prefix.
-                # Exact object absence was verified; this is not a product GC API.
-                check(len(published['id'])==32 and all(c in '0123456789abcdef' for c in published['id']),'Invalid cleanup publication ID')
-                sql("DO $$ BEGIN UPDATE snapshot_publication_reservations SET remote_released_at=clock_timestamp() WHERE publication_id='"+published['id']+"' AND remote_released_at IS NULL AND staging_released_at IS NOT NULL; IF NOT FOUND THEN RAISE EXCEPTION 'Fixture remote charge release mismatch'; END IF; END $$;")
-                evidence['remote_charge_released_by_disposable_fixture']=True
-                progress['paired_snapshots']['publication'].update(remote_charge_retained=False,remote_charge_released_by_disposable_fixture=True)
-                return evidence
-        abort_import=None
-        if publication_import_abort:
-            from publication_import_abort_fixture import make_callback
-            abort_import=make_callback(work=work,workspace=Path(fixture.profile['workspace']),gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),request=request,wait=wait,state=state,sql=sql)
-        run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'],publication=publication,verify_published_after_delete=verify_after_delete,managed_publication_restore=publication_managed_restore,abort_import=abort_import)
-        if publication_destination is not None:
-            progress['paired_snapshots'].update(all_reservations_released=True,publication_remote_charge_retained=False,disposable_remote_objects_deleted=True)
-        check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
-        progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,local_machine_snapshot_reservations_released=True,publication_remote_charge_retained=False,deleted=True)
-        return progress
-    graceful=None
-    if graceful_shutdown:
-        from graceful_shutdown_fixture import GracefulShutdownFixture
-        progress['graceful_shutdown']={}
-        graceful=GracefulShutdownFixture(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,progress=progress['graceful_shutdown'])
-        first,before_boot=graceful.negative(first,before_boot)
-        verify_peer('forced_negative_cold_restart')
-        recovered_record=json.loads((roots/first['operation_id']/'persistent'/(first['current_operation_id']+'.started.json')).read_text())
-        progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],first,recovered_record))
-        graceful.prepare_writes()
-    progress.update(markers_written=True,stage='cold_restart')
-    if graceful is not None:
-        graceful.stop(first,before_boot,True)
-    else:
-        check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
-    verify_peer('first_stop')
-    check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Candidate restart rejected');second=wait(lambda:state('running'),'Candidate did not restart')
-    check(second['generation']==first['generation']+1,'Cold restart generation unchanged')
-    after_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip();check(after_boot!=before_boot,'Cold restart reused boot')
-    second_record=json.loads((roots/second['operation_id']/'persistent'/(second['current_operation_id']+'.started.json')).read_text())
-    progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],second,second_record))
-    check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
-    check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
-    verify_peer('first_cold_restart')
-    if graceful is not None:
-        graceful.verify_readback()
-    if preview_helper:
-        verify_preview_cold(second)
-    if browser_file_stream:
-        verify_file_browser_restart(second)
-    if file_stream:
-        progress['stage']='file_stream_cold_restart'
-        verify_file_stream_restart(second)
-    if guest_files_api:
-        progress['stage']='guest_file_api_cold_restart'
-        verify_guest_files_restart(second)
-    if terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash:
-        progress['stage']='terminal_relay_cold_restart'
-        verify_terminal_restart(second)
-    if guest_pty:
-        progress['stage']='guest_pty_cold_restart'
-        check(deadline-time.monotonic()>=60,'Insufficient remaining PTY cold-restart budget')
-        verify_guest_pty_restart(pty_start_command(second))
-    progress.update(second_generation=second['generation'],boot_changed=True,root_data_preserved=True,package_preserved=True,stage='first_deletion')
-    check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
-    verify_peer('first_deletion')
-    progress.update(first_deleted=True,stage='peer_deletion')
-    def delete_peer():
-        check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer deletion rejected')
-        wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
+            abort_import=None
+            if publication_import_abort:
+                from publication_import_abort_fixture import make_callback
+                abort_import=make_callback(work=work,workspace=Path(fixture.profile['workspace']),gateway_pid=publication_gateway_pid,expected_node_sha256=digest(vmctl.parent/'node-agent'),request=request,wait=wait,state=state,sql=sql)
+            run_paired_snapshots(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,project=project,first=first,peer_id=peer_id,verify_peer=verify_peer,sql=sql,command=command,progress=progress['paired_snapshots'],initrd_sha=provenance['initrd']['sha256'],publication=publication,verify_published_after_delete=verify_after_delete,managed_publication_restore=publication_managed_restore,abort_import=abort_import)
+            if publication_destination is not None:
+                progress['paired_snapshots'].update(all_reservations_released=True,publication_remote_charge_retained=False,disposable_remote_objects_deleted=True)
+            check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
+            progress.update(completed=True,stage='complete',source_images_unchanged=True,reservations_released=True,local_machine_snapshot_reservations_released=True,publication_remote_charge_retained=False,deleted=True)
+            return progress
+        graceful=None
+        if graceful_shutdown:
+            from graceful_shutdown_fixture import GracefulShutdownFixture
+            progress['graceful_shutdown']={}
+            graceful=GracefulShutdownFixture(execute=execute,request=request,wait=wait,state=state,roots=roots,state_directory=identity_path.parent,node_id=node_id,endpoint=endpoint,progress=progress['graceful_shutdown'])
+            first,before_boot=graceful.negative(first,before_boot)
+            verify_peer('forced_negative_cold_restart')
+            recovered_record=json.loads((roots/first['operation_id']/'persistent'/(first['current_operation_id']+'.started.json')).read_text())
+            progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],first,recovered_record))
+            graceful.prepare_writes()
+        progress.update(markers_written=True,stage='cold_restart')
+        if preview_helper:
+            preview_callback_method(verify_preview_cold,'before_stop')
+        if graceful is not None:
+            graceful.stop(first,before_boot,True)
+        else:
+            check(request(endpoint+'/'+mid+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Candidate stop rejected');wait(lambda:state('stopped'),'Candidate did not stop')
+        if preview_helper:
+            preview_callback_method(verify_preview_cold,'after_stop')
+        verify_peer('first_stop')
+        check(request(endpoint+'/'+mid+'/start',{'key':secrets.token_hex(16)})[0]==202,'Candidate restart rejected');second=wait(lambda:state('running'),'Candidate did not restart')
+        check(second['generation']==first['generation']+1,'Cold restart generation unchanged')
+        after_boot=execute(['/bin/cat','/proc/sys/kernel/random/boot_id']).strip();check(after_boot!=before_boot,'Cold restart reused boot')
+        second_record=json.loads((roots/second['operation_id']/'persistent'/(second['current_operation_id']+'.started.json')).read_text())
+        progress['runtime_ownership'].append(verify_runtime_ownership(fixture.profile['workspace'],second,second_record))
+        check(execute(['/bin/cat','/candidate-root-marker','/data/candidate-data-marker'])==marker*2,'Cold restart lost markers')
+        check(execute(['/bin/sh','-c',"set -eu; hello >/dev/null; dpkg-query -W -f='${Version}' hello"]).strip()==package,'Installed package lost')
+        verify_peer('first_cold_restart')
+        if graceful is not None:
+            graceful.verify_readback()
+        if preview_helper:
+            verify_preview_cold(second)
+        if browser_file_stream:
+            verify_file_browser_restart(second)
+        if file_stream:
+            progress['stage']='file_stream_cold_restart'
+            verify_file_stream_restart(second)
+        if guest_files_api:
+            progress['stage']='guest_file_api_cold_restart'
+            verify_guest_files_restart(second)
+        if terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash:
+            progress['stage']='terminal_relay_cold_restart'
+            verify_terminal_restart(second)
+        if guest_pty:
+            progress['stage']='guest_pty_cold_restart'
+            check(deadline-time.monotonic()>=60,'Insufficient remaining PTY cold-restart budget')
+            verify_guest_pty_restart(pty_start_command(second))
+        progress.update(second_generation=second['generation'],boot_changed=True,root_data_preserved=True,package_preserved=True,stage='first_deletion')
+        check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Running deletion rejected');wait(lambda:state('deleted'),'Candidate did not delete')
+        verify_peer('first_deletion')
+        progress.update(first_deleted=True,stage='peer_deletion')
+        def delete_peer():
+            check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer deletion rejected')
+            wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
+            sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
+            return {'completed':True,'reservations_released':True}
+        if resource_probe is not None:
+            check(request(endpoint+'/'+peer_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Envelope peer stop rejected')
+            wait(lambda:state('stopped',peer_id),'Envelope peer did not stop')
+            verify_drift_cleanup(baseline=resource_baseline,scoped_drift=resource_probe.scoped_drift,observe_denied=resource_probe.observe_denied,historical_cleanup=delete_peer,observe=resource_probe.observe,progress=progress['resource_envelope'].setdefault('drift_cleanup',{}))
+        else:
+            check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer running deletion rejected')
+            wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
+        progress.update(peer_deleted=True,stage='reservation_and_source_checks')
         sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
-        return {'completed':True,'reservations_released':True}
-    if resource_probe is not None:
-        check(request(endpoint+'/'+peer_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Envelope peer stop rejected')
-        wait(lambda:state('stopped',peer_id),'Envelope peer did not stop')
-        verify_drift_cleanup(baseline=resource_baseline,scoped_drift=resource_probe.scoped_drift,observe_denied=resource_probe.observe_denied,historical_cleanup=delete_peer,observe=resource_probe.observe,progress=progress['resource_envelope'].setdefault('drift_cleanup',{}))
-    else:
-        check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer running deletion rejected')
-        wait(lambda:state('deleted',peer_id),'Peer candidate did not delete')
-    progress.update(peer_deleted=True,stage='reservation_and_source_checks')
-    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'candidate reservation retained'; END IF; END $$")
-    check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
-    progress.update({'provenance':provenance,'qualification':qualification,'machine_id':mid,'first_generation':first['generation'],'second_generation':second['generation'],'boot_changed':True,'root_data_preserved':True,'package':'hello','package_version':package,'exec_ids':exec_ids,'deleted':True,'source_images_unchanged':True,'unqualified_shape_and_artifacts_denied':True,'reservations_released':True,'completed':True,'stage':'complete'})
-    return progress
+        check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Candidate source changed')
+        progress.update({'provenance':provenance,'qualification':qualification,'machine_id':mid,'first_generation':first['generation'],'second_generation':second['generation'],'boot_changed':True,'root_data_preserved':True,'package':'hello','package_version':package,'exec_ids':exec_ids,'deleted':True,'source_images_unchanged':True,'unqualified_shape_and_artifacts_denied':True,'reservations_released':True,'completed':True,'stage':'complete'})
+        return progress
+    finally:
+        if preview_helper:
+            preview_callback_method(verify_preview_cold,'cleanup')
