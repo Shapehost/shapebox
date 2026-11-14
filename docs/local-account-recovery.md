@@ -21,8 +21,10 @@ Existing session-bound API and streaming authorization must observe revocation t
 2. Run the command below with the replacement password supplied privately through stdin. Do not put passwords in arguments, shell history, environment variables, repository files or logs. Do not pipe from a command that prints or logs the secret.
 
    ```text
-   vmctl auth recover --config /ABSOLUTE/PRIVATE/control-plane.json --email administrator@example.test --password-stdin
+   vmctl auth recover --config /ABSOLUTE/PRIVATE/control-plane.json --email administrator@example.test --password-stdin < /ABSOLUTE/PRIVATE/new-password
    ```
+
+The redirected password file must already exist, be privately provisioned with mode 0600, and be removed using the operator's secret-handling procedure afterward. Interactive terminal input is refused to avoid echoed passwords.
 
 3. On confirmed success, explicitly sign in through the ordinary HTTPS login using the new password. Previous sessions, including the operator's browser session if it belonged to that account, are revoked.
 4. On a transport/database commit-acknowledgement failure, treat the outcome as uncertain. Attempt ordinary login with the chosen new password to determine whether recovery committed. Do not infer rollback from an error, automatically retry the mutation, create another account or modify the database manually.
@@ -37,7 +39,7 @@ The signed-in browser flow follows the same outcome rule: confirmed success clea
 - Self-service requires the exact live session and correct current password; missing/foreign Origin, CSRF failure, revoked session and wrong current password cannot mutate credentials.
 - Old-password login fails after success; new-password login succeeds; all earlier sessions fail subsequent authorization. Relevant active-stream checks must reject revoked authority without claiming every transport has identical latency.
 - CLI tests verify protected file ownership/modes, bounded stdin, no automatic migrations and no passwords/tokens/database URLs in output or error text.
-- Audit rows contain actor/action/target/time and permitted non-secret outcome metadata only: never password material, hashes, session secrets, CSRF values or database credentials.
+- Audit rows contain change ID, target user ID, method class and time only. `local_administrator` identifies the method, not a named OS operator; this is not general audit history. They never contain password material, hashes, session secrets, CSRF values or database credentials.
 - Actual TLS browser verification covers successful change, explicit new login, stale-session refusal, mobile layout and console behavior. Operator CLI recovery is exercised against the same isolated installation, with final schema/config/credential cleanup evidence.
 - Review the final source revision and affected checks before merge. No production recovery or remote application change is authorized by this development report.
 
