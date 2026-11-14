@@ -52,11 +52,22 @@ def cleanup_forwarding(context):
 def runtime_contract(trust):
     return {'trust_file':trust,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':2560,'disk_mib':12288},'qualification_reserve':{'vcpus':2,'memory_mib':2560,'disk_mib':12288}}
 
+def disk_preflight():
+    # Match runtime admission: full fleet plus qualification disk reservations,
+    # including each shape's snapshot budget and the fixed 768MiB free floor.
+    budget_mib=SHAPE['disk_mib']+SHAPE['snapshot_mib']
+    required=(2*budget_mib+768)<<20
+    fs=os.statvfs('/var/lib/agents-cloud')
+    available=fs.f_bavail*fs.f_frsize
+    check(available>=required,'Desktop acceptance needs full fleet and qualification disk budgets plus 768MiB free')
+    return {'available_bytes':available,'required_bytes':required,'fleet_disk_mib':budget_mib,'qualification_disk_mib':budget_mib,'free_floor_mib':768,'measurement':'statvfs_bavail_times_frsize'}
+
+
 def prepare(fixture,directory):
     candidate=Path(directory)
     check(candidate.is_absolute() and candidate.parent==Path('/var/lib/agents-cloud/desktop-images') and candidate.name.startswith('candidate-') and not candidate.is_symlink(),'Invalid desktop candidate path')
     info=candidate.stat();check(info.st_uid==0 and stat.S_IMODE(info.st_mode)==0o700,'Desktop candidate protections differ')
-    check(shutil.disk_usage('/var/lib/agents-cloud').free>=12<<30,'Desktop acceptance needs 12GiB free')
+    disk=disk_preflight()
     manifest=json.loads((candidate/'build-manifest.json').read_text())
     check(manifest.get('root_bytes')==4<<30 and manifest.get('data_bytes')==1<<30 and manifest.get('qualified') is False and manifest.get('template')=='linux-desktop' and manifest.get('desktop_policy')=='rfb3.8-raw-v1' and manifest.get('firefox_version')=='160.0','Desktop manifest differs')
     check(manifest['snapshot_url']=='https://snapshot.ubuntu.com/ubuntu/20261111T000000Z','Desktop snapshot differs')
@@ -83,7 +94,7 @@ def prepare(fixture,directory):
     check(not any(Path(fixture.profile['workspace']).iterdir()),'Desktop workspace not fresh')
     fixture.profile.update(runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,rootfs={'path':str(candidate/'root.ext4'),'sha256':rows['root.ext4']},data_disk={'path':str(candidate/'data.ext4'),'sha256':rows['data.ext4']})
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
-    return {'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA,'firefox_version':'160.0'}
+    return {'disk_preflight':disk,'directory':str(candidate),'manifest_sha256':digest(candidate/'build-manifest.json'),'root_sha256':rows['root.ext4'],'data_sha256':rows['data.ext4'],'shape':SHAPE,'shape_sha256':SHAPE_SHA,'firefox_version':'160.0'}
 
 @contextmanager
 def browser_relay(origin,progress):

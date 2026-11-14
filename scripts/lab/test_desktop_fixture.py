@@ -152,4 +152,22 @@ class DesktopForwardingTests(unittest.TestCase):
                 else:fixture.cleanup_forwarding(context)
                 recover.assert_called_once_with(context)
 
+class DesktopDiskPreflightTests(unittest.TestCase):
+    def test_full_reserved_budgets_and_floor_before_acceptance(self):
+        from types import SimpleNamespace
+        required=(2*(fixture.SHAPE['disk_mib']+fixture.SHAPE['snapshot_mib'])+768)<<20
+        self.assertEqual(required,26575110144)
+        for available in (required-4096,required,required+4096):
+            with mock.patch.object(fixture.os,'statvfs',return_value=SimpleNamespace(f_bavail=available//4096,f_frsize=4096)) as probe:
+                if available<required:
+                    with self.assertRaisesRegex(RuntimeError,'full fleet'):fixture.disk_preflight()
+                else:
+                    evidence=fixture.disk_preflight()
+                    self.assertEqual(evidence['available_bytes'],available)
+                    self.assertEqual(evidence['required_bytes'],required)
+                    self.assertEqual(evidence['fleet_disk_mib'],12288)
+                    self.assertEqual(evidence['qualification_disk_mib'],12288)
+                    self.assertEqual(evidence['free_floor_mib'],768)
+                probe.assert_called_once_with('/var/lib/agents-cloud')
+
 if __name__=='__main__':unittest.main()
