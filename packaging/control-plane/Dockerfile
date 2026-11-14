@@ -1,6 +1,6 @@
 # Build only from a reviewed checkout. GO_IMAGE must be independently resolved
 # to a Go 1.27.3 Linux builder image digest; there is no mutable tag default.
-ARG GO_IMAGE
+ARG GO_IMAGE=golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG GO_IMAGE
 ARG REVISION
