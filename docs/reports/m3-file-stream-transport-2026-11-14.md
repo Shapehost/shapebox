@@ -2,7 +2,7 @@
 
 Status: affected source validation and the fresh image build passed. Runtime
 attempt 1 failed with verified normal cleanup; integrated acceptance remains
-pending. No UI delivery or complete M3-02/M0–M7 gate
+pending. Attempt 2 is active at `185ef29`. No UI delivery or complete M3-02/M0–M7 gate
 is claimed. Root verified 843 delivered source files. Final tested/reviewed
 commit identities and safe evidence links remain to be attached.
 
@@ -67,17 +67,18 @@ nonexistent `node-helper` final target; that command failure is retained rather
 than described as a successful all-target invocation. The helper is supplied by
 `node-agent`; the valid runtime binary builds are separate evidence.
 
-A new Ubuntu candidate is building. No successful image completion, installed
-streaming listener, actual 64 MiB transfer or normal runtime cleanup is inferred
-from source checks or binary delivery.
+The fresh Ubuntu candidate completed successfully, as recorded below. That
+build does not establish actual 64 MiB transfer or combined runtime acceptance.
+Attempt 1 normal cleanup is independently verified in its retained result.
 
 ## Runtime acceptance still required
 
 The fixture proposes actual 64 MiB and zero-byte CLI upload/download with exact
 hashes and independent guest readback, same-machine/peer control progress,
 create-only local output, immutable commit replay, denied roles and a real
-foreign-project route, prepared-before-bytes release, cold persistence and old
-incarnation ticket denial. Source tests for malformed framing/path/replay do not
+foreign-project route, prepared-before-bytes release and cold persistence. Incarnation denial must
+use a still-pending transfer and its exact issuer session so that neither a
+terminal phase nor a foreign session is the reason for rejection. Source tests for malformed framing/path/replay do not
 replace these observations.
 
 Partial-stream cancellation, active revocation and uncertain cleanup must be
@@ -105,11 +106,11 @@ Run `service-split-2fba67f9dfec` at source `7db20ae` failed with
 `upload`, with `completed:false` and `cold_restart_verified:false`; no successful
 transfer or concurrent-execution result is inferred.
 
-The authoritative source inventory is `/tmp/file-stream-runtime-source.json`,
+At attempt 1, the authoritative source inventory was `/tmp/file-stream-runtime-source.json`,
 with 843 entries and SHA-256 `db423bc9016ad0cf467f254757124213ce5ba4145e55026076f2970817bda730`.
 Earlier intermediate synchronization receipts are not substituted for this final
-manifest. Exact complete binary hashes and retained runtime evidence will be
-linked after root collects the outcome. No code changes or remote actions were
+manifest. Attempt 1 runtime result and source evidence are linked above; later
+source inventories must remain distinct. No code changes or remote actions were
 performed for this documentation update.
 
 Attempt `service-split-2fba67f9dfec` failed at concurrent CLI execution during
@@ -120,18 +121,25 @@ profile. This tests independent runtime channels, not concurrent processes
 sharing one CLI state directory. The failed attempt remains retained; it does
 not establish successful file transfer or concurrency acceptance.
 
-## Pending corrected fixture
+## Corrected fixture and active attempt 2
 
 Source `85ceed74604f139e755586153022aeaa8478c80a` separates transfer and
 control CLI profiles, respecting each profile's exclusive lifetime lock.
-Further fixture work must use the exact issuer session for session-bound transfer
-operations and use a valid pending transfer when testing generation fencing.
+The corrected fixture uses the exact issuer session for session-bound transfer
+operations and a valid pending transfer when testing generation fencing.
 A ticket request against an already committed transfer is denied independently
-of generation and would not prove incarnation fencing. These corrections and
-the fresh runtime attempt remain pending; no live pass is claimed.
+of generation and would not prove incarnation fencing. These corrections are included in active attempt 2 at `185ef29`; their live
+acceptance outcome remains pending. No live pass is claimed.
 
 Next acceptance requires actual 64 MiB/zero-byte transfer and exact hashes,
 same-machine/peer progress, replay/no-overwrite and role/project negatives,
 correctly scoped cancellation, cold persistence with valid old-incarnation
 negative authority, and normal final cleanup/source/parent verification. UI
 and broader M3-02/full-project gates remain open after any bounded CLI pass.
+
+Attempt 2 source manifest SHA-256 is
+`c482dbe720efbe5faf957bcffe45d9d1e073dd96cf06472937672dbdcdd7a652`;
+843 source files were verified. The parent-after-attempt-1 comparison matched
+the fresh baseline for containers, services and firewall. Forwarding was 0 and
+no owned network namespaces remained. This preservation result does not convert
+attempt 1 into a successful transfer run; attempt 2 requires its own final checks.
