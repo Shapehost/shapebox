@@ -56,6 +56,7 @@ class PreviewIdleCycle(IdleCycles):
         self.origin,self.preview_origin,self.password=origin,preview_base_origin,password
         self.project,self.first,self.peer,self.execute=project,first,peer,execute
         self.deadline=parent_deadline
+        self.browser_deadline=min(parent_deadline-125,time.monotonic()+1100)
         self.relays=[]
         self.progress.update(scope='local_https_warm_preview_idle_wake',public_dns_verified=False,
             completed=False,old_bootstrap_expiry_also_applies=True)
@@ -64,7 +65,7 @@ class PreviewIdleCycle(IdleCycles):
         self.source,gateway=_route()
         try:
             for port in (dashboard.port,preview.port):
-                self.relays.append(_Relay(self.source,gateway,('127.0.0.1',port),idle_seconds=90,max_bytes=128*1024*1024,lifetime_seconds=2400))
+                self.relays.append(_Relay(self.source,gateway,('127.0.0.1',port),idle_seconds=90,max_bytes=128*1024*1024,lifetime_seconds=1200))
         except BaseException:
             self.cleanup()
             raise
@@ -92,7 +93,7 @@ class PreviewIdleCycle(IdleCycles):
         self.progress.update(stage='awaiting_browser_'+phase,credentials_removed=False)
         try:
             _write_private(connection,dict(binding,origin=self.origin,preview_base_origin=self.preview_origin,password=self.password,email='node-lab@example.test',viewer_email='preview-browser-viewer@example.test',other_project_id=self.foreign,peer_machine_id=self.peer['id'],marker=self.marker,peer_marker=self.peer_marker,relay_ip=self.source,dashboard_relay_port=self.relays[0].port,preview_relay_port=self.relays[1].port,required_checks=sorted(required),completion_file=str(done),previous_route=self.progress.get('initial')))
-            end=min(self.deadline-125,time.monotonic()+500)
+            end=min(self.browser_deadline,time.monotonic()+400)
             while time.monotonic()<end:
                 receipt=_read_private(done)
                 if receipt is not None:
