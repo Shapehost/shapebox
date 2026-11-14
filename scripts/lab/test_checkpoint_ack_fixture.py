@@ -1,0 +1,69 @@
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+import checkpoint_ack_fixture as f
+
+
+class BoundaryTests(unittest.TestCase):
+    def boundary(self):
+        arm=dict(nonce='a'*32,node_id='b'*32,checkpoint_id='c'*32,manifest_sha256='d'*64)
+        nested=dict(manifest_sha256=arm['manifest_sha256'])
+        command=dict(operation_id='e'*32,checkpoint_resume=nested)
+        receipt=dict(command=nested,runtime=dict(command_sha256='f'*64))
+        reached=dict(version=1,committed=True,**arm,command_sha256='f'*64,resume_receipt=receipt)
+        admitted=dict(resume_command=command)
+        committed=dict(id=arm['checkpoint_id'],state='running',resume_command=command,resume_receipt=receipt)
+        journal=dict(version=1,phase='resume',checkpoint_id=arm['checkpoint_id'],sha256='f'*64,intent=True,completed=False,resume=command,resume_result=receipt)
+        return arm,reached,admitted,committed,journal
+
+    def test_exact_pending_committed_boundary(self):
+        self.assertEqual(f.validate_boundary(*self.boundary())[0],'f'*64)
+
+    def test_changed_or_already_acknowledged_boundary_refused(self):
+        for index,key,value in [(1,'nonce','0'*32),(1,'manifest_sha256','0'*64),(1,'resume_receipt',{}),(1,'command_sha256','0'*64),(3,'state','resuming'),(4,'completed',True),(4,'resume_result',{}),(4,'intent',False)]:
+            with self.subTest(key=key):
+                values=copy.deepcopy(self.boundary());values[index][key]=value
+                with self.assertRaises(RuntimeError):f.validate_boundary(*values)
+
+    def test_atomic_publication_refuses_overwrite_and_cleans_temporary(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'arm.json'
+            f.publish(path,{'version':1})
+            self.assertEqual(json.loads(path.read_text()),{'version':1})
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+            with self.assertRaises(FileExistsError):f.publish(path,{'version':2})
+            self.assertEqual(list(Path(root).iterdir()),[path])
+            self.assertEqual(json.loads(path.read_text()),{'version':1})
+
+    def test_failed_publication_never_exposes_partial_final(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'arm.json'
+            with mock.patch.object(f.os,'fsync',side_effect=OSError('disk')):
+                with self.assertRaises(OSError):f.publish(path,{'version':1})
+            self.assertEqual(list(Path(root).iterdir()),[])
+
+    def test_additional_restart_refuses_qualification(self):
+        probe=f.ResumeAckLoss('/unused',None,{})
+        probe.crash=dict(new_pid=123,restarts_after=1)
+        with mock.patch.object(f.subprocess,'check_output',return_value='MainPID=123\nNRestarts=1\n'):
+            probe.verify_restart_count()
+        for response in ('MainPID=124\nNRestarts=1\n','MainPID=123\nNRestarts=2\n'):
+            with mock.patch.object(f.subprocess,'check_output',return_value=response):
+                with self.assertRaises(RuntimeError):probe.verify_restart_count()
+
+    def test_integration_arms_before_admission_and_proves_guest_after_crash(self):
+        source=(Path(__file__).parent/'managed_checkpoint_fixture.py').read_text()
+        self.assertLess(source.index('ack_loss.arm('),source.index("cli('resume', key)"))
+        self.assertLess(source.index('ack_loss.interrupt('),source.index('after = observe_counter()'))
+        self.assertLess(source.index('validate_continuity(before, after)'),source.index("stage='guest_continuity_verified'"))
+        source=(Path(__file__).parent/'service_split_smoke.py').read_text()
+        gateway=source.split('    def restart_gateway():',1)[1].split('    def restart_node(',1)[0]
+        self.assertNotIn('restarts_after=restarts_after',gateway)
+        self.assertLess(source.index("select.select([descriptor]"),source.index('after_exit()'))
+        self.assertIn("'checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane'",source)
+        self.assertIn("pressure_pid=result['node_crash_process']['new_pid'] if options.checkpoint_resume_ack",source)
+
+if __name__=='__main__':unittest.main()
