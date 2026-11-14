@@ -34,6 +34,9 @@ func TestOIDCMappingLoginAndUnbind(t *testing.T) {
 	if e = s.UnbindOIDC(ctx, issuer, subject); e != nil {
 		t.Fatal(e)
 	}
+	if e = s.UnbindOIDC(ctx, issuer, subject); e != nil {
+		t.Fatal("exact unbind retry", e)
+	}
 	for _, token := range []string{login.SessionToken, oidc.SessionToken} {
 		if _, e = s.Authenticate(ctx, token); !errors.Is(e, ErrUnauthorized) {
 			t.Fatal("session survived unbind", e)

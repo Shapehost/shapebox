@@ -84,6 +84,17 @@ func (s *Service) UnbindOIDC(ctx context.Context, issuer, subject string) error 
 	}
 	defer tx.Rollback()
 	user, e := lockOIDCUser(ctx, tx, issuer, subject, false)
+	if errors.Is(e, ErrUnauthorized) {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM auth_oidc_identities WHERE issuer=$1 AND subject=$2)`, issuer, subject).Scan(&exists); err != nil {
+			return err
+		}
+		// Exact retries after completed removal do not repeat audit or session work.
+		// A concurrently rebound mapping is not treated as absent.
+		if !exists {
+			return tx.Commit()
+		}
+	}
 	if e != nil {
 		return e
 	}
