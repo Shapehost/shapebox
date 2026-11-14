@@ -1,0 +1,98 @@
+{
+  "agent_effective_capabilities": 0,
+  "agent_uid": 61002,
+  "binary_sha256": {
+    "control-plane": "dffbb740a2e2a5828d0e2bac997f0b3cb750b79b8f373d49395187d97293c7e5",
+    "node-agent": "0acfab63452823e8518ef9369f3adbebfbd8c74c3ee751f2c85e6a4e610a4d31",
+    "vmctl": "7426653fde1ca41c526e267b5df10edcc1f7bcb505872b0978abdfe3b6166d7f"
+  },
+  "cleanup_error": "Scoped reboot fixture command failed: vmctl",
+  "cleanup_verified": false,
+  "error": "Managed resume did not complete",
+  "exact_helper_peer_uid_verified": true,
+  "harness_sha256": "cfbdb710509e5fb28bbcefe7fa6052409974d5bdc572b0605aca0c5c201265c1",
+  "helper_uid": 0,
+  "id": "service-split-ec7c2d77335d",
+  "linux_product_candidate": {
+    "completed": false,
+    "managed_checkpoint": {
+      "completed": false,
+      "cycles": [
+        {
+          "after": {
+            "boot_id": "b3d88aad-bcfd-4a01-973e-dce43e6faed9",
+            "host_after": 1794690405.313434,
+            "host_before": 1794690401.2542033,
+            "pid": 641,
+            "start_ticks": 7090,
+            "unix_time": 1794690404,
+            "value": 100036
+          },
+          "before": {
+            "boot_id": "b3d88aad-bcfd-4a01-973e-dce43e6faed9",
+            "host_after": 1794690343.7722824,
+            "host_before": 1794690339.6966944,
+            "pid": 641,
+            "start_ticks": 7090,
+            "unix_time": 1794690342,
+            "value": 100006
+          },
+          "checkpoint_id": "55de27880db9f303c8ea3b2a7d9ccb55",
+          "exact_key_replay": true,
+          "machine": {
+            "assignment_epoch": 1,
+            "assignment_id": "bf318d66cbafad45a43ff89109ba7fc3",
+            "created_at": "2026-11-14T21:03:48.793076Z",
+            "current_operation_id": "94f0a2a31df091ccafe86d6b6cc1d229",
+            "desired_state": "running",
+            "generation": 2,
+            "id": "11f16c22d6ca61c48d6486513f8d62de",
+            "lifecycle_operation_id": "94f0a2a31df091ccafe86d6b6cc1d229",
+            "node_generation_sha256": "cb5c06e9f6a65462d545e106c0314a460c708e48a894ef770a1de3b58e3357c7",
+            "node_id": "5ef24048a530d7e47cae4a9c821fa6a4",
+            "observed_at": "2026-11-14T21:06:32.726114Z",
+            "observed_revision": 5,
+            "observed_state": "running",
+            "operation_id": "9d568b9739c23f94c2831634d72b5d56",
+            "project_id": "4a8e106232fb7c069c3f3e5ac7138e36",
+            "runtime_current": true,
+            "runtime_started_at": "2026-11-14T21:06:24.626642Z",
+            "template_id": "0acff9c8611a51d9a7e9aa0bd28fa724"
+          },
+          "resume_runtime": {
+            "cgroup_device": 28,
+            "cgroup_inode": 30790,
+            "command_sha256": "1da3b1ae096f441ab03d6bd1f11ff5cc51cb644e81e5049e15036cb8a4e887c3",
+            "host_boot_id": "d210df66-878d-43b6-9a31-7602cab5afa4",
+            "operation_id": "94f0a2a31df091ccafe86d6b6cc1d229",
+            "pid": 86998,
+            "start_ticks": 4880955
+          },
+          "source_exit": {
+            "exited_at": "2026-11-14T21:06:09.146487416Z",
+            "receipt_sha256": "5832ad2374b90ad6ca7a628c5fc549a6167d8b67412e6eb02a3dba6c06d939b7",
+            "runtime": {
+              "cgroup_device": 28,
+              "cgroup_inode": 30692,
+              "command_sha256": "e1cb7dc398bd70da0f49e69584ec676b9bd5d879ecfc508f4d30146560dd4e9c",
+              "host_boot_id": "d210df66-878d-43b6-9a31-7602cab5afa4",
+              "operation_id": "9d568b9739c23f94c2831634d72b5d56",
+              "pid": 86774,
+              "start_ticks": 4868271
+            }
+          }
+        }
+      ],
+      "machine_id": "11f16c22d6ca61c48d6486513f8d62de",
+      "peer_id": "9d63a6d14e7189bf1dc9ce26fea06380",
+      "stage": "suspend_2"
+    },
+    "stage": "peer_marker_isolation"
+  },
+  "passed": false,
+  "plan_sha256": "c428bf77e0d8133e9df1066ce9c9983ff3417e622618e319fc3f42354233f7a3",
+  "repeat_apply_preserved_service_pid": 86586,
+  "retained_for_recovery": true,
+  "root_inputs_denied": true,
+  "unit_sha256": "ce7b73df96dd686eeb52abec198646c1632a68248e0f021cd79655c71ca300f9"
+}

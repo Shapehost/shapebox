@@ -1,0 +1,163 @@
+[
+  {
+    "file": "vertical-attempt2-result.json",
+    "source_basename": "vertical-attempt2-result.json",
+    "source_sha256": "cd21bcd481f21ed3bda4d221ef92b21681c9745f79a96d35bd668987389852ea",
+    "archived_sha256": "3b41fc5d1a96337f817eaf86a1e819def8ccf219a89eb38d180d4e0564ca47b9",
+    "kind": "curated terminal result; raw source hash retained"
+  },
+  {
+    "file": "vertical-attempt3-result.json",
+    "source_basename": "vertical-attempt3-result.json",
+    "source_sha256": "a4518820dee9302a67a5f5f5446e519c22b9bda93ef0177cacdf0403bab8a66b",
+    "archived_sha256": "0e6fe1069a78bf1f8a074dc90d5c66d8dceb33e3c0ad7d198871c3f7a83a9d8b",
+    "kind": "curated terminal result; raw source hash retained"
+  },
+  {
+    "file": "vertical-attempt2-maintenance-cleanup.json",
+    "source_basename": "vertical-attempt2-maintenance-cleanup.json",
+    "source_sha256": "bd07e204dd521cf27b05613542ae1ecd8ed9795d1c8b6eb4dfbe7a8dcdcbab17",
+    "archived_sha256": "bd07e204dd521cf27b05613542ae1ecd8ed9795d1c8b6eb4dfbe7a8dcdcbab17",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt2-maintenance-network.log",
+    "source_basename": "vertical-attempt2-maintenance-network.log",
+    "source_sha256": "150347dfaa668a5dc01b48d24f25f4ece6313a569e046c7bb54bb21220a19695",
+    "archived_sha256": "6c9e1d8d8be7d55ed2fb2a1d00a96e2bb80796214ab9d941920c04ec09035944",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt2-maintenance-teardown.log",
+    "source_basename": "vertical-attempt2-maintenance-teardown.log",
+    "source_sha256": "99f9146f74943cc86e4499c68a0ee7b241bc7c5faef21b47561715843f7f7aeb",
+    "archived_sha256": "cc4a25a4d2a6214c611eb9ffe75411ab8f07d432736baa94c5e91285b8914b91",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt3-maintenance-network.log",
+    "source_basename": "vertical-attempt3-maintenance-network.log",
+    "source_sha256": "291c1b31b23ea0c97abcd00ba1804a261da551a49b1035928e312b08e73ecd48",
+    "archived_sha256": "8df6353639dbcc0c84c66e1fad347a60d6d9cb0ed25244edce7fbec1fb894c44",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt3-maintenance-teardown.log",
+    "source_basename": "vertical-attempt3-maintenance-teardown.log",
+    "source_sha256": "6a004622e9968394cc12e756cb74e3790a4f45147d144f62a90cbcb4c7845b1b",
+    "archived_sha256": "2ca1d1402f5cb9625c1dd901215c8aa56f1f2bde17df5442cd10c4edc402c505",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt4-interruption.json",
+    "source_basename": "vertical-attempt4-interruption.json",
+    "source_sha256": "36d76895009380659d25a48ce5f942a60bee6262276f9b3eb9d94cdb59ba1377",
+    "archived_sha256": "36d76895009380659d25a48ce5f942a60bee6262276f9b3eb9d94cdb59ba1377",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt2-source-manifest.json",
+    "source_basename": "vertical-attempt2-source-manifest.json",
+    "source_sha256": "39ec2ab0a8809f8a2bbef412c3e00196d937814db145adcb284dcb7efdf46bfc",
+    "archived_sha256": "39ec2ab0a8809f8a2bbef412c3e00196d937814db145adcb284dcb7efdf46bfc",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt3-source-manifest.json",
+    "source_basename": "vertical-attempt3-source-manifest.json",
+    "source_sha256": "c685f25a1aa55e606ca84f6310dad5f76a81e5528dd5a74d2cfdba8b188c4819",
+    "archived_sha256": "c685f25a1aa55e606ca84f6310dad5f76a81e5528dd5a74d2cfdba8b188c4819",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt4-source-manifest.json",
+    "source_basename": "vertical-attempt4-source-manifest.json",
+    "source_sha256": "f7cda756dfdaecc768547ffa6618112baae4c52a962b87a086e9f60559c3af59",
+    "archived_sha256": "f7cda756dfdaecc768547ffa6618112baae4c52a962b87a086e9f60559c3af59",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "shutdown-preflight-attempt1-source-manifest.json",
+    "source_basename": "shutdown-preflight-attempt1-source-manifest.json",
+    "source_sha256": "59a62568fae84075e1d737864edc281a0889534049d48a463fe308598008060d",
+    "archived_sha256": "59a62568fae84075e1d737864edc281a0889534049d48a463fe308598008060d",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-build.log",
+    "source_basename": "vertical-build.log",
+    "source_sha256": "094a878a79508d98d794db89c8d3f4fa982f07913d6a51946c639e038530aece",
+    "archived_sha256": "da7573f4e52fdaf078a8d8736bee579280b074884da665ccc8f1a3aba63f821c",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "shutdown-preflight-attempt1-vertical-build.log",
+    "source_basename": "shutdown-preflight-attempt1-vertical-build.log",
+    "source_sha256": "5b2a20073152522300d18720fdde70511d0af2b1592782ed5225a4b229e194fc",
+    "archived_sha256": "701bb7b9e5a7a7ab8f40c737c07ab1d293ecbb67915448fefb47659098a59165",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt2-binary-equivalence.log",
+    "source_basename": "vertical-attempt2-binary-equivalence.log",
+    "source_sha256": "e6cbc2348a4d4b315140a96a316eeeff3393dab4b2bd5b2b03ea31235d7e2a57",
+    "archived_sha256": "5351ee623c4b18b6941c201e51045c6b2f49a78aca565c10f6f3b123b7ca1ae1",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "vertical-attempt3-binary-equivalence.log",
+    "source_basename": "vertical-attempt3-binary-equivalence.log",
+    "source_sha256": "03816365be1b71b05c73770afa74630de6b26982b4fbbb61d8694df8fde4a461",
+    "archived_sha256": "63a3ffeb1bee5a39af6bdac0e8e3be011ce990f162dbb8f8bea0b63c57396dc1",
+    "kind": "safe selected receipt/log or full file-hash inventory"
+  },
+  {
+    "file": "parent-before.json",
+    "source_basename": "managed-checkpoint-vertical-parent-before.json",
+    "source_sha256": "50b778c2f05ecbf8ebcdbb0f4feafac701fdf17b69bc185d902375bbd6a0b038",
+    "archived_sha256": "a94b3a20ebb3ec1a4bff0a522149056633017ee12ee5d23b36f7d1ee519bad42",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "parent-after-expand.json",
+    "source_basename": "managed-checkpoint-vertical-parent-after-expand.json",
+    "source_sha256": "72bf2ecbe5a802e40dc38103a0c7d3b6ed68e56bb155e1911f8d445e22e59662",
+    "archived_sha256": "7a6f079d07c9506ee4d803a5b5b8766b8a29cc9d3ee567a5555d793bca2daf89",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "parent-before-128.json",
+    "source_basename": "managed-checkpoint-vertical-parent-before-128.json",
+    "source_sha256": "6d6f87cb0e80180f80a8f603f75f9193e87a4abd0d4d5e53427005d01fc2cc77",
+    "archived_sha256": "9aebe4d5f9c4059a28aaa81fdabfae5fb5df5498ae85467fd921215e21a7e512",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "parent-after-128.json",
+    "source_basename": "managed-checkpoint-vertical-parent-after-128.json",
+    "source_sha256": "18b6b3a2824db68a0c2a34f7cce2e1f5207ea5fcd258b4a3adbc90ec4b614a9d",
+    "archived_sha256": "b06ec6b924048d2758d2fcaf007f45fc0df9f93ee91c4f891d1fa7c3b4eb1925",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "parent-after-attempt3.json",
+    "source_basename": "managed-checkpoint-vertical-parent-after-attempt3.json",
+    "source_sha256": "76a7ec6a5b263ead379c92a54dfd47863ceb8afe04dca1ea6e717f646a0883ae",
+    "archived_sha256": "b13a513d6e4ad4aea13b8250f2ac3c4df032e648509fe394ceceb01702f88c5e",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "parent-before-vm-recovery.json",
+    "source_basename": "managed-checkpoint-vertical-parent-before-vm-recovery.json",
+    "source_sha256": "7163aa79b35b2e9bb2c8e35ceb7a9251c38aa3418fe9daa3c58ab2ef35590705",
+    "archived_sha256": "9765ac516e9259fb4b3277f067cf0ba86c7c305be4bd84234c3353e6d19f8f36",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  },
+  {
+    "file": "parent-after-vm-recovery.json",
+    "source_basename": "managed-checkpoint-vertical-parent-after-vm-recovery.json",
+    "source_sha256": "f417d45065d169dbf808d4d44b7a994fd11a02f7969b850d493e5159d467563c",
+    "archived_sha256": "b0b899203f808306a7704f22db55fa522680fb88e23fd1ba753e02ad9a0c4343",
+    "kind": "curated actual interval fields; historical comparison booleans omitted"
+  }
+]

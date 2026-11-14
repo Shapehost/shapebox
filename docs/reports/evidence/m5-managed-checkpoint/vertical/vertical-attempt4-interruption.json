@@ -1,0 +1,18 @@
+{
+  "run": "service-split-7b59a63f0d71",
+  "source_commit": "024ae80a8d7eca1ee423a61b2168558c25a89b03",
+  "terminal_report_retrieved": false,
+  "last_observed_machine_states": [
+    "deleted|deleted|3",
+    "stopped|running|1"
+  ],
+  "last_checkpoint_states": [
+    "retired",
+    "retired"
+  ],
+  "qga_timeout": true,
+  "guest_ping_and_serial_unresponsive": true,
+  "libvirt_state": "running",
+  "normal_cleanup_verified": false,
+  "recovery": "ACPI shutdown requested; outcome pending"
+}

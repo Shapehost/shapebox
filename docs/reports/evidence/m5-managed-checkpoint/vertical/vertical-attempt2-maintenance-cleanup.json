@@ -1,0 +1,61 @@
+{
+  "cleanup-result.json": {
+    "version": 1,
+    "command": {
+      "node_generation_sha256": "cb5c06e9f6a65462d545e106c0314a460c708e48a894ef770a1de3b58e3357c7",
+      "version": 1,
+      "operation_id": "1d9da50cb1df9341833299ffa2af9679",
+      "machine_id": "11f16c22d6ca61c48d6486513f8d62de",
+      "node_id": "5ef24048a530d7e47cae4a9c821fa6a4",
+      "start_operation_id": "94f0a2a31df091ccafe86d6b6cc1d229",
+      "start_command_sha256": "1da3b1ae096f441ab03d6bd1f11ff5cc51cb644e81e5049e15036cb8a4e887c3",
+      "disk_owner_operation_id": "9d568b9739c23f94c2831634d72b5d56",
+      "profile_sha256": "80b5a1f62bf1483e4b041db710e18d9533b6c70a25a86327a8000f4f6d967ba8",
+      "checkpoints": [
+        {
+          "checkpoint_id": "55de27880db9f303c8ea3b2a7d9ccb55",
+          "manifest_sha256": "627093ca566944852538d7398af534d52c83ac2f6fe8fe8673ed43e275af52b1"
+        },
+        {
+          "checkpoint_id": "aaa0e75df1fbb1956b43b12925dcdb73",
+          "manifest_sha256": "efd21e10b2844f1c34fbcafdf4eb7c886c8ebe03c09e11c90a9970dfe615352e"
+        }
+      ]
+    },
+    "deleted": {
+      "version": 1,
+      "scope": "persistent_linux_delete",
+      "original_operation_id": "94f0a2a31df091ccafe86d6b6cc1d229",
+      "command_sha256": "1da3b1ae096f441ab03d6bd1f11ff5cc51cb644e81e5049e15036cb8a4e887c3",
+      "delete_operation_id": "1d9da50cb1df9341833299ffa2af9679",
+      "profile_sha256": "80b5a1f62bf1483e4b041db710e18d9533b6c70a25a86327a8000f4f6d967ba8",
+      "deleted_at": "2026-11-14T21:22:49.317478196Z",
+      "runtime_stopped": true,
+      "disks_removed": true
+    },
+    "completed_at": "2026-11-14T21:22:49.317478196Z",
+    "artifacts_removed": true
+  },
+  "drain-proof.json": {
+    "command_sha256": "82730c40ed58fca972c55fb7287da6951e244c710ec146a4c8c1c3c8f34e4dbc",
+    "history": {
+      "Operations": {
+        "94f0a2a31df091ccafe86d6b6cc1d229": {
+          "CommandSHA256": "1da3b1ae096f441ab03d6bd1f11ff5cc51cb644e81e5049e15036cb8a4e887c3",
+          "ProfileSHA256": "80b5a1f62bf1483e4b041db710e18d9533b6c70a25a86327a8000f4f6d967ba8",
+          "StartedAt": "2026-11-14T21:06:24.626642889Z",
+          "ExitedAt": "2026-11-14T21:07:12.544075314Z"
+        },
+        "9d568b9739c23f94c2831634d72b5d56": {
+          "CommandSHA256": "e1cb7dc398bd70da0f49e69584ec676b9bd5d879ecfc508f4d30146560dd4e9c",
+          "ProfileSHA256": "80b5a1f62bf1483e4b041db710e18d9533b6c70a25a86327a8000f4f6d967ba8",
+          "StartedAt": "2026-11-14T21:04:24.038677147Z",
+          "ExitedAt": "2026-11-14T21:06:09.146487416Z"
+        }
+      },
+      "DiskOwnerOperationID": "9d568b9739c23f94c2831634d72b5d56",
+      "ProfileSHA256": "80b5a1f62bf1483e4b041db710e18d9533b6c70a25a86327a8000f4f6d967ba8"
+    },
+    "verified": true
+  }
+}
