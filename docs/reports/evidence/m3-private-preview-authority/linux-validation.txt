@@ -1,0 +1,32 @@
+=== RUN   TestPreviewAuthorityBootstrapAttachmentsAndRevocation
+--- PASS: TestPreviewAuthorityBootstrapAttachmentsAndRevocation (1.21s)
+=== RUN   TestPreviewFreshAuthorityDriftAndExpiry
+--- PASS: TestPreviewFreshAuthorityDriftAndExpiry (1.05s)
+=== RUN   TestPreviewBrowserCapabilityCannotBypassCurrentAuthority
+=== RUN   TestPreviewBrowserCapabilityCannotBypassCurrentAuthority/membership
+=== RUN   TestPreviewBrowserCapabilityCannotBypassCurrentAuthority/generation
+=== RUN   TestPreviewBrowserCapabilityCannotBypassCurrentAuthority/session_expiry
+--- PASS: TestPreviewBrowserCapabilityCannotBypassCurrentAuthority (4.31s)
+    --- PASS: TestPreviewBrowserCapabilityCannotBypassCurrentAuthority/membership (1.34s)
+    --- PASS: TestPreviewBrowserCapabilityCannotBypassCurrentAuthority/generation (1.04s)
+    --- PASS: TestPreviewBrowserCapabilityCannotBypassCurrentAuthority/session_expiry (1.93s)
+=== RUN   TestPreviewConcurrentAttachmentsAcrossRoutesShareFourSlots
+--- PASS: TestPreviewConcurrentAttachmentsAcrossRoutesShareFourSlots (1.23s)
+=== RUN   TestPreviewHostAndTokenIsolation
+--- PASS: TestPreviewHostAndTokenIsolation (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	8.817s
+ok  	github.com/ccycv/agents-cloud/migrations	28.346s
+testing: warning: no tests to run
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/previewrelay	1.014s [no tests to run]
+=== RUN   TestPreviewRelayDefaultDisabledAndNoLegacyWireChange
+--- PASS: TestPreviewRelayDefaultDisabledAndNoLegacyWireChange (0.00s)
+=== RUN   TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper
+=== RUN   TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper/false
+=== RUN   TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper/true
+--- PASS: TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper (0.00s)
+    --- PASS: TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper/false (0.00s)
+    --- PASS: TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper/true (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	1.024s
