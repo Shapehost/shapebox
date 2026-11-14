@@ -20,10 +20,10 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user idle-policy|idle-policy-set|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
-	if action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
+	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
 		return userIdleCommand(args, out)
 	}
 	if action == "file-upload" || action == "file-download" || action == "file-transfer" || action == "file-cancel" {

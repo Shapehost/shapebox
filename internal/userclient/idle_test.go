@@ -71,3 +71,49 @@ func TestIdleActionsAuthBoundsAndCapacity(t *testing.T) {
 		t.Fatal("capacity not surfaced once", e)
 	}
 }
+
+func TestActivityReportPreservesIdentityAndNeverRetries(t *testing.T) {
+	calls := 0
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		calls++
+		if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/activity") || r.Header.Get("X-CSRF-Token") != "secret-csrf" {
+			t.Error("wrong activity authority")
+		}
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	if e := c.Login(context.Background(), "a@example.com", "password123"); e != nil {
+		t.Fatal(e)
+	}
+	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for i := 0; i < 2; i++ {
+		if e := c.ReportActivity(context.Background(), p, m, "app-worker", 2, 17); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if calls != 2 || bodies[0] != bodies[1] || bodies[0] != `{"reporter":"app-worker","generation":2,"sequence":17}` {
+		t.Fatal("changed report identity", bodies)
+	}
+	for _, r := range []string{"", strings.Repeat("x", 65), "bad\x00reporter"} {
+		if e := c.ReportActivity(context.Background(), p, m, r, 2, 18); e == nil {
+			t.Fatal("invalid reporter accepted")
+		}
+	}
+	if e := c.ReportActivity(context.Background(), p, m, "app", 0, 18); e == nil {
+		t.Fatal("invalid generation")
+	}
+	if e := c.ReportActivity(context.Background(), p, m, "app", 2, 0); e == nil {
+		t.Fatal("invalid sequence")
+	}
+	if calls != 2 {
+		t.Fatal("invalid report sent")
+	}
+}

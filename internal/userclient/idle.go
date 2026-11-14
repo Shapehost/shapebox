@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 )
 
 type IdlePolicy struct {
@@ -69,4 +70,22 @@ func (c *Client) IdleAction(ctx context.Context, project, machine, action, lease
 	}
 	data, _, e := c.request(ctx, path, method, raw, true)
 	return data, e
+}
+
+// ReportActivity sends one authenticated application activity report. Reuse the
+// same reporter and sequence after an ambiguous reply; do not advance on polls.
+func (c *Client) ReportActivity(ctx context.Context, project, machine, reporter string, generation, sequence int64) error {
+	if e := c.authenticated(); e != nil {
+		return e
+	}
+	if !identifier.MatchString(project) || !identifier.MatchString(machine) || len(reporter) == 0 || len(reporter) > 64 || strings.ContainsRune(reporter, 0) || generation < 1 || sequence < 1 {
+		return errors.New("activity requires machine identity, reporter1..64 bytes, and positive generation/sequence")
+	}
+	raw, _ := json.Marshal(struct {
+		Reporter   string `json:"reporter"`
+		Generation int64  `json:"generation"`
+		Sequence   int64  `json:"sequence"`
+	}{reporter, generation, sequence})
+	_, _, e := c.request(ctx, "/v1/projects/"+project+"/machines/"+machine+"/activity", "POST", raw, true)
+	return e
 }
