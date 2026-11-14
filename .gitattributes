@@ -1,0 +1,4 @@
+# Preserve dpkg's padded status column in the verbatim image package inventory.
+docs/reports/evidence/m3-desktop-integration/image-packages.tsv -whitespace
+# Keep the pinned upstream authors file byte-for-byte unchanged.
+internal/httpapi/vendor/novnc/AUTHORS -whitespace
