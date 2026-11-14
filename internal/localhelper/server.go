@@ -179,6 +179,8 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		runtimeSlots = make(chan struct{}, 4)
 	}
 	desktopStreams := make(chan struct{}, 2)
+	previewStreams := make(chan struct{}, 4)
+	previewControls := make(chan struct{}, 4)
 	desktopControls := make(chan struct{}, 2)
 	execSlots := make(chan struct{}, 2)
 	importWriteSlots := make(chan struct{}, 1)
@@ -203,6 +205,21 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			var runtime *runtimeHandler
 			if len(runtimes) > 0 {
 				runtime = runtimes[0]
+			}
+			if strings.HasPrefix(r.URL.Path, previewPrefix) {
+				gate := previewControls
+				if r.URL.Path == previewPrefix+"open" {
+					gate = previewStreams
+				}
+				select {
+				case gate <- struct{}{}:
+					defer func() { <-gate }()
+				default:
+					http.Error(w, "preview busy", 503)
+					return
+				}
+				runtime.ServeHTTP(w, r)
+				return
 			}
 			if strings.HasPrefix(r.URL.Path, desktopPrefix) {
 				gate := desktopControls

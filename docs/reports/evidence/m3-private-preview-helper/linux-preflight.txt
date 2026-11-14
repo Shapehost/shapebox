@@ -1,0 +1,14 @@
+ok  	github.com/ccycv/agents-cloud/internal/guestpreview	1.011s
+ok  	github.com/ccycv/agents-cloud/internal/guestpreviewbridge	1.292s
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.169s
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	26.073s
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	7.018s
+ok  	github.com/ccycv/agents-cloud/scripts/lab/preview-helper-client	1.030s
+ok  	github.com/ccycv/agents-cloud/scripts/lab/preview-http-fixture	1.009s
+{"installed_observer": "/opt/agents-cloud-lab-observers/0d83683df29a1922c18ba25112cee2a4fd41651f403af59d07d8be890639492a/preview-helper-client", "binary_sha256": {"node-agent": "e7841935fdf6ac0ebfc5ec6486bb4cd205879a18c930931c4eafae14f1d394d3", "vmctl": "b67054c1f75e107bed07969b62c08867eca6c660ae827877449ad689371dce79", "control-plane": "bfbb9511cef22d554bfe518d128f13b088b8cb46af8ae7e658d669e0bcb43f52", "preview-http-fixture": "b364efded2898d2b42e41c99dd12c35721b1f15fd2669c4843a765d0ec6d2344", "guest-agent": "6d8105a7d23f7a5a286bc916fc959cc25a9e9b9ba0cc81005bc25ef71f67065e", "preview-helper-client": "0d83683df29a1922c18ba25112cee2a4fd41651f403af59d07d8be890639492a"}}
+
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.568s
+
+OK

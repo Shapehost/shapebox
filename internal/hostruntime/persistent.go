@@ -31,6 +31,7 @@ type persistentBackend interface {
 	Stop() error
 }
 type PersistentManager struct {
+	previews       map[string]*previewConn
 	desktop        *desktopConn
 	fileStream     *fileStreamConn
 	fileStreamCall *fileStreamCall
@@ -48,6 +49,7 @@ type PersistentManager struct {
 }
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {
+	p = copyPreviewPolicy(p)
 	if e := validateProfile(serviceCtx, p); e != nil {
 		return nil, e
 	}

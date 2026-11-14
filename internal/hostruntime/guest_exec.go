@@ -324,6 +324,10 @@ func (m *PersistentManager) cancelGuestExec() error {
 	if e := m.cancelFileStream(); e != nil {
 		return e
 	}
+	for _, stream := range m.previews {
+		stream.Close()
+	}
+	m.previews = nil
 	if m.desktop != nil {
 		m.desktop.Close()
 		m.desktop = nil
