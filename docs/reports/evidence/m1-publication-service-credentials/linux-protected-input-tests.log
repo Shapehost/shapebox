@@ -1,0 +1,10 @@
+=== RUN   TestCredentialReadOnlyMount
+--- PASS: TestCredentialReadOnlyMount (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/servicecredentials	0.003s
+=== RUN   TestPublicationFreshProtectedInputs
+--- PASS: TestPublicationFreshProtectedInputs (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	0.006s
+Guest dependency provenance and binary reuse verified
+
