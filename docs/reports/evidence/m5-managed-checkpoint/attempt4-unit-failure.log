@@ -1,0 +1,15 @@
+source_hashes_verified 765
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/normal-firecracker
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-is-not-version
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stdout-overflow
+=== RUN   TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-overflow
+    checkpoint_backend_linux_test.go:198: invalid/oversized output accepted
+--- FAIL: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/normal-firecracker (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-is-not-version (0.00s)
+    --- PASS: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stdout-overflow (0.00s)
+    --- FAIL: TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream/stderr-overflow (0.00s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	0.021s
+FAIL

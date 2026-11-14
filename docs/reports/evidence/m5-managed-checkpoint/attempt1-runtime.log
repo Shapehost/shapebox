@@ -1,0 +1,13 @@
+Running as unit: agents-cloud-helper.service
+=== RUN   TestManagedCheckpointActualRAMContinuity
+    managed_checkpoint_smoke_linux_test.go:51: retained owned workspace: /var/lib/agents-cloud/agents-cloud-managed-checkpoint-41e96def9479/managed-checkpoint-3834310954
+    managed_checkpoint_smoke_linux_test.go:105: guest probe: smoke recovery required invalid_exec
+--- FAIL: TestManagedCheckpointActualRAMContinuity (14.27s)
+FAIL
+Finished with result: exit-code
+Main processes terminated with: code=exited/status=1
+Service runtime: 14.271s
+CPU time consumed: 14.324s
+Memory peak: 3.0G
+Memory swap peak: 0B
+runtime_exit_code=1

@@ -1,0 +1,21 @@
+source_hashes_verified 765
+Running as unit: agents-cloud-helper.service
+=== RUN   TestManagedCheckpointActualRAMContinuity
+    managed_checkpoint_smoke_linux_test.go:70: retained owned workspace: /var/lib/agents-cloud/agents-cloud-managed-checkpoint-41e96def9479/managed-checkpoint-3429949578
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=source-started-ready elapsed=8.403s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=counter-and-disk-markers-established elapsed=8.505s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=suspend-start elapsed=8.514s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=suspend-returned elapsed=19.121s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=source-exit-and-artifacts-verified elapsed=21.278s
+    managed_checkpoint_smoke_linux_test.go:31: manager-only phase=resume-start elapsed=21.278s
+    managed_checkpoint_smoke_linux_test.go:208: local-lab Firecracker method=PUT path=/snapshot/load status=400 fault="Load snapshot error: Failed to restore from snapshot: Failed to build microVM from snapshot: Failed to restore microVM state: clock_realtime requested but not present in the snapshot state"
+    managed_checkpoint_smoke_linux_test.go:208: firecracker PUT /snapshot/load: HTTP 400
+--- FAIL: TestManagedCheckpointActualRAMContinuity (33.91s)
+FAIL
+Finished with result: exit-code
+Main processes terminated with: code=exited/status=1
+Service runtime: 33.920s
+CPU time consumed: 31.281s
+Memory peak: 3.3G
+Memory swap peak: 0B
+runtime_exit_code=1
