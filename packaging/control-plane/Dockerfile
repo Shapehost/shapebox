@@ -5,7 +5,7 @@ FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG GO_IMAGE
 ARG REVISION
 ARG TARGETARCH=amd64
-ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOTOOLCHAIN=local GOENV=off GOWORK=off
+ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOTOOLCHAIN=local GOENV=off GOWORK=off GOMAXPROCS=2
 WORKDIR /src
 RUN printf '%s\n' "$GO_IMAGE" | grep -Eq '^.+@sha256:[0-9a-f]{64}$' \
  && printf '%s\n' "$REVISION" | grep -Eq '^[0-9a-f]{40}$' \
@@ -16,9 +16,9 @@ RUN grep -Eq '^go 1\.27\.3$' go.mod && go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY migrations/ ./migrations/
-RUN go build -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/control-plane ./cmd/control-plane \
- && go build -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/vmctl ./cmd/vmctl \
- && go build -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/dev-compose-init ./cmd/dev-compose-init \
+RUN go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/control-plane ./cmd/control-plane \
+ && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/vmctl ./cmd/vmctl \
+ && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/dev-compose-init ./cmd/dev-compose-init \
  && chmod 0555 /out/control-plane /out/vmctl /out/dev-compose-init \
  && test -s /etc/ssl/certs/ca-certificates.crt
 
