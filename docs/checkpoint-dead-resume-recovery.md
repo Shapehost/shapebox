@@ -44,3 +44,9 @@ The full Linux hostruntime run failed after 29.271s: three new recovery fixture 
 Corrected source `5972c74` subsequently passed actual Linux validation with all 1064 source hashes verified: full race suites hostruntime **38.241s**, checkpoint **15.511s**, and localhelper **7.011s**; vet passed with no output. All 29 Python checks passed in **0.108s**, and all five binaries built. The node/helper SHA256 is `229985ca6dc823e131f79339c983d4ff06ef8582f76d4b0af275d8aba5d3baad`; exact build/source provenance is retained in the owned `vertical-build.log`. Exact-source review found no blockers. The earlier failed preflight remains separate evidence.
 
 Root is preparing a scoped helper drop-in for maintenance of the retained fixture. Maintenance has not executed at this checkpoint; passing source tests and producing binaries do not establish recovery of the retained ownership or successful normal teardown. PR110 remains draft pending that evidence.
+
+## Retained-fixture maintenance attempts
+
+A runtime-only drop-in for the exact owned helper started corrected helper PID 6216 while the node remained inactive. Maintenance attempt 1 immediately refused without publishing a recovery intent or receipt. Diagnostic-driver attempt 2 reached cleanup and reported `helper_rejected`; it also produced no cleanup proof or ownership release.
+
+Read-only diagnosis identified an overly restrictive GID-0 pin check: the retained memory/state files were UID 0, GID 61002, mode 0444, single-link and exact-size, consistent with the supported root helper running with Group 61002. A product correction and nonzero-GID regression are in progress. Both attempts remain failed; no collection, exit reconciliation or released-hold success is inferred from the diagnosis or helper startup.
