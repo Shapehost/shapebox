@@ -9,10 +9,11 @@ import (
 const CheckpointDiscoveryScope = "linux_checkpoint_discovery"
 const CheckpointSuspendScope = "linux_checkpoint_suspend"
 const CheckpointResumeScope = "linux_checkpoint_resume"
+const CheckpointCleanupScope = "linux_checkpoint_cleanup"
 const CheckpointMaxLifetime = 30 * time.Second
 
 func checkpointScope(scope string) bool {
-	return scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope
+	return scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope
 }
 
 // SignCheckpoint binds the entire validated immutable command hash. Callers

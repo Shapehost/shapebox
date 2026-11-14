@@ -19,7 +19,7 @@ func TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	h, gen, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
-	scopes := []string{CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope}
+	scopes := []string{CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope}
 	for _, scope := range scopes {
 		g, err := signer.SignCheckpoint(scope, h, "node", gen, op, now, now.Add(CheckpointMaxLifetime))
 		if err != nil {
