@@ -86,6 +86,13 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
+	var checkpointHeld bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints c JOIN machine_checkpoint_reservations r ON r.checkpoint_id=c.id WHERE c.machine_id=$1 AND r.released_at IS NULL)`, m.ID).Scan(&checkpointHeld); e != nil {
+		return empty, false, e
+	}
+	if checkpointHeld {
+		return empty, false, ErrConflict
+	}
 	if e = snapshotCaptureAbsent(ctx, tx, m.ID); e != nil {
 		return empty, false, e
 	}
