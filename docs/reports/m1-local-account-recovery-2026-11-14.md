@@ -1,6 +1,6 @@
 # M1 local account recovery validation — 2026-11-14
 
-Status: source/database checks and browser/operator recovery acceptance passed; final Linux CLI integration and outer infrastructure cleanup remain pending. Source checkpoint `589fb343320131dfd7ed5e84ea12113d03aa5101` includes the corrected cross-authority fixture. The successful browser/operator run below uses the corrected fixture; final source and outer cleanup evidence are still awaited.
+Status: bounded local administrator recovery and authenticated password change accepted. Source/database checks, actual browser/operator recovery, Linux CLI integration and outer infrastructure cleanup passed. M1-02 remains in progress for OIDC and broader account-management gates. Source checkpoint `589fb343320131dfd7ed5e84ea12113d03aa5101` includes the corrected cross-authority fixture. The successful browser/operator run below uses the corrected fixture. Final source integration is `80c1d59`, with 946 entries verified at sync digest `26adfc1a1900c85435a2b5f0e9c8399b8a909ebd5524f31c1e65f0498d5aec0d`; a subsequent final remote recheck is not claimed here.
 
 The implementation provides protected local recovery for an existing enabled administrator and authenticated self-service password change. Both atomically replace the password, revoke all sessions and write a non-secret audit receipt. No account, membership, role or node credential is created or changed. The CLI verifies the migration ledger without applying migrations. Browser success requires explicit new login; ambiguous responses do not trigger automatic retries. See the [contract and operator procedure](../local-account-recovery.md).
 
@@ -34,16 +34,18 @@ The suspected second-attempt issue is fixture serialization of the original DSN 
 
 The corrected fixture passed all ten checks in 138.88s (139.159s package duration). The [sanitized result](evidence/m1-local-account-recovery/browser-attempt3-result.json) records password change, all-session sign-out, old/intermediate-password refusal, new-password login, local administrator recovery and recovered-password login, preserved other-user access, mobile behavior and console checks. Audit counts were exactly one self-service and one local-administrator change. Memberships were preserved. The fixture schema and credentials were removed and the browser closed.
 
-The executed native CLI SHA-256 was `919719b58d6e6cf67b6ca4efc64ec28fc85ec6615013a6c910a174ffc5b9746e`. The delivered inventory verified 945 files with manifest SHA-256 `ea196812bbad1a4803953c2cc4b941f1c72473471bb0a6532f39103e6c9f1ea9`. Parent containers, services and firewall matched their before-run values. This does not yet claim final removal of the newly owned local PostgreSQL container and outer private configuration, which remain for the additional Linux CLI integration test.
+The executed native CLI SHA-256 was `919719b58d6e6cf67b6ca4efc64ec28fc85ec6615013a6c910a174ffc5b9746e`. The delivered inventory verified 945 files with manifest SHA-256 `ea196812bbad1a4803953c2cc4b941f1c72473471bb0a6532f39103e6c9f1ea9`. Parent containers, services and firewall matched their before-run values. The subsequent Linux CLI integration and final outer cleanup are recorded below.
 
 Safe logs are archived as [Linux tests](evidence/m1-local-account-recovery/linux-tests.txt) and [cross-authority tests](evidence/m1-local-account-recovery/authority-linux-tests.txt). No private handoff or browser CLI log is included.
 
-## Remaining acceptance
+## Final Linux CLI integration and cleanup
 
-- Complete the additional Linux CLI integration test and pin the final source revision.
-- Retain the successful browser/operator receipt alongside final source verification and outer cleanup evidence.
-- Preserve exact session and cross-authority revocation checks, unchanged memberships/other-user access, mobile layout and classified browser console evidence.
-- Record final cleanup of fixture schemas, protected credentials and the newly owned bounded PostgreSQL container; compare the eight pre-existing containers with baseline. The owned container uses 512 MiB memory, one CPU and 256 MiB tmpfs; final cleanup has not yet been reported.
-- Review the final source/evidence revision before merge. OIDC, signed release packaging, managed suspend/resume and the full M0–M7 scope remain open.
+[Actual Linux CLI integration](evidence/m1-local-account-recovery/cli-linux-integration.txt) passed in 2.899s: enabled-administrator recovery passed in 1.83s, missing-ledger refusal passed in 0.03s, and the database override guard passed. This exercises the command against PostgreSQL rather than relying only on a mocked recovery function.
 
-Linux logs are staged at `/tmp/account-recovery-linux-tests.txt` and `/tmp/account-recovery-authority-linux.txt`; safe durable evidence archival remains part of finalization. Private fixture inputs must not be archived or printed.
+[Final local cleanup](evidence/m1-local-account-recovery/local-cleanup.json) confirms the owned PostgreSQL container was removed after checking owned schemas were absent. All eight pre-existing local containers were unchanged, with no additions or missing containers. The private PostgreSQL credentials and browser CLI-state directory were deleted; browser sessions were closed. Remote parent containers, services and firewall matched before/after snapshots. The preserved failed browser attempt results and sanitized server logs remain distinct from the successful result.
+
+## Remaining scope
+
+This acceptance covers local enabled-administrator recovery and authenticated password change, not OIDC, arbitrary account recovery, account creation/reactivation, membership administration, MFA or production deployment. Signed release packaging and managed suspend/resume are the next substantive product queue. Independent-host/storage and the remaining M0–M7 gates remain open.
+
+The final source/evidence revision still requires review before merge. No private handoff, browser CLI log or credential-bearing input is archived.

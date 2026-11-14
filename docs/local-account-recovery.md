@@ -1,6 +1,6 @@
 # Local account recovery and password changes
 
-Status: implementation in progress. This document defines the agreed contract and planned procedure; source review, PostgreSQL tests and actual browser acceptance are still required. M1-02 remains open, including OIDC.
+Status: bounded local recovery and authenticated password change accepted; see the [validation report](reports/m1-local-account-recovery-2026-11-14.md) for source, PostgreSQL, CLI, browser and cleanup evidence. M1-02 remains open, including OIDC and broader account management.
 
 ## Authority and scope
 
@@ -15,7 +15,7 @@ Password hashing retains the existing bounded password/KDF policy. The existing 
 
 Existing session-bound API and streaming authorization must observe revocation through their normal checks. This does not terminate guests or erase durable lifecycle work already authorized. Do not describe asynchronous active-stream closure as instantaneous.
 
-## Planned local operator procedure
+## Local operator procedure
 
 1. Identify the intended installation and its protected configuration/database-secret files. Confirm the enabled administrator email and existing schema version. Use the deployment's normal backup/recovery requirements; never point the command at another application's database.
 2. Run the command below with the replacement password supplied privately through stdin. Do not put passwords in arguments, shell history, environment variables, repository files or logs. Do not pipe from a command that prints or logs the secret.

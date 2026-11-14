@@ -1,0 +1,10 @@
+=== RUN   TestLocalRecoveryDatabaseGuardRejectsOverrides
+--- PASS: TestLocalRecoveryDatabaseGuardRejectsOverrides (0.00s)
+=== RUN   TestLocalRecoveryCommandPostgreSQL
+=== RUN   TestLocalRecoveryCommandPostgreSQL/recover
+=== RUN   TestLocalRecoveryCommandPostgreSQL/missing_ledger
+--- PASS: TestLocalRecoveryCommandPostgreSQL (1.86s)
+    --- PASS: TestLocalRecoveryCommandPostgreSQL/recover (1.83s)
+    --- PASS: TestLocalRecoveryCommandPostgreSQL/missing_ledger (0.03s)
+PASS
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	2.899s
