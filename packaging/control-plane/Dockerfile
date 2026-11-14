@@ -20,7 +20,10 @@ RUN go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o 
  && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/vmctl ./cmd/vmctl \
  && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/dev-compose-init ./cmd/dev-compose-init \
  && chmod 0555 /out/control-plane /out/vmctl /out/dev-compose-init \
- && test -s /etc/ssl/certs/ca-certificates.crt
+ && test -s /etc/ssl/certs/ca-certificates.crt \
+ && install -d -m 0755 /rootfs /rootfs/usr /rootfs/usr/local /rootfs/usr/local/bin /rootfs/etc /rootfs/etc/ssl /rootfs/etc/ssl/certs \
+ && install -m 0555 /out/control-plane /out/vmctl /out/dev-compose-init /rootfs/usr/local/bin/ \
+ && install -m 0444 /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/ca-certificates.crt
 
 FROM scratch
 ARG REVISION
@@ -28,12 +31,10 @@ LABEL org.opencontainers.image.title="Agents Cloud control plane" \
       org.opencontainers.image.description="Unprivileged control plane, operator CLI and explicit development initializer; no node helper or KVM runtime" \
       org.opencontainers.image.source="https://github.com/ccycv/agents-cloud" \
       org.opencontainers.image.revision="${REVISION}"
-COPY --from=build --chmod=0555 /out/control-plane /usr/local/bin/control-plane
-COPY --from=build --chmod=0555 /out/vmctl /usr/local/bin/vmctl
-COPY --from=build --chmod=0555 /out/dev-compose-init /usr/local/bin/dev-compose-init
-# Go's PostgreSQL TLS client can use the pinned builder's CA bundle. Private
-# database CAs may instead be supplied through the protected DSN's sslrootcert.
-COPY --from=build --chmod=0444 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# Preserve explicitly constructed directory and file modes independently. Applying
+# COPY --chmod to a nested file can also leave non-traversable parent directories.
+# Go can use this CA bundle, or the protected DSN's explicit sslrootcert.
+COPY --from=build /rootfs/ /
 USER 61003:61003
 WORKDIR /
 EXPOSE 8443
