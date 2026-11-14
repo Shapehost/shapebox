@@ -36,6 +36,8 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	DesktopSessionID     string    `json:"desktop_session_id,omitempty"`
+	DesktopAttachmentID  string    `json:"desktop_attachment_id,omitempty"`
 	PTYSessionID         string    `json:"pty_session_id,omitempty"`
 	FileOperationID      string    `json:"file_operation_id,omitempty"`
 	ExecOperationID      string    `json:"exec_operation_id,omitempty"`
@@ -107,6 +109,11 @@ func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([
 func validPayload(p Payload) bool {
 	scoped := false
 	switch p.Scope {
+	case DesktopDiscoveryScope:
+		scoped = hex32.MatchString(p.DesktopSessionID) && p.DesktopAttachmentID == "" && desktopOnly(p)
+	case DesktopOpenScope, DesktopRenewScope:
+		scoped = hex32.MatchString(p.DesktopSessionID) && hex32.MatchString(p.DesktopAttachmentID) && desktopOnly(p)
+
 	case PublicationRestoreAbortScope, PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
 		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case StopScope:
@@ -121,6 +128,12 @@ func validPayload(p Payload) bool {
 		scoped = hex32.MatchString(p.PTYSessionID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case PTYDiscoveryScope:
 		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
+	}
+	if p.Scope != DesktopDiscoveryScope && p.Scope != DesktopOpenScope && p.Scope != DesktopRenewScope && (p.DesktopSessionID != "" || p.DesktopAttachmentID != "") {
+		scoped = false
+	}
+	if (p.Scope == DesktopDiscoveryScope || p.Scope == DesktopOpenScope || p.Scope == DesktopRenewScope) && p.ExpiresAt.Sub(p.IssuedAt) > DesktopMaxLifetime {
+		scoped = false
 	}
 	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
 }
