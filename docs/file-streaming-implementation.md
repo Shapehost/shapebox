@@ -1,10 +1,16 @@
 # Bounded guest file streaming
 
-Status: bounded CLI transport acceptance passed in run `005db5f2129f` at
-`5cc9e14`, with normal cleanup and 843 reverified source hashes. See the
-[transport report](reports/m3-file-stream-transport-2026-11-14.md) for exact
-observations and retained failures. Browser UI and broader fault/retention gates
-remain open; M3-02 is not marked complete. Existing file-v1 stays unchanged.
+Status: bounded CLI acceptance passed run `005db5f2129f` at `5cc9e14`
+([transport report](reports/m3-file-stream-transport-2026-11-14.md)). PR #94 then
+qualified actual browser upload/download, cancellation, role/context boundaries
+and cold persistence in run `1936fa4b0bbc`, with normal cleanup
+([UI report](reports/m3-file-stream-ui-2026-11-14.md)). PR #95 qualified active
+issuer-session revocation and lost Commit reply recovery in run `cbac2a138f0a`,
+with normal cleanup ([fault report](reports/m3-file-stream-faults-2026-11-14.md)).
+Natural physical retention runtime attempt 1 is active at `82b796b`; its outcome
+is pending ([retention report](reports/m3-file-stream-retention-2026-11-14.md)).
+Membership-removal revocation, broader faults and retention obligations remain
+open; full M3-02/M0–M7 are not complete. Existing file-v1 stays unchanged.
 
 ## Existing boundary and intended result
 
@@ -104,7 +110,7 @@ No foundation-only tests close M3-02. Independent-host/storage qualification,
 private previews on a separate registrable domain, managed compressed publication,
 retention/GC and full M0–M7 remain separate project gates.
 
-## Implemented foundation contract and pending proof
+## Historical foundation contract and its then-pending proof
 
 `internal/guestfilestream` defines version-2 `Runtime`, `Command`, `Descriptor`
 and receipt/status values. Metadata uses a four-byte big-endian length followed
@@ -190,8 +196,8 @@ Fault/unit tests may cover unsafe kernel/path cases unsuitable for a live shared
 lab. Report which assertions were actual CLI/guest runtime observations versus
 package tests. A failed run with later maintenance cleanup remains failed; a
 passing vertical receipt requires normal final cleanup. UI progress/cancel and
-browser download behavior, if not implemented in this increment, remain an
-explicit M3-02 follow-up rather than an implied delivered capability.
+browser download behavior were separate acceptance gates at the transport
+revision; PR #94 subsequently supplied the bounded browser proof linked above.
 
 ### CLI implementation in the transport branch
 
