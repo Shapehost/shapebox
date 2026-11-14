@@ -178,9 +178,12 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 	}
 	_, _, resources, e := f.resourceUsage(entries)
 	if e == nil {
-		resources.VCPUs += c.Manifest.Resources.VCPUs
-		resources.MemoryMiB += c.Manifest.Resources.MemoryBudgetMiB()
-		resources.DiskMiB += c.Manifest.Resources.MemoryMiB + c.Manifest.Resources.DiskMiB + 64
+		// An exact preexisting route already reserves the same pending launch.
+		if !exists {
+			resources.VCPUs += c.Manifest.Resources.VCPUs
+			resources.MemoryMiB += c.Manifest.Resources.MemoryBudgetMiB()
+			resources.DiskMiB += c.Manifest.Resources.MemoryMiB + c.Manifest.Resources.DiskMiB + 64
+		}
 		if !resources.fits(f.limits) {
 			e = ErrBusy
 		} else {
