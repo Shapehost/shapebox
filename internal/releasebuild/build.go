@@ -1,0 +1,341 @@
+// Package releasebuild creates deterministic release archives from clean source.
+package releasebuild
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+
+	"encoding/hex"
+
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/release"
+)
+
+const GoVersion = "go1.27.3"
+
+var names = []string{"control-plane", "guest-agent", "node-agent", "vmctl"}
+
+type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary string }
+type Result struct{ Archive, Manifest, Signature, Companion string }
+type runner func(context.Context, string, []string, []string, string) ([]byte, error)
+
+func command(ctx context.Context, name string, args, env []string, dir string) ([]byte, error) {
+	c := exec.CommandContext(ctx, name, args...)
+	c.Dir = dir
+	c.Env = env
+	out, e := c.Output()
+	if e != nil {
+		return nil, errors.New("release subprocess failed")
+	}
+	return out, nil
+}
+func Build(ctx context.Context, o Options) (Result, error) { return build(ctx, o, command) }
+func fail(message string) (Result, error)                  { return Result{}, errors.New(message) }
+func inside(root, path string) bool {
+	r, e := filepath.Rel(root, path)
+	return e == nil && (r == "." || r != ".." && !strings.HasPrefix(r, ".."+string(os.PathSeparator)))
+}
+func digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+func cleanHead(ctx context.Context, run runner, repo string) (string, error) {
+	env := gitEnvironment()
+	v, e := run(ctx, "git", []string{"status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"}, env, repo)
+	if e != nil || len(v) != 0 {
+		return "", errors.New("release source must be clean")
+	}
+	flags, e := run(ctx, "git", []string{"ls-files", "-v", "-z"}, env, repo)
+	if e != nil {
+		return "", errors.New("source index unavailable")
+	}
+	for _, entry := range strings.Split(string(flags), "\x00") {
+		if entry != "" && (entry[0] == 'S' || entry[0] >= 'a' && entry[0] <= 'z') {
+			return "", errors.New("source index hides working tree changes")
+		}
+	}
+	v, e = run(ctx, "git", []string{"rev-parse", "HEAD"}, env, repo)
+	head := strings.TrimSpace(string(v))
+	if e != nil || !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(head) {
+		return "", errors.New("invalid release source revision")
+	}
+	return head, nil
+}
+func loadKey(path string) (ed25519.PrivateKey, string, error) {
+	key, e := release.ReadSigningKey(path)
+	if e != nil {
+		return nil, "", errors.New("protected signing key rejected")
+	}
+	return key, release.KeyID(key.Public().(ed25519.PublicKey)), nil
+}
+func protectedDirectory(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("invalid directory")
+	}
+	for p := path; ; p = filepath.Dir(p) {
+		st, e := os.Lstat(p)
+		if e != nil {
+			return errors.New("directory unavailable")
+		}
+		owner, ok := st.Sys().(*syscall.Stat_t)
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0022 != 0 || !ok || (owner.Uid != 0 && owner.Uid != uint32(os.Geteuid())) {
+			return errors.New("unprotected directory")
+		}
+		if p == "/" {
+			break
+		}
+	}
+	return nil
+}
+func gitEnvironment() []string {
+	var env []string
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "GIT") {
+			env = append(env, v)
+		}
+	}
+	return env
+}
+func goEnvironment() []string {
+	env := []string{}
+	for _, v := range os.Environ() {
+		k, _, _ := strings.Cut(v, "=")
+		if strings.HasPrefix(k, "GO") || strings.HasPrefix(k, "CGO") || k == "SOURCE_DATE_EPOCH" {
+			continue
+		}
+		env = append(env, v)
+	}
+	return append(env, "GOENV=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "SOURCE_DATE_EPOCH=0")
+}
+func build(ctx context.Context, o Options, run runner) (result Result, err error) {
+	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
+		return fail("invalid release version")
+	}
+	repo, e := filepath.Abs(o.Repository)
+	if e != nil {
+		return fail("invalid source path")
+	}
+	repo, e = filepath.EvalSymlinks(repo)
+	if e != nil {
+		return fail("source unavailable")
+	}
+	top, e := run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, gitEnvironment(), repo)
+	if e != nil || strings.TrimSpace(string(top)) != repo {
+		return fail("repository root required")
+	}
+	head, e := cleanHead(ctx, run, repo)
+	if e != nil {
+		return Result{}, e
+	}
+	output, e := filepath.Abs(o.OutputDir)
+	if e != nil || o.OutputDir == "" {
+		return fail("invalid output directory")
+	}
+	parent := filepath.Dir(output)
+	e = protectedDirectory(parent)
+	if e != nil {
+		return fail("protected output parent required")
+	}
+	output = filepath.Join(parent, filepath.Base(output))
+	if inside(repo, output) {
+		return fail("output must be outside source checkout")
+	}
+	keyPath, e := filepath.Abs(o.SigningKeyFile)
+	if e != nil {
+		return fail("invalid signing key path")
+	}
+	resolved, e := filepath.EvalSymlinks(keyPath)
+	if e != nil || inside(repo, resolved) || inside(output, resolved) {
+		return fail("signing key must be outside checkout and output")
+	}
+	key, keyID, e := loadKey(keyPath)
+	if e != nil {
+		return Result{}, e
+	}
+	defer clear(key)
+	goBinary := o.GoBinary
+	if goBinary == "" {
+		goBinary = "go"
+	}
+	env := goEnvironment()
+	v, e := run(ctx, goBinary, []string{"version"}, env, repo)
+	if e != nil || len(strings.Fields(string(v))) != 4 || strings.Fields(string(v))[2] != GoVersion {
+		return fail("exact Go 1.27.3 toolchain required")
+	}
+	mod, e := os.ReadFile(filepath.Join(repo, "go.mod"))
+	if e != nil || !regexp.MustCompile(`(?m)^go 1\.27\.3$`).Match(mod) {
+		return fail("source toolchain pin mismatch")
+	}
+	if e = os.Mkdir(output, 0700); e != nil {
+		return fail("output directory must be new")
+	}
+	ownedOutput, e := os.Lstat(output)
+	if e != nil {
+		return fail("output identity unavailable")
+	}
+	success := false
+	defer func() {
+		if !success {
+			if current, e := os.Lstat(output); e == nil && os.SameFile(ownedOutput, current) && current.IsDir() {
+				os.RemoveAll(output)
+			}
+		}
+	}()
+	stage, e := os.MkdirTemp(output, ".build-")
+	if e != nil {
+		return fail("private build directory unavailable")
+	}
+	defer func() {
+		if current, e := os.Lstat(output); e == nil && os.SameFile(ownedOutput, current) {
+			os.RemoveAll(stage)
+		}
+	}()
+	entries := make([]release.Entry, 0, len(names))
+	for _, name := range names {
+		path := filepath.Join(stage, name)
+		if _, e = run(ctx, goBinary, []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", path, "./cmd/" + name}, env, repo); e != nil {
+			return fail("release binary build failed")
+		}
+		st, e := os.Lstat(path)
+		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > release.MaxFileBytes {
+			return fail("invalid release binary")
+		}
+		f, e := os.Open(path)
+		if e != nil {
+			return fail("release binary unavailable")
+		}
+		h := sha256.New()
+		_, e = io.Copy(h, f)
+		f.Close()
+		if e != nil {
+			return fail("release binary hash failed")
+		}
+		entries = append(entries, release.Entry{Path: "bin/" + name, Size: st.Size(), SHA256: hex.EncodeToString(h.Sum(nil)), Mode: 0755})
+	}
+	after, e := cleanHead(ctx, run, repo)
+	if e != nil || after != head {
+		return fail("source changed during release build")
+	}
+	archiveName := "agents-cloud-" + o.Version + "-linux-amd64.tar.gz"
+	archivePath := filepath.Join(output, archiveName)
+	if e = writeArchive(archivePath, stage, entries); e != nil {
+		return fail("release archive failed")
+	}
+	f, e := os.Open(archivePath)
+	if e != nil {
+		return fail("release archive unavailable")
+	}
+	h := sha256.New()
+	size, e := io.Copy(h, f)
+	f.Close()
+	if e != nil {
+		return fail("release archive hash failed")
+	}
+	m := release.Manifest{Format: 1, Product: "agents-cloud", Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
+	if ctx.Err() != nil {
+		return fail("release build canceled")
+	}
+	raw, sig, e := release.Sign(m, key)
+	if e != nil {
+		return fail("release manifest signing failed")
+	}
+	base := "agents-cloud-" + o.Version + "-linux-amd64"
+	result = Result{Archive: archivePath, Manifest: filepath.Join(output, base+".manifest.json"), Signature: filepath.Join(output, base+".manifest.sig"), Companion: filepath.Join(output, base+".vmctl")}
+	if e = exclusive(result.Manifest, raw, 0600); e != nil {
+		return fail("manifest output failed")
+	}
+	if e = exclusive(result.Signature, sig, 0600); e != nil {
+		return fail("signature output failed")
+	}
+	src, e := os.Open(filepath.Join(stage, "vmctl"))
+	if e != nil {
+		return fail("companion unavailable")
+	}
+	defer src.Close()
+	dst, e := os.OpenFile(result.Companion, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0700)
+	if e != nil {
+		return fail("companion output failed")
+	}
+	_, e = io.Copy(dst, src)
+	if e == nil {
+		e = dst.Sync()
+	}
+	ce := dst.Close()
+	if e != nil || ce != nil {
+		return fail("companion output failed")
+	}
+	if e = os.RemoveAll(stage); e != nil {
+		return fail("build staging cleanup failed")
+	}
+	dir, e := os.Open(output)
+	if e != nil {
+		return fail("output sync failed")
+	}
+	e = dir.Sync()
+	dir.Close()
+	if e != nil {
+		return fail("output sync failed")
+	}
+	finalHead, finalErr := cleanHead(ctx, run, repo)
+	if ctx.Err() != nil || finalErr != nil || finalHead != head {
+		return fail("source changed or build canceled before publication")
+	}
+	success = true
+	return result, nil
+}
+func exclusive(path string, b []byte, mode os.FileMode) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if e != nil {
+		return e
+	}
+	_, e = f.Write(b)
+	if e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	return ce
+}
+func writeArchive(path, stage string, entries []release.Entry) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	gz.Header = gzip.Header{OS: 255}
+	tw := tar.NewWriter(gz)
+	for _, entry := range entries {
+		hdr := &tar.Header{Name: entry.Path, Mode: int64(entry.Mode), Size: entry.Size, Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}
+		if e = tw.WriteHeader(hdr); e != nil {
+			return e
+		}
+		src, e := os.Open(filepath.Join(stage, filepath.Base(entry.Path)))
+		if e != nil {
+			return e
+		}
+		_, e = io.CopyN(tw, src, entry.Size)
+		src.Close()
+		if e != nil {
+			return e
+		}
+	}
+	if e = tw.Close(); e != nil {
+		return e
+	}
+	if e = gz.Close(); e != nil {
+		return e
+	}
+	return f.Sync()
+}

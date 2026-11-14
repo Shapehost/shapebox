@@ -1,0 +1,302 @@
+package release
+
+import (
+	"archive/tar"
+	"bufio"
+	"compress/gzip"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(b []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.r.Read(b)
+}
+func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *os.File, error) {
+	var zero Manifest
+	if ctx == nil || len(pub) != ed25519.PublicKeySize || !validVersion(want.Version) || want.OS != "linux" || want.Arch != "amd64" {
+		return zero, nil, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return zero, nil, e
+	}
+	b, e := readBounded(mp, MaxManifestBytes)
+	if e != nil {
+		return zero, nil, e
+	}
+	m, e := decodeCanonical(b)
+	if e != nil {
+		return zero, nil, e
+	}
+	sig, e := readBounded(sp, ed25519.SignatureSize)
+	if e != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(pub, append([]byte(domain), b...), sig) {
+		return zero, nil, ErrInvalid
+	}
+	if m.KeyID != KeyID(pub) || m.Version != want.Version || m.OS != want.OS || m.Arch != want.Arch || filepath.Base(ap) != m.Archive.Name {
+		return zero, nil, ErrInvalid
+	}
+	f, e := openRegular(ap, MaxArchiveBytes)
+	if e != nil {
+		return zero, nil, e
+	}
+	h := sha256.New()
+	n, e := io.CopyBuffer(h, contextReader{ctx, io.LimitReader(f, MaxArchiveBytes+1)}, make([]byte, 32<<10))
+	if e != nil || n != m.Archive.Size || hex.EncodeToString(h.Sum(nil)) != m.Archive.SHA256 {
+		f.Close()
+		if e != nil {
+			return zero, nil, e
+		}
+		return zero, nil, ErrInvalid
+	}
+	if _, e = f.Seek(0, 0); e != nil {
+		f.Close()
+		return zero, nil, e
+	}
+	return m, f, nil
+}
+
+// Verify authenticates compressed bytes before decompressing and validates every
+// regular file against the signed list. No files are written.
+func Verify(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, error) {
+	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
+	if e != nil {
+		return Manifest{}, e
+	}
+	defer f.Close()
+	e = unpack(ctx, f, m, nil)
+	if e != nil {
+		return Manifest{}, e
+	}
+	return m, nil
+}
+
+// unpack requires canonical USTAR headers. Raw header validation rejects hidden
+// PAX/GNU extension records that archive/tar otherwise transparently consumes.
+func unpack(ctx context.Context, f *os.File, m Manifest, put func(Entry, io.Reader) error) error {
+	compressedHash := sha256.New()
+	br := bufio.NewReader(io.TeeReader(contextReader{ctx, f}, compressedHash))
+	gz, e := gzip.NewReader(br)
+	if e != nil {
+		return ErrInvalid
+	}
+	defer gz.Close()
+	gz.Multistream(false)
+	if gz.Name != "" || gz.Comment != "" || len(gz.Extra) != 0 || !gz.ModTime.IsZero() || gz.OS != 255 {
+		return ErrInvalid
+	}
+	for _, entry := range m.Files {
+		header := make([]byte, 512)
+		if _, e = io.ReadFull(gz, header); e != nil {
+			return ErrInvalid
+		}
+		expected := &tar.Header{Name: entry.Path, Mode: int64(entry.Mode), Size: entry.Size, Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}
+		// Generate the exact canonical header using the standard USTAR encoder.
+		writer := &headerWriter{}
+		tw := tar.NewWriter(writer)
+		if e = tw.WriteHeader(expected); e != nil {
+			return ErrInvalid
+		}
+		if len(writer.b) != 512 || !equalBytes(header, writer.b) {
+			return ErrInvalid
+		}
+		h := sha256.New()
+		limited := &io.LimitedReader{R: gz, N: entry.Size}
+		reader := contextReader{ctx, io.TeeReader(limited, h)}
+		if put != nil {
+			e = put(entry, reader)
+		} else {
+			_, e = io.CopyBuffer(io.Discard, reader, make([]byte, 32<<10))
+		}
+		if e != nil {
+			return e
+		}
+		// Check both the exact byte count and hash, including verify-only calls.
+		if limited.N != 0 || hex.EncodeToString(h.Sum(nil)) != entry.SHA256 {
+			return ErrInvalid
+		}
+		padding := (512 - entry.Size%512) % 512
+		if padding > 0 {
+			b := make([]byte, padding)
+			if _, e = io.ReadFull(gz, b); e != nil || !allZero(b) {
+				return ErrInvalid
+			}
+		}
+	}
+	end := make([]byte, 1024)
+	if _, e = io.ReadFull(gz, end); e != nil || !allZero(end) {
+		return ErrInvalid
+	}
+	var one [1]byte
+	if n, e := gz.Read(one[:]); n != 0 || e != io.EOF {
+		return ErrInvalid
+	}
+	if e = gz.Close(); e != nil {
+		return ErrInvalid
+	}
+	if _, e = br.ReadByte(); e != io.EOF {
+		return ErrInvalid
+	}
+	if hex.EncodeToString(compressedHash.Sum(nil)) != m.Archive.SHA256 {
+		return ErrInvalid
+	}
+	return ctx.Err()
+}
+
+type headerWriter struct{ b []byte }
+
+func (w *headerWriter) Write(b []byte) (int, error) { w.b = append(w.b, b...); return len(b), nil }
+func equalBytes(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+func allZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Extract publishes a validated tree with 0755 directories. A parent fsync
+// failure after rename returns an error but retains the complete destination;
+// callers must inspect that outcome rather than overwrite or retry in place.
+func Extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, error) {
+	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
+	if e != nil {
+		return Manifest{}, e
+	}
+	defer f.Close()
+	if !filepath.IsAbs(dest) || filepath.Clean(dest) != dest || dest == "/" {
+		return Manifest{}, ErrInvalid
+	}
+	parent, e := openAbsolute(filepath.Dir(dest), unix.O_RDONLY|unix.O_DIRECTORY, true)
+	if e != nil {
+		return Manifest{}, e
+	}
+	defer unix.Close(parent)
+	var random [16]byte
+	if _, e = rand.Read(random[:]); e != nil {
+		return Manifest{}, e
+	}
+	stage := ".release-" + hex.EncodeToString(random[:])
+	if e = unix.Mkdirat(parent, stage, 0700); e != nil {
+		return Manifest{}, e
+	}
+	fd, e := unix.Openat(parent, stage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		unix.Unlinkat(parent, stage, unix.AT_REMOVEDIR)
+		return Manifest{}, e
+	}
+	defer unix.Close(fd)
+	var files, dirs []string
+	published := false
+	defer func() {
+		if !published {
+			for i := len(files) - 1; i >= 0; i-- {
+				unix.Unlinkat(fd, files[i], 0)
+			}
+			for i := len(dirs) - 1; i >= 0; i-- {
+				unix.Unlinkat(fd, dirs[i], unix.AT_REMOVEDIR)
+			}
+			unix.Unlinkat(parent, stage, unix.AT_REMOVEDIR)
+		}
+	}()
+	known := map[string]bool{}
+	put := func(entry Entry, r io.Reader) error {
+		parts := strings.Split(path.Dir(entry.Path), "/")
+		prefix := ""
+		for _, part := range parts {
+			if part == "." {
+				continue
+			}
+			prefix = path.Join(prefix, part)
+			if !known[prefix] {
+				if e := unix.Mkdirat(fd, prefix, 0700); e != nil {
+					return e
+				}
+				dirs = append(dirs, prefix)
+				known[prefix] = true
+			}
+		}
+		outfd, e := unix.Openat(fd, entry.Path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+		if e != nil {
+			return e
+		}
+		files = append(files, entry.Path)
+		out := os.NewFile(uintptr(outfd), entry.Path)
+		n, e := io.CopyBuffer(out, r, make([]byte, 32<<10))
+		if e == nil && n != entry.Size {
+			e = ErrInvalid
+		}
+		if e == nil {
+			e = out.Chmod(os.FileMode(entry.Mode))
+		}
+		if e == nil {
+			e = out.Sync()
+		}
+		ce := out.Close()
+		if e == nil {
+			e = ce
+		}
+		return e
+	}
+	if e = unpack(ctx, f, m, put); e != nil {
+		return Manifest{}, e
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		d, e := unix.Openat(fd, dirs[i], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+		if e != nil {
+			return Manifest{}, e
+		}
+		e = unix.Fchmod(d, 0755)
+		if e == nil {
+			e = unix.Fsync(d)
+		}
+		unix.Close(d)
+		if e != nil {
+			return Manifest{}, e
+		}
+	}
+	if e = unix.Fchmod(fd, 0755); e != nil {
+		return Manifest{}, e
+	}
+	if e = unix.Fsync(fd); e != nil {
+		return Manifest{}, e
+	}
+	if e = ctx.Err(); e != nil {
+		return Manifest{}, e
+	}
+	if e = renameExclusive(parent, stage, filepath.Base(dest)); e != nil {
+		return Manifest{}, e
+	}
+	published = true
+	if e = unix.Fsync(parent); e != nil {
+		return Manifest{}, e
+	}
+	return m, nil
+}

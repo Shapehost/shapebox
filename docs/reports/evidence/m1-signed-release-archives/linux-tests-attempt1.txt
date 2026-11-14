@@ -1,0 +1,27 @@
+--- FAIL: TestExtractionNewDestinationCancellationAndCleanup (0.00s)
+    release_test.go:206: $HOME is not defined
+--- FAIL: TestExtractionRefusesSymlinkDestinationAndUnsafeParent (0.00s)
+    release_test.go:315: $HOME is not defined
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/release	0.138s
+--- FAIL: TestBuildDeterministicArchiveAndCompanion (0.00s)
+    build_test.go:71: $HOME is not defined
+--- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs (0.00s)
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/dirty (0.00s)
+        build_test.go:130: $HOME is not defined
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/source-output (0.00s)
+        build_test.go:130: $HOME is not defined
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/source-key (0.00s)
+        build_test.go:130: $HOME is not defined
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/public-key (0.00s)
+        build_test.go:130: $HOME is not defined
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/wrong-go (0.00s)
+        build_test.go:130: $HOME is not defined
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/existing-output (0.00s)
+        build_test.go:130: $HOME is not defined
+    --- FAIL: TestBuildRejectsDirtySourceAndUnsafeInputs/changed-head (0.00s)
+        build_test.go:130: $HOME is not defined
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/releasebuild	0.010s
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	1.027s
+FAIL

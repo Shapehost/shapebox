@@ -1,0 +1,23 @@
+{
+  "id": "service-split-4234d31cad1d",
+  "passed": false,
+  "scope": "isolated VM unprivileged agent and root helper services; no Ready qualification",
+  "harness_sha256": "e6c3098e2c31997c4a5cfac8e2d2fa3d3ef3835bdabdd496ba3d2055c55b7053",
+  "binary_sha256": {
+    "control-plane": "181f9b49578be057bd2aca62373d9be040f7f6daf41cb0bdccf901115f2d3b86",
+    "vmctl": "2fca5ac629d17431775c4c820aa0ce6cfb963293ccb5b9df29a8edc950ec6e7a",
+    "node-agent": "34d4bfe727f5d38186aed3370380da674ae720816e206d60b20b1d7ac1028d2d"
+  },
+  "ticket_metadata_replay": true,
+  "foreign_root_preserved_before_apply": true,
+  "command_failures": [
+    {
+      "program": "vmctl",
+      "exit_code": 1,
+      "stderr": "bounded service prerequisite command failed\n"
+    }
+  ],
+  "error": "Scoped command failed: vmctl",
+  "cleanup_verified": true,
+  "total_seconds": 12.083156
+}
