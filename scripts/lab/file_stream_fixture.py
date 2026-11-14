@@ -47,7 +47,7 @@ def records(stdout):
 
 
 def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
-        request, execute, sql, password, progress, parent_deadline, faults=False, retention=False, replay=False, retention_node_pid=None, retention_node_sha256=None):
+        request, execute, sql, password, progress, parent_deadline, faults=False, retention=False, replay=False, integrity=False, retention_node_pid=None, retention_node_sha256=None):
     check(len(machines) == 2, 'Two running guests required')
     machine, peer = machines
     mid, peer_id = machine['id'], peer['id']
@@ -172,6 +172,10 @@ def run(*, work, vmctl, origin, ca_file, admin_state_dir, project_id, machines,
         from file_stream_replay_fixture import run as run_replay
         progress['replay'] = {}
         run_replay(work=work,vmctl=vmctl,helper=Path(vmctl).parent/'file-stream-replay-client',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['replay'],parent_deadline=parent_deadline)
+    if integrity:
+        from file_stream_integrity_fixture import run as run_integrity
+        progress['integrity'] = {}
+        run_integrity(work=work,vmctl=vmctl,helper=Path(vmctl).parent/'file-stream-integrity-client',origin=origin,ca_file=ca_file,project_id=project_id,machine_id=mid,password=password,execute=execute,sql=sql,request=request,progress=progress['integrity'],parent_deadline=parent_deadline)
     code, stale = transfer_request(prefix, {'key':secrets.token_hex(32),'action':'get','name':name,'size':0,'content_sha256':'','max_bytes':64<<20})
     check(code==202 and stale['transfer']['phase']=='pending_discovery' and stale['transfer']['discovery']['machine_generation']==machine['generation'], 'Old-generation admission not established')
     stale_id = stale['transfer']['id']
