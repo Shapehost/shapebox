@@ -1,0 +1,6 @@
+--- FAIL: TestDroppedChildExecutesOwnedPublicBinary (0.01s)
+    main_test.go:90: public child failed: fork/exec /run/retention-fd-test-4112413662/observer-test: permission denied
+FAIL
+FAIL	github.com/ccycv/agents-cloud/scripts/lab/file-stream-retention-observer	0.031s
+FAIL
+

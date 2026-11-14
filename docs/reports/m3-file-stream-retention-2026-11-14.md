@@ -71,7 +71,7 @@ started: `TestDroppedChildExecutesPinnedFDThroughPrivateParent` reported
 [Original output](evidence/m3-file-stream-retention/linux-preflight-attempt1-failed.txt)
 is retained. The observer owner is correcting execution to a dedicated root-owned
 0755 binary at a verified hash path; private configuration/input protections remain
-unchanged. That correction and Linux revalidation are pending, not a passed test.
+unchanged. Linux revalidation also failed as recorded below; neither failure is a passed test or proof that FD launch is unsupported.
 
 Read-only review of integration commits `515df57` and `bc18f55` found no blocking
 mode-wiring issue: strict isolated mode excludes envelope/fault/browser combinations,
@@ -80,3 +80,15 @@ bindings flow to the fixture. CP clock/watchdog revision `d8357e` uses monotonic
 elapsed-time checks alongside guest timestamps, requires a post-expiry retained
 observation and paused-node state through physical removal, and resumes through
 both `finally` and a pidfd watchdog. This source review is not runtime proof.
+
+### Second preflight and executable-mount diagnosis
+
+[Second Linux preflight](evidence/m3-file-stream-retention/linux-preflight-attempt2-failed.txt)
+failed execution of the test's public binary under `/run`. Root inspected the
+actual mount and found `/run` mounted `rw,nosuid,nodev,noexec` (with other options).
+The first FD test also placed its executable under `/run`; consequently its
+permission error does **not** establish that FD-based execution is unsupported.
+Both test attempts encountered an unsuitable executable mount. The observer owner
+is correcting the test to the intended executable `/opt` mount while preserving
+root ownership, exact binary identity and private input constraints. Revalidation
+remains pending and no retention runtime attempt has started.
