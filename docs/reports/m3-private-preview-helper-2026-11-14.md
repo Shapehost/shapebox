@@ -101,3 +101,23 @@ all three match. Historical baseline flags were not substituted for comparison.
 The Python readiness timeout is being corrected within the existing guest-exec
 limit. Corrected validation and attempt 2 remain pending. The failed attempt is
 retained independently; cleanup success does not convert it into preview proof.
+
+## Attempt 2 failed at active-Stop proof
+
+[Attempt 2 evidence](evidence/m3-private-preview-helper/attempt2-evidence.json)
+records `service-split-2788cdddf116`, 286.907752 seconds, failed with normal cleanup
+verified. Both guest HTTP responses, undeclared-port/epoch/start identity negatives
+and lease behavior passed before the active-Stop proof failed. Early EOF did not
+establish that Stop closed a still-active stream; the approximately thirty-second
+polling timing is a possible fixture cause, not a confirmed transport defect.
+
+[Source inventory](evidence/m3-private-preview-helper/attempt2-source-manifest.json)
+and [preflight](evidence/m3-private-preview-helper/attempt2-preflight.txt) retain
+that attempt. [Actual parent comparison](evidence/m3-private-preview-helper/parent-comparison-attempt2.json)
+found identical current containers, services and firewall. Normal cleanup passed,
+but partial positive checks do not constitute combined preview acceptance.
+
+Source correction `b6decc2` makes the existing schema callback return quiet,
+bounded scalar output for heartbeat timing: psql `-A -t -q`, at most 64 KiB,
+without logging returned contents. Two extracted-callback tests passed in 0.028s.
+Further readiness/Stop timing correction and fresh attempt 3 remain pending.
