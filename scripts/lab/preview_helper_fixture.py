@@ -72,8 +72,8 @@ class Proof:
         return dict(identity,attachment_id=secrets.token_hex(16))
     def start(self,machine):
         mid=machine['id'];marker='preview-'+secrets.token_hex(12);unit='ac-preview-'+secrets.token_hex(8)
-        script='set -eu; [ "$(systemctl show "$1" -p LoadState --value)" = not-found ]; systemd-run --quiet --collect --unit="$1" --property=RuntimeMaxSec=1200 --property=KillMode=control-group --property=MemoryMax=64M --property=TasksMax=32 --property=NoNewPrivileges=yes /usr/local/bin/preview-http-fixture --marker "$2"; for n in $(seq 1 30); do if response=$(/usr/bin/busybox wget -q -O - http://127.0.0.1:8080/); then [ "$response" = "$2" ]; exit 0; fi; sleep 1; done; exit 1'
-        self.execute(['/bin/sh','-c',script,'sh',unit,marker],machine_id=mid,timeout=40000)
+        script='set -eu; [ "$(systemctl show "$1" -p LoadState --value)" = not-found ]; systemd-run --quiet --collect --unit="$1" --property=RuntimeMaxSec=1200 --property=KillMode=control-group --property=MemoryMax=64M --property=TasksMax=32 --property=NoNewPrivileges=yes /usr/local/bin/preview-http-fixture --marker "$2"; for n in $(seq 1 10); do if response=$(/usr/bin/busybox wget -T 1 -q -O - http://127.0.0.1:8080/); then [ "$response" = "$2" ]; exit 0; fi; sleep 1; done; exit 1'
+        self.execute(['/bin/sh','-c',script,'sh',unit,marker],machine_id=mid,timeout=30000)
         d=dict(version=1,**runtime(read_command(machine),self.project),port=8080,protocol='http-v1',route_id=secrets.token_hex(16),challenge_id=secrets.token_hex(16))
         observed=self.call({'mode':'discover','discovery':d})
         check(observed.get('version')==1 and observed.get('discovery')==d and observed.get('request_sha256')==hashlib.sha256(_json(d)).hexdigest(),'Preview discovery binding differs')
