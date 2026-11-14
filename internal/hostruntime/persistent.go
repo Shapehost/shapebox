@@ -86,6 +86,9 @@ func (m *PersistentManager) Close() error {
 func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return PersistentStatus{}, err
+	}
 	if m.session == nil && m.guestExecPending() {
 		return PersistentStatus{}, ErrBusy
 	}
@@ -251,6 +254,9 @@ func (m *PersistentManager) inspectLocked(ctx context.Context) (PersistentStatus
 func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return PersistentStatus{}, err
+	}
 	if e := ctx.Err(); e != nil {
 		return PersistentStatus{}, e
 	}

@@ -123,6 +123,9 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, stopID string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+		return PersistentStatus{}, err
+	}
 	if e := ctx.Err(); e != nil {
 		return PersistentStatus{}, e
 	}

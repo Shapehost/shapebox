@@ -56,3 +56,8 @@ Foundation checks must cover strict manifest validation, artifact corruption/tru
 The next managed vertical acceptance requires a RAM-only counter/process continuation marker plus matching disk markers, original exit before successor launch, lost-reply and duplicate-delivery safety, lifecycle/access races, capacity refusal, corrupt/incompatible prelaunch denial, helper/node interruption around pause/commit/exit/launch/readiness, and mapped-memory retention through final deletion. Run active disk I/O and verify recovery rather than inferring consistency from idle success.
 
 M5 remains in progress. Idle policies/wake coalescing follow the working lifecycle. Independent-host recovery, remote durable suspend, public preview wake, Android, broader fault qualification and the remaining M0–M7 obligations remain open. The previously accepted local storage fixture is already delivered; it is not a substitute for independent storage/host qualification.
+
+
+## Managed integration in progress
+
+The follow-on worktree adds a temporary cold-lifecycle fence: any nonempty protected `persistent-checkpoints` directory blocks ordinary Start, Restart, Stop, authorized shutdown, Delete and stopped recovery. Missing or empty owned private directories are allowed; unsafe or unknown state fails closed. Internal `stopLocked` and service Close remain able to terminate owned children. This is deliberately conservative: even a completed checkpoint/resume cannot use legacy stop/delete until checkpoint-aware lifecycle handling is implemented. It is not a substitute for that required integration or actual RAM-continuity acceptance.
