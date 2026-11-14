@@ -1,0 +1,203 @@
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"time"
+)
+
+// Eligibility describes current state only. Mutation admission remains authoritative.
+type RecoveryAction struct {
+	Eligible bool   `json:"eligible"`
+	Reason   string `json:"reason"`
+}
+type SnapshotRecoveryItem struct {
+	LocalReleasedAt    *time.Time                `json:"local_released_at,omitempty"`
+	Snapshot           Snapshot                  `json:"snapshot"`
+	Consistency        string                    `json:"consistency"`
+	Durability         string                    `json:"durability"`
+	LocalAvailable     bool                      `json:"local_available"`
+	LocalReservedMiB   int64                     `json:"local_reserved_mib"`
+	RestoreReferences  int64                     `json:"restore_references"`
+	TransferReferences int64                     `json:"transfer_references"`
+	Actions            map[string]RecoveryAction `json:"actions"`
+}
+type PublicationRecoveryItem struct {
+	RemoteReleasedAt    *time.Time                `json:"remote_released_at,omitempty"`
+	StagingReleasedAt   *time.Time                `json:"staging_released_at,omitempty"`
+	Publication         SnapshotPublication       `json:"publication"`
+	StorageLabel        string                    `json:"storage_label"`
+	OffHostDurable      bool                      `json:"off_host_durable"`
+	RemoteReservedMiB   int64                     `json:"remote_reserved_mib"`
+	StagingReservedMiB  int64                     `json:"staging_reserved_mib"`
+	SourceReferenceHeld bool                      `json:"source_reference_held"`
+	RestoreReferences   int64                     `json:"restore_references"`
+	Actions             map[string]RecoveryAction `json:"actions"`
+}
+type ImportRecoveryItem struct {
+	ReleasedAt         *time.Time                `json:"released_at,omitempty"`
+	MachineID          string                    `json:"machine_id"`
+	OperationID        string                    `json:"operation_id"`
+	PublicationID      string                    `json:"publication_id"`
+	State              string                    `json:"state"`
+	StagingReservedMiB int64                     `json:"staging_reserved_mib"`
+	ReferenceHeld      bool                      `json:"reference_held"`
+	Actions            map[string]RecoveryAction `json:"actions"`
+}
+type SnapshotRecoveryView struct {
+	ProjectID        string                    `json:"project_id"`
+	ObservedAt       time.Time                 `json:"observed_at"`
+	EligibilityScope string                    `json:"eligibility_scope"`
+	RetentionPolicy  string                    `json:"retention_policy"`
+	Snapshots        []SnapshotRecoveryItem    `json:"snapshots"`
+	Publications     []PublicationRecoveryItem `json:"publications"`
+	Restores         []ImportRecoveryItem      `json:"restores"`
+}
+
+type recoveryScan struct {
+	scanner
+	extra []any
+}
+
+func (r recoveryScan) Scan(dest ...any) error { return r.scanner.Scan(append(dest, r.extra...)...) }
+func recoveryAction(eligible bool, reason string) RecoveryAction {
+	if eligible {
+		reason = "Current state permits requesting this action; admission rechecks authority, capacity and readiness."
+	}
+	return RecoveryAction{eligible, reason}
+}
+func snapshotRecoveryActions(v SnapshotRecoveryItem, backend PublicationBackend) map[string]RecoveryAction {
+	ready := v.LocalAvailable
+	return map[string]RecoveryAction{
+		"restore": recoveryAction(ready, "The local snapshot is not ready."),
+		"delete": recoveryAction(ready && v.RestoreReferences == 0 && v.TransferReferences == 0, func() string {
+			if !ready {
+				return "The local snapshot is not ready."
+			}
+			return "Active restore or publication references retain this snapshot."
+		}()),
+		"publish": recoveryAction(ready && backend.Enabled && backend.valid(), func() string {
+			if !ready {
+				return "The local snapshot is not ready."
+			}
+			return "No enabled publication backend is configured."
+		}()),
+	}
+}
+
+// SnapshotRecovery reads all state in one repeatable-read transaction. Charges
+// come from release columns, never inferred from publication display states.
+func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, backend PublicationBackend) (SnapshotRecoveryView, error) {
+	out := SnapshotRecoveryView{ProjectID: project, EligibilityScope: "state_only_admission_rechecked", RetentionPolicy: "manual_no_automatic_expiry", Snapshots: []SnapshotRecoveryItem{}, Publications: []PublicationRecoveryItem{}, Restores: []ImportRecoveryItem{}}
+	if !text(actor, 128) || !text(project, 128) {
+		return out, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return out, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT transaction_timestamp()`).Scan(&out.ObservedAt); e != nil {
+		return out, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT d.*,CASE WHEN q.released_at IS NULL THEN q.disk_mib ELSE 0 END,(SELECT count(*) FROM snapshot_restore_references r WHERE r.snapshot_id=q.snapshot_id AND r.released_at IS NULL),(SELECT count(*) FROM snapshot_transfer_references r WHERE r.snapshot_id=q.snapshot_id AND r.released_at IS NULL),q.released_at FROM (SELECT `+snapshotColumns+` FROM disk_snapshots WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) d LEFT JOIN snapshot_reservations q ON q.snapshot_id=d.id AND q.project_id=d.project_id ORDER BY d.created_at,d.id`, project)
+	if e != nil {
+		return out, e
+	}
+	for rows.Next() {
+		var item SnapshotRecoveryItem
+		v, e := scanSnapshot(recoveryScan{rows, []any{&item.LocalReservedMiB, &item.RestoreReferences, &item.TransferReferences, &item.LocalReleasedAt}})
+		if e != nil {
+			rows.Close()
+			return out, e
+		}
+		item.Snapshot = v
+		item.Consistency = "unknown"
+		item.Durability = "not_ready"
+		if v.Manifest != nil {
+			item.Consistency = v.Manifest.Consistency
+			item.Durability = v.Manifest.Durability
+		}
+		item.LocalAvailable = v.State == "ready" && v.Manifest != nil
+		out.Snapshots = append(out.Snapshots, item)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return out, e
+	}
+	if len(out.Snapshots) > 1024 {
+		return out, ErrConflict
+	}
+	for i := range out.Snapshots {
+		v := &out.Snapshots[i]
+		v.Actions = snapshotRecoveryActions(*v, backend)
+	}
+	rows, e = tx.QueryContext(ctx, `SELECT p.*,CASE WHEN q.remote_released_at IS NULL THEN q.remote_mib ELSE 0 END,CASE WHEN q.staging_released_at IS NULL THEN q.staging_mib ELSE 0 END,EXISTS(SELECT 1 FROM snapshot_transfer_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),(SELECT count(*) FROM publication_restore_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),q.remote_released_at,q.staging_released_at FROM (SELECT `+publicationColumns+` FROM snapshot_publications WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) p LEFT JOIN snapshot_publication_reservations q ON q.publication_id=p.id AND q.project_id=p.project_id ORDER BY p.created_at,p.id`, project)
+	if e != nil {
+		return out, e
+	}
+	for rows.Next() {
+		var item PublicationRecoveryItem
+		v, e := scanPublication(recoveryScan{rows, []any{&item.RemoteReservedMiB, &item.StagingReservedMiB, &item.SourceReferenceHeld, &item.RestoreReferences, &item.RemoteReleasedAt, &item.StagingReleasedAt}})
+		if e != nil {
+			rows.Close()
+			return out, e
+		}
+		item.Publication = v
+		out.Publications = append(out.Publications, item)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return out, e
+	}
+	if len(out.Publications) > 1024 {
+		return out, ErrConflict
+	}
+	for i := range out.Publications {
+		v := &out.Publications[i]
+		p := v.Publication
+		v.StorageLabel = "Independent storage — unqualified"
+		if p.Backend.Scope == "local" {
+			v.StorageLabel = "Local storage — not off-host durable"
+		}
+		matching := backend.Enabled && backend.valid() && backend.ID == p.Backend.ID && backend.ConfigSHA256 == p.Backend.ConfigSHA256 && backend.Scope == p.Backend.Scope
+		restore := (p.State == "verified" || p.State == "released") && v.RemoteReservedMiB > 0 && !p.RemoteCleanupRequired && matching
+		reason := "The publication has not completed verification."
+		if p.RemoteCleanupRequired {
+			reason = "Canceled publication objects require cleanup; restoration is unavailable."
+		} else if !matching {
+			reason = "The matching publication backend is not enabled."
+		} else if v.RemoteReservedMiB == 0 {
+			reason = "The remote reservation has been released."
+		}
+		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled.")}
+	}
+	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
+	if e != nil {
+		return out, e
+	}
+	for rows.Next() {
+		var v ImportRecoveryItem
+		var eligible bool
+		if e = rows.Scan(&v.MachineID, &v.OperationID, &v.PublicationID, &v.State, &v.StagingReservedMiB, &v.ReferenceHeld, &eligible, &v.ReleasedAt); e != nil {
+			rows.Close()
+			return out, e
+		}
+		v.Actions = map[string]RecoveryAction{"abort": recoveryAction(eligible, "The import is no longer an unstarted pending restore, or an abort is already recorded.")}
+		out.Restores = append(out.Restores, v)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return out, e
+	}
+	if len(out.Restores) > 1024 {
+		return out, ErrConflict
+	}
+	return out, tx.Commit()
+}
