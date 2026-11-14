@@ -4,6 +4,8 @@ Updated 14 November 2026. The user requested a subagent swarm to build the docum
 
 ## Current verified state
 
+Current verified increment: [publication OOM resume](reports/m4-publication-memory-resume-2026-11-14.md), `aadbccf`, passed run `f3455a78c8b4` in 1181.551427 seconds with 47 guest commands. Original PID26685/cgroup event descriptor and exact kernel records prove the OOM victim; one automatic restart recovered the same identity and publication command. Matching durable completion/release acknowledgments, post-deletion reconstruction, 41-object cleanup, final replay and preservation of 681 source hashes/current parent/network state passed. The next isolated cancellation/drain fixture is source-prepared and reviewed but unqualified. Full M0–M7, independent storage, natural memory sizing, import OOM and compressed-v2 gates remain open.
+
 Current verified increment: [fresh publication service credentials](reports/m1-publication-service-credentials-2026-11-14.md), source `b87c949`, passed run `e8938537b9ec` in 1169.737730 seconds with 47 guest commands. Protected credentials were installed before startup, generated configuration and credential file identity were preserved, and final replay preserved the post-admission node PID. Publication, local restore, post-deletion reconstruction and 41-object cleanup passed; 679 source hashes and current parent/VM network state were unchanged. Both earlier failed attempts remain recorded. Next: forced publication OOM resume, then cancel/drain; isolated fixture source is prepared and reviewed but has no live qualification. Full M0–M7 and independent/off-host gates remain open.
 
 
