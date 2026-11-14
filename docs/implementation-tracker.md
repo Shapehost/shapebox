@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Current file-stream foundation: [source validation report](reports/m3-file-stream-foundation-2026-11-14.md) records passing Linux/Darwin contract, framing, guest engine and grant checks. No listener or product transport is enabled; M3-02 remains open. Next: authenticated helper/node/gateway integration and actual microVM acceptance.
+
 Current bounded desktop acceptance: [run `4443c0b7f898`](reports/m3-desktop-integration-2026-11-14.md) passed in 716.876261s at `e3edbf12679af30e91c8c35a5b0d3d84f45ac20d`. The separate pinned desktop image, authenticated noVNC control, gateway-enforced hostile-viewer refusal, renewal/revocation, cold-restart identity fencing and persistent home passed both browser receipts. Normal cleanup, released holds, 804 matching hashes and exact final parent/network preservation passed. Cold Firefox launch/rendering passed; successful cold web navigation is not claimed. Existing minimal images remain unchanged. Next: M3-02 bounded large-file streaming; full M0–M7 and independent-host/storage gates stay open.
 
 Historical desktop authority foundation: [source and validation](reports/m3-desktop-authority-2026-11-14.md) at `083166c` implements mode/incarnation-bound sessions, authenticated discovery, one-use tickets, short desktop grants and bounded guest leases. Actual PostgreSQL, race, migration and build checks passed; at that revision no route or live desktop was enabled. Integration followed in the current passing run.
