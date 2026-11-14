@@ -155,6 +155,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if serveFileStreamAsset(w, r) {
 			return
 		}
+		if serveAccountAsset(w, r) {
+			return
+		}
 		if serveDesktopAsset(w, r) {
 			return
 		}
@@ -269,6 +272,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"projects": projects})
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/account/password":
+		if !h.admitLogin() {
+			w.Header().Set("Retry-After", "1")
+			failure(w, 429, "try_later")
+			return
+		}
+		var input struct {
+			Current string `json:"current_password"`
+			New     string `json:"new_password"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if _, err = h.service.ChangePassword(ctx, token, input.Current, input.New); err != nil {
+			authError(w, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: "", Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		w.WriteHeader(204)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/logout":
 		var body struct{}
 		if !decode(w, r, &body) {
