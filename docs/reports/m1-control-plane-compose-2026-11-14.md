@@ -2,7 +2,7 @@
 
 Status: bounded native ARM64 development Compose acceptance passed at product `e98d9b6`. This does not qualify native amd64, production container distribution, HA or full M1-03 completion.
 
-The Docker host is aarch64. Initial runs used emulated Linux amd64. A subsequent image labelled arm64 was initially misclassified as native; extracted ELF inspection later proved its executable was also x86_64. No native-arm64 runtime result is established, and the cause of the emulated failures remains unproven.
+The Docker host is aarch64. Initial runs used emulated Linux amd64. A subsequent image labelled arm64 was initially misclassified as native; extracted ELF inspection later proved its executable was also x86_64. Those attempts established no native result; the final verified ARM64 qualification is recorded below. The cause of the emulated failures remains unproven.
 
 ## Historical attempt ledger
 
@@ -59,3 +59,5 @@ Qualification state contains protected runtime credentials. No account/token fil
 The accepted scope is the supplied native ARM64 API, authenticated browser rendering, restart/persistence and scoped-cleanup evidence. UI login-form entry was not exercised by the browser handoff, and broader deployment/security qualification remains separate. The bundle must retain loopback-only dashboard publishing and no published database port.
 
 See the [Compose runbook](../control-plane-compose.md) for intended commands and destructive-volume-removal boundaries. Registry publication, production image signing/trust, upgrade/rollback/uninstall procedures and broader control-plane deployment remain open. OIDC, managed suspend/resume, independent-host/storage and the full M0–M7 goal remain separate work.
+
+Final AMD64 cross-build at unchanged product `e98d9b6` passed with all three extracted executables verified as ELF machine62. This verifies packaging/build architecture only; no native AMD64 runtime was executed.
