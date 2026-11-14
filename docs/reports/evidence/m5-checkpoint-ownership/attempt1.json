@@ -1,0 +1,1 @@
+{"result": "test_setup_failed", "source_hashes_verified": 13, "filesystem": "xfs", "go": "go1.27.3 linux/amd64", "error": "module cache not found: neither GOMODCACHE nor GOPATH is set", "tests_executed": false}

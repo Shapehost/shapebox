@@ -1,0 +1,16 @@
+{
+  "source_commit": "010d006e5e90443ee76c7d0338f250b336941dbd",
+  "go": "go1.27.3 linux/amd64",
+  "filesystem": "xfs",
+  "race_seconds": 4.309,
+  "vet_passed": true,
+  "source_files_verified_before_and_after": 13,
+  "fixture_parent_removed": true,
+  "forwarding": 0,
+  "network_namespaces_absent": true,
+  "synthetic_artifacts": true,
+  "actual_writer_and_claimant_process_kills": true,
+  "firecracker_suspend_resume_exercised": false,
+  "power_loss_exercised": false,
+  "physical_exit_receipts_verified_by_store": false
+}
