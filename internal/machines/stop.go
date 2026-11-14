@@ -191,7 +191,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != r.CommandSHA256 || !runtimeProfileMatches(c.Template, r.Status) {
+	if c.SHA256() != r.CommandSHA256 || !commandRuntimeProfileMatches(c, r.Status) {
 		return empty, false, ErrConflict
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))

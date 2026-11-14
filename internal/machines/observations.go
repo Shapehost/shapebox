@@ -73,13 +73,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if e != nil {
 		return empty, false, e
 	}
-	profileMatches := runtimeProfileMatches(c.Template, input.Status)
-	// Full checkpoint receipts always carry the explicit memory shape, even when
-	// the immutable original template used the legacy omitted representation.
-	if c.Version == 5 && c.CheckpointResume != nil && input.Status.RuntimeProfile != nil {
-		profileMatches = *input.Status.RuntimeProfile == c.CheckpointResume.Manifest.Resources && input.Status.RuntimeProfileSHA256 == c.CheckpointResume.Manifest.Source.RuntimeProfileSHA256
-	}
-	if c.SHA256() != input.CommandSHA256 || !profileMatches {
+	if c.SHA256() != input.CommandSHA256 || !commandRuntimeProfileMatches(c, input.Status) {
 		return empty, false, ErrConflict
 	}
 	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() {
@@ -273,4 +267,13 @@ func runtimeProfileMatches(t TemplateSpec, s hostruntime.PersistentStatus) bool 
 		return false
 	}
 	return t.RuntimeProfile == nil || *t.RuntimeProfile == *s.RuntimeProfile
+}
+
+// Checkpoint resumes explicitly bind the effective manifest shape. Other command
+// versions retain their original omitted-versus-explicit profile semantics.
+func commandRuntimeProfileMatches(c Command, s hostruntime.PersistentStatus) bool {
+	if c.Version == 5 {
+		return c.CheckpointResume != nil && s.RuntimeProfile != nil && *s.RuntimeProfile == c.CheckpointResume.Manifest.Resources && s.RuntimeProfileSHA256 == c.CheckpointResume.Manifest.Source.RuntimeProfileSHA256
+	}
+	return runtimeProfileMatches(c.Template, s)
 }
