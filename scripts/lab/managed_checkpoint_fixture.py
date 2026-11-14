@@ -50,10 +50,17 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     progress.update(completed=False, cycles=[], machine_id=mid, peer_id=peer_id, stage='ram_counter')
     # This shell's n variable lives in RAM. The tmpfs file is an observation of
     # that running process, not a restart source or counter reconstruction.
-    script = 'echo $$ > /run/managed-checkpoint-counter.pid; n=0; while :; do n=$((n+1)); printf "%s\\n" "$n" > /run/managed-checkpoint-counter.next; mv /run/managed-checkpoint-counter.next /run/managed-checkpoint-counter; sleep 1; done'
-    execute(['/bin/sh', '-c', 'set -eu; test ! -e /run/managed-checkpoint-counter.pid; systemd-run --quiet --collect --unit=agents-cloud-checkpoint-counter --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh -c "$1"; sleep 2', 'sh', script])
+    script = 'echo $$ > /run/managed-checkpoint-counter.pid; n=100000; while :; do n=$((n+1)); printf "%s\\n" "$n" > /run/managed-checkpoint-counter.next; mv /run/managed-checkpoint-counter.next /run/managed-checkpoint-counter; sleep 1; done'
+    execute(['/bin/sh', '-c', 'set -eu; test ! -e /run/managed-checkpoint-counter.pid; test ! -e /run/managed-checkpoint-counter.sh; umask 077; cat > /run/managed-checkpoint-counter.sh <<\'COUNTER_SCRIPT\'\n' + script + '\nCOUNTER_SCRIPT\nsystemd-run --quiet --collect --unit=agents-cloud-checkpoint-counter --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh /run/managed-checkpoint-counter.sh; sleep 2'])
     probe = ['/bin/sh', '-c', 'set -eu; p=$(cat /run/managed-checkpoint-counter.pid); printf "%s\\n" "$p"; awk \'{print $22}\' /proc/$p/stat; cat /run/managed-checkpoint-counter; cat /proc/sys/kernel/random/boot_id; date +%s']
-    baseline = counter_observation(execute(probe))
+    def observe_counter():
+        host_before = time.time()
+        observed = counter_observation(execute(probe))
+        host_after = time.time()
+        check(host_before - 3 <= observed['unix_time'] <= host_after + 3, 'Guest clock outside authenticated exec bracket')
+        observed.update(host_before=host_before, host_after=host_after)
+        return observed
+    baseline = observe_counter()
     markers = execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'])
     peer_boot = execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], machine_id=peer_id).strip()
     peer_markers = execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'], machine_id=peer_id)
@@ -101,9 +108,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         check(resumed['resume_command']['version'] == 5 and resumed['resume_command']['action'] == 'machine.resume', 'Cold fallback used')
         # Allow the restored counter to advance; no process recreation or state write.
         execute(['/bin/sleep', '2'])
-        after = counter_observation(execute(probe))
+        after = observe_counter()
         validate_continuity(before, after)
-        check(abs(time.time() - after['unix_time']) <= 30, 'Restored guest clock is not current')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker']) == markers, 'Checkpoint disk markers changed')
         peer_unchanged()
         status = cli('checkpoint', checkpoint_id=cid)
@@ -123,8 +129,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     wait(lambda: state('deleted'), 'Checkpoint machine did not become deleted')
     # Metadata tombstones are retained. Payloads/capture copies/backing must not be.
     for path in workspace.rglob('*'):
-        if path.name in ('memory.bin', 'state.bin', 'root.ext4', 'data.ext4'):
-            check(not path.is_file(), 'Checkpoint payload or backing remains after cleanup')
+        if path.name in ('memory.bin', 'state.bin', 'checkpoint-memory.bin', 'checkpoint-state.bin', 'root.ext4', 'rootfs.ext4', 'data.ext4'):
+            check(not path.is_file() and not path.is_symlink(), 'Checkpoint payload or backing remains after cleanup')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id='" + mid + "' AND r.released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL) THEN RAISE EXCEPTION 'checkpoint cleanup retained holds'; END IF; END $$")
     peer_unchanged()
     check(request(endpoint + '/' + peer_id + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Peer stop failed')

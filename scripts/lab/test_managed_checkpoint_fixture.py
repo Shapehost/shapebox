@@ -31,6 +31,21 @@ class ManagedCheckpointFixtureTests(unittest.TestCase):
         self.assertTrue(any(k.arg=='managed_checkpoint' for k in calls[0].keywords))
         source=(Path(__file__).parent/'linux_product_fixture.py').read_text()
         self.assertLess(source.index('run_managed_checkpoint(execute='),source.index("'peer_network_isolation'"))
+    def test_counter_script_is_not_expanded_by_systemd(self):
+        captured=[]
+        class Captured(Exception):pass
+        def execute(argv,**kwargs):
+            captured.append(argv)
+            raise Captured()
+        with self.assertRaises(Captured):
+            fixture.run(execute=execute,request=None,wait=None,state=None,roots=Path('/owned'),endpoint='',project='a'*32,first={'id':'b'*32,'operation_id':'c'*32},peer={'id':'d'*32},vmctl=None,common=[],sql=None,progress={})
+        script=captured[0][2]
+        self.assertIn("<<'COUNTER_SCRIPT'",script)
+        self.assertIn('n=100000;',script)
+        invocation=script.split('COUNTER_SCRIPT\n',1)[1]
+        self.assertIn('/bin/sh /run/managed-checkpoint-counter.sh',invocation)
+        self.assertNotIn('$$',invocation)
+        self.assertNotIn('/bin/sh -c',invocation)
     def test_ids_never_form_arbitrary_sql_or_paths(self):
         self.assertEqual(fixture.owned_id('a'*32),'a'*32)
         for value in ('../x',"a' OR true",None,'A'*32):
