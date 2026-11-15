@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "exit_code": 0,
+  "scope": "isolated local Linux arm64 container, no network, tmpfs contract tests; no public endpoint or guest NIC claim",
+  "seconds": 1.388879,
+  "existing_running_container_count": 9,
+  "existing_containers_unchanged": true,
+  "owned_container_removed": true,
+  "test_binary_sha256": "d8ad49fb91a176b49296e95e703626287bbee2f0f981457a8d3a7d33f2b20d45"
+}

@@ -1,0 +1,21 @@
+{
+  "scope": "native loopback CLI and isolated Linux contract tests; no public or guest NIC qualification",
+  "files": {
+    "source.json": {
+      "sha256": "05fbd4edfbd4af44e9b479271e0fe3b25605561ecd27a83e92ad54bbca5e07ea",
+      "bytes": 830
+    },
+    "linux-contract.log": {
+      "sha256": "4f7e3c21c047a75ca52503d53b8895c3e8c37cb10e50d872edc7ce01407bcbf9",
+      "bytes": 10281
+    },
+    "native-cli-result.json": {
+      "sha256": "c5b32a482bfdd5dd157d2b38f77569971a9c742f5559c51bef98642104c5f8a6",
+      "bytes": 1140
+    },
+    "linux-contract-result.json": {
+      "sha256": "477ce2fee279c38c3842b08e220d0f81701e8a4391178955c94e3f4aa0c0d64d",
+      "bytes": 395
+    }
+  }
+}
