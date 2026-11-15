@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func rebootTestHash(v any) string {
 	h := sha256.Sum256(raw)
 	return hex.EncodeToString(h[:])
 }
-func rebootCPFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, RebootRegistration) {
+func rebootCPFixture(t *testing.T, secondOwner ...bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, RebootRegistration) {
 	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
 	artifacts := hostruntime.RuntimeArtifacts{Architecture: "amd64", Helper: strings.Repeat("1", 64), Firecracker: strings.Repeat("2", 64), Jailer: strings.Repeat("3", 64), Kernel: strings.Repeat("4", 64), RootFS: strings.Repeat("5", 64), DataDisk: strings.Repeat("6", 64)}
@@ -70,6 +71,39 @@ func rebootCPFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Cert
 	owner := hostruntime.RecoveryOwnerProfile{Directory: hostruntime.RecoveryRootComponent{Path: derived.Workspace, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 4}, Mode: 0700}, OwnerOperationID: c.OperationID, ProjectID: execProject, MachineID: c.MachineID, RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: rebootTestHash(derived), RouteSHA256: strings.Repeat("a", 64)}
 	route := hostruntime.RecoveryFleetRoute{Version: 1, Owner: c.OperationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: rebootTestHash(profile), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic"}
 	graph := hostruntime.RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: rebootTestHash(profile), FleetProfile: profile, FleetLimits: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}, FleetDirectory: hostruntime.RecoveryRootComponent{Path: profile.Workspace + "/fleet", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 3}, Mode: 0700}, Owners: []hostruntime.RecoveryOwnerProfile{owner}, Nodes: []hostruntime.RecoveryGraphNode{{Kind: "fleet", OwnerOperationID: c.OperationID, Route: &route, Path: "fleet/" + c.OperationID + ".json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 5}, Mode: 0600, Links: 1, Size: 300, ContentSHA256: owner.RouteSHA256}}, Edges: []hostruntime.RecoveryGraphEdge{}}
+
+	if len(secondOwner) > 0 && secondOwner[0] {
+		second := execStoreMachine(t, s, ctx, cert, template, "second")
+		d := derived
+		d.Workspace = profile.Workspace + "/fleet/" + second.OperationID
+		d.UID++
+		d.GID++
+		o := owner
+		o.Directory.Path = d.Workspace
+		o.Directory.Identity.Inode = 6
+		o.OwnerOperationID = second.OperationID
+		o.MachineID = second.MachineID
+		o.RuntimeUID++
+		o.RuntimeGID++
+		o.ProfileSHA256 = rebootTestHash(d)
+		o.RouteSHA256 = strings.Repeat("c", 64)
+		route2 := route
+		route2.Owner = second.OperationID
+		route2.OperationID = second.OperationID
+		route2.CommandSHA256 = second.SHA256()
+		route2.RuntimeUID++
+		route2.RuntimeGID++
+		n := graph.Nodes[0]
+		n.OwnerOperationID = second.OperationID
+		n.Route = &route2
+		n.Path = "fleet/" + second.OperationID + ".json"
+		n.Identity.Inode = 7
+		n.ContentSHA256 = o.RouteSHA256
+		graph.Owners = append(graph.Owners, o)
+		graph.Nodes = append(graph.Nodes, n)
+		sort.Slice(graph.Owners, func(i, j int) bool { return graph.Owners[i].OwnerOperationID < graph.Owners[j].OwnerOperationID })
+		sort.Slice(graph.Nodes, func(i, j int) bool { return graph.Nodes[i].OwnerOperationID < graph.Nodes[j].OwnerOperationID })
+	}
 	current := old
 	current.BootID = "11234567-89ab-cdef-0123-456789abcdef"
 	current.WorkspaceInode = 10
@@ -187,5 +221,36 @@ func TestRebootRetirementRegistrationFenceComputeOnly(t *testing.T) {
 	}
 	if e = validateRebootClosureProgress(ctx, tx, registered, initialClosure, progressed); !errors.Is(e, ErrConflict) {
 		t.Fatal("unproven compute release accepted", e)
+	}
+}
+
+func TestRebootRetirementSharedRootSequentialComputeRelease(t *testing.T) {
+	s, db, ctx, cert, _, input := rebootCPFixture(t, true)
+	if e := s.RegisterRebootRoot(ctx, "admin", input); e != nil {
+		t.Fatal(e)
+	}
+	r := input.Registration
+	observation := hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: r.CurrentGeneration, SHA256: r.CurrentGenerationSHA256}
+	if e := s.ConfirmRebootRoot(ctx, cert, r.RegistrationID, r.SHA256(), observation); e != nil {
+		t.Fatal(e)
+	}
+	var epoch int64
+	for _, owner := range input.Graph.Owners {
+		command, e := s.AdmitRebootRetirement(ctx, "operator", execProject, owner.MachineID, r.RegistrationID, owner.MachineID, true)
+		if e != nil {
+			t.Fatal("sequential owner admission", e)
+		}
+		if command.FenceEpoch <= epoch {
+			t.Fatal("nonmonotonic fence")
+		}
+		epoch = command.FenceEpoch
+		result := hostruntime.RebootRetirementResult{Version: command.Version, CommandSHA256: command.SHA256For(input.Graph), RetirementJournalSHA256: command.RetirementJournalSHA256For(input.Graph), CurrentGeneration: r.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
+		if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, result); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var count int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM machine_reservations WHERE project_id=$1 AND compute_released_at IS NOT NULL AND reboot_compute_release_receipt IS NOT NULL AND released_at IS NULL AND disk_released_at IS NULL`, execProject).Scan(&count); e != nil || count != 2 {
+		t.Fatal("two compute releases preserving holds", count, e)
 	}
 }
