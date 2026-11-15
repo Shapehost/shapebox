@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Android readiness correction: exact source `2180259` reviewed without blockers; actual Linux/arm64 `^TestAndroid` passed all nine top-level tests without skips, including captured guest mounts and required independent device identity. Owned test container removed and originals preserved. Fresh cold startup and managed two/100-cycle gates remain open; see [storage identity evidence](android-storage-identity.md).
+
 Current guest network rebind foundation (2026-11-15): explicitly enabled typed guest transition and exact replay are implemented. Focused protocol checks and an actual isolated Linux network namespace test passed slot/IP/MAC/default-route/permanent-ARP replacement and peer preservation. The first kernel test exposed an invalid gateway ordering bug; corrected source and retained failure logs are recorded. DNS publication, real virtio behavior, host lifecycle integration and packet gating remain pending; image builder and checkpoint no-NIC guards are unchanged. [Contract and evidence](guest-network-rebind.md).
 Completed-run witness rotation source is prepared and separately reviewed: terminal owned-VMM cleanup evidence, legacy a0 receipt adapter, authenticated consumed-journal archive and fresh run/key without automatic retry or rollback. Nine isolated Linux contracts passed; no live endpoint rotation or network acceptance is claimed. Existing 5ad remains reserved for the upcoming two-cycle run. See [completed rotation](runbooks/network-endpoint-completed-rotation.md).
 

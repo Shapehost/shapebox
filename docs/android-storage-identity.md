@@ -42,3 +42,16 @@ and `bpf` use their own names as sources; the fixed `autofs` target uses
 complete captured table, failed identity verification, a foreign writable disk,
 and altered pseudo-filesystem target/source. This comparison is source evidence;
 it does not modify the frozen candidate or prove a fresh readiness pass.
+
+Root reviewed exact source `2180259ded586acbea0e1f765db4066104aea850` with no
+blocking findings. Actual Linux/arm64 execution of `^TestAndroid` passed all nine
+top-level tests without skips, including the complete captured mount table and
+identity-refusal readiness paths. The executed test binary SHA-256 was
+`f345e104577f801155989e580d7c211e7f332e7ef73b8e5191c542e7c3dc85cc`.
+Private evidence is retained at
+`/Users/cristian/.local/share/agents-cloud-readiness-2180259-6xe8t_33`
+(`linux-root.log` and `result.json`); the result records exit 0, removal of the
+owned test container and preservation of the original containers. This supersedes
+the pending Linux regression statement above. It does not qualify an actual
+Android guest cold boot or the managed two/100-cycle runtime gates; the frozen
+candidate and earlier failed startup evidence remain unchanged.
