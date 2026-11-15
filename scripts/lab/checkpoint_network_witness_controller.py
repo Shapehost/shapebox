@@ -227,7 +227,11 @@ def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_fa
         proof=validate_acceptance(report_raw=report_raw,gate_raw=gate_raw,samples_raw=samples_raw,summary=summary,run_id=run_id,clocks=clocks,expected_cycles=expected_cycles)
         for name,data in (('lab-result.json',report_raw),('gate-released.json',gate_raw),('validated-witness-samples.jsonl',samples_raw)):
             with output(name) as stream: stream.write(data);stream.flush();os.fsync(stream.fileno())
+        from checkpoint_network_terminal import terminal_client
+        terminal = terminal_client(report_raw, proof)
         cleanup(require_live=True)
+        write_json(directory/'terminal-client.json', terminal)
+        proof['terminal_client_sha256'] = hashlib.sha256((directory/'terminal-client.json').read_bytes()).hexdigest()
         write_json(directory/'acceptance.json',proof)
         return proof
     except BaseException as error:

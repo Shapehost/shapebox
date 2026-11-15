@@ -1,0 +1,14 @@
+test_actual_go_server_journal_oracle (test_network_endpoint_rotation.JournalTests.test_actual_go_server_journal_oracle) ... ok
+test_consumed_journal_authentication (test_network_endpoint_rotation.JournalTests.test_consumed_journal_authentication) ... ok
+test_local_package_uses_completed_current_run_and_preserves_inputs (test_network_endpoint_rotation.PreparationTests.test_local_package_uses_completed_current_run_and_preserves_inputs) ... ok
+test_archive_interruption_and_uncertain_start_never_rollback (test_network_endpoint_rotation.RotationFilesystemTests.test_archive_interruption_and_uncertain_start_never_rollback) ... ok
+test_changed_evidence_and_unknown_state_refuse_before_service (test_network_endpoint_rotation.RotationFilesystemTests.test_changed_evidence_and_unknown_state_refuse_before_service) ... ok
+test_consumed_archive_preserves_inodes_and_starts_fresh (test_network_endpoint_rotation.RotationFilesystemTests.test_consumed_archive_preserves_inodes_and_starts_fresh) ... ok
+test_new_traffic_after_preflight_refuses_after_stop_without_archive (test_network_endpoint_rotation.RotationFilesystemTests.test_new_traffic_after_preflight_refuses_after_stop_without_archive) ... ok
+test_failure_or_foreign_cleanup_never_terminal (test_network_endpoint_rotation.TerminalTests.test_failure_or_foreign_cleanup_never_terminal) ... ok
+test_legacy_complete_report_adapter (test_network_endpoint_rotation.TerminalTests.test_legacy_complete_report_adapter) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.020s
+
+OK
