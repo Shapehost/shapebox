@@ -1,0 +1,20 @@
+{
+  "scope": "Selected nonsecret byte-exact maintenance metadata; original failed result retained by executor, unchanged.",
+  "files": [
+    {
+      "path": "maintenance-teardown.json",
+      "bytes": 388,
+      "sha256": "6872672b948ab3efad1f041166c587ef4c77e7111cf4a746d330a6a86cc65857"
+    },
+    {
+      "path": "post-failure-verification.json",
+      "bytes": 668,
+      "sha256": "45f3fb4e9d5e208b8c6ca2c0a70d523d75f4c88833b7aa655f7c76397e0ee61b"
+    },
+    {
+      "path": "runtime-result-origin.json",
+      "bytes": 186,
+      "sha256": "3f1e6f7e0954ada76e8d70e4c54b56cd7a041168c5b49f16840b769395a513a4"
+    }
+  ]
+}

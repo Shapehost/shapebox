@@ -1,0 +1,15 @@
+{
+  "source_commit": "b83dfe2a40538b0678b252a9326e945796182088",
+  "source_files_verified": 1222,
+  "binary_pins_verified": {
+    "control-plane": "8e378fdbe133d4aac7cbd0d915271aea76e761006429ca39cfb4b1728771e41a",
+    "node-agent": "0654ee39356277550972d0860e271f0f3358e244db512a2f4c5540023d44f172",
+    "vmctl": "fd6360c1ab8dab311ff9ae751788ed016decc926356dc7bfe45df7da1e6d1a2d",
+    "guest-agent": "0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce"
+  },
+  "node_main_pid": 0,
+  "node_state": "inactive",
+  "helper_main_pid": 0,
+  "helper_state": "inactive",
+  "scope": "root-executed separate post-failure verification; original result unchanged"
+}
