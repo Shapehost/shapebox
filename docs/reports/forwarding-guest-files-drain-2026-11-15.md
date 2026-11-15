@@ -1,5 +1,9 @@
 # Typed guest-file history in forwarding drain
 
+Latest status: **actual scoped forwarding rollback passed** after PR #189 merged.
+The original network run remains failed; its work/schema/runtime/installation and
+consumed witness state remain retained pending separately owned cleanup.
+
 The failed network run `service-split-e604b665fb5a` retained its installation after
 `Scoped reboot fixture command failed: vmctl`. Root's read-only inspection found
 one guest-files intent/result under fleet owner `8ed28ad140826141b6b834c53aa9e260`.
@@ -101,3 +105,40 @@ The feature branch also composed current integration
 from base. The guest-file implementation and its tests remain identical to the
 reviewed/tested b25 source. Actual scoped forwarding recovery remains root-owned
 and pending final merge/preflight.
+
+## Actual scoped forwarding recovery
+
+After PR #189 merged, root used the normal shipping `vmctl` built from exact
+`b25d2dae2aedf1b82d9364923d139764337cfc4c`, SHA256
+`6ae89bfdc98bff4a466ea820f5574d3a46d52d963e02bcb9865abd22c6e01a86`.
+At `2026-11-15T21:38:08.357204Z`, QGA66824 completed exit0 with typed result
+`scope=owned_same_boot_forwarding`, `status=rolled_back`, and empty stderr.
+This was the shipping command, not the earlier read-only diagnostic wrapper.
+
+The separate read-only verification, QGA66867, matched forwarding against both
+the installation intent's before-state and the original fixture baseline.
+`ip_forward` was0, matching its original value. Existing intent/complete journal
+hashes were unchanged; recovery added the typed rollback/rolled-back records.
+[Sanitized recovery and verification evidence](evidence/network-e604-forwarding-recovery.json)
+records exact source/binary and before/after journal hashes. The remote owning
+records are `/opt/agents-cloud-lab/drain-diagnostic-b25d2da/network-recover-result.json`
+and `forwarding-verified.json`; only the sanitized export is committed.
+
+Parent snapshots were independently compared locally and are identical excluding
+`observed_at`, covering containers, services, normalized firewall hash and VM UUID.
+The retained private inputs are:
+
+- `/Users/cristian/.local/share/agents-cloud-tools/e604-recovery-parent-before.json`,
+  SHA256 `aa7c4b28a0c0aca688a81cfb2585bb7a81a90ef6d56bba4649afe1c4b3b13e47`.
+- `/Users/cristian/.local/share/agents-cloud-tools/e604-recovery-parent-after.json`,
+  SHA256 `f5cdbec0b81a373e640aba30490efcecd85ea3f4ec1eb651bb9e03d7dd086884`.
+
+This later parent comparison does not replace the earlier Colima test-runner's
+failed container-baseline assertion; the environments and observation windows
+are distinct. Both records remain preserved.
+
+The original report, work directory, schema, runtime/installation state and
+consumed witness journal remain retained. Forwarding rollback is **not** full
+fixture cleanup, accepted checkpoint continuity, a successful two/100-cycle run,
+or proof that all control-plane holds were released. Scoped archival/cleanup is
+separate work and has not been performed by this documentation agent.
