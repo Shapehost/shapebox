@@ -66,11 +66,13 @@ class ManagedCheckpointFixtureTests(unittest.TestCase):
     def test_managed_template_uses_existing_no_nic_api_representation(self):
         tree=ast.parse((Path(__file__).parent/'linux_product_fixture.py').read_text())
         candidates=[k.value for node in ast.walk(tree) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='dict' for k in node.keywords if k.arg=='network_mode']
-        selected=[v for v in candidates if isinstance(v,ast.IfExp) and ast.unparse(v.test)=='managed_checkpoint']
+        selected=[value for value in candidates if any(isinstance(node,ast.Name) and node.id=='managed_checkpoint' for node in ast.walk(value))]
         self.assertEqual(len(selected),1)
         expression=compile(ast.Expression(selected[0]),'<template-network>','eval')
-        self.assertEqual(eval(expression,{'managed_checkpoint':True}),'')
-        self.assertEqual(eval(expression,{'managed_checkpoint':False}),'restricted_ipv4_egress')
+        for managed,config,expected in ((True,None,''),(True,{},'restricted_ipv4_egress'),
+                                        (False,None,'restricted_ipv4_egress'),(False,{},'restricted_ipv4_egress')):
+            with self.subTest(managed_checkpoint=managed,network_configured=config is not None):
+                self.assertEqual(eval(expression,{'managed_checkpoint':managed,'checkpoint_network_config':config}),expected)
     def test_two_cycle_storage_minimum_before_installation(self):
         from types import SimpleNamespace
         for free,accepted in ((fixture.MIN_FREE_BYTES-1,False),(fixture.MIN_FREE_BYTES,True),(fixture.MIN_FREE_BYTES+1,True)):
