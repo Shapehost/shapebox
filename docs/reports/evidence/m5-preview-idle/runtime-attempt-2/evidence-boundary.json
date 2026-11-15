@@ -1,0 +1,11 @@
+{
+  "original_runtime_result": "failed; cleanup_verified false; retained for recovery",
+  "accepted_browser_phases": [
+    "initial"
+  ],
+  "suspended_phase": "failed foreignproject503; partial observations only",
+  "wake_phase": "not executed",
+  "maintenance": "separate signed typed collection and ordinary peer delete; followed by scoped schema disposal and network/install cleanup",
+  "cp_reservation_release_proof": false,
+  "original_result_preserved": true
+}

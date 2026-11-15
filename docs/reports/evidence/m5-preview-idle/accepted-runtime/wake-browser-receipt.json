@@ -1,0 +1,32 @@
+{
+  "project_id": "ae4bb1ea7c353c4893b8a57849036d8f",
+  "machine_id": "88455ec97ad24b9385efc323dc261d31",
+  "generation": 2,
+  "phase": "wake",
+  "receipt_id": "ba96b3cd8a93b6b0113f2b0475c20be2",
+  "route_id": "646bdfdcbabafe01df39bd53ffa81c4c",
+  "preview_host": "39848767478785f590c6fea5f26a84cf.preview.test",
+  "ws_observation": {
+    "opened_at": "2026-11-15T00:57:51.967Z",
+    "last_echo_at": "2026-11-15T00:57:52.005Z",
+    "closed_at": null,
+    "echo_count": 1,
+    "close_code": null,
+    "close_reason_class": null,
+    "client_timeout": false,
+    "client_max_ms": 480000,
+    "path": "/idle-ws"
+  },
+  "checks": {
+    "same_auth_context": true,
+    "dashboard_prepare_woke": true,
+    "same_key_retry": true,
+    "current_generation_route": true,
+    "new_bootstrap": true,
+    "current_http_guest_marker": true,
+    "current_ws_echo": true,
+    "old_route_still_denied": true,
+    "mobile": true,
+    "console_clean": true
+  }
+}

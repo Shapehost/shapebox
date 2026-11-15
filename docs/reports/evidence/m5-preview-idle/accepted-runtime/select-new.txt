@@ -1,0 +1,6 @@
+### Result
+- 0: [Agents Cloud](https://console.control.test:36245/)
+- 1: [](https://c03c5dacb259c92dbe02353903012b77.preview.test:57771/)
+- 2: (current) [](https://39848767478785f590c6fea5f26a84cf.preview.test:57771/)
+### Events
+- New console entries: .playwright-cli/console-2026-11-15T00-57-48-800Z.log#L1

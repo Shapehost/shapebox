@@ -19,7 +19,12 @@ import (
 
 var markerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-func handler(marker string) (http.Handler, error) {
+func handler(marker string) (http.Handler, error) { return handlerWithIdleWS(marker, 0) }
+
+func handlerWithIdleWS(marker string, idleWS time.Duration) (http.Handler, error) {
+	if idleWS != 0 && idleWS != 10*time.Minute {
+		return nil, fmt.Errorf("invalid idle WebSocket lifetime")
+	}
 	if !markerPattern.MatchString(marker) {
 		return nil, fmt.Errorf("invalid fixture marker")
 	}
@@ -51,16 +56,24 @@ func handler(marker string) (http.Handler, error) {
 			// A valid script distinguishes gateway refusal from a missing guest path.
 			w.Header().Set("Content-Type", "application/javascript")
 			fmt.Fprintln(w, `self.addEventListener("fetch", () => {});`)
-		case "/ws":
+		case "/ws", "/idle-ws":
+			lifetime, frames := 2*time.Minute, 64
+			if r.URL.Path == "/idle-ws" {
+				if idleWS == 0 {
+					http.NotFound(w, r)
+					return
+				}
+				lifetime, frames = idleWS, 128
+			}
 			c, err := websocket.Accept(w, r, nil)
 			if err != nil {
 				return
 			}
 			defer c.CloseNow()
 			c.SetReadLimit(1024)
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(r.Context(), lifetime)
 			defer cancel()
-			for n := 0; n < 64; n++ {
+			for n := 0; n < frames; n++ {
 				kind, payload, err := c.Read(ctx)
 				if err != nil || kind != websocket.MessageText {
 					return
@@ -97,8 +110,8 @@ func handler(marker string) (http.Handler, error) {
 		}
 	}), nil
 }
-func run(ctx context.Context, marker string) error {
-	h, err := handler(marker)
+func run(ctx context.Context, marker string, idleWS time.Duration) error {
+	h, err := handlerWithIdleWS(marker, idleWS)
 	if err != nil {
 		return err
 	}
@@ -128,13 +141,14 @@ func run(ctx context.Context, marker string) error {
 }
 func main() {
 	marker := flag.String("marker", "", "required bounded lab marker")
+	idleWS := flag.Duration("idle-ws-lifetime", 0, "lab idle socket lifetime: 0(disabled) or600s")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	if run(ctx, *marker) != nil {
+	if run(ctx, *marker, *idleWS) != nil {
 		fmt.Fprintln(os.Stderr, "preview HTTP fixture unavailable")
 		os.Exit(1)
 	}

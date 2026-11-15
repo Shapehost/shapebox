@@ -1,0 +1,19 @@
+{
+  "observed_by": "root via authenticated vmctl user exec during failed run; sanitized observation, not original signed receipt",
+  "guest_preview": {
+    "MainPID": 0,
+    "ExecMainStatus": 2,
+    "ActiveState": "failed",
+    "SubState": "failed"
+  },
+  "journal_message": "flag provided but not defined: -preview",
+  "advertised_flags": [
+    "firecracker-shutdown",
+    "port"
+  ],
+  "cause": "Root reused pinned minimal guest-agent binary d6f4b rather than building current full cmd/guest-agent",
+  "browser_receipt_accepted": false,
+  "browser_closed": true,
+  "ssh_tunnel_closed": true,
+  "private_browser_files_removed": true
+}

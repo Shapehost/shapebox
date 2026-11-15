@@ -1,0 +1,142 @@
+from pathlib import Path
+import os,sys,json,hashlib,subprocess,pwd,grp,stat,shutil,urllib.parse,re,datetime
+R='service-split-0a187d022a28';w=Path('/opt/agents-cloud-lab')/R;report=Path('/var/lib/agents-cloud/reports')/R;runtime=Path('/var/lib/agents-cloud/runs')/('managed-'+R);source=Path('/opt/agents-cloud-lab/idle-preview-3552310f6359');driver=Path('/opt/agents-cloud-preview-maintenance-0a187/maintenance')
+def command(*args):return subprocess.run([str(x) for x in args],capture_output=True,text=True,check=True,timeout=90)
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def protected(p,uid=0):
+ s=p.lstat();assert not p.is_symlink() and s.st_uid==uid and not s.st_mode&0o022;return s
+
+def regular(p,uid=0):
+ for parent in reversed(p.parents):
+  z=protected(parent);assert stat.S_ISDIR(z.st_mode)
+ z=protected(p,uid);assert stat.S_ISREG(z.st_mode) and z.st_nlink==1
+ return z
+def read_private_json(p):
+ z=regular(p);assert z.st_size<=4*1024*1024 and stat.S_IMODE(z.st_mode)==0o600
+ return json.loads(p.read_text())
+def record_check(r,directory=False):
+ p=Path(r['path']);z=protected(p,r['uid'])
+ assert (z.st_dev,z.st_ino,z.st_uid,z.st_gid,stat.S_IMODE(z.st_mode))==(r['device'],r['inode'],r['uid'],r['gid'],r['mode'])
+ assert stat.S_ISDIR(z.st_mode) if directory else stat.S_ISREG(z.st_mode) and z.st_nlink==1
+ if r.get('sha256'):assert sha(p)==r['sha256']
+ return p
+def tree_files(root):
+ out=set()
+ for p in root.rglob('*'):
+  z=p.lstat();assert not stat.S_ISLNK(z.st_mode) and (stat.S_ISDIR(z.st_mode) or stat.S_ISREG(z.st_mode))
+  if stat.S_ISREG(z.st_mode):assert z.st_nlink==1;out.add(str(p))
+ return out
+def verify_install():
+ journal=Path('/var/lib/agents-cloud/service-install');protected(journal)
+ assert {p.name for p in journal.iterdir()}=={'intent.json','complete.json'}
+ intent=read_private_json(journal/'intent.json');done=read_private_json(journal/'complete.json')
+ assert intent=={'version':1,'plan_sha256':plan['plan_sha256'],'uid':61002,'gid':61002}
+ assert done['version']==1 and done['plan_sha256']==plan['plan_sha256']
+ config=Path('/etc/agents-cloud-services');release=Path('/opt/agents-cloud-services')
+ expected={str(config/n) for n in ['node.json','ticket','server-ca.pem','node-ca.pem','preflight.json','helper.json']}
+ expected.add(str(release/'releases'/plan['agent']['sha256']/'node-agent'))
+ expected.update('/etc/systemd/system/'+n for n in ['agents-cloud-node.service','agents-cloud-helper.service'])
+ if plan.get('forwarding'):
+  expected.update(['/etc/agents-cloud-services/network.json','/etc/systemd/system/agents-cloud-network.service'])
+ if plan.get('smoke_profile'):expected.add(str(config/'smoke-profile.json'))
+ if plan.get('runtime_trust'):expected.add(str(config/'runtime-trust.json'))
+ assert not plan.get('publication')
+ assert len(done['files'])==len(expected) and {r['path'] for r in done['files']}==expected
+ for r in done['files']:record_check(r)
+ for root in [config,release]:
+  assert tree_files(root)=={x for x in expected if x.startswith(str(root)+'/')}
+  for q in root.rglob('*'):
+   if q.is_dir():assert any(x.startswith(str(q)+'/') for x in expected)
+ assert done['state']['path']=='/var/lib/agents-cloud/service-agent'
+ assert done['mount_target']['path']=='/var/lib/agents-cloud-node'
+ record_check(done['state'],True);record_check(done['mount_target'],True)
+ assert not list(Path('/var/lib/agents-cloud-node').iterdir())
+ state=Path(done['state']['path']);allowed={'lock','identity.json','command-inbox','runtime-reports','guest-execs','checkpoints'}
+ assert {x.name for x in state.iterdir()}<=allowed
+ for q in state.rglob('*'):
+  z=protected(q,61002);assert z.st_gid==61002 and (stat.S_ISDIR(z.st_mode) or stat.S_ISREG(z.st_mode) and z.st_nlink==1)
+  assert stat.S_IMODE(z.st_mode)==(0o700 if stat.S_ISDIR(z.st_mode) else 0o600)
+ for unit in ['agents-cloud-node.service','agents-cloud-helper.service','agents-cloud-network.service']:
+  assert command('systemctl','show',unit,'-p','DropInPaths','--value').stdout.strip()==''
+ return done
+
+assert os.geteuid()==0 and command('hostname').stdout.strip()=='agents-cloud-m0-01'
+assert Path('/sys/class/dmi/id/product_uuid').read_text().strip().lower()=='7d884427-4524-4109-a73b-fc847229a72d'
+assert Path('/proc/sys/kernel/random/boot_id').read_text().strip()=='ff6f16db-9c08-4d09-91c8-1eb9109166c0'
+regular(driver);assert len(sys.argv)==2 and re.fullmatch('[a-f0-9]{64}',sys.argv[1]) and sha(driver)==sys.argv[1]
+failed=report/'result.json';original_sha=sha(failed);d=json.loads(failed.read_text());assert d['id']==R and not d['passed'] and not d['cleanup_verified'] and d['retained_for_recovery']
+plan=read_private_json(w/'apply-plan.json');assert d['plan_sha256']==plan['plan_sha256']
+installation=verify_install()
+assert all(a.pw_name=='agents-cloud' or (a.pw_uid!=61002 and a.pw_gid!=61002) for a in pwd.getpwall())
+regular(w/'database.url');assert stat.S_IMODE((w/'database.url').stat().st_mode)==0o600
+verified=json.loads(command(driver,'verify-root').stdout);assert verified['collected_history_verified'] is True
+peer=verified['peer_receipt']
+assert peer['version']==1 and peer['scope']=='persistent_linux_delete' and peer['runtime_stopped'] is True and peer['disks_removed'] is True
+assert peer['original_operation_id']=='5d977cfbe4f77b2e697ecb04ba5fdc1e' and peer['delete_operation_id']=='f32159f7753361f853fb997eb0afda14'
+assert peer['profile_sha256']=='d8798c3ff9412950a0754a40783eea13a8de836f5913c7ef8d2ed8c3e023e345' and peer['command_sha256']=='9b807ba887048804029542961ee7dc0255597e5659d1fd719b222fa1e58259e2'
+for unit,key in [('agents-cloud-node.service','node_unit'),('agents-cloud-helper.service','helper_unit')]:
+ p=Path('/etc/systemd/system')/unit;protected(p);assert p.read_text()==plan[key]
+assert command('systemctl','show','agents-cloud-node.service','-p','MainPID','--value').stdout.strip()=='0'
+meta=report/'preview-maintenance-attempt2';meta.mkdir(mode=0o700)
+receipt={'run':R,'scope':'separate same-boot maintenance of failed fixture; not preview acceptance','original_result_sha256':original_sha,'typed_collected_history_verified':True,'peer_delete_verified':True,'completed':False}
+try:
+ regular(source/'source-sha256.json')
+ source_hashes=json.loads((source/'source-sha256.json').read_text())
+ assert hashlib.sha256(json.dumps(source_hashes,sort_keys=True,separators=(',',':')).encode()).hexdigest()=='0635af9cafcd6435d7c35b0e0bd2388273c11c543acc9603e1c545a6244c7213'
+ module=Path('/opt/agents-cloud-preview-maintenance-0a187/managed_forwarding_reboot.py');regular(module)
+ assert sha(module)==source_hashes['scripts/lab/managed_forwarding_reboot.py']
+ import importlib.util
+ spec=importlib.util.spec_from_file_location('owned_forwarding',module);forwarding=importlib.util.module_from_spec(spec);spec.loader.exec_module(forwarding)
+ forwarding.before_cleanup({'work':w,'report':meta,'plan':plan,'BIN':source/'bin'})
+ assert Path('/proc/sys/net/ipv4/ip_forward').read_text().strip()=='0'
+ assert not command('ip','netns','list').stdout.strip()
+ for unit in ('agents-cloud-node.service','agents-cloud-helper.service'):assert command('systemctl','show',unit,'-p','MainPID','--value').stdout.strip()=='0'
+ # Typed proof survives helper stop; normal network-recover performed full drain checks.
+ after_verify=json.loads(command(driver,'verify-root').stdout);assert after_verify['collected_history_verified'] is True and after_verify['peer_receipt']==peer
+ assert not Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service').exists()
+ account=pwd.getpwnam('agents-cloud');group=grp.getgrnam('agents-cloud');assert (account.pw_uid,account.pw_gid,account.pw_dir,account.pw_shell)==(61002,61002,'/nonexistent','/usr/sbin/nologin') and group.gr_gid==61002 and not group.gr_mem
+ assert all(a.pw_name=='agents-cloud' or (a.pw_uid!=61002 and a.pw_gid!=61002) for a in pwd.getpwall())
+ assert all(g.gr_name=='agents-cloud' or g.gr_gid!=61002 for g in grp.getgrall())
+ events=[json.loads(x) for x in command('journalctl','--since','2026-11-15 00:21:00 UTC','--until','2026-11-15 00:22:30 UTC','-o','json','--no-pager').stdout.splitlines()]
+ assert any(e.get('_PID')=='21737' and e.get('MESSAGE')=='new group: name=agents-cloud, GID=61002' for e in events)
+ assert any(e.get('_PID')=='21743' and 'new user: name=agents-cloud, UID=61002, GID=61002, home=/nonexistent, shell=/usr/sbin/nologin' in e.get('MESSAGE','') for e in events)
+ owned=[Path(x) for x in ('/opt/agents-cloud-services','/etc/agents-cloud-services','/var/lib/agents-cloud/service-agent','/var/lib/agents-cloud/service-install','/var/lib/agents-cloud-node')]+[runtime,w]
+ identities={}
+ mounts={line.split()[4] for line in Path('/proc/self/mountinfo').read_text().splitlines()}
+ for p in owned:
+  s=protected(p,61002 if p.name=='service-agent' else 0);assert stat.S_ISDIR(s.st_mode);identities[str(p)]=(s.st_dev,s.st_ino);assert not any(m==str(p) or m.startswith(str(p)+'/') for m in mounts)
+ for proc in Path('/proc').iterdir():
+  if not proc.name.isdigit() or int(proc.name)==os.getpid():continue
+  try:
+   lines=(proc/'status').read_text().splitlines();assert not any(line.startswith(('Uid:','Gid:','Groups:')) and '61002' in line.split()[1:] for line in lines)
+   cmd=(proc/'cmdline').read_bytes();assert not any(str(p).encode() in cmd for p in owned)
+   for link in [proc/'cwd',proc/'root',proc/'exe']+list((proc/'fd').iterdir()):
+    try:target=os.readlink(link).removesuffix(' (deleted)')
+    except FileNotFoundError:continue
+    assert not any(target==str(p) or target.startswith(str(p)+'/') for p in owned)
+   maps=(proc/'maps').read_text();assert not any(str(p)+'/' in maps for p in owned)
+  except FileNotFoundError:pass
+ for p in runtime.rglob('*.json'):
+  if p.is_file() and not p.is_symlink():
+   dest=meta/'runtime-metadata'/p.relative_to(runtime);dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True);shutil.copyfile(p,dest);dest.chmod(0o600)
+ shutil.copytree(Path('/var/lib/agents-cloud/service-install'),meta/'install-journal')
+ u=urllib.parse.urlsplit((w/'database.url').read_text().strip());q=urllib.parse.parse_qs(u.query);schema=q['search_path'][0];assert u.hostname=='127.0.0.1' and u.path=='/agents_cloud_test' and schema=='node_smoke_45946217503e' and q['search_path']==[schema]
+ env=dict(os.environ,PGHOST=u.hostname,PGPORT=str(u.port or 5432),PGUSER=urllib.parse.unquote(u.username),PGPASSWORD=urllib.parse.unquote(u.password),PGDATABASE='agents_cloud_test')
+ # Explicit disposable-fixture schema disposal, never manufactured CP release receipts.
+ v=subprocess.run(['psql','-X','-q','-v','ON_ERROR_STOP=1','-c','DROP SCHEMA '+schema+' CASCADE'],env=env,capture_output=True,text=True,timeout=30);assert v.returncode==0
+ command('userdel','agents-cloud')
+ try:grp.getgrnam('agents-cloud')
+ except KeyError:pass
+ else:command('groupdel','agents-cloud')
+ for unit,key in [('agents-cloud-node.service','node_unit'),('agents-cloud-helper.service','helper_unit')]:
+  p=Path('/etc/systemd/system')/unit;assert p.read_text()==plan[key];p.unlink()
+ for p in owned:
+  s=protected(p,61002 if p.name=='service-agent' else 0);assert (s.st_dev,s.st_ino)==identities[str(p)];shutil.rmtree(p)
+ command('systemctl','daemon-reload');subprocess.run(['systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service'],capture_output=True)
+ assert sha(failed)==original_sha and not any(p.exists() for p in owned)
+ assert Path('/var/lib/agents-cloud/quarantine/service-split-7b59a63f0d71').exists()
+ assert command('systemctl','is-active','agents-cloud-local-object-store.service').stdout.strip()=='active'
+ receipt.update(completed=True,network_recovered=True,fixture_schema_disposed=True,cp_lifecycle_release_claimed=False,account_creation_proven=True,owned_account_removed=True,owned_installation_removed=True,old_quarantine_preserved=True,local_store_active=True,observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+finally:
+ (meta/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');(meta/'receipt.json').chmod(0o600)
+print(json.dumps(receipt))
