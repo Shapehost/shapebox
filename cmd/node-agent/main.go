@@ -31,6 +31,9 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && (args[0] == "certificate-recovery-prepare" || args[0] == "certificate-recovery-redeem") {
+		return certificateRecoveryCommand(args, os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "network-prepare" {
 		if len(args) != 3 || args[1] != "--config" {
 			return errors.New("network-prepare requires --config FILE")
