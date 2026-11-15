@@ -44,7 +44,7 @@ func checkpointFreshSuspend(ctx context.Context, tx *sql.Tx, r CheckpointOperati
 	if c.SHA256() != r.Discovery.Source.StartCommandSHA256 {
 		return ErrConflict
 	}
-	return nil
+	return checkpointNetworkSource(ctx, tx, c)
 }
 func (s *Store) AuthorizeCheckpointDiscovery(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
@@ -126,7 +126,7 @@ func (s *Store) CompleteCheckpointDiscovery(ctx context.Context, leaf *x509.Cert
 	if !now.Before(r.Discovery.ExpiresAt) || input.ObservedAt.After(now.Add(5*time.Second)) {
 		return empty, false, ErrConflict
 	}
-	c := hostruntime.SuspendCommand{ColdOrigin: r.Discovery.ColdOrigin, Version: 1, CheckpointID: r.ID, Source: r.Discovery.Source, Resources: r.Discovery.Resources, Compatibility: input.Compatibility, IssuedAt: now}
+	c := hostruntime.SuspendCommand{ColdOrigin: r.Discovery.ColdOrigin, Version: 1, CheckpointID: r.ID, Source: r.Discovery.Source, Resources: r.Discovery.Resources, Compatibility: input.Compatibility, Network: input.Network, IssuedAt: now}
 	if !c.Valid() {
 		return empty, false, ErrInvalid
 	}

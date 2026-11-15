@@ -68,6 +68,7 @@ func (s *StorageEvidence) Passed() bool {
 }
 
 type Evidence struct {
+	NetworkRebind            bool              `json:"network_rebind,omitempty"`
 	Storage                  *StorageEvidence  `json:"storage,omitempty"`
 	CgroupLimits             map[string]string `json:"cgroup_limits,omitempty"`
 	Network                  *NetworkEvidence  `json:"network,omitempty"`

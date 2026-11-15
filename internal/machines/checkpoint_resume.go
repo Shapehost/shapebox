@@ -27,7 +27,10 @@ func checkpointResumeEligible(ctx context.Context, tx *sql.Tx, c Command) error 
 	if e = qualifiedRuntimeProfile(ctx, tx, c.NodeID, c.Template); e != nil {
 		return e
 	}
-	return qualifiedNetwork(ctx, tx, c.NodeID, c.Template.NetworkMode)
+	if e = qualifiedNetwork(ctx, tx, c.NodeID, c.Template.NetworkMode); e != nil {
+		return e
+	}
+	return checkpointNetworkQualified(ctx, tx, c)
 }
 
 // Resume creates a new assignment and generation from an exact local checkpoint.
