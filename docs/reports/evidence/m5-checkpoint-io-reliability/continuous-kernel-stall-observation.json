@@ -1,0 +1,35 @@
+{
+  "observed_at": "2026-11-15T12:09:48.844689+00:00",
+  "run_id": "service-split-442922f5ee3c",
+  "guest_boot_id": "21f9e184-bbac-457d-8893-eab53fb82bc2",
+  "kernel": "6.8.0-149-generic",
+  "progress_stage": "suspend_30",
+  "verified_cycles": 29,
+  "requested_cycles": 100,
+  "completed": false,
+  "progress_mtime_ns": 1794743837206740416,
+  "harness_pid": 8777,
+  "harness_wait": "do_wait",
+  "cli_tasks": [
+    {
+      "tid": 14542,
+      "state": "Z (zombie)",
+      "parent_pid": "8777",
+      "thread_count": "2",
+      "pending_shared_signals": "0000000000000100",
+      "wchan": "0",
+      "kernel_stack": ""
+    },
+    {
+      "tid": 14544,
+      "state": "D (disk sleep)",
+      "parent_pid": "8777",
+      "thread_count": "2",
+      "pending_shared_signals": "0000000000000100",
+      "wchan": "kvm_async_pf_task_wait_schedule",
+      "kernel_stack": "[<0>] kvm_async_pf_task_wait_schedule+0x171/0x1b0\n[<0>] __kvm_handle_async_pf+0x5c/0xe0\n[<0>] exc_page_fault+0xc6/0x1b0\n[<0>] asm_exc_page_fault+0x27/0x30\n"
+    }
+  ],
+  "terminal_result_exists": false,
+  "actions": "read-only observation; no restart, signal, cleanup or recovery performed"
+}

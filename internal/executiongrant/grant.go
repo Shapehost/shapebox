@@ -124,13 +124,13 @@ func validPayload(p Payload) bool {
 	case DesktopOpenScope, DesktopRenewScope:
 		scoped = hex32.MatchString(p.DesktopSessionID) && hex32.MatchString(p.DesktopAttachmentID) && desktopOnly(p)
 
-	case CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointAbortScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope, PublicationRestoreAbortScope, PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
+	case CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointAbortScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope, PublicationRestoreAbortScope, PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
 		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case StopScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""
 	case DeleteScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.DeleteOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == ""
-	case ExecScope:
+	case ExecScope, ExecRetirementScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.ExecOperationID) && p.FileOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case FileScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.FileOperationID) && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""

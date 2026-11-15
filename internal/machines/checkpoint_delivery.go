@@ -385,7 +385,7 @@ func (s *Store) NextCheckpoint(ctx context.Context, leaf *x509.Certificate) (*Ch
 		return nil, e
 	}
 	var id string
-	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting') AND (state<>'resuming' OR refusal_observation IS NULL) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) ORDER BY CASE WHEN state IN ('cleaning','aborting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node).Scan(&id)
+	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting') AND (state<>'resuming' OR refusal_observation IS NULL) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) ORDER BY CASE WHEN state IN ('cleaning','aborting','collecting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node).Scan(&id)
 	if e == sql.ErrNoRows {
 		return nil, tx.Commit()
 	}

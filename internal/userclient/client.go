@@ -33,10 +33,11 @@ type session struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 type Client struct {
-	cfg     Config
-	http    *http.Client
-	store   *storage
-	session session
+	execFile, execID string
+	cfg              Config
+	http             *http.Client
+	store            *storage
+	session          session
 }
 type APIError struct {
 	Status int
@@ -166,9 +167,14 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var result struct {
-			Error string `json:"error"`
+			Error           string `json:"error"`
+			AdmissionStatus string `json:"admission_status"`
+			Retryable       bool   `json:"retryable"`
 		}
-		json.Unmarshal(data, &result)
+		decodeErr := json.Unmarshal(data, &result)
+		if decodeErr == nil && response.StatusCode == 409 && retirementNonAdmission(data) {
+			return nil, nil, &AdmissionPendingError{}
+		}
 		if !codePattern.MatchString(result.Error) {
 			result.Error = "request_failed"
 		}
@@ -347,7 +353,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
+	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-collect" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -418,7 +424,9 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return p.Response, nil
 	}
 	path := "/v1/projects/" + project + "/machines"
-	if action == "checkpoint-cancel" {
+	if action == "checkpoint-collect" {
+		path = "/v1/projects/" + project + "/checkpoints/" + target + "/collect"
+	} else if action == "checkpoint-cancel" {
 		path = "/v1/projects/" + project + "/checkpoints/" + target + "/cancel"
 	} else if action == "snapshot-publish" {
 		path = "/v1/projects/" + url.PathEscape(project) + "/snapshots/" + url.PathEscape(target) + "/publications"
@@ -447,4 +455,44 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return nil, errors.New("response received but persistence failed; retry the same request name")
 	}
 	return data, nil
+}
+
+// AdmissionPendingError proves this lifecycle request was not admitted. The
+// durable request file and idempotency key remain unchanged for a bounded retry.
+type AdmissionPendingError struct{}
+
+func (*AdmissionPendingError) Error() string { return "exec_retirement_pending: not_admitted" }
+
+func retirementNonAdmission(data []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(data))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return false
+	}
+	fields := map[string]json.RawMessage{}
+	for d.More() {
+		token, err = d.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := token.(string)
+		if !ok || fields[key] != nil {
+			return false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return false
+		}
+		fields[key] = value
+	}
+	token, err = d.Token()
+	if err != nil || token != json.Delim('}') || len(fields) != 3 {
+		return false
+	}
+	if _, err = d.Token(); err != io.EOF {
+		return false
+	}
+	var code, status string
+	var retry bool
+	return json.Unmarshal(fields["error"], &code) == nil && code == "exec_retirement_pending" && json.Unmarshal(fields["admission_status"], &status) == nil && status == "not_admitted" && json.Unmarshal(fields["retryable"], &retry) == nil && retry
 }

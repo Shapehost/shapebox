@@ -110,6 +110,9 @@ func run(args []string) error {
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
+		Collect: func(ctx context.Context, path string, c hostruntime.CheckpointCollectCommand, g executiongrant.Grant) (hostruntime.CheckpointCollectResult, error) {
+			return localhelper.RuntimeCheckpointCollect(ctx, path, localhelper.RuntimeCheckpointCollectRequest{Command: c, Grant: g})
+		}, CollectLookup: localhelper.RuntimeCheckpointCollectLookup,
 		ColdContainedRecovery: localhelper.RecoverCheckpointColdContained, ColdContainedRecoveryLookup: localhelper.LookupCheckpointColdContainedRecovery,
 		ColdLaunchRecovery: localhelper.RecoverCheckpointColdLaunch, ColdLaunchRecoveryLookup: localhelper.LookupCheckpointColdLaunchRecovery,
 		ColdDisposal: localhelper.DisposeCheckpointCold, ColdDisposalLookup: localhelper.LookupCheckpointColdDisposal,
@@ -185,6 +188,10 @@ func run(args []string) error {
 			return e
 		}
 	}
+
+	client.SetRuntimeExecRetirement(func(ctx context.Context, path string, command guestexec.RetirementCommand, grant executiongrant.Grant) (guestexec.RetirementReceipt, error) {
+		return localhelper.RuntimeExecRetirement(ctx, path, localhelper.RuntimeExecRetirementRequest{Command: command, Grant: grant})
+	})
 
 	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
 		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})

@@ -59,6 +59,14 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		} else {
 			v, replay, e = h.machines.Resume(r.Context(), actor, p[0], p[2], in.Key)
 		}
+	} else if len(p) == 4 && p[3] == "collect" {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CollectCheckpoint(r.Context(), actor, p[0], p[2], in.Key)
 	} else if len(p) == 4 && p[3] == "cancel" {
 		var in struct {
 			Key string `json:"key"`
@@ -88,7 +96,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -226,6 +234,13 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			} else {
 				writeJSON(w, 200, map[string]any{"grant": g})
 			}
+		case "/v1/nodes/checkpoints/collect-authorize":
+			g, e := h.machines.AuthorizeCheckpointCollect(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"grant": g})
+			}
 		case "/v1/nodes/checkpoints/cleanup-authorize":
 			g, e := h.machines.AuthorizeCheckpointCleanup(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
 			if e != nil {
@@ -265,6 +280,12 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			return true
 		}
 		v, replay, e = h.machines.CompleteSuspend(r.Context(), leaf, in)
+	case "/v1/nodes/checkpoints/collect-complete":
+		var in hostruntime.CheckpointCollectResult
+		if !decodeCheckpointCleanup(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CompleteCheckpointCollect(r.Context(), leaf, in)
 	case "/v1/nodes/checkpoints/cleanup-complete":
 		var in hostruntime.CheckpointCleanupResult
 		if !decodeCheckpointCleanup(w, r, &in) {

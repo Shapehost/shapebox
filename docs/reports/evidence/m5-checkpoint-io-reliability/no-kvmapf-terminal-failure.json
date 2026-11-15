@@ -1,0 +1,37 @@
+{
+  "scope": "Sanitized terminal failure summary; not a runtime recovery or cleanup receipt",
+  "run_id": "service-split-8fac286b8669",
+  "source_commit": "beebfad3d1375de1004a9ee92464c7ef538cabcc",
+  "source_unchanged": "coordinator verified",
+  "passed": false,
+  "requested_cycles": 100,
+  "verified_cycles": 77,
+  "stage": "resume_78",
+  "error": "Candidate CLI exec failed; no automatic retry",
+  "cleanup_verified": false,
+  "retained_for_recovery": true,
+  "cleanup_failure": "network-recover failed after owned services stopped (coordinator diagnosis of scoped vmctl cleanup failure)",
+  "observed_at": "2026-11-15T14:43:26.090813+00:00",
+  "runtime_process_count": 0,
+  "services": {
+    "agents-cloud-node.service": "MainPID=0\nActiveState=inactive",
+    "agents-cloud-helper.service": "MainPID=0\nActiveState=inactive"
+  },
+  "holds": "retained; process absence is not typed release authority",
+  "cause": "CLI retained-request budget exhaustion: supported inference from coordinator-observed counts and source check; failing CLI stderr unavailable",
+  "private_source_hashes": {
+    "continuous-runtime-result.json": "cf4bb299e62e87b86c1943243447a9021a13a8ecc15f9b6b54ae0c3fffc2c71e",
+    "continuous-runtime-result-origin.json": "2858f0bba440c6c36fbb1f7429bd9900891fb8a8c1a47cadd7dc96dbdbab9946",
+    "terminal-failure-observation.json": "3262777a433440b9dd64733e8f149dc91cc1e018cc27a95e291ece7bc26f82d4"
+  },
+  "request_budget_observation": {
+    "origin": "coordinator read-only metadata observation; underlying receipt pending",
+    "request_files": 1024,
+    "exec_request_files": 868,
+    "other_request_files": 156,
+    "total_directory_entries": 1026,
+    "failed_request_present": false,
+    "terminal_db_exec_rows": 868,
+    "source_check": "internal/userclient/storage.go requestBudget rejects >=1024; guest_exec.go checks before identity write/API call"
+  }
+}

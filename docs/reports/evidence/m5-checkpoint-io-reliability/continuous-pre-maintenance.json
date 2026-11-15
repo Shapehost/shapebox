@@ -1,0 +1,118 @@
+{
+  "observed_at": "2026-11-15T12:17:27.993195+00:00",
+  "run": "service-split-442922f5ee3c",
+  "boot_id": "21f9e184-bbac-457d-8893-eab53fb82bc2",
+  "source_commit": "96d523e6ef130e1476aca2097cf8544c651d2581",
+  "source_count": 1271,
+  "all_source_hashes_match": true,
+  "binary_pins": {
+    "control-plane": "ee2c5d34d06878d7616a092f86f97086ccb6b7a948e2ca14a06bba8bf519bac3",
+    "node-agent": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
+    "vmctl": "87038ed0853d0ab22189d29162fdd2de88e55f3970f54cfc614ddab98969f262",
+    "guest-agent": "0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce"
+  },
+  "progress_sha256": "9effe98799d247d838ef2b6d270b82b5d4b7939fe88c5f20bc2b15ab22cc67c5",
+  "protected_schema_snapshot_sha256": "177947ea5277077537e847f7e647555a501b0b8362545987fc5aad11fbc56ebf",
+  "holds": {
+    "machine_holds": 2,
+    "checkpoint_holds": 2,
+    "machines": [
+      {
+        "id": "5343fe4e5fb2c4cdd83f3be582d5de50",
+        "desired": "running",
+        "observed": "running"
+      },
+      {
+        "id": "a0c5d31307992f401918bd174ce2cc10",
+        "desired": "running",
+        "observed": "running"
+      }
+    ]
+  },
+  "processes": [
+    {
+      "pid": 8777,
+      "start_ticks": 474773,
+      "comm": "python3",
+      "cgroup": "0::/system.slice/qemu-guest-agent.service",
+      "tasks": []
+    },
+    {
+      "pid": 8811,
+      "start_ticks": 474925,
+      "comm": "control-plane",
+      "cgroup": "0::/system.slice/qemu-guest-agent.service",
+      "tasks": []
+    },
+    {
+      "pid": 8940,
+      "start_ticks": 475453,
+      "comm": "node-agent",
+      "cgroup": "0::/system.slice/agents-cloud-helper.service/supervisor",
+      "tasks": []
+    },
+    {
+      "pid": 8960,
+      "start_ticks": 475599,
+      "comm": "node-agent",
+      "cgroup": "0::/system.slice/agents-cloud-node.service",
+      "tasks": [
+        {
+          "tid": 8969,
+          "state": "State:\tD (disk sleep)",
+          "wait": "kvm_async_pf_task_wait_schedule",
+          "stack": "[<0>] kvm_async_pf_task_wait_schedule+0x171/0x1b0\n[<0>] __kvm_handle_async_pf+0x5c/0xe0\n[<0>] exc_page_fault+0xc6/0x1b0\n[<0>] asm_exc_page_fault+0x27/0x30\n"
+        }
+      ]
+    },
+    {
+      "pid": 9193,
+      "start_ticks": 485055,
+      "comm": "firecracker",
+      "cgroup": "0::/system.slice/agents-cloud-helper.service/persistent/ee84fae43820f47524c822d7a2c9fc25",
+      "tasks": []
+    },
+    {
+      "pid": 14522,
+      "start_ticks": 755300,
+      "comm": "firecracker",
+      "cgroup": "0::/system.slice/agents-cloud-helper.service/persistent/d7bf56af1855b592588ac928287f6a50",
+      "tasks": []
+    },
+    {
+      "pid": 14542,
+      "start_ticks": 756507,
+      "comm": "vmctl",
+      "cgroup": "0::/system.slice/qemu-guest-agent.service",
+      "tasks": [
+        {
+          "tid": 14542,
+          "state": "State:\tZ (zombie)",
+          "wait": "0",
+          "stack": ""
+        },
+        {
+          "tid": 14544,
+          "state": "State:\tD (disk sleep)",
+          "wait": "kvm_async_pf_task_wait_schedule",
+          "stack": "[<0>] kvm_async_pf_task_wait_schedule+0x171/0x1b0\n[<0>] __kvm_handle_async_pf+0x5c/0xe0\n[<0>] exc_page_fault+0xc6/0x1b0\n[<0>] asm_exc_page_fault+0x27/0x30\n"
+        }
+      ]
+    }
+  ],
+  "old_quarantine_receipts": {
+    "/var/lib/agents-cloud/quarantine/service-split-7b59a63f0d71/manual-quarantine-receipt.json": {
+      "device": 64784,
+      "inode": 44811985,
+      "bytes": 23485,
+      "sha256": "3e90981a44073e132762b7b3c913ea7352e3042f05bb06400175935ef57c87a2"
+    },
+    "/var/lib/agents-cloud/quarantine/service-split-3ba110449847/manual-quarantine-receipt.json": {
+      "device": 64784,
+      "inode": 14405789,
+      "bytes": 18390,
+      "sha256": "584626555fb1d7e0924c61d4a51729a3af0ee7d77eb6165da2cce2075590df1a"
+    }
+  },
+  "terminal_result_exists": false
+}

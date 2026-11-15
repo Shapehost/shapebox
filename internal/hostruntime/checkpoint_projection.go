@@ -406,6 +406,12 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, ErrRecoveryRequired
 		}
 	}
+	released, err := checkpointCollectedDisk(ctx, workspace, profile, g)
+	if err != nil || released > g.diskMiB {
+		return g, ErrRecoveryRequired
+	}
+	g.diskMiB -= released
+
 	return g, nil
 }
 

@@ -114,7 +114,7 @@ func TestGuestExecOrphanIntentAndLostTransportNeverResend(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				if e = writeExclusive(dir, c.ExecID+".intent.json", guestExecIntent{1, c.ExecID, hash, c.StartOperationID, time.Now().UTC(), c.ExpiresAt.Add(guestexec.ResultLifetime)}); e != nil {
+				if e = writeExclusive(dir, c.ExecID+".intent.json", guestExecIntent{1, c.ExecID, hash, c.StartOperationID, time.Now().UTC(), c.ExpiresAt.Add(guestexec.ResultLifetime), 0}); e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -143,7 +143,7 @@ func TestGuestExecExpiredOutputBecomesPermanentTombstone(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	in := guestExecIntent{1, c.ExecID, hash, c.StartOperationID, c.IssuedAt, c.ExpiresAt.Add(guestexec.ResultLifetime)}
+	in := guestExecIntent{1, c.ExecID, hash, c.StartOperationID, c.IssuedAt, c.ExpiresAt.Add(guestexec.ResultLifetime), 0}
 	writeExclusive(dir, c.ExecID+".intent.json", in)
 	zero := 0
 	writeExclusive(dir, c.ExecID+".result.json", guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, Status: "completed", ExitCode: &zero, Stdout: []byte("secret-output"), StartedAt: c.IssuedAt, CompletedAt: c.IssuedAt.Add(time.Second)})
