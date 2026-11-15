@@ -1,0 +1,31 @@
+{
+  "observed_at": "2026-11-15T11:39:34.282292+00:00",
+  "passed": true,
+  "scope": "native loopback CLI contract with graceful endpoint restart; no guest NIC, public endpoint, distinct filesystem, VM, SIGKILL or power-loss claim",
+  "source_commit": "0c8b4e4",
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "run_id": "872841d4633bc90a37f93abd017b925e",
+  "client_pid": 33091,
+  "server_pids": [
+    32800,
+    33471
+  ],
+  "same_client_process": true,
+  "requested_exchanges": 20,
+  "verified_exchanges": 20,
+  "retries": 4,
+  "connections_opened": 2,
+  "ledger_bytes": 7611,
+  "ledger_sha256": "312c40c650aa0a8483e0a42b7372bbcb2b6a2073618eef2cc836af26b87c4b25",
+  "both_ledgers_identical": true,
+  "journal_sequence_before_restart": 3,
+  "journal_sequence_final": 20,
+  "lock_identity_preserved": true,
+  "all_owned_processes_exited": true,
+  "binary_sha256": {
+    "lab-network-endpoint": "c7cad872f57c16e8127b982873fedd8b3913da48c925b989cb40c8c8504b9a00",
+    "lab-network-io": "e08ae73e4ce4d67fb16eb758f4d53ebc71a271dd0d88d5c3a84748554406a0c6"
+  },
+  "elapsed_seconds": 8.260507,
+  "private_inputs_and_owned_fixture_removed": true
+}

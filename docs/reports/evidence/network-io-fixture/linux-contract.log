@@ -1,0 +1,131 @@
+=== RUN   TestClientDroppedReplyReplaysExactBodyAndFsyncsBothLedgers
+--- PASS: TestClientDroppedReplyReplaysExactBodyAndFsyncsBothLedgers (0.12s)
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/mac
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/payload
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/sequence
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/oversized
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/unauthorized
+=== RUN   TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/redirect
+--- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses (0.01s)
+    --- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/mac (0.00s)
+    --- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/payload (0.00s)
+    --- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/sequence (0.00s)
+    --- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/oversized (0.00s)
+    --- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/unauthorized (0.00s)
+    --- PASS: TestClientRejectsForgedCorruptWrongSequenceAndOversizedResponses/redirect (0.00s)
+=== RUN   TestClientPartialSecondLedgerFailureNeverAdvancesOrRetries
+--- PASS: TestClientPartialSecondLedgerFailureNeverAdvancesOrRetries (0.00s)
+=== RUN   TestClientEndpointPublicPinningAndLocalScope
+--- PASS: TestClientEndpointPublicPinningAndLocalScope (0.00s)
+=== RUN   TestClientResolvesOnceIgnoresProxyAndUsesPinnedAddress
+--- PASS: TestClientResolvesOnceIgnoresProxyAndUsesPinnedAddress (0.00s)
+=== RUN   TestClientTLSVerificationWithExplicitCA
+--- PASS: TestClientTLSVerificationWithExplicitCA (1.00s)
+=== RUN   TestClientCredentialAndCAInputsAreBoundedPrivateRegularFiles
+--- PASS: TestClientCredentialAndCAInputsAreBoundedPrivateRegularFiles (0.00s)
+=== RUN   TestServerDurableReplayRestartAndLimits
+--- PASS: TestServerDurableReplayRestartAndLimits (0.00s)
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/missing-auth
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/bearer-secret
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/wrong-signature
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/duplicate-auth
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/query
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/method
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/path
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/encoding
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/unknown-field
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/trailing-object
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/changed-payload
+=== RUN   TestServerRejectsUnauthenticatedOrAmbiguousRequests/oversized
+--- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/missing-auth (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/bearer-secret (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/wrong-signature (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/duplicate-auth (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/query (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/method (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/path (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/encoding (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/unknown-field (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/trailing-object (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/changed-payload (0.00s)
+    --- PASS: TestServerRejectsUnauthenticatedOrAmbiguousRequests/oversized (0.00s)
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-create
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-file-sync
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/after-file-sync
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-rename
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/after-rename
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-directory-sync
+=== RUN   TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/after-directory-sync
+--- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely (0.01s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-create (0.00s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-file-sync (0.00s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/after-file-sync (0.00s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-rename (0.00s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/after-rename (0.00s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/before-directory-sync (0.00s)
+    --- PASS: TestServerPersistenceFailuresNeverAcknowledgeAndRecoverSafely/after-directory-sync (0.00s)
+=== RUN   TestServerReopenFailsClosedWhenRecoverySyncFails
+=== RUN   TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-before-file-sync
+=== RUN   TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-after-file-sync
+=== RUN   TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-before-directory-sync
+=== RUN   TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-after-directory-sync
+--- PASS: TestServerReopenFailsClosedWhenRecoverySyncFails (0.01s)
+    --- PASS: TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-before-file-sync (0.00s)
+    --- PASS: TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-after-file-sync (0.00s)
+    --- PASS: TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-before-directory-sync (0.00s)
+    --- PASS: TestServerReopenFailsClosedWhenRecoverySyncFails/recovery-after-directory-sync (0.00s)
+=== RUN   TestServerBoundedConcurrencyAndSameSequenceRace
+--- PASS: TestServerBoundedConcurrencyAndSameSequenceRace (0.00s)
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/credential-mode
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/credential-symlink
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/state-mode
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/journal-mode
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/journal-symlink
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/journal-tamper
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/foreign-file
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/run-drift
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/size-drift
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/limit-drift
+=== RUN   TestServerRejectsUnsafeStateAndConfigurationDrift/secret-drift
+--- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/credential-mode (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/credential-symlink (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/state-mode (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/journal-mode (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/journal-symlink (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/journal-tamper (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/foreign-file (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/run-drift (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/size-drift (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/limit-drift (0.00s)
+    --- PASS: TestServerRejectsUnsafeStateAndConfigurationDrift/secret-drift (0.00s)
+=== RUN   TestResponseMACRejectsTamperingAndWrongSecret
+--- PASS: TestResponseMACRejectsTamperingAndWrongSecret (0.00s)
+=== RUN   TestServeBoundedListenerAndShutdown
+--- PASS: TestServeBoundedListenerAndShutdown (0.00s)
+=== RUN   TestServerMissingOrReplacedPairNeverResets
+=== RUN   TestServerMissingOrReplacedPairNeverResets/owner.lock
+=== RUN   TestServerMissingOrReplacedPairNeverResets/state.json
+=== RUN   TestServerMissingOrReplacedPairNeverResets/replace-owner.lock
+=== RUN   TestServerMissingOrReplacedPairNeverResets/replace-state.json
+--- PASS: TestServerMissingOrReplacedPairNeverResets (0.00s)
+    --- PASS: TestServerMissingOrReplacedPairNeverResets/owner.lock (0.00s)
+    --- PASS: TestServerMissingOrReplacedPairNeverResets/state.json (0.00s)
+    --- PASS: TestServerMissingOrReplacedPairNeverResets/replace-owner.lock (0.00s)
+    --- PASS: TestServerMissingOrReplacedPairNeverResets/replace-state.json (0.00s)
+=== RUN   TestServerInterruptedInitializationRequiresInspection
+--- PASS: TestServerInterruptedInitializationRequiresInspection (0.00s)
+=== RUN   TestServerConcurrentSameSequenceCommitsOnce
+--- PASS: TestServerConcurrentSameSequenceCommitsOnce (0.00s)
+=== RUN   TestListenerBoundsAcceptedConnectionsAndUnblocksOnClose
+--- PASS: TestListenerBoundsAcceptedConnectionsAndUnblocksOnClose (0.02s)
+PASS
+2026/11/15 11:43:02 http: TLS handshake error from 127.0.0.1:42826: remote error: tls: bad certificate
+2026/11/15 11:43:02 http: TLS handshake error from 127.0.0.1:42828: remote error: tls: bad certificate
+2026/11/15 11:43:02 http: TLS handshake error from 127.0.0.1:42830: remote error: tls: bad certificate
+2026/11/15 11:43:03 http: TLS handshake error from 127.0.0.1:42836: remote error: tls: bad certificate

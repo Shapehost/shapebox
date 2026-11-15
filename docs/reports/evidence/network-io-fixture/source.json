@@ -1,0 +1,12 @@
+{
+  "source_commit": "0c8b4e412f8fec498482aaa4d445ae0262f8f0f4",
+  "files": {
+    "cmd/lab-network-endpoint/main.go": "3683d078a10540f6e608401a7e36c47e7f789aafa5445176bbe95aec8167749a",
+    "cmd/lab-network-io/main.go": "0b6a7e8e9591a2823bbbf5e677dc02fc34471a2ada28998e31db2c329816af35",
+    "internal/labnetwork/client.go": "fffc0129642b90caac780a3d756e969eb650bc8177e01cbed72a34eca5abd668",
+    "internal/labnetwork/client_test.go": "1186122b780659e5a150ef8c4caf74d9fe18277406fe1e0e9e3729d2a1d44167",
+    "internal/labnetwork/protocol.go": "4e33a63157e7140375ddd867e4d5052b2e655797f75ec68e923f2bffcc098ff9",
+    "internal/labnetwork/server.go": "12a917d133c5ce75db64bb5e01228ca0f66c9af8b5bb2852511c4c6a572d74c0",
+    "internal/labnetwork/server_test.go": "c73111fe8ddc08e07d01cccbfae9b614bb2b4a4bed26c4de3a5ac8b1dafca655"
+  }
+}
