@@ -41,7 +41,7 @@ class NetworkFixtureTests(unittest.TestCase):
     def test_corruption_scope_and_counter_refusals(self):
         for field, value in [('local_contract_only', True), ('different_filesystems', False),
                              ('pinned_ipv4', '192.168.50.141'), ('sequence', 6),
-                             ('verified_response_payload_bytes', 1), ('acknowledged_bytes_per_ledger', 65 << 20)]:
+                             ('verified_response_payload_bytes', 1), ('acknowledged_bytes_per_ledger', 129 << 20)]:
             p, args = self.fixture(); p[field] = value
             with self.assertRaises(RuntimeError): validate_progress(p, **args)
         for field, value in [('MAC', '0' * 64), ('PayloadSHA256', '0' * 64), ('Response', ''),
@@ -111,3 +111,15 @@ class NetworkFixtureTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+class LedgerHeadroomTests(unittest.TestCase):
+    def test_insufficient_actual_guest_space_refuses_before_upload(self):
+        instance=NetworkCheckpointCycles.__new__(NetworkCheckpointCycles)
+        profile=dict(version=1,interface='eth0',capability='network-rebind-v1',dns='1.1.1.1',ipv6_disabled=True,initial_rebind_sequence=0)
+        def execute(argv):
+            if argv[0]=='/bin/cat':return json.dumps(profile)
+            if argv[0]=='/bin/df':return 'Avail\n1000\n1000\n'
+            return ''
+        instance.execute=execute;instance.progress={};instance.upload=Mock()
+        with self.assertRaisesRegex(RuntimeError,'disk headroom'):instance.start()
+        instance.upload.assert_not_called()

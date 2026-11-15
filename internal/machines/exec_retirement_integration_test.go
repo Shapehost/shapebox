@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"errors"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
@@ -54,8 +55,8 @@ func TestExecRetirementBatchesReceiptAndAck(t *testing.T) {
 	if len(batch.Command.Entries) != 64 || batch.Command.Sequence != 1 || batch.Command.OwnerOperationID != c.OperationID {
 		t.Fatal(batch)
 	}
-	if _, _, e = s.Stop(ctx, "operator", execProject, c.MachineID, "stop-during-retirement"); e == nil {
-		t.Fatal("lifecycle bypassed pending retirement")
+	if _, _, e = s.Stop(ctx, "operator", execProject, c.MachineID, "stop-during-retirement"); !errors.Is(e, ErrExecRetirementPending) {
+		t.Fatal("lifecycle did not return exact rollback proof", e)
 	}
 	again, e := s.NextExecRetirement(ctx, cert)
 	if e != nil || again.Command.RetirementID != batch.Command.RetirementID {

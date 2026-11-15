@@ -128,6 +128,11 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
     check(checkpoint_network_config is None or (managed_checkpoint and checkpoint_io_reliability), 'Network checkpoint requires sustained managed I/O mode')
     reliability_cycles=100 if checkpoint_io_cycles is None else checkpoint_io_cycles
     deadline=time.monotonic()+(1800+360*reliability_cycles if checkpoint_io_reliability else 2400 if managed_checkpoint else 2400 if preview_gateway else 3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    if checkpoint_network_config is not None:
+        from checkpoint_network_cycle_count import run_budgets
+        deadline=time.monotonic()+run_budgets(reliability_cycles)['fixture']
+        from checkpoint_retirement_admission import request_adapter
+        request=request_adapter(request,deadline=deadline-15,progress=progress.setdefault('retirement_admission',{}))
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -262,11 +267,12 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
     def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False, allow_owner_loss=False):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
+        budget_before=helper_exec_budget.before(machine_id) if helper_exec_budget is not None else None
+        check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted after capacity wait')
         if checkpoint_io_reliability:
             from checkpoint_exec_budget import request_name
             request_key=request_name()
         else:request_key='candidate-'+secrets.token_hex(8)
-        budget_before=helper_exec_budget.before(machine_id) if helper_exec_budget is not None else None
         attempt={'sequence':len(progress['exec_attempts'])+1,'request_key':request_key,'machine_id':machine_id}
         progress['exec_attempts'].append(attempt)
         done=subprocess.run([str(vmctl),'user','exec',*common,'--project',project,'--machine',machine_id,'--command-stdin','--request',request_key,'--wait=true','--interval','1s','--timeout','120s'],input=json.dumps(payload).encode(),capture_output=True,timeout=125)
@@ -319,8 +325,16 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
                 return request(endpoint+'/'+mid+'/terminals',{'key':terminal_key,'open_spec':{'rows':24,'cols':80,'idle_timeout_ms':60000,'max_lifetime_ms':3600000}})
             cycle_strategy=IdleCycles(request=request,wait=wait,state=state,sql=sql,endpoint=endpoint,machine=mid,template_id=template['template']['id'],progress=progress.setdefault('idle_wake',{}),terminal_wake=terminal_wake,activity_proof=lambda stale:prove_application_activity(stale=stale,execute=execute,request=request,vmctl=vmctl,common=common,project=project,machine=first),terminal_proof=lambda machine:prove_terminal(binary=Path(vmctl).parent/'idle-terminal-client',origin=origin,ca_file=ca_file,password=password,project=project,machine=machine))
         if checkpoint_io_reliability:
-            from checkpoint_exec_budget import HelperExecBudget
-            helper_exec_budget=HelperExecBudget(roots,first,peer_first,reliability_cycles,progress.setdefault('helper_exec_budget',{}))
+            if checkpoint_network_config is None:
+                from checkpoint_exec_budget import HelperExecBudget
+                helper_exec_budget=HelperExecBudget(roots,first,peer_first,reliability_cycles,progress.setdefault('helper_exec_budget',{}))
+            else:
+                from checkpoint_exec_retirement_budget import RetiringHelperExecBudget
+                from checkpoint_exec_capacity import make_capacity_probe
+                capacity_probe=make_capacity_probe(sql=sql,project=project,node=node_id,machines={mid,peer_id},cli_directory=state_dir,
+                    node_directory=Path('/var/lib/agents-cloud/service-agent/guest-execs'),progress=progress.setdefault('exec_capacity',{}))
+                helper_exec_budget=RetiringHelperExecBudget(roots,first,peer_first,progress.setdefault('helper_exec_budget',{}),
+                    deadline=deadline-125,capacity_probe=capacity_probe)
             from checkpoint_io_reliability_fixture import CheckpointIOCycles
             cycle_strategy=CheckpointIOCycles(cycles=reliability_cycles,execute=execute,progress=progress.setdefault('checkpoint_io_reliability',{}))
             cycle_strategy.progress['helper_exec_budget']=progress['helper_exec_budget']
@@ -375,7 +389,11 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
                 from prelaunch_refusal_fixture import run as run_prelaunch
                 run_prelaunch(work=work,execute=execute,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress.setdefault('prelaunch_refusal',{}),cold_recovery=cold,fault_factory=getattr(cold, 'fault_factory', None))
             else:
-                run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
+                admission_retry=None
+                if checkpoint_network_config is not None:
+                    from checkpoint_retirement_admission import retry_cli
+                    admission_retry=lambda invoke,action: retry_cli(invoke,action=action,deadline=deadline-65,progress=progress.setdefault('retirement_admission',{}))
+                run_managed_checkpoint(admission_retry=admission_retry,execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
         finally:
             if (preview_idle or checkpoint_file_io) and cycle_strategy is not None:
                 cycle_strategy.cleanup()

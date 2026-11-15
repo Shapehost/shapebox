@@ -132,3 +132,11 @@ class ControllerTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+class EndpointCapPreflightTests(unittest.TestCase):
+    def test_old_endpoint_cap_refused_before_launch(self):
+        from checkpoint_network_witness_controller import first_sample
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'sample.jsonl';path.write_text(json.dumps(dict(version=1,run_id='a'*32,max_sequence=100000))+'\n')
+            sampler=type('Sampler',(),{'poll':lambda self:None})()
+            with self.assertRaisesRegex(ValueError,'endpoint sequence cap'):first_sample(path,sampler,'a'*32)

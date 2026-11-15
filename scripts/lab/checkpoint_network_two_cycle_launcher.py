@@ -1,4 +1,5 @@
 """Explicit two-cycle QGA launcher. Never retries an uncertain guest launch."""
+from checkpoint_network_cycle_count import run_budgets
 import argparse
 import base64
 import hashlib
@@ -76,7 +77,7 @@ for name,sha in inventory.items():assert digest(root/name)==sha
 assert digest(manifest,1048576)==manifest_sha and digest(config,16384)==config_sha
 assert load_network_config(config,root/'bin')==initial_config
 for name,sha in initial_config['binary_sha256'].items():assert digest(root/'bin'/name)==sha
-from checkpoint_network_cycle_count import validate_cycle_count
+from checkpoint_network_cycle_count import validate_cycle_count,run_budgets
 import re
 assert re.fullmatch('service-split-[0-9a-f]{12}',summary['id'])
 report=pathlib.Path('/var/lib/agents-cloud/reports')/summary['id']/'result.json'
@@ -135,8 +136,8 @@ def main():
     p.add_argument('--timeout',type=int,help='Observation budget; defaults depend on cycles')
     p.add_argument('--cycles',type=int,choices=(2,100),default=2)
     a=p.parse_args()
-    if a.timeout is None:a.timeout=14000 if a.cycles==100 else 1500
-    if not 30<=a.timeout<=14000 or not Path(a.state_directory).is_absolute():p.error('Bounded timeout and new absolute state directory required')
+    if a.timeout is None:a.timeout=run_budgets(a.cycles)['launcher']
+    if not 30<=a.timeout<=run_budgets(100)['launcher'] or not Path(a.state_directory).is_absolute():p.error('Bounded timeout and new absolute state directory required')
     payload=guest_command(a.bundle,a.candidate,a.network_config,a.snapshot_initrd,a.source_manifest_sha256,a.source_commit,a.cycles)
     directory=Path(a.state_directory);directory.mkdir(mode=0o700)
     parent=SSHReader(a.parent_ssh_target);QGALabReader(parent,a.lab_vm,a.lab_vm_uuid)

@@ -1,6 +1,6 @@
 import json
 import unittest
-from checkpoint_network_cycle_count import validate_cycle_count
+from checkpoint_network_cycle_count import validate_cycle_count,run_budgets,MAX_SAMPLER_SECONDS,MAX_WITNESS_SAMPLE_ROWS,MAX_NETWORK_REQUESTS,MAX_NETWORK_LEDGER_BYTES
 from checkpoint_network_witness_controller import validate_acceptance
 from checkpoint_network_two_cycle_launcher import guest_command
 from test_checkpoint_network_witness_controller import fixture
@@ -27,3 +27,14 @@ class CycleCountTests(unittest.TestCase):
     def test_only_explicit_supported_integer_counts(self):
         for count in (True,1,99,101,'100'):
             with self.assertRaises(ValueError):validate_cycle_count({},count)
+
+class NetworkBudgetTests(unittest.TestCase):
+    def test_end_to_end_defaults_cover_fixture_and_cleanup(self):
+        self.assertEqual(run_budgets(100),dict(fixture=37800,launcher=39600,controller=40200,sampler=40320))
+        self.assertEqual(run_budgets(2),dict(fixture=2520,launcher=4320,controller=4920,sampler=5040))
+        self.assertEqual(MAX_WITNESS_SAMPLE_ROWS,403201)
+        self.assertLess(MAX_SAMPLER_SECONDS,43200)
+        self.assertGreaterEqual(MAX_NETWORK_REQUESTS,43200*4+1)
+        self.assertLess(388*MAX_NETWORK_REQUESTS,MAX_NETWORK_LEDGER_BYTES)
+        from checkpoint_network_two_cycle_launcher import run_budgets as launcher_budget
+        self.assertEqual(launcher_budget(100),run_budgets(100))

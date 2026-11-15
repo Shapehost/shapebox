@@ -24,7 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const MaxClientLedgerBytes uint64 = 64 << 20
+const MaxClientLedgerBytes uint64 = 128 << 20
 
 var ErrClientConfig = errors.New("invalid network fixture client configuration")
 var ErrClientIdentity = errors.New("network fixture private file identity refused")
@@ -212,7 +212,7 @@ func RunClient(ctx context.Context, c ClientConfig) (ClientProgress, error) {
 }
 
 func runClient(ctx context.Context, c ClientConfig, d clientDeps) (progress ClientProgress, err error) {
-	if ctx == nil || c.MaxRequests < 1 || c.MaxRequests > 100000 || c.PayloadBytes < 1 || c.PayloadBytes > MaxPayloadBytes || c.Interval < 10*time.Millisecond || c.Interval > time.Minute || c.RequestTimeout < time.Second || c.RequestTimeout > 30*time.Second || c.RetryWindow < c.RequestTimeout || c.RetryWindow > 5*time.Minute || c.MaxDuration < time.Second || c.MaxDuration > 12*time.Hour || c.RootLedger == c.DataLedger || d.resolve == nil || d.openLedger == nil {
+	if ctx == nil || c.MaxRequests < 1 || c.MaxRequests > MaxSequenceLimit || c.PayloadBytes < 1 || c.PayloadBytes > MaxPayloadBytes || c.Interval < 10*time.Millisecond || c.Interval > time.Minute || c.RequestTimeout < time.Second || c.RequestTimeout > 30*time.Second || c.RetryWindow < c.RequestTimeout || c.RetryWindow > 5*time.Minute || c.MaxDuration < time.Second || c.MaxDuration > 12*time.Hour || c.RootLedger == c.DataLedger || d.resolve == nil || d.openLedger == nil {
 		return progress, ErrClientConfig
 	}
 	if _, e := NewRequest(c.RunID, 1, c.PayloadBytes); e != nil {

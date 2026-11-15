@@ -1,4 +1,5 @@
 """Controller-side read-only witness sampling; SSH credentials stay on controller."""
+from checkpoint_network_cycle_count import MAX_NETWORK_REQUESTS,MAX_SAMPLER_SECONDS
 import argparse
 import base64
 import datetime
@@ -12,7 +13,7 @@ import time
 
 REMOTE = r'''
 import datetime,json,os,pathlib,pwd,stat,sys,time
-run=sys.argv[1]; duration=float(sys.argv[2]); expected=pwd.getpwnam('ac-net-fixture').pw_uid
+run=sys.argv[1]; duration=float(sys.argv[2]); assert 0<duration<=40320; expected=pwd.getpwnam('ac-net-fixture').pw_uid
 root=pathlib.Path('/var/lib/ac-net-fixture/state')
 for path in (root.parent,root):
  st=path.lstat()
@@ -31,8 +32,12 @@ while time.monotonic()<end:
  st=lock.lstat()
  assert identity==(st.st_dev,st.st_ino) and value['version']==1 and value['run_id']==run
  assert (value['lock_device'],value['lock_inode'])==identity
- assert type(value['sequence']) is int and 0<=value['sequence']<=100000
- print(json.dumps(dict(version=1,run_id=run,sequence=value['sequence'],committed_at=value['committed_at'],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),monotonic_ns=time.monotonic_ns())),flush=True)
+ assert type(value['max_sequence']) is int and value['max_sequence']==200000
+ assert type(value['sequence']) is int and 0<=value['sequence']<=200000
+ assert isinstance(value['committed_at'],str) and len(value['committed_at'])<=40
+ line=json.dumps(dict(version=1,run_id=run,max_sequence=value['max_sequence'],sequence=value['sequence'],committed_at=value['committed_at'],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),monotonic_ns=time.monotonic_ns()))
+ assert len(line.encode())+1<=256
+ print(line,flush=True)
  time.sleep(.1)
 '''
 
@@ -99,10 +104,10 @@ def validate_gate(samples, gate, *, run_id, operation_id, witness_offset, lab_of
     previous = None
     first = None
     for sample in samples:
-        require(sample.get('version') == 1 and sample.get('run_id') == run_id, 'Foreign witness sample')
+        require(sample.get('version') == 1 and sample.get('run_id') == run_id and type(sample.get('max_sequence')) is int and sample['max_sequence']==MAX_NETWORK_REQUESTS, 'Foreign witness sample or endpoint sequence cap')
         stamp = utc(sample['observed_utc'])
         seq, mono = sample['sequence'], sample['monotonic_ns']
-        require(type(seq) is int and 0 <= seq <= 100000 and type(mono) is int and mono > 0,
+        require(type(seq) is int and 0 <= seq <= MAX_NETWORK_REQUESTS and type(mono) is int and mono > 0,
                 'Invalid witness counters')
         if previous:
             require(mono > previous[0] and stamp >= previous[1] and seq >= previous[2], 'Witness observation regressed')
@@ -134,7 +139,7 @@ def main():
     p.add_argument('--output', required=True)
     p.add_argument('--duration', type=float, default=900)
     a = p.parse_args()
-    if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',a.ssh_alias) or not re.fullmatch('[0-9a-f]{32}',a.run_id) or not 1<=a.duration<=14400:
+    if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',a.ssh_alias) or not re.fullmatch('[0-9a-f]{32}',a.run_id) or not 1<=a.duration<=MAX_SAMPLER_SECONDS:
         p.error('Invalid bounded observer configuration')
     path=Path(a.output)
     if not path.is_absolute(): p.error('Absolute new output path required')

@@ -4,7 +4,7 @@
 Run an explicit operator command after the read-only witness sampler is ready.
 A timed-out command is retained for operator recovery, never silently killed.
 """
-from checkpoint_network_cycle_count import validate_cycle_count
+from checkpoint_network_cycle_count import validate_cycle_count,run_budgets,MAX_WITNESS_SAMPLE_BYTES,MAX_WITNESS_SAMPLE_ROWS,MAX_NETWORK_REQUESTS
 import argparse
 import contextlib
 import tempfile
@@ -22,7 +22,7 @@ import time
 
 from checkpoint_network_witness_observer import REMOTE, measure_clock, stable_clock_bounds, validate_gate
 
-MAX_SAMPLES = 32 << 20
+MAX_SAMPLES = MAX_WITNESS_SAMPLE_BYTES
 MAX_REPORT = 32 << 20
 
 
@@ -91,7 +91,7 @@ def validate_acceptance(*, report_raw, gate_raw, samples_raw, summary, run_id, c
     require(summary.get('checkpoint_network_cycles')==expected_cycles,'Launcher cycle count differs')
     require(0 < len(samples_raw) <= MAX_SAMPLES and samples_raw.endswith(b'\n'), 'Witness samples missing, oversized or partial')
     rows = [document(line, 4096) for line in samples_raw.splitlines()]
-    require(len(rows) <= 144001, 'Witness sample count exceeds bound')
+    require(len(rows) <= MAX_WITNESS_SAMPLE_ROWS, 'Witness sample count exceeds bound')
     witness = stable_clock_bounds(clocks['before']['witness'], clocks['after']['witness'])
     lab = stable_clock_bounds(clocks['before']['lab'], clocks['after']['lab'])
     proof = validate_gate(rows, gate, run_id=run_id, operation_id=operation, witness_offset=witness, lab_offset=lab)
@@ -161,7 +161,7 @@ def first_sample(path, sampler, run_id, timeout=20):
         with open(path, 'rb') as stream: raw = stream.read(4097)
         if b'\n' in raw:
             item = document(raw.split(b'\n', 1)[0], 4096)
-            require(item.get('version') == 1 and item.get('run_id') == run_id, 'Foreign first witness sample')
+            require(item.get('version') == 1 and item.get('run_id') == run_id and type(item.get('max_sequence')) is int and item['max_sequence']==MAX_NETWORK_REQUESTS, 'Foreign first witness sample or endpoint sequence cap')
             return
         time.sleep(.1)
     raise ValueError('Witness sampler readiness timed out')
@@ -201,7 +201,7 @@ def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_fa
             fd=os.open(directory/name, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600)
             handle=os.fdopen(fd,'wb');handles.append(handle);return handle
         sample_path=directory/'witness-samples.jsonl'
-        sampler=process_factory(witness.command(REMOTE,(run_id,timeout+30)), stdout=output(sample_path.name), stderr=output('witness-stderr.log'), stdin=subprocess.DEVNULL,start_new_session=True)
+        sampler=process_factory(witness.command(REMOTE,(run_id,timeout+120)), stdout=output(sample_path.name), stderr=output('witness-stderr.log'), stdin=subprocess.DEVNULL,start_new_session=True)
         first_sample(sample_path,sampler,run_id)
         runner=process_factory(command,stdout=output('run-stdout.log'),stderr=output('run-stderr.log'),stdin=subprocess.DEVNULL,start_new_session=True)
         write_json(directory/'run-process.json',dict(pid=runner.pid,completed=False))
@@ -253,9 +253,9 @@ def main():
     p.add_argument('--timeout',type=int,help='Observation budget; defaults depend on cycles')
     p.add_argument('command',nargs=argparse.REMAINDER)
     a=p.parse_args()
-    if a.timeout is None:a.timeout=14370 if a.cycles==100 else 1800
+    if a.timeout is None:a.timeout=run_budgets(a.cycles)['controller']
     command=a.command[1:] if a.command[:1]==['--'] else a.command
-    if not re.fullmatch('[0-9a-f]{32}',a.run_id) or not 30<=a.timeout<=14370 or not Path(a.output_directory).is_absolute() or not command:p.error('Explicit bounded run command, identity and new absolute output directory required')
+    if not re.fullmatch('[0-9a-f]{32}',a.run_id) or not 30<=a.timeout<=run_budgets(100)['controller'] or not Path(a.output_directory).is_absolute() or not command:p.error('Explicit bounded run command, identity and new absolute output directory required')
     if bool(a.parent_ssh_target) != bool(a.lab_vm) or bool(a.parent_ssh_target) != bool(a.lab_vm_uuid): p.error('--parent-ssh-target requires --lab-vm and --lab-vm-uuid; direct lab SSH excludes them')
     def terminated(signum, frame): raise RuntimeError('Controller terminated; run retained for recovery')
     directory=Path(a.output_directory)

@@ -139,12 +139,22 @@ bundle. Set reviewed launcher/controller timeouts for the longer run, preserving
 clock/evidence-fetch margin and existing maximum bounds. No timeout alone changes
 the number of cycles. The selected two-cycle bundle remains independently pinned.
 
-For 100 cycles the defaults are launcher `--timeout 14000` and controller
-`--timeout 14370` seconds; two-cycle defaults remain 1500/1800. Explicit overrides
-remain bounded by those maxima. The 370-second difference budgets terminal clock
-and report retrieval, not additional workload time. Measured duration is not a
-guarantee: budget exhaustion fails closed and retains the exact live handle; do
-not restart the workload to obtain another observation window.
+Timeouts now derive from the same bounded cycle budget. For100 cycles, the guest
+fixture budget is37,800 seconds, launcher observation39,600 seconds and controller
+observation40,200 seconds. For2 cycles they are2,520/4,320/4,920 seconds. The
+launcher adds1,800 seconds for setup/cleanup; the controller adds600 seconds for
+terminal observation and evidence handling. Its witness sampler remains bounded
+to another120 seconds. Explicit shorter observation overrides can still time out;
+that is failed acceptance with an exact retained live handle, never permission to
+restart an ongoing workload or claim the remaining cycles passed.
+
+At ten samples per second, the maximum40,320-second sampler produces at most
+403,201 rows. Its128 MiB byte bound covers approximately99 MB of maximal current
+rows; parsing is controller-local and bounded. The client keeps its250 ms workload
+interval, with the reviewed200,000-exchange and128 MiB-per-ledger limits. Both
+client and endpoint binaries, all Python readers, source pins and a fresh endpoint
+run/state must match these limits. Preserve earlier witness state and the frozen
+disk qualification source. None of these source changes update a live run.
 
 Compatibility boundary: the count-aware guest launcher imports
 `scripts/lab/checkpoint_network_cycle_count.py` from its selected remote source
@@ -155,3 +165,15 @@ do not run this follow-up launcher against it, even with `--cycles 2`. The later
 module and matching local controller/launcher, even if Go binaries and candidate
 image are unchanged. This change belongs in a separately reviewed PR stacked on
 PR #128; it does not replace the selected two-cycle evidence.
+
+The controller now requires the trusted witness sampler to report the fresh
+endpoint journal's exact `max_sequence: 200000` before starting the lab command,
+and revalidates that cap in every accepted sample. A prior100,000-cap endpoint
+fails preflight; do not mutate its bound journal. Preserve it and provision the
+new reviewed endpoint run/config with matching binary and manifest evidence.
+
+Sampler rows are explicitly capped at256 bytes before writing;403,201 rows
+therefore occupy at most103,219,456 bytes, below128 MiB. The controller retains
+both the raw stream and validated prefix, so reserve256 MiB for these two sample
+artifacts in addition to report/log space. This does not increase guest process
+memory or witness journal retention.

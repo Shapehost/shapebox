@@ -90,7 +90,10 @@ class FixtureWiringTests(unittest.TestCase):
             progress={'exec_attempts':[]}
             scope=dict(mid=mid,deadline=time.monotonic()+1000,check=check,checkpoint_io_reliability=enabled,helper_exec_budget=budget,secrets=secrets,time=time,json=json,subprocess=SimpleNamespace(run=run),vmctl=Path('/fixture/vmctl'),common=[],project='p',progress=progress,exec_ids=[],base64=base64)
             exec(compiled,scope)
-            with patch('checkpoint_exec_budget.request_name',return_value='exec-v2-1800000000-'+'f'*32) as identity:
+            def fresh_identity():
+                self.assertEqual(checks,[('before',mid)] if enabled else [])
+                return 'exec-v2-1800000000-'+'f'*32
+            with patch('checkpoint_exec_budget.request_name',side_effect=fresh_identity) as identity:
                 self.assertEqual(scope['execute'](['/bin/true']),'ok')
                 self.assertEqual(identity.call_count,1 if enabled else 0)
             sent=calls[0][calls[0].index('--request')+1]
