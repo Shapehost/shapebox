@@ -3,11 +3,15 @@
 package machines
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer(t *testing.T) {
@@ -40,5 +44,77 @@ func TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer(t *testing.T) {
 	defer tx.Rollback()
 	if e = desktopPrincipal(ctx, tx, p, execProject, guestdesktop.ModeControl); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("late authorization accepted revoked session", e)
+	}
+}
+
+func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
+	s, db, ctx, cert, _, legacy := execStoreFixture(t)
+	shape := hostruntime.AndroidRuntimeShape()
+	raw, _ := json.Marshal(shape)
+	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 20000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE node_artifact_policies SET manifest=jsonb_set(manifest,'{kernel}',to_jsonb($1::text)) WHERE id=$2`, hostruntime.AndroidKernelSHA256, legacy.Spec.ArtifactPolicyID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',(receipt->'host_generation') || jsonb_build_object('runtime_profile',$1::jsonb,'runtime_profile_sha256',$2::text,'artifacts',(SELECT manifest FROM node_artifact_policies WHERE id=$3))) WHERE id=(SELECT qualification_id FROM nodes WHERE id='node-a')`, string(raw), shape.SHA256(), legacy.Spec.ArtifactPolicyID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles',jsonb_build_array($1::text),'runtime_profiles_generation_sha256',reported_generation) WHERE id='node-a'`, shape.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	spec := TemplateSpec{Name: "android", Pool: "lab", ArtifactPolicyID: legacy.Spec.ArtifactPolicyID, VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: shape.SnapshotMiB, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	template, _, e := s.RegisterTemplate(ctx, "admin", "android", spec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	m, _, e := s.Create(ctx, "operator", execProject, "android", template.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	current, e := s.NextCommand(ctx, cert)
+	if e != nil || current == nil || current.MachineID != m.ID {
+		t.Fatal(current, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, current.OperationID, current.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	report := runtimeReport(*current, "running", true)
+	report.Status.RuntimeProfile = &shape
+	report.Status.RuntimeProfileSHA256 = shape.SHA256()
+	report.Status.Evidence.CgroupLimits = map[string]string{"memory.max": strconv.FormatInt(shape.MemoryBudgetMiB()<<20, 10), "cpu.max": strconv.FormatInt(shape.VCPUs*100000, 10) + " 100000", "pids.max": strconv.FormatInt(shape.PidsMax, 10)}
+	if _, _, e = s.ObserveRuntime(ctx, cert, report); e != nil {
+		t.Fatal(e)
+	}
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	key := "exec-v2-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + strings.Repeat("6", 32)
+	record, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, AndroidInput{Action: "describe"})
+	if e != nil || replayed {
+		t.Fatal(record, e)
+	}
+	replay, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, AndroidInput{Action: "describe"})
+	if e != nil || !replayed || replay.ID != record.ID {
+		t.Fatal(replay, e)
+	}
+	foreign := terminalTestPrincipal(t, db, ctx, "operator")
+	if _, e = s.GetAndroid(ctx, foreign, execProject, m.ID, record.ID); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("other session read", e)
+	}
+	if _, e = s.GetExec(ctx, "operator", execProject, m.ID, record.ID); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("raw endpoint read typed result", e)
+	}
+	delivered, e := s.NextExec(ctx, cert)
+	if e != nil || delivered == nil || delivered.Android == nil || delivered.AuthSessionID != p.SessionID {
+		t.Fatal(delivered, e)
+	}
+	hash, _ := delivered.SHA256()
+	if _, e = s.AuthorizeExec(ctx, cert, record.ID, hash); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, p.SessionID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeExec(ctx, cert, record.ID, hash); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("revoked grant", e)
 	}
 }
