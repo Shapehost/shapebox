@@ -137,3 +137,47 @@ func TestV2ExecReplayTerminalObservationAndCollection(t *testing.T) {
 		t.Fatal("expired identity reached API")
 	}
 }
+
+func TestLegacyReservedPrefixNamesRetainOriginalBinding(t *testing.T) {
+	project, machine, id := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	var key string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		var body struct {
+			Key string `json:"key"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		if key != "" && key != body.Key {
+			t.Error("legacy key changed")
+		}
+		key = body.Key
+		json.NewEncoder(w).Encode(map[string]any{"exec": machines.ExecRecord{ID: id, ProjectID: project, MachineID: machine}})
+	}))
+	defer server.Close()
+	dir := privateDir(t)
+	c := openTest(t, server.URL, dir)
+	defer c.Close()
+	if e := c.Login(context.Background(), "exec@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	input := ExecInput{Argv: []string{"/bin/true"}, Cwd: "/", TimeoutMS: 1000, MaxOutputBytes: 1024}
+	if _, e := c.Exec(context.Background(), "legacy", project, machine, input); e != nil {
+		t.Fatal(e)
+	}
+	previous := "legacy"
+	for _, name := range []string{"exec-v2-malformed", "exec-v2-1700000000-" + strings.Repeat("a", 32), fmt.Sprintf("exec-v2-%010d-%s", time.Now().Unix(), strings.Repeat("b", 32))} {
+		if e := os.Rename(filepath.Join(dir, "request-exec-"+previous+".json"), filepath.Join(dir, "request-exec-"+name+".json")); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := c.Exec(context.Background(), name, project, machine, input); e != nil {
+			t.Fatal(name, e)
+		}
+		if _, e := c.store.compactExecRequests(time.Now().Add(time.Hour)); e != nil {
+			t.Fatal(e)
+		}
+		previous = name
+	}
+}

@@ -78,3 +78,56 @@ func TestExpiringExecReclaimsCapacityWithoutDeletingLegacyOrUnknown(t *testing.T
 		t.Fatal("legacy deleted", e)
 	}
 }
+
+func TestExpiringPrefixLegacyReplayAndPendingFloorAuthority(t *testing.T) {
+	s, db, ctx, cert, c, _ := execStoreFixture(t)
+	row, _, e := s.AdmitExec(ctx, "operator", execProject, c.MachineID, "legacy-prefix", execInput())
+	if e != nil {
+		t.Fatal(e)
+	}
+	cmd, e := s.NextExec(ctx, cert)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CompleteExec(ctx, cert, *cmd, execResult(*cmd)); e != nil {
+		t.Fatal(e)
+	}
+	for _, key := range []string{"exec-v2-malformed", "exec-v2-1700000000-" + strings.Repeat("a", 64), fmt.Sprintf("exec-v2-%010d-%s", time.Now().Unix(), strings.Repeat("c", 64))} {
+		if _, e = db.ExecContext(ctx, `UPDATE machine_execs SET request_key=$2 WHERE id=$1`, row.ID, key); e != nil {
+			t.Fatal(e)
+		}
+		got, replay, e := s.AdmitExec(ctx, "operator", execProject, c.MachineID, key, execInput())
+		if e != nil || !replay || got.ID != row.ID {
+			t.Fatal("legacy prefix replay", e)
+		}
+	}
+	issued := time.Now().Unix()
+	key := fmt.Sprintf("exec-v2-%010d-%s", issued, strings.Repeat("d", 64))
+	pending, _, e := s.AdmitExec(ctx, "operator", execProject, c.MachineID, key, execInput())
+	if e != nil {
+		t.Fatal(e)
+	}
+	cmd, e = s.NextExec(ctx, cert)
+	if e != nil || cmd == nil {
+		t.Fatal(cmd, e)
+	}
+	hash, _ := cmd.SHA256()
+	if _, e = db.ExecContext(ctx, `UPDATE exec_request_watermarks SET reject_through_unix=$2 WHERE project_id=$1`, execProject, issued); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeExec(ctx, cert, pending.ID, hash); !errors.Is(e, ErrConflict) {
+		t.Fatal("floor allowed grant", e)
+	}
+	if next, e := s.NextExec(ctx, cert); e != nil || next != nil {
+		t.Fatal("floor allowed delivery", next, e)
+	}
+}
+
+func TestExecWatermarkFractionalSecondsNeverExpireEarly(t *testing.T) {
+	_, db, ctx, _, _, _ := execStoreFixture(t)
+	query := strings.ReplaceAll(execWatermarkAdvanceSQL, "clock_timestamp()", "to_timestamp($2::double precision)")
+	var floor int64
+	if e := db.QueryRowContext(ctx, query, execProject, 1800001800.9).Scan(&floor); e != nil || floor != 1800000000 {
+		t.Fatal("fractional floor rounded early", floor, e)
+	}
+}

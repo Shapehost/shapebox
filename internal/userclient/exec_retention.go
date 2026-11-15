@@ -46,12 +46,15 @@ func (s *storage) compactExecRequests(now time.Time) (int64, error) {
 		if !strings.HasPrefix(name, "request-exec-exec-v2-") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		issued, e := execidentity.Parse(strings.TrimSuffix(strings.TrimPrefix(name, "request-exec-"), ".json"))
-		if e != nil {
-			return 0, e
-		}
 		var saved execRequestIdentity
 		if e = s.read(name, &saved); e != nil {
+			return 0, e
+		}
+		if saved.Version == 1 {
+			continue
+		} // Prefix was unrestricted in the legacy contract.
+		issued, e := execidentity.Parse(strings.TrimSuffix(strings.TrimPrefix(name, "request-exec-"), ".json"))
+		if e != nil {
 			return 0, e
 		}
 		keyIssued, e := execidentity.Parse(saved.Key)

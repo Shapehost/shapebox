@@ -65,9 +65,18 @@ func (c *Client) Exec(ctx context.Context, name, project, machine string, input 
 	}
 	digest := sha256.Sum256(raw)
 	hash := hex.EncodeToString(digest[:])
-	window, err := execidentity.Parse(name)
-	if err != nil {
-		return nil, err
+	file := "request-exec-" + name + ".json"
+	var saved execRequestIdentity
+	readErr := c.store.read(file, &saved)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return nil, readErr
+	}
+	var window int64
+	if readErr != nil || saved.Version != 1 {
+		window, err = execidentity.Parse(name)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if window != 0 {
 		floor, e := c.store.compactExecRequests(time.Now())
@@ -78,9 +87,7 @@ func (c *Client) Exec(ctx context.Context, name, project, machine string, input 
 			return nil, errors.New("exec request identity expired; outcome must not be retried with a new identity")
 		}
 	}
-	file := "request-exec-" + name + ".json"
-	var saved execRequestIdentity
-	err = c.store.read(file, &saved)
+	err = readErr
 	if errors.Is(err, os.ErrNotExist) {
 		if window != 0 && !execidentity.ValidAt(window, 0, time.Now(), true) {
 			return nil, errors.New("exec request admission window expired")

@@ -10,7 +10,9 @@ First admission must occur within five minutes of that timestamp, with at most
 30 seconds of future clock skew. Retrying the exact name requires the same origin,
 user, project, machine and input. The original timestamp never changes on retry.
 The corresponding API key preserves that timestamp and has a random 64-hex suffix.
-Malformed reserved `exec-v2-` identities fail closed.
+Malformed reserved `exec-v2-` identities fail closed for new requests. Existing
+legacy rows and local version-1 files retain their original interpretation even
+when their arbitrary keys/names happen to use this prefix.
 
 The replay window is 30 minutes. After it expires, the same identity cannot create
 another execution, even if local or server history has been collected. An expired
@@ -33,7 +35,9 @@ legacy command JSON omits it and retains its prior canonical representation.
 
 The node reclaims only expired v2 inbox records with an exact accepted CP completion
 receipt and a completed/rejected outcome. It persists a monotonic delivery rejection
-watermark before unlinking identities, then fsyncs the directory. Missing receipts,
+watermark before unlinking identities, then fsyncs the directory. The same floor also guards retained pending commands before authorization or
+helper execution; control-plane delivery and grant issuance enforce the project
+floor. Existing results may still be acknowledged. Missing receipts,
 unknown results and legacy records remain held. The cap remains 1,024.
 
 This slice does not retire helper-owned exec journals: their separate 1,024-per-owner

@@ -77,3 +77,18 @@ func (c *Client) compactExecInbox(now time.Time) (int64, error) {
 	}
 	return mark.Floor, nil
 }
+
+func (c *Client) execRejectionFloor() (int64, error) {
+	raw, e := readExecFile(filepath.Join(c.cfg.StateDirectory, "exec-retention.json"))
+	if os.IsNotExist(e) {
+		return 0, nil
+	}
+	if e != nil {
+		return 0, e
+	}
+	var mark execRetention
+	if decodeCommandFile(raw, &mark) != nil || mark.Version != 1 || mark.Floor < 0 {
+		return 0, errors.New("invalid exec rejection watermark")
+	}
+	return mark.Floor, nil
+}

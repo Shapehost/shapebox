@@ -170,13 +170,21 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
 		return empty, false, e
 	}
-	window, e := execidentity.Parse(key)
-	if e != nil {
-		return empty, false, ErrInvalid
+	var legacyWindow int64
+	lookupErr := tx.QueryRowContext(ctx, `SELECT request_window_unix FROM machine_execs WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&legacyWindow)
+	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+		return empty, false, lookupErr
+	}
+	var window int64
+	if lookupErr != nil || legacyWindow != 0 {
+		window, e = execidentity.Parse(key)
+		if e != nil {
+			return empty, false, ErrInvalid
+		}
 	}
 	if window != 0 {
 		var floor int64
-		if e = tx.QueryRowContext(ctx, `INSERT INTO exec_request_watermarks(project_id,reject_through_unix) VALUES($1,GREATEST(0,extract(epoch FROM clock_timestamp()-interval '30 minutes')::bigint)) ON CONFLICT(project_id) DO UPDATE SET reject_through_unix=GREATEST(exec_request_watermarks.reject_through_unix,EXCLUDED.reject_through_unix) RETURNING reject_through_unix`, project).Scan(&floor); e != nil {
+		if e = tx.QueryRowContext(ctx, execWatermarkAdvanceSQL, project).Scan(&floor); e != nil {
 			return empty, false, e
 		}
 		if !execidentity.ValidAt(window, floor, time.Now(), false) {
@@ -348,6 +356,9 @@ func (s *Store) deliverExec(ctx context.Context, leaf *x509.Certificate, node, i
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return nil, e
 	}
+	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
+		return nil, e
+	}
 	current, e := execRuntime(ctx, tx, project, machine, start)
 	if e != nil {
 		return nil, e
@@ -369,6 +380,9 @@ func (s *Store) deliverExec(ctx context.Context, leaf *x509.Certificate, node, i
 	}
 	c, e := readExecCommand(raw)
 	if e != nil {
+		return nil, e
+	}
+	if e = execWindowAuthority(ctx, tx, c); e != nil {
 		return nil, e
 	}
 	hash, e := c.SHA256()
@@ -417,6 +431,9 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 	if e != nil {
 		return empty, e
 	}
+	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
+		return empty, e
+	}
 	if _, e = execRuntime(ctx, tx, project, machine, start); e != nil {
 		return empty, e
 	}
@@ -425,6 +442,9 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 	}
 	if e = c.ValidateAt(time.Now()); e != nil {
 		return empty, ErrConflict
+	}
+	if e = execWindowAuthority(ctx, tx, c); e != nil {
+		return empty, e
 	}
 	grant, e := s.signer.SignExec(hash, node, c.NodeGenerationSHA256, c.StartOperationID, c.ExecID, time.Now())
 	if e != nil {
@@ -495,3 +515,21 @@ func (s *Store) PurgeExecPrivate(ctx context.Context, limit int) (int64, error) 
 	}
 	return result.RowsAffected()
 }
+
+// Caller holds the project execution lock before node/machine locks.
+func execWindowAuthority(ctx context.Context, tx *sql.Tx, c guestexec.Command) error {
+	if c.RequestWindowUnix == 0 {
+		return nil
+	}
+	var floor int64
+	e := tx.QueryRowContext(ctx, `SELECT reject_through_unix FROM exec_request_watermarks WHERE project_id=$1`, c.ProjectID).Scan(&floor)
+	if e != nil {
+		return ErrConflict
+	}
+	if !execidentity.ValidAt(c.RequestWindowUnix, floor, time.Now(), false) {
+		return ErrConflict
+	}
+	return nil
+}
+
+const execWatermarkAdvanceSQL = `INSERT INTO exec_request_watermarks(project_id,reject_through_unix) VALUES($1,GREATEST(0,floor(extract(epoch FROM clock_timestamp()-interval '30 minutes'))::bigint)) ON CONFLICT(project_id) DO UPDATE SET reject_through_unix=GREATEST(exec_request_watermarks.reject_through_unix,EXCLUDED.reject_through_unix) RETURNING reject_through_unix`

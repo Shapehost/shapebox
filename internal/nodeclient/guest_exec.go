@@ -257,7 +257,11 @@ func (c *Client) flushExec(ctx context.Context, s execState) error {
 		return c.saveExec(s)
 	}
 	if s.Result == nil {
-		if !time.Now().Before(s.ExpiresAt) {
+		floor, e := c.execRejectionFloor()
+		if e != nil {
+			return e
+		}
+		if !time.Now().Before(s.ExpiresAt) || (s.Window != 0 && s.Window <= floor) {
 			s.Intent = true
 			r := guestexec.Result{Version: 1, ExecID: s.ID, CommandSHA256: s.Hash, Status: "unknown", ErrorCode: "outcome_unknown", CompletedAt: time.Now().UTC()}
 			s.Result = &r
