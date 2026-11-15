@@ -1,5 +1,6 @@
 """Owned, no-NIC managed checkpoint acceptance through the normal CLI/API."""
 import json
+import os
 import re
 import secrets
 import shutil
@@ -97,9 +98,38 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         check(execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], machine_id=peer_id).strip() == peer_boot, 'Checkpoint changed peer boot')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'], machine_id=peer_id) == peer_markers, 'Checkpoint changed peer disks')
 
+    def runtime_memory(runtime):
+        pid = runtime['pid']
+        proc = Path('/proc') / str(pid)
+        fields = (proc / 'stat').read_text().rsplit(')', 1)[1].split()
+        check(int(fields[19]) == runtime['start_ticks'], 'Memory observation runtime identity changed')
+        lines = (proc / 'cgroup').read_text().splitlines()
+        unified = [line[3:] for line in lines if line.startswith('0::')]
+        check(len(unified) == 1 and unified[0].startswith('/'), 'Missing runtime unified cgroup')
+        path = Path('/sys/fs/cgroup') / unified[0].lstrip('/')
+        info = path.stat()
+        check(info.st_dev == runtime['cgroup_device'] and info.st_ino == runtime['cgroup_inode'], 'Memory observation cgroup changed')
+        values = {name: int((path / name).read_text()) for name in ('memory.current', 'memory.peak')}
+        return dict(pid=pid, start_ticks=runtime['start_ticks'], cgroup_device=info.st_dev, cgroup_inode=info.st_ino, **values)
+
+    def persist_cycles():
+        if not getattr(cycle_strategy, 'collect_historical', False):
+            return
+        path = Path(cycle_strategy.progress_path)
+        temporary = path.with_suffix('.next')
+        with temporary.open('w') as output:
+            json.dump({'managed_checkpoint': progress, 'workload': cycle_strategy.progress}, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+
     before = baseline
     current = first
     for cycle in range(cycle_strategy.cycles if cycle_strategy else 2):
+        cycle_started = time.monotonic()
         progress['stage'] = 'suspend_' + str(cycle + 1)
         key = 'managed-suspend-' + secrets.token_hex(8)
         if cycle_strategy:
@@ -109,6 +139,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             check(cli('suspend', key)['checkpoint']['id'] == admitted['id'], 'Suspend exact-key replay changed identity')
         cid = owned_id(admitted['id'])
         suspended = wait(lambda: checkpoint_state(cid, 'suspended'), 'Managed suspend did not complete', seconds=300)
+        suspended_at = time.monotonic()
         receipt = suspended.get('suspend_receipt') or {}
         check(receipt.get('manifest', {}).get('source', {}).get('guest_boot_id') == before['boot_id'], 'Suspend guest identity mismatch')
         check(exited(receipt['source_exit']['runtime']), 'Source VMM remains alive after suspend')
@@ -127,6 +158,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             ack_loss.interrupt(resumed_admission, wait, request, project)
         resumed = wait(lambda: checkpoint_state(cid, 'running'), 'Managed resume did not complete', seconds=300)
         current = wait(lambda: state('running'), 'Resumed machine not running')
+        resumed_at = time.monotonic()
         check(current['generation'] == first['generation'] + cycle + 1 and current['assignment_id'] != (first if cycle == 0 else progress['cycles'][-1]['machine'])['assignment_id'], 'Resume incarnation did not advance')
         check(resumed['resume_command']['version'] == 5 and resumed['resume_command']['action'] == 'machine.resume', 'Cold fallback used')
         # Allow the restored counter to advance; no process recreation or state write.
@@ -143,6 +175,26 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         before = after
         if cycle_strategy:
             cycle_strategy.after_resume(cycle, current)
+        if getattr(cycle_strategy, 'collect_historical', False):
+            row = progress['cycles'][-1]
+            row['timing_seconds'] = dict(suspend=suspended_at-cycle_started, resume=resumed_at-suspended_at, ready_and_verified=time.monotonic()-cycle_started)
+            row['runtime_memory'] = runtime_memory(resumed['resume_receipt']['runtime'])
+            persist_cycles()
+            if cycle > 0:
+                old_cid = progress['cycles'][-2]['checkpoint_id']
+                key = 'historical-collect-' + secrets.token_hex(8)
+                route = '/v1/projects/' + project + '/checkpoints/' + old_cid + '/collect'
+                code, admission = request(route, {'key': key})
+                check(code == 202, 'Historical checkpoint collection admission failed')
+                code, replay = request(route, {'key': key})
+                check(code == 202 and replay['checkpoint']['collect_command'] == admission['checkpoint']['collect_command'], 'Historical collection replay changed command')
+                collected = wait(lambda: checkpoint_state(old_cid, 'retired'), 'Historical checkpoint collection failed', seconds=300)
+                check(collected.get('collect_receipt', {}).get('artifacts_removed') is True and collected['collect_receipt']['backing_removed'] is True, 'Historical collection lacks typed removal proof')
+                row['previous_collection'] = collected['collect_receipt']
+                sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + old_cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NULL) THEN RAISE EXCEPTION 'historical collection accounting differs'; END IF; END $$")
+                check(state('running')['generation'] == current['generation'], 'Collection changed current runtime generation')
+                check(runtime_memory(resumed['resume_receipt']['runtime'])['pid'] == row['runtime_memory']['pid'], 'Collection changed current runtime')
+            persist_cycles()
     if ack_loss is not None:
         ack_loss.verify_restart_count()
     progress['stage'] = 'stop_and_checkpoint_delete'
