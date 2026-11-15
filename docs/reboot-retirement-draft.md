@@ -1,6 +1,6 @@
 # Reboot retirement implementation draft
 
-This branch implements a first retirement-only path. It is not accepted for the retained lab root and does not provide recovery, restart, deletion, disk release, or registration supersession. Existing applications must remain untouched.
+This branch implements a first retirement-only path. It is not accepted for the retained lab root and does not provide recovery, restart, deletion, disk release, or accepted registration supersession. Existing applications must remain untouched.
 
 ## Authority and state
 
@@ -21,7 +21,7 @@ The helper configuration must explicitly supply `reboot_recovery.state_directory
 5. As a project operator, run `vmctl user reboot-retire` with authenticated client flags, stable `--request`, `--project`, `--machine`, `--registration`, and `--acknowledge-process-loss`.
 6. Run `node-agent reboot-retire --config <original-node-config> --operation <immutable-operation-id>` to obtain authority, invoke the helper and submit its receipt.
 
-These commands describe implemented interfaces, not a record of a completed lab run. Registration exports expire after ten minutes. Fresh grants last at most thirty seconds and never extend beyond registration expiry. Exact control-plane receipt replay is supported. An expired registration or second reboot currently refuses further execution; do not delete registry state or replace authority to work around this restriction.
+These commands describe implemented interfaces, not a record of a completed lab run. Registration exports expire after ten minutes. Fresh grants last at most thirty seconds and never extend beyond registration expiry. Exact control-plane receipt replay is supported. The supersession draft permits a fresh administrator registration and original-node confirmation after expiry or an actual second boot. A new operator request binds the exact prior operation and command hash, increments the epoch, and keeps old command/journal history. The prior operation can no longer obtain grants or complete. A live same-boot registration cannot be replaced merely because helper/profile hashes changed. This path still requires actual validation; never delete registry state to work around refusal.
 
 ## Explicit refusal boundaries
 
@@ -31,7 +31,8 @@ Ownership validation requires all held machines on the exact original generation
 
 - Parent coordinator executed actual PostgreSQL tests at exact `5550215`: `TestRebootRetirementRegistrationFenceComputeOnly` passed in 0.66 seconds and `TestExecRetirementUpgradePreservesVersion44` passed in 0.76 seconds. Persistent log: `~/.local/share/agents-cloud-tools/recovery-pg-5550215.log`.
 - The earlier exact `2a3e808` run failed with missing `node_recovery_registrations` (SQLSTATE 42P01). Migration 47 existed but was absent from the canonical migration plan. The canonical registration and upgrade preservation fix is included in the passing revision; the failed log remains preserved.
-- Later CP changes through `8ce4026` have native integration compilation only. The added two-owner sequencing and unresolved-private-action tests still require actual PostgreSQL execution.
-- Linux ARM64 helper tests were compiled at `87f89e2`; execution remains the coordinator's responsibility. Binary SHA256: `79606a7b8fc522fd77acf7a067962867715a3b1b20801d4c56bac1b5ab8d3703`.
+- Parent coordinator executed actual PostgreSQL at `8ce4026`: all three `TestReboot(Retirement|Registration)` tests passed, including sequential shared-root release and unresolved private exec refusal; package time 3.242 seconds. Log: `~/.local/share/agents-cloud-tools/recovery-pg-8ce4026.log`.
+- Parent coordinator executed actual Linux root tests at `4210681`: all seven selected suites passed, covering durable executor/fence, inventory lock, policy, nonregular journals, exclusive atomic publication, and canonical intent hash. The isolated 512 MiB container had read-only root, no network and `CAP_DAC_READ_SEARCH`; its own container was removed and existing containers preserved. Receipt: `~/.local/share/agents-cloud-reboot-atomic-4210681-rhobzr1h/result.json`. An initial runner failed before tests because its tmpfs was noexec; that failed log remains preserved.
+- Supersession through `12c5f5d` has native compilation and targeted contract-test evidence only. Actual PostgreSQL and Linux execution of expiry/second-boot and predecessor-journal cases are pending. Earlier passes do not validate these later changes.
 
-Still required before acceptance: safe expiry/second-reboot supersession and historical receipt retrieval, complete crash/replay fault matrix, final ordinary-authority audit, transport/CLI validation, actual retained-root timing versus grant lifetime, protected installation configuration, latest-revision review, and a real same-original-NodeID retirement with before/after resource and retained-data evidence. No recovery draft PR has been opened or merged.
+Still required before acceptance: actual expiry/second-reboot supersession validation and historical receipt retrieval, complete crash/replay fault matrix, final ordinary-authority audit, transport/CLI validation, actual retained-root timing versus grant lifetime, protected installation configuration, latest-revision review, and a real same-original-NodeID retirement with before/after resource and retained-data evidence. No recovery draft PR has been opened or merged.
