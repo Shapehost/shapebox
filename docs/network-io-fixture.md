@@ -58,3 +58,7 @@ Root's separate native CLI acceptance at unchanged source `0c8b4e4` passed in 8.
 - The final server journal recorded sequence 20 with its lock inode preserved. All owned processes exited, and the private fixture directory and credential were removed.
 
 This CLI acceptance used local contract mode on one filesystem. It proves graceful endpoint restart/reconnect with the existing client process, not SIGKILL recovery, separate guest disks, guest NIC continuity or public endpoint operation. Injected persistence failures remain separate unit-test evidence. No public endpoint was used; there is no deployed or guest-NIC acceptance claim.
+
+Root also ran the complete `labnetwork` test binary on Linux arm64 in an isolated local Alpine 3 Docker container. The run passed with exit code 0 in 1.388879 s using `--network none`, a read-only root filesystem, one CPU, 256 MiB memory and a 128 MiB tmpfs. All nine pre-existing running container IDs remained unchanged (eight user containers and one previously owned PostgreSQL fixture), and the newly owned test container was removed. This adds Linux contract execution evidence; it does not establish public endpoint, guest NIC, power-loss or physical-disk durability behavior.
+
+Curated raw results and logs are indexed in [the network fixture evidence index](reports/evidence/network-io-fixture/index.json). Source implementation remains `0c8b4e4`; subsequent documentation and evidence commits do not extend the acceptance scope.
