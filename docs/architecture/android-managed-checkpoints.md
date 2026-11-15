@@ -15,6 +15,11 @@ hash advertised by the agent, not the newline-bearing profile file hash. The hos
 2048MiB overhead,12288MiB disk+12288MiB snapshot and2048PID shape. Root/data physical
 sizes remain4GiB/8GiB. The initial external network mode stays isolated/no NIC;
 Android's internal bridge is guest device state, not a host virtual NIC.
+The existing restricted-network flag may enable qualification smoke probes while
+tenant persistent mode remains no-NIC. The established qualification lane may use
+restricted egress only through its unexported lane marker, exact parent ownership
+and derived workspace; a serialized or tenant-supplied restricted profile refuses.
+This preserves existing lane isolation without enabling a tenant Android NIC.
 
 This selects fixed `psi=1` and `/sbin/init` when no initrd is supplied. With a pinned
 bootstrap initrd, `/init ac.boot=normal` remains the entrypoint and the bootstrap
@@ -23,6 +28,14 @@ There are no arbitrary caller-provided kernel arguments. The full profile hash
 binds this choice through workspace ownership and existing qualification evidence;
 adding the profile never qualifies an image by itself. Nil-profile serialization
 and Linux boot arguments remain unchanged.
+
+The managed candidate additionally requires the exact static BusyBox already pinned
+by the Linux builder (`dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14`).
+Persistent Android builds now verify amd64/no-interpreter, required qualification
+applets (including nc), install it at /bin/busybox through Ubuntu usrmerge, and
+include it as an eleventh manifest artifact. Cold acceptance supports this exact
+extension while preserving the original ten-file candidate contract. A new immutable
+candidate is required; the existing328cMHLe image is never modified.
 
 The existing candidate is built and hash-verified but still awaits actual cold
 startup/reopen. Managed readiness cannot be inferred from that build or this boot

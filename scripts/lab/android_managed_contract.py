@@ -64,7 +64,7 @@ def bind_profile(base, *, kernel_path, kernel_sha256, root_path, root_sha256,
             raise ValueError('Noncanonical Android artifact path')
     if len({kernel_path, root_path, data_path}) != 3:
         raise ValueError('Android artifact paths overlap')
-    if base.get('restricted_network') or base.get('persistent_network_mode', '') not in ('', 'isolated_no_nic') or base.get('preview_ports'):
+    if base.get('persistent_network_mode', '') not in ('', 'isolated_no_nic') or base.get('preview_ports'):
         raise ValueError('Managed Android external networking is not qualified')
     result = copy.deepcopy(base)
     result.update(runtime_profile=dict(SHAPE), runtime_profile_sha256=SHAPE_SHA,

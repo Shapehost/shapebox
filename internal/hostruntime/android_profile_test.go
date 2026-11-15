@@ -2,6 +2,9 @@ package hostruntime
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,7 +23,7 @@ func TestAndroidBootProfileBindsArtifactsShapeAndMode(t *testing.T) {
 	for _, mutate := range []func(*Profile){func(p *Profile) { p.RootFS.SHA256 = strings.Repeat("c", 64) }, func(p *Profile) { p.Kernel.SHA256 = strings.Repeat("c", 64) }, func(p *Profile) { p.DataDisk.SHA256 = strings.Repeat("c", 64) }, func(p *Profile) { p.AndroidBoot.GuestProfileSHA256 = strings.Repeat("c", 64) }, func(p *Profile) {
 		p.RuntimeProfile.MemoryMiB = 1024
 		p.RuntimeProfileSHA256 = p.RuntimeProfile.SHA256()
-	}, func(p *Profile) { p.RestrictedNetwork = true }, func(p *Profile) { p.PersistentNetworkMode = "restricted_ipv4_egress" }, func(p *Profile) { p.PreviewPorts = []uint16{8080} }} {
+	}, func(p *Profile) { p.PersistentNetworkMode = "restricted_ipv4_egress" }, func(p *Profile) { p.PreviewPorts = []uint16{8080} }} {
 		q := androidBootFixture()
 		mutate(&q)
 		if validAndroidBootProfile(q) {
@@ -56,5 +59,51 @@ func TestAndroidFixedBootAndLegacyCompatibility(t *testing.T) {
 	copy.AndroidBoot = nil
 	if profileHash(copy) == profileHash(p) {
 		t.Fatal("profile did not bind boot semantics")
+	}
+}
+
+func TestAndroidProductionQualificationLane(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("requires isolated Linux root with protected /run")
+	}
+	workspace, e := os.MkdirTemp("/run", "ac-android-lane-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(workspace)
+	p := androidBootFixture()
+	p.Workspace = workspace
+	p.RestrictedNetwork = true
+	p.PersistentNetworkMode = "isolated_no_nic"
+	if !validAndroidBootProfile(p) || persistentNetworkMode(p) != "isolated_no_nic" {
+		t.Fatal("base tenant NIC changed")
+	}
+	lane, e := laneWorkspace(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !lane.qualificationNetwork || lane.networkWorkspace != workspace || lane.Workspace != filepath.Join(workspace, "qualification") || !validAndroidBootProfile(lane) {
+		t.Fatal("production lane rejected")
+	}
+	if _, e = normalBootSource(lane); e != nil {
+		t.Fatal(e)
+	}
+	forged := lane
+	forged.qualificationNetwork = false
+	if validAndroidBootProfile(forged) {
+		t.Fatal("public restricted profile accepted")
+	}
+	forged = lane
+	forged.networkWorkspace = filepath.Join(workspace, "foreign")
+	if validAndroidBootProfile(forged) {
+		t.Fatal("foreign lane owner accepted")
+	}
+	raw, _ := json.Marshal(lane)
+	var reopened Profile
+	if json.Unmarshal(raw, &reopened) != nil {
+		t.Fatal("decode")
+	}
+	if validAndroidBootProfile(reopened) {
+		t.Fatal("serialized lane recreated private authority")
 	}
 }

@@ -40,6 +40,7 @@ class ResourceContracts(unittest.TestCase):
         for field,value in [('guest_profile_sha256','f'*64),('kernel_sha256','f'*64),('root_path','/candidate/../foreign')]:
             bad=dict(args);bad[field]=value
             with self.assertRaises(ValueError):bind_profile(base,**bad)
-        with self.assertRaises(ValueError):bind_profile(dict(base,restricted_network=True),**args)
+        self.assertTrue(bind_profile(dict(base,restricted_network=True),**args)['restricted_network'])
+        with self.assertRaises(ValueError):bind_profile(dict(base,persistent_network_mode='restricted_ipv4_egress'),**args)
 
 if __name__=='__main__':unittest.main()

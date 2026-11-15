@@ -4,6 +4,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"path/filepath"
 )
 
 const AndroidKernelSHA256 = "19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f"
@@ -30,7 +31,11 @@ func validAndroidBootProfile(p Profile) bool {
 		return true
 	}
 	a := p.AndroidBoot
-	return a.Version == 1 && a.GuestProfileSHA256 == AndroidGuestProfileSHA256() && a.KernelSHA256 == AndroidKernelSHA256 && a.KernelSHA256 == p.Kernel.SHA256 && digestPattern.MatchString(a.RootFSSHA256) && a.RootFSSHA256 == p.RootFS.SHA256 && digestPattern.MatchString(a.DataDiskSHA256) && a.DataDiskSHA256 == p.DataDisk.SHA256 && p.RuntimeProfile != nil && *p.RuntimeProfile == AndroidRuntimeShape() && validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) && !p.RestrictedNetwork && (p.PersistentNetworkMode == "" || p.PersistentNetworkMode == "isolated_no_nic") && len(p.PreviewPorts) == 0
+	networkOK := p.PersistentNetworkMode == "" || p.PersistentNetworkMode == "isolated_no_nic"
+	if p.qualificationNetwork {
+		networkOK = p.PersistentNetworkMode == "restricted_ipv4_egress" && filepath.IsAbs(p.networkWorkspace) && filepath.Clean(p.networkWorkspace) == p.networkWorkspace && p.Workspace == filepath.Join(p.networkWorkspace, "qualification")
+	}
+	return a.Version == 1 && a.GuestProfileSHA256 == AndroidGuestProfileSHA256() && a.KernelSHA256 == AndroidKernelSHA256 && a.KernelSHA256 == p.Kernel.SHA256 && digestPattern.MatchString(a.RootFSSHA256) && a.RootFSSHA256 == p.RootFS.SHA256 && digestPattern.MatchString(a.DataDiskSHA256) && a.DataDiskSHA256 == p.DataDisk.SHA256 && p.RuntimeProfile != nil && *p.RuntimeProfile == AndroidRuntimeShape() && validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) && networkOK && len(p.PreviewPorts) == 0
 }
 func bootPrefix(p Profile) string {
 	prefix := "console=ttyS0 reboot=k panic=1 pci=off"
