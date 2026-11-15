@@ -81,3 +81,42 @@ Preserve failed artifacts and use a fresh output directory for every attempt.
 After a successful first two-cycle gate, the separately tracked 100-cycle run is
 still required for sustained disk/network reliability. Neither a two-cycle proof
 nor previously completed disk-only cycles count as that network reliability run.
+
+### Explicit two-cycle QGA launcher
+
+The reusable controller command is `scripts/lab/checkpoint_network_two_cycle_launcher.py`.
+It takes no shared active-run pointer. Prepare a new delivered source bundle, its
+independently verified `source-sha256.json` digest, a newly qualified network image,
+and a private network config with `closed_gate`; then replace the controller's
+command after `--` with:
+
+```sh
+python3 scripts/lab/checkpoint_network_two_cycle_launcher.py \
+  --parent-ssh-target root@192.168.50.141 \
+  --lab-vm agents-cloud-m0-01 \
+  --lab-vm-uuid 7d884427-4524-4109-a73b-fc847229a72d \
+  --bundle /opt/agents-cloud-lab/NEW_NETWORK_SOURCE_BUNDLE \
+  --source-manifest-sha256 VERIFIED_MANIFEST_SHA256 \
+  --candidate /var/lib/agents-cloud/linux-images/NEW_NETWORK_CANDIDATE \
+  --network-config /opt/agents-cloud-lab/PRIVATE_NETWORK_CONFIG.json \
+  --snapshot-initrd /opt/agents-cloud-lab/snapshot-bin/guest-initramfs-v2.cpio \
+  --state-directory /absolute/new/local-launch-state --timeout 1500
+```
+
+These paths are placeholders requiring root's delivery and review. This command
+starts real work when invoked; do not run it during the existing disk gate.
+Keep the controller timeout above launcher timeout with enough evidence-fetch margin.
+The launcher verifies source inventory before and after execution, checks the five
+binary pins through the private config loader, requires closed-gate configuration,
+and fixes the managed disk+network run at two cycles. Guest stdout/stderr is captured
+locally inside the guest and not relayed; only the successful terminal JSON summary
+is emitted after post-run verification. Owned fixture reports retain diagnostics.
+
+`launch-intent.json` is durable before the single launch attempt. `live-handle.json`
+records the QGA PID and exact VM UUID immediately after acknowledgement.
+`terminal.json` exists only after QGA reports actual process exit. Any observation
+failure writes `observation-failure.json`, exits nonzero, and never restarts or kills
+the guest command. A lost launch acknowledgement is explicitly uncertain even if
+there is no PID file: reconcile the exact VM and lab state before any new attempt.
+An observation timeout retains the handle for manual `guest-exec-status` polling.
+Never treat the initial QGA PID receipt as managed-run completion.
