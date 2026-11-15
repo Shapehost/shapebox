@@ -1,6 +1,7 @@
 package hostruntime
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -52,5 +53,37 @@ func TestRebootRetirementPolicyCannotEnlargeRootAuthority(t *testing.T) {
 	current.Generation = command.Registration.OldGeneration
 	if policy.authorize(command, graph, grant, current, now) == nil {
 		t.Fatal("old boot accepted")
+	}
+}
+
+func TestRebootRetirementSupersessionRequiresExactExpiredOrRebootedPredecessor(t *testing.T) {
+	g, prior, _ := rebootFixture()
+	next := prior
+	next.OperationID = strings.Repeat("9", 32)
+	next.FenceEpoch++
+	next.Predecessor = &RebootRetirementPredecessor{OperationID: prior.OperationID, CommandSHA256: prior.SHA256For(g)}
+	next.Registration.RegistrationID = strings.Repeat("8", 32)
+	next.RegistrationSHA256 = next.Registration.SHA256()
+	if next.Supersedes(prior, g) {
+		t.Fatal("live same-boot predecessor superseded")
+	}
+	next.Registration.CurrentGeneration.HelperSHA256 = strings.Repeat("7", 64)
+	next.Registration.CurrentGenerationSHA256 = next.Registration.CurrentGeneration.hash()
+	next.RegistrationSHA256 = next.Registration.SHA256()
+	if next.Supersedes(prior, g) {
+		t.Fatal("same boot helper drift accepted")
+	}
+	next.Registration.CurrentGeneration = prior.Registration.CurrentGeneration
+	next.Registration.CurrentGenerationSHA256 = prior.Registration.CurrentGenerationSHA256
+	next.Registration.IssuedAt = prior.Registration.ExpiresAt.Add(time.Second)
+	next.Registration.ExpiresAt = next.Registration.IssuedAt.Add(time.Minute)
+	next.IssuedAt = next.Registration.IssuedAt
+	next.RegistrationSHA256 = next.Registration.SHA256()
+	if !next.Supersedes(prior, g) {
+		t.Fatal("expired exact predecessor refused")
+	}
+	next.Predecessor.CommandSHA256 = strings.Repeat("0", 64)
+	if next.Supersedes(prior, g) {
+		t.Fatal("wrong predecessor digest accepted")
 	}
 }
