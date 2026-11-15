@@ -70,7 +70,7 @@ func (s *Store) DisposeCheckpointCold(ctx context.Context, actor, project, machi
 	if e != nil {
 		return empty, false, ErrConflict
 	}
-	if m.CurrentOperationID != r.OperationID || m.DesiredState != "running" || m.ObservedState != "pending" || r.Receipt != nil || r.DisposalCommand != nil || r.LaunchRecoveryCommand != nil || r.SourceCleanupReceipt != nil {
+	if m.CurrentOperationID != r.OperationID || m.DesiredState != "running" || m.ObservedState != "pending" || r.Receipt != nil || r.DisposalCommand != nil || r.LaunchRecoveryCommand != nil || r.ContainedRecoveryCommand != nil || r.SourceCleanupReceipt != nil {
 		return empty, false, ErrConflict
 	}
 	var held bool
@@ -119,7 +119,7 @@ func (s *Store) AuthorizeCheckpointColdDisposal(ctx context.Context, leaf *x509.
 	if e != nil {
 		return empty, e
 	}
-	if r.DisposalCommand == nil || r.DisposalCommand.SHA256() != hash || r.Receipt != nil || r.DisposalReceipt != nil || r.LaunchRecoveryCommand != nil {
+	if r.DisposalCommand == nil || r.DisposalCommand.SHA256() != hash || r.Receipt != nil || r.DisposalReceipt != nil || r.LaunchRecoveryCommand != nil || r.ContainedRecoveryCommand != nil {
 		return empty, ErrConflict
 	}
 	var current, desired string
@@ -154,7 +154,7 @@ func (s *Store) CompleteCheckpointColdDisposal(ctx context.Context, leaf *x509.C
 	if e != nil {
 		return empty, false, e
 	}
-	if r.DisposalCommand == nil || !input.ValidFor(*r.DisposalCommand) || r.Receipt != nil || r.LaunchRecoveryReceipt != nil {
+	if r.DisposalCommand == nil || !input.ValidFor(*r.DisposalCommand) || r.Receipt != nil || r.LaunchRecoveryReceipt != nil || r.ContainedRecoveryReceipt != nil {
 		return empty, false, ErrConflict
 	}
 	if r.DisposalReceipt != nil {
@@ -208,6 +208,15 @@ func (s *Store) CompleteCheckpointColdDisposal(ctx context.Context, leaf *x509.C
 			return empty, false, e
 		}
 		if e = observationEvent(ctx, tx, r.LaunchRecoveryCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
+			return empty, false, e
+		}
+	}
+	if r.ContainedRecoveryCommand != nil {
+		var rev int64
+		if e = tx.QueryRowContext(ctx, `UPDATE operations SET status='failed',revision=revision+1,observed_state=$2 WHERE id=$1 RETURNING revision`, r.ContainedRecoveryCommand.OperationID, string(raw)).Scan(&rev); e != nil {
+			return empty, false, e
+		}
+		if e = observationEvent(ctx, tx, r.ContainedRecoveryCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
 			return empty, false, e
 		}
 	}

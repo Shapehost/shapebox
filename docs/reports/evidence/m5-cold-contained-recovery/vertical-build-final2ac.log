@@ -1,0 +1,22 @@
+verified_source_files 1251
+=== RUN   TestColdContainedExecutableMetadataAndContent
+=== RUN   TestColdContainedExecutableMetadataAndContent/runtime-owner
+=== RUN   TestColdContainedExecutableMetadataAndContent/runtime-owner-0555
+=== RUN   TestColdContainedExecutableMetadataAndContent/foreign-group
+=== RUN   TestColdContainedExecutableMetadataAndContent/writable
+=== RUN   TestColdContainedExecutableMetadataAndContent/changed-content
+--- PASS: TestColdContainedExecutableMetadataAndContent (6.61s)
+    --- PASS: TestColdContainedExecutableMetadataAndContent/runtime-owner (1.54s)
+    --- PASS: TestColdContainedExecutableMetadataAndContent/runtime-owner-0555 (1.28s)
+    --- PASS: TestColdContainedExecutableMetadataAndContent/foreign-group (1.29s)
+    --- PASS: TestColdContainedExecutableMetadataAndContent/writable (1.25s)
+    --- PASS: TestColdContainedExecutableMetadataAndContent/changed-content (1.25s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	7.631s
+current_full_guest_roles_verified
+41e8504f6e58c354ab1866107555076f961931d1ce1d75fd6f73352ba22a6e29  bin/control-plane
+5ed297b6ebbe80a64fca5ba09ec1573c8ba711bb8666ffd75e44faf4cc6d3f49  bin/node-agent
+cafcc89d9fcfe88a55ac7373492917291c47501ae38fd3a4bbb52f6772dbec11  bin/vmctl
+0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce  bin/guest-agent
+verified_unchanged_full_guest_candidate
+

@@ -70,7 +70,7 @@ func (s *Store) RecoverCheckpointColdLaunch(ctx context.Context, actor, project,
 	if e != nil {
 		return empty, false, ErrConflict
 	}
-	if m.CurrentOperationID != r.OperationID || m.DesiredState != "running" || m.ObservedState != "pending" || r.Receipt != nil || r.DisposalReceipt != nil || r.LaunchRecoveryCommand != nil || r.SourceCleanupReceipt != nil {
+	if m.CurrentOperationID != r.OperationID || m.DesiredState != "running" || m.ObservedState != "pending" || r.Receipt != nil || r.DisposalReceipt != nil || r.LaunchRecoveryCommand != nil || r.ContainedRecoveryReceipt != nil || r.SourceCleanupReceipt != nil {
 		return empty, false, ErrConflict
 	}
 	var held bool
@@ -119,7 +119,7 @@ func (s *Store) AuthorizeCheckpointColdLaunchRecovery(ctx context.Context, leaf 
 	if e != nil {
 		return empty, e
 	}
-	if r.LaunchRecoveryCommand == nil || r.LaunchRecoveryCommand.SHA256() != hash || r.Receipt != nil || r.DisposalReceipt != nil || r.LaunchRecoveryReceipt != nil {
+	if r.LaunchRecoveryCommand == nil || r.LaunchRecoveryCommand.SHA256() != hash || r.Receipt != nil || r.DisposalReceipt != nil || r.ContainedRecoveryReceipt != nil || r.LaunchRecoveryReceipt != nil {
 		return empty, ErrConflict
 	}
 	var current, desired string
@@ -154,7 +154,7 @@ func (s *Store) CompleteCheckpointColdLaunchRecovery(ctx context.Context, leaf *
 	if e != nil {
 		return empty, false, e
 	}
-	if r.LaunchRecoveryCommand == nil || !input.ValidFor(*r.LaunchRecoveryCommand) || r.Receipt != nil || r.DisposalReceipt != nil {
+	if r.LaunchRecoveryCommand == nil || !input.ValidFor(*r.LaunchRecoveryCommand) || r.Receipt != nil || r.DisposalReceipt != nil || r.ContainedRecoveryReceipt != nil {
 		return empty, false, ErrConflict
 	}
 	if r.LaunchRecoveryReceipt != nil {
@@ -208,6 +208,15 @@ func (s *Store) CompleteCheckpointColdLaunchRecovery(ctx context.Context, leaf *
 			return empty, false, e
 		}
 		if e = observationEvent(ctx, tx, r.DisposalCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
+			return empty, false, e
+		}
+	}
+	if r.ContainedRecoveryCommand != nil {
+		var rev int64
+		if e = tx.QueryRowContext(ctx, `UPDATE operations SET status='failed',revision=revision+1,observed_state=$2 WHERE id=$1 RETURNING revision`, r.ContainedRecoveryCommand.OperationID, string(raw)).Scan(&rev); e != nil {
+			return empty, false, e
+		}
+		if e = observationEvent(ctx, tx, r.ContainedRecoveryCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
 			return empty, false, e
 		}
 	}

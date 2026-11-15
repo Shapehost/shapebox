@@ -23,7 +23,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -36,7 +36,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "checkpoint-cancel", "checkpoint-cold-recover-uncertain", "checkpoint-cold-dispose", "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
+	case "checkpoint-cancel", "checkpoint-cold-recover-contained", "checkpoint-cold-recover-uncertain", "checkpoint-cold-dispose", "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -51,6 +51,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	project := flags.String("project", "", "project ID")
 	template := flags.String("template", "", "template ID for create")
 	machine := flags.String("machine", "", "machine ID")
+	acknowledgeTermination := flags.Bool("acknowledge-termination", false, "authorize termination only within the exact owned contained launch cgroup")
 	acknowledgeTargetLoss := flags.Bool("acknowledge-target-data-loss", false, "acknowledge deletion of the uncertain cold target disk changes; retained source checkpoint is preserved")
 	acknowledgeLoss := flags.Bool("acknowledge-process-loss", false, "acknowledge that cold recovery loses RAM and running processes")
 	checkpoint := flags.String("checkpoint", "", "checkpoint ID")
@@ -72,7 +73,13 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if (action == "watch" || (action == "exec" && *waitExec)) && (*interval < time.Second || *interval > 30*time.Second) {
 		return errors.New("interval must be 1s..30s")
 	}
-	if *acknowledgeTargetLoss && action != "checkpoint-cold-recover-uncertain" {
+	if *acknowledgeTermination && action != "checkpoint-cold-recover-contained" {
+		return errors.New("termination acknowledgment only applies to contained recovery")
+	}
+	if action == "checkpoint-cold-recover-contained" && (!*acknowledgeTermination || !*acknowledgeTargetLoss) {
+		return errors.New("contained recovery requires --acknowledge-termination and --acknowledge-target-data-loss")
+	}
+	if *acknowledgeTargetLoss && action != "checkpoint-cold-recover-uncertain" && action != "checkpoint-cold-recover-contained" {
 		return errors.New("target data loss acknowledgment only applies to uncertain cold recovery")
 	}
 	if action == "checkpoint-cold-recover-uncertain" && !*acknowledgeTargetLoss {
@@ -220,6 +227,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		if action == "snapshot-recovery" && !*jsonOutput {
 			return printSnapshotRecovery(out, data)
+		}
+		return print(data)
+	case "checkpoint-cold-recover-contained":
+		data, e := c.RecoverContainedColdCheckpoint(ctx, *request, *project, *machine, *acknowledgeTermination, *acknowledgeTargetLoss)
+		if e != nil {
+			return e
 		}
 		return print(data)
 	case "checkpoint-cold-recover-uncertain":

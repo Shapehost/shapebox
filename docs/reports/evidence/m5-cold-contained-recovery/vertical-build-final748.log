@@ -1,0 +1,19 @@
+verified_source_files 1252
+current_full_guest_roles_verified
+41e8504f6e58c354ab1866107555076f961931d1ce1d75fd6f73352ba22a6e29  bin/control-plane
+5ed297b6ebbe80a64fca5ba09ec1573c8ba711bb8666ffd75e44faf4cc6d3f49  bin/node-agent
+5fc76f037a350571cc77d9d7f2a987be37e0caaf5a5c36a720d1380e0a0564a5  bin/vmctl
+0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce  bin/guest-agent
+verified_unchanged_full_guest_candidate
+
+test_before_worker_requires_original_live_leaf_and_dead_helper (test_cold_contained_fault_cleanup.ContainedFaultCleanupTests.test_before_worker_requires_original_live_leaf_and_dead_helper) ... ok
+test_debugger_stop_before_freeze_failure_is_resumed (test_cold_contained_fault_cleanup.ContainedFaultCleanupTests.test_debugger_stop_before_freeze_failure_is_resumed) ... ok
+test_rejected_replacement_never_resumes_or_starts_worker (test_cold_contained_fault_cleanup.ContainedFaultCleanupTests.test_rejected_replacement_never_resumes_or_starts_worker) ... ok
+test_still_traced_helper_is_not_signaled_or_override_removed (test_cold_contained_fault_cleanup.ContainedFaultCleanupTests.test_still_traced_helper_is_not_signaled_or_override_removed) ... ok
+test_substituted_directory_retained_even_with_same_file (test_cold_contained_fault_cleanup.ContainedFaultCleanupTests.test_substituted_directory_retained_even_with_same_file) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.006s
+
+OK
+

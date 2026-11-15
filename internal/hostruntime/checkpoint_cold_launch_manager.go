@@ -87,7 +87,7 @@ func coldLaunchOwnershipBound(workspace, profile string, c CheckpointColdRecover
 	if e = checkpointCleanupInventory(workspace, "persistent", map[string]bool{c.Identity.OperationID + ".intent.json": true, c.Identity.OperationID + ".started.json": true}); e != nil {
 		return empty, launch, e
 	}
-	if e = checkpointCleanupInventory(workspace, "persistent-ownership", map[string]bool{c.Identity.OperationID + ".prepared.json": true, c.Identity.OperationID + ".launched.json": true}); e != nil {
+	if e = checkpointCleanupInventory(workspace, "persistent-ownership", map[string]bool{c.Identity.OperationID + ".prepared.json": true, c.Identity.OperationID + ".launched.json": true, c.Identity.OperationID + ".containment.json": true}); e != nil {
 		return empty, launch, e
 	}
 	return prepared, launch, nil
@@ -124,7 +124,7 @@ func (f *PersistentFleet) recoverCheckpointColdLaunch(ctx context.Context, c Che
 	if e != nil {
 		return z, e
 	}
-	if snapshotHash(g.aborted[c.Cold.Abort.Command.Resume.Identity.OperationID]) != snapshotHash(c.Cold.Abort) || g.coldClaims[c.Cold.Abort.Command.Resume.Identity.OperationID].SHA256() != c.Cold.SHA256() || len(g.coldDisposals) != 0 {
+	if snapshotHash(g.aborted[c.Cold.Abort.Command.Resume.Identity.OperationID]) != snapshotHash(c.Cold.Abort) || g.coldClaims[c.Cold.Abort.Command.Resume.Identity.OperationID].SHA256() != c.Cold.SHA256() || len(g.coldDisposals) != 0 || len(g.coldContainedRecoveries) != 0 {
 		return z, ErrRecoveryRequired
 	}
 	id := c.Cold.Identity.OperationID

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func coldDisposalFleetFixture(t *testing.T) (*PersistentFleet, CheckpointColdDisposalCommand) {
+func coldDisposalFleetFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdDisposalCommand) {
 	t.Helper()
 	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
@@ -25,7 +25,11 @@ func coldDisposalFleetFixture(t *testing.T) (*PersistentFleet, CheckpointColdDis
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	owner := strings.Repeat("a", 32)
-	m, a := prelaunchManagerFixture(t, filepath.Join(dir, owner))
+	requested := []string{filepath.Join(dir, owner)}
+	if len(runtimeIdentity) == 1 && runtimeIdentity[0] {
+		requested = append(requested, "fleet-runtime-identity")
+	}
+	m, a := prelaunchManagerFixture(t, requested...)
 	abort, e := m.abortCheckpoint(context.Background(), a, func(context.Context, Profile) (checkpoint.Compatibility, error) {
 		return a.Resume.CurrentCompatibility, nil
 	})

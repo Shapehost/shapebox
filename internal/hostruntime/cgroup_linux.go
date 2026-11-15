@@ -126,7 +126,10 @@ func checkCgroupControllers(path string) error {
 // PrepareDelegatedCgroups runs before helper handlers start. It moves only this
 // process into its supervisor leaf, never changes ancestors, and never removes
 // or adopts preexisting runtime children. systemd owns the surrounding hierarchy.
-func PrepareDelegatedCgroups(ctx context.Context, p Profile) error {
+func PrepareDelegatedCgroups(ctx context.Context, p Profile, limits ...FleetLimits) error {
+	if len(limits) > 1 {
+		return ErrInvalid
+	}
 	if p.CgroupRoot != DelegatedCgroupRoot {
 		return errors.New("explicit delegated cgroup profile required")
 	}
@@ -162,10 +165,11 @@ func PrepareDelegatedCgroups(ctx context.Context, p Profile) error {
 			return e
 		}
 	}
-	for _, dir := range []string{cgroupParent, persistentCgroup} {
-		if e = emptyCgroup(dir); e != nil {
-			return e
-		}
+	if e = emptyCgroup(cgroupParent); e != nil {
+		return e
+	}
+	if e = persistentStartupCgroup(ctx, p, limits); e != nil {
+		return e
 	}
 	for _, dir := range []string{DelegatedCgroupRoot, supervisor} {
 		raw, e := cgroupRead(filepath.Join(dir, "cgroup.procs"))

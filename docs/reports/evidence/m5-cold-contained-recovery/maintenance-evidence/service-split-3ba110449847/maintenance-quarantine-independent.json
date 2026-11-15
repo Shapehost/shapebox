@@ -1,0 +1,13 @@
+{
+  "time": "2026-11-15T09:55:45.630287+00:00",
+  "boot_id": "21f9e184-bbac-457d-8893-eab53fb82bc2",
+  "installation_absent": true,
+  "retained_work": true,
+  "retained_runtime": true,
+  "both_quarantines_preserved": true,
+  "forwarding": "0",
+  "namespaces": "",
+  "local_store_active": true,
+  "original_result_sha256": "f27d8ef4eb8a9dd9032b07344b353a124f065ac21f95cafa205405f2d3adfe3e",
+  "account_absent": true
+}

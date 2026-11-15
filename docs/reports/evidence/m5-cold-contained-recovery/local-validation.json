@@ -1,0 +1,39 @@
+{
+  "source_cp": "576dbac5a5a27bd02d1770893efe337d54e89ece",
+  "postgres_five_cases": {
+    "command": "go test -race -tags integration ./internal/machines -run ^TestCheckpointColdContainedRecoveryHoldsAndRaces$ -count=1 -v",
+    "passed": true,
+    "package_seconds": 20.427,
+    "test_seconds": 19.02
+  },
+  "http_authority": {
+    "command": "go test -race -tags integration ./internal/httpapi -run ^TestCheckpointColdContainedRecoveryHTTPAuthority$ -count=1 -v",
+    "passed": true,
+    "package_seconds": 2.388,
+    "test_seconds": 0.59
+  },
+  "migration": {
+    "command": "go test -race -tags integration ./migrations -run TestCheckpointColdContainedRecovery -count=1 -v",
+    "passed": true,
+    "package_seconds": 1.802,
+    "test_seconds": 0.41
+  },
+  "fault_cleanup": {
+    "command": "python3 -m unittest discover -s scripts/lab -p 'test_cold_contained*.py' -v",
+    "passed": true,
+    "count": 3,
+    "seconds": 0.003
+  },
+  "debugger_probe": {
+    "passed": true,
+    "path": "/opt/agents-cloud-lab/contained-debug-probe-zc9rBu",
+    "detached_sigstop_before_function_body": true
+  },
+  "initial_linux_build": {
+    "passed": false,
+    "tests_executed": false,
+    "reason": "linker ENOSPC before test execution",
+    "disposable_cache_removed_gib": 3.6,
+    "new_cache": "/var/lib/agents-cloud/build-cache-contained"
+  }
+}

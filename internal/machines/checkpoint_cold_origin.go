@@ -34,7 +34,7 @@ func coldOriginForCommand(ctx context.Context, tx *sql.Tx, c Command) (*hostrunt
 	if err != nil {
 		return nil, err
 	}
-	if row.Receipt == nil || row.SourceCleanupReceipt == nil || row.DisposalReceipt != nil || row.LaunchRecoveryReceipt != nil {
+	if row.Receipt == nil || row.SourceCleanupReceipt == nil || row.DisposalReceipt != nil || row.LaunchRecoveryReceipt != nil || row.ContainedRecoveryReceipt != nil {
 		return nil, ErrConflict
 	}
 	r, cleanup := *row.Receipt, *row.SourceCleanupReceipt

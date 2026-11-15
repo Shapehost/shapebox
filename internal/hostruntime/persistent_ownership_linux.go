@@ -301,3 +301,34 @@ func (s *persistentSession) ownershipNetworkClaim() (string, error) {
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
 }
+
+func (s *persistentSession) recordContainment(cgroupFD *os.File) error {
+	if s.command == nil || s.command.SysProcAttr == nil || cgroupFD == nil || !s.command.SysProcAttr.UseCgroupFD || s.command.SysProcAttr.CgroupFD != int(cgroupFD.Fd()) || s.command.Process != nil {
+		return ErrRecoveryRequired
+	}
+	obj, _, e := ownershipObjectFD(int(cgroupFD.Fd()))
+	if e != nil || obj != s.ownership.Cgroup {
+		return ErrRecoveryRequired
+	}
+	if e = containedLeaf(int(cgroupFD.Fd()), obj); e != nil {
+		return e
+	}
+	if e = recoveryEmptyCgroup(cgroupFD); e != nil {
+		return e
+	}
+	hash, e := s.ownership.SHA256()
+	if e != nil {
+		return e
+	}
+	a := PersistentContainment{Version: 1, OperationID: s.id, CommandSHA256: s.ownership.CommandSHA256, PreparedSHA256: hash, HostBootID: s.ownership.BootID, Helper: s.ownership.Helper, Cgroup: obj, Policy: "atomic-cgroupfd-v1", RecordedAt: time.Now().UTC()}
+	if !a.ValidFor(s.ownership) {
+		return ErrRecoveryRequired
+	}
+	work, dir, e := ownershipDir(s.p.Workspace, false)
+	if e != nil {
+		return e
+	}
+	defer work.Close()
+	defer dir.Close()
+	return ownershipWrite(dir, s.id+".containment.json", a)
+}

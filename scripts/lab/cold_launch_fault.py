@@ -130,14 +130,6 @@ class LaunchedOwnerFault:
     def resume_worker(self):
         # Requires/After may stop the node with the helper. A dead pidfd names
         # only the old incarnation; it never authorizes signaling a reused PID.
-        if wait_pidfd(self.node.fd, 0):
-            self.node.stopped = False
-        else:
-            try:
-                self.node.resume()
-            except ProcessLookupError:
-                check(wait_pidfd(self.node.fd, 1), 'Node signal failed without exit proof')
-                self.node.stopped = False
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             pid = int(call('systemctl', 'show', 'agents-cloud-helper.service', '--property=MainPID', '--value').strip())
@@ -147,6 +139,17 @@ class LaunchedOwnerFault:
         else:
             raise RuntimeError('Owned replacement helper did not appear')
         check(all(file_pin(p)==pin for p,pin in self.unit_pins.items()), 'Service changed during helper restart')
+        verify = getattr(self, 'verify_replacement_before_worker', None)
+        if verify is not None:
+            verify(pid)
+        if wait_pidfd(self.node.fd, 0):
+            self.node.stopped = False
+        else:
+            try:
+                self.node.resume()
+            except ProcessLookupError:
+                check(wait_pidfd(self.node.fd, 1), 'Node signal failed without exit proof')
+                self.node.stopped = False
         call('systemctl', 'start', 'agents-cloud-node.service')
         self.wait_worker()
 

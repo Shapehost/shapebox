@@ -124,7 +124,7 @@ func (f *PersistentFleet) disposeCheckpointCold(ctx context.Context, c Checkpoin
 		return z, e
 	}
 	a, ok := g.aborted[c.Cold.Abort.Command.Resume.Identity.OperationID]
-	if !ok || snapshotHash(a) != snapshotHash(c.Cold.Abort) || len(g.coldCompleted) != 0 {
+	if !ok || snapshotHash(a) != snapshotHash(c.Cold.Abort) || len(g.coldCompleted) != 0 || len(g.coldContainedRecoveries) != 0 {
 		return z, ErrRecoveryRequired
 	}
 	if claim, ok := g.coldClaims[a.Command.Resume.Identity.OperationID]; ok && claim.SHA256() != c.Cold.SHA256() {

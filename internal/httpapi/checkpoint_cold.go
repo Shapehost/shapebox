@@ -7,6 +7,27 @@ import (
 )
 
 func (h *Handler) checkpointColdRequest(w http.ResponseWriter, r *http.Request, actor, project, machine string) bool {
+	if strings.HasSuffix(r.URL.Path, "/checkpoint-cold-recover-contained") {
+		if r.Method != http.MethodPost {
+			failure(w, 405, "method_not_allowed")
+			return true
+		}
+		var in struct {
+			Key         string `json:"key"`
+			Terminate   bool   `json:"acknowledge_termination"`
+			Acknowledge bool   `json:"acknowledge_target_data_loss"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RecoverCheckpointColdContained(r.Context(), actor, project, machine, in.Key, in.Acknowledge, in.Terminate)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
+		}
+		return true
+	}
 	if strings.HasSuffix(r.URL.Path, "/checkpoint-cold-recover-uncertain") {
 		if r.Method != http.MethodPost {
 			failure(w, 405, "method_not_allowed")
@@ -88,7 +109,7 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 		} else {
 			writeJSON(w, 200, map[string]any{"cold_recovery": v})
 		}
-	case "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-authorize":
+	case "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-authorize":
 		var in struct {
 			OperationID string `json:"operation_id"`
 			Hash        string `json:"command_sha256"`
@@ -102,6 +123,9 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 		}
 		if strings.HasSuffix(r.URL.Path, "cold-launch-recovery-authorize") {
 			authorize = h.machines.AuthorizeCheckpointColdLaunchRecovery
+		}
+		if strings.HasSuffix(r.URL.Path, "cold-contained-recovery-authorize") {
+			authorize = h.machines.AuthorizeCheckpointColdContainedRecovery
 		}
 		g, e := authorize(r.Context(), leaf, in.OperationID, in.Hash)
 		if e != nil {
@@ -126,6 +150,17 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 			return true
 		}
 		v, replay, e := h.machines.CompleteCheckpointColdDisposal(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"cold_recovery": v, "replayed": replay})
+		}
+	case "/v1/nodes/checkpoints/cold-contained-recovery-complete":
+		var in hostruntime.CheckpointColdContainedRecoveryResult
+		if !decodeCheckpointCleanup(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompleteCheckpointColdContainedRecovery(r.Context(), leaf, in)
 		if e != nil {
 			machineError(w, e)
 		} else {

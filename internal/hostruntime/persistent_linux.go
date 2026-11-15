@@ -105,6 +105,12 @@ func startPersistentSessionMode(ctx context.Context, p Profile, id, commandSHA s
 	return startPersistentSessionBoot(ctx, p, id, commandSHA, prepared, nil)
 }
 func startPersistentSessionBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest) (result persistentBackend, err error) {
+	return startPersistentSessionContainedBoot(ctx, p, id, commandSHA, prepared, restore, false)
+}
+func startContainedPreparedPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
+	return startPersistentSessionContainedBoot(ctx, p, id, commandSHA, true, nil, true)
+}
+func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool) (result persistentBackend, err error) {
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
@@ -223,6 +229,12 @@ func startPersistentSessionBoot(ctx context.Context, p Profile, id, commandSHA s
 	if e = s.prepareOwnership(commandSHA, cgFile); e != nil {
 		cgFile.Close()
 		return nil, e
+	}
+	if containment {
+		if e = s.recordContainment(cgFile); e != nil {
+			cgFile.Close()
+			return nil, e
+		}
 	}
 	e = s.command.Start()
 	cgFile.Close()
