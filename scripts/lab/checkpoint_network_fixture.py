@@ -122,6 +122,8 @@ def validate_network_restore(source, receipt):
 # Exact source-defined CLI errors only. Unknown text, paths, credentials and
 # arbitrary server error strings never enter the public diagnostic record.
 UPLOAD_ERRORS = {
+    b'API request rejected: not_found': 'api_not_found',
+    b'API request rejected: forbidden': 'api_forbidden',
     b'API request rejected: file_stream_unavailable': 'file_stream_unavailable',
     b'API request rejected: file_stream_capacity': 'file_stream_capacity',
     b'API request rejected: conflict': 'api_conflict',
@@ -258,6 +260,8 @@ class NetworkCheckpointCycles:
         check(profile == dict(version=1, interface='eth0', capability='network-rebind-v1', dns='1.1.1.1',
                               ipv6_disabled=True, initial_rebind_sequence=0), 'Guest network profile differs')
         self.execute(['/bin/sh', '-c', "set -eu; test ! -L /etc/resolv.conf; test \"$(stat -c '%u:%g:%a:%h' /etc/resolv.conf)\" = 0:0:644:1; test \"$(cat /etc/resolv.conf)\" = 'nameserver 1.1.1.1'; test \"$(cat /proc/sys/net/ipv6/conf/eth0/disable_ipv6)\" = 1; /usr/sbin/ip -V >/dev/null; /usr/sbin/sysctl -V >/dev/null; systemctl show guest-agent -p ExecStart --value | grep -q -- --firecracker-network-rebind; for u in systemd-networkd.service systemd-resolved.service NetworkManager.service; do test \"$(systemctl is-enabled \"$u\" 2>/dev/null || :)\" = masked; done"])
+        self.execute(['/bin/sh', '-c', 'set -eu; systemctl is-active --quiet guest-file-stream.service; systemctl show guest-file-stream.service -p ExecStart --value | grep -q -- --file-stream'])
+        self.progress['guest_file_stream_ready'] = True
         free=self.execute(['/bin/df','-B1','--output=avail','/','/data']).splitlines()
         check(len(free)==3 and all(value.strip().isdigit() for value in free[1:]),'Cannot verify ledger disk headroom')
         available=[int(value.strip()) for value in free[1:]]

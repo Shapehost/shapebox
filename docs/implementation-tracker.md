@@ -591,3 +591,7 @@ remain open; the frozen disk-only run is independent.
 ### Current cleanup scheduling fix — in progress
 
 [Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests passed; final PostgreSQL validation and review remain pending.
+
+### Network upload CP broker follow-up (2026-11-15)
+
+The `81aa065` run `service-split-35b06833c1b9` failed its first authenticated upload with sanitized exit 1 / stdout 0 / stderr 32 / unclassified category. Cleanup succeeded and gate archive correctly reported `not_reached`; parent containers, services, firewall and VM UUID matched. Root separately verified owned install paths/units and VMM processes absent. Source diagnosis found the CP relay flag still omitted network mode although the node relay was enabled. Shared CP/node capability selection, actual launch-argv regression, exact admission-error categories and guest stream-service readiness check are prepared; 56 network and 11 gate tests pass. See [the preserved evidence and source diagnosis](reports/network-upload-failure-2026-11-15.md). Network acceptance remains failed; no blind retry.

@@ -25,9 +25,17 @@ BIN = BASE / 'service-split-bin'
 REPORTS = Path('/var/lib/agents-cloud/reports')
 
 
+def file_stream_enabled(options):
+    return any(getattr(options, name, False) for name in ('file_stream','browser_file_stream','checkpoint_file_io','checkpoint_network'))
+
+
+def file_transfer_control_plane_flags(options):
+    return ['--file-stream-relay'] if file_stream_enabled(options) else []
+
+
 def file_transfer_node_flags(options):
     flags = {}
-    if any(getattr(options, name, False) for name in ('file_stream','browser_file_stream','checkpoint_file_io','checkpoint_network')):
+    if file_stream_enabled(options):
         flags['file_stream_relay'] = True
     if getattr(options, 'checkpoint_network', False):
         flags['file_reconciliation'] = True
@@ -573,7 +581,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if options.desktop_candidate else [])+(['--file-stream-relay'] if options.file_stream or options.browser_file_stream or options.checkpoint_file_io else []),
+        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if options.desktop_candidate else [])+file_transfer_control_plane_flags(options),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
