@@ -29,7 +29,19 @@ func nodeCheckpointFixture() (hostruntime.SuspendCommand, hostruntime.SuspendRes
 	return c, r
 }
 func TestCheckpointLostCompletionReopensWithoutAuthorityOrMutation(t *testing.T) {
+	testCheckpointLostCompletion(t, false)
+}
+func TestCheckpointColdOriginLostCompletion(t *testing.T) { testCheckpointLostCompletion(t, true) }
+func testCheckpointLostCompletion(t *testing.T, cold bool) {
 	command, result := nodeCheckpointFixture()
+	if cold {
+		h := strings.Repeat("a", 64)
+		command.ColdOrigin = &hostruntime.CheckpointColdOrigin{Version: 1, ColdOperationID: command.Source.DiskOwnerOperationID, ColdCommandSHA256: h, ColdMachineCommandSHA256: h, ColdResultSHA256: h, ColdGeneration: 3, TargetProfileSHA256: command.Source.ProfileSHA256, SourceDiskOwnerOperationID: strings.Repeat("e", 32), SourceCleanupOperationID: strings.Repeat("f", 32), SourceCleanupSHA256: h}
+		command.Source.Generation = 4
+		result.Command = command
+		result.Manifest.Source = command.ManifestSource()
+	}
+
 	if !result.ValidFor(command) {
 		t.Fatal("invalid fixture")
 	}

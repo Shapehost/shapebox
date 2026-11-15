@@ -572,11 +572,11 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 		}
 
 	case "discovery":
-		if o.Discovery.SHA256() != s.SHA256 || o.SuspendCommand == nil || !o.SuspendCommand.Valid() || o.SuspendCommand.CheckpointID != s.CheckpointID || o.SuspendCommand.Source != s.Discovery.Source || o.SuspendCommand.Resources != s.Discovery.Resources || o.SuspendCommand.Compatibility != s.DiscoveryResult.Compatibility {
+		if o.Discovery.SHA256() != s.SHA256 || o.SuspendCommand == nil || !o.SuspendCommand.Valid() || o.SuspendCommand.CheckpointID != s.CheckpointID || o.SuspendCommand.Source != s.Discovery.Source || o.SuspendCommand.Resources != s.Discovery.Resources || o.SuspendCommand.Compatibility != s.DiscoveryResult.Compatibility || !sameCheckpointJSON(o.SuspendCommand.ColdOrigin, s.Discovery.ColdOrigin) {
 			return errors.New("checkpoint discovery completion")
 		}
 	case "suspend":
-		if o.SuspendReceipt == nil || *o.SuspendReceipt != *s.SuspendResult {
+		if o.SuspendReceipt == nil || !sameCheckpointJSON(o.SuspendReceipt, s.SuspendResult) {
 			return errors.New("checkpoint suspend completion")
 		}
 	case "resume":

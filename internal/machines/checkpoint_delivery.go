@@ -107,7 +107,7 @@ func (s *Store) CompleteCheckpointDiscovery(ctx context.Context, leaf *x509.Cert
 			return empty, false, e
 		}
 		var old hostruntime.CheckpointDiscoveryResult
-		if json.Unmarshal(previous, &old) != nil || old != input {
+		if json.Unmarshal(previous, &old) != nil || !sameCheckpointJSON(old, input) {
 			return empty, false, ErrConflict
 		}
 		return r, true, tx.Commit()
@@ -126,7 +126,7 @@ func (s *Store) CompleteCheckpointDiscovery(ctx context.Context, leaf *x509.Cert
 	if !now.Before(r.Discovery.ExpiresAt) || input.ObservedAt.After(now.Add(5*time.Second)) {
 		return empty, false, ErrConflict
 	}
-	c := hostruntime.SuspendCommand{Version: 1, CheckpointID: r.ID, Source: r.Discovery.Source, Resources: r.Discovery.Resources, Compatibility: input.Compatibility, IssuedAt: now}
+	c := hostruntime.SuspendCommand{ColdOrigin: r.Discovery.ColdOrigin, Version: 1, CheckpointID: r.ID, Source: r.Discovery.Source, Resources: r.Discovery.Resources, Compatibility: input.Compatibility, IssuedAt: now}
 	if !c.Valid() {
 		return empty, false, ErrInvalid
 	}
@@ -188,7 +188,7 @@ func (s *Store) CompleteSuspend(ctx context.Context, leaf *x509.Certificate, inp
 		return empty, false, ErrConflict
 	}
 	if r.SuspendReceipt != nil {
-		if *r.SuspendReceipt != input {
+		if !sameCheckpointJSON(r.SuspendReceipt, input) {
 			return empty, false, ErrConflict
 		}
 		return r, true, tx.Commit()

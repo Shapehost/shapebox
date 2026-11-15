@@ -56,6 +56,7 @@ type Template struct {
 }
 type Machine struct {
 	ColdPending          bool       `json:"cold_pending"`
+	CheckpointHeld       bool       `json:"checkpoint_held"`
 	ColdRecovered        bool       `json:"cold_recovered"`
 	ColdSourceHeld       bool       `json:"cold_source_held"`
 	LifecycleOperationID string     `json:"lifecycle_operation_id,omitempty"`

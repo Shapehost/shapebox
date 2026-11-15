@@ -277,6 +277,10 @@ func runtimeProfileMatches(t TemplateSpec, s hostruntime.PersistentStatus) bool 
 // Checkpoint resumes explicitly bind the effective manifest shape. Other command
 // versions retain their original omitted-versus-explicit profile semantics.
 func commandRuntimeProfileMatches(c Command, s hostruntime.PersistentStatus) bool {
+	if c.ColdOrigin != nil {
+		shape := c.Template.EffectiveRuntimeProfile()
+		return s.ProfileSHA256 == c.ColdOrigin.TargetProfileSHA256 && s.RuntimeProfile != nil && *s.RuntimeProfile == shape && s.RuntimeProfileSHA256 == shape.SHA256()
+	}
 	if c.Version == 6 {
 		return c.CheckpointColdRecovery != nil && s.RuntimeProfile != nil && *s.RuntimeProfile == c.CheckpointColdRecovery.Abort.Command.Resume.Manifest.Resources && s.RuntimeProfileSHA256 == c.CheckpointColdRecovery.Abort.Command.Resume.Manifest.Source.RuntimeProfileSHA256
 	}

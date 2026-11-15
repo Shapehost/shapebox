@@ -29,21 +29,21 @@ func warmCleanupResumeAttempt(t *testing.T, s *Store, ctx context.Context, cert 
 	d := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: r.Discovery, RequestSHA256: r.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: r.Discovery.Source.ProfileSHA256, GuestBootID: r.Discovery.Source.GuestBootID, ObservedAt: r.Discovery.IssuedAt}
 	r, _, e = s.CompleteCheckpointDiscovery(ctx, cert, d)
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("discovery complete", key, e)
 	}
 	sc := *r.SuspendCommand
 	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
 	suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: sc.IssuedAt}, CompletedAt: sc.IssuedAt}
 	if _, _, e = s.CompleteSuspend(ctx, cert, suspended); e != nil {
-		t.Fatal(e)
+		t.Fatal("suspend complete", key, e)
 	}
 	r, _, e = s.Resume(ctx, "operator", execProject, current.MachineID, key)
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("resume admission", key, e)
 	}
 	current = *r.ResumeCommand
 	if _, e = s.AuthorizeResume(ctx, cert, r.ID, current.SHA256()); e != nil {
-		t.Fatal(e)
+		t.Fatal("resume authorize", key, e)
 	}
 	rc := *current.CheckpointResume
 	report := runtimeReport(current, "running", true)
