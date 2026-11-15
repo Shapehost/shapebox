@@ -1,0 +1,44 @@
+{
+  "source_commit": "e7f8e1fbbcdae00c7c96b23a8f10daecf45b28fe",
+  "checks": [
+    {
+      "command": "go test -race ./internal/hostruntime ./internal/localhelper ./internal/serviceinstall -run 'ColdOrigin|Restart|CheckpointDiscovery|Suspend' -count=1",
+      "result": "passed",
+      "packages": {
+        "hostruntime": "3.585s",
+        "localhelper": "1.380s",
+        "serviceinstall": "1.650s [no tests to run]"
+      }
+    },
+    {
+      "command": "go vet ./internal/hostruntime ./internal/localhelper ./internal/serviceinstall",
+      "result": "passed"
+    },
+    {
+      "command": "GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./internal/hostruntime -c -o /tmp/cold-lifecycle-hostruntime.test",
+      "result": "passed cross-compilation only"
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    },
+    {
+      "command": "go test -race ./internal/localhelper -run 'TestRuntimeColdOriginRestartPreservesEffectiveProfile|TestRuntimeRestartDispatch' -count=1",
+      "result": "passed 1.406s"
+    },
+    {
+      "command": "go vet ./internal/hostruntime ./internal/localhelper",
+      "result": "passed after followup"
+    },
+    {
+      "command": "GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./internal/hostruntime -c -o /tmp/cold-lifecycle-hostruntime.test",
+      "result": "passed after followup; cross-compilation only"
+    }
+  ],
+  "limits": [
+    "Native macOS does not compile or execute checkpoint_cold_origin_linux_test.go.",
+    "New Linux root filesystem tests remain pending actual Linux execution.",
+    "This JSON transcribes observed tool outputs; no raw output log was captured."
+  ],
+  "followup_commit": "83f930191030f89dca470be08db84568298d3dd9"
+}

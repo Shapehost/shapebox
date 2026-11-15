@@ -1,0 +1,6 @@
+{
+  "initial_commit": "83f930191030f89dca470be08db84568298d3dd9",
+  "final_commit": "52fd13e4b8f78cd32cfe2fbab21e97837e03a6f1",
+  "only_changed_file": "internal/hostruntime/checkpoint_cold_origin_linux_test.go",
+  "product_and_harness_unchanged": true
+}

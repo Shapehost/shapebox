@@ -1,0 +1,3 @@
+testing: warning: no tests to run
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	1.331s [no tests to run]

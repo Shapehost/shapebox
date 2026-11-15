@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "scope": "native source checks only; no installed runtime claim",
+  "cp_commit": "737eadbc569725550f20a35df4df728c141b8f26",
+  "checks": [
+    {
+      "command": "go test -race ./internal/nodeclient ./internal/machines -run TestCheckpointColdOriginLostCompletion|TestCheckpointLostCompletionReopensWithoutAuthorityOrMutation|TestColdOrigin|TestCheckpointMachineCommand -count=1",
+      "result": "passed",
+      "package_seconds": {
+        "internal/nodeclient": 1.597,
+        "internal/machines": 1.636
+      }
+    },
+    {
+      "command": "go vet ./internal/machines ./internal/nodeclient ./internal/httpapi",
+      "result": "passed"
+    },
+    {
+      "command": "node --test internal/httpapi/assets_test.mjs",
+      "result": "passed",
+      "tests": 42,
+      "duration_ms": 69.63075,
+      "output": "cp-assets-tests.log"
+    },
+    {
+      "command": "go test -tags integration ./internal/machines -run ^$",
+      "result": "compile only; no tests run"
+    }
+  ],
+  "prior_failures": [
+    {
+      "test": "TestColdOriginRestartCommandBinding",
+      "reason": "Synthetic successor reused cold owner operation ID; corrected fixture to distinct operation, no product relaxation."
+    }
+  ],
+  "postgres_results": "Parent-owned separate actual PostgreSQL logs preserve initial product profile/JSON pointer failures and negative/stop fixture sequencing failures."
+}

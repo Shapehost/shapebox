@@ -1,0 +1,6 @@
+=== RUN   TestCheckpointColdOwnerLifecycle
+    checkpoint_cold_integration_test.go:171: machine request conflict
+--- FAIL: TestCheckpointColdOwnerLifecycle (4.06s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	4.463s
+FAIL
