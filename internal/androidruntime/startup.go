@@ -27,19 +27,29 @@ type container struct {
 	ID     string `json:"Id"`
 	Image  string
 	Config struct {
-		Image string
-		Cmd   []string
+		Image            string
+		Cmd              []string
+		Env              []string
+		Entrypoint       []string
+		User, WorkingDir string
 	}
 	State struct {
 		Running bool
 		Pid     int
 	}
 	HostConfig struct {
-		Privileged     bool
-		NetworkMode    string
-		ReadonlyRootfs bool
-		RestartPolicy  struct{ Name string }
-		PortBindings   map[string][]struct {
+		Binds, CapAdd, CapDrop, SecurityOpt, ExtraHosts, Dns, DnsSearch, GroupAdd []string
+		Devices                                                                   []json.RawMessage
+		DeviceRequests                                                            []json.RawMessage
+		Tmpfs                                                                     map[string]string
+		Sysctls                                                                   map[string]string
+		PidMode, IpcMode, UTSMode                                                 string
+		PublishAllPorts                                                           bool
+		Privileged                                                                bool
+		NetworkMode                                                               string
+		ReadonlyRootfs                                                            bool
+		RestartPolicy                                                             struct{ Name string }
+		PortBindings                                                              map[string][]struct {
 			HostIP   string `json:"HostIp"`
 			HostPort string
 		}
@@ -48,13 +58,24 @@ type container struct {
 			Config map[string]string
 		}
 	}
-	Mounts []struct {
-		Type, Source, Destination string
-		RW                        bool
+	NetworkSettings struct{ Networks map[string]json.RawMessage }
+	Mounts          []struct {
+		Type, Source, Destination, Propagation string
+		RW                                     bool
 	}
 }
 
 func validContainer(c container) bool {
+	h := c.HostConfig
+	if len(h.Binds)+len(h.CapAdd)+len(h.CapDrop)+len(h.SecurityOpt)+len(h.ExtraHosts)+len(h.Dns)+len(h.DnsSearch)+len(h.GroupAdd)+len(h.Devices)+len(h.DeviceRequests)+len(h.Tmpfs)+len(h.Sysctls) > 0 || h.PublishAllPorts || h.PidMode != "" || h.UTSMode != "" || (h.IpcMode != "" && h.IpcMode != "private") {
+		return false
+	}
+	if len(c.NetworkSettings.Networks) != 1 {
+		return false
+	}
+	if _, ok := c.NetworkSettings.Networks["bridge"]; !ok {
+		return false
+	}
 	if _, e := hex.DecodeString(c.ID); e != nil || strings.ToLower(c.ID) != c.ID {
 		return false
 	}
@@ -66,7 +87,7 @@ func validContainer(c container) bool {
 		return false
 	}
 	m := c.Mounts[0]
-	if m.Type != "bind" || m.Source != "/data/android" || m.Destination != "/data" || !m.RW {
+	if m.Type != "bind" || m.Source != "/data/android" || m.Destination != "/data" || m.Propagation != "rprivate" || !m.RW {
 		return false
 	}
 	return c.HostConfig.LogConfig.Type == "local" && reflect.DeepEqual(c.HostConfig.LogConfig.Config, map[string]string{"max-size": "8m", "max-file": "2"})
@@ -123,8 +144,15 @@ func Start(ctx context.Context, r Runner) error {
 			return ErrUnconfirmed
 		}
 	}
-	image, e := r.Run(ctx, "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}", ImageID)
-	if e != nil || strings.TrimSpace(string(image)) != ImageID {
+	image, e := r.Run(ctx, "/usr/bin/docker", "image", "inspect", ImageID)
+	var imagesConfig []struct {
+		ID     string `json:"Id"`
+		Config struct {
+			Env, Entrypoint  []string
+			User, WorkingDir string
+		}
+	}
+	if e != nil || json.Unmarshal(image, &imagesConfig) != nil || len(imagesConfig) != 1 || imagesConfig[0].ID != ImageID {
 		return ErrUnconfirmed
 	}
 	ids, e := r.Run(ctx, "/usr/bin/docker", "ps", "--all", "--no-trunc", "--filter", "name=^/"+Container+"$", "--format", "{{.ID}}")
@@ -142,13 +170,20 @@ func Start(ctx context.Context, r Runner) error {
 	if e != nil {
 		return e
 	}
+	imageConfig := imagesConfig[0].Config
+	matchesImage := func(c container) bool {
+		return reflect.DeepEqual(c.Config.Env, imageConfig.Env) && reflect.DeepEqual(c.Config.Entrypoint, imageConfig.Entrypoint) && c.Config.User == imageConfig.User && c.Config.WorkingDir == imageConfig.WorkingDir
+	}
+	if !matchesImage(c) {
+		return ErrUnconfirmed
+	}
 	if !c.State.Running {
 		if _, e = r.Run(ctx, "/usr/bin/docker", "start", c.ID); e != nil {
 			return ErrUnconfirmed
 		}
 	}
 	after, e := inspect(ctx, r)
-	if e != nil || after.ID != c.ID || !after.State.Running || after.State.Pid <= 1 {
+	if e != nil || after.ID != c.ID || !matchesImage(after) || !after.State.Running || after.State.Pid <= 1 {
 		return ErrUnconfirmed
 	}
 	return nil

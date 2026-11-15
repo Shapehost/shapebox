@@ -19,6 +19,7 @@ type fakeRunner struct {
 func fixedContainer() container {
 	var c container
 	c.ID = strings.Repeat("a", 64)
+	c.NetworkSettings.Networks = map[string]json.RawMessage{"bridge": json.RawMessage(`{}`)}
 	c.Image = ImageID
 	c.Config.Image = ImageID
 	c.Config.Cmd = append([]string(nil), bootArgs...)
@@ -28,7 +29,7 @@ func fixedContainer() container {
 	c.HostConfig.LogConfig.Type = "local"
 	c.HostConfig.LogConfig.Config = map[string]string{"max-size": "8m", "max-file": "2"}
 	json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.HostConfig.PortBindings)
-	json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","RW":true}]`), &c.Mounts)
+	json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","Propagation":"rprivate","RW":true}]`), &c.Mounts)
 	return c
 }
 func (f *fakeRunner) VerifyStorage() error {
@@ -57,7 +58,7 @@ func (f *fakeRunner) Run(_ context.Context, bin string, args ...string) ([]byte,
 			}
 			return nil, nil
 		}
-		return []byte(ImageID), nil
+		return json.Marshal([]map[string]any{{"Id": ImageID, "Config": map[string]any{}}})
 	case "load":
 		f.image = true
 	case "ps":
@@ -122,7 +123,7 @@ func TestUncertainCreateAndStartReplayExactContainer(t *testing.T) {
 	}
 }
 func TestForeignContainerNeverRepaired(t *testing.T) {
-	for name, mutate := range map[string]func(*container){"image": func(c *container) { c.Image = "foreign" }, "host-network": func(c *container) { c.HostConfig.NetworkMode = "host" }, "public-adb": func(c *container) {
+	for name, mutate := range map[string]func(*container){"device": func(c *container) { c.HostConfig.Devices = []json.RawMessage{json.RawMessage(`{}`)} }, "security": func(c *container) { c.HostConfig.SecurityOpt = []string{"unconfined"} }, "extra-network": func(c *container) { c.NetworkSettings.Networks["foreign"] = json.RawMessage(`{}`) }, "env": func(c *container) { c.Config.Env = []string{"FOREIGN=1"} }, "image": func(c *container) { c.Image = "foreign" }, "host-network": func(c *container) { c.HostConfig.NetworkMode = "host" }, "public-adb": func(c *container) {
 		p := c.HostConfig.PortBindings["5555/tcp"]
 		p[0].HostIP = "0.0.0.0"
 		c.HostConfig.PortBindings["5555/tcp"] = p
