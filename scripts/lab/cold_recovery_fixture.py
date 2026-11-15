@@ -27,29 +27,7 @@ class ColdRecovery:
         check(execute(['/bin/cat', '/run/ac-cold-volatile']) == self.token, 'Cold source volatile marker missing')
         self.progress.update(completed=False, stage='source_prepared', transient_unit=self.unit, volatile_marker_present=True)
 
-    def finish(self, *, execute, request, wait, state, roots, endpoint, project, first, vmctl, common, sql, checkpoint_id, abort_receipt, source_workspace, source_pins, source_ownership, failed_machine, before_boot):
-        mid = owned_id(first['id'])
-        cid = owned_id(checkpoint_id)
-        route = endpoint + '/' + mid + '/checkpoint-cold-recover'
-        checkpoint_route = '/v1/projects/' + project + '/checkpoints/' + cid
-        def cli(action, key, acknowledge=False):
-            argv = [str(vmctl), 'user', action, *common, '--project', project, '--timeout', '60s', '--machine', mid, '--request', key]
-            if acknowledge:
-                argv.append('--acknowledge-process-loss')
-            result = subprocess.run(argv, capture_output=True, timeout=65)
-            if result.returncode != 0:
-                self.progress['cli_failure'] = {'action': action, 'exit_code': result.returncode, 'stdout_bytes': len(result.stdout), 'stderr_bytes': len(result.stderr)}
-            check(result.returncode == 0 and len(result.stdout) <= 2 << 20, 'Cold CLI failed: ' + action)
-            return json.loads(result.stdout)
-        def cold_status(completed=False):
-            code, body = request(route)
-            check(code == 200, 'Cold status read failed')
-            row = body['cold_recovery']
-            return row if not completed or row.get('receipt') else None
-        def checkpoint_status(retired=False):
-            code, row = request(checkpoint_route)
-            check(code == 200, 'Cold source checkpoint read failed')
-            return row if not retired or row['state'] == 'retired' else None
+    def qualify_restored(self, *, request, wait, abort_receipt):
         # The compatibility fault can interrupt auto-qualification. Retire that
         # exact journal through the existing typed path before asking for Ready.
         unit = Path('/etc/systemd/system/agents-cloud-node.service')
@@ -79,6 +57,32 @@ class ColdRecovery:
         self.progress.update(stage='restored_qualification')
         qualification = wait(restored_ready, 'Restored node did not regain current qualification', seconds=180)
         self.progress.update(restored_qualification=qualification, restored_node_ready=True)
+        return qualification
+
+    def finish(self, *, execute, request, wait, state, roots, endpoint, project, first, vmctl, common, sql, checkpoint_id, abort_receipt, source_workspace, source_pins, source_ownership, failed_machine, before_boot):
+        mid = owned_id(first['id'])
+        cid = owned_id(checkpoint_id)
+        route = endpoint + '/' + mid + '/checkpoint-cold-recover'
+        checkpoint_route = '/v1/projects/' + project + '/checkpoints/' + cid
+        def cli(action, key, acknowledge=False):
+            argv = [str(vmctl), 'user', action, *common, '--project', project, '--timeout', '60s', '--machine', mid, '--request', key]
+            if acknowledge:
+                argv.append('--acknowledge-process-loss')
+            result = subprocess.run(argv, capture_output=True, timeout=65)
+            if result.returncode != 0:
+                self.progress['cli_failure'] = {'action': action, 'exit_code': result.returncode, 'stdout_bytes': len(result.stdout), 'stderr_bytes': len(result.stderr)}
+            check(result.returncode == 0 and len(result.stdout) <= 2 << 20, 'Cold CLI failed: ' + action)
+            return json.loads(result.stdout)
+        def cold_status(completed=False):
+            code, body = request(route)
+            check(code == 200, 'Cold status read failed')
+            row = body['cold_recovery']
+            return row if not completed or row.get('receipt') else None
+        def checkpoint_status(retired=False):
+            code, row = request(checkpoint_route)
+            check(code == 200, 'Cold source checkpoint read failed')
+            return row if not retired or row['state'] == 'retired' else None
+        self.qualify_restored(request=request, wait=wait, abort_receipt=abort_receipt)
         for body in ({'key': secrets.token_hex(16)}, {'key': secrets.token_hex(16), 'acknowledge_process_loss': False}):
             check(request(route, body)[0] == 400, 'Cold boot accepted missing process-loss acknowledgement')
         sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id='" + mid + "') THEN RAISE EXCEPTION 'missing acknowledgement allocated cold owner'; END IF; END $$")
