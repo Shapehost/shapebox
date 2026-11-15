@@ -17,7 +17,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 check_sha() { [[ $(sha256sum -- "$1" | cut -d ' ' -f1) == "$2" ]] || fail "Pinned input mismatch: $1"; }
 private_dir() { [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' "$1") == 0:700 ]] || fail 'Unsafe builder directory'; }
 if [[ ${1:-} != --worker ]]; then
-  [[ $# == 1 || ( $# == 2 && $2 == --preview ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh STATIC_GUEST_AGENT [--preview [--preview-fixture STATIC_FIXTURE]]'
+  [[ $# == 1 || ( $# == 2 && ( $2 == --preview || $2 == --network-rebind ) ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh STATIC_GUEST_AGENT [--network-rebind | --preview [--preview-fixture STATIC_FIXTURE]]'
   preview_mode=${2:-}
   preview_fixture=${4:-}
   for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query findmnt; do command -v "$tool" >/dev/null; done
@@ -59,7 +59,7 @@ if [[ ${1:-} != --worker ]]; then
     /usr/bin/unshare --mount --pid --fork --kill-child=SIGKILL --mount-proc \
     /bin/bash "$run/build-script.sh" --worker "$run" "$host_mnt_ns" "$host_pid_ns" "$preview_mode"
 fi
-[[ $# == 5 && ( $5 == "" || $5 == --preview ) && $2 == "$base"/candidate-* && $(dirname -- "$2") == "$base" ]] || fail 'Invalid worker path'
+[[ $# == 5 && ( $5 == "" || $5 == --preview || $5 == --network-rebind ) && $2 == "$base"/candidate-* && $(dirname -- "$2") == "$base" ]] || fail 'Invalid worker path'
 run=$2
 preview_mode=$5
 private_dir "$base"; private_dir "$run"
@@ -241,6 +241,18 @@ mkdir -p "$root/var/lib/dbus"
 ln -s /etc/machine-id "$root/var/lib/dbus/machine-id"
 printf 'agents-cloud-linux\n' > "$root/etc/hostname"
 printf 'nameserver 127.0.0.1\n' > "$root/etc/resolv.conf"
+if [[ $preview_mode == --network-rebind ]]; then
+  # A distinct immutable candidate: existing no-NIC/preview builds stay unchanged.
+  [[ -f "$root/etc/resolv.conf" && ! -L "$root/etc/resolv.conf" ]] || fail 'Network profile requires plain resolver'
+  printf 'nameserver 1.1.1.1\n' > "$root/etc/resolv.conf"
+  chown 0:0 "$root/etc/resolv.conf"; chmod 0644 "$root/etc/resolv.conf"
+  mkdir -p "$root/etc/sysctl.d" "$root/etc/agents-cloud"
+  printf '%s\n' 'net.ipv6.conf.all.disable_ipv6=1' 'net.ipv6.conf.default.disable_ipv6=1' 'net.ipv6.conf.eth0.disable_ipv6=1' > "$root/etc/sysctl.d/90-agents-cloud-network-rebind.conf"
+  printf '%s\n' '{"version":1,"interface":"eth0","capability":"network-rebind-v1","dns":"1.1.1.1","ipv6_disabled":true,"initial_rebind_sequence":0}' > "$root/etc/agents-cloud/network-rebind-profile.json"
+  chmod 0644 "$root/etc/sysctl.d/90-agents-cloud-network-rebind.conf" "$root/etc/agents-cloud/network-rebind-profile.json"
+  for tool in /usr/sbin/ip /usr/sbin/sysctl; do chroot "$root" "$tool" -V >> network-tool-versions.txt || fail "Missing network profile tool: $tool"; done
+fi
+
 mkdir -p "$root/data" "$root/usr/local/bin" "$root/etc/systemd/system/multi-user.target.wants" "$root/etc/systemd/journald.conf.d"
 chmod 0755 "$root/data" "$root/usr/local" "$root/usr/local/bin"
 install -m 0755 guest-agent "$root/usr/local/bin/guest-agent"
@@ -265,6 +277,9 @@ TimeoutStopSec=5s
 [Install]
 WantedBy=multi-user.target
 UNIT
+if [[ $preview_mode == --network-rebind ]]; then
+  sed -i -e 's/--firecracker-shutdown$/--firecracker-shutdown --firecracker-network-rebind/' -e 's/^After=local-fs.target data.mount$/After=local-fs.target data.mount systemd-sysctl.service/' -e 's/^Requires=data.mount$/Requires=data.mount systemd-sysctl.service/' "$root/etc/systemd/system/guest-agent.service"
+fi
 ln -s ../guest-agent.service "$root/etc/systemd/system/multi-user.target.wants/guest-agent.service"
 cat > "$root/etc/systemd/system/guest-file-stream.service" <<'FILESTREAMUNIT'
 [Unit]
@@ -323,12 +338,17 @@ python3 "$run/normalize-linux-ext4.py" "$run/root.ext4"
 python3 "$run/normalize-linux-ext4.py" "$run/data.ext4"
 sha256sum base.tar.gz ubuntu-SHA256SUMS ubuntu-SHA256SUMS.gpg guest-agent busybox build-script.sh normalize-linux-ext4.py root.ext4.normalization.json data.ext4.normalization.json packages.tsv requested-package-pins.txt apt-inputs.sha256 build-inputs.sha256 mke2fs-version.txt mke2fs-ldd.txt mke2fs-libraries.json mke2fs-libraries.sha256 mke2fs-host-packages.tsv root.ext4 data.ext4 > SHA256SUMS
 if [[ -f preview-http-fixture ]]; then sha256sum preview-http-fixture preview-fixture.sha256 >> SHA256SUMS; fi
+if [[ $preview_mode == --network-rebind ]]; then sha256sum network-tool-versions.txt >> SHA256SUMS; fi
 python3 - "$snapshot_url" "$base_url/$base_name" "$SOURCE_DATE_EPOCH" "$preview_mode" <<'PY'
 import hashlib,json,pathlib,sys
 hashes={p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in ('packages.tsv','guest-agent','busybox','build-script.sh','normalize-linux-ext4.py','root.ext4.normalization.json','data.ext4.normalization.json','requested-package-pins.txt','build-inputs.sha256','mke2fs-version.txt','mke2fs-ldd.txt','mke2fs-libraries.json','mke2fs-libraries.sha256','mke2fs-host-packages.tsv')}
 if sys.argv[4]=='--preview' and pathlib.Path('preview-http-fixture').is_file():
     hashes['preview-http-fixture']=hashlib.sha256(pathlib.Path('preview-http-fixture').read_bytes()).hexdigest()
-pathlib.Path('build-manifest.json').write_text(json.dumps({'version':1,'base_url':sys.argv[2],'snapshot_url':sys.argv[1],'source_date_epoch':int(sys.argv[3]),'root_bytes':2147483648,'data_bytes':1073741824,'inputs':hashes,'qualified':False,'reproducibility_verified':False,**({'preview_ports':[8080]} if sys.argv[4]=='--preview' else {})},indent=2)+'\n')
+if sys.argv[4]=='--network-rebind':
+    hashes['network-tool-versions.txt']=hashlib.sha256(pathlib.Path('network-tool-versions.txt').read_bytes()).hexdigest()
+    for name in ('etc/resolv.conf','etc/sysctl.d/90-agents-cloud-network-rebind.conf','etc/agents-cloud/network-rebind-profile.json','etc/systemd/system/guest-agent.service'):
+        hashes['network-profile:'+name]=hashlib.sha256((pathlib.Path('root-tree')/name).read_bytes()).hexdigest()
+pathlib.Path('build-manifest.json').write_text(json.dumps({'version':1,'base_url':sys.argv[2],'snapshot_url':sys.argv[1],'source_date_epoch':int(sys.argv[3]),'root_bytes':2147483648,'data_bytes':1073741824,'inputs':hashes,'qualified':False,'reproducibility_verified':False,**({'preview_ports':[8080]} if sys.argv[4]=='--preview' else {}),**({'network_rebind_profile':{'version':1,'capability':'network-rebind-v1','interface':'eth0','dns':'1.1.1.1','ipv6_disabled':True,'initial_rebind_sequence':0}} if sys.argv[4]=='--network-rebind' else {})},indent=2)+'\n')
 PY
 printf '%s\n' 'UNQUALIFIED: boot, packages, HTTPS, persistence and cleanup require actual acceptance.' 'Reproducibility NOT established: compare two independent builds. Allocated ordinary inode times are normalized with pinned checksum-aware tools, readback, preserved-byte verification and clean filesystem checks.' > QUALIFICATION.txt
 printf 'Candidate images prepared at %s; nothing promoted.\n' "$run"
