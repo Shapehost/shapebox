@@ -26,6 +26,10 @@ func TestRebootRecoveryInstallRequiresExplicitPinnedBoundaries(t *testing.T) {
 	}
 	for _, mutate := range []func(*Plan){
 		func(p *Plan) { p.Config.Runtime = nil },
+		func(p *Plan) {
+			p.RebootRecovery.Parents[0].Device = p.RebootRecovery.State.Device
+			p.RebootRecovery.Parents[0].Inode = p.RebootRecovery.State.Inode
+		},
 		func(p *Plan) { p.RebootRecovery = nil },
 		func(p *Plan) { p.RebootRecovery.State.GID = 0 },
 		func(p *Plan) { p.RebootRecovery.State.Mode = 0750 },

@@ -36,6 +36,30 @@ func (p RebootRecoveryPolicy) authorize(c RebootRetirementCommand, g RecoveryGra
 	if len(p.AllowedParents) == 0 || len(p.AllowedParents) > 16 || p.NodeID == "" || p.PublicKey == "" || !c.ValidFor(g) || c.Registration.NodeID != p.NodeID || !current.Valid() || current.SHA256 != c.Registration.CurrentGenerationSHA256 {
 		return ErrInvalid
 	}
+	// A bind alias must not turn the external registry into retained storage.
+	identities := []ObjectIdentity{c.Registration.Root.AllowedParent.Identity, g.FleetDirectory.Identity}
+	for _, component := range c.Registration.Root.Components {
+		identities = append(identities, component.Identity)
+	}
+	for _, owner := range g.Owners {
+		identities = append(identities, owner.Directory.Identity)
+	}
+	if g.NetworkDirectory != nil {
+		identities = append(identities, g.NetworkDirectory.Identity)
+	}
+	for _, directory := range g.QualificationDirectories {
+		identities = append(identities, directory.Identity)
+	}
+	for _, runtime := range g.RuntimeContexts {
+		for _, directory := range runtime.Directories {
+			identities = append(identities, directory.Identity)
+		}
+	}
+	for _, identity := range identities {
+		if p.StateDirectoryIdentity == identity {
+			return ErrInvalid
+		}
+	}
 	allowed := false
 	seen := map[string]bool{}
 	for _, parent := range p.AllowedParents {

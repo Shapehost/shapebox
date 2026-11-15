@@ -24,7 +24,7 @@ func recoveryPathsValid(c *RebootRecoveryConfig) bool {
 	}
 	prior := ""
 	for _, parent := range c.AllowedParents {
-		if !safePathText(parent) || parent == "/" || parent <= prior || parent == c.StateDirectory || strings.HasPrefix(c.StateDirectory, parent+"/") || strings.HasPrefix(parent, c.StateDirectory+"/") {
+		if !safePathText(parent) || parent == "/" || parent <= prior || (prior != "" && strings.HasPrefix(parent, prior+"/")) || parent == c.StateDirectory || strings.HasPrefix(c.StateDirectory, parent+"/") || strings.HasPrefix(parent, c.StateDirectory+"/") {
 			return false
 		}
 		prior = parent
@@ -45,7 +45,13 @@ func validateRebootRecoveryPlan(p Plan) error {
 	if r.State.Path != c.StateDirectory || r.State.UID != 0 || r.State.GID != GID || r.State.Mode != 0700 || r.State.Inode == 0 || r.State.Device == 0 || r.State.SHA256 != "" {
 		return errors.New("invalid recovery registry binding")
 	}
+	seen := map[[2]uint64]bool{{r.State.Device, r.State.Inode}: true}
 	for i, parent := range r.Parents {
+		identity := [2]uint64{parent.Device, parent.Inode}
+		if seen[identity] {
+			return errors.New("aliased recovery directories")
+		}
+		seen[identity] = true
 		if parent.Path != c.AllowedParents[i] || parent.UID != 0 || parent.Inode == 0 || parent.Device == 0 || parent.Mode&0022 != 0 || parent.Mode&^0777 != 0 || parent.SHA256 != "" {
 			return errors.New("invalid recovery parent binding")
 		}

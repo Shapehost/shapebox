@@ -24,7 +24,7 @@ func TestRebootRetirementPolicyCannotEnlargeRootAuthority(t *testing.T) {
 		t.Fatal(e)
 	}
 	current := GenerationObservation{Version: 1, Scope: "generation_observation", Generation: command.Registration.CurrentGeneration, SHA256: command.Registration.CurrentGenerationSHA256}
-	policy := RebootRecoveryPolicy{StateDirectory: "/var/lib/agents-cloud-recovery", StateDirectoryIdentity: ObjectIdentity{1, 2}, NodeID: command.Registration.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{command.Registration.Root.AllowedParent.Path}}
+	policy := RebootRecoveryPolicy{StateDirectory: "/var/lib/agents-cloud-recovery", StateDirectoryIdentity: ObjectIdentity{99, 99}, NodeID: command.Registration.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{command.Registration.Root.AllowedParent.Path}}
 	if e = policy.authorize(command, graph, grant, current, now); e != nil {
 		t.Fatal(e)
 	}
@@ -32,6 +32,9 @@ func TestRebootRetirementPolicyCannotEnlargeRootAuthority(t *testing.T) {
 		name   string
 		change func(*RebootRecoveryPolicy)
 	}{
+		{"retained registry alias", func(p *RebootRecoveryPolicy) {
+			p.StateDirectoryIdentity = command.Registration.Root.Components[0].Identity
+		}},
 		{"wrong node", func(p *RebootRecoveryPolicy) { p.NodeID = "other" }},
 		{"no parents", func(p *RebootRecoveryPolicy) { p.AllowedParents = nil }},
 		{"different parent", func(p *RebootRecoveryPolicy) { p.AllowedParents = []string{"/other"} }},
