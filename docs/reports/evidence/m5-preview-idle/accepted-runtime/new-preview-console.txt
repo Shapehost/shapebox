@@ -1,0 +1,4 @@
+### Result
+Total messages: 1 (Errors: 1, Warnings: 0)
+
+[ERROR] Failed to load resource: the server responded with a status of 404 () @ https://39848767478785f590c6fea5f26a84cf.preview.test:57771/favicon.ico:1

@@ -1,0 +1,12 @@
+{
+  "environment": "local HTTPS preview through owned SSH relay",
+  "certificate_sha256": "df5baa9c78f3ef1dbbd75befeb0c36dc328d7f07889529e3b668842d0292dc02",
+  "launch_arguments": [
+    "--ignore-certificate-errors-spki-list=ixzUY4LLkugJMZnHGiim0zZ1yEYP+GCFBk3VPkH4OzI=",
+    "--host-resolver-rules=MAP console.control.test 127.0.0.1, MAP *.preview.test 127.0.0.1"
+  ],
+  "viewer_negative_context_ignore_https_errors": true,
+  "public_trust_verified": false,
+  "mac_hosts_file_modified": false,
+  "credentials_exported": false
+}

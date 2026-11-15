@@ -1,0 +1,7 @@
+cleanup-root  {"error_class":"permission","stage":"child"}
+
+
+Traceback (most recent call last):
+  File "<stdin>", line 19, in <module>
+AssertionError: Typed maintenance step failed
+

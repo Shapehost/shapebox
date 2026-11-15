@@ -1,0 +1,13 @@
+{
+  "run": "service-split-0a187d022a28",
+  "phase": "suspended",
+  "assertion": "foreign project wake accepted",
+  "observed_status": 503,
+  "observed_error": "temporarily_unavailable",
+  "accepted_phase_receipts": [
+    "initial"
+  ],
+  "suspended_receipt_accepted": false,
+  "wake_phase_executed": false,
+  "independent_cp_observation": "suspended with same checkpoint; no wake admitted"
+}

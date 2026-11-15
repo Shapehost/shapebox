@@ -1,0 +1,267 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/localhelper"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const root = "/var/lib/agents-cloud/runs/managed-service-split-0a187d022a28/runtime/fleet/"
+const keyPath = "/opt/agents-cloud-lab/service-split-0a187d022a28/execution-key.pem"
+const metadataPath = "/opt/agents-cloud-lab/service-split-0a187d022a28/maintenance.json"
+const socket = "/run/agents-cloud-helper/helper.sock"
+
+var metadataSHA string // required build-time pin, never an ambient environment override
+type metadata struct {
+	Cleanup  hostruntime.CheckpointCleanupCommand `json:"cleanup"`
+	Peer     machines.Command                     `json:"peer_command"`
+	DeleteID string                               `json:"peer_delete_operation_id"`
+	Profile  string                               `json:"peer_profile_sha256"`
+}
+type envelope struct {
+	Raw     []byte                                       `json:"metadata"`
+	Cleanup *localhelper.RuntimeCheckpointCleanupRequest `json:"cleanup,omitempty"`
+	Peer    *localhelper.RuntimeDeleteRequest            `json:"peer,omitempty"`
+}
+
+func decode(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if e := d.Decode(v); e != nil {
+		return e
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		return errors.New("trailing")
+	}
+	return nil
+}
+func pinned(b []byte) (metadata, error) {
+	var m metadata
+	h := sha256.Sum256(b)
+	if len(metadataSHA) != 64 || hex.EncodeToString(h[:]) != metadataSHA {
+		return m, errors.New("pin")
+	}
+	if e := decode(b, &m); e != nil {
+		return m, e
+	}
+	if !m.Cleanup.Valid() || !m.Peer.Valid() || m.Peer.NodeID != m.Cleanup.NodeID || m.Peer.MachineID == m.Cleanup.MachineID || len(m.DeleteID) != 32 || strings.Trim(m.DeleteID, "0123456789abcdef") != "" || len(m.Profile) != 64 || strings.Trim(m.Profile, "0123456789abcdef") != "" {
+		return m, errors.New("binding")
+	}
+	return m, nil
+}
+
+var stage = "startup"
+
+func classification(e error) string {
+	switch e.Error() {
+	case "helper probe rejected":
+		return "helper_rejected"
+	case "helper probe failed":
+		return "helper_transport_failed"
+	case "invalid checkpoint cleanup binding", "invalid checkpoint cleanup lookup binding":
+		return "invalid_helper_binding"
+	}
+	if errors.Is(e, hostruntime.ErrRecoveryRequired) {
+		return "recovery_required"
+	}
+	if errors.Is(e, os.ErrNotExist) {
+		return "not_found"
+	}
+	if errors.Is(e, context.DeadlineExceeded) {
+		return "deadline"
+	}
+	if errors.Is(e, os.ErrPermission) {
+		return "permission"
+	}
+	return "operation_failed"
+}
+func die(e error) {
+	if e != nil {
+		json.NewEncoder(os.Stderr).Encode(map[string]string{"stage": stage, "error_class": classification(e)})
+		os.Exit(1)
+	}
+}
+func guard(root bool) error {
+	h, e := os.Hostname()
+	if e != nil || h != "agents-cloud-m0-01" {
+		return errors.New("host")
+	}
+	boot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil || strings.TrimSpace(string(boot)) != "ff6f16db-9c08-4d09-91c8-1eb9109166c0" {
+		return errors.New("boot")
+	}
+	if root {
+		if os.Geteuid() != 0 {
+			return errors.New("uid")
+		}
+		b, e := os.ReadFile("/sys/class/dmi/id/product_uuid")
+		if e != nil || strings.ToLower(strings.TrimSpace(string(b))) != "7d884427-4524-4109-a73b-fc847229a72d" {
+			return errors.New("uuid")
+		}
+	} else if os.Geteuid() != 61002 || os.Getegid() != 61002 {
+		return errors.New("uid")
+	}
+	return nil
+}
+func protected(path string) ([]byte, error) {
+	parent, e := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(filepath.Dir(path), "/"), "/") {
+		child, err := unix.Openat(parent, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(parent)
+		if err != nil {
+			return nil, err
+		}
+		parent = child
+		var st unix.Stat_t
+		if unix.Fstat(parent, &st) != nil || st.Uid != 0 || st.Mode&0022 != 0 {
+			unix.Close(parent)
+			return nil, errors.New("key parent")
+		}
+	}
+	fd, e := unix.Openat(parent, filepath.Base(path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	unix.Close(parent)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), "key")
+	defer f.Close()
+	s, e := f.Stat()
+	if e != nil {
+		return nil, e
+	}
+	st, ok := s.Sys().(*syscall.Stat_t)
+	if !ok || !s.Mode().IsRegular() || s.Mode().Perm() != 0600 || st.Uid != 0 || st.Nlink != 1 || s.Size() < 1 || s.Size() > 524288 {
+		return nil, errors.New("key")
+	}
+	return io.ReadAll(io.LimitReader(f, 524289))
+}
+func main() {
+	if len(os.Args) != 2 {
+		die(errors.New("mode"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	mode := os.Args[1]
+	if mode == "invoke-child" {
+		stage = "child_guard"
+		die(guard(false))
+		raw, e := io.ReadAll(io.LimitReader(os.Stdin, 524289))
+		die(e)
+		if len(raw) > 524288 {
+			die(errors.New("bound"))
+		}
+		var in envelope
+		die(decode(raw, &in))
+		m, e := pinned(in.Raw)
+		die(e)
+		if in.Cleanup != nil && in.Peer == nil {
+			if in.Cleanup.Command.SHA256() != m.Cleanup.SHA256() {
+				die(errors.New("binding"))
+			}
+			stage = "cleanup_lookup"
+			r, found, e := localhelper.RuntimeCheckpointCleanupLookup(ctx, socket, m.Cleanup)
+			die(e)
+			if !found {
+				stage = "cleanup"
+				r, e = localhelper.RuntimeCheckpointCleanup(ctx, socket, *in.Cleanup)
+				die(e)
+			}
+			if !r.ValidFor(m.Cleanup) {
+				die(errors.New("receipt"))
+			}
+			die(json.NewEncoder(os.Stdout).Encode(r))
+			return
+		}
+		if in.Peer != nil && in.Cleanup == nil {
+			if in.Peer.Command.SHA256() != m.Peer.SHA256() || in.Peer.DeleteOperationID != m.DeleteID {
+				die(errors.New("binding"))
+			}
+			stage = "peer_delete"
+			r, e := localhelper.RuntimeDelete(ctx, socket, *in.Peer)
+			die(e)
+			if r.ProfileSHA256 != m.Profile {
+				die(errors.New("profile"))
+			}
+			die(json.NewEncoder(os.Stdout).Encode(r))
+			return
+		}
+		die(errors.New("mode"))
+		return
+	}
+	stage = "root_guard"
+	die(guard(true))
+	stage = "metadata"
+	raw, e := protected(metadataPath)
+	die(e)
+	m, e := pinned(raw)
+	die(e)
+	if mode == "verify-root" {
+		stage = "collected_history"
+		h, e := hostruntime.VerifyCollectedCheckpointHistory(ctx, root+m.Cleanup.DiskOwnerOperationID)
+		die(e)
+		if h.ProfileSHA256 != m.Cleanup.ProfileSHA256 || h.DiskOwnerOperationID != m.Cleanup.DiskOwnerOperationID {
+			die(errors.New("binding"))
+		}
+		stage = "peer_receipt"
+		b, e := protected(root + m.Peer.OperationID + "/persistent-deletions/" + m.Peer.OperationID + ".receipt.json")
+		die(e)
+		var r hostruntime.DeleteReceipt
+		die(decode(b, &r))
+		if !r.Valid() || r.OriginalOperationID != m.Peer.OperationID || r.CommandSHA256 != m.Peer.SHA256() || r.DeleteOperationID != m.DeleteID || r.ProfileSHA256 != m.Profile {
+			die(errors.New("receipt"))
+		}
+		die(json.NewEncoder(os.Stdout).Encode(map[string]any{"collected_history_verified": true, "peer_receipt": r}))
+		return
+	}
+	if mode != "cleanup-root" && mode != "peer-delete-root" {
+		die(errors.New("mode"))
+	}
+	stage = "key"
+	key, e := protected(keyPath)
+	die(e)
+	if len(key) > 16384 {
+		die(errors.New("key bound"))
+	}
+	s, e := executiongrant.NewSigner(key)
+	die(e)
+	in := envelope{Raw: raw}
+	now := time.Now().UTC()
+	if mode == "cleanup-root" {
+		g, e := s.SignCheckpoint(executiongrant.CheckpointCleanupScope, m.Cleanup.SHA256(), m.Cleanup.NodeID, m.Cleanup.NodeGenerationSHA256, m.Cleanup.OperationID, now, now.Add(30*time.Second))
+		die(e)
+		in.Cleanup = &localhelper.RuntimeCheckpointCleanupRequest{Command: m.Cleanup, Grant: g}
+	} else {
+		g, e := s.SignDelete(m.Peer.SHA256(), m.Peer.NodeID, m.Peer.NodeGeneration, m.Peer.OperationID, m.DeleteID, now)
+		die(e)
+		in.Peer = &localhelper.RuntimeDeleteRequest{Command: m.Peer, Grant: g, DeleteOperationID: m.DeleteID}
+	}
+	b, e := json.Marshal(in)
+	die(e)
+	exe, e := os.Executable()
+	die(e)
+	child := exec.CommandContext(ctx, exe, "invoke-child")
+	child.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 61002, Gid: 61002, Groups: []uint32{61002}}}
+	child.Stdin = bytes.NewReader(b)
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
+	stage = "child"
+	die(child.Run())
+}

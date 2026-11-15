@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/opt/agents-cloud-preview-maintenance-0a187/finalize.py", line 86, in <module>
+    module=source/'scripts/lab/managed_forwarding_reboot.py';regular(module)
+                                                             ^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-preview-maintenance-0a187/finalize.py", line 12, in regular
+    z=protected(p,uid);assert stat.S_ISREG(z.st_mode) and z.st_nlink==1
+      ^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-preview-maintenance-0a187/finalize.py", line 7, in protected
+    s=p.lstat();assert not p.is_symlink() and s.st_uid==uid and not s.st_mode&0o022;return s
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+

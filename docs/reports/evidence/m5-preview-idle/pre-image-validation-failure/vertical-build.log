@@ -1,0 +1,17 @@
+verified_source_files 1089
+ok  	github.com/ccycv/agents-cloud/scripts/lab/preview-http-fixture	1.024s
+
+.........F.................
+======================================================================
+FAIL: test_explicit_mode_configuration_and_callback (test_preview_gateway_mode.GatewayModeTests.test_explicit_mode_configuration_and_callback)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/opt/agents-cloud-lab/idle-preview-463524965b86/scripts/lab/test_preview_gateway_mode.py", line 26, in test_explicit_mode_configuration_and_callback
+    self.assertIn("node_cfg['preview_relay'] = True",joined)
+AssertionError: "node_cfg['preview_relay'] = True" not found in ''
+
+----------------------------------------------------------------------
+Ran 27 tests in 1.600s
+
+FAILED (failures=1)
+

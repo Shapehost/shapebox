@@ -1,0 +1,27 @@
+{
+  "commit": "f3859a07cb46393ab8f05622d96ce07d596bffad",
+  "checks": [
+    {
+      "command": "go test -race -tags integration ./internal/httpapi -run ^TestIdlePreview -count=1 -v",
+      "database": "owned local PostgreSQL 17 Alpine",
+      "result": "PASS",
+      "package_seconds": 2.484,
+      "tests": [
+        "TestIdlePreviewEntryPreservesExplicitSuspension",
+        "TestIdlePreviewForeignProjectOwnerDeniedWithoutMutation"
+      ]
+    },
+    {
+      "command": "go test -race -tags integration ./internal/machines -run ^TestIdle -count=1",
+      "database": "owned local PostgreSQL 17 Alpine",
+      "result": "PASS",
+      "package_seconds": 5.54
+    }
+  ],
+  "review": {
+    "commit": "f3859a07cb46393ab8f05622d96ce07d596bffad",
+    "reviewer": "publication_node",
+    "blocking_findings": []
+  },
+  "note": "Recorded from actual root tool outputs; not a raw subprocess log."
+}
