@@ -93,7 +93,19 @@ func TestNetworkRebindRealNamespace(t *testing.T) {
 		if len(args) == 0 || args[0] != "-j" {
 			mutations++
 		}
-		return networkCommand(ctx, binary, args...)
+		// Diagnostics are limited to this disposable fixture's fixed commands and
+		// addresses. Capture the first execution, never replay a failed mutation.
+		command := exec.CommandContext(ctx, binary, args...)
+		command.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+		command.WaitDelay = time.Second
+		var stdout, stderr boundedNetworkOutput
+		command.Stdout, command.Stderr = &stdout, &stderr
+		err := command.Run()
+		if err != nil || stdout.overflow || stderr.overflow {
+			t.Logf("kernel command failure binary=%s args=%q error=%v stdout=%s stderr=%s", binary, args, err, stdout.Bytes(), stderr.Bytes())
+			return nil, errNetworkState
+		}
+		return stdout.Bytes(), nil
 	}
 	source, e := backend.Observe(ctx)
 	if e != nil || !source.matches(q.SourceConfig) {
@@ -102,6 +114,16 @@ func TestNetworkRebindRealNamespace(t *testing.T) {
 	coordinator := newNetworkCoordinator(q.GuestBootID, q.AgentEpoch, backend)
 	receipt, code := coordinator.rebind(ctx, q)
 	if code != "" || receipt == nil || receipt.ValidateFor(q) != nil {
+		for _, args := range [][]string{
+			{"-j", "address", "show", "dev", "eth0"},
+			{"-j", "-4", "route", "show", "table", "all", "dev", "eth0"},
+			{"-j", "-4", "neigh", "show", "dev", "eth0"},
+		} {
+			raw, err := networkCommand(ctx, "/usr/sbin/ip", args...)
+			t.Logf("post-failure observation args=%q result=%s error=%v", args, raw, err)
+		}
+		ipv6, ipv6Error := readNetworkIPv6()
+		t.Logf("post-failure injected DNS writes=%d IPv6-disabled=%v error=%v", dnsWrites, ipv6, ipv6Error)
 		t.Fatalf("real kernel rebind failed: %s receipt=%+v", code, receipt)
 	}
 	if receipt.Observed.IfIndex != source.IfIndex || dnsWrites != 1 {
