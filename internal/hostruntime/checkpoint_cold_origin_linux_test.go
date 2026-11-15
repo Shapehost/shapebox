@@ -196,3 +196,30 @@ func TestColdOriginRestartUsesActualGenerationAndComposesExitHistory(t *testing.
 		t.Fatal("missing stopped cold predecessor accepted")
 	}
 }
+
+func TestColdOriginFleetRejectsForeignAnchorBeforeAlias(t *testing.T) {
+	f := fleetTestFixture(t)
+	owner := strings.Repeat("4", 32)
+	previous := fleetTestRoute(t, f, owner, owner)
+	fleetTestTerminal(t, f.managers[owner], previous, true)
+	a, _, _ := coldOriginFixture()
+	a.ColdOperationID = owner
+	spec := RestartSpec{OperationID: strings.Repeat("2", 32), CommandSHA256: strings.Repeat("3", 64), PreviousOperationID: owner, PreviousCommandSHA256: previous.CommandSHA256, DiskOwnerOperationID: owner, Generation: a.ColdGeneration + 1, ColdOrigin: &a}
+	before, e := os.ReadDir(f.dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.RestartProfile(context.Background(), spec, "isolated_no_nic", nil); e == nil {
+		t.Fatal("foreign anchor accepted")
+	}
+	after, e := os.ReadDir(f.dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(after) != len(before) {
+		t.Fatal("invalid origin changed fleet inventory")
+	}
+	if _, e = os.Lstat(filepath.Join(f.dir, spec.OperationID+".json")); !os.IsNotExist(e) {
+		t.Fatal("invalid origin reserved successor", e)
+	}
+}

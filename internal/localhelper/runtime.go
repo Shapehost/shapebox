@@ -198,7 +198,12 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status, e = manager.RestoreSnapshot(startCtx, hostruntime.SnapshotRestoreSpec{SnapshotID: c.SnapshotID, ManifestSHA256: c.SnapshotManifestSHA256, ProjectID: c.RestoreProjectID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), NetworkMode: c.Template.EffectiveNetworkMode(), RuntimeProfile: c.Template.RuntimeProfile, Identity: *c.RestoreIdentity})
 		} else if fleet, ok := h.manager.(profiledRuntime); ok {
 			if c.Version == 2 {
-				status, e = fleet.RestartProfile(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation, ColdOrigin: c.ColdOrigin}, c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
+				shape := c.Template.RuntimeProfile
+				if c.ColdOrigin != nil {
+					effective := c.Template.EffectiveRuntimeProfile()
+					shape = &effective
+				}
+				status, e = fleet.RestartProfile(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation, ColdOrigin: c.ColdOrigin}, c.Template.EffectiveNetworkMode(), shape)
 			} else {
 				status, e = fleet.StartProfile(startCtx, c.OperationID, c.SHA256(), c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
 			}
