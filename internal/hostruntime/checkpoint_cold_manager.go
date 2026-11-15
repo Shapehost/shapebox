@@ -220,7 +220,7 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 	old.mu.Lock()
 	defer old.mu.Unlock()
 	if old.lock == nil {
-		old.lock, e = persistentLock(old.p.Workspace)
+		old.lock, e = persistentProfileLock(old.p)
 		if e != nil {
 			return z, e
 		}

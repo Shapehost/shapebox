@@ -429,7 +429,7 @@ func (f *PersistentFleet) acquireRuntime() error {
 	if f.runtimeLock != nil {
 		return nil
 	}
-	lock, e := persistentLock(f.p.Workspace)
+	lock, e := persistentProfileLock(f.p)
 	if e != nil {
 		return e
 	}
