@@ -241,7 +241,7 @@ func inventoryHistoricalCollectionGroup(t *testing.T, q *RecoveryInventoryReques
 	}
 	root := q.FleetProfile.Workspace
 	owner := q.Owners[0].OwnerOperationID
-	for _, name := range []string{root, filepath.Join(root, "fleet"), filepath.Join(root, "fleet", owner)} {
+	for _, name := range []string{filepath.Join(root, "fleet"), filepath.Join(root, "fleet", owner)} {
 		if e := os.Chown(name, 0, gid); e != nil {
 			t.Fatal(e)
 		}

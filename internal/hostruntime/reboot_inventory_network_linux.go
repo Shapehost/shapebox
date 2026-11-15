@@ -13,7 +13,7 @@ import (
 // Unreleased old-boot claims remain retained uncertainty, never cleanup proof.
 func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute) error {
 	const base = "persistent-network"
-	if d, ok := s.dirs[base]; ok && (d.UID != 0 || d.GID != s.rootGID || d.Mode != 0700) {
+	if d, ok := s.dirs[base]; ok && (d.UID != 0 || d.GID != s.dirs["fleet"].GID || d.Mode != 0700) {
 		return inventoryFailure("network directory identity")
 	}
 	records := map[string]map[string]poolClaim{}

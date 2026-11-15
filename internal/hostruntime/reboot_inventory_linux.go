@@ -30,7 +30,6 @@ type recoveryInventoryFile struct {
 }
 type recoveryInventorySnapshot struct {
 	root                    string
-	rootGID                 uint32
 	files                   map[string]*recoveryInventoryFile
 	dirs                    map[string]RecoveryRootComponent
 	held                    []*os.File
@@ -182,7 +181,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 	if q.FleetProfile.Workspace != root.Path || profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity != (ObjectIdentity{q.OldGeneration.WorkspaceDevice, q.OldGeneration.WorkspaceInode}) || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
 		return empty, ErrInvalid
 	}
-	snapshot := recoveryInventorySnapshot{root: root.Path, rootGID: root.GID, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	snapshot := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
 	defer snapshot.close()
 	components := append([]RecoveryRootComponent{q.Root.AllowedParent}, q.Root.Components...)
 	for _, component := range components {
@@ -319,7 +318,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 	}
 	// Re-observe names and every inode/content while locks remain held. An
 	// advisory lock is not sufficient against an uncooperative namespace writer.
-	second := recoveryInventorySnapshot{root: root.Path, rootGID: root.GID, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	second := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
 	defer second.close()
 	if e := second.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
 		return empty, e

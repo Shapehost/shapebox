@@ -349,7 +349,7 @@ func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 	if rootObjects[g.FleetDirectory.Identity] {
 		return false
 	}
-	if g.NetworkDirectory != nil && (rootObjects[g.NetworkDirectory.Identity] || g.NetworkDirectory.GID != root.GID) {
+	if g.NetworkDirectory != nil && rootObjects[g.NetworkDirectory.Identity] {
 		return false
 	}
 	for _, directory := range g.QualificationDirectories {

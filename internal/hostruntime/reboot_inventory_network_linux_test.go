@@ -62,7 +62,7 @@ func inventoryOrdinaryNetworkGroup(t *testing.T, gid int) {
 		}
 		inventoryJSON(t, root, name, status)
 	}
-	for _, name := range []string{root, filepath.Join(root, "fleet"), filepath.Join(root, "fleet", id), filepath.Join(root, "persistent-network"), filepath.Join(root, "persistent-network", id+".intent.json"), filepath.Join(root, "persistent-network", id+".active.json")} {
+	for _, name := range []string{filepath.Join(root, "fleet"), filepath.Join(root, "fleet", id), filepath.Join(root, "persistent-network"), filepath.Join(root, "persistent-network", id+".intent.json"), filepath.Join(root, "persistent-network", id+".active.json")} {
 		if e := os.Chown(name, 0, gid); e != nil {
 			t.Fatal(e)
 		}
