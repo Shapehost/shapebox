@@ -1,5 +1,5 @@
 {
-  "scope": "Failed diagnostic and separate maintenance; continuous100 observed stalled after29 verified cycles, no terminal result or cleanup acceptance",
+  "scope": "Failed diagnostic and separate maintenance; continuous run aborted after29 verified cycles and manually quarantined with holds retained; no100cycle or normalcleanup acceptance",
   "files": {
     "diagnostic-result.json": {
       "sha256": "68257ab568bf1da756b9a7df419ce260b65f6f9058c7bd5685b40465d9a52724",
@@ -60,6 +60,26 @@
     "continuous-observations-excerpt.jsonl": {
       "sha256": "8f49490d4182008fdcf49855e8890de68a211b4a71e54332bbd470ddc8ebc578",
       "bytes": 6092
+    },
+    "continuous-pre-maintenance.json": {
+      "sha256": "4db19f532396ca0edb86d8359f904fd6ab2d4b15978e01597bcfb57433460d0e",
+      "bytes": 3862
+    },
+    "continuous-lab-disk-expansion.json": {
+      "sha256": "351595acd732a9dca2ffc31981328fc89f925b0610cf4429e6fdea765a834735",
+      "bytes": 432
+    },
+    "continuous-quarantine-apply.log": {
+      "sha256": "8e3d1b45c94529fb67e31094a3f17435d37708a246b7db89a3152238f8febd2a",
+      "bytes": 948
+    },
+    "continuous-parent-after-maintenance.json": {
+      "sha256": "ca3ed520ea45c08056e7631269cb46a156984164e5f5fef54af1f5f66e4a2f10",
+      "bytes": 2754
+    },
+    "continuous-post-maintenance-curated.json": {
+      "sha256": "92cde34026846567d62094b16ed2616496cafd6b29f0c560a57b1e9e60b91d3f",
+      "bytes": 3233
     }
   }
 }

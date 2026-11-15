@@ -1,0 +1,92 @@
+{
+  "observed_at": "2026-11-15T12:30:02.193460+00:00",
+  "boot_id": "b0a6125a-cb90-4700-a5a9-fcc03f5e1243",
+  "kernel_parameter": "no-kvmapf",
+  "installation_paths_absent": true,
+  "account_absent": true,
+  "forwarding": 0,
+  "namespaces_empty": true,
+  "local_store_active": true,
+  "old_quarantine_receipt_count": 2,
+  "old_quarantine_receipts_unchanged": true,
+  "quarantine_count": 3,
+  "retained_progress_unchanged": true,
+  "protected_database_snapshot_unchanged": true,
+  "retained_holds": {
+    "machine_holds": 2,
+    "checkpoint_holds": 2
+  },
+  "normal_cleanup_verified": false,
+  "runtime_recovery_verified": false,
+  "available_bytes": 78174162944,
+  "quarantine_receipt": {
+    "run": "service-split-442922f5ee3c",
+    "mode": "manual-quarantine",
+    "preflight_passed": true,
+    "normal_cleanup_verified": false,
+    "runtime_recovery_verified": false,
+    "prior_boot_id": "21f9e184-bbac-457d-8893-eab53fb82bc2",
+    "new_boot_id": "b0a6125a-cb90-4700-a5a9-fcc03f5e1243",
+    "retained_runtime": "/var/lib/agents-cloud/runs/managed-service-split-442922f5ee3c",
+    "retained_work": "/opt/agents-cloud-lab/service-split-442922f5ee3c",
+    "schema_untouched": true,
+    "ownership_sha256": "f3120688dd95290b2e3b70dfd722020410339bd1c6f642d3e6f20b86600e8bd4",
+    "moved": [
+      "/opt/agents-cloud-services",
+      "/etc/agents-cloud-services",
+      "/var/lib/agents-cloud/service-agent",
+      "/var/lib/agents-cloud/service-install",
+      "/var/lib/agents-cloud/service-network",
+      "/var/lib/agents-cloud-node",
+      "/etc/systemd/system/agents-cloud-node.service",
+      "/etc/systemd/system/agents-cloud-helper.service",
+      "/etc/systemd/system/agents-cloud-network.service"
+    ],
+    "quarantine_completed": true,
+    "entries_omitted_from_curated_evidence": true,
+    "entry_count": 9
+  },
+  "prepared": {
+    "at": "2026-11-15T12:18:28.671506+00:00",
+    "run": "service-split-442922f5ee3c",
+    "action": "prepare isolated VM reboot maintenance",
+    "original_gate_passed": false,
+    "cycles_verified": 29,
+    "normal_cleanup_verified": false,
+    "resource_holds_released": false,
+    "stopped_harness_and_cp_pids": [
+      8777,
+      8811
+    ],
+    "node_helper_auto_restart_disabled_until_reboot": true,
+    "node_helper_boot_start_disabled": true,
+    "new_kernel_parameter": "no-kvmapf",
+    "ram_loss_expected_on_reboot": true,
+    "runtime_work_schema_preserved": true,
+    "boot_id": "21f9e184-bbac-457d-8893-eab53fb82bc2"
+  },
+  "abort": {
+    "at": "2026-11-15T12:19:15.343368+00:00",
+    "action": "operator-abort frozen harness and control plane before isolated VM reboot",
+    "pids": [
+      8777,
+      8811
+    ],
+    "normal_cleanup_verified": false,
+    "resource_holds_released": false
+  },
+  "raw_observation_sha256": "db30b244fd5df89238fdcdc80fe65309c16ecfa879c5f1c8468dbaf46c992cf9",
+  "current_parent_comparisons": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  },
+  "coordinator_reported_maintenance": {
+    "harness_exit_code": 137,
+    "harness_deliberately_aborted": true,
+    "normal_vm_reboot_stalled": true,
+    "reset_scope": "isolated lab VM only",
+    "filesystem_uuid_preserved": true,
+    "workaround_proven_fix": false
+  }
+}

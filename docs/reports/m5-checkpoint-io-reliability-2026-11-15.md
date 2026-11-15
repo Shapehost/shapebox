@@ -1,6 +1,6 @@
 # Checkpoint I/O reliability — pending validation ledger
 
-[PR #123](https://github.com/ccycv/agents-cloud/pull/123) is a draft. Historical checkpoint collection and the continuous workload harness are implemented, but installed acceptance is pending. The first three-cycle diagnostic passed its workload and typed artifact cleanup assertions, then failed forwarding teardown. Separate patched maintenance subsequently completed; the original diagnostic remains failed. **Continuous 100-cycle run `service-split-442922f5ee3c` remains IN_PROGRESS but was observed stalled during cycle 30 after 29 verified cycles. No terminal result or cleanup acceptance exists.** Full M5 remains IN_PROGRESS. See the [authority and qualification contract](../checkpoint-io-reliability.md).
+[PR #123](https://github.com/ccycv/agents-cloud/pull/123) is a draft. Historical checkpoint collection and the continuous workload harness are implemented, but installed acceptance is pending. The first three-cycle diagnostic passed its workload and typed artifact cleanup assertions, then failed forwarding teardown. Separate patched maintenance subsequently completed; the original diagnostic remains failed. **Continuous run `service-split-442922f5ee3c` was deliberately aborted after stalling during cycle 30, with 29 verified cycles. Its installation was manually quarantined; two machine and two checkpoint holds remain. There is no 100-cycle, runtime-recovery or normal-cleanup acceptance.** Full M5 remains IN_PROGRESS. See the [authority and qualification contract](../checkpoint-io-reliability.md).
 
 ## Source validation
 
@@ -36,7 +36,7 @@ Separate maintenance used the patched `vmctl` to complete teardown at **11:09:54
 
 Independent guest verification at **11:10:13.635454 UTC** confirmed clean owned installation state, forwarding zero, the local object store active and both older quarantines preserved. The parent containers, services and firewall matched the current baseline exactly. These checks qualify this maintenance window; they do not alter previous failure evidence.
 
-## Continuous run: observed stall, no terminal result
+## Continuous run: observed stall and subsequent abort
 
 Fresh run **`service-split-442922f5ee3c`** uses exact source **`96d523e6ef130e1476aca2097cf8544c651d2581`** and requested 100 consecutive cycles. Initial helper PID 8940 and node PID 8960 were observed active. The run reached **29 verified cycles** and was observed stalled during cycle 30. It remains unqualified; neither cycle 30 completion nor a terminal result or normal cleanup is claimed.
 
@@ -46,7 +46,21 @@ The latter read-only kernel observation found harness PID **8777** waiting in `d
 
 The monitor also captured one acknowledged node certificate rotation: creation at **11:56:21.329693 UTC**, acknowledgment at **11:56:21.343346 UTC**, with the old certificate retired and the replacement active. Four qualifications had been accepted; the fourth was accepted at **11:55:18.660419 UTC** and valid until **12:10:18.660419 UTC**. These are renewal observations within the unfinished run, not evidence of successful 100-cycle completion or a guarantee of later certificate/qualification state. The last monitor recorded 68,040,704,000 free bytes.
 
-Acceptance still requires all 100 cycle assertions, final normal cleanup, source/binary verification and independent preservation checks. The earlier failed three-cycle diagnostic remains unchanged and is not converted to a pass.
+This attempt was subsequently aborted as recorded below. A fresh reliability run must independently satisfy all 100 cycle assertions, final normal cleanup, source/binary verification and preservation checks. The earlier failed three-cycle diagnostic remains unchanged and is not converted to a pass.
+
+## Separate isolated-VM maintenance and quarantine
+
+Pre-maintenance observation at **12:17:27.993195 UTC** verified all **1,271 source hashes** and the four binary pins against original source `96d523e`. It retained a protected schema snapshot, progress hash and two machine plus two checkpoint holds. Besides the CLI thread, node thread **8969** was observed in the same KVM asynchronous-page-fault wait. These observations do not establish the root cause.
+
+The coordinator deliberately aborted the harness and control plane before reboot maintenance; the original harness exited **137**. This is an operator abort, not a successful terminal fixture result. Automatic helper/node restart and boot startup were disabled for maintenance. Normal reboot of the isolated outer VM stalled, so the coordinator reset **only that VM**, with expected loss of live guest RAM. No parent-host reset or unrelated application cleanup is claimed.
+
+At **12:30:02.193460 UTC**, the isolated VM was on boot **`b0a6125a-cb90-4700-a5a9-fcc03f5e1243`** with kernel parameter **`no-kvmapf`**. This is a candidate workaround, not a proven fix. Nine exact-owned installation paths were moved into run-specific quarantine. Original runtime/work paths, schema, progress and protected database snapshot were retained; **two machine holds and two checkpoint holds remain**. The observation explicitly reports `normal_cleanup_verified: false` and `runtime_recovery_verified: false`. Both prior quarantine receipt identities/hashes remained unchanged; three quarantines now exist.
+
+The independent post-maintenance observation found installation paths and account absent, forwarding zero, no namespaces and the local object store active. The parent comparison at **12:30:02.867470 UTC** matched the current baseline's containers, services and firewall exactly. Historical baseline-drift fields in the retained raw parent report remain unchanged; the current-window comparison does not rewrite those older differences.
+
+The isolated VM's existing data disk was expanded from **128 GiB to 144 GiB** without formatting. The expansion record binds VM UUID `7d884427-4524-4109-a73b-fc847229a72d`, disk `vdb`, backing device/inode and exact before/after sizes. The coordinator reports the same backing inode and filesystem UUID preserved. Post-maintenance available space was **78,174,162,944 bytes**. Expansion provides headroom; it is not a reliability result or evidence that the stall was caused by disk capacity.
+
+PR #123 was rebased onto main `b04045e`; reviewed integration head **`beebfad`** retains both the typed persistent-network history verifier and the authenticated `checkpoint-collections` gate. Compared with the originally validated `96d523e`, code additions are the merged controlled-network fixture and staged-network foundation; historical collection and continuous harness code are unchanged. The rebased source requires its own fresh build/run evidence. No new 100-cycle run is claimed in this record.
 
 ## Remaining evidence boundaries
 
@@ -54,4 +68,4 @@ The workload uses the isolated lab's no-NIC profile. Its fsynced root/data prefi
 
 The three-cycle diagnostic itself did not qualify renewal intervals. The unfinished continuous run separately records the certificate rotation and four accepted qualifications above. Those observations do not close the reliability gate.
 
-Byte-exact diagnostic, validation and separate maintenance evidence is indexed in [the evidence manifest](evidence/m5-checkpoint-io-reliability/index.json). The index now also includes a byte-preserved kernel-stall observation and the last three monitor records available when this update was prepared. They are observations, not a terminal acceptance receipt.
+Byte-exact diagnostic, validation and separate maintenance evidence is indexed in [the evidence manifest](evidence/m5-checkpoint-io-reliability/index.json). The index now also includes a byte-preserved kernel-stall observation and the last three monitor records available when this update was prepared. They are observations, not a terminal acceptance receipt. Separate abort/quarantine, disk-expansion and preservation evidence has also been indexed; the curated post-maintenance record hashes its retained full observation and distinguishes coordinator-reported actions from raw fields.
