@@ -189,6 +189,10 @@ func run(args []string) error {
 		}
 	}
 
+	client.SetRuntimeExecRetirement(func(ctx context.Context, path string, command guestexec.RetirementCommand, grant executiongrant.Grant) (guestexec.RetirementReceipt, error) {
+		return localhelper.RuntimeExecRetirement(ctx, path, localhelper.RuntimeExecRetirementRequest{Command: command, Grant: grant})
+	})
+
 	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
 		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
 	})
