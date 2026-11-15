@@ -669,3 +669,9 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 - Added permissioned Android describe/install/list/launch API and browser panel using existing session/CSRF, signed exec queue and 64 MiB file-stream upload channel. Typed payload/session are hash-bound; upload ownership and current incarnation are checked again before execution. Unknown operations retain their identity and cannot automatically reinstall.
 - Added sealed, inode/size/SHA-verified committed-upload consumption and fixed package operations against the exact Android container. Composed reviewed readiness storage correction from PR #165.
 - Native contract/HTTP race and browser controller tests pass; Linux test binaries compile. Actual Linux, PostgreSQL and managed Android end-to-end acceptance remain pending coordinator execution. See [APK workflow](android-apk-workflow.md). M6 viewer/input/screenshot/logcat/native APK/fork acceptance remains open.
+
+### M6 native viewer/input/screenshot — implementation under validation
+
+- Added a separate signed Android 720×1280 policy on the existing desktop sessions, leases and gateway-enforced view/control boundary. Guest frames and typed input bind the exact container/start identity; legacy desktop policy remains unchanged.
+- Added bounded native frame transport, fixed tap/swipe/navigation input and native PNG download only from a completed current-session frame. Disconnect/revocation invalidates export, including late encoding callbacks. [Design and bounds](android-viewer-input.md).
+- Native contract/relay/browser tests pass; actual Linux, PostgreSQL and managed Android browser/device acceptance remain pending. No scrcpy/video/audio/text/logcat/fork acceptance is claimed.

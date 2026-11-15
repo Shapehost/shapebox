@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"net"
+	"sync"
 	"time"
 )
 
@@ -42,12 +43,27 @@ func RunAndroid(ctx context.Context) error {
 			return nil, ErrUnavailable
 		}
 		client, server := net.Pipe()
-		go func() { _ = androiddisplay.Serve(run, server, id.Mode, display) }()
-		return client, nil
+		stream, cancel := context.WithCancel(run)
+		done := make(chan struct{})
+		go func() { defer close(done); _ = androiddisplay.Serve(stream, server, id.Mode, display) }()
+		return &androidDisplayConn{Conn: client, cancel: cancel, done: done}, nil
 	}
 	listener, e := guestprotocol.ListenVSock(guestdesktop.VSockPort)
 	if e != nil {
 		return e
 	}
 	return bridge.Serve(ctx, listener)
+}
+
+type androidDisplayConn struct {
+	net.Conn
+	cancel context.CancelFunc
+	done   <-chan struct{}
+	once   sync.Once
+	err    error
+}
+
+func (c *androidDisplayConn) Close() error {
+	c.once.Do(func() { c.cancel(); c.err = c.Conn.Close(); <-c.done })
+	return c.err
 }

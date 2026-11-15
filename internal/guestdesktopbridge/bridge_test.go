@@ -280,3 +280,31 @@ func TestGuestCappedRenewalRetainsSourceExpiryAndHardLimit(t *testing.T) {
 		t.Fatal("expired effective lease resurrected")
 	}
 }
+
+func TestBridgeRejectsForeignDisplayPolicyBeforeDial(t *testing.T) {
+	i := fixture()
+	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := guestdesktop.Discovery{Version: 1, Runtime: i.Runtime, Policy: guestdesktop.AndroidPolicy(), SessionID: i.SessionID, ChallengeID: strings.Repeat("5", 32), Mode: i.Mode}
+	if _, e = b.Discover(context.Background(), d); !errors.Is(e, guestdesktop.ErrInvalid) {
+		t.Fatal("legacy bridge advertised Android", e)
+	}
+	b.policy = guestdesktop.AndroidPolicy()
+	result, e := b.Discover(context.Background(), d)
+	if e != nil || !result.ValidFor(d) {
+		t.Fatal(result, e)
+	}
+	i.Policy = guestdesktop.FixedPolicy()
+	called := false
+	b.dialIdentity = func(context.Context, guestdesktop.Identity) (net.Conn, error) {
+		called = true
+		return nil, ErrUnavailable
+	}
+	client, peer := net.Pipe()
+	defer peer.Close()
+	if e = b.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(time.Second)}, client); !errors.Is(e, guestdesktop.ErrInvalid) || called {
+		t.Fatal("wrong policy dialed", e, called)
+	}
+}

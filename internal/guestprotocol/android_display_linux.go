@@ -61,6 +61,8 @@ func NewAndroidDisplay(ctx context.Context) (*AndroidDisplay, error) {
 	return d, nil
 }
 func (d *AndroidDisplay) inspect(ctx context.Context) (androidDisplayIdentity, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	var empty androidDisplayIdentity
 	raw, e := d.backend.run(ctx, "/usr/bin/docker", "inspect", "--type", "container", d.profile.Container)
 	var list []androidDisplayIdentity
@@ -92,6 +94,8 @@ func (d *AndroidDisplay) Capture(ctx context.Context) ([]byte, error) {
 		return nil, e
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", d.identity.ID, "/system/bin/screencap", "-p")
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+	cmd.WaitDelay = time.Second
 	var out androidScreenOutput
 	cmd.Stdout = &out
 	cmd.Stderr = nil
