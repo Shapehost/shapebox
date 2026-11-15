@@ -1,6 +1,6 @@
 # Implementation tracker
 
-Latest reliability maintenance: both failed-run machines are deleted, all 78 checkpoint records retired, and independent reads confirm zero machine/checkpoint holds. Original 77/100 failure remains unchanged; installation teardown and fresh 100-cycle acceptance remain pending. See [the maintenance report](reports/m5-checkpoint-io-reliability-2026-11-15.md#completed-typed-maintenance-installation-teardown-pending).
+Latest reliability gate: typed cleanup, zero retained reservations and installation/account teardown are verified. Fresh frozen-source disk/RAM run `service-split-2b2e8f803323` is active; 100-cycle acceptance and normal cleanup remain unproven. Original 77/100 failure is preserved. See [the run report](reports/m5-checkpoint-io-reliability-2026-11-15.md#installation-teardown-and-new-retention-run).
 
 Disk reliability source preparation: the opt-in fixture now uses explicit expiring
 exec request identities and measures permanent helper intent counts per original
