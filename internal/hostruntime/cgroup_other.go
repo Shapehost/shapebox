@@ -4,4 +4,4 @@ package hostruntime
 
 import "context"
 
-func PrepareDelegatedCgroups(context.Context, Profile) error { return ErrInvalid }
+func PrepareDelegatedCgroups(context.Context, Profile, ...FleetLimits) error { return ErrInvalid }

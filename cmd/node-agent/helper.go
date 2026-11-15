@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -39,8 +40,12 @@ func helperCommand(args []string, out io.Writer) error {
 			if e != nil {
 				return e
 			}
-			if e = hostruntime.PrepareDelegatedCgroups(ctx, profile); e != nil {
-				return e
+			var limits []hostruntime.FleetLimits
+			if cfg.RuntimeCapacity != nil {
+				limits = append(limits, *cfg.RuntimeCapacity)
+			}
+			if e = hostruntime.PrepareDelegatedCgroups(ctx, profile, limits...); e != nil {
+				return fmt.Errorf("prepare delegated cgroups: %w", e)
 			}
 		}
 		return localhelper.Serve(ctx, cfg)
