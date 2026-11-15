@@ -223,3 +223,50 @@ e604 installation bound by the failed report plan hash and runtime root. An
 unrelated retained installation's helper can remain active; global service
 inactivity is neither assumed nor required. The runtime owner must independently
 prove it is not executing or able to resume the retired e604 lineage.
+
+## Archive-only executor
+
+`scripts/lab/archive_failed_network_witness.py` implements steps2–3 after fresh
+step1 evidence. It must be staged as a reviewed immutable source package with
+`plan_failed_network_witness_retirement.py`, `network_endpoint_rotation.py`,
+`network_endpoint_transition.py` and `checkpoint_network_terminal.py`. The runtime
+owner verifies every source hash before invoking the Linux root process. It does
+not connect to a host itself. No invocation has been performed on the endpoint.
+
+The CLI requires protected absolute `--report`, `--terminal-evidence` and
+`--endpoint-observation` inputs plus independently verified
+`--expected-machine-id` and `--expected-unit-sha256`. It revalidates the planner's
+fresh terminal evidence immediately before the service operation, acquires the
+existing exclusive transition lock and refuses an existing failed-run intent or
+any prior transition without an `active`/`rolled_back` phase. At most64 prior
+intent directories are inspected. The lab terminal observations remain trusted
+operator assertions; the endpoint executor cannot independently inspect lab KVM.
+
+Live checks bind machine, exact unit hash and ExecStart, service account,
+no drop-ins, exact process/start/executable, canonical protected paths and the
+owned cgroup. Authentication checks the journal HMAC, lock device/inode and exact
+deterministic request/response hashes. The executor stops the single owned unit
+once, checks MainPID0, an empty or absent cgroup subtree and no TCP80 listener,
+then acquires the actual journal ownership flock without waiting. It rechecks
+unit, binary, credential and journal before renaming the whole state directory.
+No other service is stopped, and no endpoint HTTP request is made.
+
+The private archive preserves old unit, inputs, journal and original credential;
+its durable `archived` receipt is written only after inode/hash/HMAC/key equality
+and stopped-state checks. Any failure preserves the intent and whatever phase
+was reached. In particular, failure after rename leaves the archived journal and
+original credential intact without falsely claiming `archived`. There is no
+retry, rollback, deletion or restart. The old run remains failed.
+
+This command deliberately ends with the endpoint stopped. Step4 fresh identity
+preparation and reviewed-unit activation require a separate implementation and
+review; the archived receipt is not permission to reuse the old run or to bypass
+that boundary. No key or credential digest appears in stdout.
+
+Local validation: seven archive unit tests pass using real temporary files,
+rename/inode checks and ownership flock, with controlled host observations and
+protected-root checks replaced for the local fixture. They cover successful
+preservation, identity/journal/unfinished-intent rejection before stop, populated
+cgroup/listener checks, a held journal lock, post-stop corruption and post-rename
+write failure. These are source contract tests, not actual systemd, isolated
+Linux root or endpoint acceptance. The six planner tests also pass.
