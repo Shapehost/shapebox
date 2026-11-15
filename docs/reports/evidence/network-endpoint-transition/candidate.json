@@ -1,0 +1,20 @@
+{
+  "all_sha256sums_verified": true,
+  "build_exit_code": 0,
+  "build_manifest_sha256": "8c8199b7a7e48bf534d2649bac453add8962594331c0957bb4cf7ad554fec70b",
+  "candidate": "/var/lib/agents-cloud/linux-images/candidate-P1WgXzSO",
+  "data_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+  "guest_agent_sha256": "e0066e9d9739175fee355f79c5272dbeb8c3854d004a08df5541a52fed319b32",
+  "network_profile": {
+    "capability": "network-rebind-v1",
+    "dns": "1.1.1.1",
+    "initial_rebind_sequence": 0,
+    "interface": "eth0",
+    "ipv6_disabled": true,
+    "version": 1
+  },
+  "observed_at": "2026-11-15T16:48:18.552826+00:00",
+  "qualified": false,
+  "root_sha256": "d8fcb602fb88d582f3631448a6adb215facf88c8a084f0af0cb08877fe28317b",
+  "source_commit": "a0c6b500a5eac350545a9ffa82179af7d36b6567"
+}

@@ -1,0 +1,12 @@
+{
+  "scope": "Endpoint readiness and image/source preparation only; no network microVM acceptance",
+  "files": {
+    "endpoint-verification.json": "425dd366fd0a12282ee4b876a61cdd845994cf82e8e5108de72744b748e39084",
+    "failed-attempt-recovery.json": "c9b7a351df7fa86cb5e50965407f08bd2ad73ac6d6cdad701d46de72f35867c8",
+    "linux-tests.json": "c07e132264fbd7585354bd4ae2dd7827ed4bacbaef24f83bd61f96117079950e",
+    "linux-tests.log": "bb71bcd554aa0204af3893552efe6126563c16cdeaf5e16a382ba41c5a0dd9d8",
+    "staging.json": "91f32949bf37669764e8fe11ffd42d5e15b033816b0f47499e67be1fceb90316",
+    "candidate.json": "9631ed848da77f85d776e114b1775a65a9c7cba96691bd6aef2d46b53857b4a2",
+    "config-staging.json": "7d40ad48ebf32c18b8832fae319c8e94ff139cd760aa8621cddf0ccf2a171c24"
+  }
+}

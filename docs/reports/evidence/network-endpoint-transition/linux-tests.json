@@ -1,0 +1,11 @@
+{
+  "commit": "0e146015793bb46cce2234d9fafc34d101d1b4a3",
+  "container_removed": true,
+  "exit_code": 0,
+  "original_containers_preserved": true,
+  "source_sha256": {
+    "network_endpoint_transition.py": "4d2cf47551bad51b51055df8b6ae200f2173413977919ab48e347f026dc07040",
+    "prepare_network_endpoint_transition.py": "bccac693c07a320b7fc792cf0fdbed43e4d6d7e17f4781e6d547dbaebbe88466",
+    "test_network_endpoint_transition.py": "43c68e15d35882bdce4518a918a8f0f1af9b5593b467383bfdfc27b5d5a69ffe"
+  }
+}

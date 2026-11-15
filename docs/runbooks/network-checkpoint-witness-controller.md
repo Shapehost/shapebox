@@ -33,7 +33,7 @@ python3 scripts/lab/checkpoint_network_witness_controller.py \
   --lab-vm-uuid 7d884427-4524-4109-a73b-fc847229a72d \
   --run-id RUN_ID_FROM_PRIVATE_NETWORK_CONFIG \
   --output-directory /absolute/new/controller-evidence-directory \
-  --timeout 1800 \
+  --cycles 2 \
   -- /absolute/path/to/reviewed-two-cycle-lab-launcher
 ```
 
@@ -101,15 +101,17 @@ python3 scripts/lab/checkpoint_network_two_cycle_launcher.py \
   --candidate /var/lib/agents-cloud/linux-images/NEW_NETWORK_CANDIDATE \
   --network-config /opt/agents-cloud-lab/PRIVATE_NETWORK_CONFIG.json \
   --snapshot-initrd /opt/agents-cloud-lab/snapshot-bin/guest-initramfs-v2.cpio \
-  --state-directory /absolute/new/local-launch-state --timeout 1500
+  --state-directory /absolute/new/local-launch-state --cycles 2
 ```
 
 These paths are placeholders requiring root's delivery and review. This command
 starts real work when invoked; do not run it during the existing disk gate.
-Keep the controller timeout above launcher timeout with enough evidence-fetch margin.
+Use the cycle-dependent default timeouts below; any explicit override must preserve
+the controller evidence-fetch margin above the launcher observation timeout.
 The launcher verifies source inventory before and after execution, checks the five
 binary pins through the private config loader, requires closed-gate configuration,
-and fixes the managed disk+network run at two cycles. Guest stdout/stderr is captured
+and requests two cycles for the first gate. A separate run must explicitly select
+`--cycles 100` on both controller and launcher. Guest stdout/stderr is captured
 locally inside the guest and not relayed; only the successful terminal JSON summary
 is emitted after post-run verification. Owned fixture reports retain diagnostics.
 
