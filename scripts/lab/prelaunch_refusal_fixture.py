@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import stat
 import subprocess
 
 from checkpoint_ack_fixture import read_private, process_identity
@@ -33,6 +34,7 @@ class HelperCPUView:
         self.dropin = self.directory / '90-owned-prelaunch-view.conf'
         self.view = self.work / 'prelaunch-cpuinfo'
         self.created = False
+        self.dropin_identity = None
         self.original = Path('/proc/cpuinfo').read_bytes()
         plan = read_private(self.work / 'apply-plan.json')
         self.units = {name: plan[field] for name, field in (('agents-cloud-helper.service', 'helper_unit'), ('agents-cloud-node.service', 'node_unit'))}
@@ -54,6 +56,8 @@ class HelperCPUView:
         with self.dropin.open('x') as stream:
             stream.write('[Service]\nBindReadOnlyPaths=' + str(self.view) + ':/proc/cpuinfo\n')
         self.dropin.chmod(0o644)
+        metadata = self.dropin.lstat()
+        self.dropin_identity = (metadata.st_dev, metadata.st_ino, hashlib.sha256(self.dropin.read_bytes()).hexdigest())
         call('systemctl', 'daemon-reload')
         call('systemctl', 'restart', 'agents-cloud-helper.service', 'agents-cloud-node.service')
         after = self.identities()
@@ -65,7 +69,9 @@ class HelperCPUView:
 
     def restore(self):
         if self.created:
-            self.dropin.unlink(missing_ok=True)
+            metadata = self.dropin.lstat()
+            check(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and metadata.st_nlink == 1 and (metadata.st_dev, metadata.st_ino, hashlib.sha256(self.dropin.read_bytes()).hexdigest()) == self.dropin_identity, 'Owned compatibility override changed; preserving it for inspection')
+            self.dropin.unlink()
             self.directory.rmdir()
             call('systemctl', 'daemon-reload')
             call('systemctl', 'restart', 'agents-cloud-helper.service', 'agents-cloud-node.service')
@@ -178,4 +184,4 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
         if path.name in ('memory.bin', 'state.bin', 'checkpoint-memory.bin', 'checkpoint-state.bin', 'root.ext4', 'rootfs.ext4', 'data.ext4'):
             check(not path.is_file() and not path.is_symlink(), 'Prelaunch cleanup retained payload')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'prelaunch cleanup retained holds'; END IF; END $$")
-    progress.update(completed=True, stage='complete', normal_typed_cleanup=True, cleanup_receipt=deleted['cleanup_receipt'], reservations_released=True, no_resume_launch=True)
+    progress.update(completed=True, stage='complete', stale_valid_grant_injected=False, normal_typed_cleanup=True, cleanup_receipt=deleted['cleanup_receipt'], reservations_released=True, no_resume_launch=True)
