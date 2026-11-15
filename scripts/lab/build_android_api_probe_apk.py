@@ -66,6 +66,7 @@ def build(source,sdk,jdk,out):
             if 'uses-permission' in permissions:raise RuntimeError('unexpected APK permission')
             badging=run(tools/'aapt2','dump','badging',apk)
             if "package: name='com.agentscloud.apiprobe'" not in badging or "launchable-activity: name='com.agentscloud.apiprobe.MainActivity'" not in badging:raise RuntimeError('unexpected APK identity')
+            if 'application-debuggable' in badging:raise RuntimeError('probe APK must not be debuggable')
             if apk.stat().st_size>1024*1024:raise RuntimeError('APK exceeds 1MiB')
             apk.chmod(0o600)
             if any(digest(Path(path))!=pin for path,pin in pins.items()):raise RuntimeError('build input changed')
