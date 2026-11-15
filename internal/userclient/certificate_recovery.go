@@ -75,6 +75,10 @@ func writeCertificateTicket(s *storage, name string, value any) error {
 	if e != nil {
 		return e
 	}
+	return writePrivateTicketBytes(s, name, raw)
+}
+
+func writePrivateTicketBytes(s *storage, name string, raw []byte) error {
 	fd, e := unix.Openat(s.dir, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if e != nil {
 		return errors.New("ticket output unavailable")

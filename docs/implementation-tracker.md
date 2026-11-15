@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Persistent Linux onboarding implementation: normal-API operator CLI now covers protected enrollment issuance, node/artifact inventory, exact artifact/template registration and capacity/quota configuration, with durable request identities and current authorization. A consolidated [operator-to-user workflow](runbooks/linux-user-workflow.md) connects existing install, qualification, terminal/files/desktop and cold persistence. Local source validation is separate; fresh supported installation/browser workflow acceptance remains pending.
+
 Network two-cycle launch at `8cff6bd` failed preflight with terminal `AssertionError`/exit 1; a legitimate zero-byte tracked evidence file was rejected by the source digest. A focused correction opts into empty files only for both source inventory passes, retaining strict nonempty manifest/config/binary checks. Six executed launcher tests pass; reviewed delivery and actual retry remain pending. [Retained failure and correction](runbooks/network-checkpoint-witness-controller.md#retained-empty-source-preflight-failure).
 
 Failure diagnostics: [bounded CP failure summary](failure-cp-summary.md) preserves sanitized owned-schema state before teardown. Local checks only; no new runtime acceptance.
@@ -219,7 +221,7 @@ Source: §§5–8, 12, 15–17.
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
 | M2-01 | Implement scheduler filters and transactional reservations, host-side capacity validation, no memory overcommit and checkpoint disk headroom. | IN_PROGRESS |
-| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | IN_PROGRESS — [minimal Ubuntu acceptance](reports/m2-qualified-linux-base-2026-11-13.md); desktop pending |
+| M2-02 | Build digest-addressed Linux minimal/desktop templates and guest-agent protocol; verify immutable sources, separate writable root/data disks and /data placement. | IN_PROGRESS — [minimal Ubuntu acceptance](reports/m2-qualified-linux-base-2026-11-13.md) and [bounded desktop acceptance](reports/m3-desktop-integration-2026-11-14.md); combined persistent user workflow and two-host gates pending |
 | M2-03 | Implement create/start/stop/delete with idempotency, generation/assignment/command checks, durable operations, bounded cancellation and serial diagnostics. | IN_PROGRESS |
 | M2-04 | Implement per-VM jailer/cgroups and namespace/TAP/NAT isolation, anti-spoofing, DNS policy, host/metadata denial and equivalent IPv6 enforcement or explicit disablement. | IN_PROGRESS |
 | M2-05 | Deliver machines UI, CLI, API errors and durable SSE operation events; validate restart/replay, concurrent capacity claims, crash cleanup and two-host scheduling. | IN_PROGRESS |

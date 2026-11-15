@@ -1,0 +1,72 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestUserOperatorCLIAuthenticatedConfiguration(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "session", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		calls++
+		if r.URL.Path != "/v1/node-capacities/node1" || r.Method != "POST" || r.Header.Get("X-CSRF-Token") != "csrf" {
+			t.Error("wrong operator route/authority")
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if body["memory_mib"] != float64(8192) {
+			t.Error("spec not decoded")
+		}
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	dir, _ = filepath.EvalSymlinks(dir)
+	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", dir}
+	var output bytes.Buffer
+	login := append([]string{"login"}, common...)
+	login = append(login, "--email", "admin@example.test", "--password-stdin")
+	if e := userCommandInput(login, strings.NewReader("private-password\n"), &output); e != nil {
+		t.Fatal(e)
+	}
+	output.Reset()
+	command := append([]string{"node-capacity-set"}, common...)
+	command = append(command, "--request", "node-budget-v1", "--node", "node1", "--spec-stdin")
+	if e := userCommandInput(command, strings.NewReader(`{"vcpus":4,"memory_mib":8192,"disk_mib":65536}`), &output); e != nil {
+		t.Fatal(e)
+	}
+	if calls != 1 || strings.TrimSpace(output.String()) != `{"applied":true}` {
+		t.Fatal("unexpected operator output", output.String())
+	}
+}
+
+func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"template-register", "--spec-stdin"},
+		{"template-register", "--request", "x"},
+		{"nodes", "--request", "x"},
+		{"enrollment-ticket", "--request", "x", "--pool", "lab"},
+		{"enrollment-ticket", "--request", "x", "--pool", "lab", "--output", "/tmp/x", "--spec-stdin"},
+		{"node-capacity-set", "--request", "x", "--project", "wrong", "--spec-stdin"},
+		{"template-register", "--password", "secret"},
+	} {
+		var output bytes.Buffer
+		e := userCommandInput(args, strings.NewReader(""), &output)
+		if e == nil || strings.Contains(e.Error(), "secret") || output.Len() != 0 {
+			t.Fatal("unsafe flags accepted/leaked", args, e)
+		}
+	}
+}

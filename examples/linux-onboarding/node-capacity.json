@@ -1,0 +1,6 @@
+{
+  "vcpus": 2,
+  "memory_mib": 2560,
+  "disk_mib": 12288,
+  "maintenance": false
+}
