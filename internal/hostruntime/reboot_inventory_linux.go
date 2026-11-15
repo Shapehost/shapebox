@@ -173,11 +173,11 @@ func (s *recoveryInventorySnapshot) consume(name, kind, owner string, out any) e
 }
 func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (RecoveryGraph, error) {
 	var empty RecoveryGraph
-	if q.NodeID == "" || len(q.NodeID) > 128 || !utf8.ValidString(q.NodeID) || strings.IndexFunc(q.NodeID, unicode.IsControl) >= 0 || ctx == nil || os.Geteuid() != 0 || !q.Root.Valid() || !rebootProfileValid(q.FleetProfile) || !q.FleetLimits.Valid() || !rebootGenerationValid(q.OldGeneration) || len(q.Owners) == 0 || len(q.Owners) > 1024 {
+	if !q.validGenerationRole() || q.NodeID == "" || len(q.NodeID) > 128 || !utf8.ValidString(q.NodeID) || strings.IndexFunc(q.NodeID, unicode.IsControl) >= 0 || ctx == nil || os.Geteuid() != 0 || !q.Root.Valid() || !rebootProfileValid(q.FleetProfile) || !q.FleetLimits.Valid() || !rebootGenerationValid(q.OldGeneration) || len(q.Owners) == 0 || len(q.Owners) > 1024 {
 		return empty, ErrInvalid
 	}
 	root := q.Root.Components[len(q.Root.Components)-1]
-	if q.FleetProfile.Workspace != root.Path || profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity != (ObjectIdentity{q.OldGeneration.WorkspaceDevice, q.OldGeneration.WorkspaceInode}) || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
+	if q.FleetProfile.Workspace != root.Path || (!q.qualifiedLane() && (profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity != (ObjectIdentity{q.OldGeneration.WorkspaceDevice, q.OldGeneration.WorkspaceInode}))) || root.Identity.Device != q.OldGeneration.WorkspaceDevice || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
 		return empty, ErrInvalid
 	}
 	snapshot := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
@@ -206,7 +206,18 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 	if e := snapshot.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
 		return empty, e
 	}
-	graph := RecoveryGraph{Version: 1, FleetProfile: q.FleetProfile, FleetLimits: q.FleetLimits, FleetDirectory: snapshot.dirs["fleet"], RootDescriptorSHA256: q.Root.SHA256(), OldProfileSHA256: q.OldGeneration.ProfileSHA256, Owners: []RecoveryOwnerProfile{}, Nodes: []RecoveryGraphNode{}, Edges: []RecoveryGraphEdge{}}
+	graph := RecoveryGraph{Version: 1, FleetProfile: q.FleetProfile, FleetLimits: q.FleetLimits, FleetDirectory: snapshot.dirs["fleet"], RootDescriptorSHA256: q.Root.SHA256(), OldProfileSHA256: profileHash(q.FleetProfile), Owners: []RecoveryOwnerProfile{}, Nodes: []RecoveryGraphNode{}, Edges: []RecoveryGraphEdge{}}
+	if q.qualifiedLane() {
+		if !qualifiedLaneBinding(q.FleetProfile, q.OldGeneration, snapshot.dirs["qualification"]) {
+			return empty, inventoryFailure("qualified lane binding")
+		}
+		graph.Version = 2
+		graph.GenerationWorkspaceRole = RecoveryQualificationLane
+		g := q.OldGeneration
+		graph.QualifiedGeneration = &g
+		graph.FleetProfileSHA256 = graph.OldProfileSHA256
+		graph.OldProfileSHA256 = ""
+	}
 	if directory, exists := snapshot.dirs["persistent-network"]; exists {
 		graph.NetworkDirectory = &directory
 	}
@@ -214,7 +225,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 	if e := snapshot.consume("runtime-base-profile.json", "base", "", &binding); e != nil {
 		return empty, e
 	}
-	if binding.Version != 1 || binding.ProfileSHA256 != graph.OldProfileSHA256 {
+	if binding.Version != 1 || binding.ProfileSHA256 != graph.baseProfileHash() {
 		return empty, inventoryFailure("base profile binding")
 	}
 	if e := snapshot.validateQualification(q, &graph); e != nil {
@@ -240,7 +251,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		if e := snapshot.consume(name, "fleet", "pending", &route); e != nil {
 			return empty, e
 		}
-		if route.OperationID != id || route.Version != 1 || route.ProfileSHA256 != graph.OldProfileSHA256 || claims[route.Owner].OwnerOperationID == "" {
+		if route.OperationID != id || route.Version != 1 || route.ProfileSHA256 != graph.baseProfileHash() || claims[route.Owner].OwnerOperationID == "" {
 			return empty, inventoryFailure("unclaimed route")
 		}
 		file.node.OwnerOperationID = route.Owner
