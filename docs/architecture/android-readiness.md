@@ -42,3 +42,15 @@ mount escapes. They are protocol/backend contracts, not actual Android execution
 Actual startup integration, managed two-cycle then 100-cycle Android restore,
 application RAM/disk continuity, clock, input, fork identity and scrcpy viewing
 remain subsequent required work. M0-10 and M6 remain open.
+
+Validation at final source `9b52089be704b205dd3b822a79fd4b2f10f43f86`: native
+`go test -race ./internal/guestprotocol` passed (1.511 seconds initially, 1.382 seconds after portable changes); native and Linux
+amd64 vet passed, Linux amd64 guest-agent build and amd64/ARM64 test compilation
+passed. The isolated Linux ARM64 run of `-test.run '^TestAndroid' -test.v` passed
+all selected suites, using fake probe commands. Existing containers were preserved
+and the owned test container removed. [Result](../reports/evidence/android-readiness/linux-result.json)
+and [test log](../reports/evidence/android-readiness/linux-tests.log) bind the exact
+source and binary; they do not qualify a real Android image. Separate final source
+review found no blockers. Earlier 233e2c5 contract receipts remain retained under
+their revision-prefixed filenames; final results include the loopback-server and
+Docker network namespace regressions.

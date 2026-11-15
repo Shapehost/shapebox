@@ -544,3 +544,12 @@ Continuation: PR #41 merged `d136129`, reviewed `ebd0146`; consumer PR #42 merge
 13 November active increment: [dispatched cancellation/drain](reports/m4-publication-cancellation-2026-11-13.md) source checks passed, including schema 23, transaction races/rollback, node cancellation/join/replay and helper before-Begin tombstones. All 560 source hashes matched. Actual run `7aa0a1af0fc3` passed in 621.365881 seconds with cancellation/debt/disposal checks, cleanup and unchanged current parent state. Source `90e887c` retained all 560 matching hashes; no full M4 claim.
 
 2026-11-14: [PR #75](https://github.com/ccycv/agents-cloud/pull/75) allocation-stage recovery passed the process-crash matrix, 24 guest-reset resume/abort cases and installed-helper managed restore `a056c964f1b3` at `2d8574c`, with 65 guest commands, cleanup, 604 matching live hashes and current parent preservation. [Evidence and retained failed attempts](reports/m4-import-allocation-recovery-2026-11-14.md). Cleanup-only `4165a3a` passed four macOS/Linux tests; 605 final delivery hashes match. Earlier admission records, physical power loss, second-host/storage and full milestone gates remain open.
+
+2026-11-15: [Typed Android readiness foundation](architecture/android-readiness.md)
+is implemented as an opt-in actual guest-agent capability. Exact source `9b52089`
+received separate clean review and passed selected isolated Linux fake-backend
+contracts, including failed readiness stages, foreign identity, mount escapes and
+absent/wildcard ADB listeners. This is measurement infrastructure only: no image
+promotion, actual Android startup or restore qualification. Persistent isolated
+Android startup/profile integration and managed two/100-cycle acceptance remain
+required; M0-10 and M6 stay open.
