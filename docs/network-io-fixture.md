@@ -48,4 +48,6 @@ Client implementation at `1e8582d` passed the following local checks, reported b
 - `go vet ./internal/labnetwork ./cmd/lab-network-io`: passed.
 - `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/agents-cloud-lab-network-io ./cmd/lab-network-io`: passed.
 
-Server and combined final-revision validation remain pending. No public endpoint was used; there is no deployed or guest-NIC acceptance claim.
+Server/protocol implementation at `0c8b4e4` passed the combined `go test -race ./internal/labnetwork -count=1` in 3.614 s, plus vet and diff checks, reported by its implementing agent. Coverage includes seven interrupted-write boundaries, four recovery-sync boundaries, concurrent identical requests, missing/replaced journal ownership files, interrupted initialization and request/connection bounds. Source review found two durability/ownership issues during implementation; the final source now completes recovery file/directory sync before replay and requires a complete lock/state pair with the lock device/inode authenticated in the journal. No blocking findings remained in the final source review at `0c8b4e4`.
+
+Root delivery validation and any CLI smoke evidence are recorded separately. No public endpoint was used; there is no deployed or guest-NIC acceptance claim.
