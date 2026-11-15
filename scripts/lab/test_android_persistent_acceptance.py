@@ -78,6 +78,10 @@ class AcceptanceContracts(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError): runtime.request(request)
 
+        with patch.object(a.socket, 'socket', return_value=Stream({'version': 1, 'id': 'test'})), patch.object(a.time, 'monotonic', side_effect=[0, 21]):
+            with self.assertRaisesRegex(RuntimeError, 'transport deadline'):
+                runtime.request(request)
+
     def test_shutdown_ack_is_not_vmm_exit(self):
         _, binding = self.binding()
         class Process:
