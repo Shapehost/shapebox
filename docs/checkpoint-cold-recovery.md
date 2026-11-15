@@ -30,6 +30,8 @@ Deletion is a sequence of independently verified facts: ordinary Stop of the act
 
 Corrupt-memory recovery using disk-only verification, old-host-boot adoption, arbitrary host migration and broader M5 fault acceptance remain separate gates. The initial slice requires an intact source checkpoint and no unresolved file-transfer holds. The older quarantined fixture is outside this work.
 
+The initial recovered-owner lifecycle is bounded to running access, ordinary Stop, source collection and Delete. CP rejects subsequent Start and Suspend for the v6 cold-recovered incarnation; repeated lifecycle parity remains future work.
+
 ## Remaining interruption and recovery gates
 
 A durable source cold claim followed by interrupted target allocation, clone preparation or launch is deliberately fail-held in this slice. Without a completed cold result, the successful Stop/collect/Delete sequence is unavailable. This does not establish automatic or typed disposal of abandoned preparation. Source tests must prove the full reserved capacity remains charged and a second cold successor is refused, including a claim persisted before a target fleet entry exists.
