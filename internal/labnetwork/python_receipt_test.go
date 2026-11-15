@@ -78,6 +78,26 @@ args['secret']=bytes([255])*32
 try: validate_progress(p,**args)
 except RuntimeError: pass
 else: raise AssertionError('wrong key accepted')
+
+# Feed that same production Go wire receipt into the completed-run terminal
+# adapter. The remaining report is an explicit test fixture, never acceptance.
+from checkpoint_network_terminal import terminal_client
+from test_network_endpoint_rotation import completed_fixture,evidence
+report=completed_fixture()
+client=report['linux_product_candidate']['checkpoint_network']['cycles'][-1]['after']
+client['receipt']=p['receipt'];client['sequence']=p['sequence']
+proof=terminal_client(*evidence(report))
+assert proof['run_id']==p['run_id'] and proof['last_acknowledged_sequence']==141
+for field in ('passed','cleanup_verified'):
+    bad=copy.deepcopy(report);bad[field]=False
+    try: terminal_client(*evidence(bad))
+    except ValueError: pass
+    else: raise AssertionError('failed report granted terminal proof')
+bad=copy.deepcopy(report)
+bad['linux_product_candidate']['checkpoint_network']['cycles'][-1]['after']['receipt']=legacy['receipt']
+try: terminal_client(*evidence(bad))
+except ValueError: pass
+else: raise AssertionError('uppercase terminal receipt accepted')
 `)
 	cmd.Dir = filepath.Join(filepath.Dir(source), "..", "..", "scripts", "lab")
 	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")

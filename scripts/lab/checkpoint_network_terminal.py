@@ -34,7 +34,10 @@ def terminal_client(report_raw, acceptance):
     require(binding['guest_boot_id'] == client['boot_id'])
     for key in ('pid', 'start_ticks'):
         require(type(runtime[key]) is int and runtime[key] > 0 and type(client[key]) is int and client[key] > 0)
-    require(type(client['sequence']) is int and client['sequence'] > 0 and client['receipt']['RunID'] == run and client['receipt']['Sequence'] == client['sequence'])
+    receipt = client.get('receipt')
+    require(type(client['sequence']) is int and client['sequence'] > 0 and type(receipt) is dict and
+            receipt.get('run_id') == run and type(receipt.get('sequence')) is int and
+            receipt['sequence'] == client['sequence'])
     cleanup = managed['cleanup_receipt']; command, deleted = cleanup['command'], cleanup['deleted']
     require(cleanup['version'] == 1 and cleanup['artifacts_removed'] is True and deleted['runtime_stopped'] is True and deleted['disks_removed'] is True)
     require(deleted['scope'] == 'persistent_linux_delete' and deleted['delete_operation_id'] == command['operation_id'])
