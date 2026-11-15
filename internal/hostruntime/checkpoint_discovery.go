@@ -38,15 +38,16 @@ func (d CheckpointDiscovery) SHA256() string {
 }
 
 type CheckpointDiscoveryResult struct {
-	Version       int                      `json:"version"`
-	Discovery     CheckpointDiscovery      `json:"discovery"`
-	RequestSHA256 string                   `json:"request_sha256"`
-	Compatibility checkpoint.Compatibility `json:"compatibility"`
-	ProfileSHA256 string                   `json:"profile_sha256"`
-	GuestBootID   string                   `json:"guest_boot_id"`
-	ObservedAt    time.Time                `json:"observed_at"`
+	Network       *checkpoint.NetworkSnapshot `json:"network,omitempty"`
+	Version       int                         `json:"version"`
+	Discovery     CheckpointDiscovery         `json:"discovery"`
+	RequestSHA256 string                      `json:"request_sha256"`
+	Compatibility checkpoint.Compatibility    `json:"compatibility"`
+	ProfileSHA256 string                      `json:"profile_sha256"`
+	GuestBootID   string                      `json:"guest_boot_id"`
+	ObservedAt    time.Time                   `json:"observed_at"`
 }
 
 func (r CheckpointDiscoveryResult) ValidFor(d CheckpointDiscovery) bool {
-	return d.Valid() && r.Version == 1 && r.Discovery.SHA256() == d.SHA256() && r.RequestSHA256 == d.SHA256() && r.Compatibility.Valid() && r.ProfileSHA256 == d.Source.ProfileSHA256 && r.GuestBootID == d.Source.GuestBootID && checkpointTime(r.ObservedAt) && !r.ObservedAt.Before(d.IssuedAt) && r.ObservedAt.Before(d.ExpiresAt)
+	return r.Network.ValidFor(d.Source.NetworkMode) && d.Valid() && r.Version == 1 && r.Discovery.SHA256() == d.SHA256() && r.RequestSHA256 == d.SHA256() && r.Compatibility.Valid() && r.ProfileSHA256 == d.Source.ProfileSHA256 && r.GuestBootID == d.Source.GuestBootID && checkpointTime(r.ObservedAt) && !r.ObservedAt.Before(d.IssuedAt) && r.ObservedAt.Before(d.ExpiresAt)
 }
