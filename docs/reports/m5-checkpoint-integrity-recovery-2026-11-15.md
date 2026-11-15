@@ -23,3 +23,15 @@ Missing files, replaced inodes, changed size/mode/owner/link count, I/O failure,
 Frozen `40888a` first full Linux run failed hostruntime after 160.853s in three new integrity-manager fixture cases. The fixture moved only the checkpoint directory and left its old ownership journal, so production Publish correctly refused reuse. The correction moves the whole synthetic store aside, creates a fresh private store, republishes through production Publish and records source exit through the real transition. No product guard is weakened; corrected execution remains pending.
 
 The same run passed the complete checkpoint package in **32.803s**, including actual root UID/GID drift negatives, localhelper **8.544s**, executiongrant **1.097s**, nodeclient **35.029s** and serviceinstall **1.053s**. Python groups 5/4/6/7/9 passed. Existing opt-in RAM/reset cases skipped and receive no acceptance credit. Initial source manifest/build log/command are retained separately; package passes do not convert the failed combined run into a pass. No installed run is credited.
+
+## Corrected Linux source ready — installed memory run pending
+
+Test-only `cef1bf727c62e7662fd72a4e334591aa47f2d9ec` passed exact source review. Corrected Linux hostruntime passed in **7.743s**, executing the new manager cases, shared authority and legacy coverage. All **1,230 source files**, four binary pins and the unchanged full guest candidate were verified. `test-fixture-source-equivalence.json` records that the only product-tree difference from `40888a` is `checkpoint_integrity_test.go`; no production guard changed.
+
+Final binary SHA-256 pins:
+
+- Control plane: `ed74aa9f92e8d7d0bb4be806cd4431286f5181f80ee0df4cf1bb36e85f706b43`.
+- Node/helper: `75a099b29a7ebbe10d9013a847f59100745c3136e16c5c86adc741d21de16578`.
+- vmctl: `f3c890ee326b9b8d85f8f1486a348e320672bbc7d74e5f6c487a960a289b7ed6`.
+
+Guest preflight was clean at **08:33:43 UTC**. The first installed memory-corruption case is now running. Memory and state cases require separate terminal results and independent cleanup; neither is credited yet. The initial failed combined Linux run remains retained separately from this corrected pass.
