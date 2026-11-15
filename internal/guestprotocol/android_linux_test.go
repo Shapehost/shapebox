@@ -5,10 +5,10 @@ package guestprotocol
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"image"
 	"image/png"
-	"os"
 	"strings"
 	"testing"
 )
@@ -209,12 +209,12 @@ func TestAndroidFixedKernelPseudoMounts(t *testing.T) {
 	}
 }
 
+//go:embed testdata/android-captured-mountinfo.txt
+var androidCapturedMountInfo []byte
+
 func TestAndroidCapturedGuestMountCoverage(t *testing.T) {
 	p, q := androidFixture()
-	raw, e := os.ReadFile("testdata/android-captured-mountinfo.txt")
-	if e != nil {
-		t.Fatal(e)
-	}
+	raw := androidCapturedMountInfo
 	c := androidTestContainer(q, p)
 	called := false
 	// Device-node verification is exercised independently by androidruntime's
