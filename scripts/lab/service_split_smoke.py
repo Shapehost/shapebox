@@ -1839,6 +1839,13 @@ def main():
         raise
     finally:
         terminal_cleanup_failures = []
+        if network_config is not None and network_config.get('closed_gate') is not None:
+            try:
+                from checkpoint_network_gate_artifacts import archive_released_marker
+                result['checkpoint_gate_released_artifact']=archive_released_marker(work,report)
+            except BaseException:
+                terminal_cleanup_failures.append('released gate marker archive failed')
+
         if runtime_fixture is not None and hasattr(runtime_fixture,'terminal_relay_cleanup'):
             try:
                 runtime_fixture.terminal_relay_cleanup()
