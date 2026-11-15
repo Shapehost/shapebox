@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"io"
@@ -153,10 +154,21 @@ func blockDeviceIdentity(path string, mountedDevice uint64) (string, error) {
 
 // Run is a bounded guest-only startup. It refuses to run outside the fixed
 // Firecracker disk layout and serializes concurrent service/manual invocations.
-func Run(ctx context.Context) error {
+func Run(ctx context.Context) (err error) {
+	stage := startupStage("startup_identity")
+	defer func() {
+		if err != nil {
+			var detail startupStageError
+			if !errors.As(err, &detail) {
+				err = startupStageError{stage}
+			}
+		}
+	}()
+
 	if os.Geteuid() != 0 {
 		return ErrUnconfirmed
 	}
+	stage = "startup_lock"
 	f, e := os.OpenFile("/run/agents-cloud-android-startup.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		return ErrUnconfirmed
@@ -172,10 +184,12 @@ func Run(ctx context.Context) error {
 	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
+	stage = "storage"
 	r := localRunner{}
 	if r.VerifyStorage() != nil {
 		return ErrUnconfirmed
 	}
+	stage = "docker_info"
 	raw, e := r.Run(ctx, "/usr/bin/docker", "info", "--format", "{{json .}}")
 	var info struct{ DockerRootDir, Driver string }
 	if e != nil || json.Unmarshal(raw, &info) != nil || info.DockerRootDir != "/data/runtime/docker" || info.Driver != "overlay2" {
@@ -184,6 +198,7 @@ func Run(ctx context.Context) error {
 	if e := Start(ctx, r); e != nil {
 		return e
 	}
+	stage = "adb_connect"
 	ready, stop := context.WithTimeout(ctx, 180*time.Second)
 	defer stop()
 	for {
