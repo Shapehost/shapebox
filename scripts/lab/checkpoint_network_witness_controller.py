@@ -1,3 +1,4 @@
+from checkpoint_network_cycle_count import validate_cycle_count
 #!/usr/bin/env python3
 """Controller orchestration; only SSH aliases stay here, never witness keys in lab.
 
@@ -62,15 +63,14 @@ def final_summary(raw):
     return summary
 
 
-def bind_operation(report, gate, *, run_id, report_id):
+def bind_operation(report, gate, *, run_id, report_id, expected_cycles=2):
     require(report.get('id') == report_id and report.get('passed') is True and report.get('cleanup_verified') is True,
             'Foreign or unsuccessful lab report')
     product = report.get('linux_product_candidate') or {}
     managed, network = product.get('managed_checkpoint') or {}, product.get('checkpoint_network') or {}
     require(managed.get('completed') is True and network.get('completed') is True and network.get('run_id') == run_id,
             'Managed network acceptance incomplete')
-    require(len(managed.get('cycles', [])) >= 2 and len(network.get('cycles', [])) == len(managed['cycles']),
-            'Missing exact managed network cycles')
+    validate_cycle_count(report,expected_cycles)
     runtime = managed['cycles'][0].get('resume_runtime') or {}
     request = (network['cycles'][0].get('network_restore') or {}).get('request') or {}
     operation = runtime.get('operation_id')
@@ -82,19 +82,20 @@ def bind_operation(report, gate, *, run_id, report_id):
     return operation
 
 
-def validate_acceptance(*, report_raw, gate_raw, samples_raw, summary, run_id, clocks):
+def validate_acceptance(*, report_raw, gate_raw, samples_raw, summary, run_id, clocks, expected_cycles=2):
     report, gate = document(report_raw, MAX_REPORT), document(gate_raw, 1 << 20)
     archived = report.get('checkpoint_gate_released_artifact') or {}
     require(archived.get('file') == 'checkpoint-gate-released.json' and archived.get('bytes') == len(gate_raw) and
             archived.get('sha256') == hashlib.sha256(gate_raw).hexdigest(), 'Released marker archive binding differs')
-    operation = bind_operation(report, gate, run_id=run_id, report_id=summary['id'])
+    operation = bind_operation(report, gate, run_id=run_id, report_id=summary['id'],expected_cycles=expected_cycles)
+    require(summary.get('checkpoint_network_cycles')==expected_cycles,'Launcher cycle count differs')
     require(0 < len(samples_raw) <= MAX_SAMPLES and samples_raw.endswith(b'\n'), 'Witness samples missing, oversized or partial')
     rows = [document(line, 4096) for line in samples_raw.splitlines()]
     require(len(rows) <= 144001, 'Witness sample count exceeds bound')
     witness = stable_clock_bounds(clocks['before']['witness'], clocks['after']['witness'])
     lab = stable_clock_bounds(clocks['before']['lab'], clocks['after']['lab'])
     proof = validate_gate(rows, gate, run_id=run_id, operation_id=operation, witness_offset=witness, lab_offset=lab)
-    return dict(version=1, completed=True, report_id=summary['id'], operation_id=operation,
+    return dict(version=1, completed=True, requested_cycles=expected_cycles, observed_cycles=expected_cycles, report_id=summary['id'], operation_id=operation,
                 command_sha256=gate['command_sha256'], **proof,
                 report_sha256=hashlib.sha256(report_raw).hexdigest(), released_marker_sha256=hashlib.sha256(gate_raw).hexdigest(),
                 samples_sha256=hashlib.sha256(samples_raw).hexdigest(), clock_bounds=clocks)
@@ -166,7 +167,7 @@ def first_sample(path, sampler, run_id, timeout=20):
     raise ValueError('Witness sampler readiness timed out')
 
 
-def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_factory=subprocess.Popen, directory_precreated=False):
+def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_factory=subprocess.Popen, directory_precreated=False, expected_cycles=2):
     directory = Path(directory)
     if directory_precreated:
         metadata=directory.lstat()
@@ -223,7 +224,7 @@ def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_fa
         require(len(raw)<=MAX_SAMPLES,'Witness sample budget exceeded')
         end=raw.rfind(b'\n'); samples_raw=raw[:end+1]
         require(sampler.poll() is None, 'Witness sampler failed during evidence collection')
-        proof=validate_acceptance(report_raw=report_raw,gate_raw=gate_raw,samples_raw=samples_raw,summary=summary,run_id=run_id,clocks=clocks)
+        proof=validate_acceptance(report_raw=report_raw,gate_raw=gate_raw,samples_raw=samples_raw,summary=summary,run_id=run_id,clocks=clocks,expected_cycles=expected_cycles)
         for name,data in (('lab-result.json',report_raw),('gate-released.json',gate_raw),('validated-witness-samples.jsonl',samples_raw)):
             with output(name) as stream: stream.write(data);stream.flush();os.fsync(stream.fileno())
         cleanup(require_live=True)
@@ -247,6 +248,7 @@ def main():
     p.add_argument('--lab-vm',help='Exact existing libvirt VM for QGA reads')
     p.add_argument('--lab-vm-uuid',help='Pinned UUID of that same existing lab VM')
     p.add_argument('--run-id',required=True)
+    p.add_argument('--cycles',type=int,choices=(2,100),default=2)
     p.add_argument('--output-directory',required=True)
     p.add_argument('--timeout',type=int,default=1800)
     p.add_argument('command',nargs=argparse.REMAINDER)
@@ -265,7 +267,7 @@ def main():
                 from checkpoint_network_qga_reader import QGALabReader
                 lab=QGALabReader(transport,a.lab_vm,a.lab_vm_uuid)
             else:lab=transport
-            proof=orchestrate(witness=witness,lab=lab,run_id=a.run_id,directory=a.output_directory,command=command,timeout=a.timeout,directory_precreated=True)
+            proof=orchestrate(witness=witness,lab=lab,run_id=a.run_id,directory=a.output_directory,command=command,timeout=a.timeout,directory_precreated=True,expected_cycles=a.cycles)
         print(json.dumps(proof))
     except BaseException:
         if (directory/'acceptance.json').exists():(directory/'acceptance.json').unlink()

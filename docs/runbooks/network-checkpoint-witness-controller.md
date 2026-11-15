@@ -121,3 +121,20 @@ the guest command. A lost launch acknowledgement is explicitly uncertain even if
 there is no PID file: reconcile the exact VM and lab state before any new attempt.
 An observation timeout retains the handle for manual `guest-exec-status` polling.
 Never treat the initial QGA PID receipt as managed-run completion.
+
+### Separate 100-cycle acceptance
+
+The follow-up source supports `--cycles 2` (default) or `--cycles 100` on both the
+controller and its launcher. Pass the same explicit value to both. The launcher
+checks the full terminal report's managed and network cycle arrays before emitting
+its summary; the controller independently requires those exact counts and the
+matching launcher summary. Its proof records `requested_cycles` and `observed_cycles`.
+Two cycles, 99 cycles, or mismatched managed/network counts cannot satisfy 100.
+
+The script retains its historical `checkpoint_network_two_cycle_launcher.py` name
+for compatibility. Neither this option nor a longer timeout resets the RAM client
+between cycles. A 100-cycle run needs a new run/config and newly pinned source bundle
+including this follow-up; do not substitute it into the already staged two-cycle
+bundle. Set reviewed launcher/controller timeouts for the longer run, preserving
+clock/evidence-fetch margin and existing maximum bounds. No timeout alone changes
+the number of cycles. The selected two-cycle bundle remains independently pinned.
