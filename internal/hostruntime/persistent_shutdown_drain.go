@@ -29,6 +29,11 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	return verifyCompletedShutdownHistory(ctx, workspace, checkpointHistory)
+}
+
+// The supplied history is produced by full collected-graph verification above.
+func verifyCompletedShutdownHistory(ctx context.Context, workspace string, checkpointHistory *CheckpointDrainHistory) error {
 	dir := filepath.Join(workspace, "persistent-shutdown")
 	if e := trusted(dir, true); e != nil {
 		return e
@@ -81,7 +86,9 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 			if _, ok := checkpointHistory.Operations[id]; !ok {
 				return ErrRecoveryRequired
 			}
-			terminal = filepath.Join(workspace, "persistent-checkpoints", id+".checkpoint-stopped.json")
+			if checkpointHistory.CheckpointResumed[id] {
+				terminal = filepath.Join(workspace, "persistent-checkpoints", id+".checkpoint-stopped.json")
+			}
 		}
 		if e = trusted(filepath.Dir(terminal), true); e != nil {
 			return e
