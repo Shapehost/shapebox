@@ -1,0 +1,11 @@
+{
+  "observed_at": "2026-11-15T12:03:48.421113+00:00",
+  "parent_comparisons": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  },
+  "owned_lab_client_fixture_removed": true,
+  "endpoint_service_retained_for_next_test": true,
+  "local_private_host_key_removed": true
+}

@@ -1,0 +1,21 @@
+{
+  "files": {
+    "deployment.json": {
+      "bytes": 2067,
+      "sha256": "3ec664249450b0560767614e6f8d31a573b55527855de94c17817bf292f8c4da"
+    },
+    "lab-validation.json": {
+      "bytes": 1354,
+      "sha256": "150e53e296b6adde90c45366e72a9693c37cc84ad86769998259e43fb02acd0b"
+    },
+    "preservation.json": {
+      "bytes": 298,
+      "sha256": "54b3631450e7336c4abb7b741b5b8305414d2487cdf68fe630045a179e77722c"
+    },
+    "service.unit": {
+      "bytes": 855,
+      "sha256": "05fb831e2712bd6b60182d5ed51aaa9dc061137b177a853b7b93be78f22a602e"
+    }
+  },
+  "scope": "Provider deployment and outer lab VM public endpoint validation only"
+}

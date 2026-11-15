@@ -1,0 +1,30 @@
+[Unit]
+Description=Agents Cloud isolated network test witness
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ac-net-fixture
+Group=ac-net-fixture
+ExecStart=/usr/local/bin/lab-network-endpoint --listen 0.0.0.0:80 --state-dir /var/lib/ac-net-fixture/state --credential-file /etc/ac-net-fixture/credential --run-id 94cf35256bf5e87090b838980685c281
+Restart=on-failure
+RestartSec=3
+CPUQuota=50%
+MemoryMax=128M
+TasksMax=64
+LimitNOFILE=128
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+ReadWritePaths=/var/lib/ac-net-fixture
+UMask=0077
+[Install]
+WantedBy=multi-user.target
