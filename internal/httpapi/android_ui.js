@@ -20,6 +20,8 @@ export class AndroidUI {
     this.install = button("Upload and install APK", () => this.upload());
     this.list = button("Refresh packages", () => this.submit("list"));
     this.launch = button("Launch package", () => this.submit("launch", {package: this.packages.value}));
+    this.logs = add("pre", ""); this.logs.setAttribute("aria-label", "Android main log");
+    this.logcat = button("Read recent Android log", () => this.submit("logcat"));
     this.check = button("Check same operation", () => this.recover());
     this.transfer = new FileStreamController({request: (path, body) => this.request(path, body), onChange: s => {
       if (this.dead) return; this.transferID = s.transferId || this.transferID;
@@ -32,6 +34,7 @@ export class AndroidUI {
   render() {
     for (const b of this.buttons) b.disabled = this.busy || this.dead;
     this.install.disabled ||= !this.binding || !!this.pending || !!this.transfer.active;
+    this.logcat.disabled ||= !this.binding || !!this.pending;
     this.list.disabled ||= !this.binding || !!this.pending;
     this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.connect.disabled ||= !!this.pending;
@@ -41,6 +44,7 @@ export class AndroidUI {
   async submit(action, extra = {}) {
     if (this.pending) throw Error("An operation is unresolved");
     if (action !== "describe" && !this.binding) throw Error("Connect first");
+    if (this.logs) this.logs.textContent = "";
     this.pending = { key: key(), action, ...(action === "describe" ? {} : {binding: this.binding}), ...extra };
     await this.recover();
   }
@@ -63,6 +67,10 @@ export class AndroidUI {
     const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
     if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
     if (this.pending.action === "describe") this.binding = decoded.binding;
+    if (this.pending.action === "logcat") {
+      if (JSON.stringify(decoded.binding) !== JSON.stringify(this.pending.binding) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
+      this.logs.textContent = (decoded.log_truncated ? "[Tail limited to 1 KiB]\n" : "") + (decoded.log || "[No recent main-buffer entries]");
+    }
     if (this.pending.action === "list") {
       this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }
     }

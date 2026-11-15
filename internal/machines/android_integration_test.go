@@ -5,6 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -26,6 +27,10 @@ func TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			q := auth.Principal{User: auth.User{ID: test.actor}, SessionID: test.session}
+			logBinding := androidops.Binding{Version: 2, GuestBootID: "11111111-2222-3333-4444-555555555555", AgentEpoch: strings.Repeat("a", 32), ProfileSHA256: strings.Repeat("b", 64), ContainerID: strings.Repeat("c", 64), ContainerEpoch: strings.Repeat("d", 64)}
+			if _, _, e := s.AdmitAndroid(ctx, q, test.project, c.MachineID, "android-logcat-test", AndroidInput{Action: "logcat", Binding: &logBinding}); !errors.Is(e, ErrUnauthorized) {
+				t.Fatal("logcat authority", e)
+			}
 			if _, _, e := s.AdmitAndroid(ctx, q, test.project, c.MachineID, "android-test", AndroidInput{Action: "describe"}); !errors.Is(e, ErrUnauthorized) {
 				t.Fatal(e)
 			}

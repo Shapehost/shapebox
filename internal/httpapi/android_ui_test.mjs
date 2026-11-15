@@ -7,3 +7,17 @@ function fixture(result){const ui=Object.create(AndroidUI.prototype);Object.assi
 test('unknown result retains operation identity and never readmits',async()=>{const ui=fixture({status:'unknown'});await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'same-key');assert.match(ui.status.textContent,/unresolved/)});
 test('successful install binds exact result and reports digest',async()=>{const r={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'install',package:'com.example.app',installed_sha256:'c'.repeat(64)};const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify(r)).toString('base64')}});await ui.recover();assert.equal(ui.pending,null);assert.match(ui.status.textContent,/Installed APK SHA-256/)});
 test('foreign operation result does not clear pending identity',async()=>{const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify({operation_id:'c'.repeat(32)})).toString('base64')}});await assert.rejects(ui.recover(),/identity mismatch/);assert.equal(ui.pending.key,'same-key')});
+
+test('logcat displays plain text only for exact operation and binding',async()=>{
+ const binding={version:2,container_epoch:'e'.repeat(64)};
+ const decoded={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'logcat',binding,log:'<script>doNotExecute()</script>',log_truncated:true};
+ const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify(decoded)).toString('base64')}});ui.pending={action:'logcat',binding};ui.logs={};await ui.recover();assert.match(ui.logs.textContent,/Tail limited/);assert.match(ui.logs.textContent,/<script>/);assert.equal(ui.logs.innerHTML,undefined);
+});
+test('logcat rejects stale container binding and oversized output',async()=>{
+ for(const bad of [{binding:{container_epoch:'old'},log:'secret'},{binding:{container_epoch:'current'},log:'x'.repeat(1025)}]){
+ const decoded={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'logcat',...bad};const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify(decoded)).toString('base64')}});ui.pending={action:'logcat',binding:{container_epoch:'current'}};ui.logs={textContent:''};await assert.rejects(ui.recover(),/binding or size/);assert.equal(ui.logs.textContent,'');
+ }
+});
+test('disposed panel ignores late logcat completion',async()=>{
+ const ui=fixture({status:'completed',result:{exit_code:0,stdout:''}});ui.dead=true;ui.operationID='b'.repeat(32);ui.request=async()=>({status:'completed'});ui.logs={textContent:''};await ui.recover();assert.equal(ui.logs.textContent,'');
+});

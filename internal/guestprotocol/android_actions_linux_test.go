@@ -5,9 +5,12 @@ package guestprotocol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/androidops"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func TestAndroidPackageListBounds(t *testing.T) {
@@ -114,6 +117,57 @@ func TestAndroidActionRejectsSameIDRestartBeforeMutation(t *testing.T) {
 			}
 			if calls != 1 {
 				t.Fatal("unexpected side effects", calls)
+			}
+		})
+	}
+}
+
+func TestAndroidLogFixedCommandBoundsAndRestart(t *testing.T) {
+	for _, failure := range []string{"", "before", "after", "command", "invalid", "canceled"} {
+		t.Run(failure, func(t *testing.T) {
+			checks, calls := 0, 0
+			check := func() error {
+				checks++
+				if failure == "before" || failure == "after" && checks == 2 {
+					return errAndroid
+				}
+				return nil
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			run := func(c context.Context, bin string, args ...string) ([]byte, error) {
+				calls++
+				if bin != "/usr/bin/docker" || strings.Join(args, " ") != "exec pinned-container /system/bin/logcat -b main -d -t 64 -v brief" {
+					t.Fatal(bin, args)
+				}
+				deadline, ok := c.Deadline()
+				if !ok || time.Until(deadline) > 5*time.Second {
+					t.Fatal("missing bound")
+				}
+				if failure == "command" {
+					return nil, errAndroid
+				}
+				if failure == "invalid" {
+					return []byte{255}, nil
+				}
+				if failure == "canceled" {
+					cancel()
+				}
+				return []byte(strings.Repeat("€", 600)), nil
+			}
+			log, truncated, e := readAndroidLog(ctx, run, "pinned-container", check)
+			if failure == "" {
+				if e != nil || !truncated || len(log) > androidops.MaxLogBytes || !utf8.ValidString(log) {
+					t.Fatal(len(log), truncated, e)
+				}
+			} else if e == nil || log != "" {
+				t.Fatal("failure exposed log", failure)
+			}
+			if failure == "before" && calls != 0 {
+				t.Fatal("ran after stale binding")
+			}
+			if failure == "canceled" && !errors.Is(e, context.Canceled) {
+				t.Fatal(e)
 			}
 		})
 	}

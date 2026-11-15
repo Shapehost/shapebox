@@ -1,6 +1,7 @@
 package androidops
 
 import (
+	"encoding/json"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"strings"
 	"testing"
@@ -99,5 +100,51 @@ func TestInstallRetainsIndependentFileStreamEpoch(t *testing.T) {
 	b.GuestBootID = "22222222-2222-3333-4444-555555555555"
 	if q.Valid() {
 		t.Fatal("foreign guest upload accepted")
+	}
+}
+
+func TestLogcatTypedBoundsAndIdentity(t *testing.T) {
+	b := binding()
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "logcat", Binding: &b}
+	op := strings.Repeat("e", 32)
+	r := Result{Version: 1, OperationID: op, DeviceID: q.DeviceID, Action: q.Action, Binding: b, Log: strings.Repeat("\x00", MaxLogBytes), LogTruncated: true}
+	raw, _ := json.Marshal(r)
+	if _, e := DecodeResult(raw, q, op); e != nil {
+		t.Fatal(e)
+	}
+	for _, change := range []string{"size", "utf8", "binding", "package", "operation"} {
+		t.Run(change, func(t *testing.T) {
+			bad := r
+			switch change {
+			case "size":
+				bad.Log += "x"
+			case "utf8":
+				bad.Log = string([]byte{255})
+			case "binding":
+				bad.Binding.ContainerEpoch = strings.Repeat("f", 64)
+			case "package":
+				bad.Package = "com.example.app"
+			case "operation":
+				bad.OperationID = strings.Repeat("f", 32)
+			}
+			if bad.ValidFor(q, op) {
+				t.Fatal("accepted", change)
+			}
+		})
+	}
+	q.Package = "com.example.app"
+	if q.Valid() {
+		t.Fatal("tenant filter accepted")
+	}
+	q.Package = ""
+	q.Binding = nil
+	if q.Valid() {
+		t.Fatal("unbound log accepted")
+	}
+	q.Binding = &b
+	q.Action = "list"
+	r.Action = "list"
+	if r.ValidFor(q, op) {
+		t.Fatal("log on legacy action accepted")
 	}
 }
