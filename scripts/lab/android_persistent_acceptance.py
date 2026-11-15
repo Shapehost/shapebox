@@ -203,6 +203,25 @@ def observe(runtime, ready, deadline, evidence):
     raise TimeoutError('Product Android readiness deadline exceeded')
 
 
+def counter_observation(runtime, binding, run_id):
+    """Sample an already running fixture app through the product-owned runtime.
+
+    No app/container launch or reset is permitted here. The same exact typed
+    readiness binding must pass both sides of the process/RAM/disk observation.
+    """
+    from android_counter_collector import collect
+    def ready():
+        runtime.alive()
+        reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex,
+                                 'op': 'android_observe', 'android': binding})
+        require(not reply.get('error') and validate_observation(reply.get('android'), binding),
+                'Counter requires exact ready Android incarnation')
+    ready()
+    value = collect(runtime.command, run_id=run_id, guest_boot_id=binding['guest_boot_id'])
+    ready()
+    return value
+
+
 def markers(runtime, token, write):
     require(re.fullmatch(r'[0-9a-f]{32}', token), 'Invalid fixture marker')
     root = '/var/lib/agents-cloud-android-acceptance-'+token
