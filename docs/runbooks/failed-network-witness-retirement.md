@@ -352,3 +352,5 @@ parent-hardening check in an isolated local container verified UID999/GID988
 The container used no network, a read-only root and a temporary proof filesystem.
 An earlier diagnostic image lacked Python and executed no check. This validates
 the hardening dependency only, not archival or fresh activation on the endpoint.
+
+Actual fresh activation followed the verified archive under reviewed source `f6c5556`: new run `741cc689bc222f651edf76e8d7c9d2c7` active at sequence0, exact reviewed unit/executable independently checked and old failed-run archive preserved. [Installed receipt and remaining workload gates](../hetzner-network-endpoint.md#fresh-witness-active-and-unused) distinguish this fresh unused endpoint from network reliability acceptance.
