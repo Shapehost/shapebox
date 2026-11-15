@@ -66,7 +66,7 @@ export class AndroidUI {
     if (this.pending.action === "list") {
       this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }
     }
-    this.status.textContent = "Android " + this.pending.action + " completed." + (decoded.installed_sha256 ? " Installed APK SHA-256: " + decoded.installed_sha256 + ". Refresh packages to select the application." : "");
+    this.status.textContent = "Android " + this.pending.action + " completed." + (decoded.installed_sha256 ? " Verified installed package: " + decoded.package + ". Installed APK SHA-256: " + decoded.installed_sha256 + ". Refresh packages to select the application." : "");
     this.pending = null; this.operationID = null;
   }
   async upload() {
