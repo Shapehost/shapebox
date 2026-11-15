@@ -39,3 +39,34 @@ The managed harness previously had a 2,400-second deadline, a one-hour node cert
 A no-NIC workload qualifies sustained disk activity and the explicitly measured local transports only. Guest exec/vsock traffic is not evidence of sustained tenant network traffic. The original M5 exit gate additionally requires sustained network activity, broader fault coverage and fenced same-class host recovery. Independent-host/off-host durability, representative dedicated hardware, Android cycles and the complete M0–M7 milestones remain open.
 
 The [pinned Firecracker I/O review](architecture/checkpoint-io-drain.md) explains why snapshot API success alone is insufficient proof of application quiescence or every queue/drain error. A successful fsynced workload regression demonstrates the observed committed-prefix and process-continuity assertions; it does not qualify arbitrary applications, Async I/O, physical power loss, external databases or an unimplemented freeze protocol.
+
+## Exec identity and permanent helper journal budget
+
+The disk-reliability option now uses one explicit `exec-v2-<Unix seconds>-<nonce>`
+request name per CLI execution. That same generated name is recorded in the attempt
+and passed unchanged to the CLI; failures still receive no automatic retry. Other
+fixture modes retain their original request naming. This requires the matching
+migration-44 control plane, node and CLI implementing
+[expiring exec retention](exec-request-retention.md); use a fresh verified source
+bundle and fresh run state, never substitute binaries into an existing attempt.
+
+Before the managed loop, `checkpoint_exec_budget.py` measures actual permanent
+intent counts in each original fleet owner's `guest-exec` directory. It reserves
+`8 * cycles + 32` additional primary intents and `4 * cycles + 32` peer intents,
+including headroom for setup/terminal checks, and refuses the run if either initial
+count plus reservation exceeds the unchanged 1,024-per-owner helper limit. A new
+machine generation never resets this accounting. Every successful new CLI exec
+must add exactly one intent to its mapped stable owner; unexpected growth,
+deletion, foreign owners or exhaustion stop the fixture before further work.
+
+`linux_product_candidate.helper_exec_budget` records initial counts, original owner
+IDs, reserved additions, last observed counts and remaining capacity. The same
+object is persisted in `checkpoint-io-progress.json` under the workload so the
+controller can inspect progress without issuing extra guest execs. Last observed
+counts are execution-time evidence, not a post-cleanup claim: typed final deletion
+and the existing cleanup proof establish artifact removal separately.
+
+This budget is specific to the disk-only workload. A future network workload has
+additional exec observations and requires its own reviewed budget; do not reuse
+this reservation as proof of 100 networked cycles. No new live run is claimed by
+the source checks. The prior failure at 77 verified cycles remains failed evidence.

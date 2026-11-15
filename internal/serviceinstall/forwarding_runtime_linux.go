@@ -141,6 +141,11 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				}
 			}
 			switch d.Name() {
+			case "exec-retirement":
+				if e := hostruntime.VerifyExecRetirementHistory(filepath.Dir(path)); e != nil {
+					return e
+				}
+				return filepath.SkipDir
 			case "persistent-network":
 				if e := hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path)); e != nil {
 					return e
@@ -304,6 +309,9 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			}
 			return nil
 		}
+		if filepath.Base(filepath.Dir(path)) == "guest-exec" && strings.HasSuffix(d.Name(), ".terminal.json") {
+			return hostruntime.VerifyExecTerminalMetadata(path)
+		}
 		if !strings.HasSuffix(d.Name(), ".intent.json") && !strings.HasSuffix(d.Name(), ".started.json") && !strings.HasSuffix(d.Name(), ".stop-intent.json") {
 			return nil
 		}
@@ -346,16 +354,17 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 		}
 		if parent == "guest-exec" {
 			var intent struct {
-				Version          int       `json:"version"`
-				ExecID           string    `json:"exec_id"`
-				CommandSHA256    string    `json:"command_sha256"`
-				StartOperationID string    `json:"start_operation_id"`
-				StartedAt        time.Time `json:"started_at"`
-				RetainUntil      time.Time `json:"retain_until"`
+				Version           int       `json:"version"`
+				ExecID            string    `json:"exec_id"`
+				CommandSHA256     string    `json:"command_sha256"`
+				StartOperationID  string    `json:"start_operation_id"`
+				StartedAt         time.Time `json:"started_at"`
+				RetainUntil       time.Time `json:"retain_until"`
+				RequestWindowUnix int64     `json:"request_window_unix,omitempty"`
 			}
 			var result guestexec.Result
 			var stopped hostruntime.PersistentStatus
-			if read(path, &intent) != nil || intent.Version != 1 || intent.ExecID != id || !regexpOperation.MatchString(intent.StartOperationID) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(intent.CommandSHA256) || intent.StartedAt.IsZero() || !intent.RetainUntil.After(intent.StartedAt) {
+			if read(path, &intent) != nil || (intent.Version != 1 && intent.Version != 2) || (intent.Version == 1 && intent.RequestWindowUnix != 0) || (intent.Version == 2 && intent.RequestWindowUnix < 1577836800) || intent.ExecID != id || !regexpOperation.MatchString(intent.StartOperationID) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(intent.CommandSHA256) || intent.StartedAt.IsZero() || !intent.RetainUntil.After(intent.StartedAt) {
 				return ErrRecoveryRequired
 			}
 			resultPath := filepath.Join(filepath.Dir(path), id+".result.json")

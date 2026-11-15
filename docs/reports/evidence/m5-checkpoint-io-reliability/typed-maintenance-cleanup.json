@@ -1,0 +1,23 @@
+{
+  "machine_holds": 0,
+  "checkpoint_holds": 0,
+  "deleted_machines": 2,
+  "retired_checkpoints": 78,
+  "original_result_sha256": "cf4bb299e62e87b86c1943243447a9021a13a8ecc15f9b6b54ae0c3fffc2c71e",
+  "process_cleanup": {
+    "cp_exited": true,
+    "errors": [],
+    "services_attempted": [
+      "agents-cloud-helper.service",
+      "agents-cloud-node.service"
+    ]
+  },
+  "artifacts_removed": true,
+  "receipt_sha256": "adaee4bf05bd80b7d664dc491dc72ec50757eb2e508be70c02bdb56c6aef38df",
+  "parent_preservation": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  },
+  "scope": "Separate typed maintenance; original 77/100 run remains failed; installation teardown pending"
+}
