@@ -403,7 +403,7 @@ func (s *Store) deliverExec(ctx context.Context, leaf *x509.Certificate, node, i
 		return nil, e
 	}
 	if c.Android != nil {
-		if e = androidPrincipal(ctx, tx, actor, c.AuthSessionID, project); e != nil {
+		if e = androidCommandAuthority(ctx, tx, actor, c); e != nil {
 			return nil, e
 		}
 	}
@@ -469,7 +469,7 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 		return empty, ErrConflict
 	}
 	if c.Android != nil {
-		if e = androidPrincipal(ctx, tx, actor, c.AuthSessionID, project); e != nil {
+		if e = androidCommandAuthority(ctx, tx, actor, c); e != nil {
 			return empty, e
 		}
 	}

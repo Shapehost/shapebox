@@ -36,13 +36,17 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return result, errAndroid
 	}
 	result.Binding = binding
-	adb := func(args ...string) ([]byte, error) {
-		return b.run(ctx, "/usr/bin/adb", append([]string{"-s", "127.0.0.1:5555", "shell"}, args...)...)
+	android := func(args ...string) ([]byte, error) {
+		if len(args) == 0 {
+			return nil, errAndroid
+		}
+		args[0] = "/system/bin/" + args[0]
+		return b.run(ctx, "/usr/bin/docker", append([]string{"exec", binding.ContainerID}, args...)...)
 	}
 	switch q.Action {
 	case "describe":
 	case "list":
-		raw, err = adb("pm", "list", "packages", "-3")
+		raw, err = android("pm", "list", "packages", "-3")
 		if err != nil {
 			return result, err
 		}
@@ -51,12 +55,12 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			return result, err
 		}
 	case "launch":
-		raw, err = adb("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
+		raw, err = android("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
 		component := strings.TrimSpace(string(raw))
 		if err != nil || !androidops.ValidActivity(component, q.Package) {
 			return result, errAndroid
 		}
-		raw, err = adb("am", "start", "-W", "--user", "0", "-n", component)
+		raw, err = android("am", "start", "-W", "--user", "0", "-n", component)
 		if err != nil || !strings.Contains(string(raw), "Status: ok\n") || !strings.Contains(string(raw), "Activity: "+component+"\n") {
 			return result, errAndroid
 		}
@@ -79,7 +83,7 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			if _, e := b.container(ctx, p, observation); e != nil {
 				return e
 			}
-			cmd := exec.CommandContext(ctx, "/usr/bin/adb", "-s", "127.0.0.1:5555", "shell", "-T", "cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
+			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", binding.ContainerID, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
 			cmd.Stdin = apk
 			out := &androidActionOutput{}
 			cmd.Stdout = out

@@ -89,3 +89,24 @@ func (s *Store) GetAndroid(ctx context.Context, p auth.Principal, project, machi
 	}
 	return r, tx.Commit()
 }
+
+// Recheck the upload record as well as session authority at private delivery and
+// just before the node receives its short-lived execution grant.
+func androidCommandAuthority(ctx context.Context, tx *sql.Tx, actor string, c guestexec.Command) error {
+	if err := androidPrincipal(ctx, tx, actor, c.AuthSessionID, c.ProjectID); err != nil {
+		return err
+	}
+	if c.Android == nil {
+		return ErrInvalid
+	}
+	if u := c.Android.Upload; u != nil {
+		r, err := transferLoad(ctx, tx, auth.Principal{User: auth.User{ID: actor}, SessionID: c.AuthSessionID}, c.ProjectID, c.MachineID, u.Command.TransferID, true)
+		if err != nil {
+			return err
+		}
+		if r.Phase != "committed" || r.Command == nil || r.Descriptor == nil || r.Receipt == nil || *r.Command != u.Command || *r.Descriptor != u.Descriptor || *r.Receipt != u.Receipt {
+			return ErrConflict
+		}
+	}
+	return nil
+}
