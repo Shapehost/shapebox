@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/png"
+	"os"
 	"strings"
 	"testing"
 )
@@ -205,5 +206,39 @@ func TestAndroidFixedKernelPseudoMounts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAndroidCapturedGuestMountCoverage(t *testing.T) {
+	p, q := androidFixture()
+	raw, e := os.ReadFile("testdata/android-captured-mountinfo.txt")
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := androidTestContainer(q, p)
+	called := false
+	// Device-node verification is exercised independently by androidruntime's
+	// Linux tests. This fixture checks coverage of the actual guest mount table.
+	verify := func(got []byte) error {
+		called = true
+		if !bytes.Equal(got, raw) {
+			return errAndroid
+		}
+		return nil
+	}
+	if androidStorage(c, raw, p, verify) != nil || !called {
+		t.Fatal("captured guest mounts refused")
+	}
+	if androidStorage(c, raw, p, func([]byte) error { return errAndroid }) == nil {
+		t.Fatal("unverified captured device identity accepted")
+	}
+	for _, foreign := range []string{
+		string(raw) + "50 21 254:32 / /extra rw - ext4 /dev/vdc rw\n",
+		strings.Replace(string(raw), "/sys/fs/bpf rw,", "/foreign rw,", 1),
+		strings.Replace(string(raw), "- bpf bpf rw,", "- bpf foreign rw,", 1),
+	} {
+		if androidStorage(c, []byte(foreign), p, func([]byte) error { return nil }) == nil {
+			t.Fatal("foreign writable mount accepted")
+		}
 	}
 }

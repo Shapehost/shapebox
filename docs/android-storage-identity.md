@@ -30,3 +30,15 @@ compilation passed; actual Linux readiness regression and a fresh candidate boot
 remain pending. The earlier failed startup reports remain preserved. These source
 changes do not qualify cold Android startup, two/100-cycle persistence, or Android
 product APIs.
+
+
+The actual guest mount table from cold candidate `6bf8778` was subsequently
+compared against the correction. All eight added pseudo-filesystem target/source
+pairs match: `securityfs`, `selinuxfs`, `hugetlbfs`, `debugfs`, `fusectl`, `pstore`
+and `bpf` use their own names as sources; the fixed `autofs` target uses
+`systemd-1`. The exact non-secret mount table is retained in
+`internal/guestprotocol/testdata/android-captured-mountinfo.txt`, including
+`254:0` `/dev/root` and distinct `254:16` `/dev/vdb`. A regression exercises the
+complete captured table, failed identity verification, a foreign writable disk,
+and altered pseudo-filesystem target/source. This comparison is source evidence;
+it does not modify the frozen candidate or prove a fresh readiness pass.
