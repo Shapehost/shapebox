@@ -218,6 +218,31 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 				return ErrRecoveryRequired
 			}
 		}
+
+		// Validate the signed predecessor chain before admitting replacement intent.
+		// Supersession never removes prior journal files or reopens ordinary work.
+		commands := map[string]RebootRetirementCommand{}
+		for id, intent := range intents {
+			commands[id] = intent.Command
+		}
+		commands[c.OperationID] = c
+		superseded := map[string]string{}
+		for id, command := range commands {
+			if command.Predecessor == nil {
+				continue
+			}
+			priorID := command.Predecessor.OperationID
+			if other, ok := superseded[priorID]; ok && other != id {
+				return ErrRecoveryRequired
+			}
+			superseded[priorID] = id
+			if prior, ok := commands[priorID]; ok && !command.Supersedes(prior, g) {
+				return ErrRecoveryRequired
+			}
+		}
+		if _, old := superseded[c.OperationID]; old {
+			return ErrRecoveryRequired
+		}
 		epochs := map[int64]string{}
 		_, replay := intents[c.OperationID]
 		for id, prior := range intents {
@@ -228,10 +253,11 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 			if !replay && prior.Command.FenceEpoch >= c.FenceEpoch {
 				return ErrRecoveryRequired
 			}
-			if _, complete := results[id]; !complete && id != c.OperationID {
+			_, replaced := superseded[id]
+			if _, complete := results[id]; !complete && id != c.OperationID && !replaced {
 				return ErrRecoveryRequired
 			}
-			if id != c.OperationID && prior.Command.MachineID == c.MachineID {
+			if id != c.OperationID && prior.Command.MachineID == c.MachineID && !replaced {
 				return ErrRecoveryRequired
 			}
 		}

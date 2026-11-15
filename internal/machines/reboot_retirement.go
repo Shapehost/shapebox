@@ -195,9 +195,20 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	if reservation.MachineID == "" {
 		return empty, ErrUnauthorized
 	}
-	if e = rebootUnfenced(ctx, tx, machine); e != nil {
+	var predecessor *hostruntime.RebootRetirementCommand
+	var priorRaw []byte
+	var priorComplete bool
+	e = tx.QueryRowContext(ctx, `SELECT command,result IS NOT NULL FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL FOR UPDATE`, machine).Scan(&priorRaw, &priorComplete)
+	if e == nil {
+		var prior hostruntime.RebootRetirementCommand
+		if priorComplete || json.Unmarshal(priorRaw, &prior) != nil || !prior.ValidFor(g) || prior.Registration.RegistrationID == registrationID || prior.Registration.NodeID != r.NodeID || prior.Registration.RootDescriptorSHA256 != r.RootDescriptorSHA256 || prior.Registration.OldGenerationSHA256 != r.OldGenerationSHA256 || (time.Now().UTC().Before(prior.Registration.ExpiresAt) && prior.Registration.CurrentGenerationSHA256 == r.CurrentGenerationSHA256) {
+			return empty, ErrConflict
+		}
+		predecessor = &prior
+	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
 	}
+
 	var busy bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)`, machine, project).Scan(&busy); e != nil {
 		return empty, e
@@ -229,6 +240,15 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	sort.Strings(fence.SelectedOwnerIDs)
 	sort.Strings(fence.SelectedOperationIDs)
 	c := hostruntime.RebootRetirementCommand{Version: r.Version, OperationID: op, ProjectID: project, MachineID: machine, SelectedOwnerIDs: fence.SelectedOwnerIDs, SelectedOperationIDs: fence.SelectedOperationIDs, Registration: r, RegistrationSHA256: r.SHA256(), FenceEpoch: epoch, FenceSHA256: rebootFenceHash(fence), IssuedAt: time.Now().UTC(), ProcessStateLossAcknowledged: true}
+	if predecessor != nil {
+		c.Predecessor = &hostruntime.RebootRetirementPredecessor{OperationID: predecessor.OperationID, CommandSHA256: predecessor.SHA256For(g)}
+		if !c.Supersedes(*predecessor, g) {
+			return empty, ErrConflict
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE machine_reboot_retirements SET superseded_at=clock_timestamp() WHERE operation_id=$1 AND superseded_at IS NULL AND result IS NULL`, predecessor.OperationID); e != nil {
+			return empty, e
+		}
+	}
 	if !c.ValidFor(g) {
 		return empty, ErrConflict
 	}
@@ -237,8 +257,10 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, op, registrationID, r.NodeID, machine, project, actor, key, epoch, c.FenceSHA256, string(fr), string(cr)); e != nil {
 		return empty, e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='reboot_fenced',observed_state='reboot_fenced',desired_revision=desired_revision+1,observed_revision=observed_revision+1,observed_at=clock_timestamp() WHERE id=$1`, machine); e != nil {
-		return empty, e
+	if predecessor == nil {
+		if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='reboot_fenced',observed_state='reboot_fenced',desired_revision=desired_revision+1,observed_revision=observed_revision+1,observed_at=clock_timestamp() WHERE id=$1`, machine); e != nil {
+			return empty, e
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return empty, e
@@ -255,7 +277,7 @@ func (s *Store) AuthorizeRebootRetirement(ctx context.Context, leaf *x509.Certif
 	defer tx.Rollback()
 	var raw []byte
 	var registrationID string
-	if e = tx.QueryRowContext(ctx, `SELECT command,registration_id FROM machine_reboot_retirements WHERE operation_id=$1 FOR UPDATE`, operation).Scan(&raw, &registrationID); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT command,registration_id FROM machine_reboot_retirements WHERE operation_id=$1 AND superseded_at IS NULL FOR UPDATE`, operation).Scan(&raw, &registrationID); e != nil {
 		return out, e
 	}
 	in, _, e := loadRebootRegistration(ctx, tx, registrationID)
@@ -312,7 +334,7 @@ func (s *Store) CompleteRebootRetirement(ctx context.Context, leaf *x509.Certifi
 		return e
 	}
 	var commandRaw, fenceRaw, priorRaw []byte
-	if e = tx.QueryRowContext(ctx, `SELECT command,fence,result FROM machine_reboot_retirements WHERE operation_id=$1 FOR UPDATE`, operation).Scan(&commandRaw, &fenceRaw, &priorRaw); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT command,fence,result FROM machine_reboot_retirements WHERE operation_id=$1 AND superseded_at IS NULL FOR UPDATE`, operation).Scan(&commandRaw, &fenceRaw, &priorRaw); e != nil {
 		return e
 	}
 	in, _, e := loadRebootRegistration(ctx, tx, registrationID)

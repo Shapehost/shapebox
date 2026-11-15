@@ -19,7 +19,7 @@ CREATE TABLE machine_reboot_retirements (
  operation_id text PRIMARY KEY CHECK(operation_id ~ '^[0-9a-f]{32}$'),
  registration_id text NOT NULL REFERENCES node_recovery_registrations(id),
  node_id text NOT NULL REFERENCES nodes(id),
- machine_id text NOT NULL UNIQUE REFERENCES machines(id),
+ machine_id text NOT NULL REFERENCES machines(id),
  project_id text NOT NULL REFERENCES projects(id),
  issuer_id text NOT NULL REFERENCES auth_users(id),
  request_key text NOT NULL CHECK(length(request_key) BETWEEN 1 AND 256),
@@ -29,10 +29,12 @@ CREATE TABLE machine_reboot_retirements (
  command jsonb NOT NULL,
  result jsonb,
  completed_at timestamptz,
+ superseded_at timestamptz,
  UNIQUE(project_id,request_key),
  UNIQUE(node_id,fence_epoch),
  CHECK((result IS NULL)=(completed_at IS NULL))
 );
+CREATE UNIQUE INDEX machine_reboot_current ON machine_reboot_retirements(machine_id) WHERE superseded_at IS NULL;
 ALTER TABLE machine_reservations ADD COLUMN reboot_compute_release_receipt jsonb;
 ALTER TABLE machine_reservations ADD CHECK(reboot_compute_release_receipt IS NULL OR compute_released_at IS NOT NULL);
 

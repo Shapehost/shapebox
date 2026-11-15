@@ -401,22 +401,31 @@ func (r RecoveryRootRegistration) SHA256() string {
 	return rebootHash("registration", r)
 }
 
+type RebootRetirementPredecessor struct {
+	OperationID   string `json:"operation_id"`
+	CommandSHA256 string `json:"command_sha256"`
+}
+
 type RebootRetirementCommand struct {
-	ProjectID                    string                   `json:"project_id"`
-	SelectedOwnerIDs             []string                 `json:"selected_owner_ids"`
-	SelectedOperationIDs         []string                 `json:"selected_operation_ids"`
-	Version                      int                      `json:"version"`
-	OperationID                  string                   `json:"operation_id"`
-	MachineID                    string                   `json:"machine_id"`
-	Registration                 RecoveryRootRegistration `json:"registration"`
-	RegistrationSHA256           string                   `json:"registration_sha256"`
-	FenceEpoch                   int64                    `json:"fence_epoch"`
-	FenceSHA256                  string                   `json:"fence_sha256"`
-	IssuedAt                     time.Time                `json:"issued_at"`
-	ProcessStateLossAcknowledged bool                     `json:"process_state_loss_acknowledged"`
+	Predecessor                  *RebootRetirementPredecessor `json:"predecessor,omitempty"`
+	ProjectID                    string                       `json:"project_id"`
+	SelectedOwnerIDs             []string                     `json:"selected_owner_ids"`
+	SelectedOperationIDs         []string                     `json:"selected_operation_ids"`
+	Version                      int                          `json:"version"`
+	OperationID                  string                       `json:"operation_id"`
+	MachineID                    string                       `json:"machine_id"`
+	Registration                 RecoveryRootRegistration     `json:"registration"`
+	RegistrationSHA256           string                       `json:"registration_sha256"`
+	FenceEpoch                   int64                        `json:"fence_epoch"`
+	FenceSHA256                  string                       `json:"fence_sha256"`
+	IssuedAt                     time.Time                    `json:"issued_at"`
+	ProcessStateLossAcknowledged bool                         `json:"process_state_loss_acknowledged"`
 }
 
 func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
+	if c.Predecessor != nil && (!operationPattern.MatchString(c.Predecessor.OperationID) || c.Predecessor.OperationID == c.OperationID || !digestPattern.MatchString(c.Predecessor.CommandSHA256)) {
+		return false
+	}
 	if !operationPattern.MatchString(c.ProjectID) || len(c.SelectedOwnerIDs) == 0 || len(c.SelectedOwnerIDs) > len(g.Owners) || len(c.SelectedOperationIDs) == 0 || len(c.SelectedOperationIDs) > len(g.Nodes) || c.Version != c.Registration.Version || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
 		return false
 	}
@@ -466,6 +475,13 @@ func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
 
 	return true
 }
+
+// Supersedes proves the exact predecessor and unchanged retained scope. Only
+// current boot identity and registration lifetime may change across authority.
+func (c RebootRetirementCommand) Supersedes(prior RebootRetirementCommand, g RecoveryGraph) bool {
+	return c.ValidFor(g) && prior.ValidFor(g) && c.Predecessor != nil && c.Predecessor.OperationID == prior.OperationID && c.Predecessor.CommandSHA256 == prior.SHA256For(g) && c.MachineID == prior.MachineID && c.ProjectID == prior.ProjectID && c.FenceEpoch > prior.FenceEpoch && c.Registration.NodeID == prior.Registration.NodeID && c.Registration.OldGenerationSHA256 == prior.Registration.OldGenerationSHA256 && c.Registration.RootDescriptorSHA256 == prior.Registration.RootDescriptorSHA256 && c.Registration.RegistrationID != prior.Registration.RegistrationID
+}
+
 func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {
 	if !c.ValidFor(g) {
 		return ""
