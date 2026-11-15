@@ -186,6 +186,16 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 			return nil
 		}
 		write := func(name string, value any) error {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			observed, e := observe(ctx)
+			if e != nil {
+				return e
+			}
+			if e = authorize(observed, time.Now().UTC()); e != nil {
+				return e
+			}
 			if e := checkNamed(); e != nil {
 				return e
 			}

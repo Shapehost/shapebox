@@ -172,3 +172,38 @@ func TestRebootPreparedCancellationDuringInventory(t *testing.T) {
 		t.Fatal("inventory cancellation lost")
 	}
 }
+
+func TestRebootPreparedConcurrentCommitHasOneWinner(t *testing.T) {
+	in, p, signer, current := preparationFixture(t)
+	var held, published atomic.Bool
+	m := NewRebootPreparationManager(context.Background(), p, func(context.Context) (GenerationObservation, error) { return current, nil })
+	defer m.Close()
+	m.execute = fakePreparationExecutor(t, &held, &published)
+	prepared, e := m.Prepare(context.Background(), in)
+	if e != nil {
+		t.Fatal(e)
+	}
+	grant, e := signer.SignCheckpoint(executiongrant.RebootPreparedRetirementScope, prepared.SHA256(), p.NodeID, current.SHA256, in.Command.OperationID, time.Now().UTC(), prepared.ExpiresAt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			_, e := m.Commit(context.Background(), RebootPreparedCommit{prepared, grant})
+			results <- e
+		}()
+	}
+	close(start)
+	wins := 0
+	for i := 0; i < 2; i++ {
+		if <-results == nil {
+			wins++
+		}
+	}
+	if wins != 1 || !published.Load() {
+		t.Fatal("commit not single-use", wins)
+	}
+}

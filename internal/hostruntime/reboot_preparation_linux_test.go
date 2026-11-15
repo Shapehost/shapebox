@@ -102,3 +102,60 @@ func TestRebootPreparedInventoryHoldsActualLocksUntilCommit(t *testing.T) {
 		})
 	}
 }
+
+// This actual held-lock delay exceeds the mutation grant maximum. Only the
+// read-only preparation scope may span it; commit receives fresh authority.
+func TestRebootPreparedSlowInventoryBeyondMutationWindow(t *testing.T) {
+	fixture := rebootCrashFixture(t)
+	in, p := fixture.Execution, fixture.Policy
+	key, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	p.PublicKey = signer.PublicKey()
+	now := time.Now().UTC()
+	in.Grant, e = signer.SignRebootPreparation(in.Command.SHA256For(in.Graph), p.NodeID, fixture.Observation.SHA256, in.Command.OperationID, now, in.Command.Registration.ExpiresAt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	calls := 0
+	m := NewRebootPreparationManager(context.Background(), p, func(ctx context.Context) (GenerationObservation, error) {
+		calls++
+		if calls == 2 {
+			// The executor invokes this observation under retained root/fleet/owner
+			// locks after its full graph scan and before reporting readiness.
+			timer := time.NewTimer(31 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return GenerationObservation{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		return fixture.Observation, nil
+	})
+	defer m.Close()
+	prepared, e := m.Prepare(context.Background(), in)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if time.Since(now) <= executiongrant.CheckpointMaxLifetime {
+		t.Fatal("slow inventory did not exceed mutation lifetime")
+	}
+	entries, e := os.ReadDir(p.StateDirectory)
+	if e != nil || len(entries) != 0 {
+		t.Fatal("slow preparation published a journal", e)
+	}
+	grant, e := signer.SignCheckpoint(executiongrant.RebootPreparedRetirementScope, prepared.SHA256(), p.NodeID, prepared.CurrentGenerationSHA256, in.Command.OperationID, time.Now().UTC(), prepared.ExpiresAt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	result, e := m.Commit(context.Background(), RebootPreparedCommit{prepared, grant})
+	if e != nil || !result.ValidFor(in.Command, in.Graph) {
+		t.Fatal("fresh short commit after slow inventory", e)
+	}
+}
