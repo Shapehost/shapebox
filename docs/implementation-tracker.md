@@ -675,3 +675,7 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 - Added a separate signed Android 720×1280 policy on the existing desktop sessions, leases and gateway-enforced view/control boundary. Guest frames and typed input bind the exact container/start identity; legacy desktop policy remains unchanged.
 - Added bounded native frame transport, fixed tap/swipe/navigation input and native PNG download only from a completed current-session frame. Disconnect/revocation invalidates export, including late encoding callbacks. [Design and bounds](android-viewer-input.md).
 - Native contract/relay/browser tests pass; actual Linux, PostgreSQL and managed Android browser/device acceptance remain pending. No scrcpy/video/audio/text/logcat/fork acceptance is claimed.
+### M6 APK source review and isolated execution
+
+- Final product source `4bf1ffb5807e35f7bd6a3ce7471ba1fec5803f1b` passed coordinator review with no blockers after installed-package/base-APK hash proof and aggregate APK string-allocation fixes. Actual Linux ARM64: 6 androidops + 2 androidruntime + 13 guestprotocol + 5 hostruntime top-level tests passed, zero skips; pinned binaries and original-container preservation verified, owned containers removed. [Evidence](reports/evidence/android-apk-workflow/4bf1ffb/index.json). Earlier PostgreSQL `c2f484b` four-test acceptance remains revision-bound.
+- Managed Android runtime/browser/native APK acceptance remains open. Viewer/input/screenshot work is isolated on a subsequent branch; this APK source does not claim that slice.

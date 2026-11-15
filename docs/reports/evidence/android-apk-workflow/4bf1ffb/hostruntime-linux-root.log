@@ -1,0 +1,11 @@
+=== RUN   TestAndroidExecUnsupportedGuestNeverDispatchesOrReplays
+--- PASS: TestAndroidExecUnsupportedGuestNeverDispatchesOrReplays (0.00s)
+=== RUN   TestAndroidInstallUnconfirmedProofNeverReinstalls
+--- PASS: TestAndroidInstallUnconfirmedProofNeverReinstalls (0.00s)
+=== RUN   TestAndroidBootProfileBindsArtifactsShapeAndMode
+--- PASS: TestAndroidBootProfileBindsArtifactsShapeAndMode (0.00s)
+=== RUN   TestAndroidFixedBootAndLegacyCompatibility
+--- PASS: TestAndroidFixedBootAndLegacyCompatibility (0.00s)
+=== RUN   TestAndroidProductionQualificationLane
+--- PASS: TestAndroidProductionQualificationLane (0.00s)
+PASS
