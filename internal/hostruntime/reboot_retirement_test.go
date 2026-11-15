@@ -1,0 +1,187 @@
+package hostruntime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func rebootFixture() (RecoveryGraph, RebootRetirementCommand, RebootRetirementResult) {
+	old, _ := fixedGeneration(context.Background(), Profile{})
+	current := old
+	current.BootID = "11234567-89ab-cdef-0123-456789abcdef"
+	current.WorkspaceInode = 9
+	root := RecoveryRootDescriptor{Version: 1, AllowedParent: RecoveryRootComponent{Path: "/retained", Identity: ObjectIdentity{1, 1}, Mode: 0700}, Components: []RecoveryRootComponent{{Path: "/retained/root", Identity: ObjectIdentity{1, 2}, Mode: 0700}}, FilesystemType: 3}
+	graph := RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: old.ProfileSHA256, Nodes: []RecoveryGraphNode{{Kind: "ownership", OwnerOperationID: strings.Repeat("a", 32), Path: "ownership/record.json", Identity: ObjectIdentity{1, 3}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, Edges: []RecoveryGraphEdge{}}
+	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: strings.Repeat("c", 32), ProjectID: strings.Repeat("d", 32), OldGeneration: old, CurrentGeneration: current, OldGenerationSHA256: old.hash(), CurrentGenerationSHA256: current.hash(), Root: root, RootDescriptorSHA256: root.SHA256(), GraphSHA256: graph.SHA256(), IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
+	command := RebootRetirementCommand{Version: 1, OperationID: strings.Repeat("e", 32), MachineID: strings.Repeat("f", 32), Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: at, ProcessStateLossAcknowledged: true}
+	result := RebootRetirementResult{Version: 1, CommandSHA256: command.SHA256For(graph), RetirementJournalSHA256: strings.Repeat("c", 64), CurrentGeneration: current, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: at.Add(time.Second)}
+	return graph, command, result
+}
+func TestRebootRetirementCanonicalRoundTrip(t *testing.T) {
+	g, c, r := rebootFixture()
+	if !g.Valid() || !c.ValidFor(g) || !r.ValidFor(c, g) {
+		t.Fatal("invalid fixture")
+	}
+	raw, _ := json.Marshal(g)
+	decoded, e := DecodeRecoveryGraph(bytes.NewReader(raw))
+	if e != nil || decoded.SHA256() != g.SHA256() {
+		t.Fatal(e)
+	}
+	var copyCommand RebootRetirementCommand
+	raw, _ = json.Marshal(c)
+	if e = json.Unmarshal(raw, &copyCommand); e != nil || copyCommand.SHA256For(decoded) != c.SHA256For(g) {
+		t.Fatal(e)
+	}
+	// Signing/envelope timestamps do not feed back into the root/graph digest.
+	changed := c.Registration
+	changed.ExpiresAt = changed.ExpiresAt.Add(time.Second)
+	if changed.SHA256() == c.Registration.SHA256() || changed.Root.SHA256() != g.RootDescriptorSHA256 || !changed.ValidFor(g) {
+		t.Fatal("hash dependency cycle")
+	}
+	if rebootHash("graph", g) == rebootHash("root", g) {
+		t.Fatal("missing domain separation")
+	}
+}
+func TestRebootGraphRefusesMalformedInventory(t *testing.T) {
+	cases := map[string]func(*RecoveryGraph){
+		"traversal":         func(g *RecoveryGraph) { g.Nodes[0].Path = "../foreign" },
+		"noncanonical path": func(g *RecoveryGraph) { g.Nodes[0].Path = "a/../record" },
+		"unknown kind":      func(g *RecoveryGraph) { g.Nodes[0].Kind = "other" },
+		"hard link":         func(g *RecoveryGraph) { g.Nodes[0].Links = 2 },
+		"writable":          func(g *RecoveryGraph) { g.Nodes[0].Mode = 0666 },
+		"missing digest":    func(g *RecoveryGraph) { g.Nodes[0].ContentSHA256 = "" },
+		"duplicate":         func(g *RecoveryGraph) { g.Nodes = append(g.Nodes, g.Nodes[0]) },
+		"inode alias": func(g *RecoveryGraph) {
+			n := g.Nodes[0]
+			n.Path = "ownership/second.json"
+			g.Nodes = append(g.Nodes, n)
+		},
+		"dangling edge": func(g *RecoveryGraph) {
+			g.Edges = []RecoveryGraphEdge{{Kind: "backing", From: g.Nodes[0].Path, To: "missing"}}
+		},
+		"missing manifest": func(g *RecoveryGraph) { g.Nodes[0].Kind = "manifest" },
+		"node bound":       func(g *RecoveryGraph) { g.Nodes = make([]RecoveryGraphNode, MaxRebootGraphNodes+1) },
+		"edge bound":       func(g *RecoveryGraph) { g.Edges = make([]RecoveryGraphEdge, MaxRebootGraphEdges+1) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			g, _, _ := rebootFixture()
+			change(&g)
+			if g.Valid() || g.SHA256() != "" {
+				t.Fatal("accepted invalid inventory")
+			}
+		})
+	}
+}
+func TestRebootRegistrationRejectsChangedAuthority(t *testing.T) {
+	cases := map[string]func(*RebootRetirementCommand){
+		"same boot": func(c *RebootRetirementCommand) {
+			c.Registration.CurrentGeneration.BootID = c.Registration.OldGeneration.BootID
+			c.Registration.CurrentGenerationSHA256 = c.Registration.CurrentGeneration.hash()
+		},
+		"different host": func(c *RebootRetirementCommand) {
+			c.Registration.CurrentGeneration.MachineIDHash = strings.Repeat("e", 64)
+			c.Registration.CurrentGenerationSHA256 = c.Registration.CurrentGeneration.hash()
+		},
+		"root inode":             func(c *RebootRetirementCommand) { c.Registration.Root.Components[0].Identity.Inode++ },
+		"mount":                  func(c *RebootRetirementCommand) { c.Registration.Root.Components[0].Identity.Device++ },
+		"ancestor skip":          func(c *RebootRetirementCommand) { c.Registration.Root.Components[0].Path = "/retained/skipped/root" },
+		"writable ancestor":      func(c *RebootRetirementCommand) { c.Registration.Root.AllowedParent.Mode = 0777 },
+		"expired command":        func(c *RebootRetirementCommand) { c.IssuedAt = c.Registration.ExpiresAt },
+		"unbounded registration": func(c *RebootRetirementCommand) { c.Registration.ExpiresAt = c.Registration.IssuedAt.Add(time.Hour) },
+		"no acknowledgment":      func(c *RebootRetirementCommand) { c.ProcessStateLossAcknowledged = false },
+		"missing fence":          func(c *RebootRetirementCommand) { c.FenceSHA256 = "" },
+		"reused operation":       func(c *RebootRetirementCommand) { c.OperationID = strings.Repeat("a", 32) },
+		"graph substitution":     func(c *RebootRetirementCommand) { c.Registration.GraphSHA256 = strings.Repeat("f", 64) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			g, c, r := rebootFixture()
+			change(&c)
+			if c.ValidFor(g) || c.SHA256For(g) != "" || r.ValidFor(c, g) {
+				t.Fatal("accepted changed authority")
+			}
+		})
+	}
+}
+func TestRebootResultCannotInventTermination(t *testing.T) {
+	for _, change := range []func(*RebootRetirementResult){func(r *RebootRetirementResult) { r.TerminationBasis = "pid_absent" }, func(r *RebootRetirementResult) { r.ProcessStateLost = false }, func(r *RebootRetirementResult) { r.CurrentGeneration.BootID = "21234567-89ab-cdef-0123-456789abcdef" }, func(r *RebootRetirementResult) { r.CompletedAt = r.CompletedAt.Add(time.Hour) }, func(r *RebootRetirementResult) { r.CommandSHA256 = strings.Repeat("d", 64) }} {
+		g, c, r := rebootFixture()
+		change(&r)
+		if r.ValidFor(c, g) {
+			t.Fatal("accepted false termination")
+		}
+	}
+}
+func TestRebootGraphDecoderBoundsAndCanonicalBytes(t *testing.T) {
+	g, _, _ := rebootFixture()
+	raw, _ := json.Marshal(g)
+	for _, bad := range [][]byte{append(append([]byte{}, raw...), '\n'), []byte(strings.Replace(string(raw), `"version":1`, `"version":1,"version":1`, 1)), []byte(strings.Replace(string(raw), `"version":1`, `"version":1,"unknown":1`, 1)), bytes.Repeat([]byte{' '}, MaxRebootContractBytes+1)} {
+		if _, e := DecodeRecoveryGraph(bytes.NewReader(bad)); e == nil {
+			t.Fatal("accepted noncanonical/bounded input")
+		}
+	}
+}
+
+func TestRebootManifestUsesExistingCheckpointValidation(t *testing.T) {
+	g, c, _ := rebootFixture()
+	_, m, _ := checkpointCommandFixture()
+	m.Source.ProfileSHA256 = g.OldProfileSHA256
+	m.Source.NodeID = "lab-node"
+	m.Source.ProjectID = c.Registration.ProjectID
+	m.Source.MachineID = c.MachineID
+	m.Compatibility.HostBootID = c.Registration.OldGeneration.BootID
+	g.Nodes[0].Kind = "manifest"
+	g.Nodes[0].Manifest = &m
+	c.Registration.NodeID = m.Source.NodeID
+	c.Registration.GraphSHA256 = g.SHA256()
+	c.RegistrationSHA256 = c.Registration.SHA256()
+	if !c.ValidFor(g) {
+		t.Fatal("existing valid manifest refused")
+	}
+	m.Source.MachineID = strings.Repeat("1", 32)
+	c.Registration.GraphSHA256 = g.SHA256()
+	c.RegistrationSHA256 = c.Registration.SHA256()
+	if c.ValidFor(g) {
+		t.Fatal("foreign machine accepted")
+	}
+	m.Source.MachineID = c.MachineID
+	m.Source.NodeID = "foreign"
+	c.Registration.GraphSHA256 = g.SHA256()
+	c.RegistrationSHA256 = c.Registration.SHA256()
+	if c.ValidFor(g) {
+		t.Fatal("foreign node accepted")
+	}
+}
+
+func TestRebootPathRejectsUTF8HashAliases(t *testing.T) {
+	_, command, _ := rebootFixture()
+	command.Registration.CurrentGeneration.Kernel = string([]byte{0xff})
+	command.Registration.CurrentGenerationSHA256 = command.Registration.CurrentGeneration.hash()
+	if command.Registration.SHA256() != "" {
+		t.Fatal("hashed invalid generation UTF8")
+	}
+
+	invalid := "record-" + string([]byte{0xff})
+	replacement := "record-\ufffd"
+	a, _ := json.Marshal(invalid)
+	b, _ := json.Marshal(replacement)
+	if !bytes.Equal(a, b) {
+		t.Fatal("fixture no longer demonstrates JSON replacement")
+	}
+	for _, p := range []string{invalid, "/retained/" + invalid} {
+		if rebootPath(p, strings.HasPrefix(p, "/")) {
+			t.Fatal("accepted UTF8 alias")
+		}
+	}
+	g, _, _ := rebootFixture()
+	g.Nodes[0].Path = invalid
+	if g.SHA256() != "" {
+		t.Fatal("hashed invalid UTF8")
+	}
+}

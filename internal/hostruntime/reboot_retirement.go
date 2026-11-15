@@ -1,0 +1,294 @@
+package hostruntime
+
+// These DTOs validate bounded descriptions only. They do not authenticate a
+// node, inspect a filesystem, fence execution, or authorize accounting release.
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"path"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+)
+
+const (
+	MaxRebootGraphNodes    = 4096
+	MaxRebootGraphEdges    = 16384
+	MaxRebootContractBytes = 8 << 20
+)
+
+func rebootGenerationValid(g HostGeneration) bool {
+	return g.valid() && utf8.ValidString(g.Kernel) && utf8.ValidString(g.Architecture)
+}
+
+func rebootHash(domain string, value any) string {
+	b, err := json.Marshal(value)
+	if err != nil || len(b) > MaxRebootContractBytes {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte("agents-cloud/reboot/"+domain+"/v1\x00"), b...))
+	return hex.EncodeToString(sum[:])
+}
+func rebootPath(s string, absolute bool) bool {
+	if s == "" || !utf8.ValidString(s) || len(s) > 4096 || path.Clean(s) != s || strings.Contains(s, "\\") || strings.ContainsRune(s, 0) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return false
+	}
+	if absolute {
+		return strings.HasPrefix(s, "/") && s != "/"
+	}
+	return s != "." && s != ".." && !strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "../")
+}
+
+// RecoveryRootComponent is an observed directory, not a path-based authority.
+type RecoveryRootComponent struct {
+	Path     string         `json:"path"`
+	Identity ObjectIdentity `json:"identity"`
+	UID      uint32         `json:"uid"`
+	GID      uint32         `json:"gid"`
+	Mode     uint32         `json:"mode"`
+}
+
+func (c RecoveryRootComponent) valid() bool {
+	return rebootPath(c.Path, true) && c.Identity.Valid() && c.UID == 0 && c.Mode <= 07777 && c.Mode&0022 == 0 && c.Mode&0700 == 0700 && c.Mode&07000 == 0
+}
+
+type RecoveryRootDescriptor struct {
+	Version       int                   `json:"version"`
+	AllowedParent RecoveryRootComponent `json:"allowed_parent"`
+	// Components contain every directory below AllowedParent through the root.
+	Components     []RecoveryRootComponent `json:"components"`
+	FilesystemType int64                   `json:"filesystem_type"`
+}
+
+func (r RecoveryRootDescriptor) Valid() bool {
+	if r.Version != 1 || !r.AllowedParent.valid() || len(r.Components) == 0 || len(r.Components) > 32 || r.FilesystemType == 0 {
+		return false
+	}
+	previous := r.AllowedParent
+	seen := map[ObjectIdentity]bool{previous.Identity: true}
+	for _, c := range r.Components {
+		if !c.valid() || path.Dir(c.Path) != previous.Path || c.Identity.Device != r.AllowedParent.Identity.Device || seen[c.Identity] {
+			return false
+		}
+		seen[c.Identity] = true
+		previous = c
+	}
+	return true
+}
+func (r RecoveryRootDescriptor) SHA256() string {
+	if !r.Valid() {
+		return ""
+	}
+	return rebootHash("root", r)
+}
+
+// RecoveryGraphNode retains the exact record hash separately from a manifest's
+// semantic digest. Mutable disks have observed hashes, not invented publication
+// provenance. Actual ownership and complete journal inventory require inspection.
+type RecoveryGraphNode struct {
+	Kind             string               `json:"kind"`
+	OwnerOperationID string               `json:"owner_operation_id"`
+	Path             string               `json:"path"`
+	Identity         ObjectIdentity       `json:"identity"`
+	UID              uint32               `json:"uid"`
+	GID              uint32               `json:"gid"`
+	Mode             uint32               `json:"mode"`
+	Links            uint64               `json:"links"`
+	Size             int64                `json:"size"`
+	ContentSHA256    string               `json:"content_sha256"`
+	Manifest         *checkpoint.Manifest `json:"manifest,omitempty"`
+}
+
+func (n RecoveryGraphNode) key() string {
+	return n.Kind + "\x00" + n.OwnerOperationID + "\x00" + n.Path
+}
+func (n RecoveryGraphNode) valid() bool {
+	switch n.Kind {
+	case "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
+	default:
+		return false
+	}
+	if !operationPattern.MatchString(n.OwnerOperationID) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
+		return false
+	}
+	if n.Kind == "manifest" {
+		return n.Manifest != nil && n.Manifest.Valid() && n.Manifest.Source.DiskOwnerOperationID == n.OwnerOperationID
+	}
+	return n.Manifest == nil
+}
+
+type RecoveryGraphEdge struct {
+	Kind string `json:"kind"`
+	From string `json:"from"` // node relative path
+	To   string `json:"to"`
+}
+
+func (e RecoveryGraphEdge) key() string { return e.Kind + "\x00" + e.From + "\x00" + e.To }
+func (e RecoveryGraphEdge) valid() bool {
+	switch e.Kind {
+	case "command_parent", "manifest_parent", "backing", "writable_disk", "mapped_memory", "reservation":
+	default:
+		return false
+	}
+	return rebootPath(e.From, false) && rebootPath(e.To, false) && e.From != e.To
+}
+
+type RecoveryGraph struct {
+	Version              int                 `json:"version"`
+	RootDescriptorSHA256 string              `json:"root_descriptor_sha256"`
+	OldProfileSHA256     string              `json:"old_profile_sha256"`
+	Nodes                []RecoveryGraphNode `json:"nodes"`
+	Edges                []RecoveryGraphEdge `json:"edges"`
+}
+
+func (g RecoveryGraph) Valid() bool {
+	if g.Version != 1 || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.OldProfileSHA256) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
+		return false
+	}
+	paths := map[string]bool{}
+	objects := map[ObjectIdentity]bool{}
+	last := ""
+	for _, n := range g.Nodes {
+		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] {
+			return false
+		}
+		if n.Manifest != nil && n.Manifest.Source.ProfileSHA256 != g.OldProfileSHA256 {
+			return false
+		}
+		paths[n.Path] = true
+		objects[n.Identity] = true
+		last = n.key()
+	}
+	last = ""
+	for _, e := range g.Edges {
+		if !e.valid() || e.key() <= last || !paths[e.From] || !paths[e.To] {
+			return false
+		}
+		last = e.key()
+	}
+	return rebootHash("graph", g) != ""
+}
+func (g RecoveryGraph) SHA256() string {
+	if !g.Valid() {
+		return ""
+	}
+	return rebootHash("graph", g)
+}
+
+// RecoveryRootRegistration is an unsigned envelope. Its SHA256 is the subject
+// of future dedicated authorization; ValidFor is never signature verification.
+type RecoveryRootRegistration struct {
+	Version                 int                    `json:"version"`
+	RegistrationID          string                 `json:"registration_id"`
+	NodeID                  string                 `json:"node_id"`
+	ProjectID               string                 `json:"project_id"`
+	OldGeneration           HostGeneration         `json:"old_generation"`
+	CurrentGeneration       HostGeneration         `json:"current_generation"`
+	OldGenerationSHA256     string                 `json:"old_generation_sha256"`
+	CurrentGenerationSHA256 string                 `json:"current_generation_sha256"`
+	Root                    RecoveryRootDescriptor `json:"root"`
+	RootDescriptorSHA256    string                 `json:"root_descriptor_sha256"`
+	GraphSHA256             string                 `json:"graph_sha256"`
+	IssuedAt                time.Time              `json:"issued_at"`
+	ExpiresAt               time.Time              `json:"expires_at"`
+}
+
+func (r RecoveryRootRegistration) valid() bool {
+	if r.Version != 1 || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !operationPattern.MatchString(r.ProjectID) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
+		return false
+	}
+	root := r.Root.Components[len(r.Root.Components)-1]
+	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && root.Identity.Inode == r.OldGeneration.WorkspaceInode && r.Root.FilesystemType == r.OldGeneration.FilesystemType
+}
+func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
+	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || g.OldProfileSHA256 != r.OldGeneration.ProfileSHA256 {
+		return false
+	}
+	for _, n := range g.Nodes {
+		if n.Manifest != nil && (n.Manifest.Source.NodeID != r.NodeID || n.Manifest.Source.ProjectID != r.ProjectID || n.Manifest.Compatibility.HostBootID != r.OldGeneration.BootID) {
+			return false
+		}
+	}
+	return true
+}
+func (r RecoveryRootRegistration) SHA256() string {
+	if !r.valid() {
+		return ""
+	}
+	return rebootHash("registration", r)
+}
+
+type RebootRetirementCommand struct {
+	Version                      int                      `json:"version"`
+	OperationID                  string                   `json:"operation_id"`
+	MachineID                    string                   `json:"machine_id"`
+	Registration                 RecoveryRootRegistration `json:"registration"`
+	RegistrationSHA256           string                   `json:"registration_sha256"`
+	FenceEpoch                   int64                    `json:"fence_epoch"`
+	FenceSHA256                  string                   `json:"fence_sha256"`
+	IssuedAt                     time.Time                `json:"issued_at"`
+	ProcessStateLossAcknowledged bool                     `json:"process_state_loss_acknowledged"`
+}
+
+func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
+	if c.Version != 1 || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
+		return false
+	}
+	for _, n := range g.Nodes {
+		if n.OwnerOperationID == c.OperationID || (n.Manifest != nil && n.Manifest.Source.MachineID != c.MachineID) {
+			return false
+		}
+	}
+	return true
+}
+func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {
+	if !c.ValidFor(g) {
+		return ""
+	}
+	return rebootHash("command", c)
+}
+
+type RebootRetirementResult struct {
+	Version                 int            `json:"version"`
+	CommandSHA256           string         `json:"command_sha256"`
+	RetirementJournalSHA256 string         `json:"retirement_journal_sha256"`
+	CurrentGeneration       HostGeneration `json:"current_generation"`
+	TerminationBasis        string         `json:"termination_basis"`
+	ProcessStateLost        bool           `json:"process_state_lost"`
+	CompletedAt             time.Time      `json:"completed_at"`
+}
+
+func (r RebootRetirementResult) ValidFor(c RebootRetirementCommand, g RecoveryGraph) bool {
+	return c.ValidFor(g) && r.Version == 1 && r.CommandSHA256 == c.SHA256For(g) && digestPattern.MatchString(r.RetirementJournalSHA256) && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.hash() == c.Registration.CurrentGenerationSHA256 && r.TerminationBasis == "authenticated_same_node_boot_transition" && r.ProcessStateLost && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && r.CompletedAt.Before(c.Registration.ExpiresAt)
+}
+
+// DecodeRecoveryGraph accepts only the canonical artifact encoding. The byte
+// bound applies before JSON allocation; duplicate keys, alternate ordering and
+// unknown fields cannot create a second spelling of an authenticated artifact.
+func DecodeRecoveryGraph(reader io.Reader) (RecoveryGraph, error) {
+	var graph RecoveryGraph
+	raw, err := io.ReadAll(io.LimitReader(reader, MaxRebootContractBytes+1))
+	if err != nil {
+		return graph, err
+	}
+	if len(raw) > MaxRebootContractBytes {
+		return graph, errors.New("reboot graph exceeds bound")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(&graph); err != nil {
+		return RecoveryGraph{}, err
+	}
+	canonical, err := json.Marshal(graph)
+	if err != nil || !bytes.Equal(raw, canonical) || !graph.Valid() {
+		return RecoveryGraph{}, errors.New("invalid canonical reboot graph")
+	}
+	return graph, nil
+}
