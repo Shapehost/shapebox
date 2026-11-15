@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/execidentity"
 	"sort"
 	"time"
 
@@ -169,6 +170,28 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
 		return empty, false, e
 	}
+	var legacyWindow int64
+	lookupErr := tx.QueryRowContext(ctx, `SELECT request_window_unix FROM machine_execs WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&legacyWindow)
+	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+		return empty, false, lookupErr
+	}
+	var window int64
+	if lookupErr != nil || legacyWindow != 0 {
+		window, e = execidentity.Parse(key)
+		if e != nil {
+			return empty, false, ErrInvalid
+		}
+	}
+	if window != 0 {
+		var floor int64
+		if e = tx.QueryRowContext(ctx, execWatermarkAdvanceSQL, project).Scan(&floor); e != nil {
+			return empty, false, e
+		}
+		if !execidentity.ValidAt(window, floor, time.Now(), false) {
+			return empty, false, ErrInvalid
+		}
+		// Completed identities remain until signed helper retirement is accepted.
+	}
 	var old []byte
 	var existing string
 	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM machine_execs WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&existing, &old)
@@ -184,6 +207,9 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
+	}
+	if window != 0 && !execidentity.ValidAt(window, 0, time.Now(), true) {
+		return empty, false, ErrInvalid
 	}
 	c, e := execRuntime(ctx, tx, project, machine, "")
 	if e != nil {
@@ -208,7 +234,7 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 		return empty, false, e
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	command := guestexec.Command{Version: 1, ExecID: identifier, ProjectID: project, MachineID: machine, AssignmentID: c.AssignmentID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration, MachineGeneration: c.Generation, AssignmentEpoch: c.Epoch, Argv: input.Argv, Env: input.Env, Cwd: input.Cwd, TimeoutMS: input.TimeoutMS, MaxOutputBytes: input.MaxOutputBytes, IssuedAt: now, ExpiresAt: now.Add(guestexec.CommandLifetime)}
+	command := guestexec.Command{RequestWindowUnix: window, Version: 1, ExecID: identifier, ProjectID: project, MachineID: machine, AssignmentID: c.AssignmentID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration, MachineGeneration: c.Generation, AssignmentEpoch: c.Epoch, Argv: input.Argv, Env: input.Env, Cwd: input.Cwd, TimeoutMS: input.TimeoutMS, MaxOutputBytes: input.MaxOutputBytes, IssuedAt: now, ExpiresAt: now.Add(guestexec.CommandLifetime)}
 	encoded, e := command.Canonical()
 	if e != nil {
 		return empty, false, ErrInvalid
@@ -217,7 +243,7 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	if e != nil {
 		return empty, false, ErrInvalid
 	}
-	r, e := scanExec(tx.QueryRowContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING `+execColumns, identifier, project, machine, actor, key, requestHash[:], c.NodeID, c.OperationID, c.AssignmentID, hash, now, command.ExpiresAt, command.ExpiresAt.Add(guestexec.ResultLifetime), string(encoded)))
+	r, e := scanExec(tx.QueryRowContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private,request_window_unix) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+execColumns, identifier, project, machine, actor, key, requestHash[:], c.NodeID, c.OperationID, c.AssignmentID, hash, now, command.ExpiresAt, command.ExpiresAt.Add(guestexec.ResultLifetime), string(encoded), window))
 	if e != nil {
 		return empty, false, e
 	}
@@ -328,6 +354,9 @@ func (s *Store) deliverExec(ctx context.Context, leaf *x509.Certificate, node, i
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return nil, e
 	}
+	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
+		return nil, e
+	}
 	current, e := execRuntime(ctx, tx, project, machine, start)
 	if e != nil {
 		return nil, e
@@ -349,6 +378,9 @@ func (s *Store) deliverExec(ctx context.Context, leaf *x509.Certificate, node, i
 	}
 	c, e := readExecCommand(raw)
 	if e != nil {
+		return nil, e
+	}
+	if e = execWindowAuthority(ctx, tx, c); e != nil {
 		return nil, e
 	}
 	hash, e := c.SHA256()
@@ -397,6 +429,9 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 	if e != nil {
 		return empty, e
 	}
+	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
+		return empty, e
+	}
 	if _, e = execRuntime(ctx, tx, project, machine, start); e != nil {
 		return empty, e
 	}
@@ -405,6 +440,9 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 	}
 	if e = c.ValidateAt(time.Now()); e != nil {
 		return empty, ErrConflict
+	}
+	if e = execWindowAuthority(ctx, tx, c); e != nil {
+		return empty, e
 	}
 	grant, e := s.signer.SignExec(hash, node, c.NodeGenerationSHA256, c.StartOperationID, c.ExecID, time.Now())
 	if e != nil {
@@ -459,7 +497,7 @@ func (s *Store) CompleteExec(ctx context.Context, leaf *x509.Certificate, c gues
 	}
 	receipt := ExecCompletion{c.ExecID, hash, resultHash, time.Now().UTC().Truncate(time.Microsecond)}
 	receiptJSON, _ := json.Marshal(receipt)
-	_, e = tx.ExecContext(ctx, `UPDATE machine_execs SET status=$2,result_sha256=$3,completion=$4,result_private=CASE WHEN private_until>clock_timestamp() THEN $5::jsonb ELSE NULL END,command_private=CASE WHEN private_until>clock_timestamp() THEN command_private ELSE NULL END WHERE id=$1`, c.ExecID, r.Status, resultHash, string(receiptJSON), string(raw))
+	_, e = tx.ExecContext(ctx, `UPDATE machine_execs SET status=$2,result_sha256=$3,completion=$4,helper_retirement_eligible=$6,result_private=CASE WHEN private_until>clock_timestamp() THEN $5::jsonb ELSE NULL END,command_private=CASE WHEN private_until>clock_timestamp() THEN command_private ELSE NULL END WHERE id=$1`, c.ExecID, r.Status, resultHash, string(receiptJSON), string(raw), r.RetirementVersion == 1)
 	if e != nil {
 		return empty, e
 	}
@@ -475,3 +513,21 @@ func (s *Store) PurgeExecPrivate(ctx context.Context, limit int) (int64, error) 
 	}
 	return result.RowsAffected()
 }
+
+// Caller holds the project execution lock before node/machine locks.
+func execWindowAuthority(ctx context.Context, tx *sql.Tx, c guestexec.Command) error {
+	if c.RequestWindowUnix == 0 {
+		return nil
+	}
+	var floor int64
+	e := tx.QueryRowContext(ctx, `SELECT reject_through_unix FROM exec_request_watermarks WHERE project_id=$1`, c.ProjectID).Scan(&floor)
+	if e != nil {
+		return ErrConflict
+	}
+	if !execidentity.ValidAt(c.RequestWindowUnix, floor, time.Now(), false) {
+		return ErrConflict
+	}
+	return nil
+}
+
+const execWatermarkAdvanceSQL = `INSERT INTO exec_request_watermarks(project_id,reject_through_unix) VALUES($1,GREATEST(0,floor(extract(epoch FROM clock_timestamp()-interval '30 minutes'))::bigint)) ON CONFLICT(project_id) DO UPDATE SET reject_through_unix=GREATEST(exec_request_watermarks.reject_through_unix,EXCLUDED.reject_through_unix) RETURNING reject_through_unix`

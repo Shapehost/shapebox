@@ -39,7 +39,7 @@ type StopResult struct {
 const stopColumns = deletionColumns
 
 func scanStop(row scanner) (StopRequest, error) { return scanDeletion(row) }
-func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (StopRequest, bool, error) {
+func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (result StopRequest, replay bool, admissionErr error) {
 	var empty StopRequest
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
@@ -48,7 +48,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e != nil {
 		return empty, false, e
 	}
-	defer tx.Rollback()
+	defer func() { admissionErr = rollbackAdmission(tx, admissionErr) }()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
