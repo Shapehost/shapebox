@@ -58,4 +58,15 @@ func TestCheckpointGateDisposableDebuggerBoundary(t *testing.T) {
 	if err = writeExclusive(dir, "done.json", map[string]bool{"resumed": true, "no_runtime_created": true}); err != nil {
 		t.Fatal(err)
 	}
+	// Keep this disposable process alive while the controller verifies that the
+	// debugger detached and the original process is no longer trace-stopped.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if _, e := os.Lstat(filepath.Join(dir, "exit.json")); e == nil {
+			break
+		} else if !os.IsNotExist(e) || time.Now().After(deadline) {
+			t.Fatal("controller did not verify detachment")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
