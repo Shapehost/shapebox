@@ -25,6 +25,7 @@ def check(ok, message):
 
 
 def private_secret(path):
+    check(Path(path).is_absolute(), 'Credential file path must be absolute')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         st = os.fstat(fd)
@@ -95,6 +96,8 @@ def validate_network_restore(source, receipt):
           request.get('agent_epoch') == source['network']['agent_epoch'] and
           config.get('slot') != request['source_config']['slot'], 'Restore did not bind a fresh network slot')
     check(request.get('claim_sha256') == stage.get('claim_sha256') and
+          all((stage.get('config') or {}).get(k) == config.get(k) for k in ('guest_cidr', 'gateway', 'mac')) and
+          stage.get('gateway_mac') == config.get('gateway_mac') and
           request.get('resume_operation_id') == stage.get('operation_id') and
           request.get('resume_command_sha256') == status.get('command_sha256') and
           (proof.get('activation') or {}).get('stage') == stage and
@@ -181,6 +184,8 @@ class NetworkCheckpointCycles:
         hashes = []
         for path in (self.root_ledger, self.data_ledger):
             quote = shlex.quote(path)
+            actual_bytes = int(self.execute(['/bin/sh', '-c', f'head -c {count} {quote} | wc -c']).strip())
+            check(actual_bytes == count, 'Acknowledged network ledger prefix was truncated')
             if self.previous:
                 old = self.execute(['/bin/sh', '-c', f'head -c {self.previous["ledger_bytes"]} {quote} | sha256sum']).split()[0]
                 check(old == self.previous['ledger_sha256'], 'Previously acknowledged network ledger changed')
