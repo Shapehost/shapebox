@@ -315,9 +315,11 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		request.AndroidAction = c.Android
 	}
 	var response guestprotocol.Response
+	var androidReady guestprotocol.Response
 	var runErr error
 	if c.Android != nil {
 		ready, e := backend.Exec(run, guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "ready"})
+		androidReady = ready
 		if e != nil || ready.Version != 1 || ready.ID != c.ExecID || ready.Error != "" || !slices.Contains(ready.Capabilities, androidops.Capability) || ready.AndroidProfileSHA256 != m.p.AndroidBoot.GuestProfileSHA256 {
 			runErr = ErrRecoveryRequired
 		}
@@ -339,7 +341,12 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		r.TimedOut = v.TimedOut
 		r.Canceled = v.Canceled
 		r.Truncated = v.Truncated
-		if r.ValidateFor(c) != nil {
+		invalidAndroid := false
+		if c.Android != nil && v.ExitCode == 0 {
+			decoded, e := androidops.DecodeResult(v.Stdout, *c.Android, c.ExecID)
+			invalidAndroid = e != nil || decoded.Binding.GuestBootID != androidReady.AndroidBootID || decoded.Binding.AgentEpoch != androidReady.PTYAgentEpoch || decoded.Binding.ProfileSHA256 != androidReady.AndroidProfileSHA256
+		}
+		if r.ValidateFor(c) != nil || invalidAndroid {
 			r = guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
 		}
 	}
