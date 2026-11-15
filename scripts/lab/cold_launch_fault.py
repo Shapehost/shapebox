@@ -139,12 +139,41 @@ class LaunchedOwnerFault:
             raise RuntimeError('Owned replacement helper did not appear')
         check(all(file_pin(p)==pin for p,pin in self.unit_pins.items()), 'Service changed during helper restart')
         call('systemctl', 'start', 'agents-cloud-node.service')
-        pid = int(call('systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value').strip())
-        current = process_identity(pid)
-        check(all(current[k] == self.node.identity[k] for k in ('executable','executable_device','executable_inode')), 'Replacement node executable differs')
-        fields = dict(line.split(':',1) for line in Path('/proc',str(pid),'status').read_text().splitlines() if ':' in line)
-        check(set(fields['Uid'].split()) == {'61002'}, 'Replacement worker has wrong service identity')
-        self.progress.update(node_after=current, node_replaced=current!=self.node.identity)
+        self.wait_worker()
+
+    def wait_worker(self, seconds=45):
+        deadline = time.monotonic() + seconds
+        observations = []
+        self.progress['node_restart_observations'] = observations
+        attempts = 0
+        while time.monotonic() < deadline:
+            attempts += 1
+            self.progress['node_restart_observation_count'] = attempts
+            check(all(file_pin(p)==pin for p,pin in self.unit_pins.items()), 'Service changed while waiting for worker')
+            observed = {'attempt': attempts, 'matched': False}
+            try:
+                pid = int(call('systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value').strip())
+                observed['pid'] = pid
+                if pid > 1:
+                    current = process_identity(pid)
+                    fields = dict(line.split(':',1) for line in Path('/proc',str(pid),'status').read_text().splitlines() if ':' in line)
+                    executable_matches = all(current[k] == self.node.identity[k] for k in ('executable','executable_device','executable_inode'))
+                    uid_matches = fields.get('Uid', '').split() == ['61002'] * 4
+                    # Re-read both incarnation and service ownership after UID inspection.
+                    stable = process_identity(pid) == current and int(call('systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value').strip()) == pid
+                    observed.update(start_ticks=current['start_ticks'], executable_matches=executable_matches, uid_matches=uid_matches, incarnation_stable=stable)
+                    observed['matched'] = executable_matches and uid_matches and stable
+                    if observed['matched']:
+                        observations.append(observed)
+                        del observations[:-16]
+                        self.progress.update(node_after=current, node_replaced=current!=self.node.identity)
+                        return
+            except (FileNotFoundError, ProcessLookupError):
+                observed['process_disappeared'] = True
+            observations.append(observed)
+            del observations[:-16]
+            time.sleep(.1)
+        raise RuntimeError('Replacement worker did not reach exact executable, UID and stable service incarnation within bound')
 
     def verify_restart(self):
         pid = int(call('systemctl', 'show', 'agents-cloud-helper.service', '--property=MainPID', '--value').strip())

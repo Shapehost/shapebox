@@ -19,12 +19,34 @@ class ColdLaunchFaultTests(unittest.TestCase):
         fault.node = Mock(fd=8,identity=old,stopped=True)
         fault.helper = Mock(pid=21)
         fault.unit_pins, fault.progress = {}, {}
-        with patch('cold_launch_fault.wait_pidfd',return_value=True), patch('cold_launch_fault.call',side_effect=['42','', '99']), patch('cold_launch_fault.process_identity',return_value=replacement), patch.object(Path,'read_text',return_value='Uid:\t61002 61002 61002 61002\n'):
+        with patch('cold_launch_fault.wait_pidfd',return_value=True), patch('cold_launch_fault.call',side_effect=['42','', '99', '99']), patch('cold_launch_fault.process_identity',return_value=replacement), patch.object(Path,'read_text',return_value='Uid:\t61002 61002 61002 61002\n'):
             fault.resume_worker()
         fault.node.resume.assert_not_called()
         self.assertFalse(fault.node.stopped)
         self.assertTrue(fault.progress['node_replaced'])
         self.assertEqual(fault.progress['node_after'],replacement)
+
+    def test_worker_wait_accepts_delayed_exec_only_after_exact_identity(self):
+        fault = object.__new__(LaunchedOwnerFault)
+        expected = {'pid':11,'start_ticks':1,'executable':'/owned/node','executable_device':2,'executable_inode':3}
+        current = dict(expected, pid=99, start_ticks=5)
+        transient = dict(current, executable='/transient', executable_inode=8)
+        fault.node, fault.unit_pins, fault.progress = Mock(identity=expected), {}, {}
+        with patch('cold_launch_fault.call', return_value='99'), patch('cold_launch_fault.process_identity', side_effect=[transient,transient,current,current]), patch.object(Path,'read_text',return_value='Uid: 61002 61002 61002 61002\n'), patch('cold_launch_fault.time.sleep'):
+            fault.wait_worker()
+        self.assertEqual(fault.progress['node_after'], current)
+        self.assertEqual([x['matched'] for x in fault.progress['node_restart_observations']], [False,True])
+
+    def test_worker_wait_never_accepts_wrong_uid_and_keeps_bounded_diagnostics(self):
+        fault = object.__new__(LaunchedOwnerFault)
+        current = {'pid':99,'start_ticks':5,'executable':'/owned/node','executable_device':2,'executable_inode':3}
+        fault.node, fault.unit_pins, fault.progress = Mock(identity=current), {}, {}
+        with patch('cold_launch_fault.call', return_value='99'), patch('cold_launch_fault.process_identity', return_value=current), patch.object(Path,'read_text',return_value='Uid: 0 0 0 0\n'), patch('cold_launch_fault.time.monotonic',side_effect=range(25)), patch('cold_launch_fault.time.sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'within bound'):
+                fault.wait_worker(seconds=22)
+        self.assertNotIn('node_after', fault.progress)
+        self.assertEqual(len(fault.progress['node_restart_observations']), 16)
+        self.assertTrue(all(not x['matched'] for x in fault.progress['node_restart_observations']))
 
     def test_launch_recovery_requires_isolated_mode_and_excludes_disposal(self):
         runner = ArgumentTests()
