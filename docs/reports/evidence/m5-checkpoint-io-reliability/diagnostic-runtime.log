@@ -1,0 +1,46 @@
+verified_source_files_before_runtime 1271
+
+Traceback (most recent call last):
+  File "<stdin>", line 17, in <module>
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/service_split_smoke.py", line 1861, in main
+    try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/service_split_smoke.py", line 245, in forwarding_cleanup_with_runtime_proof
+    cleanup(context)
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/desktop_fixture.py", line 49, in cleanup_forwarding
+    before_cleanup(context)
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/managed_forwarding_reboot.py", line 210, in before_cleanup
+    run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/managed_forwarding_reboot.py", line 45, in run
+    require(not check or result.returncode == 0, 'Scoped reboot fixture command failed: ' + Path(args[0]).name)
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/managed_forwarding_reboot.py", line 32, in require
+    raise RuntimeError(message)
+RuntimeError: Scoped reboot fixture command failed: vmctl
+Error in sys.excepthook:
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/apport_python_hook.py", line 228, in partial_apport_excepthook
+    return apport_excepthook(binary, exc_type, exc_obj, exc_tb)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/apport_python_hook.py", line 114, in apport_excepthook
+    report["ExecutableTimestamp"] = str(int(os.stat(binary).st_mtime))
+                                            ^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/-'
+
+Original exception was:
+Traceback (most recent call last):
+  File "<stdin>", line 17, in <module>
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/service_split_smoke.py", line 1861, in main
+    try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/service_split_smoke.py", line 245, in forwarding_cleanup_with_runtime_proof
+    cleanup(context)
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/desktop_fixture.py", line 49, in cleanup_forwarding
+    before_cleanup(context)
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/managed_forwarding_reboot.py", line 210, in before_cleanup
+    run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/managed_forwarding_reboot.py", line 45, in run
+    require(not check or result.returncode == 0, 'Scoped reboot fixture command failed: ' + Path(args[0]).name)
+  File "/opt/agents-cloud-lab/io-reliability-8857c3bb2cad/scripts/lab/managed_forwarding_reboot.py", line 32, in require
+    raise RuntimeError(message)
+RuntimeError: Scoped reboot fixture command failed: vmctl
+

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -77,6 +78,9 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	graph, err := readCheckpointProjectionBound(ctx, workspace, intent.ProfileSHA256, first.Resources)
 	if err != nil || !checkpointCleanupMatchesProfile(intent, intent.ProfileSHA256, graph) {
 		return z, fmt.Errorf("checkpoint inactive lineage: %w", ErrRecoveryRequired)
+	}
+	if err = checkpointVerifyCollectionCompletions(ctx, workspace, intent.ProfileSHA256, graph); err != nil {
+		return z, err
 	}
 	if intent.ContainedRecovery != nil {
 		if e := verifyColdContainedRecoveredTarget(workspace, *intent.ContainedRecovery); e != nil {
@@ -207,4 +211,38 @@ func checkpointDrainMetadataInventory(ctx context.Context, workspace, name strin
 		}
 	}
 	return nil
+}
+
+// Accounting deliberately retains an interrupted historical collection. Network
+// drain is stricter: every retained collection intent must have its matching
+// complete receipt and independently verified absence of all owned payloads.
+func checkpointVerifyCollectionCompletions(ctx context.Context, workspace, profile string, graph checkpointProjection) error {
+	dir := filepath.Join(workspace, "checkpoint-collections")
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return nil
+	}
+	if err := trusted(dir, true); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) > 2048 {
+		return ErrRecoveryRequired
+	}
+	allowed := map[string]bool{}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".intent.json") {
+			continue
+		}
+		var c CheckpointCollectCommand
+		raw, err := readCheckpointCleanupFile(filepath.Join(dir, entry.Name()))
+		if err != nil || decode(raw, &c) != nil || !checkpointCollectMatches(c, profile, graph) || entry.Name() != c.Target.Manifest.CheckpointID+".intent.json" {
+			return ErrRecoveryRequired
+		}
+		if _, done, err := readCheckpointCollected(ctx, Profile{Workspace: workspace}, c); err != nil || !done {
+			return ErrRecoveryRequired
+		}
+		allowed[entry.Name()] = true
+		allowed[c.Target.Manifest.CheckpointID+".completed.json"] = true
+	}
+	return checkpointDrainMetadataInventory(ctx, workspace, "checkpoint-collections", allowed)
 }

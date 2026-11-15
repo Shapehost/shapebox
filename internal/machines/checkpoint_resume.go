@@ -99,6 +99,9 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	if e != nil {
 		return empty, false, e
 	}
+	if e = checkpointCollectionPending(ctx, tx, machine); e != nil {
+		return empty, false, e
+	}
 	if m.DesiredState != "suspended" || m.ObservedState != "suspended" || m.Generation >= 1024 {
 		return empty, false, ErrConflict
 	}

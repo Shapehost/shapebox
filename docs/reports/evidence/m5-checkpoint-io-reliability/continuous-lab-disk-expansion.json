@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-15T12:27:39.476500+00:00",
+  "vm_uuid": "7d884427-4524-4109-a73b-fc847229a72d",
+  "disk": "vdb",
+  "source": "/var/lib/libvirt/images/agents-cloud-m0/data.raw",
+  "device": 64512,
+  "inode": 14458349,
+  "before_bytes": 137438953472,
+  "after_bytes": 154618822656,
+  "parent_available_before_bytes": 295393792000,
+  "maximum_additional_bytes": 17179869184,
+  "scope": "isolated VM data disk only; no formatting"
+}

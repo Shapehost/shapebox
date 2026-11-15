@@ -16,6 +16,8 @@ import (
 // CheckpointOperation is durable control-plane state, not a claim that guest
 // memory has been saved. Only SuspendReceipt establishes verified source exit.
 type CheckpointOperation struct {
+	CollectCommand      *hostruntime.CheckpointCollectCommand      `json:"collect_command,omitempty"`
+	CollectReceipt      *hostruntime.CheckpointCollectResult       `json:"collect_receipt,omitempty"`
 	RefusalProbe        *hostruntime.CheckpointResumeRefusalProbe  `json:"refusal_probe,omitempty"`
 	RefusalObservation  *hostruntime.CheckpointResumeRefusalResult `json:"refusal_observation,omitempty"`
 	AbortCommand        *hostruntime.CheckpointAbortCommand        `json:"abort_command,omitempty"`
@@ -38,12 +40,12 @@ type CheckpointOperation struct {
 	CreatedAt           time.Time                                  `json:"created_at"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar []byte
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar)
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr []byte
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr)
 	if e != nil {
 		return r, e
 	}
@@ -53,7 +55,7 @@ func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	for _, v := range []struct {
 		raw []byte
 		dst any
-	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}} {
+	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}, {gc, &r.CollectCommand}, {gr, &r.CollectReceipt}} {
 		if len(v.raw) > 0 && json.Unmarshal(v.raw, v.dst) != nil {
 			return r, ErrConflict
 		}
@@ -135,7 +137,7 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 		return empty, false, e
 	}
 	var active bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspended','resuming'))`, machine).Scan(&active); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
 		return empty, false, e
 	}
 	if active {

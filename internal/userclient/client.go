@@ -347,7 +347,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
+	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-collect" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -418,7 +418,9 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return p.Response, nil
 	}
 	path := "/v1/projects/" + project + "/machines"
-	if action == "checkpoint-cancel" {
+	if action == "checkpoint-collect" {
+		path = "/v1/projects/" + project + "/checkpoints/" + target + "/collect"
+	} else if action == "checkpoint-cancel" {
 		path = "/v1/projects/" + project + "/checkpoints/" + target + "/cancel"
 	} else if action == "snapshot-publish" {
 		path = "/v1/projects/" + url.PathEscape(project) + "/snapshots/" + url.PathEscape(target) + "/publications"

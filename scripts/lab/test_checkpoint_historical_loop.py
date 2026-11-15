@@ -1,0 +1,94 @@
+"""Managed historical-collection loop checks using owned local stubs only."""
+import json
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import managed_checkpoint_fixture as fixture
+
+BOOT='01234567-89ab-cdef-0123-456789abcdef'
+
+class HistoricalLoopTests(unittest.TestCase):
+    def run_loop(self,failure=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            first=dict(id='a'*32,operation_id='b'*32,generation=1,assignment_id='c'*32)
+            progress,requests,queries,rows={ },[],[],{}
+            active={'cycle':-1,'counter':100000,'collected':False}
+            runtime=dict(pid=123,start_ticks=456,cgroup_device=28,cgroup_inode=789,operation_id='e'*32)
+            strategy=SimpleNamespace(cycles=2,collect_historical=True,progress={},progress_path=base/'progress.json')
+            def suspend(cycle,cli,current):
+                active['cycle']=cycle
+                cid=str(cycle+1)*32
+                rows[cid]=dict(id=cid,state='suspended',suspend_receipt=dict(manifest=dict(source=dict(guest_boot_id=BOOT)),source_exit=dict(runtime=runtime)))
+                return rows[cid]
+            def resume(cycle,cli,suspended):
+                row=rows[suspended['id']]
+                row.update(state='running',resume_command=dict(version=5,action='machine.resume',checkpoint_resume=dict(manifest=dict(artifacts=dict(memory=dict(bytes=4096),state=dict(bytes=4096))))),resume_receipt=dict(runtime=runtime))
+                return row
+            strategy.suspend,strategy.resume=suspend,resume
+            strategy.after_resume=lambda cycle,current:None
+            def execute(argv,**kwargs):
+                if len(argv)>2 and 'p=$(cat /run/managed-checkpoint-counter.pid)' in argv[2]:
+                    active['counter']+=1
+                    return '42\n55\n%d\n%s\n1000\n'%(active['counter'],BOOT)
+                if argv==['/bin/cat','/proc/sys/kernel/random/boot_id']:return BOOT+'\n'
+                return 'root-marker\ndata-marker\n'
+            def state(expected,machine_id=None):return dict(first,generation=active['cycle']+2,assignment_id=str(active['cycle']+4)*32)
+            def request(route,body=None):
+                requests.append((route,body))
+                if route.endswith('/collect'):
+                    cid=route.split('/')[-2];active['collected']=True
+                    rows[cid].update(state='retired',collect_receipt=dict(artifacts_removed=True,backing_removed=failure!='missing_backing'))
+                    command={'operation_id':'e'*32}
+                    if failure=='replay' and sum(r[0]==route for r in requests)>1:command={'operation_id':'f'*32}
+                    return 202,dict(checkpoint=dict(collect_command=command))
+                if body is None:return 200,rows[route.split('/')[-1]]
+                return 202,{}
+            def cli(args,**kwargs):
+                action=args[2]
+                if action=='checkpoint':result=rows[args[args.index('--checkpoint')+1]]
+                elif action=='checkpoint-delete':
+                    cid=str(active['cycle']+1)*32;rows[cid].update(state='retired',cleanup_receipt=dict(artifacts_removed=True));result=dict(checkpoint=rows[cid])
+                else:raise AssertionError(action)
+                return SimpleNamespace(returncode=0,stdout=json.dumps(result).encode(),stderr=b'')
+            original_read,original_stat,original_lstat=Path.read_text,Path.stat,Path.lstat
+            def read(path,*args,**kwargs):
+                if str(path)=='/proc/123/stat':return '123 (owned process) '+' '.join(['S']+['0']*18+[str(457 if failure=='pid_reused' else 456)])
+                if str(path)=='/proc/123/cgroup':return '0::/owned\n'
+                if str(path) in ('/sys/fs/cgroup/owned/memory.current','/sys/fs/cgroup/owned/memory.peak'):return '1024\n'
+                return original_read(path,*args,**kwargs)
+            def stat_path(path,*args,**kwargs):
+                if str(path)=='/sys/fs/cgroup/owned':return SimpleNamespace(st_dev=28,st_ino=790 if failure=='cgroup_replaced' else 789)
+                return original_stat(path,*args,**kwargs)
+            def lstat(path,*args,**kwargs):
+                if path.name in ('checkpoint-memory.bin','checkpoint-state.bin'):
+                    return SimpleNamespace(st_mode=stat.S_IFREG|0o444,st_size=4096,st_dev=8,st_ino=101 if failure=='backing_replaced' and active['collected'] else 100)
+                return original_lstat(path,*args,**kwargs)
+            with patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path),patch.object(Path,'lstat',lstat):
+                fixture.run(execute=execute,request=request,wait=lambda fn,*args,**kwargs:fn(),state=state,roots=base,endpoint='/machines',project='f'*32,first=first,peer={'id':'d'*32},vmctl='/owned/vmctl',common=[],sql=queries.append,progress=progress,cycle_strategy=strategy)
+            return progress,requests,queries,json.loads(strategy.progress_path.read_text())
+    def test_collects_previous_only_and_persists_final_completion(self):
+        progress,requests,queries,saved=self.run_loop()
+        self.assertTrue(progress['completed']);self.assertTrue(saved['managed_checkpoint']['completed'])
+        self.assertEqual(len(progress['cycles']),2)
+        self.assertEqual([route for route,body in requests if route.endswith('/collect')],['/v1/projects/'+'f'*32+'/checkpoints/'+'1'*32+'/collect']*2)
+        self.assertNotIn('previous_collection',progress['cycles'][0])
+        self.assertTrue(progress['cycles'][1]['previous_collection']['backing_removed'])
+        self.assertEqual(progress['cycles'][1]['runtime_memory']['cgroup_inode'],789)
+        self.assertIn('collection',progress['cycles'][1]['timing_seconds'])
+        self.assertTrue(any("checkpoint_id='"+'2'*32+"' AND released_at IS NULL" in query for query in queries))
+    def test_missing_removal_proof_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,'typed removal proof'):self.run_loop('missing_backing')
+    def test_changed_replay_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,'replay changed command'):self.run_loop('replay')
+    def test_pid_reuse_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,'runtime identity changed'):self.run_loop('pid_reused')
+    def test_cgroup_replacement_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,'cgroup changed'):self.run_loop('cgroup_replaced')
+    def test_current_backing_replacement_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,'current immutable backing'):self.run_loop('backing_replaced')
+
+if __name__=='__main__':unittest.main()

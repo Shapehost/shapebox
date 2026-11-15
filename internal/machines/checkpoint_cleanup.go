@@ -100,9 +100,16 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 			return empty, false, err
 		}
 		if r.State == "retired" {
+			if r.CollectReceipt != nil {
+				if r.CollectCommand == nil || !r.CollectReceipt.ValidFor(*r.CollectCommand) || r.SuspendReceipt == nil || r.CollectCommand.Target.Manifest.SHA256() != r.SuspendReceipt.Manifest.SHA256() {
+					rows.Close()
+					return empty, false, ErrConflict
+				}
+				pins = append(pins, hostruntime.CheckpointPin{CheckpointID: r.ID, ManifestSHA256: r.SuspendReceipt.Manifest.SHA256()})
+			}
 			continue
 		}
-		if r.SuspendReceipt == nil || r.State == "discovering" || r.State == "suspending" || r.State == "resuming" || r.State == "cleaning" {
+		if r.SuspendReceipt == nil || r.State == "discovering" || r.State == "suspending" || r.State == "resuming" || r.State == "cleaning" || r.State == "collecting" {
 			rows.Close()
 			return empty, false, ErrConflict
 		}
@@ -270,6 +277,25 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		return empty, false, ErrConflict
 	}
 	for _, pin := range input.Command.Checkpoints {
+		prior, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 AND machine_id=$2 FOR UPDATE`, pin.CheckpointID, r.MachineID))
+		if err != nil {
+			return empty, false, err
+		}
+		if prior.CollectReceipt != nil {
+			if prior.State != "retired" || prior.CollectCommand == nil || !prior.CollectReceipt.ValidFor(*prior.CollectCommand) || prior.CollectCommand.Target.Manifest.SHA256() != pin.ManifestSHA256 {
+				return empty, false, ErrConflict
+			}
+			var released bool
+			var release []byte
+			if err = tx.QueryRowContext(ctx, `SELECT released_at IS NOT NULL,release_receipt FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, pin.CheckpointID).Scan(&released, &release); err != nil {
+				return empty, false, err
+			}
+			var recorded hostruntime.CheckpointCollectResult
+			if !released || json.Unmarshal(release, &recorded) != nil || !sameCheckpointJSON(recorded, prior.CollectReceipt) {
+				return empty, false, ErrConflict
+			}
+			continue
+		}
 		result, e := tx.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt=$3 WHERE checkpoint_id=$1 AND released_at IS NULL AND EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.id=$1 AND c.machine_id=$2)`, pin.CheckpointID, r.MachineID, string(raw))
 		if e != nil {
 			return empty, false, e

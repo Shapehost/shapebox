@@ -80,6 +80,9 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e != nil {
 		return empty, false, e
 	}
+	if e = checkpointCollectionPending(ctx, tx, machine); e != nil {
+		return empty, false, e
+	}
 	if (m.ObservedState != "running" && m.ObservedState != "stopped") || m.DesiredState != "running" {
 		return empty, false, ErrConflict
 	}
