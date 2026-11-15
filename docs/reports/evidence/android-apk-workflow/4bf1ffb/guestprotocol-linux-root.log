@@ -1,0 +1,77 @@
+=== RUN   TestAndroidPackageListBounds
+--- PASS: TestAndroidPackageListBounds (0.00s)
+=== RUN   TestAndroidInstalledAPKProof
+=== RUN   TestAndroidInstalledAPKProof/#00
+=== RUN   TestAndroidInstalledAPKProof/missing
+=== RUN   TestAndroidInstalledAPKProof/foreign-package
+=== RUN   TestAndroidInstalledAPKProof/split
+=== RUN   TestAndroidInstalledAPKProof/hash
+=== RUN   TestAndroidInstalledAPKProof/hash-path
+=== RUN   TestAndroidInstalledAPKProof/substitution
+--- PASS: TestAndroidInstalledAPKProof (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/#00 (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/missing (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/foreign-package (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/split (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/hash (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/hash-path (0.00s)
+    --- PASS: TestAndroidInstalledAPKProof/substitution (0.00s)
+=== RUN   TestAndroidActionFencesAndOldBackend
+--- PASS: TestAndroidActionFencesAndOldBackend (0.00s)
+=== RUN   TestAndroidLinuxReadinessStages
+=== RUN   TestAndroidLinuxReadinessStages/#00
+=== RUN   TestAndroidLinuxReadinessStages/container
+=== RUN   TestAndroidLinuxReadinessStages/storage
+=== RUN   TestAndroidLinuxReadinessStages/storage_identity
+=== RUN   TestAndroidLinuxReadinessStages/storage_verifier_missing
+=== RUN   TestAndroidLinuxReadinessStages/android
+=== RUN   TestAndroidLinuxReadinessStages/binder
+=== RUN   TestAndroidLinuxReadinessStages/adb
+=== RUN   TestAndroidLinuxReadinessStages/adb_server
+=== RUN   TestAndroidLinuxReadinessStages/display
+--- PASS: TestAndroidLinuxReadinessStages (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/#00 (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/container (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/storage (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/storage_identity (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/storage_verifier_missing (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/android (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/binder (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/adb (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/adb_server (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/display (0.00s)
+=== RUN   TestAndroidMountAndADBEscapesRefused
+--- PASS: TestAndroidMountAndADBEscapesRefused (0.00s)
+=== RUN   TestAndroidContainerMountCoverage
+--- PASS: TestAndroidContainerMountCoverage (0.00s)
+=== RUN   TestAndroidDockerNetworkNamespaceIsExplicitlyVolatile
+--- PASS: TestAndroidDockerNetworkNamespaceIsExplicitlyVolatile (0.00s)
+=== RUN   TestAndroidStorageAliasRequiresIndependentIdentity
+--- PASS: TestAndroidStorageAliasRequiresIndependentIdentity (0.00s)
+=== RUN   TestAndroidFixedKernelPseudoMounts
+=== RUN   TestAndroidFixedKernelPseudoMounts/selinuxfs
+=== RUN   TestAndroidFixedKernelPseudoMounts/hugetlbfs
+=== RUN   TestAndroidFixedKernelPseudoMounts/debugfs
+=== RUN   TestAndroidFixedKernelPseudoMounts/fusectl
+=== RUN   TestAndroidFixedKernelPseudoMounts/pstore
+=== RUN   TestAndroidFixedKernelPseudoMounts/bpf
+=== RUN   TestAndroidFixedKernelPseudoMounts/autofs
+=== RUN   TestAndroidFixedKernelPseudoMounts/securityfs
+--- PASS: TestAndroidFixedKernelPseudoMounts (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/selinuxfs (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/hugetlbfs (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/debugfs (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/fusectl (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/pstore (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/bpf (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/autofs (0.00s)
+    --- PASS: TestAndroidFixedKernelPseudoMounts/securityfs (0.00s)
+=== RUN   TestAndroidCapturedGuestMountCoverage
+--- PASS: TestAndroidCapturedGuestMountCoverage (0.00s)
+=== RUN   TestAndroidReadinessFixedPrivilegedSecurityOptions
+--- PASS: TestAndroidReadinessFixedPrivilegedSecurityOptions (0.00s)
+=== RUN   TestAndroidBindingAndPayloadIsolation
+--- PASS: TestAndroidBindingAndPayloadIsolation (0.00s)
+=== RUN   TestAndroidStagesCannotClaimReadiness
+--- PASS: TestAndroidStagesCannotClaimReadiness (0.00s)
+PASS

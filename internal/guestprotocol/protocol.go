@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 )
@@ -19,6 +20,7 @@ const MaxFrame = 64 * 1024
 const MaxOutput = 16 * 1024
 
 type Request struct {
+	AndroidAction  *androidops.Request    `json:"android_action,omitempty"`
 	NetworkObserve *NetworkObserveRequest `json:"network_observe,omitempty"`
 	Android        *AndroidObserveRequest `json:"android,omitempty"`
 	Network        *NetworkRebindRequest  `json:"network,omitempty"`

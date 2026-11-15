@@ -1,0 +1,192 @@
+//go:build linux
+
+package guestprotocol
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+)
+
+// Action exposes fixed Android operations. Tenant input never selects an
+// executable, ADB endpoint, host path, shell script, or Android command option.
+func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q androidops.Request, binding androidops.Binding, operation string) (androidops.Result, error) {
+	result := androidops.Result{Version: 1, OperationID: operation, DeviceID: q.DeviceID, Action: q.Action}
+	raw, err := b.run(ctx, "/usr/bin/docker", "inspect", "--type", "container", p.Container)
+	var containers []androidContainer
+	if err != nil || json.Unmarshal(raw, &containers) != nil || len(containers) != 1 {
+		return result, errAndroid
+	}
+	binding.ContainerID = containers[0].ID
+	if !binding.Valid() || (q.Binding != nil && *q.Binding != binding) {
+		return result, errAndroid
+	}
+	observation := AndroidObserveRequest(binding)
+	ready, err := b.Observe(ctx, p, observation)
+	if err != nil || ready.ValidateFor(observation, p) != nil || !ready.Ready {
+		return result, errAndroid
+	}
+	result.Binding = binding
+	android := func(args ...string) ([]byte, error) {
+		if len(args) == 0 {
+			return nil, errAndroid
+		}
+		args[0] = "/system/bin/" + args[0]
+		return b.run(ctx, "/usr/bin/docker", append([]string{"exec", binding.ContainerID}, args...)...)
+	}
+	switch q.Action {
+	case "describe":
+	case "list":
+		raw, err = android("pm", "list", "packages", "-3")
+		if err != nil {
+			return result, err
+		}
+		result.Packages, err = parseAndroidPackages(raw)
+		if err != nil {
+			return result, err
+		}
+	case "launch":
+		raw, err = android("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
+		component := strings.TrimSpace(string(raw))
+		if err != nil || !androidops.ValidActivity(component, q.Package) {
+			return result, errAndroid
+		}
+		raw, err = android("am", "start", "-W", "--user", "0", "-n", component)
+		if err != nil || !strings.Contains(string(raw), "Status: ok\n") || !strings.Contains(string(raw), "Activity: "+component+"\n") {
+			return result, errAndroid
+		}
+		result.Package = q.Package
+		result.Activity = component
+	case "install":
+		engine, e := fs.NewEngine("/data", func(context.Context) (string, string, error) {
+			raw, e := b.read("/proc/sys/kernel/random/boot_id")
+			if e != nil {
+				return "", "", e
+			}
+			return strings.TrimSpace(string(raw)), binding.AgentEpoch, nil
+		})
+		if e != nil {
+			return result, e
+		}
+		defer engine.Close(context.Background())
+		installedPackage := ""
+		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
+			packageName, e := androidops.APKPackage(apk, q.Upload.Descriptor.Size)
+			if e != nil {
+				return e
+			}
+			if _, e = apk.Seek(0, 0); e != nil {
+				return e
+			}
+			// Recheck the fixed container immediately before consuming the sealed file.
+			if _, e := b.container(ctx, p, observation); e != nil {
+				return e
+			}
+			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", binding.ContainerID, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
+			cmd.Stdin = apk
+			out := &androidActionOutput{}
+			cmd.Stdout = out
+			cmd.Stderr = out
+			if e := cmd.Run(); e != nil {
+				return e
+			}
+			if strings.TrimSpace(out.String()) != "Success" {
+				return errAndroid
+			}
+			if e := verifyInstalledAndroidAPK(ctx, b.run, binding.ContainerID, packageName, q.Upload.Descriptor.ContentSHA256); e != nil {
+				return e
+			}
+			installedPackage = packageName
+			return nil
+		})
+		if err != nil {
+			return result, err
+		}
+		result.InstalledSHA256 = q.Upload.Descriptor.ContentSHA256
+		result.Package = installedPackage
+	default:
+		return result, errAndroid
+	}
+	if !result.ValidFor(q, operation) {
+		return result, errAndroid
+	}
+	return result, nil
+}
+func parseAndroidPackages(raw []byte) ([]string, error) {
+	if len(raw) > MaxOutput {
+		return nil, errors.New("Android package list exceeds bound")
+	}
+	packages := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		p, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "package:")
+		if !ok || !androidops.ValidPackage(p) || len(packages) >= androidops.MaxPackages {
+			return nil, errAndroid
+		}
+		packages = append(packages, p)
+	}
+	sort.Strings(packages)
+	for i := 1; i < len(packages); i++ {
+		if packages[i-1] == packages[i] {
+			return nil, errAndroid
+		}
+	}
+	return packages, nil
+}
+
+type androidActionOutput struct{ bytes.Buffer }
+
+func (o *androidActionOutput) Write(p []byte) (int, error) {
+	if o.Len()+len(p) > MaxOutput {
+		return 0, errAndroid
+	}
+	return o.Buffer.Write(p)
+}
+
+// verifyInstalledAndroidAPK checks the installed base APK and repeats package
+// resolution after hashing. Paths originate in package manager, never the user,
+// and must describe exactly this package's base APK (no splits or traversal).
+func verifyInstalledAndroidAPK(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), container, packageName, expected string) error {
+	if !androidDigest.MatchString(container) || !androidops.ValidPackage(packageName) || !androidDigest.MatchString(expected) {
+		return errAndroid
+	}
+	resolve := func() (string, error) {
+		raw, e := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/pm", "path", "--user", "0", packageName)
+		if e != nil || len(raw) > 4096 {
+			return "", errAndroid
+		}
+		path := strings.TrimSpace(string(raw))
+		expression := regexp.MustCompile(`^package:(/data/app/(?:~~[A-Za-z0-9_=-]+/)?` + regexp.QuoteMeta(packageName) + `-[A-Za-z0-9_=-]+/base\.apk)$`)
+		match := expression.FindStringSubmatch(path)
+		if len(match) != 2 {
+			return "", errAndroid
+		}
+		return match[1], nil
+	}
+	path, e := resolve()
+	if e != nil {
+		return e
+	}
+	raw, e := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/toybox", "sha256sum", path)
+	fields := strings.Fields(string(raw))
+	if e != nil || len(raw) > 8192 || len(fields) != 2 || fields[0] != expected || fields[1] != path {
+		return errAndroid
+	}
+	after, e := resolve()
+	if e != nil || after != path {
+		return errAndroid
+	}
+	return nil
+}

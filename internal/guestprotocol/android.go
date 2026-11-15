@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"regexp"
 	"sync"
 	"time"
@@ -86,10 +87,16 @@ type androidCoordinator struct {
 }
 
 func (a *androidCoordinator) handle(ctx context.Context, q Request, next func(context.Context, Request) Response) Response {
+	if q.AndroidAction != nil || q.Op == "android_action" {
+		return a.action(ctx, q)
+	}
 	if q.Android == nil && q.Op != "android_observe" {
 		r := next(ctx, q)
 		if q.Op == "ready" && r.Error == "" {
 			r.Capabilities = append(r.Capabilities, AndroidCapability)
+			if _, ok := a.backend.(androidActionBackend); ok {
+				r.Capabilities = append(r.Capabilities, androidops.Capability)
+			}
 			r.AndroidProfileSHA256 = a.profile.SHA256()
 			r.AndroidBootID = a.boot
 		}

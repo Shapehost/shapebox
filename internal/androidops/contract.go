@@ -1,0 +1,128 @@
+// Package androidops defines bounded product Android actions, never raw ADB.
+package androidops
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"io"
+	"regexp"
+)
+
+const Capability = "android-actions-v1"
+const MaxPackages = 128
+
+var ErrInvalid = errors.New("invalid Android operation")
+var id = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var boot = regexp.MustCompile(`^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
+var pkg = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`)
+
+type Binding struct {
+	Version       int    `json:"version"`
+	GuestBootID   string `json:"guest_boot_id"`
+	AgentEpoch    string `json:"agent_epoch"`
+	ProfileSHA256 string `json:"profile_sha256"`
+	ContainerID   string `json:"container_id"`
+}
+
+func (b Binding) Valid() bool {
+	return b.Version == 1 && boot.MatchString(b.GuestBootID) && id.MatchString(b.AgentEpoch) && digest.MatchString(b.ProfileSHA256) && digest.MatchString(b.ContainerID)
+}
+
+type Upload struct {
+	Command    fs.Command    `json:"command"`
+	Descriptor fs.Descriptor `json:"descriptor"`
+	Receipt    fs.Receipt    `json:"receipt"`
+}
+
+func (u Upload) Valid() bool {
+	d, e := u.Descriptor.SHA256()
+	return e == nil && u.Command.Validate() == nil && u.Command.Action == fs.ActionPut && u.Command.Size > 0 && u.Descriptor.ValidFor(u.Command) && u.Receipt.ValidFor(u.Command) && u.Receipt.State == "committed" && u.Receipt.DescriptorSHA256 == d
+}
+
+type Request struct {
+	Version  int      `json:"version"`
+	DeviceID string   `json:"device_id"`
+	Action   string   `json:"action"`
+	Binding  *Binding `json:"binding,omitempty"`
+	Upload   *Upload  `json:"upload,omitempty"`
+	Package  string   `json:"package,omitempty"`
+}
+
+func ValidPackage(p string) bool { return len(p) <= 255 && pkg.MatchString(p) }
+func (r Request) Valid() bool {
+	if r.Version != 1 || !id.MatchString(r.DeviceID) {
+		return false
+	}
+	if r.Action == "describe" {
+		return r.Binding == nil && r.Upload == nil && r.Package == ""
+	}
+	if r.Binding == nil || !r.Binding.Valid() {
+		return false
+	}
+	switch r.Action {
+	case "list":
+		return r.Upload == nil && r.Package == ""
+	case "launch":
+		return r.Upload == nil && ValidPackage(r.Package)
+	case "install":
+		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID && r.Upload.Command.AgentEpoch == r.Binding.AgentEpoch
+	default:
+		return false
+	}
+}
+
+type Result struct {
+	Version         int      `json:"version"`
+	OperationID     string   `json:"operation_id"`
+	DeviceID        string   `json:"device_id"`
+	Action          string   `json:"action"`
+	Binding         Binding  `json:"binding"`
+	Packages        []string `json:"packages,omitempty"`
+	InstalledSHA256 string   `json:"installed_sha256,omitempty"`
+	Package         string   `json:"package,omitempty"`
+	Activity        string   `json:"activity,omitempty"`
+}
+
+func (r Result) ValidFor(q Request, operation string) bool {
+	if !q.Valid() || r.Version != 1 || r.OperationID != operation || !id.MatchString(operation) || r.DeviceID != q.DeviceID || r.Action != q.Action || !r.Binding.Valid() || (q.Binding != nil && *q.Binding != r.Binding) {
+		return false
+	}
+	if len(r.Packages) > MaxPackages {
+		return false
+	}
+	for i, p := range r.Packages {
+		if !ValidPackage(p) || (i > 0 && r.Packages[i-1] >= p) {
+			return false
+		}
+	}
+	switch q.Action {
+	case "describe":
+		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
+	case "list":
+		return r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
+	case "install":
+		return len(r.Packages) == 0 && r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256 && ValidPackage(r.Package) && r.Activity == ""
+	case "launch":
+		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && ValidActivity(r.Activity, q.Package)
+	}
+	return false
+}
+func ValidActivity(component, p string) bool {
+	if !ValidPackage(p) || len(component) > 512 {
+		return false
+	}
+	expression := regexp.MustCompile(`^` + regexp.QuoteMeta(p) + `/(?:\.[A-Za-z_][A-Za-z0-9_.$]*|` + regexp.QuoteMeta(p) + `\.[A-Za-z_][A-Za-z0-9_.$]*)$`)
+	return expression.MatchString(component)
+}
+func DecodeResult(raw []byte, q Request, operation string) (Result, error) {
+	var r Result
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if len(raw) > 16384 || decoder.Decode(&r) != nil || decoder.Decode(&struct{}{}) != io.EOF || !r.ValidFor(q, operation) {
+		return r, ErrInvalid
+	}
+	return r, nil
+}
