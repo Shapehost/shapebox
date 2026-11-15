@@ -23,7 +23,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -36,7 +36,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "checkpoint-cancel", "checkpoint-cold-recover-contained", "checkpoint-cold-recover-uncertain", "checkpoint-cold-dispose", "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
+	case "checkpoint-collect", "checkpoint-cancel", "checkpoint-cold-recover-contained", "checkpoint-cold-recover-uncertain", "checkpoint-cold-dispose", "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -247,7 +247,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 			return e
 		}
 		return print(data)
-	case "checkpoint-cancel":
+	case "checkpoint-collect", "checkpoint-cancel":
 		data, e := c.Mutate(ctx, *request, *project, action, *checkpoint)
 		if e != nil {
 			return e

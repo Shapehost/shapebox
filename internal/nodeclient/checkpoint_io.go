@@ -42,7 +42,7 @@ func (c *Client) checkpointPost(ctx context.Context, path string, input, output 
 		"/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete",
 		"/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete",
 		"/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete",
-		"/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete":
+		"/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete":
 	default:
 		return errors.New("invalid checkpoint endpoint")
 	}
