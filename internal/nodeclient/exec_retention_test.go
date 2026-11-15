@@ -97,3 +97,31 @@ func TestExecPendingFloorCannotAuthorizeOrExecuteAfterClockRollback(t *testing.T
 		t.Fatal("unknown debt collected", retained, e)
 	}
 }
+
+func TestExecRetentionInterruptedWatermarkIsBoundedAndRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	c := &Client{cfg: Config{StateDirectory: dir}}
+	pending := filepath.Join(dir, "exec-retention.json.pending")
+	if e := os.WriteFile(pending, []byte(`{"partial":`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.compactExecInbox(time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(pending); !os.IsNotExist(e) {
+		t.Fatal("pending retained", e)
+	}
+	foreign := filepath.Join(dir, "foreign")
+	os.WriteFile(foreign, []byte("preserve"), 0600)
+	if e := os.Symlink(foreign, pending); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.compactExecInbox(time.Now()); e == nil {
+		t.Fatal("symlink accepted")
+	}
+	raw, _ := os.ReadFile(foreign)
+	if string(raw) != "preserve" {
+		t.Fatal("foreign changed")
+	}
+}

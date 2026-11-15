@@ -31,11 +31,18 @@ func (c *Client) compactExecInbox(now time.Time) (int64, error) {
 		return 0, e
 	}
 	// Fsync the rejection floor before removing any acknowledged identities.
-	f, e := os.CreateTemp(c.cfg.StateDirectory, ".exec-retention-")
+	temporary := path + ".pending"
+	if _, e = readExecFile(temporary); e == nil {
+		if e = os.Remove(temporary); e != nil {
+			return 0, e
+		}
+	} else if !os.IsNotExist(e) {
+		return 0, e
+	}
+	f, e := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return 0, e
 	}
-	temporary := f.Name()
 	defer os.Remove(temporary)
 	if e = f.Chmod(0600); e == nil {
 		_, e = f.Write(raw)
