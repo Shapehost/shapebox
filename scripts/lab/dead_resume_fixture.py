@@ -21,17 +21,19 @@ def validate_boundary(current, checkpoint, durable):
     return runtime
 
 
-def unit_state():
-    keys=('MainPID','FragmentPath','DropInPaths','ActiveState','SubState','Restart','RestartUSec','NRestarts')
-    raw=subprocess.check_output(['systemctl','show','agents-cloud-helper.service',*['--property='+k for k in keys]],text=True,timeout=5)
+def unit_state(unit="agents-cloud-helper.service"):
+    keys=('MainPID','FragmentPath','DropInPaths','ActiveState','SubState','Restart','RestartUSec','NRestarts','KillMode')
+    raw=subprocess.check_output(['systemctl','show',unit,*['--property='+k for k in keys]],text=True,timeout=5)
     return dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
 
 
-def validate_unit(row, expected_unit, expected_sha):
-    check(row['FragmentPath']=='/etc/systemd/system/agents-cloud-helper.service' and not row['DropInPaths'], 'Helper unit is not exact owned installation')
+def validate_unit(row, expected_unit, expected_sha, unit="agents-cloud-helper.service"):
+    check(row['FragmentPath']=='/etc/systemd/system/'+unit and not row['DropInPaths'], 'Helper unit is not exact owned installation')
     check(Path(row['FragmentPath']).read_text()==expected_unit, 'Helper unit changed')
-    check(row['ActiveState']=='active' and row['SubState']=='running' and row['Restart']=='on-failure' and row['RestartUSec']=='10s', 'Unexpected helper restart policy')
+    check(row['ActiveState']=='active' and row['SubState']=='running' and row['Restart']=='on-failure' and row['RestartUSec']=='10s' and row['KillMode']=='control-group', 'Unexpected helper restart policy')
     pid=int(row['MainPID']);check(pid>1,'Helper not running')
+    status=dict(line.split(':',1) for line in (Path('/proc')/str(pid)/'status').read_text().splitlines() if ':' in line)
+    check(set(status['Uid'].split())==({'0'} if unit=='agents-cloud-helper.service' else {'61002'}),'Service UID differs')
     executable=Path('/proc')/str(pid)/'exe'
     check(hashlib.sha256(executable.read_bytes()).hexdigest()==expected_sha,'Helper binary changed')
     return process_identity(pid)
@@ -46,7 +48,10 @@ def interrupt(*, work, workspace, current, checkpoint, request, wait, state, end
     before_state=unit_state();helper=validate_unit(before_state,plan['helper_unit'],plan['agent']['sha256'])
     vmm=process_identity(runtime['pid']);check(vmm['start_ticks']==runtime['start_ticks'],'Current VMM incarnation differs')
     node_pid=int(subprocess.check_output(['systemctl','show','agents-cloud-node.service','--property=MainPID','--value'],text=True,timeout=5))
-    node=process_identity(node_pid)
+    node=validate_unit(unit_state('agents-cloud-node.service'),plan['node_unit'],plan['agent']['sha256'],'agents-cloud-node.service')
+    node_journal=Path('/var/lib/agents-cloud/service-agent/checkpoints')/('resume-'+runtime['command_sha256']+'.json')
+    journal_before=read_private(node_journal,uid=61002)
+    check(journal_before.get('completed') is True and journal_before.get('resume_result')==durable,'Node lacks completed durable resume receipt')
     check(hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'),'Exact process signaling unavailable')
     progress.update(completed=False,stage='killing_owned_helper',helper_before=helper,vmm_before=vmm,node_before=node,resume_receipt=durable,peer_policy='verified then normally stopped and deleted before helper loss')
     fd=os.pidfd_open(helper['pid'])
@@ -63,7 +68,14 @@ def interrupt(*, work, workspace, current, checkpoint, request, wait, state, end
         return (identity,row) if identity!=helper else None
     after,after_state=wait(restarted,'Owned helper did not restart',seconds=60)
     check(int(after_state['NRestarts'])==int(before_state['NRestarts'])+1,'Unexpected helper restart count')
-    check(process_identity(node_pid)==node,'Node changed during helper recovery')
+    def node_restarted():
+        row=unit_state('agents-cloud-node.service')
+        if row['ActiveState']!='active' or row['SubState']!='running' or int(row['MainPID'])<=1:return None
+        identity=validate_unit(row,plan['node_unit'],plan['agent']['sha256'],'agents-cloud-node.service')
+        return identity if identity!=node else None
+    node_after=wait(node_restarted,'Dependent node did not restart',seconds=60)
+    check(exited(node),'Original dependent node remains alive')
+    check(read_private(node_journal,uid=61002)==journal_before,'Node restart changed durable resume journal')
     recovered=wait(lambda: state('recovery_required'),'Normal node did not classify dead resume',seconds=120)
     check(recovered['current_operation_id']==op and recovered['generation']==current['generation'] and recovered['desired_state']=='running','Recovery changed runtime generation or desired intent')
     for action in ('stop','suspend','resume','start'):
@@ -72,4 +84,4 @@ def interrupt(*, work, workspace, current, checkpoint, request, wait, state, end
     check(not (Path(workspace)/'persistent-shutdown').exists(),'Recovery synthesized graceful shutdown')
     check(not (Path(workspace)/'persistent-checkpoints'/(op+'.resume-exited.json')).exists(),'Read-only recovery probe published exit')
     check(exited(runtime),'Recovery restarted original VMM')
-    progress.update(stage='recovery_required',helper_after=after,node_preserved=True,original_vmm_exited=True,holds_retained=True,no_graceful_stop=True,no_cold_fallback=True,machine=recovered)
+    progress.update(stage='recovery_required',helper_after=after,node_after=node_after,node_restarted=True,durable_node_journal_preserved=True,original_vmm_exited=True,holds_retained=True,no_graceful_stop=True,no_cold_fallback=True,machine=recovered)
