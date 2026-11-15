@@ -139,12 +139,22 @@ bundle. Set reviewed launcher/controller timeouts for the longer run, preserving
 clock/evidence-fetch margin and existing maximum bounds. No timeout alone changes
 the number of cycles. The selected two-cycle bundle remains independently pinned.
 
-For 100 cycles the defaults are launcher `--timeout 14000` and controller
-`--timeout 14370` seconds; two-cycle defaults remain 1500/1800. Explicit overrides
-remain bounded by those maxima. The 370-second difference budgets terminal clock
-and report retrieval, not additional workload time. Measured duration is not a
-guarantee: budget exhaustion fails closed and retains the exact live handle; do
-not restart the workload to obtain another observation window.
+Timeouts now derive from the same bounded cycle budget. For100 cycles, the guest
+fixture budget is37,800 seconds, launcher observation39,600 seconds and controller
+observation40,200 seconds. For2 cycles they are2,520/4,320/4,920 seconds. The
+launcher adds1,800 seconds for setup/cleanup; the controller adds600 seconds for
+terminal observation and evidence handling. Its witness sampler remains bounded
+to another120 seconds. Explicit shorter observation overrides can still time out;
+that is failed acceptance with an exact retained live handle, never permission to
+restart an ongoing workload or claim the remaining cycles passed.
+
+At ten samples per second, the maximum40,320-second sampler produces at most
+403,201 rows. Its128 MiB byte bound covers approximately88.7 MB of maximal current
+rows; parsing is controller-local and bounded. The client keeps its250 ms workload
+interval, with the reviewed200,000-exchange and128 MiB-per-ledger limits. Both
+client and endpoint binaries, all Python readers, source pins and a fresh endpoint
+run/state must match these limits. Preserve earlier witness state and the frozen
+disk qualification source. None of these source changes update a live run.
 
 Compatibility boundary: the count-aware guest launcher imports
 `scripts/lab/checkpoint_network_cycle_count.py` from its selected remote source

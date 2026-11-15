@@ -20,7 +20,7 @@ const (
 	MaxPayloadBytes            = 65536
 	DefaultPayloadBytes        = 32768
 	MaxWireBytes               = 131072
-	MaxSequenceLimit    uint64 = 100000
+	MaxSequenceLimit    uint64 = 200000
 )
 
 var ErrProtocol = errors.New("invalid lab network protocol")

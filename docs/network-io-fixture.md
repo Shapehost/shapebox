@@ -14,7 +14,7 @@ The client must resolve and validate the endpoint once and pin the accepted publ
 
 The protocol is strictly sequential `POST /v1/exchange` for one configured 32-character hexadecimal run ID. A request carries `version`, `run_id`, `sequence`, base64 `payload` and `payload_sha256`. The response carries the matching identity and request digest, base64 `response`, `response_sha256`, a UTC `committed_at` and an HMAC. Deterministic payloads are derived from the run, sequence and direction. Default payload size is 32 KiB, with a 64 KiB maximum.
 
-A successful acknowledgment means the server has durably committed the latest sequence before responding. Repeating the latest sequence with identical content returns the same receipt, including its original timestamp after a restart. Older, out-of-order or conflicting requests fail with HTTP 409. This is bounded latest-request replay, not a historical idempotency archive. Concurrent duplicates must not create competing committed outcomes. The journal retains only latest committed metadata, binds the run configuration, and caps accepted sequences at 100,000 by default without eviction.
+A successful acknowledgment means the server has durably committed the latest sequence before responding. Repeating the latest sequence with identical content returns the same receipt, including its original timestamp after a restart. Older, out-of-order or conflicting requests fail with HTTP 409. This is bounded latest-request replay, not a historical idempotency archive. Concurrent duplicates must not create competing committed outcomes. The journal retains only latest committed metadata, binds the run configuration, and caps accepted sequences at 200,000 by default without eviction.
 
 Authentication uses a 64-character lowercase hexadecimal shared secret loaded from a restricted credential file. The key is never transmitted as a bearer token or plaintext. Domain-separated request authentication binds the HTTP method, path, run, sequence, payload size and payload digest. Response authentication binds the request identity, committed timestamp and response digest. Canonical encodings and constant-time MAC comparison are required. Authentication is required before accepting workload data. Request and response bodies, active requests, total retained records and run duration are bounded. The server must fail closed on malformed, foreign, inconsistent or partially committed journal entries rather than silently acknowledging missing durability. Interrupted writes must not become successful acknowledgments on retry without completing the durability contract.
 
@@ -36,9 +36,9 @@ The standalone `lab-network-endpoint` defaults to loopback `127.0.0.1:18080`. It
 
 ## Client operation
 
-The standalone `lab-network-io` client takes an explicit `--endpoint` origin, `--credential-file`, fresh `--run-id`, new `--root-ledger`, new `--data-ledger`, and new `--progress-file`. Public-mode root and data ledgers must be on distinct filesystems. Explicit local contract mode permits one filesystem and reports `different_filesystems: false`, without disk-isolation credit. Files are created exclusively with mode `0600`; a successful exchange is appended and synced to both ledgers before its sequence is reported as acknowledged. Each ledger is capped at 64 MiB, and progress separates verified request/response payload bytes from ledger bytes and connection attempts. A ledger failure stops the process and leaves evidence for inspection. It does not restart or silently repair uncertain history.
+The standalone `lab-network-io` client takes an explicit `--endpoint` origin, `--credential-file`, fresh `--run-id`, new `--root-ledger`, new `--data-ledger`, and new `--progress-file`. Public-mode root and data ledgers must be on distinct filesystems. Explicit local contract mode permits one filesystem and reports `different_filesystems: false`, without disk-isolation credit. Files are created exclusively with mode `0600`; a successful exchange is appended and synced to both ledgers before its sequence is reported as acknowledged. Each ledger is capped at 128 MiB, and progress separates verified request/response payload bytes from ledger bytes and connection attempts. A ledger failure stops the process and leaves evidence for inspection. It does not restart or silently repair uncertain history.
 
-Work is bounded by `--requests` (default 100,000), `--payload-bytes` (default 32 KiB), `--interval` (default 250 ms), `--request-timeout` (default 10 s), `--retry-window` (default 2 min) and `--timeout` (default 12 h). `--local-contract-only` accepts only loopback destinations, marks the progress accordingly, and never earns public-network acceptance. The public mode accepts HTTP port 80 or HTTPS port 443 and pins one validated IPv4 address for all reconnects.
+Work is bounded by `--requests` (default 200,000), `--payload-bytes` (default 32 KiB), `--interval` (default 250 ms), `--request-timeout` (default 10 s), `--retry-window` (default 2 min) and `--timeout` (default 12 h). `--local-contract-only` accepts only loopback destinations, marks the progress accordingly, and never earns public-network acceptance. The public mode accepts HTTP port 80 or HTTPS port 443 and pins one validated IPv4 address for all reconnects.
 
 ## Validation ledger
 
@@ -64,3 +64,14 @@ This CLI acceptance used local contract mode on one filesystem. It proves gracef
 Root also ran the complete `labnetwork` test binary on Linux arm64 in an isolated local Alpine 3 Docker container. The run passed with exit code 0 in 1.388879 s using `--network none`, a read-only root filesystem, one CPU, 256 MiB memory and a 128 MiB tmpfs. All nine pre-existing running container IDs remained unchanged (eight user containers and one previously owned PostgreSQL fixture), and the newly owned test container was removed. This adds Linux contract execution evidence; it does not establish public endpoint, guest NIC, power-loss or physical-disk durability behavior.
 
 Curated raw results and logs are indexed in [the network fixture evidence index](reports/evidence/network-io-fixture/index.json). Source implementation remains `0c8b4e4`; subsequent documentation and evidence commits do not extend the acceptance scope.
+
+The 200,000-exchange cap covers a full twelve-hour process at the unchanged
+250 ms minimum interval (at most172,801 exchanges before network/fsync costs).
+A maximal compact receipt is388 bytes, so200,000 receipts require77,600,000 bytes
+per ledger, below its128 MiB limit. The server still retains only the latest
+request/receipt, and client records stream to disk; the sequence increase does
+not accumulate payloads in memory. The managed harness verifies at least160 MiB
+available on each guest filesystem before uploads (128 MiB ledger plus32 MiB
+reserve). It records actual free bytes. Existing witness journals bind their
+original sequence cap: provision a fresh reviewed run/state for200,000 exchanges,
+never rewrite a prior100,000-cap journal in place.

@@ -128,6 +128,9 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
     check(checkpoint_network_config is None or (managed_checkpoint and checkpoint_io_reliability), 'Network checkpoint requires sustained managed I/O mode')
     reliability_cycles=100 if checkpoint_io_cycles is None else checkpoint_io_cycles
     deadline=time.monotonic()+(1800+360*reliability_cycles if checkpoint_io_reliability else 2400 if managed_checkpoint else 2400 if preview_gateway else 3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    if checkpoint_network_config is not None:
+        from checkpoint_network_cycle_count import run_budgets
+        deadline=time.monotonic()+run_budgets(reliability_cycles)['fixture']
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:

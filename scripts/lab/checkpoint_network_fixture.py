@@ -1,3 +1,4 @@
+from checkpoint_network_cycle_count import MAX_NETWORK_REQUESTS,MAX_NETWORK_LEDGER_BYTES
 """Public-witness workload composed with the managed disk checkpoint strategy.
 
 One live process owns the sequence and any in-flight request through snapshots.
@@ -57,12 +58,12 @@ def validate_progress(p, *, run_id, endpoint, secret):
     check(ipaddress.ip_address(p['pinned_ipv4']).version == 4 and ipaddress.ip_address(p['pinned_ipv4']).is_global,
           'Network witness address is not public IPv4')
     seq, size = p.get('sequence'), p.get('payload_bytes')
-    check(type(seq) is int and 1 <= seq <= 100000 and type(size) is int and 1 <= size <= 65536,
+    check(type(seq) is int and 1 <= seq <= MAX_NETWORK_REQUESTS and type(size) is int and 1 <= size <= 65536,
           'Invalid network progress bounds')
     check(p.get('verified_request_payload_bytes') == seq * size and
           p.get('verified_response_payload_bytes') == seq * size and
           type(p.get('acknowledged_bytes_per_ledger')) is int and
-          0 < p['acknowledged_bytes_per_ledger'] <= 64 << 20, 'Invalid acknowledged network byte counters')
+          0 < p['acknowledged_bytes_per_ledger'] <= MAX_NETWORK_LEDGER_BYTES, 'Invalid acknowledged network byte counters')
     r = p.get('receipt') or {}
     request_sha = hashlib.sha256(payload(run_id, seq, 'request', size)).hexdigest()
     response = payload(run_id, seq, 'response', size)
@@ -178,6 +179,11 @@ class NetworkCheckpointCycles:
         check(profile == dict(version=1, interface='eth0', capability='network-rebind-v1', dns='1.1.1.1',
                               ipv6_disabled=True, initial_rebind_sequence=0), 'Guest network profile differs')
         self.execute(['/bin/sh', '-c', "set -eu; test ! -L /etc/resolv.conf; test \"$(stat -c '%u:%g:%a:%h' /etc/resolv.conf)\" = 0:0:644:1; test \"$(cat /etc/resolv.conf)\" = 'nameserver 1.1.1.1'; test \"$(cat /proc/sys/net/ipv6/conf/eth0/disable_ipv6)\" = 1; /usr/sbin/ip -V >/dev/null; /usr/sbin/sysctl -V >/dev/null; systemctl show guest-agent -p ExecStart --value | grep -q -- --firecracker-network-rebind; for u in systemd-networkd.service systemd-resolved.service NetworkManager.service; do test \"$(systemctl is-enabled \"$u\" 2>/dev/null || :)\" = masked; done"])
+        free=self.execute(['/bin/df','-B1','--output=avail','/','/data']).splitlines()
+        check(len(free)==3 and all(value.strip().isdigit() for value in free[1:]),'Cannot verify ledger disk headroom')
+        available=[int(value.strip()) for value in free[1:]]
+        check(all(value>=MAX_NETWORK_LEDGER_BYTES+(32<<20) for value in available),'Insufficient bounded ledger disk headroom')
+        self.progress['ledger_disk_preflight']=dict(root_available_bytes=available[0],data_available_bytes=available[1],max_bytes_per_ledger=MAX_NETWORK_LEDGER_BYTES,reserve_bytes_per_filesystem=32<<20)
         client = self.upload('file-upload', self.binary, 'network-client-' + self.run_id)
         key = self.upload('file-put', self.credential, 'network-key-' + self.run_id)
         self.execute(['/usr/bin/install', '-d', '-m', '0700', self.control])
