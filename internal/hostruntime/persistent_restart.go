@@ -14,16 +14,17 @@ import (
 // RestartSpec identifies a new immutable boot of a stopped machine's retained
 // disk pair. DiskOwnerOperationID is the original create operation, never a path.
 type RestartSpec struct {
-	OperationID           string `json:"operation_id"`
-	CommandSHA256         string `json:"command_sha256"`
-	PreviousOperationID   string `json:"previous_operation_id"`
-	PreviousCommandSHA256 string `json:"previous_command_sha256"`
-	DiskOwnerOperationID  string `json:"disk_owner_operation_id"`
-	Generation            int64  `json:"generation"`
+	ColdOrigin            *CheckpointColdOrigin `json:"cold_origin,omitempty"`
+	OperationID           string                `json:"operation_id"`
+	CommandSHA256         string                `json:"command_sha256"`
+	PreviousOperationID   string                `json:"previous_operation_id"`
+	PreviousCommandSHA256 string                `json:"previous_command_sha256"`
+	DiskOwnerOperationID  string                `json:"disk_owner_operation_id"`
+	Generation            int64                 `json:"generation"`
 }
 
 func (s RestartSpec) valid() bool {
-	return operationPattern.MatchString(s.OperationID) && digestPattern.MatchString(s.CommandSHA256) && operationPattern.MatchString(s.PreviousOperationID) && digestPattern.MatchString(s.PreviousCommandSHA256) && operationPattern.MatchString(s.DiskOwnerOperationID) && s.OperationID != s.PreviousOperationID && s.OperationID != s.DiskOwnerOperationID && s.Generation >= 2 && s.Generation <= 1024 && (s.Generation != 2 || s.PreviousOperationID == s.DiskOwnerOperationID)
+	return (s.ColdOrigin == nil || (s.ColdOrigin.Valid() && s.DiskOwnerOperationID == s.ColdOrigin.ColdOperationID && s.Generation > s.ColdOrigin.ColdGeneration)) && operationPattern.MatchString(s.OperationID) && digestPattern.MatchString(s.CommandSHA256) && operationPattern.MatchString(s.PreviousOperationID) && digestPattern.MatchString(s.PreviousCommandSHA256) && operationPattern.MatchString(s.DiskOwnerOperationID) && s.OperationID != s.PreviousOperationID && s.OperationID != s.DiskOwnerOperationID && s.Generation >= 2 && s.Generation <= 1024 && (s.Generation != 2 || s.PreviousOperationID == s.DiskOwnerOperationID)
 }
 
 type retainedDiskSeal struct {

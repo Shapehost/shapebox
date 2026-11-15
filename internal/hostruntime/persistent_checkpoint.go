@@ -10,6 +10,7 @@ import (
 // SuspendCommand is immutable authority input, not evidence of a checkpoint.
 // Its own hash slot is empty; ManifestSource binds the resulting command hash.
 type SuspendCommand struct {
+	ColdOrigin    *CheckpointColdOrigin    `json:"cold_origin,omitempty"`
 	Version       int                      `json:"version"`
 	CheckpointID  string                   `json:"checkpoint_id"`
 	Source        checkpoint.Source        `json:"source"`
@@ -28,7 +29,7 @@ func (c SuspendCommand) Valid() bool {
 	if s.SuspendCommandSHA256 == s.StartCommandSHA256 {
 		s.SuspendCommandSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	}
-	return c.Version == 1 && operationPattern.MatchString(c.CheckpointID) && c.Source.SuspendCommandSHA256 == "" && s.Valid() && c.Compatibility.Valid() && c.Resources.Valid() && c.Resources.SHA256() == s.RuntimeProfileSHA256 && checkpointTime(c.IssuedAt)
+	return (c.ColdOrigin == nil || (c.ColdOrigin.Valid() && s.DiskOwnerOperationID == c.ColdOrigin.ColdOperationID && s.Generation >= c.ColdOrigin.ColdGeneration && s.ProfileSHA256 == c.ColdOrigin.TargetProfileSHA256)) && c.Version == 1 && operationPattern.MatchString(c.CheckpointID) && c.Source.SuspendCommandSHA256 == "" && s.Valid() && c.Compatibility.Valid() && c.Resources.Valid() && c.Resources.SHA256() == s.RuntimeProfileSHA256 && checkpointTime(c.IssuedAt)
 }
 func (c SuspendCommand) Canonical() SuspendCommand { c.IssuedAt = c.IssuedAt.UTC(); return c }
 func (c SuspendCommand) SHA256() string {
