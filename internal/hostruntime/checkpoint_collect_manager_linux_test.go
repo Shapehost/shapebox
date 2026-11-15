@@ -295,3 +295,101 @@ func TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges(t *testing.T) 
 		})
 	}
 }
+
+// Exercise final logical-machine cleanup and the same terminal history verifier
+// used by network drain after a historical collection has already completed.
+func TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs(t *testing.T) {
+	m, c, sentinel := checkpointCollectArtifactsFixture(t)
+	ctx := context.Background()
+	if _, err := m.CollectCheckpoint(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	// End only the synthetic live-slot probe; no real process is represented.
+	m.session = nil
+	m.active = PersistentStatus{State: "suspended"}
+	if err := os.RemoveAll(filepath.Dir(sentinel)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := readPersistentPrepared(m.p.Workspace, c.Resume.Command.Identity.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.OperationID = c.DiskOwnerOperationID
+	old.CommandSHA256 = c.Target.Manifest.Source.StartCommandSHA256
+	if err = writePersistentPrepared(m.p.Workspace, old); err != nil {
+		t.Fatal(err)
+	}
+	started := observationFixture()
+	started.OperationID = c.Target.Manifest.Source.StartOperationID
+	started.CommandSHA256 = c.Target.Manifest.Source.StartCommandSHA256
+	started.ProfileSHA256 = c.ProfileSHA256
+	started.RuntimeProfile = &c.Target.Manifest.Resources
+	started.RuntimeProfileSHA256 = c.Target.Manifest.Resources.SHA256()
+	started.StartedAt = c.Target.Manifest.CreatedAt
+	persistent, err := checkpointDirectory(m.p.Workspace, "persistent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeExclusive(persistent, started.OperationID+".started.json", started); err != nil {
+		t.Fatal(err)
+	}
+	cleanup := CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("9", 32), MachineID: c.MachineID, NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGenerationSHA256, StartOperationID: c.Resume.Command.Identity.OperationID, StartCommandSHA256: c.Resume.Command.SHA256(), DiskOwnerOperationID: c.DiskOwnerOperationID, ProfileSHA256: c.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: c.Successor.Manifest.CheckpointID, ManifestSHA256: c.Successor.Manifest.SHA256()}, {CheckpointID: c.Target.Manifest.CheckpointID, ManifestSHA256: c.Target.Manifest.SHA256()}}}
+	result, err := m.CleanupCheckpoint(ctx, cleanup)
+	if err != nil || !result.ValidFor(cleanup) {
+		t.Fatal("final machine cleanup", err)
+	}
+	repeated, err := m.CleanupCheckpoint(ctx, cleanup)
+	if err != nil || snapshotHash(result) != snapshotHash(repeated) {
+		t.Fatal("final machine cleanup replay", err)
+	}
+	if _, err = VerifyCollectedCheckpointHistory(ctx, m.p.Workspace); err != nil {
+		t.Fatal("valid collected final history", err)
+	}
+	intent, complete := checkpointCollectPaths(m.p.Workspace, c.Target.Manifest.CheckpointID)
+	for _, kind := range []string{"missing-completion", "orphan-completion", "foreign", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			var path string
+			var original []byte
+			switch kind {
+			case "missing-completion":
+				path = complete
+			case "orphan-completion":
+				path = intent
+			case "foreign":
+				path = filepath.Join(filepath.Dir(intent), "foreign.json")
+			case "symlink":
+				path = filepath.Join(filepath.Dir(intent), strings.Repeat("7", 32)+".intent.json")
+			}
+			if kind == "missing-completion" || kind == "orphan-completion" {
+				original, err = os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			} else if kind == "symlink" {
+				err = os.Symlink(intent, path)
+			} else {
+				err = os.WriteFile(path, []byte("{}"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = VerifyCollectedCheckpointHistory(ctx, m.p.Workspace); err == nil {
+				t.Fatal("incomplete or foreign collection history accepted")
+			}
+			if original != nil {
+				err = os.WriteFile(path, original, 0600)
+			} else {
+				err = os.Remove(path)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = VerifyCollectedCheckpointHistory(ctx, m.p.Workspace); err != nil {
+				t.Fatal("exact history restoration refused", err)
+			}
+		})
+	}
+}
