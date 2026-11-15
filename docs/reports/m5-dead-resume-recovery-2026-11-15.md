@@ -1,6 +1,6 @@
 # Current-generation dead-resume recovery qualification
 
-Status: **implementation and validation in progress**. Draft PR114 covers a signed read-only probe of an accepted current-v5 resume, CP `recovery_required` fencing and explicit typed checkpoint deletion. No installed runtime acceptance has been established for this increment. The [contract](../checkpoint-dead-resume-recovery.md) separates this product path from earlier signed maintenance and ACK-loss qualification.
+Status: **implementation and validation in progress**. Draft PR114 covers a signed read-only probe of an accepted current-v5 resume, CP `recovery_required` fencing and explicit typed checkpoint deletion. Installed run `service-split-9d4433398230` has started its initial machines; no terminal result or installed acceptance has been established for this increment. The [contract](../checkpoint-dead-resume-recovery.md) separates this product path from earlier signed maintenance and ACK-loss qualification.
 
 ## Source evidence
 
