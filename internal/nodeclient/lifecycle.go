@@ -104,7 +104,7 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 		return errors.New("invalid desired assignment binding")
 	}
 	switch desired.DesiredState {
-	case "superseded":
+	case "superseded", "reboot_fenced":
 		return nil
 	case "running":
 		prepared, err := c.publicationRestorePrepared(command)

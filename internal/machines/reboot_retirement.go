@@ -239,6 +239,9 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, op, registrationID, r.NodeID, machine, project, actor, key, epoch, c.FenceSHA256, string(fr), string(cr)); e != nil {
 		return empty, e
 	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='reboot_fenced',observed_state='reboot_fenced',desired_revision=desired_revision+1,observed_revision=observed_revision+1,observed_at=clock_timestamp() WHERE id=$1`, machine); e != nil {
+		return empty, e
+	}
 	if e = tx.Commit(); e != nil {
 		return empty, e
 	}
@@ -347,6 +350,9 @@ func (s *Store) CompleteRebootRetirement(ctx context.Context, leaf *x509.Certifi
 		}
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_reboot_retirements SET result=$2,completed_at=clock_timestamp() WHERE operation_id=$1 AND result IS NULL`, operation, string(raw)); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='reboot_retired',observed_revision=observed_revision+1,observed_at=clock_timestamp() WHERE id=$1 AND desired_state='reboot_fenced' AND observed_state='reboot_fenced'`, machine); e != nil {
 		return e
 	}
 	return tx.Commit()

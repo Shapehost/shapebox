@@ -104,6 +104,10 @@ func TestRebootRetirementRegistrationFenceComputeOnly(t *testing.T) {
 	if e != nil || replay.SHA256For(input.Graph) != command.SHA256For(input.Graph) {
 		t.Fatal("unstable admission", e)
 	}
+	var desired, observedState string
+	if e = db.QueryRowContext(ctx, `SELECT desired_state,observed_state FROM machines WHERE id=$1`, start.MachineID).Scan(&desired, &observedState); e != nil || desired != "reboot_fenced" || observedState != "reboot_fenced" {
+		t.Fatal("fenced machine state", desired, observedState, e)
+	}
 	if _, e := s.AuthorizeStart(ctx, cert, start.OperationID, start.SHA256()); !errors.Is(e, ErrConflict) {
 		t.Fatal("ordinary grant after fence", e)
 	}
@@ -129,6 +133,9 @@ func TestRebootRetirementRegistrationFenceComputeOnly(t *testing.T) {
 	}
 	if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, result); e != nil {
 		t.Fatal("exact replay", e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT desired_state,observed_state FROM machines WHERE id=$1`, start.MachineID).Scan(&desired, &observedState); e != nil || desired != "reboot_fenced" || observedState != "reboot_retired" {
+		t.Fatal("retired machine state", desired, observedState, e)
 	}
 	var compute, logical, disk bool
 	var stored []byte

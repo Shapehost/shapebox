@@ -36,6 +36,11 @@ CREATE TABLE machine_reboot_retirements (
 ALTER TABLE machine_reservations ADD COLUMN reboot_compute_release_receipt jsonb;
 ALTER TABLE machine_reservations ADD CHECK(reboot_compute_release_receipt IS NULL OR compute_released_at IS NOT NULL);
 
+ALTER TABLE machines DROP CONSTRAINT machines_desired_state_check;
+ALTER TABLE machines ADD CONSTRAINT machines_desired_state_check CHECK(desired_state IN ('running','stopped','deleted','suspended','reboot_fenced'));
+ALTER TABLE machines DROP CONSTRAINT machines_observed_state_check;
+ALTER TABLE machines ADD CONSTRAINT machines_observed_state_check CHECK(observed_state IN ('pending','running','stopped','deleted','suspended','resuming','recovery_required','resume_refused','cold_disposed','cold_target_recovered','cold_contained_recovered','reboot_fenced','reboot_retired'));
+
 -- SQL admission guard covers writes from existing worker paths as well as HTTP.
 -- Application authorization also checks the durable fence before fresh grants.
 CREATE FUNCTION reject_reboot_fenced_machine_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -47,6 +52,14 @@ BEGIN
  ELSE machine:=NEW.machine_id; END IF;
  PERFORM id FROM machines WHERE id=machine FOR SHARE;
  IF EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=machine) THEN
+  IF TG_TABLE_NAME='machines' AND TG_OP='UPDATE' THEN
+   IF (to_jsonb(NEW)-ARRAY['desired_state','observed_state','desired_revision','observed_revision','observed_at'])=(to_jsonb(OLD)-ARRAY['desired_state','observed_state','desired_revision','observed_revision','observed_at'])
+   AND NEW.desired_state='reboot_fenced' AND NEW.observed_revision=OLD.observed_revision+1 AND NEW.observed_at IS NOT NULL
+   AND EXISTS(SELECT 1 FROM machine_reboot_retirements r WHERE r.machine_id=OLD.id AND r.node_id=OLD.node_id AND r.command->'selected_operation_ids' ? OLD.current_operation_id
+    AND ((r.result IS NULL AND OLD.desired_state<>'reboot_fenced' AND NEW.observed_state='reboot_fenced' AND NEW.desired_revision=OLD.desired_revision+1)
+      OR (r.result IS NOT NULL AND OLD.desired_state='reboot_fenced' AND OLD.observed_state='reboot_fenced' AND NEW.observed_state='reboot_retired' AND NEW.desired_revision=OLD.desired_revision)))
+   THEN RETURN NEW; END IF;
+  END IF;
   RAISE EXCEPTION 'machine reboot recovery fenced' USING ERRCODE='23514',CONSTRAINT='machine_reboot_recovery_fence';
  END IF;
  RETURN NEW;
