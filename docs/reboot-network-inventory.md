@@ -1,0 +1,18 @@
+# Retained ordinary network inventory
+
+This increment extends the read-only reboot inventory reader to the shared fleet-root `persistent-network` directory. It records the directory's exact inode/device and protected ownership in the graph, and captures ordinary tenant `intent`, `active`, and optional `released` JSON records. It does not inspect or modify current kernel networking, register recovery authority, release reservations, or delete retained files.
+
+The shared location matters: network claims belong under the fleet base, while runtime ownership and guest journals belong under `fleet/<disk-owner-operation>`. A restart operation can differ from that disk owner. Each claim must resolve through its exact operation route to the owner, and its active canonical byte hash must equal the prepared runtime's `NetworkClaimSHA256`. The claim owner digest must match the prepared old boot ID, helper PID, and helper start ticks. The reader validates ordinary pool transitions, policy digest fields, host interface index, and uniqueness of unreleased slots and truncated host-link names across the whole captured pool.
+
+An old `active` record without `released` is retained evidence of an unfinished allocation. It is **not** evidence that a network namespace or interface exists after reboot, nor proof that resources are safe to remove. No live `readPool`, network manager, `Close`, or kernel probe is invoked. All records come from the existing protected FD snapshot and participate in the second inventory pass.
+
+The following remain required work and currently refuse the entire inventory, including unexpected records rather than silently omitting them:
+
+- Intent-only allocations without complete prepared-runtime provenance.
+- Qualification claims (`ac-qualification-*`) until the qualification adapter supplies exact ownership and phase bindings.
+- Staged restore and activation-intent pool phases, and per-owner `checkpoint-network` request/acknowledgement/activation records.
+- Unknown phases, nested pool directories, inconsistent release records, missing route or preparation, malformed/canonical-byte drift, and unsupported retained families elsewhere in the root.
+
+Consequently this increment does not make the real retained quarantine eligible for retirement. Collection, qualification, interrupted lifecycle, warm-network and other unsupported families must all be represented and validated before complete inventory can be claimed. Existing process-loss fencing and typed retirement/execution/accounting remain separate work.
+
+Validation includes pure captured-journal positive and negative tests, portable directory identity/alias tests, and a Linux-root protected filesystem fixture using the actual `poolClaim` serialization with exact prepared and launch bindings. The coordinator ran an earlier draft binary successfully; final revision validation and review must be recorded separately before publication. No live quarantine inventory has been attempted by this increment.
