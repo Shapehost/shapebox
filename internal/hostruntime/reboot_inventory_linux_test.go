@@ -168,7 +168,7 @@ func TestRebootInventoryReadsRealProtectedOldBootFiles(t *testing.T) {
 	if e != nil || second.SHA256() != graph.SHA256() {
 		t.Fatal("read-only replay differs", e)
 	}
-	for _, family := range []string{"checkpoint-cold-recovery", "publication-import-allocation", "guest-files", "guest-exec", "snapshot-exports", "checkpoint-collections", "checkpoint-network"} {
+	for _, family := range []string{"checkpoint-cold-recovery", "publication-import-allocation", "guest-files", "snapshot-exports", "checkpoint-collections", "checkpoint-network"} {
 		t.Run(family, func(t *testing.T) {
 			dir := filepath.Join(q.FleetProfile.Workspace, "fleet", owner, family)
 			if e := os.Mkdir(dir, 0700); e != nil {

@@ -1,0 +1,128 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+)
+
+func TestRebootInventoryGuestExecRetainedOutcomes(t *testing.T) {
+	for _, outcome := range []string{"intent_only", "completed", "unknown", "expired", "expiry_interrupted"} {
+		t.Run(outcome, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			owner := strings.Repeat("a", 32)
+			add(owner, owner, 65536)
+			q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			root := q.FleetProfile.Workspace
+			base := "fleet/" + owner + "/guest-exec/"
+			id := strings.Repeat("8", 32)
+			now := time.Now().UTC().Add(-24 * time.Hour)
+			in := guestExecIntent{1, id, strings.Repeat("9", 64), owner, now, now.Add(time.Hour)}
+			inventoryJSON(t, root, base+id+".intent.json", in)
+			zero := 0
+			r := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: in.CommandSHA256, Status: "completed", ExitCode: &zero, Stdout: []byte("PRIVATE-OUTPUT-MUST-NOT-ENTER-GRAPH"), StartedAt: now, CompletedAt: now.Add(time.Second)}
+			if outcome == "unknown" {
+				r.Status = "unknown"
+				r.ExitCode = nil
+				r.Stdout = nil
+				r.ErrorCode = "transport_lost"
+			}
+			if outcome == "completed" || outcome == "unknown" || outcome == "expiry_interrupted" {
+				inventoryJSON(t, root, base+id+".result.json", r)
+			}
+			if outcome == "expired" || outcome == "expiry_interrupted" {
+				inventoryJSON(t, root, base+id+".expired.json", guestexec.Result{Version: 1, ExecID: id, CommandSHA256: in.CommandSHA256, Status: "rejected", ErrorCode: "result_expired", StartedAt: now, CompletedAt: in.RetainUntil})
+			}
+			before := map[string]string{}
+			entries, _ := os.ReadDir(filepath.Join(root, base))
+			for _, e := range entries {
+				b, _ := os.ReadFile(filepath.Join(root, base, e.Name()))
+				before[e.Name()] = string(b)
+			}
+			graph, e := InspectRecoveryInventory(context.Background(), q)
+			if e != nil {
+				t.Fatal(e)
+			}
+			raw, _ := json.Marshal(graph)
+			if strings.Contains(string(raw), "PRIVATE-OUTPUT") || strings.Contains(string(raw), "transport_lost") {
+				t.Fatal("private output/outcome copied to graph")
+			}
+			for name, want := range before {
+				b, e := os.ReadFile(filepath.Join(root, base, name))
+				if e != nil || string(b) != want {
+					t.Fatal("inventory mutated retained record", e)
+				}
+			}
+			after, _ := os.ReadDir(filepath.Join(root, base))
+			if len(after) != len(before) {
+				t.Fatal("inventory wrote expiration or result")
+			}
+			again, e := InspectRecoveryInventory(context.Background(), q)
+			if e != nil || graph.SHA256() != again.SHA256() {
+				t.Fatal("read-only replay changed", e)
+			}
+		})
+	}
+}
+
+func TestRebootInventoryGuestExecRejectsCorruption(t *testing.T) {
+	for _, bad := range []string{"orphan", "foreign_operation", "hash", "expiry_time", "unknown_payload", "result_status", "mode", "directory_owner", "oversize", "nested", "foreign_field"} {
+		t.Run(bad, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			owner := strings.Repeat("a", 32)
+			add(owner, owner, 65536)
+			q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			root := q.FleetProfile.Workspace
+			base := "fleet/" + owner + "/guest-exec/"
+			id := strings.Repeat("8", 32)
+			now := time.Now().UTC()
+			in := guestExecIntent{1, id, strings.Repeat("9", 64), owner, now, now.Add(time.Hour)}
+			r := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: in.CommandSHA256, Status: "unknown", ErrorCode: "transport_lost", StartedAt: now, CompletedAt: now.Add(time.Second)}
+			if bad == "foreign_operation" {
+				in.StartOperationID = strings.Repeat("7", 32)
+			}
+			if bad == "hash" {
+				r.CommandSHA256 = strings.Repeat("6", 64)
+			}
+			if bad == "unknown_payload" {
+				r.Stdout = []byte("private")
+			}
+			if bad == "result_status" {
+				r.Status = "fabricated"
+			}
+			if bad != "orphan" {
+				inventoryJSON(t, root, base+id+".intent.json", in)
+			}
+			inventoryJSON(t, root, base+id+".result.json", r)
+			if bad == "expiry_time" {
+				r.Status = "rejected"
+				r.ErrorCode = "result_expired"
+				inventoryJSON(t, root, base+id+".expired.json", r)
+			}
+			result := filepath.Join(root, base+id+".result.json")
+			switch bad {
+			case "mode":
+				os.Chmod(result, 0644)
+			case "directory_owner":
+				os.Chown(filepath.Join(root, base), 65536, 65536)
+			case "oversize":
+				os.WriteFile(result, []byte(strings.Repeat(" ", 65537)), 0600)
+			case "nested":
+				inventoryJSON(t, root, base+"nested/"+id+".intent.json", in)
+			case "foreign_field":
+				os.WriteFile(result, []byte(`{"private":"unrecognized"}`), 0600)
+			}
+			if _, e := InspectRecoveryInventory(context.Background(), q); e == nil {
+				t.Fatal("corrupt retained exec accepted")
+			}
+		})
+	}
+}

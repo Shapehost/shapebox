@@ -338,7 +338,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks":
+	case "guest-exec", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks":
 		return true
 	}
 	return false
@@ -775,7 +775,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
-	return nil
+	return s.inspectGuestExec(owner, prepared, routes)
 }
 func (s *recoveryInventorySnapshot) payload(name, owner, kind string, want checkpoint.Artifact, uid, mode uint32) error {
 	f := s.files[name]
