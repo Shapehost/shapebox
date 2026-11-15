@@ -138,3 +138,10 @@ including this follow-up; do not substitute it into the already staged two-cycle
 bundle. Set reviewed launcher/controller timeouts for the longer run, preserving
 clock/evidence-fetch margin and existing maximum bounds. No timeout alone changes
 the number of cycles. The selected two-cycle bundle remains independently pinned.
+
+For 100 cycles the defaults are launcher `--timeout 14000` and controller
+`--timeout 14370` seconds; two-cycle defaults remain 1500/1800. Explicit overrides
+remain bounded by those maxima. The 370-second difference budgets terminal clock
+and report retrieval, not additional workload time. Measured duration is not a
+guarantee: budget exhaustion fails closed and retains the exact live handle; do
+not restart the workload to obtain another observation window.

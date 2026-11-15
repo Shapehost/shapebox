@@ -132,9 +132,10 @@ def observe(call, handle, directory, timeout, sleep=time.sleep, monotonic=time.m
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('parent-ssh-target','lab-vm','lab-vm-uuid','bundle','candidate','network-config','snapshot-initrd','source-manifest-sha256','source-commit','state-directory'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--timeout',type=int,default=1500)
+    p.add_argument('--timeout',type=int,help='Observation budget; defaults depend on cycles')
     p.add_argument('--cycles',type=int,choices=(2,100),default=2)
     a=p.parse_args()
+    if a.timeout is None:a.timeout=14000 if a.cycles==100 else 1500
     if not 30<=a.timeout<=14000 or not Path(a.state_directory).is_absolute():p.error('Bounded timeout and new absolute state directory required')
     payload=guest_command(a.bundle,a.candidate,a.network_config,a.snapshot_initrd,a.source_manifest_sha256,a.source_commit,a.cycles)
     directory=Path(a.state_directory);directory.mkdir(mode=0o700)

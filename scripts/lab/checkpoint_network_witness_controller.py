@@ -250,9 +250,11 @@ def main():
     p.add_argument('--run-id',required=True)
     p.add_argument('--cycles',type=int,choices=(2,100),default=2)
     p.add_argument('--output-directory',required=True)
-    p.add_argument('--timeout',type=int,default=1800)
+    p.add_argument('--timeout',type=int,help='Observation budget; defaults depend on cycles')
     p.add_argument('command',nargs=argparse.REMAINDER)
-    a=p.parse_args();command=a.command[1:] if a.command[:1]==['--'] else a.command
+    a=p.parse_args()
+    if a.timeout is None:a.timeout=14370 if a.cycles==100 else 1800
+    command=a.command[1:] if a.command[:1]==['--'] else a.command
     if not re.fullmatch('[0-9a-f]{32}',a.run_id) or not 30<=a.timeout<=14370 or not Path(a.output_directory).is_absolute() or not command:p.error('Explicit bounded run command, identity and new absolute output directory required')
     if bool(a.parent_ssh_target) != bool(a.lab_vm) or bool(a.parent_ssh_target) != bool(a.lab_vm_uuid): p.error('--parent-ssh-target requires --lab-vm and --lab-vm-uuid; direct lab SSH excludes them')
     def terminated(signum, frame): raise RuntimeError('Controller terminated; run retained for recovery')
