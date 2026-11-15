@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/ccycv/agents-cloud/internal/execidentity"
 	"os"
 	"sort"
 	"time"
@@ -18,6 +20,8 @@ import (
 type ExecInput = machines.ExecInput
 
 type execRequestIdentity struct {
+	Window      int64  `json:"request_window_unix,omitempty"`
+	Terminal    bool   `json:"terminal,omitempty"`
 	Version     int    `json:"version"`
 	Kind        string `json:"kind"`
 	Origin      string `json:"origin"`
@@ -61,10 +65,26 @@ func (c *Client) Exec(ctx context.Context, name, project, machine string, input 
 	}
 	digest := sha256.Sum256(raw)
 	hash := hex.EncodeToString(digest[:])
+	window, err := execidentity.Parse(name)
+	if err != nil {
+		return nil, err
+	}
+	if window != 0 {
+		floor, e := c.store.compactExecRequests(time.Now())
+		if e != nil {
+			return nil, e
+		}
+		if !execidentity.ValidAt(window, floor, time.Now(), false) {
+			return nil, errors.New("exec request identity expired; outcome must not be retried with a new identity")
+		}
+	}
 	file := "request-exec-" + name + ".json"
 	var saved execRequestIdentity
 	err = c.store.read(file, &saved)
 	if errors.Is(err, os.ErrNotExist) {
+		if window != 0 && !execidentity.ValidAt(window, 0, time.Now(), true) {
+			return nil, errors.New("exec request admission window expired")
+		}
 		if err = c.store.requestBudget(); err != nil {
 			return nil, err
 		}
@@ -72,15 +92,27 @@ func (c *Client) Exec(ctx context.Context, name, project, machine string, input 
 		if _, err = rand.Read(key[:]); err != nil {
 			return nil, err
 		}
-		saved = execRequestIdentity{1, "guest_exec", c.cfg.Origin, c.session.UserID, project, machine, hex.EncodeToString(key[:]), hash}
+		saved = execRequestIdentity{Version: 1, Kind: "guest_exec", Origin: c.cfg.Origin, UserID: c.session.UserID, Project: project, Machine: machine, Key: hex.EncodeToString(key[:]), InputSHA256: hash}
+		if window != 0 {
+			saved.Version = 2
+			saved.Window = window
+			saved.Key = fmt.Sprintf("exec-v2-%010d-%s", window, saved.Key)
+		}
 		if err = c.store.write(file, saved); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
 	}
-	key, err := hex.DecodeString(saved.Key)
-	if err != nil || len(key) != 32 || hex.EncodeToString(key) != saved.Key || saved.Version != 1 || saved.Kind != "guest_exec" || saved.Origin != c.cfg.Origin || saved.UserID != c.session.UserID || saved.Project != project || saved.Machine != machine || saved.InputSHA256 != hash {
+	rawKey := saved.Key
+	if window != 0 {
+		if parsed, e := execidentity.Parse(saved.Key); e != nil || parsed != window || len(saved.Key) != 83 {
+			return nil, errors.New("invalid saved expiring identity")
+		}
+		rawKey = saved.Key[len(saved.Key)-64:]
+	}
+	key, err := hex.DecodeString(rawKey)
+	if err != nil || len(key) != 32 || hex.EncodeToString(key) != rawKey || saved.Window != window || (window == 0 && saved.Version != 1) || (window != 0 && saved.Version != 2) || saved.Kind != "guest_exec" || saved.Origin != c.cfg.Origin || saved.UserID != c.session.UserID || saved.Project != project || saved.Machine != machine || saved.InputSHA256 != hash {
 		return nil, errors.New("request name is already bound to different exec inputs or identity")
 	}
 	body, err := json.Marshal(struct {
@@ -101,6 +133,8 @@ func (c *Client) Exec(ctx context.Context, name, project, machine string, input 
 	if json.Unmarshal(data, &response) != nil || response.Exec.ID == "" || response.Exec.ProjectID != project || response.Exec.MachineID != machine {
 		return nil, errors.New("invalid exec admission binding")
 	}
+	c.execFile = file
+	c.execID = response.Exec.ID
 	return data, nil
 }
 func (c *Client) ExecResult(ctx context.Context, project, machine, id string) (json.RawMessage, error) {
@@ -134,6 +168,18 @@ func (c *Client) WaitExec(ctx context.Context, project, machine, id string, inte
 		if err == nil {
 			var r machines.ExecRecord
 			json.Unmarshal(data, &r)
+			if (r.Status == "completed" || r.Status == "rejected") && c.execID == id && c.execFile != "" {
+				var saved execRequestIdentity
+				if e := c.store.read(c.execFile, &saved); e != nil {
+					return nil, e
+				}
+				if saved.Version == 2 {
+					saved.Terminal = true
+					if e := c.store.write(c.execFile, saved); e != nil {
+						return nil, e
+					}
+				}
+			}
 			if r.Status != "pending" {
 				return data, nil
 			}
