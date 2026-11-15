@@ -1,0 +1,4 @@
+=== RUN   TestCheckpointColdUpgradePreservesVersion37
+--- PASS: TestCheckpointColdUpgradePreservesVersion37 (0.32s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	1.678s

@@ -1,0 +1,54 @@
+=== RUN   TestCheckpointColdRecoveryAuthorityAndHolds
+--- PASS: TestCheckpointColdRecoveryAuthorityAndHolds (3.38s)
+=== RUN   TestManagedCheckpointSuspendResumeAuthorityAndHolds
+--- PASS: TestManagedCheckpointSuspendResumeAuthorityAndHolds (0.58s)
+=== RUN   TestManagedCheckpointConcurrentAdmissionAndRefresh
+--- PASS: TestManagedCheckpointConcurrentAdmissionAndRefresh (0.73s)
+=== RUN   TestManagedCheckpointRefreshRequiresCurrentAuthority
+--- PASS: TestManagedCheckpointRefreshRequiresCurrentAuthority (0.41s)
+=== RUN   TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold
+--- PASS: TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold (0.52s)
+=== RUN   TestManagedCheckpointTwoCyclesSeedObservationAndStop
+--- PASS: TestManagedCheckpointTwoCyclesSeedObservationAndStop (0.81s)
+=== RUN   TestManagedCheckpointDeliverySkipsExpiredAndPrioritizesCleanup
+--- PASS: TestManagedCheckpointDeliverySkipsExpiredAndPrioritizesCleanup (0.54s)
+=== RUN   TestCheckpointPrelaunchAbortHoldsAndCleanup
+--- PASS: TestCheckpointPrelaunchAbortHoldsAndCleanup (0.80s)
+=== RUN   TestCheckpointPrelaunchClaimWinsAbort
+--- PASS: TestCheckpointPrelaunchClaimWinsAbort (0.65s)
+=== RUN   TestCheckpointRecoveryAuthorityHoldsAndCleanup
+--- PASS: TestCheckpointRecoveryAuthorityHoldsAndCleanup (0.88s)
+=== RUN   TestCheckpointRecoveryExpiredChallengeRefresh
+--- PASS: TestCheckpointRecoveryExpiredChallengeRefresh (0.60s)
+=== RUN   TestCheckpointRecoveryDoesNotReleaseFileHold
+--- PASS: TestCheckpointRecoveryDoesNotReleaseFileHold (0.64s)
+=== RUN   TestCheckpointRecoveryStopRace
+--- PASS: TestCheckpointRecoveryStopRace (0.66s)
+=== RUN   TestIdlePolicyDBIntervalLeaseAndPassiveReads
+--- PASS: TestIdlePolicyDBIntervalLeaseAndPassiveReads (0.48s)
+=== RUN   TestIdleActivityAndSuspendSerialize
+--- PASS: TestIdleActivityAndSuspendSerialize (0.43s)
+=== RUN   TestIdleLeaseRevocationAndViewerDenial
+--- PASS: TestIdleLeaseRevocationAndViewerDenial (0.38s)
+=== RUN   TestIdleLeaseRetentionWindowAndRevokedGenerationCapacity
+--- PASS: TestIdleLeaseRetentionWindowAndRevokedGenerationCapacity (0.40s)
+=== RUN   TestIdleBoundedCandidatePageDoesNotStarveAfterRefusal
+--- PASS: TestIdleBoundedCandidatePageDoesNotStarveAfterRefusal (1.03s)
+=== RUN   TestIdleWakeCoalescesAndCapacityRefusalRetainsCheckpoint
+--- PASS: TestIdleWakeCoalescesAndCapacityRefusalRetainsCheckpoint (0.56s)
+=== RUN   TestIdleTerminalInputDeduplicatesReplay
+--- PASS: TestIdleTerminalInputDeduplicatesReplay (0.40s)
+=== RUN   TestIdleLeaseDoesNotBlockAuthSessionCollection
+--- PASS: TestIdleLeaseDoesNotBlockAuthSessionCollection (0.36s)
+=== RUN   TestIdleApplicationActivityFencesReplayAndGeneration
+--- PASS: TestIdleApplicationActivityFencesReplayAndGeneration (0.40s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	16.928s
+=== RUN   TestCheckpointColdUpgradePreservesVersion37
+--- PASS: TestCheckpointColdUpgradePreservesVersion37 (0.33s)
+=== RUN   TestCheckpointPrelaunchUpgrade
+--- PASS: TestCheckpointPrelaunchUpgrade (0.32s)
+=== RUN   TestCheckpointRecoveryUpgradePreservesHistory
+--- PASS: TestCheckpointRecoveryUpgradePreservesHistory (0.29s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	2.403s

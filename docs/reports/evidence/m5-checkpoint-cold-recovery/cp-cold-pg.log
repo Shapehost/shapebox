@@ -1,0 +1,6 @@
+=== RUN   TestCheckpointColdRecoveryAuthorityAndHolds
+    checkpoint_cold_integration_test.go:51: admit no eligible node capacity
+--- FAIL: TestCheckpointColdRecoveryAuthorityAndHolds (0.70s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	1.102s
+FAIL

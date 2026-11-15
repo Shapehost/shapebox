@@ -1,0 +1,238 @@
+TAP version 13
+# Subtest: ticket retry preserves identity and metadata replay never displays a secret
+ok 1 - ticket retry preserves identity and metadata replay never displays a secret
+  ---
+  duration_ms: 11.152292
+  type: 'test'
+  ...
+# Subtest: authorization loss clears sensitive DOM
+ok 2 - authorization loss clears sensitive DOM
+  ---
+  duration_ms: 1.010042
+  type: 'test'
+  ...
+# Subtest: host data remains text and revoke cancellation makes no request
+ok 3 - host data remains text and revoke cancellation makes no request
+  ---
+  duration_ms: 0.537125
+  type: 'test'
+  ...
+# Subtest: late ticket response cannot restore a secret after authorization loss
+ok 4 - late ticket response cannot restore a secret after authorization loss
+  ---
+  duration_ms: 0.570667
+  type: 'test'
+  ...
+# Subtest: new ticket request invalidates an older in-flight retry response
+ok 5 - new ticket request invalidates an older in-flight retry response
+  ---
+  duration_ms: 0.492
+  type: 'test'
+  ...
+# Subtest: Ready host text limits the claim to Linux microVM checks
+ok 6 - Ready host text limits the claim to Linux microVM checks
+  ---
+  duration_ms: 0.403083
+  type: 'test'
+  ...
+# Subtest: machine lost POST reply locks selectors and retries exact body and key
+ok 7 - machine lost POST reply locks selectors and retries exact body and key
+  ---
+  duration_ms: 1.380334
+  type: 'test'
+  ...
+# Subtest: viewer and refreshed access disable mutations and denial clears project data
+ok 8 - viewer and refreshed access disable mutations and denial clears project data
+  ---
+  duration_ms: 0.527584
+  type: 'test'
+  ...
+# Subtest: late project response cannot replace new project
+ok 9 - late project response cannot replace new project
+  ---
+  duration_ms: 0.835875
+  type: 'test'
+  ...
+# Subtest: logout fences late machine POST and clears rendered state
+ok 10 - logout fences late machine POST and clears rendered state
+  ---
+  duration_ms: 1.203583
+  type: 'test'
+  ...
+# Subtest: hostile machine fields remain text and failed operation is visible
+ok 11 - hostile machine fields remain text and failed operation is visible
+  ---
+  duration_ms: 0.5565
+  type: 'test'
+  ...
+# Subtest: definitive rejection is shown without issuing a new mutation
+ok 12 - definitive rejection is shown without issuing a new mutation
+  ---
+  duration_ms: 0.448375
+  type: 'test'
+  ...
+# Subtest: older concurrent refresh cannot restore management permission
+ok 13 - older concurrent refresh cannot restore management permission
+  ---
+  duration_ms: 0.466375
+  type: 'test'
+  ...
+# Subtest: polling stops at its budget and refresh explicitly renews it
+ok 14 - polling stops at its budget and refresh explicitly renews it
+  ---
+  duration_ms: 0.474958
+  type: 'test'
+  ...
+# Subtest: template summary shows usable resources without opaque policy identifiers
+ok 15 - template summary shows usable resources without opaque policy identifiers
+  ---
+  duration_ms: 0.487167
+  type: 'test'
+  ...
+# Subtest: pending and stale runtime actions are fenced; clean stop enables start
+ok 16 - pending and stale runtime actions are fenced; clean stop enables start
+  ---
+  duration_ms: 0.8345
+  type: 'test'
+  ...
+# Subtest: project denial clears project data without claiming lost administrator access
+ok 17 - project denial clears project data without claiming lost administrator access
+  ---
+  duration_ms: 0.518542
+  type: 'test'
+  ...
+# Subtest: list after reload exposes the lifecycle operation rather than historic create
+ok 18 - list after reload exposes the lifecycle operation rather than historic create
+  ---
+  duration_ms: 0.600833
+  type: 'test'
+  ...
+# Subtest: new incarnation replaces selected operation and fences its late response
+ok 19 - new incarnation replaces selected operation and fences its late response
+  ---
+  duration_ms: 0.597625
+  type: 'test'
+  ...
+# Subtest: confirmed stopped runtime can reconcile desired running through Stop before cold Start
+ok 20 - confirmed stopped runtime can reconcile desired running through Stop before cold Start
+  ---
+  duration_ms: 0.631459
+  type: 'test'
+  ...
+# Subtest: SSE refreshes snapshots without replacing stream or looping on duplicate replay
+ok 21 - SSE refreshes snapshots without replacing stream or looping on duplicate replay
+  ---
+  duration_ms: 1.138375
+  type: 'test'
+  ...
+# Subtest: SSE callbacks are fenced after view change and logout
+ok 22 - SSE callbacks are fenced after view change and logout
+  ---
+  duration_ms: 0.510375
+  type: 'test'
+  ...
+# Subtest: SSE opaque failures resync and stop after bounded retry budget
+ok 23 - SSE opaque failures resync and stop after bounded retry budget
+  ---
+  duration_ms: 0.681625
+  type: 'test'
+  ...
+# Subtest: SSE invalid cursor resyncs instead of inferring event status
+ok 24 - SSE invalid cursor resyncs instead of inferring event status
+  ---
+  duration_ms: 0.519584
+  type: 'test'
+  ...
+# Subtest: SSE watch lifetime stops without restarting on ordinary refresh
+ok 25 - SSE watch lifetime stops without restarting on ordinary refresh
+  ---
+  duration_ms: 0.441917
+  type: 'test'
+  ...
+# Subtest: SSE authorization failure closes stream and cannot restore project data
+ok 26 - SSE authorization failure closes stream and cannot restore project data
+  ---
+  duration_ms: 0.479
+  type: 'test'
+  ...
+# Subtest: SSE closes on logout and discards old callbacks
+ok 27 - SSE closes on logout and discards old callbacks
+  ---
+  duration_ms: 0.838791
+  type: 'test'
+  ...
+# Subtest: SSE lifecycle replacement closes old stream and opens exactly one successor
+ok 28 - SSE lifecycle replacement closes old stream and opens exactly one successor
+  ---
+  duration_ms: 0.470333
+  type: 'test'
+  ...
+# Subtest: SSE failure at 120 seconds keeps overall 180 second fallback deadline
+ok 29 - SSE failure at 120 seconds keeps overall 180 second fallback deadline
+  ---
+  duration_ms: 0.609334
+  type: 'test'
+  ...
+# Subtest: continuous snapshot refreshes do not extend the shared watch budget
+ok 30 - continuous snapshot refreshes do not extend the shared watch budget
+  ---
+  duration_ms: 0.680167
+  type: 'test'
+  ...
+# Subtest: SSE event types must match their revision domain
+ok 31 - SSE event types must match their revision domain
+  ---
+  duration_ms: 0.917542
+  type: 'test'
+  ...
+# Subtest: terminal action requires manageable current running incarnation
+ok 32 - terminal action requires manageable current running incarnation
+  ---
+  duration_ms: 0.402292
+  type: 'test'
+  ...
+# Subtest: terminal is disposed on generation change, permission loss and project teardown
+ok 33 - terminal is disposed on generation change, permission loss and project teardown
+  ---
+  duration_ms: 0.456167
+  type: 'test'
+  ...
+# Subtest: terminal reveal scrolls and focuses a control without activating a shell
+ok 34 - terminal reveal scrolls and focuses a control without activating a shell
+  ---
+  duration_ms: 0.33775
+  type: 'test'
+  ...
+# Subtest: terminal action stays hidden without explicit server capability
+ok 35 - terminal action stays hidden without explicit server capability
+  ---
+  duration_ms: 0.407542
+  type: 'test'
+  ...
+# Subtest: dead resumed runtime exposes only explicit checkpoint cleanup with stable retry
+ok 36 - dead resumed runtime exposes only explicit checkpoint cleanup with stable retry
+  ---
+  duration_ms: 0.810584
+  type: 'test'
+  ...
+# Subtest: prelaunch refusal distinguishes pending cancellation and retained checkpoint
+ok 37 - prelaunch refusal distinguishes pending cancellation and retained checkpoint
+  ---
+  duration_ms: 0.485166
+  type: 'test'
+  ...
+# Subtest: cold recovery requires confirmation, preserves exact acknowledgment on retry, and guides two-owner deletion
+ok 38 - cold recovery requires confirmation, preserves exact acknowledgment on retry, and guides two-owner deletion
+  ---
+  duration_ms: 0.785417
+  type: 'test'
+  ...
+1..38
+# tests 38
+# suites 0
+# pass 38
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 65.551

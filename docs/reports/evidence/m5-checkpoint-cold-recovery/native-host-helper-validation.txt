@@ -1,0 +1,15 @@
+Tool-output transcript (copied from execution result; not a redirected original process log).
+Revision: dbc2e9159122c964fb936632a1821c602cf492c6
+Working directory: /private/tmp/agents-cloud-cold-recovery
+Command: /Users/cristian/.local/share/mise/installs/go/1.26.9/bin/go test -race ./internal/hostruntime ./internal/localhelper ./internal/serviceinstall -run 'TestCheckpointCold|TestCheckpointAbort|TestCheckpointPrelaunch|TestCheckpointAuthority|TestForwardingRuntime' -count=1
+Exit code: 0
+ok  github.com/ccycv/agents-cloud/internal/hostruntime 4.864s
+ok  github.com/ccycv/agents-cloud/internal/localhelper 2.265s
+ok  github.com/ccycv/agents-cloud/internal/serviceinstall 1.332s [no tests to run]
+
+Root-only hostruntime cases skip on native non-root macOS; this aggregate success does not prove their execution. Linux clone tests are build-tagged and did not execute natively.
+
+Command: go vet ./internal/hostruntime ./internal/localhelper ./internal/serviceinstall
+Exit code: 0; no stdout/stderr.
+Command: GOOS=linux GOARCH=amd64 go test -c -o /tmp/checkpoint-cold-hostruntime.test ./internal/hostruntime
+Exit code: 0; no stdout/stderr. Crosscompilation only, not Linux test execution.

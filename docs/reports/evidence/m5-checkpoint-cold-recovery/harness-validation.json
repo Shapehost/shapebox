@@ -1,0 +1,21 @@
+{
+  "commit": "07c8b16",
+  "checks": [
+    {
+      "command": "python3 -m unittest discover -s scripts/lab -p 'test_prelaunch_refusal_fixture.py'",
+      "tests": 7,
+      "seconds": 0.018,
+      "result": "PASS"
+    },
+    {
+      "command": "python3 -m unittest discover -s scripts/lab -p 'test_managed_checkpoint*.py'",
+      "tests": 9,
+      "seconds": 0.057,
+      "result": "PASS"
+    },
+    {
+      "command": "python3 -m py_compile scripts/lab/cold_recovery_fixture.py scripts/lab/prelaunch_refusal_fixture.py scripts/lab/linux_product_fixture.py scripts/lab/service_split_smoke.py",
+      "result": "PASS"
+    }
+  ]
+}

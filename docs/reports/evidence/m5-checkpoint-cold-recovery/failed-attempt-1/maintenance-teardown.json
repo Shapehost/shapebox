@@ -1,0 +1,10 @@
+{
+  "completed_at": "2026-11-15T03:49:34.371708+00:00",
+  "typed_product_cleanup_before_teardown": true,
+  "all_cp_reservations_released_before_schema_disposal": true,
+  "owned_fixture_removed": true,
+  "original_result_unchanged": true,
+  "original_result_sha256": "dc248113fdfc386543ad297143dec6c5c90d8cfa5244666332c3175a1ae75825",
+  "separate_maintenance": true,
+  "forwarding": "0"
+}

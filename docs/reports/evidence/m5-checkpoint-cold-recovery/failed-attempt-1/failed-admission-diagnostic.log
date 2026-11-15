@@ -1,0 +1,14 @@
+quota {"project_id":"5e50751896d5c2f050d8a3f6dff4918f","pool":"lab","machines":2,"vcpus":2,"memory_mib":3072,"disk_mib":45056}
+
+capacity {"node_id":"8cee00811a7dad176a5ba6ffac7fc523","vcpus":2,"memory_mib":3072,"disk_mib":45056,"maintenance":false,"resource_policy_sha256":null}
+
+reservations {"machine" : "0fae028142d70f0a7a17ddaabcbbd393", "disk" : 6144, "vcpu" : 1, "mem" : 1536, "compute_released" : true, "released" : true}
+{"machine" : "95df8d3f91c3f9e964858201ad438162", "disk" : 6144, "vcpu" : 1, "mem" : 1536, "compute_released" : true, "released" : false}
+
+checkpoint_reservations {"checkpoint_id":"79f82fb4c2ada91fa22a290653cee8ac","project_id":"5e50751896d5c2f050d8a3f6dff4918f","node_id":"8cee00811a7dad176a5ba6ffac7fc523","disk_mib":12480,"released_at":null,"release_receipt":null}
+
+generation {"reported" : "e9bfe921c179425ed0b8890c5aaba3c5b065b2507e46d48fe1c9e0782ccf2d80", "state" : "Validating", "scope" : ""}
+
+{'passed': False, 'error': 'Cold CLI failed: checkpoint-cold-recover', 'cleanup_verified': False, 'total_seconds': None}
+free_bytes 79138635776
+

@@ -1,0 +1,4 @@
+=== RUN   TestCheckpointColdRecoveryAuthorityAndHolds
+--- PASS: TestCheckpointColdRecoveryAuthorityAndHolds (3.26s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	4.740s
