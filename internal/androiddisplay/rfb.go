@@ -74,10 +74,34 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 	var lastFrame time.Time
 	var gesture *Input
 	var pressed time.Time
+	var lastInput time.Time
+	window := time.Now()
+	messages := 0
+	applyInput := func(q Input) error {
+		if delay := time.Until(lastInput.Add(100 * time.Millisecond)); delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		lastInput = time.Now()
+		return apply(ctx, backend, q)
+	}
 	for {
 		var msg [20]byte
 		if _, e := io.ReadFull(conn, msg[:1]); e != nil {
 			return e
+		}
+		if time.Since(window) >= time.Second {
+			window = time.Now()
+			messages = 0
+		}
+		messages++
+		if messages > 256 {
+			return ErrInvalid
 		}
 		size := 0
 		switch msg[0] {
@@ -122,6 +146,8 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 			if msg[1] > 1 || w < 1 || h < 1 || x+w > Width || y+h > Height {
 				return ErrInvalid
 			}
+			// Emit a complete native frame so screenshot export never combines partial updates.
+			x, y, w, h = 0, 0, Width, Height
 			if delay := time.Until(lastFrame.Add(FrameInterval)); delay > 0 {
 				timer := time.NewTimer(delay)
 				select {
@@ -182,7 +208,7 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 			if !ok {
 				continue
 			}
-			if e := apply(ctx, backend, Input{Action: "key", KeyCode: code}); e != nil {
+			if e := applyInput(Input{Action: "key", KeyCode: code}); e != nil {
 				return e
 			}
 		case 5:
@@ -215,7 +241,7 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 				q.EndY = y
 				q.DurationMS = min(1000, max(1, int(elapsed.Milliseconds())))
 			}
-			if e := apply(ctx, backend, q); e != nil {
+			if e := applyInput(q); e != nil {
 				return e
 			}
 		}
