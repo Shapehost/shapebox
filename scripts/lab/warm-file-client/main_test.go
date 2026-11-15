@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/coder/websocket"
+)
+
+func TestPartialFrameHasNoTerminal(t *testing.T) {
+	frame := partialFrame()
+	if len(frame) != 12+65536 || binary.BigEndian.Uint64(frame[:8]) != 0 || binary.BigEndian.Uint32(frame[8:12]) != 65536 || !bytes.Equal(frame[12:], bytes.Repeat([]byte{'A'}, 65536)) {
+		t.Fatal("partial frame differs")
+	}
+	if len(frame)-12 >= declaredBytes {
+		t.Fatal("partial unexpectedly complete")
+	}
+}
+func socketPair(t *testing.T) (context.Context, *websocket.Conn, *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	t.Cleanup(cancel)
+	accepted := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, e := websocket.Accept(w, r, nil)
+		if e != nil {
+			return
+		}
+		accepted <- c
+		<-ctx.Done()
+		c.CloseNow()
+	}))
+	t.Cleanup(server.Close)
+	client, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { client.CloseNow() })
+	peer := <-accepted
+	t.Cleanup(func() { peer.CloseNow() })
+	return ctx, client, peer
+}
+func TestHoldRemoteClosureJoinsAndNeverReleases(t *testing.T) {
+	ctx, client, peer := socketPair(t)
+	input, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	var output bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- hold(ctx, client, time.Now(), input, json.NewEncoder(&output), userclient.FileTransfer{ID: strings.Repeat("1", 32)}, "", func(string) (userclient.FileTransfer, error) { return userclient.FileTransfer{}, invalid })
+	}()
+	peer.CloseNow()
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-ctx.Done():
+		t.Fatal("hold failed to join")
+	}
+	var event struct {
+		Event    string
+		Remote   bool
+		Terminal bool      `json:"terminal_status_received"`
+		Opened   time.Time `json:"opened_at"`
+		Closed   time.Time `json:"closed_at"`
+		Elapsed  int64     `json:"elapsed_ms"`
+		Timeout  bool      `json:"client_timeout"`
+	}
+	if json.Unmarshal(output.Bytes(), &event) != nil || event.Event != "stream_closed" || !event.Remote || event.Terminal || event.Timeout || event.Opened.IsZero() || event.Closed.Before(event.Opened) || event.Elapsed < 0 || event.Closed.Sub(event.Opened) > time.Second {
+		t.Fatal(output.String())
+	}
+}
+func TestHoldOldReplayPreservesSuccessorUntilExplicitCancel(t *testing.T) {
+	ctx, client, peer := socketPair(t)
+	input, commands := io.Pipe()
+	defer commands.Close()
+	output, events := io.Pipe()
+	defer output.Close()
+	defer events.Close()
+	id, old := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	calls := make(chan string, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- hold(ctx, client, time.Now(), input, json.NewEncoder(events), userclient.FileTransfer{ID: id}, old, func(which string) (userclient.FileTransfer, error) {
+			calls <- which
+			return userclient.FileTransfer{ID: which, Phase: "released"}, nil
+		})
+	}()
+	if _, e := io.WriteString(commands, "replay\n"); e != nil {
+		t.Fatal(e)
+	}
+	var event struct {
+		Event    string
+		Transfer userclient.FileTransfer
+	}
+	decoder := json.NewDecoder(output)
+	if e := decoder.Decode(&event); e != nil || event.Event != "release_replayed" || event.Transfer.ID != old {
+		t.Fatal("replay", e)
+	}
+	if got := <-calls; got != old {
+		t.Fatal(got)
+	}
+	// A real ping roundtrip requires the client's outstanding read to remain
+	// active. A cleanup implementation that closes the successor cannot pass.
+	peer.CloseRead(ctx)
+	pingCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if e := peer.Ping(pingCtx); e != nil {
+		t.Fatal("old release closed successor", e)
+	}
+	if _, e := io.WriteString(commands, "cancel\n"); e != nil {
+		t.Fatal(e)
+	}
+	if e := decoder.Decode(&event); e != nil || event.Event != "released" || event.Transfer.ID != id {
+		t.Fatal("cancel", e)
+	}
+	if got := <-calls; got != id {
+		t.Fatal(got)
+	}
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-ctx.Done():
+		t.Fatal("cancel did not join")
+	}
+}
+func TestHoldTimeoutIsNotRemoteClosure(t *testing.T) {
+	_, client, _ := socketPair(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	input, w := io.Pipe()
+	defer w.Close()
+	var output bytes.Buffer
+	if e := hold(ctx, client, time.Now(), input, json.NewEncoder(&output), userclient.FileTransfer{}, "", nil); e == nil || output.Len() != 0 {
+		t.Fatal("timeout credited as remote close")
+	}
+}
+func TestControlsRejectUnboundedOrUnknownInput(t *testing.T) {
+	for _, s := range []string{"release anything\n", strings.Repeat("x", 100)} {
+		out := make(chan string, 3)
+		done := make(chan struct{})
+		readControls(strings.NewReader(s), out, done)
+		if <-out != "invalid" {
+			t.Fatal("invalid command accepted")
+		}
+	}
+}
+
+func TestReleaseRetriesOnlyExplicitConflict(t *testing.T) {
+	calls := 0
+	got, err := retryRelease(context.Background(), func(context.Context) (userclient.FileTransfer, error) {
+		calls++
+		if calls == 1 {
+			return userclient.FileTransfer{}, &userclient.APIError{Status: 409, Code: "conflict"}
+		}
+		return userclient.FileTransfer{ID: "exact", Phase: "released"}, nil
+	})
+	if err != nil || got.ID != "exact" || calls != 2 {
+		t.Fatal("conflict retry", calls, err)
+	}
+	calls = 0
+	_, err = retryRelease(context.Background(), func(context.Context) (userclient.FileTransfer, error) {
+		calls++
+		return userclient.FileTransfer{}, io.ErrUnexpectedEOF
+	})
+	if err == nil || calls != 1 {
+		t.Fatal("ambiguous response retried", calls)
+	}
+}
+func TestReleaseConflictRetriesRespectDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	calls := 0
+	start := time.Now()
+	_, err := retryRelease(ctx, func(context.Context) (userclient.FileTransfer, error) {
+		calls++
+		return userclient.FileTransfer{}, &userclient.APIError{Status: 409, Code: "conflict"}
+	})
+	if err == nil || calls != 1 || time.Since(start) > time.Second {
+		t.Fatal("release retry exceeded deadline", calls, err)
+	}
+}
