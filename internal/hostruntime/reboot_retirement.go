@@ -150,6 +150,7 @@ func (e RecoveryGraphEdge) valid() bool {
 // RecoveryOwnerProfile reproduces fleet.manager's exact derivation; it does
 // not grant permission to instantiate that manager or create its workspace.
 type RecoveryOwnerProfile struct {
+	Directory            RecoveryRootComponent `json:"directory"`
 	ProjectID            string                `json:"project_id"`
 	MachineID            string                `json:"machine_id"`
 	OwnerOperationID     string                `json:"owner_operation_id"`
@@ -194,6 +195,7 @@ func rebootProfileValid(p Profile) bool {
 }
 
 type RecoveryGraph struct {
+	FleetDirectory       RecoveryRootComponent  `json:"fleet_directory"`
 	FleetProfile         Profile                `json:"fleet_profile"`
 	FleetLimits          FleetLimits            `json:"fleet_limits"`
 	Owners               []RecoveryOwnerProfile `json:"owners"`
@@ -205,16 +207,18 @@ type RecoveryGraph struct {
 }
 
 func (g RecoveryGraph) Valid() bool {
-	if !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.OldProfileSHA256 || len(g.Owners) == 0 || len(g.Owners) > 1024 || g.Version != 1 || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.OldProfileSHA256) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
+	if !g.FleetDirectory.valid() || g.FleetDirectory.Path != path.Join(g.FleetProfile.Workspace, "fleet") || !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.OldProfileSHA256 || len(g.Owners) == 0 || len(g.Owners) > 1024 || g.Version != 1 || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.OldProfileSHA256) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
 		return false
 	}
 	owners := map[string]RecoveryOwnerProfile{}
 	uids := map[uint32]bool{}
+	directories := map[ObjectIdentity]bool{g.FleetDirectory.Identity: true}
 	lastOwner := ""
 	for _, owner := range g.Owners {
-		if _, ok := owner.derived(g.FleetProfile, g.FleetLimits); !ok || owner.OwnerOperationID <= lastOwner || uids[owner.RuntimeUID] {
+		if _, ok := owner.derived(g.FleetProfile, g.FleetLimits); !ok || !owner.Directory.valid() || owner.Directory.Path != path.Join(g.FleetDirectory.Path, owner.OwnerOperationID) || owner.Directory.Identity.Device != g.FleetDirectory.Identity.Device || directories[owner.Directory.Identity] || owner.OwnerOperationID <= lastOwner || uids[owner.RuntimeUID] {
 			return false
 		}
+		directories[owner.Directory.Identity] = true
 		owners[owner.OwnerOperationID] = owner
 		uids[owner.RuntimeUID] = true
 		lastOwner = owner.OwnerOperationID
@@ -224,7 +228,7 @@ func (g RecoveryGraph) Valid() bool {
 	objects := map[ObjectIdentity]bool{}
 	last := ""
 	for _, n := range g.Nodes {
-		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] {
+		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
 			return false
 		}
 		owner, ok := owners[n.OwnerOperationID]
@@ -304,6 +308,27 @@ func (r RecoveryRootRegistration) valid() bool {
 func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || g.OldProfileSHA256 != r.OldGeneration.ProfileSHA256 || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
 		return false
+	}
+	root := r.Root.Components[len(r.Root.Components)-1]
+	if g.FleetDirectory.Identity.Device != root.Identity.Device {
+		return false
+	}
+	rootObjects := map[ObjectIdentity]bool{r.Root.AllowedParent.Identity: true}
+	for _, directory := range r.Root.Components {
+		rootObjects[directory.Identity] = true
+	}
+	if rootObjects[g.FleetDirectory.Identity] {
+		return false
+	}
+	for _, owner := range g.Owners {
+		if rootObjects[owner.Directory.Identity] {
+			return false
+		}
+	}
+	for _, node := range g.Nodes {
+		if rootObjects[node.Identity] {
+			return false
+		}
 	}
 	for _, n := range g.Nodes {
 		if n.Manifest != nil && (n.Manifest.Source.NodeID != r.NodeID || n.Manifest.Compatibility.HostBootID != r.OldGeneration.BootID) {

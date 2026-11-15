@@ -19,6 +19,7 @@ func rebootFixture() (RecoveryGraph, RebootRetirementCommand, RebootRetirementRe
 	current.WorkspaceInode = 9
 	root := RecoveryRootDescriptor{Version: 1, AllowedParent: RecoveryRootComponent{Path: "/retained", Identity: ObjectIdentity{1, 1}, Mode: 0700}, Components: []RecoveryRootComponent{{Path: "/retained/root", Identity: ObjectIdentity{1, 2}, Mode: 0700}}, FilesystemType: 3}
 	graph := RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: old.ProfileSHA256, Nodes: []RecoveryGraphNode{{Kind: "ownership", OwnerOperationID: strings.Repeat("a", 32), Path: "fleet/" + strings.Repeat("a", 32) + "/ownership/record.json", Identity: ObjectIdentity{1, 3}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, Edges: []RecoveryGraphEdge{}}
+	graph.FleetDirectory = RecoveryRootComponent{Path: base.Workspace + "/fleet", Identity: ObjectIdentity{1, 40}, Mode: 0700}
 	graph.FleetProfile = base
 	graph.FleetLimits = FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}
 	derived := base
@@ -26,7 +27,7 @@ func rebootFixture() (RecoveryGraph, RebootRetirementCommand, RebootRetirementRe
 	derived.UID = 65536
 	derived.GID = 65536
 	derived.PersistentNetworkMode = "isolated_no_nic"
-	graph.Owners = []RecoveryOwnerProfile{{ProjectID: strings.Repeat("d", 32), MachineID: strings.Repeat("f", 32), OwnerOperationID: strings.Repeat("a", 32), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(derived), RouteSHA256: strings.Repeat("a", 64)}}
+	graph.Owners = []RecoveryOwnerProfile{{Directory: RecoveryRootComponent{Path: base.Workspace + "/fleet/" + strings.Repeat("a", 32), Identity: ObjectIdentity{1, 41}, Mode: 0700}, ProjectID: strings.Repeat("d", 32), MachineID: strings.Repeat("f", 32), OwnerOperationID: strings.Repeat("a", 32), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(derived), RouteSHA256: strings.Repeat("a", 64)}}
 	graph.Nodes = append([]RecoveryGraphNode{{Kind: "fleet", OwnerOperationID: strings.Repeat("a", 32), Path: "fleet/" + strings.Repeat("a", 32) + ".json", Identity: ObjectIdentity{1, 4}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, graph.Nodes...)
 	graph.Nodes[0].Route = &RecoveryFleetRoute{Version: 1, Owner: graph.Owners[0].OwnerOperationID, OperationID: graph.Owners[0].OwnerOperationID, CommandSHA256: strings.Repeat("a", 64), ProfileSHA256: graph.OldProfileSHA256, RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic"}
 	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -207,6 +208,8 @@ func TestRebootGraphBindsMultipleDerivedFleetOwners(t *testing.T) {
 	g, c, _ := rebootFixture()
 	second := g.Owners[0]
 	second.OwnerOperationID = strings.Repeat("b", 32)
+	second.Directory.Path = g.FleetDirectory.Path + "/" + second.OwnerOperationID
+	second.Directory.Identity.Inode = 42
 	second.RuntimeUID++
 	second.RuntimeGID++
 	second.RouteSHA256 = strings.Repeat("d", 64)
@@ -267,6 +270,8 @@ func TestRebootFullFleetInventorySelectedMachineAndRoutes(t *testing.T) {
 	// A peer belongs to a different project/machine in the same registered fleet.
 	peer := g.Owners[0]
 	peer.OwnerOperationID = strings.Repeat("b", 32)
+	peer.Directory.Path = g.FleetDirectory.Path + "/" + peer.OwnerOperationID
+	peer.Directory.Identity.Inode = 42
 	peer.ProjectID = strings.Repeat("1", 32)
 	peer.MachineID = strings.Repeat("2", 32)
 	peer.RuntimeUID++
@@ -356,5 +361,39 @@ func TestRebootFullFleetInventorySelectedMachineAndRoutes(t *testing.T) {
 	sort.Strings(c.SelectedOperationIDs)
 	if !c.ValidFor(g) {
 		t.Fatal("full matching owner closure refused")
+	}
+}
+
+func TestRebootDirectoryAncestryIdentityBinding(t *testing.T) {
+	for name, change := range map[string]func(*RecoveryGraph){
+		"ownerinode": func(g *RecoveryGraph) { g.Owners[0].Directory.Identity.Inode++ },
+		"fleetinode": func(g *RecoveryGraph) { g.FleetDirectory.Identity.Inode++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, c, _ := rebootFixture()
+			before := g.SHA256()
+			change(&g)
+			if g.SHA256() == before || c.ValidFor(g) {
+				t.Fatal("directory replacement preserved authority")
+			}
+		})
+	}
+	for name, change := range map[string]func(*RecoveryGraph){
+		"wrongpath":  func(g *RecoveryGraph) { g.Owners[0].Directory.Path += "/extra" },
+		"mount":      func(g *RecoveryGraph) { g.Owners[0].Directory.Identity.Device++ },
+		"aliasfleet": func(g *RecoveryGraph) { g.Owners[0].Directory.Identity = g.FleetDirectory.Identity },
+		"aliasroot":  func(g *RecoveryGraph) { g.Owners[0].Directory.Identity = ObjectIdentity{1, 2} },
+		"foreignuid": func(g *RecoveryGraph) { g.Owners[0].Directory.UID = 65536 },
+		"writable":   func(g *RecoveryGraph) { g.FleetDirectory.Mode = 0777 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, c, _ := rebootFixture()
+			change(&g)
+			c.Registration.GraphSHA256 = g.SHA256()
+			c.RegistrationSHA256 = c.Registration.SHA256()
+			if c.ValidFor(g) {
+				t.Fatal("invalid directory ancestry accepted")
+			}
+		})
 	}
 }
