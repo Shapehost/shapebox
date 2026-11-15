@@ -55,3 +55,25 @@ owned test container and preservation of the original containers. This supersede
 the pending Linux regression statement above. It does not qualify an actual
 Android guest cold boot or the managed two/100-cycle runtime gates; the frozen
 candidate and earlier failed startup evidence remain unchanged.
+
+## Frozen cold run remains failed
+
+The unchanged `6bf8778` candidate run `android-persistent-17d7caae612c`
+terminated with exit 1 and `Product Android readiness deadline exceeded` after
+1034.960953 seconds. Its harness reports `passed=false` and
+`cleanup_verified=true`; parent containers, services, firewall hash/normalization
+and VM UUID matched the pre-run baseline. Private evidence is retained at
+`/Users/cristian/.local/share/agents-cloud-android-cold-6bf8778-kphp_obf`, including
+`qga-state.json`, `terminal-report.log`, `startup-followup.log`,
+`live-startup-observation.json` and the parent before/after records.
+
+The guest startup service separately failed with only `Android startup
+unconfirmed` after approximately 333 seconds. Its precise failing stage remains
+unknown: startup discards child stderr and returns the same error for multiple
+operations. Later read-only diagnostics raced normal cleanup and found the cgroup
+already gone; the candidate was not restarted. The fixed static readiness defect
+(`/dev/root` identity and kernel mount coverage) is independently established by
+source and captured mount evidence, but is not an established cause of this
+startup-service failure. Stage-specific sanitized startup diagnostics are a
+separate next change. Neither this terminal failure nor successful fixture cleanup
+grants cold, two-cycle or 100-cycle Android acceptance.
