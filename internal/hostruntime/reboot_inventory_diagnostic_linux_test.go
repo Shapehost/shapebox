@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +16,10 @@ func TestRebootInventoryDiagnosticSocketRefusal(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires Linux root")
 	}
-	q, _ := inventoryFixture(t)
+	q, add := inventoryFixture(t)
+	owner := strings.Repeat("a", 32)
+	add(owner, owner, 65536)
+	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
 	relative := "fleet/" + q.Owners[0].OwnerOperationID + "/guest-exec/api.socket"
 	name := filepath.Join(q.FleetProfile.Workspace, relative)
 	if e := os.MkdirAll(filepath.Dir(name), 0700); e != nil {
