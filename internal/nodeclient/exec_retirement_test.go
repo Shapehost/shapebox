@@ -25,7 +25,7 @@ func TestExecRetirementLostAckPreservesDurableProof(t *testing.T) {
 	hash, _ := command.SHA256()
 	batch := guestexec.RetirementCommand{Version: 1, RetirementID: strings.Repeat("a", 32), OwnerOperationID: command.StartOperationID, NodeID: command.NodeID, NodeGenerationSHA256: command.NodeGenerationSHA256, Sequence: 1, RejectThroughUnix: time.Now().Add(-30 * time.Minute).Unix(), Entries: []guestexec.RetirementEntry{{ExecID: command.ExecID, CommandSHA256: hash, StartOperationID: command.StartOperationID, RequestWindowUnix: command.RequestWindowUnix, ExpiresAt: command.ExpiresAt, ResultSHA256: completion.ResultSHA256, Status: "completed"}}}
 	digest, _ := batch.SHA256()
-	receipt := guestexec.RetirementReceipt{Version: 1, RetirementID: batch.RetirementID, OwnerOperationID: batch.OwnerOperationID, CommandSHA256: digest, Sequence: 1, RejectThroughUnix: batch.RejectThroughUnix, CompletedAt: time.Now().UTC()}
+	receipt := guestexec.RetirementReceipt{RetiredCount: uint64(len(batch.Entries)), Version: 1, RetirementID: batch.RetirementID, OwnerOperationID: batch.OwnerOperationID, CommandSHA256: digest, Sequence: 1, RejectThroughUnix: batch.RejectThroughUnix, CompletedAt: time.Now().UTC()}
 	acks, helpers := 0, 0
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

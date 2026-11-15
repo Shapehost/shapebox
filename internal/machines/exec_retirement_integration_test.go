@@ -70,7 +70,7 @@ func TestExecRetirementBatchesReceiptAndAck(t *testing.T) {
 	}
 	count(69)
 	hash, _ := batch.Command.SHA256()
-	receipt := guestexec.RetirementReceipt{Version: 1, RetirementID: batch.Command.RetirementID, CommandSHA256: hash, OwnerOperationID: c.OperationID, Sequence: 1, RejectThroughUnix: batch.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
+	receipt := guestexec.RetirementReceipt{RetiredCount: uint64(len(batch.Command.Entries)), Version: 1, RetirementID: batch.Command.RetirementID, CommandSHA256: hash, OwnerOperationID: c.OperationID, Sequence: 1, RejectThroughUnix: batch.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
 	bad := receipt
 	bad.CommandSHA256 = strings.Repeat("f", 64)
 	if _, e = s.CompleteExecRetirement(ctx, cert, batch.Command, bad); e == nil {
@@ -95,7 +95,7 @@ func TestExecRetirementBatchesReceiptAndAck(t *testing.T) {
 		t.Fatal("ACK replay", e)
 	}
 	second, e := s.NextExecRetirement(ctx, cert)
-	if e != nil || second == nil || len(second.Command.Entries) != 1 || second.Command.Sequence != 2 {
+	if e != nil || second == nil || len(second.Command.Entries) != 1 || second.Command.Sequence != 2 || second.Command.RetiredBefore != 64 {
 		t.Fatal(second, e)
 	}
 	if _, e = s.GetExec(ctx, "operator", execProject, c.MachineID, row.ID); e != nil {

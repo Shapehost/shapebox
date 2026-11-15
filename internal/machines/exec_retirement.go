@@ -139,6 +139,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 			return nil, ErrConflict
 		}
 		command.Sequence = old.Command.Sequence + 1
+		command.RetiredBefore = old.Receipt.RetiredCount
 		if old.Command.RejectThroughUnix > floor {
 			command.RejectThroughUnix = old.Command.RejectThroughUnix
 		}
