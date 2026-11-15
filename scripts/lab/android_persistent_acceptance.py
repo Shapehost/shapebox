@@ -29,9 +29,13 @@ PROFILE = {'version': 1, 'image_id': IMAGE_ID, 'container': 'agents-cloud-androi
 class PersistentRuntime(AndroidRuntime):
     def request(self, request):
         self.alive()
+        deadline = time.monotonic()+20
         def receive(stream, size):
             value = b''
             while len(value) < size:
+                remaining = deadline-time.monotonic()
+                require(remaining > 0, 'Guest transport deadline exceeded')
+                stream.settimeout(remaining)
                 part = stream.recv(size-len(value))
                 require(bool(part), 'Incomplete guest frame')
                 value += part
