@@ -1,6 +1,6 @@
 # Warm-descendant file cleanup validation
 
-Status: the signed contract and CP/helper/relay integration have passed the source checks below. Installed cleanup after warm resume and active-I/O checkpoint acceptance remain **pending**. This report does not close M5 or supersede the separate private-preview acceptance ledger.
+Status: installed run `service-split-91afc5eedce9` at frozen source `03263e5` **failed before the first Suspend**, in **172.119258s**, with normal cleanup verified. Both guests and file-stream services started, but the partial-stage observation failed. No active-I/O checkpoint or warm-cleanup runtime acceptance is established. M5 remains open.
 
 ## Reviewed source
 
@@ -21,3 +21,13 @@ Root reported actual disposable PostgreSQL race checks matching `^TestFileTransf
 ## Remaining acceptance
 
 The [contract/runbook](../warm-file-cleanup.md) specifies the required actual partial-upload, disk-write, suspend/resume, stale-data refusal, exact historical release, successor preservation, lost-response replay and normal teardown evidence. No such combined run is claimed here. Bounds of 32 requested hops, unchanged guest boot/file-agent epoch and conservative refusal of mixed cold/stopped/recovered ancestry remain explicit. Lookup is metadata only; a terminal old-command receipt is still required to release its hold. Independent-host/storage and broader M0–M7 requirements remain open.
+
+## First installed attempt and scoped corrections
+
+Run `service-split-91afc5eedce9` used fresh full-guest `candidate-HFaai4vp`. The initial upload client sent a 65,548-byte WebSocket message (12-byte file-frame header plus 65,536-byte payload), exceeding the existing 65,536-byte transport-message limit. The guest stage observer then failed before any checkpoint suspension. The original result remains unchanged; this is not a checkpoint-consistency failure or an accepted warm-cleanup run.
+
+Client correction `b38080fe221072c16cfea6a6c4ca4e8642b66df3` splits the same file-frame bytes across 32,768/32,768/12-byte WebSocket messages. A regression against the production stream adapter rejects the original message and verifies the corrected bytes. Native race checks passed in **1.558s**, with vet passing and source review clear. Production transport and payload limits are unchanged.
+
+Observer correction `cd174e4` preserves bounded metadata/hash diagnostics and fixed failure labels only for the owned stage probe. Guest execution uses the existing UID/GID 0 authority; no spool permissions changed. Ten focused Python tests passed in **0.411s**. The new diagnostic test initially timed out because macOS `stat` lacks the production Linux flags; its test-only bounded stat fixture corrected that environmental mismatch without changing the guest probe.
+
+Actual Linux preparation at `03263e5` passed seven client race tests in **1.117s**, vet and the focused eight-test Python selection in **0.017s**; the earlier native combined 20-test selection is separate. Root independently verified all **1,105 source hashes and five binary pins** unchanged after the failed run. At 01:29:50 UTC, owned installation/service/account/runtime paths were absent, forwarding was 0 and no owned network namespaces remained. Local storage remained active and the old quarantine remained preserved. Parent containers, services and firewall matched the current baseline. Corrected installed acceptance remains pending; these cleanup observations do not convert the failed run into a pass.
