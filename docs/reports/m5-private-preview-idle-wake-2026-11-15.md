@@ -1,6 +1,6 @@
 # Private-preview warm idle/wake acceptance
 
-Status: source implementation and focused validation passed; the first installed run **failed the initial browser deadline**, with normal cleanup verified. No runtime or browser acceptance is claimed yet. Draft [PR #112](https://github.com/ccycv/agents-cloud/pull/112) targets the remaining private-preview access path in M5-04. The frozen runtime source is `afaf35200eada9145a36bf9dbd312901159b002b`. M5 and the full M0–M7 goal remain open.
+Status: the corrected-image run `service-split-0a187d022a28` at frozen source `3552310` **failed the suspended browser deadline**, with `cleanup_verified: false` and `retained_for_recovery: true`. Initial browser acceptance and a natural checkpoint were observed, but no suspended receipt or wake acceptance was obtained. Signed maintenance is pending; another attempt is not yet ready. Draft [PR #112](https://github.com/ccycv/agents-cloud/pull/112), M5 and the full M0–M7 goal remain open.
 
 The preceding [idle policy and terminal-triggered wake report](m5-idle-wake-2026-11-15.md) establishes the separate accepted terminal, keepalive, capacity, user-suspend and maximum-runtime scope. This run must independently establish warm preview behavior; that earlier result is not substituted for it.
 
@@ -30,7 +30,7 @@ Browser relays retain their existing 1,200-second maximum. All three handoffs sh
 
 The old bootstrap ticket has a 30-second lifetime and naturally expires before the 60-second idle boundary. Its refusal is **not independent proof of generation fencing**. The old route and unexpired cookie refusals, repeated after resume, and unchanged suspended state provide the stronger authority checks.
 
-The planned browser environment uses separate local HTTPS origins and explicit development certificate/SPKI handling. It is not public DNS, public certificate trust or off-host qualification. Browser execution and trust handling remain to be recorded from the actual run.
+The browser environment uses separate local HTTPS origins and explicit development certificate/SPKI handling. It is not public DNS, public certificate trust or off-host qualification. The second attempt established only the initial browser phase, not complete warm-wake acceptance.
 
 ## Source validation and retained failures
 
@@ -42,17 +42,25 @@ The planned browser environment uses separate local HTTPS origins and explicit d
 - Lab HTTP fixture and browser-driver tests cover explicit lifetime/default-off behavior, real WebSocket bounds and rejected expiry observations. Exact commands and logs will be indexed with the final sanitized evidence.
 - Delivery verified **1,089 source files** and captured **five binary pins**. The fresh `candidate-Qk3sPVUj` image built in **35.061 seconds**. Image build and hash delivery are not runtime acceptance.
 
-## First installed attempt and pending correction
+## First installed attempt: unsupported guest binary
 
 Run `service-split-4501f4abba2f`, launched once against frozen source `afaf352`, failed the initial browser deadline. Its original result records normal cleanup as verified; no browser receipt was accepted.
 
 Read-only authenticated guest execution confirmed `guest-preview.service` exited with `ExecMainStatus=2` and `flag provided but not defined: -preview`. The image had reused the pinned minimal clock-test guest binary (`d6f4b…`), whose supported flags did not include preview, instead of the full current `cmd/guest-agent`. Candidate metadata and successful formatting therefore did not establish a working guest preview listener. This was not bypassed by restarting an unsupported binary or weakening runtime checks.
 
-The source correction adds authenticated `systemctl is-active guest-preview.service` checks for **both guests before any application startup or browser handoff**. A regression verifies that either inactive bridge prevents both actions. The full current guest agent and a fresh image must be built and independently delivered before another acceptance attempt. That build and subsequent runtime result remain pending. The original frozen source and failed result are preserved unchanged.
+The source correction adds authenticated `systemctl is-active guest-preview.service` checks for **both guests before any application startup or browser handoff**. A regression verifies that either inactive bridge prevents both actions. The full current guest agent was subsequently built into fresh `candidate-MKTfI9xs` for the second attempt below. The original frozen source and failed result are preserved unchanged.
 
 Post-run source hashes and parent preservation will be linked when the sanitized evidence is collected; this report does not infer those checks from normal cleanup alone.
 
 Final evidence must retain the original result and service log, exact source inventory and binary pins, initial/suspended/wake browser receipts, inspected images and classified console output, process/RAM/clock/disk observations, typed artifact deletion and released reservations, relay/credential cleanup, exact hosts restoration, forwarding/namespaces, and before/after parent containers, services and firewall comparison. Failed attempts, if any, remain separate from later recovery or acceptance.
+
+## Second installed attempt: partial browser proof, failed cleanup
+
+Run `service-split-0a187d022a28` used frozen source `3552310` and corrected full-guest `candidate-MKTfI9xs`. The initial browser receipt accepted all six required checks. The passive WebSocket recorded 23 echoes and closed at 00:28:20 UTC, after the natural idle deadline of 00:27:57.827 UTC and before suspended state was observed at 00:28:38.329 UTC. The natural checkpoint succeeded.
+
+During the suspended phase, the foreign-project probe returned HTTP 503 `temporarily_unavailable`; it did **not** wake the machine. No suspended receipt was accepted and no wake phase was qualified. The runtime subsequently failed its browser deadline. Normal network recovery refused cleanup, leaving the original result `cleanup_verified: false`, `retained_for_recovery: true`. The exact source was suspended, the peer genuinely stopped, and no network namespaces remained. The current parent containers, services and firewall matched the baseline. These observations do not substitute for completed teardown.
+
+The scoped classification correction `f3859a`, cherry-picked as `806aeb2`, was reviewed and passed actual PostgreSQL race checks: HTTP **2.484s**, machines **5.540s**. This is source validation, not a corrected runtime pass. Maintenance still requires exact signed checkpoint collection and ordinary peer deletion. Its future receipt must remain separate from the unchanged failed result; no next acceptance attempt is ready until maintenance completes.
 
 ## Remaining gates
 
