@@ -143,7 +143,7 @@ class NetworkCheckpointCycles:
     increase or host mutation is performed here.
     """
     def __init__(self, *, disk_cycles, execute, vmctl, common, project, machine,
-                 binary, credential_file, endpoint, run_id, progress, prepare_resume=None):
+                 binary, credential_file, endpoint, run_id, progress, prepare_resume=None, peer_check=None):
         u = urlsplit(endpoint)
         check(u.scheme in ('http', 'https') and u.hostname and not u.username and not u.password and
               u.path in ('', '/') and not u.query and not u.fragment and
@@ -155,6 +155,7 @@ class NetworkCheckpointCycles:
         self.binary, self.credential = Path(binary), Path(credential_file)
         self.secret, self.endpoint, self.run_id = private_secret(credential_file), endpoint.rstrip('/'), run_id
         self.progress, self.prepare_resume = progress, prepare_resume
+        self.peer_check = peer_check
         self.previous = None
         self.control = '/run/agents-cloud-network-' + run_id
         self.root_ledger = '/var/lib/agents-cloud-network-' + run_id + '.jsonl'
@@ -244,6 +245,8 @@ class NetworkCheckpointCycles:
         if cycle == 0:
             self.start()
             self.execute(['/bin/sleep', '3'])
+        if self.peer_check is not None:
+            self.progress.setdefault("peer_checks", []).append(self.peer_check(cycle, "before_suspend", current))
         first = self.advancing()
         self.before = self.advancing(first)
         return self.disk.suspend(cycle, cli, current)
@@ -260,6 +263,8 @@ class NetworkCheckpointCycles:
         checkpoint = self.cli('checkpoint', checkpoint_id=self.checkpoint_id)
         proof = validate_network_restore(self.source_manifest, checkpoint['resume_receipt'])
         after = self.advancing(self.before)
+        if self.peer_check is not None:
+            self.progress.setdefault("peer_checks", []).append(self.peer_check(cycle, "after_resume", current))
         self.progress['cycles'].append(dict(cycle=cycle + 1, before=self.before, after=after,
                                             machine_generation=current['generation'], network_restore=proof))
         self.progress.update(verified_cycles=len(self.progress['cycles']), stage='cycle_verified')
