@@ -1,10 +1,10 @@
-from checkpoint_network_cycle_count import validate_cycle_count
 #!/usr/bin/env python3
 """Controller orchestration; only SSH aliases stay here, never witness keys in lab.
 
 Run an explicit operator command after the read-only witness sampler is ready.
 A timed-out command is retained for operator recovery, never silently killed.
 """
+from checkpoint_network_cycle_count import validate_cycle_count
 import argparse
 import contextlib
 import tempfile
