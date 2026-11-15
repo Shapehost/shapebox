@@ -1,0 +1,82 @@
+# Staged network ownership for checkpoint restore
+
+Status: architecture and isolated host-network foundation in progress. Networked checkpoint restore remains disabled. This document does not authorize a public endpoint deployment, modify tenant egress policy, or claim guest NIC or M5 acceptance. The current disk-only 100-cycle run is separate evidence.
+
+## Decision and scope
+
+A resumed execution generation receives a fresh owned network claim. Its transit link remains down until the restored guest has been rebound to that claim and the host has verified the gate, ownership and policy. The original runtime releases its network during suspend through the existing exact process-exit and resource-drain path. A suspended machine retains checkpoint storage, not a scarce network slot.
+
+This follows the [source plan's resume transaction](../firecracker-orchestrator-implementation-plan.md): recreate network devices, load device/RAM state while paused, resume the guest, run recovery hooks and readiness checks, then mark it running. Connections are expected to reconnect. The platform does not promise preservation of arbitrary pre-suspend TCP sessions or NAT state.
+
+Keeping the original slot reserved across suspension was considered and rejected for this slice. It would consume one of the 32 local slots for every suspended machine and introduce transfer/release obligations in abort, cold recovery, delete and historical collection. It would also require preserving the restored guest's permanent gateway-neighbor mapping across recreated host interfaces. A fresh claim fits the existing source-drain and target-allocation accounting model and avoids suspended-slot holds.
+
+The initial implementation is limited to host-side staged allocation and activation primitives. Existing ordinary network setup remains unchanged. `CurrentCheckpointCompatibility` and `startCheckpointPersistentSession` keep their `isolated_no_nic` guards. No lifecycle caller may treat this foundation as completed networked warm restore.
+
+## Required restore sequence
+
+1. Authenticate the checkpoint and exclusive resume authority, reserve target resources, and verify the source runtime has exited and drained its owned network.
+2. Allocate a fresh slot under the existing pool lock. Create the target namespace/TAP and transit interfaces, install the existing host and namespace policies, and observe exact interface identities and policy digests. Keep the host-side transit link down; preferably keep both transit ends down until activation. Persist the complete staged claim before launching the VMM.
+3. Start the jailed VMM and load the snapshot while paused using the deterministic guest device and jail paths. Verify the VMM, cgroup, namespace, staged network and closed egress gate before resuming CPU execution.
+4. Resume CPU execution while egress remains blocked. Establish the existing host-owned vsock path, verify the same guest boot identity, and synchronize the guest clock. Guest code may execute here, but it cannot bypass the host-controlled transit gate.
+5. Execute the bounded trusted rebind hook through vsock. Bring guest `eth0` down; set the new assigned MAC; remove old IPv4 addresses, default routes and stale neighbor entries, including the prior permanent gateway entry; install the new slot's address, route and permanent gateway-neighbor mapping; set DNS to `1.1.1.1`; bring the guest interface up. Read back the actual address, MAC, route and neighbor state. Do not accept a guest-supplied machine identity as host authority.
+6. Persist a rebind proof bound to the exact resume command, runtime incarnation, guest boot and staged claim. Reverify the host interfaces, alias/ifindex, policy digests and closed gate. Persist activation intent before bringing up only the owned transit link, verify activation, then persist its completion receipt.
+7. Run required network readiness and deny probes. Publish the successful resume receipt and mark the machine `Running` only after readiness. Fresh access sessions and application reconnection follow ordinary generation fencing.
+
+The first slice implements host allocation/activation only. It neither performs the guest hook nor invents a guest-rebind proof. The future lifecycle caller must enforce steps 3–7 before invoking activation or returning readiness.
+
+## MAC, ARP and policy semantics
+
+The slot determines guest IPv4, gateway, subnet and guest MAC through `persistentPoolAddresses`. A new claim may happen to reuse the source's numerical slot, but it always has a new execution owner. Tests must force a different slot so accidental address reuse cannot conceal a missing rebind.
+
+The restored kernel contains its previous NIC configuration and neighbor cache. Fresh host TAP interfaces can have different gateway MACs. The hook must use the observed new TAP gateway MAC and explicitly replace the old permanent neighbor state; merely replacing the IPv4 address is insufficient. Existing `poolGatewayMAC`, `poolGatewayNeighbor` and `poolGuestConfiguration` are relevant building blocks, but the restore hook needs explicit readback and stale-neighbor handling.
+
+The host and namespace anti-spoof policies continue to accept only the newly assigned source IP/MAC. Private, host, metadata, peer, IPv6 and other denied destinations remain denied. There is no temporary permissive policy during rebind. Host-input denial remains effective while the guest runs behind the down transit gate. Old TCP flows may fail and reconnect; preserving connection state is outside this contract.
+
+The deterministic `eth0`/`tap0` device path must be verified against the pinned Firecracker restore behavior. A network-specific device-layout fingerprint must distinguish NIC and no-NIC snapshots while preserving the existing no-NIC fingerprint bytes. Adding a typed host-device override is necessary only if the pinned API and actual restore path require it; it is not assumed to solve guest IP/MAC rebinding.
+
+## Journal and receipt obligations
+
+The pool journal must distinguish resource allocation from permission to transmit. A staged claim occupies a slot, but is not an active-egress receipt. Base claim identity is immutable once `PersistentOwnership.NetworkClaimSHA256` references it; activation must append evidence rather than rewrite that identity. Existing version-1 ordinary intent/active/released journals retain their semantics and hashes.
+
+The proposed foundation API is `SetupForRestore(ctx, uid)` returning a typed `PersistentNetworkStage`, `VerifyClosedForRestore(ctx, stage)` for the future pre-resume boundary, and `ActivateForRestore(ctx, stage)` returning a typed `PersistentNetworkActivation`. The stage binds operation, namespace, slot/configuration, host ifindex, claim hash and both policy digests. These are host-only receipts. The activation method must verify current kernel ownership and the exact stage, not trust caller-supplied interface names or a previous observation.
+
+The selected pool phase sequence is `.intent.json` → `.staged.json` → `.activation-intent.json` → `.active.json` → `.released.json`; ordinary allocation remains `.intent.json` → `.active.json` → `.released.json`. The full claim is identical across staged, activation-intent and active records. `poolEntry.Staged` and `ActivationIntent` are explicit; `Active` is false until activation completes.
+
+Activation intent is durable before the link-up operation. An intent without completion means the interface may already be up; it is never evidence that the gate is down. An uncertain activation must not automatically replay link-up or release capacity. Typed owned cleanup may drain either the observed up or down state after validating identities. A completed exact replay returns the same receipt only after current ownership/state verification.
+
+The vertical integration must extend or explicitly bind these existing evidence paths:
+
+| Evidence path | Required network binding |
+| --- | --- |
+| Pool claim and phase records | Immutable allocation identity, staged gate, activation intent/completion, exact release; bounded inventory and valid transitions. |
+| `PersistentOwnership` and launched ownership | Pin the staged claim before launch; preserve its hash after activation. Staged and ordinary active claims must not be conflated. |
+| Guest rebind and activation receipt | Exact resume command/runtime, same guest boot, assigned/read-back configuration, host claim and policy identity, ordered completion. |
+| `ResumeResult` / `PersistentStatus.Evidence` | Require the network rebind/activation/readiness evidence for networked restore; absent evidence cannot satisfy `ValidFor`. |
+| `SuspendResult` / source exit receipt | Bind exact source network claim and verified release/drain. A dead PID alone is insufficient. Preserve historical no-NIC receipt compatibility. |
+| `checkpointRecoveredExit` / `RecoveryReceipt` | Recognize staged or possibly activated target resources and prove their exact drain without enabling networking. |
+| Historical collection and final deletion | Validate old claims are released, preserve the current claim, and retain debt until actual target cleanup succeeds. |
+| Forwarding rollback walker | Authenticate every pool phase and require all claims released; do not ignore new filenames by suffix. |
+
+The control-plane compute/checkpoint reservation model does not gain a suspended-network reservation. A target staged claim consumes local slot capacity until activation or verified cleanup. A suspended source has no remaining slot after its completed exit/drain receipt. Failed or uncertain cleanup retains the slot and reports recovery required; no timeout silently frees it.
+
+## Reader compatibility and recovery
+
+`network_pool_linux.go` owns pool parsing, setup, close and absence verification. Its bounded file count must account for the new monotonic records while rejecting unknown, mismatched or impossible transitions. The allocator treats every unreleased staged or active claim as occupied.
+
+`persistent_ownership_linux.go:ownershipNetworkClaim` and `persistent_recovery_linux.go:inspectNetwork` currently require `.active.json`. They must continue rejecting staged claims until the corresponding lifecycle integration explicitly teaches them the new receipt contract. The host-only foundation must have no production restore caller that circumvents these readers.
+
+`serviceinstall/forwarding_runtime_linux.go` currently filters selected intent suffixes and compares generic network intent/released fields. It cannot silently ignore staged and activation metadata. `VerifyReleasedPersistentNetworkHistory(workspace)` must validate the complete pool journal and require all entries released before forwarding rollback skips that directory. This is metadata validation; the surrounding rollback still owns independent live-resource absence checks. Foreign, partial or unreleased records block rollback.
+
+Failure boundaries include allocation before launch, snapshot load, CPU resume before rebind, partial rebind, rebind proof before activation, link-up before activation completion, readiness failure and helper loss. Each boundary needs a defined retained owner, bounded resources, a replay/refusal outcome and a typed cleanup route. No recovery path may infer no launch from missing completion metadata or release capacity based on an elapsed grant.
+
+## Phased implementation and acceptance
+
+The first phase implements and tests the isolated host gate: staged allocation, exact activation, monotonic journal validation, release and forwarding-reader compatibility. Fake command/kernel observations and temporary-file tests must cover no premature link-up, unchanged deny policy, foreign/stale identity refusal, exact replay, bounded capacity and every journal/link-up interruption. Existing ordinary setup and released-history tests remain valid.
+
+The second phase integrates the trusted guest rebind and lifecycle receipts, including readiness, failure cleanup, restart recovery and checkpoint history. Network checkpoint guards remain until the complete vertical path is ready. Source/device-layout compatibility must reject unsupported modes without changing historical no-NIC behavior.
+
+The third phase validates real Linux namespaces and link gating on an isolated test target, then boots and restores a networked microVM. It must show that traffic cannot escape before rebind, a forced new slot is applied, peer/host/private denial still holds, guest RAM/process/boot identity persists, and every failure path drains only owned resources. Local host-gate tests alone do not establish these properties.
+
+The final sustained-network qualification uses an explicitly authorized isolated public endpoint and the [controlled network I/O fixture](network-io-fixture.md). Verify acknowledged payload continuity, expected reconnection, repeated checkpoint cycles, normal cleanup and unrelated application preservation. The endpoint prerequisite remains separate: a small isolated public Ubuntu VPS suffices and does not require KVM. No provisioning or public deployment has been performed by this increment.
+
+No staged-network acceptance results are recorded yet. The existing disk-only run, local endpoint/client contract tests and future networked VM evidence remain distinct. Full M5 and independent-host/storage qualification remain open.
