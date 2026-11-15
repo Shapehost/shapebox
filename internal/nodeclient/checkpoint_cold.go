@@ -122,7 +122,8 @@ func (c *Client) flushColdCheckpoint(ctx context.Context, s checkpointState) err
 		}
 	}
 	var ack struct {
-		Cold *machines.CheckpointColdOperation `json:"cold_recovery"`
+		Replayed bool                              `json:"replayed"`
+		Cold     *machines.CheckpointColdOperation `json:"cold_recovery"`
 	}
 	if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/cold-complete", s.ColdResult, &ack); e != nil {
 		return e

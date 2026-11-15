@@ -15,6 +15,12 @@ import (
 )
 
 func TestCheckpointColdLostCompletionReplaysWithoutRelaunch(t *testing.T) {
+	testColdCompletionEnvelope(t, true)
+}
+func TestCheckpointColdInitialCompletionAllowsDiscovery(t *testing.T) {
+	testColdCompletionEnvelope(t, false)
+}
+func testColdCompletionEnvelope(t *testing.T, lost bool) {
 	old, _, abort := nodeAbortFixture(t)
 	_, resumed := checkpointLifecycleFixture(t)
 	command := old
@@ -59,16 +65,36 @@ func TestCheckpointColdLostCompletionReplaysWithoutRelaunch(t *testing.T) {
 	if !result.ValidFor(q) {
 		t.Fatal("result")
 	}
-	calls, lookups := 0, 0
+	calls, lookups, discoveries := 0, 0, 0
+	sc, _ := nodeCheckpointFixture()
+	sc.Source.Generation = command.Generation + 1
+	sc.Source.DiskOwnerOperationID = command.OperationID
+	sc.Source.StartOperationID = strings.Repeat("6", 32)
+	sc.ColdOrigin = &hostruntime.CheckpointColdOrigin{Version: 1, ColdOperationID: command.OperationID, ColdCommandSHA256: command.SHA256(), ColdMachineCommandSHA256: q.MachineCommandSHA256, ColdResultSHA256: strings.Repeat("a", 64), ColdGeneration: command.Generation, TargetProfileSHA256: sc.Source.ProfileSHA256, SourceDiskOwnerOperationID: strings.Repeat("4", 32), SourceCleanupOperationID: strings.Repeat("5", 32), SourceCleanupSHA256: strings.Repeat("b", 64)}
+	discovery := hostruntime.CheckpointDiscovery{Version: 1, CheckpointID: sc.CheckpointID, ChallengeID: strings.Repeat("e", 32), Source: sc.Source, Resources: sc.Resources, ColdOrigin: sc.ColdOrigin, IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(30 * time.Second)}
+	if !discovery.Valid() {
+		t.Fatal("discovery fixture")
+	}
+
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/nodes/checkpoints/cold-complete":
 			calls++
-			if calls == 1 {
+			if lost && calls == 1 {
 				http.Error(w, "lost", 503)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"cold_recovery": machines.CheckpointColdOperation{OperationID: command.OperationID, CheckpointID: q.Abort.Command.Resume.Manifest.CheckpointID, Command: command, Receipt: &result}})
+			json.NewEncoder(w).Encode(map[string]any{"replayed": lost, "cold_recovery": machines.CheckpointColdOperation{OperationID: command.OperationID, CheckpointID: q.Abort.Command.Resume.Manifest.CheckpointID, Command: command, Receipt: &result}})
+		case "/v1/nodes/checkpoints/next":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: discovery.CheckpointID, NodeID: command.NodeID, State: "discovering", Discovery: discovery}})
+		case "/v1/nodes/checkpoints/cold-next":
+			json.NewEncoder(w).Encode(map[string]any{"cold_recovery": nil})
+		case "/v1/nodes/checkpoints/discovery-authorize":
+			now := time.Now().UTC()
+			json.NewEncoder(w).Encode(map[string]any{"grant": executiongrant.Grant{Payload: executiongrant.Payload{Scope: executiongrant.CheckpointDiscoveryScope, CommandSHA256: discovery.SHA256(), NodeID: command.NodeID, NodeGenerationSHA256: discovery.Source.NodeGenerationSHA256, OperationID: discovery.Source.SuspendOperationID, IssuedAt: now, ExpiresAt: now.Add(25 * time.Second)}}})
+		case "/v1/nodes/checkpoints/discovery-complete":
+			discoveries++
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: discovery.CheckpointID, NodeID: command.NodeID, State: "suspending", Discovery: discovery, SuspendCommand: &sc}, "replayed": false})
 		case "/v1/nodes/commands/ack":
 			json.NewEncoder(w).Encode(machines.CommandReceipt{OperationID: command.OperationID, AssignmentID: command.AssignmentID, NodeID: command.NodeID, CommandSHA256: command.SHA256(), Scope: "assignment_received", ReceivedAt: time.Now().UTC()})
 		default:
@@ -78,7 +104,9 @@ func TestCheckpointColdLostCompletionReplaysWithoutRelaunch(t *testing.T) {
 	}))
 	c := open()
 	c.cfg.HelperSocket = "/fixture"
-	runtime := CheckpointRuntime{ColdLookup: func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error) {
+	runtime := CheckpointRuntime{Discover: func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error) {
+		return hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: discovery, RequestSHA256: discovery.SHA256(), Compatibility: sc.Compatibility, ProfileSHA256: sc.Source.ProfileSHA256, GuestBootID: sc.Source.GuestBootID, ObservedAt: discovery.IssuedAt}, nil
+	}, ColdLookup: func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error) {
 		lookups++
 		return result, true, nil
 	}, Cold: func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdRecoveryResult, error) {
@@ -90,8 +118,8 @@ func TestCheckpointColdLostCompletionReplaysWithoutRelaunch(t *testing.T) {
 	if e := c.saveCheckpoint(state); e != nil {
 		t.Fatal(e)
 	}
-	if e := c.flushCheckpoint(context.Background(), state); e == nil {
-		t.Fatal("lost response hidden")
+	if e := c.flushCheckpoint(context.Background(), state); (lost && e == nil) || (!lost && e != nil) {
+		t.Fatal("initial completion", e)
 	}
 	c.Close()
 	c = open()
@@ -106,7 +134,23 @@ func TestCheckpointColdLostCompletionReplaysWithoutRelaunch(t *testing.T) {
 		t.Fatal(e)
 	}
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
-	if e != nil || !validCommandReceipt(receipts[command.OperationID], commands[command.OperationID]) || lookups != 1 || calls != 2 {
+	if e != nil || !validCommandReceipt(receipts[command.OperationID], commands[command.OperationID]) || lookups != 1 || (lost && calls != 2) || (!lost && calls != 1) {
 		t.Fatal("missing lifecycle or repeated helper", e, lookups, calls)
 	}
+	if e = c.ReconcileCheckpoints(context.Background()); e != nil {
+		t.Fatal("descendant discovery blocked", e)
+	}
+	if discoveries != 1 {
+		t.Fatal("descendant discovery not acknowledged", discoveries)
+	}
+	records, e = c.readCheckpoints()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, record := range records {
+		if record.Phase == "cold" {
+			t.Fatal("completed cold cache retained")
+		}
+	}
+
 }
