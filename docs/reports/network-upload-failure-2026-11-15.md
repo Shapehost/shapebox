@@ -25,3 +25,17 @@ The gate observer records whether its resume path was attempted. Missing release
 - Modified Python modules compile, and `git diff --check` passed.
 
 No remote replay was performed for this correction. A fresh root-owned run must validate actual uploads, network traffic, gate evidence, checkpoint continuity and cleanup. The failed attempt is preserved; network acceptance remains open.
+
+## Second failure and complete relay configuration
+
+The reviewed `81aa065` delivery reached terminal failure in run `service-split-35b06833c1b9`. Root preserved `/Users/cristian/.local/share/agents-cloud-network-final-81aa065-1wjdttli/result-35b06833c1b9.json`, SHA256 `879ae56c88ca4b575845b6e34e9485b9d5c37d35350b7fbc4872dfece5758cd7`. The upload diagnostic reports exit 1, zero stdout bytes, 32 stderr bytes and `unclassified_cli_failure`. Raw stderr was intentionally not retained, so its exact message cannot be recovered from byte length. Cleanup verified true; the gate archive correctly reports `not_reached`.
+
+Source inspection found the missing second dependency: the actual control-plane launch still enabled `--file-stream-relay` only for file-stream, browser-file-stream and checkpoint-file-I/O modes. The earlier fix enabled the node relay but omitted the CP broker. `fileStreamRequest` returns `404 not_found` before admission when that broker is nil. `APIError.Error()` plus the CLI newline would emit `API request rejected: not_found\n`, which is consistent with 32 bytes and zero admission JSON; this is source-supported inference, not observed raw error proof.
+
+CP launch and node configuration now use one capability selector including network checkpoints. The regression evaluates the actual `Popen` argv expression without launching a process and verifies all four existing modes plus disabled mode against node flags. Both `not_found` and `forbidden` have exact sanitized categories; unknown 32-byte text remains unclassified.
+
+The remaining upload chain was inspected: network mode retains node `file_reconciliation` for the small credential write; installer input serializes those node flags; the Linux rootfs builder enables `guest-file-stream.service` with `guest-agent --file-stream`; candidate templates select restricted network mode; the fixture logs the bootstrap owner into a private CLI session and passes that same state/project/machine into each transfer. Server admission checks the live session and project control membership, and transfers bind the initiating session. No source defect was found in these links. Build-time guest service configuration alone is insufficient: the network fixture now checks the actual guest service is active and its command contains `--file-stream` before upload, recording only a readiness boolean. A regression proves failed readiness prevents upload.
+
+Root independently verified all owned service installation paths, node/helper units and Firecracker processes absent after teardown. Parent before/after containers, services, firewall and VM UUID matched for this run. This complete match applies to `35b06833c1b9`; the earlier run's normally ended unrelated service remains documented separately. No network acceptance or checkpoint success is claimed.
+
+Local validation: 56 network tests, 11 gate-observer tests, Python compilation and whitespace checks passed. A new installed run requires review and coordinator launch; this change performs no retry.
