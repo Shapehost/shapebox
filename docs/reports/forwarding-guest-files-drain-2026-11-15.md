@@ -57,3 +57,34 @@ Compilation alone is not Linux execution or proof of retained installation clean
 No remote commands, runtime metadata edits, deletions, witness reset or forwarding
 changes were performed during implementation. Root owns final review, actual
 Linux validation and any subsequent typed retained-state recovery.
+
+## Actual Linux regression and review evidence
+
+Root reviewed exact source `b25d2dae2aedf1b82d9364923d139764337cfc4c` with no
+blocking findings. Linux amd64 compilation/vet and diff checks passed locally.
+Root then ran native Linux ARM64 binaries against root-owned fixtures:
+
+- Pre-hook binary SHA256
+  `7e2e1216da83376523191ec9aa95b5418301968feab8cae1d325c6a46921ea57`
+  rejected the valid captured-clock-skew upload case as expected. The retained
+  before-run artifact ends in `0ke98yyr`; its container-preservation check passed.
+- Corrected exact-source binary SHA256
+  `1b4bb4c3e2976a62c11f139814addab8ac2e177c032e48e25d3560ecbff4936a`
+  passed all34 guest-file subcases and all17 existing guest-exec subcases,
+  without skips, test process exit0. Private evidence:
+  `/Users/cristian/.local/share/agents-cloud-reboot-atomic-b25d2da-after-hp7s3oha`.
+- The outer after-run harness assertion **failed** because its all-container
+  before/after comparison reported `original_containers_preserved=false`.
+  Root's Docker event inspection showed concurrent unrelated `cw-render-*`
+  create/destroy activity at epoch1794778465, while this runner created/destroyed
+  only its owned `ac-reboot-atomic-7545430b` container. Preserve that failed runner
+  receipt; the passing test process is not a full unchanged-environment claim.
+  No redundant rerun or unrelated-container action was performed.
+
+A separate unshipped diagnostic binary was prepared from exact b25 source plus
+one reviewed-source wrapper. It requires root and an explicit environment target
+match, and calls only `drainedWorkspace` with a60second context for the fixed
+retained e604 workspace. It is not vmctl/network-recover, performs no release or
+forwarding mutation, and has not been executed by this agent. Its metadata lives
+under `/Users/cristian/.local/share/agents-cloud-tools/forwarding-drain-diagnostic-b25d2da-wnxguu8q`.
+Actual retained-workspace acceptance/recovery remains separate and pending.
