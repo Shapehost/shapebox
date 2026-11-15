@@ -189,6 +189,9 @@ func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, ma
 		return empty, false, e
 	}
 	d := guestdesktop.Discovery{Version: 1, Runtime: desktopRuntime(project, c), Policy: guestdesktop.FixedPolicy(), SessionID: id, ChallengeID: challenge, Mode: m}
+	if androidRuntime(c) {
+		d.Policy = guestdesktop.AndroidPolicy()
+	}
 	if d.Validate() != nil {
 		return empty, false, ErrConflict
 	}

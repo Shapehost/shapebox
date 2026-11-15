@@ -404,7 +404,7 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 		}()
 
 		stage = "rfb_relay"
-		if err := desktoprfb.Relay(ctx, browserStream, server, desktoprfb.Mode(a.Identity.Mode)); err == nil {
+		if err := desktoprfb.RelayPolicy(ctx, browserStream, server, desktoprfb.Mode(a.Identity.Mode), a.Identity.Policy); err == nil {
 			outcome = "completed"
 		}
 		cancel()
