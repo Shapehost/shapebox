@@ -74,7 +74,7 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			return inventoryFailure("path")
 		}
 		parts := strings.Split(name, "/")
-		if parts[0] != "fleet" && name != "runtime-base-profile.json" {
+		if parts[0] != "fleet" && parts[0] != "persistent-network" && name != "runtime-base-profile.json" {
 			return inventoryFailure("unsupported root context " + parts[0])
 		}
 		if len(parts) > 1 && parts[0] == "fleet" {
@@ -83,7 +83,10 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 				return inventoryFailure("unknown fleet path")
 			}
 		}
-		if len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
+		if parts[0] == "persistent-network" && len(parts) > 2 {
+			return inventoryFailure("network nested namespace")
+		}
+		if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
 			return inventoryFailure("unsupported family " + parts[2])
 		}
 		filefd, e := unix.Openat(fd, entry.Name(), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -203,6 +206,9 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		return empty, e
 	}
 	graph := RecoveryGraph{Version: 1, FleetProfile: q.FleetProfile, FleetLimits: q.FleetLimits, FleetDirectory: snapshot.dirs["fleet"], RootDescriptorSHA256: q.Root.SHA256(), OldProfileSHA256: q.OldGeneration.ProfileSHA256, Owners: []RecoveryOwnerProfile{}, Nodes: []RecoveryGraphNode{}, Edges: []RecoveryGraphEdge{}}
+	if directory, exists := snapshot.dirs["persistent-network"]; exists {
+		graph.NetworkDirectory = &directory
+	}
 	var binding workspaceProfileBinding
 	if e := snapshot.consume("runtime-base-profile.json", "base", "", &binding); e != nil {
 		return empty, e
@@ -252,7 +258,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		derived.RuntimeProfile = cloneRuntimeProfile(owner.RuntimeProfile)
 		derived.RuntimeProfileSHA256 = owner.RuntimeProfileSHA256
 		owner.ProfileSHA256 = profileHash(derived)
-		if _, ok = owner.derived(q.FleetProfile, q.FleetLimits); !ok || owner.NetworkMode != "isolated_no_nic" {
+		if _, ok = owner.derived(q.FleetProfile, q.FleetLimits); !ok || (owner.NetworkMode != "isolated_no_nic" && owner.NetworkMode != "restricted_ipv4_egress") {
 			return empty, inventoryFailure("unsupported owner profile")
 		}
 		graph.Owners = append(graph.Owners, owner)
@@ -268,7 +274,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		graph.Nodes = append(graph.Nodes, file.node)
 	}
 	for name := range snapshot.dirs {
-		if name == "fleet" {
+		if name == "fleet" || name == "persistent-network" {
 			continue
 		}
 		parts := strings.Split(name, "/")
@@ -323,7 +329,11 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 			return empty, inventoryFailure("directory changed during inspection")
 		}
 	}
-	for _, component := range append(components, graph.FleetDirectory) {
+	namedDirectories := append(components, graph.FleetDirectory)
+	if graph.NetworkDirectory != nil {
+		namedDirectories = append(namedDirectories, *graph.NetworkDirectory)
+	}
+	for _, component := range namedDirectories {
 		fd, e := openOwnershipPath(component.Path, unix.O_RDONLY|unix.O_DIRECTORY)
 		if e != nil {
 			return empty, inventoryFailure("named root replaced")
@@ -774,6 +784,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return e
 			}
 		}
+	}
+	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {
+		return e
 	}
 	return s.inspectGuestExec(owner, prepared, routes)
 }

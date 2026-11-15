@@ -195,6 +195,7 @@ func rebootProfileValid(p Profile) bool {
 }
 
 type RecoveryGraph struct {
+	NetworkDirectory     *RecoveryRootComponent `json:"network_directory,omitempty"`
 	FleetDirectory       RecoveryRootComponent  `json:"fleet_directory"`
 	FleetProfile         Profile                `json:"fleet_profile"`
 	FleetLimits          FleetLimits            `json:"fleet_limits"`
@@ -213,6 +214,12 @@ func (g RecoveryGraph) Valid() bool {
 	owners := map[string]RecoveryOwnerProfile{}
 	uids := map[uint32]bool{}
 	directories := map[ObjectIdentity]bool{g.FleetDirectory.Identity: true}
+	if n := g.NetworkDirectory; n != nil {
+		if !n.valid() || n.Path != path.Join(g.FleetProfile.Workspace, "persistent-network") || n.Mode != 0700 || n.GID != 0 || n.Identity.Device != g.FleetDirectory.Identity.Device || directories[n.Identity] {
+			return false
+		}
+		directories[n.Identity] = true
+	}
 	lastOwner := ""
 	for _, owner := range g.Owners {
 		if _, ok := owner.derived(g.FleetProfile, g.FleetLimits); !ok || !owner.Directory.valid() || owner.Directory.Path != path.Join(g.FleetDirectory.Path, owner.OwnerOperationID) || owner.Directory.Identity.Device != g.FleetDirectory.Identity.Device || directories[owner.Directory.Identity] || owner.OwnerOperationID <= lastOwner || uids[owner.RuntimeUID] {
@@ -229,6 +236,9 @@ func (g RecoveryGraph) Valid() bool {
 	last := ""
 	for _, n := range g.Nodes {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
+			return false
+		}
+		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || n.Kind != "network") {
 			return false
 		}
 		if n.Kind == "base" {
@@ -324,6 +334,9 @@ func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 		rootObjects[directory.Identity] = true
 	}
 	if rootObjects[g.FleetDirectory.Identity] {
+		return false
+	}
+	if g.NetworkDirectory != nil && rootObjects[g.NetworkDirectory.Identity] {
 		return false
 	}
 	for _, owner := range g.Owners {
