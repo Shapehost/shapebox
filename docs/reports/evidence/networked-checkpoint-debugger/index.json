@@ -22,6 +22,7 @@
     "debugger-attempt-1/normal/target.log": "9959f0205d76bf9c79d07065582a5a6a8120f3c2606586e97579381777df5fa1",
     "local-build.json": "4087fa0059e89655955ef72c2afa75cceb90b4b55afa1c8a466029c45e7de82b",
     "controller-readonly-preflight.json": "7e4a66113f1795101c1c0c333ba1bc6f4d96c0a3b7523b526219ed0b3356e21f",
-    "archive-cleanup.json": "17a2aaf15f60f93570756b75d1901381f505d7f8b3115f8f81e0477689daf47d"
+    "archive-cleanup.json": "17a2aaf15f60f93570756b75d1901381f505d7f8b3115f8f81e0477689daf47d",
+    "staged-bundle.json": "29ed1da36ecbc2a0f4f4c201059a891c2ec463541a3461244894db1bc24cc01e"
   }
 }
