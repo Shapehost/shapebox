@@ -61,7 +61,16 @@ def atomic(path,data,mode=0o600):
 
 def json_bytes(value):return (json.dumps(value,sort_keys=True,separators=(',',':'))+'\n').encode()
 
+def preflight_root_directory(path,mode):
+    current=Path(path)
+    while not current.exists():
+        check(not current.is_symlink());current=current.parent
+    for ancestor in (current,*current.parents):
+        st=ancestor.lstat();check(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022)
+    if Path(path).exists():check(stat.S_IMODE(Path(path).lstat().st_mode)==mode)
+
 def ensure_root_directory(path,mode):
+    preflight_root_directory(path,mode)
     missing=[];current=Path(path)
     while not current.exists():missing.append(current);current=current.parent
     for ancestor in (current,*current.parents):
@@ -109,7 +118,7 @@ def validate_package(directory):
     for name,key,limit in [('network_endpoint_transition.py','driver_sha256',65536),('lab-network-endpoint','binary_sha256',64<<20),('new.service','new_unit_sha256',16384),('credential','new_credential_sha256',65)]:check(digest(read_file(directory/name,limit,os.geteuid()))==p[key])
     key=read_credential(directory/'credential',os.geteuid());check(re.fullmatch(b'[0-9a-f]{64}\n?',key) is not None)
     check(p['binary_path']=='/usr/local/lib/ac-net-fixture/releases/'+p['binary_sha256']+'/lab-network-endpoint')
-    check(p['credential_path']=='/etc/ac-net-fixture/runs/'+p['new_run_id']+'/credential')
+    check(p['credential_path']=='/etc/agents-cloud-network-witness/runs/'+p['new_run_id']+'/credential')
     return p
 
 class Host:
@@ -166,6 +175,8 @@ class Host:
         while True:
             try:
                 runtime=self.runtime();state=self.state()
+                check(digest(read_file(self.path(UNIT),16384,0))==p['new_unit_sha256' if new else 'old_unit_sha256'])
+                check(digest(read_credential(self.path(p['credential_path'] if new else OLD_CREDENTIAL),self.uid))==p['new_credential_sha256' if new else 'old_credential_sha256'])
                 check(runtime['active'] and runtime['binary_path']==(p['binary_path'] if new else OLD_BINARY) and runtime['binary_sha256']==p['binary_sha256' if new else 'old_binary_sha256'])
                 check(state['run_id']==p['new_run_id' if new else 'old_run_id'] and state['max_sequence']==(200000 if new else 100000))
                 return dict(runtime=runtime,state=state)
@@ -178,6 +189,11 @@ class Host:
         old_unit=read_file(self.path(UNIT),16384,0);check(digest(old_unit)==p['old_unit_sha256'])
         new_unit=make_unit(old_unit,p['new_run_id'],p['binary_path'],p['credential_path'])
         check(digest(new_unit)==p['new_unit_sha256'] and pinned_input(directory,p,'new.service','new_unit_sha256',16384)==new_unit)
+        preflight_root_directory(self.path(p['binary_path']).parent,0o755)
+        preflight_root_directory(self.path(p['credential_path']).parent,0o750)
+        preflight_root_directory(self.path(TRANSITIONS),0o700)
+        check(not os.path.lexists(self.path(p['credential_path'])))
+        if os.path.lexists(self.path(p['binary_path'])):check(digest(read_file(self.path(p['binary_path']),64<<20,0))==p['binary_sha256'] and stat.S_IMODE(self.path(p['binary_path']).lstat().st_mode)==0o755)
         transition=self.path(TRANSITIONS)/p['new_run_id'];ensure_root_directory(transition.parent,0o700);check(transition.parent.lstat().st_uid==0 and stat.S_IMODE(transition.parent.lstat().st_mode)==0o700)
         transition.mkdir(mode=0o700);sync_directory(transition.parent)
         check(transition.stat().st_dev==self.path(STATE).stat().st_dev)
@@ -220,6 +236,9 @@ class Host:
         self.control('daemon-reload');self.control('start');proof=self.ready(p,False)
         self.phase(transition,dict(phase='rolled_back',**proof));return transition
 
+def transition_summary(action,p,result):
+    return dict(action=action,transition=str(result),new_run_id=p['new_run_id'],active_run_id=p['new_run_id' if action=='apply' else 'old_run_id'],max_sequence=200000 if action=='apply' else 100000)
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=('inspect','apply','rollback'));parser.add_argument('--package',required=True);parser.add_argument('--baseline');parser.add_argument('--expected-machine-id');parser.add_argument('--confirm-no-active-client',action='store_true');args=parser.parse_args()
     check(os.geteuid()==0 and sys.platform=='linux')
@@ -232,7 +251,7 @@ def main():
     check(args.confirm_no_active_client and args.expected_machine_id and re.fullmatch('[0-9a-f]{32}',args.expected_machine_id))
     if args.action=='apply':check(args.baseline is not None);result=host.apply(directory,p,document(Path(args.baseline),0),args.expected_machine_id)
     else:result=host.rollback(directory,p,args.expected_machine_id)
-    print(json.dumps(dict(action=args.action,transition=str(result),new_run_id=p['new_run_id'],max_sequence=200000)))
+    print(json.dumps(transition_summary(args.action,p,result)))
 if __name__=='__main__':
     try:main()
     except Exception as error:
