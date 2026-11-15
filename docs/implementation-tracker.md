@@ -562,3 +562,19 @@ fake-command contract suites; no actual Docker/Android startup claim. The dedica
 guest reserves forwarded TCP5555, including direct container-IP denial. Actual
 candidate startup/cold reuse and managed Android two/100 cycles remain pending;
 M0-10/M6 remain open and active Linux/network bundles are unchanged.
+
+2026-11-15: Persistent Android candidate `candidate-328cMHLe` built from pinned
+startup source `2ece016` with all ten artifact hashes independently verified.
+Current parent containers/services/firewall were preserved and no candidate mounts
+remained; the image is still unqualified. The separate
+[product startup/cold-reopen adapter](runbooks/android-persistent-acceptance.md)
+uses typed readiness and moves the same root/data inodes across verified VMM exit,
+without launching the historical second container. Source tests are separate from
+actual execution. Managed Android two/100 cycles require an explicitly reviewed
+48.1875GiB minimum checkpoint projection plus other obligations; no quota was
+changed and full M0-10/M6 remain open.
+
+Android adapter follow-up: final `61cc98e` received clean separate source review;
+six native and six isolated Linux adapter contracts passed. Final receipts are
+linked from the runbook. Actual startup/cold reopen remains unexecuted; build,
+source validation and runtime qualification are still distinct gates.

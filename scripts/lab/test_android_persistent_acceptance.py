@@ -1,0 +1,101 @@
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import android_persistent_acceptance as a
+
+
+class AcceptanceContracts(unittest.TestCase):
+    def binding(self):
+        ready = {'capabilities': ['android-readiness-v1', 'shutdown-v1'],
+                 'android_boot_id': '11111111-2222-3333-4444-555555555555',
+                 'shutdown_boot_id': '11111111-2222-3333-4444-555555555555',
+                 'pty_agent_epoch': 'b'*32,
+                 'android_profile_sha256': hashlib.sha256(a.canonical(a.PROFILE)).hexdigest()}
+        return ready, a.readiness_binding(ready, 'c'*64)
+
+    def test_exact_manifest_rejects_historical_and_path_escape(self):
+        raw = ''.join('a'*64+'  '+n+'\n' for n in sorted(a.FILES | a.PROFILE_FILES)).encode()
+        self.assertEqual(set(a.validate_manifest(raw)), a.FILES | a.PROFILE_FILES)
+        for invalid in [raw+raw.splitlines()[0]+b'\n', raw.replace(b'android-profile.json', b'../profile.json'),
+                        b'\n'.join(line for line in raw.splitlines() if b'android-' not in line)]:
+            with self.assertRaises(RuntimeError): a.validate_manifest(invalid)
+
+    def test_profile_and_observation_binding(self):
+        ready, binding = self.binding()
+        value = {'version': 1, 'binding': binding, 'image_id': a.IMAGE_ID,
+                 'stage': 'ready', 'ready': True, 'width': 720, 'height': 1280}
+        self.assertTrue(a.validate_observation(value, binding))
+        for key, replacement in [('image_id', 'foreign'), ('ready', False), ('width', 1080), ('binding', {})]:
+            wrong = copy.deepcopy(value); wrong[key] = replacement
+            with self.assertRaises(RuntimeError): a.validate_observation(wrong, binding)
+        ready['android_profile_sha256'] = '0'*64
+        with self.assertRaises(RuntimeError): a.readiness_binding(ready, 'c'*64)
+
+    def test_cold_reopen_requires_new_boot_but_same_container(self):
+        _, before = self.binding()
+        after = dict(before, guest_boot_id='22222222-2222-3333-4444-555555555555', agent_epoch='d'*32)
+        a.validate_cold(before, after)
+        for bad in [before, dict(after, container_id='e'*64), dict(after, agent_epoch=before['agent_epoch'])]:
+            with self.assertRaises(RuntimeError): a.validate_cold(before, bad)
+
+    def test_cold_move_preserves_exact_inodes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory); source = base/'source'; target = base/'target'; source.mkdir(); target.mkdir()
+            for name in a.GEOMETRY: (source/name).write_bytes(name.encode())
+            kernel = base/'kernel'; kernel.write_bytes(b'pinned')
+            class Runtime: jail = target
+            before = {n: (source/n).stat().st_ino for n in a.GEOMETRY}
+            with patch.object(a, 'KERNEL', kernel), patch.object(a, 'KERNEL_SHA', hashlib.sha256(b'pinned').hexdigest()), patch.object(a.os, 'chown'):
+                identities, _ = a.prepare_runtime(Runtime(), source, move=True)
+            self.assertEqual({n: v['inode'] for n, v in identities.items()}, before)
+            self.assertTrue(all(not (source/n).exists() for n in a.GEOMETRY))
+
+    def test_transport_allows_only_typed_transient_observation_failure(self):
+        class Stream:
+            def __init__(self, reply):
+                raw = json.dumps(reply).encode(); self.raw = b'OK 3\n'+struct.pack('!I', len(raw))+raw
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def settimeout(self, value): self.timeout = value
+            def connect(self, value): pass
+            def sendall(self, value): pass
+            def recv(self, size): part, self.raw = self.raw[:size], self.raw[size:]; return part
+        runtime = object.__new__(a.PersistentRuntime)
+        runtime.alive = lambda: None
+        class Process: pid = 123
+        runtime.proc = Process()
+        request = {'version': 1, 'id': 'test', 'op': 'android_observe'}
+        for error, allowed in [('android_observation_unconfirmed', True), ('stale_incarnation', False), ('invalid_android_observe', False)]:
+            with patch.object(a.socket, 'socket', return_value=Stream({'version': 1, 'id': 'test', 'error': error})):
+                if allowed: self.assertEqual(runtime.request(request)['error'], error)
+                else:
+                    with self.assertRaises(RuntimeError): runtime.request(request)
+
+        with patch.object(a.socket, 'socket', return_value=Stream({'version': 1, 'id': 'test'})), patch.object(a.time, 'monotonic', side_effect=[0, 21]):
+            with self.assertRaisesRegex(RuntimeError, 'transport deadline'):
+                runtime.request(request)
+
+    def test_shutdown_ack_is_not_vmm_exit(self):
+        _, binding = self.binding()
+        class Process:
+            returncode = 1
+            def wait(self, timeout): pass
+        class Runtime:
+            proc = Process()
+            def request(self, envelope):
+                q = envelope['shutdown']
+                return {'shutdown': dict(version=1, request_sha256=hashlib.sha256(a.canonical(q)).hexdigest(),
+                                         **{k:q[k] for k in ('stop_operation_id','start_operation_id','guest_boot_id','agent_epoch')},
+                                         accepted=True, drained=True, synced=True)}
+            def stop(self): raise AssertionError('must not credit failed VMM exit')
+        with self.assertRaises(RuntimeError): a.shutdown(Runtime(), binding, 'a'*64)
+
+
+if __name__ == '__main__': unittest.main()
