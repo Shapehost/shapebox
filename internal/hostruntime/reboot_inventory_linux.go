@@ -29,14 +29,15 @@ type recoveryInventoryFile struct {
 	used bool
 }
 type recoveryInventorySnapshot struct {
-	root          string
-	files         map[string]*recoveryInventoryFile
-	dirs          map[string]RecoveryRootComponent
-	held          []*os.File
-	total         int64
-	metadataBytes int64
-	entries       int
-	edges         []RecoveryGraphEdge
+	root                  string
+	files                 map[string]*recoveryInventoryFile
+	dirs                  map[string]RecoveryRootComponent
+	held                  []*os.File
+	total                 int64
+	metadataBytes         int64
+	entries               int
+	edges                 []RecoveryGraphEdge
+	qualificationReceipts map[string]Receipt
 }
 
 func (s *recoveryInventorySnapshot) close() {
@@ -74,7 +75,7 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			return inventoryFailure("path")
 		}
 		parts := strings.Split(name, "/")
-		if parts[0] != "fleet" && parts[0] != "persistent-network" && name != "runtime-base-profile.json" {
+		if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && name != "runtime-base-profile.json" {
 			return inventoryFailure("unsupported root context " + parts[0])
 		}
 		if len(parts) > 1 && parts[0] == "fleet" {
@@ -216,6 +217,9 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 	if binding.Version != 1 || binding.ProfileSHA256 != graph.OldProfileSHA256 {
 		return empty, inventoryFailure("base profile binding")
 	}
+	if e := snapshot.validateQualification(q, &graph); e != nil {
+		return empty, e
+	}
 	claims := map[string]RecoveryOwnerClaim{}
 	for _, claim := range q.Owners {
 		if !operationPattern.MatchString(claim.OwnerOperationID) || !operationPattern.MatchString(claim.ProjectID) || !operationPattern.MatchString(claim.MachineID) || claims[claim.OwnerOperationID].OwnerOperationID != "" {
@@ -274,7 +278,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		graph.Nodes = append(graph.Nodes, file.node)
 	}
 	for name := range snapshot.dirs {
-		if name == "fleet" || name == "persistent-network" {
+		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" {
 			continue
 		}
 		parts := strings.Split(name, "/")
