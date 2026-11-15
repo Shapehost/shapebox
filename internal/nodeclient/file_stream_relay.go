@@ -17,10 +17,11 @@ import (
 )
 
 type FileStreamHelpers struct {
-	Discover func(context.Context, string, guestfilestream.Discovery, executiongrant.Grant) (guestfilestream.DiscoveryResult, error)
-	Open     func(context.Context, string, string, guestfilestream.Command, guestfilestream.Descriptor, executiongrant.Grant) (net.Conn, error)
-	Renew    func(context.Context, string, string, guestfilestream.Command, guestfilestream.Descriptor, executiongrant.Grant) error
-	Control  func(context.Context, string, string, guestfilestream.Command, *guestfilestream.Descriptor, executiongrant.Grant) (guestfilestream.Status, error)
+	WarmCleanup func(context.Context, string, string, guestfilestream.WarmCleanup, executiongrant.Grant) (guestfilestream.Status, error)
+	Discover    func(context.Context, string, guestfilestream.Discovery, executiongrant.Grant) (guestfilestream.DiscoveryResult, error)
+	Open        func(context.Context, string, string, guestfilestream.Command, guestfilestream.Descriptor, executiongrant.Grant) (net.Conn, error)
+	Renew       func(context.Context, string, string, guestfilestream.Command, guestfilestream.Descriptor, executiongrant.Grant) error
+	Control     func(context.Context, string, string, guestfilestream.Command, *guestfilestream.Descriptor, executiongrant.Grant) (guestfilestream.Status, error)
 }
 
 func (c *Client) SetFileStreamHelpers(h FileStreamHelpers) {
@@ -137,6 +138,16 @@ func (c *Client) fileStreamRelayOnce(parent context.Context) error {
 				exists := active[q.Renew.Command.TransferID] != nil
 				mu.Unlock()
 				response.OK = exists && helpers.Renew(call, socket, q.Renew.Action, q.Renew.Command, *q.Renew.Descriptor, q.Grant) == nil
+			case q.WarmCleanup != nil:
+				// Historical cleanup must never cancel an active data stream.
+				// The helper independently serializes against current guest work.
+				if helpers.WarmCleanup != nil {
+					result, e := helpers.WarmCleanup(call, socket, q.WarmCleanup.Action, q.WarmCleanup.Cleanup, q.Grant)
+					if e == nil && result.ValidFor(q.WarmCleanup.Cleanup.Command) {
+						response.OK = true
+						response.Status = &result
+					}
+				}
 			case q.Operation != nil:
 				if q.Operation.Action == "release" {
 					mu.Lock()

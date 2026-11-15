@@ -18,6 +18,7 @@ const ControlProtocol = "agents-cloud-node-file-stream-v2"
 const DataProtocol = "agents-cloud-node-file-data-v2"
 const BrowserProtocol = "agents-cloud-file-stream-v2"
 const MaxControl = 16 << 10
+const MaxWarmControl = 128 << 10
 
 var ErrUnavailable = errors.New("file stream unavailable")
 
@@ -45,16 +46,32 @@ func Scope(action string) string {
 	return ""
 }
 
+type WarmOperation struct {
+	Action  string         `json:"action"`
+	Cleanup fs.WarmCleanup `json:"cleanup"`
+}
+
+func WarmScope(action string) string {
+	switch action {
+	case "lookup":
+		return executiongrant.FileStreamWarmLookupScope
+	case "release":
+		return executiongrant.FileStreamWarmReleaseScope
+	}
+	return ""
+}
+
 type Request struct {
-	ID        string               `json:"id"`
-	Sequence  uint64               `json:"sequence"`
-	Discovery *fs.Discovery        `json:"discovery,omitempty"`
-	Operation *Operation           `json:"operation,omitempty"`
-	Open      *Operation           `json:"open,omitempty"`
-	Renew     *Operation           `json:"renew,omitempty"`
-	Close     string               `json:"close,omitempty"`
-	Nonce     string               `json:"nonce,omitempty"`
-	Grant     executiongrant.Grant `json:"grant"`
+	WarmCleanup *WarmOperation       `json:"warm_cleanup,omitempty"`
+	ID          string               `json:"id"`
+	Sequence    uint64               `json:"sequence"`
+	Discovery   *fs.Discovery        `json:"discovery,omitempty"`
+	Operation   *Operation           `json:"operation,omitempty"`
+	Open        *Operation           `json:"open,omitempty"`
+	Renew       *Operation           `json:"renew,omitempty"`
+	Close       string               `json:"close,omitempty"`
+	Nonce       string               `json:"nonce,omitempty"`
+	Grant       executiongrant.Grant `json:"grant"`
 }
 type Response struct {
 	ID            string              `json:"id"`
@@ -73,6 +90,11 @@ func (q Request) Binding() (string, string, error) {
 	n := 0
 	node, hash := "", ""
 	var e error
+	if q.WarmCleanup != nil {
+		n++
+		node = q.WarmCleanup.Cleanup.Target.NodeID
+		hash, e = executiongrant.FileStreamWarmRequestSHA256(WarmScope(q.WarmCleanup.Action), q.WarmCleanup.Cleanup, q.Grant.Payload.ExpiresAt)
+	}
 	if q.Discovery != nil {
 		n++
 		node = q.Discovery.NodeID
@@ -100,12 +122,12 @@ func (q Request) Binding() (string, string, error) {
 	return node, hash, nil
 }
 func ReadJSON(ctx context.Context, c *websocket.Conn, v any) error {
-	c.SetReadLimit(MaxControl)
+	c.SetReadLimit(MaxWarmControl)
 	kind, b, e := c.Read(ctx)
 	if e != nil {
 		return e
 	}
-	if kind != websocket.MessageText || len(b) > MaxControl {
+	if kind != websocket.MessageText || len(b) > MaxWarmControl {
 		return ErrUnavailable
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -113,11 +135,27 @@ func ReadJSON(ctx context.Context, c *websocket.Conn, v any) error {
 	if d.Decode(v) != nil || d.Decode(&struct{}{}) != io.EOF {
 		return ErrUnavailable
 	}
+	if len(b) > controlLimit(v) {
+		return ErrUnavailable
+	}
 	return nil
+}
+func controlLimit(v any) int {
+	switch q := v.(type) {
+	case Request:
+		if q.WarmCleanup != nil {
+			return MaxWarmControl
+		}
+	case *Request:
+		if q.WarmCleanup != nil {
+			return MaxWarmControl
+		}
+	}
+	return MaxControl
 }
 func WriteJSON(ctx context.Context, c *websocket.Conn, v any) error {
 	b, e := json.Marshal(v)
-	if e != nil || len(b) > MaxControl {
+	if e != nil || len(b) > controlLimit(v) {
 		return ErrUnavailable
 	}
 	return c.Write(ctx, websocket.MessageText, b)

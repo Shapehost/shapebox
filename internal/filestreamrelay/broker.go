@@ -115,6 +115,9 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 		if r.OK && entry.q.Discovery != nil && (r.Discovery == nil || !r.Discovery.ValidFor(*entry.q.Discovery)) {
 			return ErrUnavailable
 		}
+		if r.OK && entry.q.WarmCleanup != nil && (r.Status == nil || !r.Status.ValidFor(entry.q.WarmCleanup.Cleanup.Command)) {
+			return ErrUnavailable
+		}
 		if r.OK && entry.q.Operation != nil && (r.Status == nil || !r.Status.ValidFor(entry.q.Operation.Command)) {
 			return ErrUnavailable
 		}

@@ -36,6 +36,7 @@ func (i FileTransferInput) valid() bool {
 }
 
 type FileTransfer struct {
+	WarmCleanup        *fs.WarmCleanup     `json:"-"`
 	ID                 string              `json:"id"`
 	UserID             string              `json:"-"`
 	AuthSessionID      string              `json:"-"`
@@ -117,6 +118,7 @@ func transferLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, ma
 	return r, nil
 }
 func saveTransfer(ctx context.Context, tx *sql.Tx, r FileTransfer) error {
+	r.WarmCleanup = nil // Delivery authority is ephemeral; never rewrite the stored command.
 	raw, e := json.Marshal(r)
 	if e != nil || len(raw) > fs.MaxMetadataBytes {
 		return ErrInvalid
@@ -378,7 +380,11 @@ func (s *Store) AuthorizeFileTransfer(ctx context.Context, p auth.Principal, pro
 			return empty, g, e
 		}
 	}
-	g, e = s.signer.SignFileStream(scope, *r.Command, d, now, until)
+	if historical {
+		g, e = s.signHistoricalFileTransfer(ctx, tx, &r, scope, now, until)
+	} else {
+		g, e = s.signer.SignFileStream(scope, *r.Command, d, now, until)
+	}
 	if e != nil {
 		return empty, g, e
 	}
