@@ -26,6 +26,12 @@ Docker's userland proxy is explicitly enabled because readiness requires an
 observed loopback listener, not just a NAT rule. IPv4/IPv6 guest INPUT drops protect
 5037 and 5555 from non-loopback ingress; a Docker forwarding rule also blocks
 non-loopback forwarding to 5555. These are guest rules, never host firewall rules.
+This dedicated Android profile reserves TCP5555 across guest container forwarding;
+the conservative rule also denies direct routed access to Android, and can affect
+another container using5555 if a user later installs one. It does not create, stop
+or delete other containers. A narrower policy needs exact destination fencing
+before Android starts; matching only the original loopback publication would miss
+direct container-IP access.
 The startup process connects the fixed loopback ADB endpoint after container start;
 boot_completed, Binder and decoded rendering remain separate readiness checks.
 
@@ -66,3 +72,17 @@ boot arguments; preserve historical images. Verify fresh startup, strict listene
 and guest denial rules, complete readiness, same-container cold reuse and app data.
 Only then proceed to managed two-cycle and exact100 Android acceptance. No template
 promotion, app compatibility, scrcpy viewing or M0-10/M6 completion is claimed here.
+
+## Source validation
+
+Exact source `2ece016adc249d35d27d881d4eba109808704c46` passed separate review
+within the dedicated guest/reserved-port scope above. Native startup race tests
+passed in1.317 seconds; guest protocol race tests passed in1.517 seconds. Linux
+amd64 vet/build, static ARM64 test compilation, builder `bash -n` and diff checks
+passed. Root ran all four startup contract suites in an isolated Linux container:
+fresh/exact reuse, uncertain create/start replay, foreign-profile refusal and
+untrusted-input rejection passed. These tests use fake command execution, not a
+real Docker daemon or Android image. Existing containers were preserved and the
+owned test container removed. [Result](../reports/evidence/android-startup/linux-result.json)
+and [log](../reports/evidence/android-startup/linux-tests.log) retain that boundary.
+Actual candidate build and startup validation remain pending.

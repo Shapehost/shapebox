@@ -1,0 +1,33 @@
+=== RUN   TestFreshStartupAndExactReuse
+--- PASS: TestFreshStartupAndExactReuse (0.00s)
+=== RUN   TestUncertainCreateAndStartReplayExactContainer
+=== RUN   TestUncertainCreateAndStartReplayExactContainer/create
+=== RUN   TestUncertainCreateAndStartReplayExactContainer/start
+--- PASS: TestUncertainCreateAndStartReplayExactContainer (0.00s)
+    --- PASS: TestUncertainCreateAndStartReplayExactContainer/create (0.00s)
+    --- PASS: TestUncertainCreateAndStartReplayExactContainer/start (0.00s)
+=== RUN   TestForeignContainerNeverRepaired
+=== RUN   TestForeignContainerNeverRepaired/device
+=== RUN   TestForeignContainerNeverRepaired/extra-network
+=== RUN   TestForeignContainerNeverRepaired/image
+=== RUN   TestForeignContainerNeverRepaired/host-network
+=== RUN   TestForeignContainerNeverRepaired/extra-mount
+=== RUN   TestForeignContainerNeverRepaired/security
+=== RUN   TestForeignContainerNeverRepaired/env
+=== RUN   TestForeignContainerNeverRepaired/public-adb
+=== RUN   TestForeignContainerNeverRepaired/command
+=== RUN   TestForeignContainerNeverRepaired/autostart
+--- PASS: TestForeignContainerNeverRepaired (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/device (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/extra-network (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/image (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/host-network (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/extra-mount (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/security (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/env (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/public-adb (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/command (0.00s)
+    --- PASS: TestForeignContainerNeverRepaired/autostart (0.00s)
+=== RUN   TestUntrustedInputsRefuseBeforeImport
+--- PASS: TestUntrustedInputsRefuseBeforeImport (0.00s)
+PASS
