@@ -29,7 +29,7 @@ type rebootRetirementIntent struct {
 // readRebootJournal pins a protected regular file before reading and completes
 // both durability boundaries on replay. No private graph payload is persisted.
 func readRebootJournal(dirfd int, name string, out any) error {
-	fd, e := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, e := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if e != nil {
 		return e
 	}
