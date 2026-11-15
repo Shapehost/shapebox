@@ -49,13 +49,9 @@ case "$n" in ''|*[!0-9]*) exit 1;; esac
 test "$n" -gt 0; test "$n" -lt 262144
 printf '%s\n' "$n"
 for f in /var/lib/agents-cloud-io-root.log /data/agents-cloud-io-data.log; do
- awk -F: -v limit="$n" '
- NR <= limit {
-  if (NF != 3 || $1 != sprintf("%08d", NR) || $2 != sprintf("%08d", 262144-NR) || $3 != sprintf("%04096d", NR)) {bad=1; exit 1}
- }
- NR == limit {exit}
- END {if (bad || NR != limit) exit 1}
- ' "$f"
+ # The host compares this digest with the complete deterministic sequence,
+ # including lengths, delimiters, ordering and payload bytes. A short prefix
+ # or read failure cannot match that expected digest.
  head -n "$n" "$f" | sha256sum | cut -d ' ' -f 1
 done
 date +%s
@@ -96,6 +92,7 @@ def continuity(before, after):
 
 
 class CheckpointIOCycles:
+    collect_historical = True
     def __init__(self, *, cycles, execute, progress):
         check(type(cycles) is int and 1 <= cycles <= 100, 'I/O cycle count must be between 1 and 100')
         self.cycles, self.execute, self.progress = cycles, execute, progress
