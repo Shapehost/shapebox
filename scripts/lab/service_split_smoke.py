@@ -578,7 +578,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if options.desktop_candidate else [])+(['--file-stream-relay'] if options.file_stream or options.browser_file_stream or options.checkpoint_file_io else []),
+        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if options.desktop_candidate else [])+(['--file-stream-relay'] if android_config or options.file_stream or options.browser_file_stream or options.checkpoint_file_io else []),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -824,7 +824,7 @@ def main():
         if options.idle_wake:node_cfg['terminal_relay']=True
         if preview_mode:node_cfg['preview_relay']=True
         if options.desktop_candidate:node_cfg['desktop_relay']=True
-        if options.file_stream or options.browser_file_stream or options.checkpoint_file_io:node_cfg['file_stream_relay']=True
+        if android_config or options.file_stream or options.browser_file_stream or options.checkpoint_file_io:node_cfg['file_stream_relay']=True
         if options.runtime_install_policy and options.snapshot_publication:
             from linux_product_fixture import prepare_publication_backend
             node_cfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,None,work))

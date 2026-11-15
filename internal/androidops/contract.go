@@ -68,7 +68,7 @@ func (r Request) Valid() bool {
 	case "launch":
 		return r.Upload == nil && ValidPackage(r.Package)
 	case "install":
-		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID && r.Upload.Command.AgentEpoch == r.Binding.AgentEpoch
+		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID
 	default:
 		return false
 	}

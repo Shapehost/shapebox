@@ -200,13 +200,30 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
-  for service in agents-cloud-adb agents-cloud-android; do
+  cat > "$root/etc/systemd/system/agents-cloud-file-stream.service" <<'UNIT'
+[Unit]
+Description=Agents Cloud guest file streaming
+After=local-fs.target data.mount
+Requires=data.mount
+RequiresMountsFor=/data
+[Service]
+ExecStart=/usr/local/bin/guest-agent --file-stream
+Restart=on-failure
+RestartSec=1
+TimeoutStopSec=15s
+KillMode=control-group
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+  for service in agents-cloud-adb agents-cloud-android agents-cloud-file-stream; do
     ln -s "../$service.service" "$root/etc/systemd/system/multi-user.target.wants/$service.service"
   done
   cp "$root/etc/agents-cloud/android-profile.json" android-profile.json
   cp "$root/etc/systemd/system/agents-cloud-android.service" android-startup.service
   cp "$root/etc/systemd/system/agents-cloud-adb.service" android-adb.service
-  sha256sum android-profile.json android-startup.service android-adb.service > android-profile.sha256
+  cp "$root/etc/systemd/system/agents-cloud-file-stream.service" android-file-stream.service
+  sha256sum android-profile.json android-startup.service android-adb.service android-file-stream.service > android-profile.sha256
 fi
 # Bounded volatile journal; no full disk through persistent logging.
 mkdir -p "$root/etc/systemd/journald.conf.d"

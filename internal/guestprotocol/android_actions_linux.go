@@ -13,9 +13,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/ccycv/agents-cloud/internal/guestfilestreamidentity"
 )
 
 // Action exposes fixed Android operations. Tenant input never selects an
@@ -68,12 +70,17 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		result.Package = q.Package
 		result.Activity = component
 	case "install":
+		lease, release, e := guestfilestreamidentity.Acquire(ctx, binding.GuestBootID, q.Upload.Command.AgentEpoch)
+		if e != nil {
+			return result, e
+		}
+		defer release()
+		ctx = lease
 		engine, e := fs.NewEngine("/data", func(context.Context) (string, string, error) {
-			raw, e := b.read("/proc/sys/kernel/random/boot_id")
-			if e != nil {
-				return "", "", e
+			if err := lease.Err(); err != nil {
+				return "", "", err
 			}
-			return strings.TrimSpace(string(raw)), binding.AgentEpoch, nil
+			return binding.GuestBootID, q.Upload.Command.AgentEpoch, nil
 		})
 		if e != nil {
 			return result, e
@@ -93,6 +100,7 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 				return e
 			}
 			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", binding.ContainerID, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
+			cmd.WaitDelay = time.Second
 			cmd.Stdin = apk
 			out := &androidActionOutput{}
 			cmd.Stdout = out
@@ -104,6 +112,9 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 				return errAndroid
 			}
 			if e := verifyInstalledAndroidAPK(ctx, b.run, binding.ContainerID, packageName, q.Upload.Descriptor.ContentSHA256); e != nil {
+				return e
+			}
+			if e := ctx.Err(); e != nil {
 				return e
 			}
 			installedPackage = packageName

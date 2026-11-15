@@ -36,10 +36,10 @@ func validateRuntimeNode(p Plan, c nodeclient.Config) error {
 			return err
 		}
 	}
-	if c.DesktopRelay && p.Config.Runtime == nil {
-		return errors.New("desktop relay requires explicit runtime installation")
+	if (c.DesktopRelay || c.FileStreamRelay) && p.Config.Runtime == nil {
+		return errors.New("desktop/file-stream relay requires explicit runtime installation")
 	}
-	runtimeEnabled := c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.DesktopRelay || c.PreviewRelay || c.PublicationReconciliation || c.AutoQualification
+	runtimeEnabled := c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.DesktopRelay || c.FileStreamRelay || c.PreviewRelay || c.PublicationReconciliation || c.AutoQualification
 	if p.Config.ResourcePolicy != nil && runtimeEnabled && p.Config.Runtime == nil {
 		return errors.New("memory policy requires explicit runtime capacity")
 	}
