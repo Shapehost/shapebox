@@ -15,3 +15,31 @@ Node ID, pool, sequence, assignments, runtime ownership, command journals and re
 ## Acceptance gates
 
 Tests must cover expired-current success, unexpired/stale/revoked refusal, administrator revocation, wrong CSR/key/token, single-use races, exact lost-response replay, replacement supersession/expiry and preserved node/accounting identity. Offline tests must cover protected pending-state reopening and atomic installation without changing unrelated journals. Actual retained-fixture recovery must prove the same node and holds survive, then complete the existing typed Stop/Delete maintenance through normal authority. That maintenance remains separate from the unchanged failed lifecycle result; a fresh lifecycle run is still required for acceptance.
+
+## Explicit CLI sequence
+
+Stop the node process before opening its existing state directory. Run preparation as the configured node UID with its protected configuration:
+
+```sh
+node-agent certificate-recovery-prepare --config /ABSOLUTE/PRIVATE/node.json
+```
+
+An authenticated administrator uses the returned nonsecret bindings to issue a ticket into a new file in an existing private directory:
+
+```sh
+vmctl user certificate-recovery-ticket --origin https://CONTROL-PLANE \
+  --ca-file /ABSOLUTE/PRIVATE/server-ca.pem --state-dir /ABSOLUTE/PRIVATE/admin-profile \
+  --node NODE_ID --prior-fingerprint PRIOR_DER_SHA256 --csr-sha256 CSR_DER_SHA256 \
+  --request UNIQUE_REQUEST --ttl-seconds 300 --output /ABSOLUTE/PRIVATE/recovery-ticket.json
+```
+
+Transfer that protected file through the authorized operator procedure without printing its contents. The node UID redeems it using the same configuration and pending state:
+
+```sh
+node-agent certificate-recovery-redeem --config /ABSOLUTE/PRIVATE/node.json \
+  --ticket-file /ABSOLUTE/PRIVATE/recovery-ticket.json
+```
+
+A lost issuance reply cannot reproduce the bearer token: use an explicit fresh issuance request. A lost redemption reply retries the same pending CSR and ticket. Later independent expiry archives the exact completed recovery before preparing a new request; an unresolved predecessor is retained. Successful installation permits ordinary startup but does not itself establish qualification or release any runtime hold. Delete the operator-owned ticket file after successful installation and verification.
+
+Source review cleared CP expiry and SQL corrections `ff773d9`/`e175304`, migration registration `fb7326b`, and offline clients `b83dfe2a40538b0678b252a9326e945796182088`. Actual PostgreSQL recovery passed three tests in 3.708s; HTTP and upgrade tests passed in 2.984s and 2.952s. Native client races passed nodeclient 1.851s/userclient 2.077s, with command-package compile-only credit and four-package vet passing. Installed same-node recovery remains pending.
