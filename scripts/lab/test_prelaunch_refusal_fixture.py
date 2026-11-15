@@ -13,6 +13,16 @@ class PrelaunchFixtureTests(unittest.TestCase):
         for route, body, managed in ((path, {}, True), (path, None, False), (path + '/extra', None, True), (path + '?q=1', None, True), ('/v1/projects/' + 'a' * 32 + '/machines', None, True)):
             self.assertEqual(response_limit(route, body, managed), 65536)
 
+    def test_cold_status_bound_and_mode_isolation(self):
+        path = '/v1/projects/' + 'a' * 32 + '/machines/' + 'b' * 32 + '/checkpoint-cold-recover'
+        self.assertEqual(response_limit(path, None, True), 2 << 20)
+        for route, body, managed in ((path, {}, True), (path, None, False), (path + '/extra', None, True)):
+            self.assertEqual(response_limit(route, body, managed), 65536)
+        runner = ArgumentTests()
+        flags = ['--checkpoint-cold-recovery', '--checkpoint-prelaunch-refusal', '--managed-checkpoint', '--runtime-install-policy', '--linux-product-candidate=/unused', '--snapshot-initrd=/unused/initrd']
+        with self.assertRaisesRegex(RuntimeError, 'Wrong host or user'): runner.invoke(flags)
+        with self.assertRaises(SystemExit): runner.invoke([x for x in flags if x != '--checkpoint-prelaunch-refusal'])
+
     def test_cpu_view_changes_only_recognized_microcode_rows(self):
         original = b'processor : 0\nvendor_id : GenuineIntel\nmicrocode : 0x17\nflags : vmx sse\n\nprocessor : 1\nmicrocode : 0x17\n'
         changed, count = cpu_fault(original)
