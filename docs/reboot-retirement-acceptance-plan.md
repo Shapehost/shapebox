@@ -35,3 +35,7 @@ A registration lasts at most 15 minutes. Node confirmation must be less than 30 
 On timeout or delivery loss, retain the operation, CP fence and external journals. An empty or intent-only registry is a fence, not success. Query the committed receipt first; if completion is absent, replay only the exact still-authorized operation. A fresh registration after expiry or another reboot requires the explicit predecessor-bound supersession path and a higher epoch. Never delete a journal to make a retry succeed. CP compute release requires the matching typed completion; filesystem absence and aggregate observations cannot release anything.
 
 End with fresh parent and lab preservation evidence. Acceptance for this slice is compute-only retirement with retained storage debt explicitly present. It must not be reported as complete old-boot cleanup, storage recovery, or zero owned debt.
+
+## Actual timing gate failure
+
+The coordinator's subsequent read-only measurement took **34.66947063 seconds** on the retained root, returning the unchanged 1,234-node/two-owner graph with zero stderr. This exceeds the current 30-second grant before transport/publication. Current retained-root retirement is therefore blocked by a measured timing failure, not merely an unmeasured risk. The [prepared-inventory proposal](reboot-retirement-prepared-inventory-design.md) preserves short mutation authority while proposing continuous exclusion across preparation and commit; it is not implemented or approved for execution.
