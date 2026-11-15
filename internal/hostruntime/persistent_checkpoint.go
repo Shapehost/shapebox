@@ -93,7 +93,7 @@ func checkpointRuntimeMatches(r checkpoint.RuntimeIdentity, operation, hash, boo
 func (r SuspendResult) ValidFor(c SuspendCommand) bool {
 	m := r.Manifest
 	e := r.SourceExit
-	return c.Valid() && r.Version == 1 && r.Command.Valid() && r.Command.Canonical() == c.Canonical() && m.Valid() && m.CheckpointID == c.CheckpointID && m.Source == c.ManifestSource() && m.Compatibility == c.Compatibility && m.Resources == c.Resources && !m.CreatedAt.Before(c.IssuedAt) && checkpointRuntimeMatches(e.Runtime, c.Source.StartOperationID, c.Source.StartCommandSHA256, c.Compatibility.HostBootID) && digestPattern.MatchString(e.ReceiptSHA256) && checkpointTime(e.ExitedAt) && !e.ExitedAt.Before(m.CreatedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(e.ExitedAt)
+	return c.Valid() && r.Version == 1 && r.Command.Valid() && r.Command.SHA256() == c.SHA256() && m.Valid() && m.CheckpointID == c.CheckpointID && m.Source == c.ManifestSource() && m.Compatibility == c.Compatibility && m.Resources == c.Resources && !m.CreatedAt.Before(c.IssuedAt) && checkpointRuntimeMatches(e.Runtime, c.Source.StartOperationID, c.Source.StartCommandSHA256, c.Compatibility.HostBootID) && digestPattern.MatchString(e.ReceiptSHA256) && checkpointTime(e.ExitedAt) && !e.ExitedAt.Before(m.CreatedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(e.ExitedAt)
 }
 func (r SuspendResult) ValidateFor(c SuspendCommand) error {
 	if !r.ValidFor(c) {

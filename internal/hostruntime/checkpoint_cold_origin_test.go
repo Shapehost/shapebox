@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"strings"
 	"testing"
 	"time"
@@ -75,5 +76,50 @@ func TestCheckpointColdOriginRestartBindingAndLegacyEncoding(t *testing.T) {
 	b, e := json.Marshal(s)
 	if e != nil || strings.Contains(string(b), "cold_origin") {
 		t.Fatal("legacy encoding changed")
+	}
+}
+
+func TestCheckpointColdOriginSuspendJSONRoundTrip(t *testing.T) {
+	a, _, _ := coldOriginFixture()
+	s, m, _ := checkpointCommandFixture()
+	s.ColdOrigin = &a
+	s.CheckpointID = strings.Repeat("5", 32)
+	s.Source.StartOperationID = strings.Repeat("6", 32)
+	s.Source.DiskOwnerOperationID = a.ColdOperationID
+	s.Source.Generation = a.ColdGeneration + 1
+	s.Source.ProfileSHA256 = a.TargetProfileSHA256
+	m.CheckpointID = s.CheckpointID
+	m.Source = s.ManifestSource()
+	r := SuspendResult{Version: 1, Command: s, Manifest: m, SourceExit: checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(s.Source.StartOperationID, s.Source.StartCommandSHA256, s.Compatibility.HostBootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: m.CreatedAt.Add(time.Second)}, CompletedAt: m.CreatedAt.Add(2 * time.Second)}
+	if !r.ValidFor(s) {
+		t.Fatal("fixture")
+	}
+	raw, e := json.Marshal(r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var decoded SuspendResult
+	if e = json.Unmarshal(raw, &decoded); e != nil {
+		t.Fatal(e)
+	}
+	if decoded.Command.ColdOrigin == s.ColdOrigin || !decoded.ValidFor(s) {
+		t.Fatal("roundtrip rejected structural anchor")
+	}
+	decoded.Command.ColdOrigin.SourceCleanupSHA256 = strings.Repeat("1", 64)
+	if decoded.ValidFor(s) {
+		t.Fatal("changed anchor accepted")
+	}
+	d := CheckpointDiscovery{Version: 1, CheckpointID: s.CheckpointID, ChallengeID: strings.Repeat("7", 32), Source: s.Source, Resources: s.Resources, IssuedAt: s.IssuedAt, ExpiresAt: s.IssuedAt.Add(30 * time.Second), ColdOrigin: &a}
+	raw, e = json.Marshal(d)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var dd CheckpointDiscovery
+	if e = json.Unmarshal(raw, &dd); e != nil || dd.SHA256() != d.SHA256() {
+		t.Fatal("discovery roundtrip")
+	}
+	dd.ColdOrigin.SourceCleanupSHA256 = strings.Repeat("1", 64)
+	if dd.SHA256() == d.SHA256() {
+		t.Fatal("discovery anchor unbound")
 	}
 }
