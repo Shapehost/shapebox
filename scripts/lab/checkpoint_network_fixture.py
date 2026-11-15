@@ -143,7 +143,7 @@ class NetworkCheckpointCycles:
     increase or host mutation is performed here.
     """
     def __init__(self, *, disk_cycles, execute, vmctl, common, project, machine,
-                 binary, credential_file, endpoint, run_id, progress, prepare_resume=None, peer_check=None):
+                 binary, credential_file, endpoint, run_id, progress, prepare_resume=None, peer_check=None, gate_observer=None):
         u = urlsplit(endpoint)
         check(u.scheme in ('http', 'https') and u.hostname and not u.username and not u.password and
               u.path in ('', '/') and not u.query and not u.fragment and
@@ -156,6 +156,7 @@ class NetworkCheckpointCycles:
         self.secret, self.endpoint, self.run_id = private_secret(credential_file), endpoint.rstrip('/'), run_id
         self.progress, self.prepare_resume = progress, prepare_resume
         self.peer_check = peer_check
+        self.gate_observer = gate_observer
         self.previous = None
         self.control = '/run/agents-cloud-network-' + run_id
         self.root_ledger = '/var/lib/agents-cloud-network-' + run_id + '.jsonl'
@@ -269,6 +270,8 @@ class NetworkCheckpointCycles:
         self.checkpoint_id, self.cli = suspended['id'], cli
         if self.prepare_resume is not None:
             self.prepare_resume(cycle, suspended)
+        if self.gate_observer is not None:
+            return self.gate_observer.resume(cycle=cycle,suspended=suspended,before=self.before,control=self.control,call=lambda:self.disk.resume(cycle,cli,suspended))
         return self.disk.resume(cycle, cli, suspended)
 
     def after_resume(self, cycle, current):
