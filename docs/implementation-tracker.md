@@ -669,3 +669,8 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 - Added permissioned Android describe/install/list/launch API and browser panel using existing session/CSRF, signed exec queue and 64 MiB file-stream upload channel. Typed payload/session are hash-bound; upload ownership and current incarnation are checked again before execution. Unknown operations retain their identity and cannot automatically reinstall.
 - Added sealed, inode/size/SHA-verified committed-upload consumption and fixed package operations against the exact Android container. Composed reviewed readiness storage correction from PR #165.
 - Native contract/HTTP race and browser controller tests pass; Linux test binaries compile. Actual Linux, PostgreSQL and managed Android end-to-end acceptance remain pending coordinator execution. See [APK workflow](android-apk-workflow.md). M6 viewer/input/screenshot/logcat/native APK/fork acceptance remains open.
+
+### M6 APK source review and isolated execution
+
+- Final product source `4bf1ffb5807e35f7bd6a3ce7471ba1fec5803f1b` passed coordinator review with no blockers after installed-package/base-APK hash proof and aggregate APK string-allocation fixes. Actual Linux ARM64: 6 androidops + 2 androidruntime + 13 guestprotocol + 5 hostruntime top-level tests passed, zero skips; pinned binaries and original-container preservation verified, owned containers removed. [Evidence](reports/evidence/android-apk-workflow/4bf1ffb/index.json). Earlier PostgreSQL `c2f484b` four-test acceptance remains revision-bound.
+- Managed Android runtime/browser/native APK acceptance remains open. Viewer/input/screenshot work is isolated on a subsequent branch; this APK source does not claim that slice.
