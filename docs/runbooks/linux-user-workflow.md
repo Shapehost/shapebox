@@ -4,9 +4,9 @@ This is the supported API path assembled from existing installer, enrollment,
 qualification and Linux user features. The operator CLI integration is new;
 qualification of this complete fresh-install workflow is **pending**. A fresh
 installation currently provisions only the initial administrator/project owner.
-General project/member provisioning is not yet a normal product API, so independent
-non-administrator and second-project acceptance remain blocked on that separate
-implementation; SQL seeding is not an acceptable substitute. Earlier
+[Project/member provisioning](project-membership.md) now has normal APIs/CLI; independent
+non-administrator and second-project installed acceptance remain pending.
+Use that flow; SQL seeding is not an acceptable substitute. Earlier
 bounded CLI, Ubuntu persistence, desktop, terminal and file acceptance remain
 credited individually. This guide does not grant two-host scheduling, independent
 storage durability, upgrade/rollback or production readiness.
@@ -154,10 +154,10 @@ checks. A denied or unavailable template must be resolved before user creation.
 For a fresh default installation, use the bootstrap project owner through the
 normal browser/user APIs and a separate CLI state directory. This exercises the
 owner workflow; it does not prove non-administrator authorization or independent
-project isolation. No general project/member provisioning API exists in this
+project isolation. Use the separate [project/member provisioning flow](project-membership.md) in this
 slice. Use `USER_EMAIL` for that actual owner account below; do not manufacture
 additional identities or memberships with SQL. Keep distinct session directories
-for actual distinct accounts when membership provisioning becomes available. Discover the project/template, then create:
+for actual distinct accounts using the provisioning API. Discover the project/template, then create:
 
 ```bash
 user_connection=(--origin "$ORIGIN" --ca-file "$SERVER_CA_FILE" --state-dir "$USER_STATE")
@@ -207,7 +207,7 @@ API/browser operations. Include package absence/install/version, file hash,
 initial/reconnected desktop, cold-generation persistence, session termination,
 and typed final reservation/runtime/network cleanup. Separately verify
 control-plane/node restart rediscovery. A different project's inability to attach
-or reuse tickets requires real project/member provisioning and remains pending;
+or reuse tickets uses real project/member provisioning and remains pending;
 do not record that acceptance using fabricated database memberships. Preserve every failed operation and uncertain outcome;
 repeat only with its documented stable request semantics.
 
