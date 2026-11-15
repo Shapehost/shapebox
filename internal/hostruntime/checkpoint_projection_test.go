@@ -34,6 +34,18 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	c, manifest, resume := checkpointCommandFixture()
+	// Filesystem ownership/recovery fixtures bind the actual host incarnation
+	// when available, allowing Linux root replay to use the real death verifier.
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		boot := strings.TrimSpace(string(raw))
+		if !ownershipBoot.MatchString(boot) {
+			t.Fatal("invalid test host boot")
+		}
+		c.Compatibility.HostBootID = boot
+		manifest.Compatibility = c.Compatibility
+		resume.CurrentCompatibility = c.Compatibility
+	}
+
 	p := Profile{Workspace: dir, RuntimeProfile: &c.Resources, RuntimeProfileSHA256: c.Resources.SHA256()}
 	c.Source.ProfileSHA256 = profileHash(p)
 	manifest.Source = c.ManifestSource()

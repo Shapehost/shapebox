@@ -48,7 +48,17 @@ func checkpointCleanupAuthorityMatches(c CheckpointCleanupCommand, profile strin
 	} else if c.Abort != nil {
 		return false
 	}
-	if len(g.coldDisposals) > 0 {
+	if len(g.coldLaunchRecoveries) > 0 {
+		if len(g.coldLaunchRecoveries) != 1 || len(g.coldLaunchRecovered) != 1 || c.LaunchRecovery == nil {
+			return false
+		}
+		r, ok := g.coldLaunchRecovered[c.LaunchRecovery.Command.Cold.Identity.OperationID]
+		if !ok || snapshotHash(r) != snapshotHash(*c.LaunchRecovery) {
+			return false
+		}
+	} else if c.LaunchRecovery != nil {
+		return false
+	} else if len(g.coldDisposals) > 0 {
 		if len(g.coldDisposals) != 1 || len(g.coldDisposed) != 1 || c.Disposal == nil || c.Cold != nil || len(g.coldCompleted) != 0 {
 			return false
 		}
@@ -70,7 +80,7 @@ func checkpointCleanupAuthorityMatches(c CheckpointCleanupCommand, profile strin
 		return false
 	}
 	historicalGeneration := c.NodeGenerationSHA256
-	if c.Cold != nil || c.Disposal != nil {
+	if c.Cold != nil || c.Disposal != nil || c.LaunchRecovery != nil {
 		historicalGeneration = c.Abort.Command.Resume.Identity.NodeGenerationSHA256
 	}
 	expected := make([]CheckpointPin, 0, len(g.suspended))
@@ -193,6 +203,11 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	}
 	if !checkpointCleanupAuthorityMatches(c, profileHash(m.p), g) {
 		return z, ErrRecoveryRequired
+	}
+	if c.LaunchRecovery != nil {
+		if e = verifyColdLaunchRecoveredTarget(m.p.Workspace, *c.LaunchRecovery); e != nil {
+			return z, e
+		}
 	}
 	if c.Disposal != nil {
 		if e = verifyColdDisposedTarget(m.p.Workspace, *c.Disposal); e != nil {
