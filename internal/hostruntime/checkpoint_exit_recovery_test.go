@@ -17,6 +17,9 @@ import (
 func deadResumeFixture(t *testing.T) (*PersistentManager, CheckpointCleanupCommand, checkpointProjection) {
 	t.Helper()
 	p, s, c, put := checkpointProjectionFixture(t)
+	// Model an accepted v5 machine command before deriving the resume hash,
+	// ownership, and every durable receipt that binds that hash.
+	c.MachineCommandSHA256 = strings.Repeat("7", 64)
 	// The exit store performs full verification on Linux. Materialize real
 	// sparse zero artifacts and bind their actual hashes into the manifest.
 	artifactDir := filepath.Join(p.Workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
