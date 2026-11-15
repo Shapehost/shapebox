@@ -125,3 +125,41 @@ func TestAPKPackageRejectsResourceReference(t *testing.T) {
 		t.Fatal("resource package accepted")
 	}
 }
+
+func TestManifestStringPoolRejectsAggregateExpansion(t *testing.T) {
+	for _, utf8Pool := range []bool{false, true} {
+		const count = 16384
+		const length = 32767
+		header := 28 + count*4
+		var encoded []byte
+		if utf8Pool {
+			encoded = []byte{0xff, 0xff, 0xff, 0xff}
+			encoded = append(encoded, bytes.Repeat([]byte{'a'}, length)...)
+			encoded = append(encoded, 0)
+		} else {
+			encoded = []byte{0xff, 0x7f}
+			for i := 0; i < length; i++ {
+				encoded = append(encoded, 'a', 0)
+			}
+			encoded = append(encoded, 0, 0)
+		}
+		pool := make([]byte, header+len(encoded))
+		binary.LittleEndian.PutUint16(pool, 1)
+		binary.LittleEndian.PutUint16(pool[2:], 28)
+		binary.LittleEndian.PutUint32(pool[4:], uint32(len(pool)))
+		binary.LittleEndian.PutUint32(pool[8:], count)
+		binary.LittleEndian.PutUint32(pool[20:], uint32(header))
+		if utf8Pool {
+			binary.LittleEndian.PutUint32(pool[16:], 0x100)
+		}
+		copy(pool[header:], encoded)
+		// All 16,384 entries point to one valid large string. This compact pool
+		// previously expanded into hundreds of MiB of independently decoded copies.
+		if len(pool) > maxManifest {
+			t.Fatal("fixture is not compact")
+		}
+		if _, e := manifestStrings(pool); e == nil {
+			t.Fatal("unbounded repeated-offset expansion", utf8Pool)
+		}
+	}
+}

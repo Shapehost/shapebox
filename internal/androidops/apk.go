@@ -174,6 +174,7 @@ func manifestStrings(c []byte) ([]string, error) {
 		return nil, ErrInvalid
 	}
 	out := make([]string, count)
+	decodedBudget := maxManifest
 	for i := range out {
 		offset := int(binary.LittleEndian.Uint32(c[header+i*4:]))
 		if offset < 0 || offset >= end-start {
@@ -190,25 +191,57 @@ func manifestStrings(c []byte) ([]string, error) {
 			if !ok || length > 65535 || n+length >= len(b) || b[n+length] != 0 {
 				return nil, ErrInvalid
 			}
-			s := string(b[n : n+length])
-			if !utf8.ValidString(s) || len(utf16.Encode([]rune(s))) != units {
+			// Charge every decoded copy, including repeated/overlapping pool offsets,
+			// before allocating a Go string. Validate UTF16 length without a
+			// temporary rune slice or UTF16 encoding allocation.
+			if length > decodedBudget {
 				return nil, ErrInvalid
 			}
-			out[i] = s
+			decodedBudget -= length
+			encoded := b[n : n+length]
+			if !utf8.Valid(encoded) {
+				return nil, ErrInvalid
+			}
+			actualUnits := 0
+			for rest := encoded; len(rest) > 0; {
+				r, size := utf8.DecodeRune(rest)
+				actualUnits++
+				if r > 0xffff {
+					actualUnits++
+				}
+				rest = rest[size:]
+			}
+			if actualUnits != units {
+				return nil, ErrInvalid
+			}
+			out[i] = string(encoded)
 		} else {
 			units, n, ok := length16(b)
 			if !ok || units > 65535 || n+units*2+2 > len(b) || binary.LittleEndian.Uint16(b[n+units*2:]) != 0 {
 				return nil, ErrInvalid
 			}
+			// At most 2 bytes/code unit for the input slice, 4 for decoded
+			// runes and 3 for UTF8 output. Charge before any allocation.
+			cost := units * 9
+			if cost > decodedBudget {
+				return nil, ErrInvalid
+			}
+			decodedBudget -= cost
 			v := make([]uint16, units)
 			for j := range v {
 				v[j] = binary.LittleEndian.Uint16(b[n+j*2:])
 			}
-			s := string(utf16.Decode(v))
-			if !bytes.Equal(encodeUTF16(s), b[n:n+units*2]) {
-				return nil, ErrInvalid
+			for j := 0; j < len(v); j++ {
+				if v[j] >= 0xd800 && v[j] <= 0xdbff {
+					if j+1 >= len(v) || v[j+1] < 0xdc00 || v[j+1] > 0xdfff {
+						return nil, ErrInvalid
+					}
+					j++
+				} else if v[j] >= 0xdc00 && v[j] <= 0xdfff {
+					return nil, ErrInvalid
+				}
 			}
-			out[i] = s
+			out[i] = string(utf16.Decode(v))
 		}
 	}
 	return out, nil
