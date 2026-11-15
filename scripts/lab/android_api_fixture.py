@@ -127,9 +127,13 @@ def run(*,android_config,android_api_policy,work,fixture,provenance,request,orig
     qualification=wait(qualified,'Single Android qualification failed');generation=qualification['receipt']['host_generation']
     check(generation['runtime_profile']==SHAPE and generation['runtime_profile_sha256']==SHAPE_SHA,'Android qualified shape differs')
     check(generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Android qualified artifacts differ')
+    from resource_envelope_fixture import policy_digest
+    envelope=generation.get('resource_envelope',{})
+    contract=runtime_contract('/etc/agents-cloud-services/runtime-trust.json')
+    check(envelope.get('version')==1 and envelope.get('policy')==android_api_policy and envelope.get('fleet')==contract['capacity'] and envelope.get('qualification_reserve')==contract['qualification_reserve'] and envelope.get('node_executable_sha256')==android_config['binary_sha256']['node-agent'],'Qualified Android resource envelope differs')
     code,projects=request('/v1/projects');check(code==200 and len(projects['projects'])==1,'Android test project unavailable');project=projects['projects'][0]['id']
     code,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(code==200,'Android artifact approval failed')
-    check(request('/v1/node-capacities/'+node,dict(r['runtime_capacity'],maintenance=False))[0]==204,'Android capacity rejected')
+    check(request('/v1/node-capacities/'+node,dict(r['runtime_capacity'],maintenance=False,resource_policy_sha256=policy_digest(android_api_policy)))[0]==204,'Android capacity rejected')
     check(request('/v1/project-quotas/'+project,dict(r['project_quota'],pool='lab'))[0]==204,'Android quota rejected')
     spec=dict(name='android-api-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
     code,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec});check(code==200,'Android template rejected');endpoint='/v1/projects/'+project+'/machines'

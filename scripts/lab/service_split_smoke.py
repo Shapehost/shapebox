@@ -892,6 +892,7 @@ def main():
                     from android_api_fixture import runtime_contract as android_contract
                     split_config['runtime']=android_contract(str(work/'runtime-trust.json'))
                     split_config['resource_policy']['host']['runtime_budget_bytes']=12<<30
+                    split_config['resource_envelope']=True
                 else:
                     from android_managed_fixture import runtime_contract as android_contract
                     split_config['runtime']=android_contract(str(work/'runtime-trust.json'),android_config['cycles'])
