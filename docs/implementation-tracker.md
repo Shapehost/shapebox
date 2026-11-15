@@ -712,3 +712,9 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 ### Network upload CP broker follow-up (2026-11-15)
 
 The `81aa065` run `service-split-35b06833c1b9` failed its first authenticated upload with sanitized exit 1 / stdout 0 / stderr 32 / unclassified category. Cleanup succeeded and gate archive correctly reported `not_reached`; parent containers, services, firewall and VM UUID matched. Root separately verified owned install paths/units and VMM processes absent. Source diagnosis found the CP relay flag still omitted network mode although the node relay was enabled. Shared CP/node capability selection, actual launch-argv regression, exact admission-error categories and guest stream-service readiness check are prepared; 56 network and 11 gate tests pass. See [the preserved evidence and source diagnosis](reports/network-upload-failure-2026-11-15.md). Network acceptance remains failed; no blind retry.
+
+### M6 reviewed API fixture and probe bundle — local build complete
+
+- Coordinator reviewed final PR184 and PR187 without blockers, reran 13 focused fixture checks and verified retained APK/source/builder hashes. Both merged into the controller integration branch; exact combined source is `feb90b5823d412c81dc023ad0e3499df92e8253d`.
+- Built the exact merged source archive, four static Linux AMD64 product binaries, guest-agent/rootfs-builder inputs and pinned ordinary-launcher probe APK into a separate immutable acceptance bundle. Source hashes remained unchanged; ELF and archive layout checks passed. [Merge evidence and artifact pins](reports/android-acceptance-bundle-feb90b5.md).
+- Previous bundles remain preserved. Resource gates are unchanged and retained network-lane ownership must be released before remote work. This is local build evidence only: no new candidate, cold boot, ordinary API/browser/device acceptance or managed two/100-cycle result is claimed.
