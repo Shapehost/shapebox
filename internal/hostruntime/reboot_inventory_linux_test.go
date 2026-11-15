@@ -226,7 +226,7 @@ func TestRebootInventoryRejectsChangedIdentityAndMissingClosure(t *testing.T) {
 	}
 }
 
-func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
+func inventoryWarmFixture(t *testing.T) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact) {
 	q, add := inventoryFixture(t)
 	owner := strings.Repeat("a", 32)
 	resumeID := strings.Repeat("f", 32)
@@ -357,6 +357,14 @@ func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resumed.json", resumed)
 	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-memory.bin", manifest.Artifacts.Memory.Bytes, 0444)
 	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-state.bin", manifest.Artifacts.State.Bytes, 0444)
+	return q, suspended, resumed, payload
+}
+func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
+	q, suspended, _, _ := inventoryWarmFixture(t)
+	root := q.FleetProfile.Workspace
+	base := "fleet/" + q.Owners[0].OwnerOperationID + "/"
+	manifest := suspended.Manifest
+	store := base + "checkpoint-artifacts/" + manifest.CheckpointID + "/"
 	graph, e := InspectRecoveryInventory(context.Background(), q)
 	if e != nil {
 		t.Fatal(e)

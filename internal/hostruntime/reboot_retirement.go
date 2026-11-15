@@ -125,7 +125,7 @@ func (n RecoveryGraphNode) valid() bool {
 	if (n.Kind != "base" && n.Kind != "qualification" && n.Kind != "qualification-network" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || (n.Kind == "qualification-network" && (n.OwnerOperationID != "" || !qualificationPoolRecordPath(n.Path))) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
 		return false
 	}
-	if n.Kind == "manifest" {
+	if n.Kind == "manifest" || (n.Kind == "collection" && n.Manifest != nil) {
 		return n.Manifest != nil && n.Manifest.Valid() && n.Manifest.Source.DiskOwnerOperationID == n.OwnerOperationID
 	}
 	return n.Manifest == nil
