@@ -569,3 +569,13 @@ Continuation: PR #41 merged `d136129`, reviewed `ebd0146`; consumer PR #42 merge
 ### Execution-retirement admission retry boundary
 
 The pending helper-retirement fence now has a specific PostgreSQL diagnostic in migration 46. Lifecycle admission exposes a typed non-admission response only after successful rollback; the CLI preserves the same durable request and emits exit 75 with the exact JSON proof. Ordinary conflicts, malformed proofs, server errors and transport loss remain failures. Actual PostgreSQL race tests cover Suspend, Stop, Delete and warm checkpoint-delete through the recovery-probe path, zero partial operation rows, acknowledgement, and same-key successful replay. Separate tests cover diagnostic specificity, failed rollback, migration 45 data preservation, strict client parsing and stable request identities. This is local protocol validation; installed network acceptance remains pending.
+
+2026-11-15: [Fresh network witness transition](runbooks/network-endpoint-transition.md)
+received exact `0e14601` source review and eleven isolated Linux root test passes.
+The first attempt failed on a service-owned credential ancestor and was explicitly
+rolled back with original state verified; a fresh run subsequently reached verified
+endpoint readiness at sequence zero with a 200,000 limit, preserving the old run.
+The `a0c6b50` source bundle and seven binaries are staged, and its network-rebind
+candidate built with verified hashes but remains unqualified. Two-cycle closed-gate
+acceptance, separate 100-cycle network reliability and broader milestone gates
+remain open; the frozen disk-only run is independent.

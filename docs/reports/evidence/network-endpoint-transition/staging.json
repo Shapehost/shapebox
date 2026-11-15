@@ -1,0 +1,18 @@
+{
+  "binary_sha256": {
+    "control-plane": "c0dae68ccdd881ce1a211b478fdd9607f3649f8a6a71b561cf8537ce13289482",
+    "guest-agent": "e0066e9d9739175fee355f79c5272dbeb8c3854d004a08df5541a52fed319b32",
+    "lab-network-endpoint": "a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade",
+    "lab-network-gate-symbol": "421d0e4a86310db3d5e1c7e8fe11906686ed776e0bccda17223aa7e4c996288a",
+    "lab-network-io": "5f99eb703ef63d19e8ea535180c4304070087c779637456fa4548a9a934d7f6c",
+    "node-agent": "984218bcd72e5bf87aa92d13041191dccaa38f65f3b74416a32c0ced4c5f5164",
+    "vmctl": "a0c4119b9628a4f349b9c590e214070eaf093e52193bfada7a361bd045a803d8"
+  },
+  "delivery_sha256": "97be710dd34d4c14318828428277a7106c124d4009be55cd04e5565a759b97e9",
+  "observed_at": "2026-11-15T16:42:19.225010+00:00",
+  "remote": "/opt/agents-cloud-lab/network-acceptance-a0c6b500a5ea",
+  "root_free_bytes": 2391121920,
+  "scope": "Staged files only; no image build, service install or execution",
+  "source_commit": "a0c6b500a5eac350545a9ffa82179af7d36b6567",
+  "source_files": 3736
+}
