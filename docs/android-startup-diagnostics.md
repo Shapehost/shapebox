@@ -40,3 +40,20 @@ test binaries compile, including the embedded captured-profile fixture, exact
 security-option refusal tests and stage/error redaction regressions. Actual Linux
 execution, fresh cold Android startup and managed two/100-cycle gates remain
 pending; this change claims no runtime acceptance.
+
+Root reviewed exact source `358a1707a93e6fb70d7531591d3d7900fd671065` without
+blocking findings. Actual Linux/arm64 execution passed all six selected runtime
+top-level tests and all ten `^TestAndroid` protocol top-level tests without skips,
+including the captured privileged profile, security-option negatives and
+sanitized stage failures. Executed binary SHA-256 values matched:
+
+- Runtime: `f4a3f77e39d73652718b8057f63cc813f3adbcc67fbaf0fd2f8b9596fcbb9dea`.
+- Guest protocol: `75268dc7ec5f5502d67e06585e9116ac496905223ca81b6df96f159c4ff3e0e7`.
+
+Private evidence is retained at
+`/Users/cristian/.local/share/agents-cloud-reboot-atomic-358a170-runtime-ynm0cqbo`
+and `/Users/cristian/.local/share/agents-cloud-reboot-atomic-358a170-guest-8dnpvwus`.
+Both runs preserved original containers and removed their owned test container.
+This supersedes the pending actual Linux execution statement above. A rebuilt
+candidate and fresh cold/managed two/100-cycle acceptance remain pending; the
+frozen failed candidate and original failure evidence are unchanged.

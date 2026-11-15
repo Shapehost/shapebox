@@ -1,6 +1,6 @@
 # Implementation tracker
 
-Android startup correction prepared: retained never-started container has Docker's exact privileged default `SecurityOpt=["label=disable"]`, which frozen startup rejected. The focused fix shares a strict allowance with readiness and emits sanitized phase-only startup failures; native tests pass, actual Linux and fresh cold acceptance remain pending. [Evidence and boundaries](android-startup-diagnostics.md).
+Android startup correction prepared: retained never-started container has Docker's exact privileged default `SecurityOpt=["label=disable"]`, which frozen startup rejected. The focused fix shares a strict allowance with readiness and emits sanitized phase-only startup failures; exact source `358a170` reviewed without blockers; actual Linux/arm64 six runtime and ten protocol top-level tests passed without skips, with original containers preserved and owned test containers removed. Fresh cold acceptance remains pending. [Evidence and boundaries](android-startup-diagnostics.md).
 
 Android readiness correction: exact source `2180259` reviewed without blockers; actual Linux/arm64 `^TestAndroid` passed all nine top-level tests without skips, including captured guest mounts and required independent device identity. Owned test container removed and originals preserved. Fresh cold startup and managed two/100-cycle gates remain open; see [storage identity evidence](android-storage-identity.md).
 
