@@ -241,7 +241,12 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if _, e = tx.ExecContext(ctx, `UPDATE nodes SET cert_fingerprint=$2,cert_serial=$3,cert_not_before=$4,cert_not_after=$5,qualification_id=NULL,qualification_valid_until=NULL,qualification_epoch=qualification_epoch+1 WHERE id=$1`, node, nf[:], leaf.SerialNumber.String(), leaf.NotBefore, leaf.NotAfter); e != nil {
 		return out, e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE node_certificate_recoveries SET consumed_at=clock_timestamp(),certificate_pem=$2,ca_pem=$3,new_fingerprint=$4 WHERE token_hash=$1`, hash, cert, ca, nf[:]); e != nil {
+	var consumedID string
+	e = tx.QueryRowContext(ctx, `UPDATE node_certificate_recoveries SET consumed_at=clock_timestamp(),certificate_pem=$2,ca_pem=$3,new_fingerprint=$4 WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp() RETURNING id`, hash, cert, ca, nf[:]).Scan(&consumedID)
+	if errors.Is(e, sql.ErrNoRows) {
+		return out, ErrUnauthorized
+	}
+	if e != nil {
 		return out, e
 	}
 	return Identity{node, pool, cert, ca, leaf.NotAfter}, tx.Commit()
