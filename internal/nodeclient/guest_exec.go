@@ -3,6 +3,7 @@ package nodeclient
 import (
 	"bytes"
 	"context"
+
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -28,6 +29,8 @@ func (c *Client) SetRuntimeExec(f RuntimeExec) { c.mu.Lock(); defer c.mu.Unlock(
 const execInboxLimit = 1024
 
 type execState struct {
+	Collectible  bool                     `json:"collectible,omitempty"`
+	Window       int64                    `json:"request_window_unix,omitempty"`
 	Version      int                      `json:"version"`
 	ID           string                   `json:"exec_id"`
 	Hash         string                   `json:"command_sha256"`
@@ -52,7 +55,13 @@ func validExecCompletion(r machines.ExecCompletion, s execState) bool {
 	return r.ExecID == s.ID && r.CommandSHA256 == s.Hash && r.ResultSHA256 == s.ResultHash && qualificationHex64.MatchString(r.ResultSHA256) && !r.ReceivedAt.IsZero()
 }
 func validExecState(s execState) bool {
+	if s.Window != 0 && (s.Window < 1577836800 || s.Window >= 4102444800) {
+		return false
+	}
 	if s.Version != 1 || !qualificationHex32.MatchString(s.ID) || !qualificationHex64.MatchString(s.Hash) || s.ExpiresAt.IsZero() || !s.PrivateUntil.Equal(s.ExpiresAt.Add(guestexec.ResultLifetime)) {
+		return false
+	}
+	if s.Collectible && (s.Window == 0 || s.Completion == nil) {
 		return false
 	}
 	if s.Completion != nil && !validExecCompletion(*s.Completion, s) {
@@ -61,7 +70,7 @@ func validExecState(s execState) bool {
 	if s.Retired {
 		return s.Command == nil && s.Result == nil && (s.Completion != nil || !time.Now().Before(s.PrivateUntil))
 	}
-	if s.Command == nil || s.Command.Validate() != nil || s.Command.ExecID != s.ID || !s.Command.ExpiresAt.Equal(s.ExpiresAt) {
+	if s.Command == nil || s.Command.RequestWindowUnix != s.Window || s.Command.Validate() != nil || s.Command.ExecID != s.ID || !s.Command.ExpiresAt.Equal(s.ExpiresAt) {
 		return false
 	}
 	hash, _ := s.Command.SHA256()
@@ -248,7 +257,11 @@ func (c *Client) flushExec(ctx context.Context, s execState) error {
 		return c.saveExec(s)
 	}
 	if s.Result == nil {
-		if !time.Now().Before(s.ExpiresAt) {
+		floor, e := c.execRejectionFloor()
+		if e != nil {
+			return e
+		}
+		if !time.Now().Before(s.ExpiresAt) || (s.Window != 0 && s.Window <= floor) {
 			s.Intent = true
 			r := guestexec.Result{Version: 1, ExecID: s.ID, CommandSHA256: s.Hash, Status: "unknown", ErrorCode: "outcome_unknown", CompletedAt: time.Now().UTC()}
 			s.Result = &r
@@ -321,6 +334,7 @@ func (c *Client) flushExec(ctx context.Context, s execState) error {
 	}
 	receipt.ReceivedAt = receipt.ReceivedAt.UTC()
 	s.Completion = &receipt
+	s.Collectible = s.Window != 0 && (s.Result.Status == "completed" || s.Result.Status == "rejected")
 	if e := c.saveExec(s); e != nil {
 		return e
 	}
@@ -344,6 +358,10 @@ func (c *Client) ReconcileExec(ctx context.Context) error {
 	c.mu.Unlock()
 	if !open {
 		return errors.New("client closed")
+	}
+	floor, e := c.compactExecInbox(time.Now())
+	if e != nil {
+		return e
 	}
 	records, e := c.readExecs()
 	if e != nil {
@@ -377,7 +395,7 @@ func (c *Client) ReconcileExec(ctx context.Context) error {
 		return e
 	}
 	if len(records) >= execInboxLimit {
-		return nil
+		return errors.New("exec inbox retained identity capacity exhausted")
 	}
 	var response struct {
 		Command *guestexec.Command `json:"command"`
@@ -389,7 +407,7 @@ func (c *Client) ReconcileExec(ctx context.Context) error {
 		return nil
 	}
 	command := *response.Command
-	if command.Validate() != nil || command.NodeID != node {
+	if command.Validate() != nil || command.NodeID != node || (command.RequestWindowUnix != 0 && command.RequestWindowUnix <= floor) {
 		return errors.New("invalid assigned exec command")
 	}
 	hash, _ := command.SHA256()
@@ -399,7 +417,7 @@ func (c *Client) ReconcileExec(ctx context.Context) error {
 		}
 		return nil
 	}
-	s := execState{Version: 1, ID: command.ExecID, Hash: hash, ExpiresAt: command.ExpiresAt, PrivateUntil: command.ExpiresAt.Add(guestexec.ResultLifetime), Command: &command}
+	s := execState{Window: command.RequestWindowUnix, Version: 1, ID: command.ExecID, Hash: hash, ExpiresAt: command.ExpiresAt, PrivateUntil: command.ExpiresAt.Add(guestexec.ResultLifetime), Command: &command}
 	if !time.Now().Before(s.PrivateUntil) {
 		s.Command = nil
 		s.Retired = true

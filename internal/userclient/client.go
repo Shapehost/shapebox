@@ -33,10 +33,11 @@ type session struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 type Client struct {
-	cfg     Config
-	http    *http.Client
-	store   *storage
-	session session
+	execFile, execID string
+	cfg              Config
+	http             *http.Client
+	store            *storage
+	session          session
 }
 type APIError struct {
 	Status int
