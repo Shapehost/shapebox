@@ -59,3 +59,11 @@ Ownership validation requires all held machines on the exact original generation
 - Receipt PR #167 was merged into the draft recovery core at `eb1d0f629873c6d43d58eaff1f42e42aebd99b6c`, not into main. Core PR #166 remains draft and unaccepted.
 
 Still required before acceptance: final crash/replay fault review and actual protected-configuration validation, final ordinary-authority audit, transport/CLI validation, actual retained-root timing versus grant lifetime, protected installation configuration, latest-revision review, and a real same-original-NodeID retirement with before/after resource and retained-data evidence. Receipt PR #167 is merged into the draft recovery core, not main; the core itself remains unmerged and its acceptance work remains outstanding.
+
+## Final authority audit and smoke dispatch follow-up
+
+PR #172 merged into draft core at `808dc07`. The final source authority audit and concrete retained-root acceptance procedure are recorded in [the acceptance plan](reboot-retirement-acceptance-plan.md). Audit found a direct smoke/fence dispatch gap for a long-lived single-machine helper; `62acb2d` checks the durable registry under the workspace lock before callbacks or journal mutation. Root reviewed this code revision without blocking findings. Focused macOS smoke/fence/replay tests passed.
+
+The first actual Linux run used an AMD64 binary on ARM64 Colima and failed the protected-registry test with `function not implemented`; the portable test passed. Evidence remains at `~/.local/share/agents-cloud-reboot-atomic-62acb2d-smoke-dispatch-t9q2x3_t`. Emulation is a suspected limitation, not a proven product diagnosis. Native Linux ARM64 binary SHA256 `46fce5c7fa6e2987fa7c7b95f8e968e9f8696aea8d8501c39f12bca77080f029`, built from exact `62acb2d`, subsequently passed both smoke-dispatch tests without skips. Evidence: `~/.local/share/agents-cloud-reboot-atomic-62acb2d-smoke-dispatch-native-cwk3xg8y`. Both runs preserved original containers and removed their owned container.
+
+These results close this dispatch finding, not installed retained-root acceptance. Actual installed configuration/capabilities, original-identity transport, graph timing within the 30-second grant, and compute-only retirement with retained-data evidence remain required. No retained root was mutated by this audit.

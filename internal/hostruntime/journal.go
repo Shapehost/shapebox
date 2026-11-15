@@ -52,6 +52,9 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 		return empty, ErrBusy
 	}
 	defer syscall.Flock(fd, syscall.LOCK_UN)
+	if e := recoveryAdmissionFence(p); e != nil {
+		return empty, e
+	}
 	hash := profileHash(p)
 	generation, e := observe(ctx, p)
 	if e != nil {
