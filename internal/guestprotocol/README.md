@@ -45,7 +45,11 @@ The listener retains a pending request after any partial failure. Only its exact
 retry may finish; a successful replay reads back state without changing it. Agent
 restart changes the epoch and does not reconstruct the sequence from disk.
 Reconfiguration uses fixed `ip`/`sysctl` arguments for `eth0`, removes old IPv4
-routes, addresses and permanent neighbors, and verifies the resulting state.
+routes, addresses and permanent neighbors, sets the target MAC/IP and fixed
+IPv6/DNS policy, then brings the guest link up before installing the default
+route and permanent gateway neighbor. Linux requires that link-up to create the
+connected subnet route; it is not permission to open the separate host egress
+gate. The coordinator verifies the complete resulting state before acknowledging.
 Failure never acknowledges success or asserts rollback. The host must keep its
 staged egress gate closed until it validates the exact successful guest receipt.
 

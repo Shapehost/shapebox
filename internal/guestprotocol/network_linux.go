@@ -163,8 +163,7 @@ func (b *linuxNetworkBackend) Apply(ctx context.Context, index int, c NetworkCon
 	}
 	// Every retry starts down and removes all prior IPv4 routes and neighbors,
 	// including permanent ARP. An interrupted operation never receives an ack.
-	steps := [][]string{{"link", "set", "dev", "eth0", "down"}, {"-4", "route", "flush", "table", "all", "dev", "eth0"}, {"-4", "neigh", "flush", "dev", "eth0", "nud", "all"}, {"-4", "address", "flush", "dev", "eth0"}, {"link", "set", "dev", "eth0", "address", c.MAC}, {"address", "add", c.GuestCIDR, "dev", "eth0"}, {"route", "add", "default", "via", c.Gateway, "dev", "eth0"}, {"neigh", "replace", c.Gateway, "lladdr", c.GatewayMAC, "nud", "permanent", "dev", "eth0"}}
-	for _, args := range steps {
+	applyIP := func(args ...string) error {
 		l, e := b.link(ctx)
 		if e != nil || l.Index != index {
 			return errNetworkState
@@ -172,19 +171,42 @@ func (b *linuxNetworkBackend) Apply(ctx context.Context, index int, c NetworkCon
 		if _, e = b.ip(ctx, args...); e != nil {
 			return errNetworkState
 		}
+		return nil
 	}
+	steps := [][]string{
+		{"link", "set", "dev", "eth0", "down"},
+		{"-4", "route", "flush", "table", "all", "dev", "eth0"},
+		{"-4", "neigh", "flush", "dev", "eth0", "nud", "all"},
+		{"-4", "address", "flush", "dev", "eth0"},
+		{"link", "set", "dev", "eth0", "address", c.MAC},
+		{"address", "add", c.GuestCIDR, "dev", "eth0"},
+	}
+	for _, args := range steps {
+		if e := applyIP(args...); e != nil {
+			return e
+		}
+	}
+
 	if _, e := b.run(ctx, "/usr/sbin/sysctl", "-q", "-w", "net.ipv6.conf.eth0.disable_ipv6=1"); e != nil {
 		return errNetworkState
 	}
 	if e := b.writeDNS(); e != nil {
 		return errNetworkState
 	}
-	l, e := b.link(ctx)
-	if e != nil || l.Index != index {
-		return errNetworkState
+	// Linux installs the connected subnet route when the link goes UP. Only
+	// then is the canonical gateway reachable for default-route installation.
+	// This guest link is not the host egress gate: that gate must remain closed
+	// until the caller validates our complete, exact readback acknowledgement.
+	for _, args := range [][]string{
+		{"link", "set", "dev", "eth0", "up"},
+		{"route", "add", "default", "via", c.Gateway, "dev", "eth0"},
+		{"neigh", "replace", c.Gateway, "lladdr", c.GatewayMAC, "nud", "permanent", "dev", "eth0"},
+	} {
+		if e := applyIP(args...); e != nil {
+			return e
+		}
 	}
-	_, e = b.ip(ctx, "link", "set", "dev", "eth0", "up")
-	return e
+	return nil
 }
 func readNetworkDNS() (string, error) {
 	fd, e := unix.Open("/etc/resolv.conf", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

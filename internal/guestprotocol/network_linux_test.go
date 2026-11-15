@@ -84,8 +84,18 @@ func TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest(t *testing.T) {
 			b := jsonNetworkBackend(data)
 			base := b.run
 			mutations := 0
+			linkIsUp := true
 			var calls []string
 			applyEffect := func(key string) error {
+				if strings.Contains(key, "route add default") && !linkIsUp {
+					return errors.New("Nexthop has invalid gateway: connected route absent while link down")
+				}
+				if strings.HasSuffix(key, "link set dev eth0 down") {
+					linkIsUp = false
+				}
+				if strings.HasSuffix(key, "link set dev eth0 up") {
+					linkIsUp = true
+				}
 				mutations++
 				calls = append(calls, key)
 				if strings.HasSuffix(key, "link set dev eth0 up") {
