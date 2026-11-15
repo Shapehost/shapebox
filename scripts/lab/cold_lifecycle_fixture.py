@@ -40,13 +40,16 @@ class ColdLifecycle(ColdRecovery):
         stopped = state('stopped')
         flow['stage'] = 'restart'
         key = 'cold-owner-start-' + secrets.token_hex(8)
-        check(request(endpoint + '/' + mid + '/start', {'key': key})[0] == 202, 'Collected cold owner restart refused')
+        code, admitted_start = request(endpoint + '/' + mid + '/start', {'key': key})
+        check(code == 202, 'Collected cold owner restart refused')
+        code, replayed_start = request(endpoint + '/' + mid + '/start', {'key': key})
+        check(code == 202 and replayed_start.get('replayed') is True and all(admitted_start['machine'][k] == replayed_start['machine'][k] for k in ('current_operation_id', 'assignment_id', 'generation')), 'Start server idempotency replay changed incarnation')
         current = wait(lambda: state('running'), 'Cold owner restart did not run', seconds=180)
         successor(stopped, current)
         boot = execute(['/bin/cat', '/proc/sys/kernel/random/boot_id']).strip()
         check(boot != cold_boot, 'Restart reused cold guest boot identity')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker']) == markers, 'Restart lost cold disk writes')
-        flow.update(restarted_machine=current, restart_boot=boot, restart_disk_markers_retained=True)
+        flow.update(restarted_machine=current, restart_boot=boot, restart_disk_markers_retained=True, start_server_replay=True, checkpoint_replay_scope='CLI admission cache with fresh CP terminal reads')
         # Counter state lives in the running shell; tmpfs is only its observation.
         script = 'echo $$ > /run/ac-cold-counter.pid; n=200000; while :; do n=$((n+1)); printf "%s\\n" "$n" > /run/ac-cold-counter.next; mv /run/ac-cold-counter.next /run/ac-cold-counter; sleep 1; done'
         execute(['/bin/sh', '-c', 'set -eu; test ! -e /run/ac-cold-counter.pid; umask 077; cat > /run/ac-cold-counter.sh <<\'COUNTER\'\n' + script + '\nCOUNTER\nsystemd-run --quiet --collect --unit=agents-cloud-cold-counter --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh /run/ac-cold-counter.sh; sleep 2'])
@@ -73,6 +76,7 @@ class ColdLifecycle(ColdRecovery):
             flow['stage'] = 'resume_' + str(cycle + 1)
             key = 'cold-descendant-resume-' + secrets.token_hex(8)
             admission = cli('resume', key)['checkpoint']
+            check(cli('resume', key)['checkpoint']['resume_command'] == admission['resume_command'], 'Resume cached admission replay differs')
             check(admission['resume_command']['version'] == 5 and admission['resume_command']['action'] == 'machine.resume', 'Cold fallback replaced warm descendant resume')
             resumed = wait(lambda: checkpoint(cid, 'running'), 'Cold descendant resume failed', seconds=300)
             following = wait(lambda: state('running'), 'Cold descendant did not run')
