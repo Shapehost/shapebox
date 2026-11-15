@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Network two-cycle launch at `8cff6bd` failed preflight with terminal `AssertionError`/exit 1; a legitimate zero-byte tracked evidence file was rejected by the source digest. A focused correction opts into empty files only for both source inventory passes, retaining strict nonempty manifest/config/binary checks. Six executed launcher tests pass; reviewed delivery and actual retry remain pending. [Retained failure and correction](runbooks/network-checkpoint-witness-controller.md#retained-empty-source-preflight-failure).
+
 Failure diagnostics: [bounded CP failure summary](failure-cp-summary.md) preserves sanitized owned-schema state before teardown. Local checks only; no new runtime acceptance.
 
 Completed-run witness rotation source is prepared and separately reviewed: terminal owned-VMM cleanup evidence, legacy a0 receipt adapter, authenticated consumed-journal archive and fresh run/key without automatic retry or rollback. Nine isolated Linux contracts passed; no live endpoint rotation or network acceptance is claimed. Existing 5ad remains reserved for the upcoming two-cycle run. See [completed rotation](runbooks/network-endpoint-completed-rotation.md).
