@@ -30,6 +30,10 @@ type RebootRecoveryPolicy struct {
 }
 
 func (p RebootRecoveryPolicy) authorize(c RebootRetirementCommand, g RecoveryGraph, grant executiongrant.Grant, current GenerationObservation, now time.Time) error {
+	return p.authorizeScope(c, g, grant, current, now, executiongrant.RebootRetirementScope, c.SHA256For(g))
+}
+
+func (p RebootRecoveryPolicy) authorizeScope(c RebootRetirementCommand, g RecoveryGraph, grant executiongrant.Grant, current GenerationObservation, now time.Time, scope, hash string) error {
 	if !p.StateDirectoryIdentity.Valid() || !filepath.IsAbs(p.StateDirectory) || filepath.Clean(p.StateDirectory) != p.StateDirectory || p.StateDirectory == "/" {
 		return ErrInvalid
 	}
@@ -74,7 +78,10 @@ func (p RebootRecoveryPolicy) authorize(c RebootRetirementCommand, g RecoveryGra
 	if !allowed {
 		return ErrInvalid
 	}
-	return executiongrant.VerifyCheckpointFor(p.PublicKey, grant, executiongrant.RebootRetirementScope, c.SHA256For(g), p.NodeID, current.SHA256, c.OperationID, now)
+	if scope == executiongrant.RebootPreparationScope {
+		return executiongrant.VerifyRebootPreparationFor(p.PublicKey, grant, hash, p.NodeID, current.SHA256, c.OperationID, now)
+	}
+	return executiongrant.VerifyCheckpointFor(p.PublicKey, grant, scope, hash, p.NodeID, current.SHA256, c.OperationID, now)
 }
 
 func recoveryInventoryFromCommand(c RebootRetirementCommand, g RecoveryGraph) RecoveryInventoryRequest {

@@ -269,6 +269,15 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 }
 
 func (s *Store) AuthorizeRebootRetirement(ctx context.Context, leaf *x509.Certificate, operation string) (hostruntime.RebootRetirementExecution, error) {
+	return s.authorizeReboot(ctx, leaf, operation, false, nil)
+}
+func (s *Store) AuthorizeRebootPreparation(ctx context.Context, leaf *x509.Certificate, operation string) (hostruntime.RebootRetirementExecution, error) {
+	return s.authorizeReboot(ctx, leaf, operation, true, nil)
+}
+func (s *Store) AuthorizePreparedReboot(ctx context.Context, leaf *x509.Certificate, prepared hostruntime.RebootPreparation) (hostruntime.RebootRetirementExecution, error) {
+	return s.authorizeReboot(ctx, leaf, prepared.OperationID, false, &prepared)
+}
+func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, operation string, preparing bool, prepared *hostruntime.RebootPreparation) (hostruntime.RebootRetirementExecution, error) {
 	var out hostruntime.RebootRetirementExecution
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -304,7 +313,32 @@ func (s *Store) AuthorizeRebootRetirement(ctx context.Context, leaf *x509.Certif
 	if in.Registration.ExpiresAt.Before(expires) {
 		expires = in.Registration.ExpiresAt
 	}
-	out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootRetirementScope, out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
+	if preparing || prepared != nil {
+		var completed bool
+		if e = tx.QueryRowContext(ctx, `SELECT completed_at IS NOT NULL FROM machine_reboot_retirements WHERE operation_id=$1`, operation).Scan(&completed); e != nil {
+			return out, e
+		}
+		if completed {
+			return out, ErrConflict
+		}
+	}
+	if preparing {
+		expires = now.Add(executiongrant.RebootPreparationMaxLifetime)
+		if in.Registration.ExpiresAt.Before(expires) {
+			expires = in.Registration.ExpiresAt
+		}
+		out.Grant, e = s.signer.SignRebootPreparation(out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
+	} else if prepared != nil {
+		if !prepared.ValidFor(out.Command, out.Graph) || prepared.ReadyAt.After(now.Add(5*time.Second)) || !now.Before(prepared.ExpiresAt) {
+			return out, ErrConflict
+		}
+		if prepared.ExpiresAt.Before(expires) {
+			expires = prepared.ExpiresAt
+		}
+		out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootPreparedRetirementScope, prepared.SHA256(), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
+	} else {
+		out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootRetirementScope, out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
+	}
 	if e != nil {
 		return out, e
 	}

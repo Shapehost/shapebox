@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,6 +71,18 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 // The per-call hook is used only by subprocess crash tests; production callers
 // always use the wrapper above with no hook or mutable global fault state.
 func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error), hook func(string, string)) (RebootRetirementResult, error) {
+	return retireRegisteredRootWithPreparation(ctx, p, in, observe, hook, nil)
+}
+
+func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error), hook func(string, string), prepared *rebootPreparationHandoff) (RebootRetirementResult, error) {
+	authorize := func(current GenerationObservation, now time.Time) error {
+		return p.authorize(in.Command, in.Graph, in.Grant, current, now)
+	}
+	if prepared != nil {
+		authorize = func(current GenerationObservation, now time.Time) error {
+			return p.authorizeScope(in.Command, in.Graph, in.Grant, current, now, executiongrant.RebootPreparationScope, in.Command.SHA256For(in.Graph))
+		}
+	}
 	var result RebootRetirementResult
 	if ctx == nil || observe == nil || os.Geteuid() != 0 {
 		return result, ErrInvalid
@@ -78,7 +91,7 @@ func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPo
 	if e != nil {
 		return result, e
 	}
-	if e = p.authorize(in.Command, in.Graph, in.Grant, current, time.Now().UTC()); e != nil {
+	if e = authorize(current, time.Now().UTC()); e != nil {
 		return result, e
 	}
 	// Configuration, not the command, chooses the only writable state directory.
@@ -109,8 +122,21 @@ func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPo
 		if e != nil {
 			return e
 		}
-		if e = p.authorize(c, g, in.Grant, fresh, time.Now().UTC()); e != nil {
+		if e = authorize(fresh, time.Now().UTC()); e != nil {
 			return e
+		}
+		if prepared != nil {
+			authorize, e = prepared.ready(ctx, fresh)
+			if e != nil {
+				return e
+			}
+			fresh, e = observe(ctx)
+			if e != nil {
+				return e
+			}
+			if e = authorize(fresh, time.Now().UTC()); e != nil {
+				return e
+			}
 		}
 		// Retained root/fleet/owner locks still exclude all ordinary writers here.
 		created := false
@@ -322,7 +348,7 @@ func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPo
 		if e != nil {
 			return e
 		}
-		if e = p.authorize(c, g, in.Grant, fresh, time.Now().UTC()); e != nil {
+		if e = authorize(fresh, time.Now().UTC()); e != nil {
 			return e
 		}
 		result = RebootRetirementResult{Version: c.Version, CommandSHA256: c.SHA256For(g), RetirementJournalSHA256: rebootHash("retirement-intent", intent), CurrentGeneration: fresh.Generation, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
