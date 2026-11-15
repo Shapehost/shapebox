@@ -1,0 +1,60 @@
+package serviceinstall
+
+import (
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"strings"
+	"testing"
+)
+
+func recoveryInstallFixture() Plan {
+	p := fixturePlan()
+	p.Config.Runtime = &RuntimeConfig{TrustFile: "/etc/source/trust.json", Capacity: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}}
+	p.RuntimeTrust = &Pin{p.Config.Runtime.TrustFile, strings.Repeat("b", 64)}
+	p.SmokeProfile = &Pin{"/etc/source/profile.json", strings.Repeat("c", 64)}
+	p.Config.SmokeProfileFile = p.SmokeProfile.Path
+	p.Config.RebootRecovery = &RebootRecoveryConfig{StateDirectory: "/var/lib/recovery", AllowedParents: []string{"/var/lib/retained"}}
+	p.RebootRecovery = &RebootRecoveryPlan{State: record{Path: "/var/lib/recovery", Mode: 0700, Device: 1, Inode: 2, UID: 0, GID: GID}, Parents: []record{{Path: "/var/lib/retained", Mode: 0700, Device: 1, Inode: 3, UID: 0, GID: 0}}}
+	p.ProposedActions = actions(p)
+	p.Digest = planHash(p)
+	return p
+}
+func TestRebootRecoveryInstallRequiresExplicitPinnedBoundaries(t *testing.T) {
+	p := recoveryInstallFixture()
+	if e := ValidatePlan(p); e != nil {
+		t.Fatal(e)
+	}
+	for _, mutate := range []func(*Plan){
+		func(p *Plan) { p.Config.Runtime = nil },
+		func(p *Plan) { p.RebootRecovery = nil },
+		func(p *Plan) { p.RebootRecovery.State.GID = 0 },
+		func(p *Plan) { p.RebootRecovery.State.Mode = 0750 },
+		func(p *Plan) { p.RebootRecovery.Parents[0].Mode = 0770 },
+		func(p *Plan) { p.RebootRecovery.Parents[0].Inode = 0 },
+		func(p *Plan) { p.Config.RebootRecovery.AllowedParents = []string{"/var/lib"} },
+		func(p *Plan) { p.Config.RebootRecovery.AllowedParents = []string{"/"} },
+		func(p *Plan) { p.Config.RebootRecovery.StateDirectory = "/var/lib/retained/state" },
+	} {
+		p := recoveryInstallFixture()
+		mutate(&p)
+		p.ProposedActions = actions(p)
+		p.Digest = planHash(p)
+		if ValidatePlan(p) == nil {
+			t.Fatal("unsafe recovery plan accepted")
+		}
+	}
+	legacy := generatedHelperConfig(fixturePlan())
+	if _, ok := legacy["reboot_recovery"]; ok {
+		t.Fatal("legacy installer enabled recovery")
+	}
+	raw, e := json.Marshal(generatedHelperConfig(recoveryInstallFixture()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var generated struct {
+		Recovery *RebootRecoveryConfig `json:"reboot_recovery"`
+	}
+	if e = json.Unmarshal(raw, &generated); e != nil || generated.Recovery == nil || generated.Recovery.StateDirectory != "/var/lib/recovery" {
+		t.Fatal("missing explicit generated policy", e)
+	}
+}
