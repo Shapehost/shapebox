@@ -28,6 +28,9 @@ type recoveryInventoryFile struct {
 	used bool
 }
 type recoveryInventorySnapshot struct {
+	special                 map[string]*recoverySpecial
+	runtimeContexts         []RecoveryRuntimeContext
+	contextDirs             map[string]bool
 	root                    string
 	files                   map[string]*recoveryInventoryFile
 	dirs                    map[string]RecoveryRootComponent
@@ -90,7 +93,18 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
 			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
 		}
-		filefd, e := unix.Openat(fd, entry.Name(), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		var before unix.Stat_t
+		if unix.Fstatat(fd, entry.Name(), &before, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			return &RecoveryInventoryRefusal{Reason: "unsafe_object", Path: name}
+		}
+		kind := before.Mode & unix.S_IFMT
+		if kind != unix.S_IFREG && kind != unix.S_IFDIR {
+			if e := s.captureSpecial(name, before, device); e != nil {
+				return e
+			}
+			continue
+		}
+		filefd, e := openInventoryRegularOrDirectory(fd, entry.Name(), before)
 		if e != nil {
 			return &RecoveryInventoryRefusal{Reason: "unsafe_object", Path: name}
 		}
@@ -303,10 +317,20 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 			return empty, inventoryFailure("unsupported family " + parts[2])
 		}
 	}
+	for name, object := range snapshot.special {
+		if !object.used {
+			return empty, &RecoveryInventoryRefusal{Reason: "orphan_nonregular", Path: name}
+		}
+	}
+	graph.RuntimeContexts = snapshot.runtimeContexts
+	sort.Slice(graph.RuntimeContexts, func(i, j int) bool {
+		a, b := graph.RuntimeContexts[i], graph.RuntimeContexts[j]
+		return a.OwnerOperationID+"/"+a.OperationID < b.OwnerOperationID+"/"+b.OperationID
+	})
 	graph.Edges = snapshot.edges
 	for name := range snapshot.dirs {
 		parts := strings.Split(name, "/")
-		if len(parts) <= 3 {
+		if len(parts) <= 3 || snapshot.contextDirs[name] {
 			continue
 		}
 		covered := false
@@ -333,13 +357,19 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 	if e := second.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
 		return empty, e
 	}
-	if len(snapshot.files) != len(second.files) || len(snapshot.dirs) != len(second.dirs) {
+	if len(snapshot.files) != len(second.files) || len(snapshot.dirs) != len(second.dirs) || len(snapshot.special) != len(second.special) {
 		return empty, inventoryFailure("inventory changed")
 	}
 	for name, file := range snapshot.files {
 		other := second.files[name]
 		if other == nil || !inventorySameStat(file.stat, other.stat) || file.node.ContentSHA256 != other.node.ContentSHA256 {
 			return empty, inventoryFailure("file changed during inspection")
+		}
+	}
+	for name, object := range snapshot.special {
+		other := second.special[name]
+		if other == nil || !inventorySameStat(object.stat, other.stat) {
+			return empty, inventoryFailure("nonregular changed during inspection")
 		}
 	}
 	for name, directory := range snapshot.dirs {
@@ -861,6 +891,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 	}
 	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {
+		return e
+	}
+	if e := s.inspectRuntimeContext(q, owner, prepared, launched); e != nil {
 		return e
 	}
 	return s.inspectGuestExec(owner, prepared, routes)

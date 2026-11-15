@@ -1,0 +1,23 @@
+# Retained jail nonregular context
+
+The first actual version2 diagnostic refused the original jailed TUN node. A subsequent controller-owned bounded no-follow metadata scan observed1314entries, including24special objects across4jails: character devices `dev/kvm`, `dev/net/tun`, `dev/urandom`, `dev/userfaultfd` and Unix sockets `api.socket`, `vsock.sock`. Device permissions were0600, socket permissions0700, with their original runtime UID/GID200000or200001. This scan supplied observed metadata, not a recovery grant or device/listener liveness proof.
+
+Version2 graphs may now contain `runtime_contexts`. Each context identifies one stable owner and runtime operation, hashes the exact already-validated prepared/launched records, and records the jail root, `dev`, `dev/net` and `run` directory identities/permissions. The jail identity must equal the prepared ownership record. Objects carry explicit type, path, device/inode, UID/GID, permissions, link count and major/minor metadata. They have no content SHA and cannot masquerade as a regular-file payload. Global path/inode alias checks include these directories and objects. All are part of the canonical graph hash. Version1 still refuses nonregular context and retains its existing bytes/checks.
+
+Only exact known paths beneath the corresponding retained jail are supported. Known sockets are `api.socket`, `vsock.sock`, `vsock.sock_52`, with0700permissions, runtime UID/GID, one link and zero device numbers. Devices have0600permissions, the same ownership and one link. Fixed Linux identities are KVM10:232, TUN10:200 and urandom1:9. Unknown names, symlinks, FIFOs, block devices, mixed ownership, wrong modes/device identities, orphan records and substituted jail directories refuse; no entries are silently skipped. The graph records the objects actually observed and does not infer liveness, absence of a historical socket, or resource cleanup.
+
+The [pinned Firecracker jailer source](https://raw.githubusercontent.com/firecracker-microvm/firecracker/d83d72b710361a10294480131377b1b00b163af8/src/jailer/src/env.rs) creates character nodes with0600permissions and runtime ownership. Its userfaultfd device has major10, but its minor is read dynamically from `/proc/misc` during that original boot. The observed retained minor257 is therefore represented as `observed_dynamic_minor_unverified`; a bounded observed minor is not treated as an authenticated historical device mapping. Current-boot `/proc/misc` is never used to invent one. No execution, device access, cleanup or retirement authority follows from this context.
+
+## No device opens, including replacement races
+
+The walker first calls `fstatat(AT_SYMLINK_NOFOLLOW)`. Nonregular objects are captured through metadata only: no open, connect, read, ioctl or unlink. They are reobserved in the complete second pass while parent directory FDs remain held. Unknown types refuse before any open.
+
+For a candidate classified as a regular file or directory, the walker obtains an `O_PATH|O_NOFOLLOW` metadata pin and compares its complete metadata before any data open. `O_PATH` does not invoke a device's open operation if a writer swapped the entry after classification. Only a proven regular inode is reopened through the inspector's own `/proc/self/fd` pin; a directory is reopened with `O_DIRECTORY`. Identity is checked again. A swapped device/symlink/type refuses. Files continue to receive full hashes and two-pass identity/content checks; known device/socket context does not weaken payload validation.
+
+The exact protected jail directories are retained even when `run` is empty. This is explicit context, not a general exemption for empty or unknown directories. Entry, graph and serialized-byte bounds still apply.
+
+## Verification boundary
+
+Focused tests cover a production-shaped protected jail with all six observed objects, repeat-read stable graph hashes, wrong ownership/mode, unknown character nodes, FIFOs/symlinks, directory substitution and a regular-file-to-device swap between classification and metadata pinning. Pure DTO tests cover provenance hashes, path/inode aliasing, fixed versus dynamic device metadata and unknown types. Actual Linux-root tests require an isolated test container with `CAP_MKNOD`; the test creates nodes only in its disposable private filesystem. No capability or device access is added to the production diagnostic.
+
+Actual tests and a subsequent actual retained-root diagnostic are separate gates. Until those succeed, this remains a tested source candidate rather than a claim of complete quarantine coverage. No holds are released by this reader.

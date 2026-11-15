@@ -32,7 +32,7 @@ func TestRebootInventoryDiagnosticSocketRefusal(t *testing.T) {
 	defer listener.Close()
 	_, e = InspectRecoveryInventory(context.Background(), q)
 	var refusal *RecoveryInventoryRefusal
-	if !errors.As(e, &refusal) || refusal.Reason != "unsafe_object" || refusal.Path != relative || !errors.Is(e, ErrRecoveryRequired) {
+	if !errors.As(e, &refusal) || refusal.Reason != "unknown_special_path" || refusal.Path != relative || !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatalf("unexpected refusal: %#v %v", refusal, e)
 	}
 	if _, e = os.Lstat(name); e != nil {
