@@ -1,0 +1,10 @@
+/opt/agents-cloud-lab/guest-network-rebind-2b94d1a.test: OK
+=== RUN   TestNetworkRebindRealNamespace
+    network_namespace_linux_test.go:45: isolated kernel child:
+        === RUN   TestNetworkRebindRealNamespace
+            network_namespace_linux_test.go:164: real kernel slot 1 -> 2, MAC/default/permanent ARP replacement, unchanged peer and readonly replay passed; DNS filesystem and packet delivery not tested
+        --- PASS: TestNetworkRebindRealNamespace (0.05s)
+        PASS
+--- PASS: TestNetworkRebindRealNamespace (0.05s)
+PASS
+

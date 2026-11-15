@@ -1,0 +1,34 @@
+{
+  "observed_at": "2026-11-15T12:38:44.797524+00:00",
+  "implementation_commit": "2b94d1a0d5f57ade883779324bc24799e461b3e3",
+  "linux": "Ubuntu 24.04, kernel 6.8.0-149-generic, x86_64, isolated outer lab VM",
+  "source_files": {
+    "cmd/guest-agent/main.go": "3c47cc5f9347a86fb057b5a439525a7c1b132c8f3b24db6f848ecf42dfebe11c",
+    "internal/guestprotocol/network.go": "e409b879d464aaf2411879254daf426683bde362819973c362b83e67a94201e1",
+    "internal/guestprotocol/network_linux.go": "2210b69caf62d56e307df416cbfd005e53f7c337e469c6cb47d06547afb9604c",
+    "internal/guestprotocol/network_linux_test.go": "91ad5d2284227e27b43c9f12e5af6e53b6465909d3d33061b383b0cb93c183cc",
+    "internal/guestprotocol/network_namespace_linux_test.go": "0a5d7cd74f781df3e72713b6786a72cc629d30df53d8ff2cc5b55fa4793ef383",
+    "internal/guestprotocol/network_test.go": "d661670638b514fbd844ed605338487c88f046c0d2e8e8da8f9ac33696bf7f39",
+    "internal/guestprotocol/protocol.go": "6482f79503835225e06a86941267e776ffd0cca22b051ddec20349dd7d2f210b",
+    "internal/guestprotocol/serve_linux.go": "403d8d2a9ae299a18aad3dbc6276d4ff55a6b1f0babb1b887fcd6a2840dfdaa7",
+    "internal/guestprotocol/server_linux.go": "e1754a740d3c6fead81e5c58044eb89789026da88c6d83960af83573017ef4f1",
+    "internal/guestprotocol/shutdown_linux.go": "0f348cb127fc356f015190f52b8f9d443cb3b6e14bde44b91977ded852876b46"
+  },
+  "test_binary_hashes": {
+    "9158141": "2a8f7cf8e10f92bc27439831653a56b3f08086ec2e2d3559c2430c787c00a2b4",
+    "33bc7da": "7adeefa10db2bfca494e6c4b4f479168ded5f0db2b8202aa387dbcc4d0f1e0e2",
+    "2b94d1a": "6cdcd8de8ae58cb18eedc27a72e9e1103550a5734d9ae4a99932b87f144c5e5e"
+  },
+  "real_kernel_namespace_passed": true,
+  "focused_linux_contracts_passed": true,
+  "owned_uploaded_test_binaries_removed": true,
+  "failed_first_attempt_retained": true,
+  "failure": "Default route attempted while guest eth0 was down, so its connected route did not yet exist. Linux rejected the nexthop.",
+  "fix": "Bring guest interface up before default route and permanent neighbor; separate host egress gate must stay closed.",
+  "limits": [
+    "DNS filesystem hooks injected; no DNS publication proof",
+    "No packet delivery or host egress gate traffic proof",
+    "No real virtio-net MAC or microVM warm restore proof",
+    "No image-builder/host checkpoint guard enablement"
+  ]
+}
