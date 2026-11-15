@@ -1,0 +1,48 @@
+{
+  "source_commit": "621691262a74e3b0769c261e79faefd5b7a36247",
+  "scope": "Local static Linux amd64 build only; no installed runtime validation",
+  "binaries": [
+    {
+      "name": "control-plane",
+      "sha256": "93201ceeab99f68e3c2cc223b7ff3122d40702a5b5b82ac03c7e253a58f598b8",
+      "elf_machine": 62,
+      "has_interpreter": false,
+      "build_info": "<private-build>/bin/control-plane: go1.27.3\n\tpath\tgithub.com/ccycv/agents-cloud/cmd/control-plane\n\tmod\tgithub.com/ccycv/agents-cloud\t(devel)\t\n\tdep\tgithub.com/coder/websocket\tv1.8.15\th1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=\n\tdep\tgithub.com/coreos/go-oidc/v3\tv3.21.0\th1:wZo4Q9Pum8dYEj0eMUPrqR+kvuGkeUplbLpNCkBqoWM=\n\tdep\tgithub.com/go-jose/go-jose/v4\tv4.1.4\th1:moDMcTHmvE6Groj34emNPLs/qtYXRVcd6S7NHbHz3kA=\n\tdep\tgithub.com/jackc/pgpassfile\tv1.0.0\th1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=\n\tdep\tgithub.com/jackc/pgservicefile\tv0.0.0-20240606120523-5a60cdf6a761\th1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=\n\tdep\tgithub.com/jackc/pgx/v5\tv5.11.0\th1:IzBBtyK9AHqf98cctWFifYSci2hgQR/cd56wB4p+ogg=\n\tdep\tgithub.com/jackc/puddle/v2\tv2.2.2\th1:PR8nw+E/1w0GLuRFSmiioY6UooMp6KJv0/61nB7icHo=\n\tdep\tgolang.org/x/crypto\tv0.58.0\th1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=\n\tdep\tgolang.org/x/net\tv0.62.0\th1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=\n\tdep\tgolang.org/x/oauth2\tv0.38.0\th1:uW7XQbcu1eoiQS7uMJvLOjPMl04bTbmY1VeRPxvbspI=\n\tdep\tgolang.org/x/sync\tv0.24.0\th1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=\n\tdep\tgolang.org/x/sys\tv0.49.0\th1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=\n\tdep\tgolang.org/x/text\tv0.43.0\th1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=linux\n\tbuild\tGOAMD64=v1\n"
+    },
+    {
+      "name": "node-agent",
+      "sha256": "7a3dc8143d9514871fa536622d985dd4febddcf116cab3ac9dd22e9d8dd182a6",
+      "elf_machine": 62,
+      "has_interpreter": false,
+      "build_info": "<private-build>/bin/node-agent: go1.27.3\n\tpath\tgithub.com/ccycv/agents-cloud/cmd/node-agent\n\tmod\tgithub.com/ccycv/agents-cloud\t(devel)\t\n\tdep\tgithub.com/aws/aws-sdk-go-v2\tv1.48.0\th1:tFU7EJVm7MfyaXLsXdYTZ0Vd6vwt9OljCyqq0gqk0Mc=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/aws/protocol/eventstream\tv1.7.27\th1:3dMP9eEmHVosFN1QiD24IJBKVY8m6iUfVYXqRCT118Q=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/internal/configsources\tv1.5.12\th1:W0yUUzKBA8SofGQ0yZafEUuZq9UxfvijRgdc6vcRQPA=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/internal/endpoints/v2\tv2.8.12\th1:lqSi8qvAnKC1vfosImdmOsuiJLr/jdybZX5299beB6Q=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/internal/v4a\tv1.5.12\th1:uvX2yaL+aMjkmnrLPPlR/zwjoKFRMoNhhJfeGjfk6qc=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/accept-encoding\tv1.13.25\th1:rKwkY3Z+fvt2W0msjdNs6uNewPmXzPayQ961oyuWhes=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/checksum\tv1.11.13\th1:U5HZ8FpTr6tyvulf1nT11Nw4KG1CAsXkuQGdUrIjZ/E=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/presigned-url\tv1.14.12\th1:wzAqMZ2O4+ij9HQqIrk+P9PBGacE0wOTuWB7Mo97//I=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/s3shared\tv1.20.12\th1:H0IaQayT3TLiGIHiNnleQZTbndDlx7LGZ0NWZ5mDwjA=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/s3\tv1.114.10\th1:WBJb2VxRzzKnuN94YWqZPiu5a5zc3IleFqgZnmVCyvU=\n\tdep\tgithub.com/aws/smithy-go\tv1.28.9\th1:zkZ058OpNX0iGTK24b+ZUEQSMc11CBA6oO7xtKZfzkY=\n\tdep\tgithub.com/coder/websocket\tv1.8.15\th1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=\n\tdep\tgolang.org/x/crypto\tv0.58.0\th1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=\n\tdep\tgolang.org/x/net\tv0.62.0\th1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=\n\tdep\tgolang.org/x/sys\tv0.49.0\th1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=linux\n\tbuild\tGOAMD64=v1\n"
+    },
+    {
+      "name": "vmctl",
+      "sha256": "86ef56fb623dd9982df6f260ae3e3797aa0a02aa8d0f55c6800ec9960a620b7c",
+      "elf_machine": 62,
+      "has_interpreter": false,
+      "build_info": "<private-build>/bin/vmctl: go1.27.3\n\tpath\tgithub.com/ccycv/agents-cloud/cmd/vmctl\n\tmod\tgithub.com/ccycv/agents-cloud\t(devel)\t\n\tdep\tgithub.com/aws/aws-sdk-go-v2\tv1.48.0\th1:tFU7EJVm7MfyaXLsXdYTZ0Vd6vwt9OljCyqq0gqk0Mc=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/aws/protocol/eventstream\tv1.7.27\th1:3dMP9eEmHVosFN1QiD24IJBKVY8m6iUfVYXqRCT118Q=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/internal/configsources\tv1.5.12\th1:W0yUUzKBA8SofGQ0yZafEUuZq9UxfvijRgdc6vcRQPA=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/internal/endpoints/v2\tv2.8.12\th1:lqSi8qvAnKC1vfosImdmOsuiJLr/jdybZX5299beB6Q=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/internal/v4a\tv1.5.12\th1:uvX2yaL+aMjkmnrLPPlR/zwjoKFRMoNhhJfeGjfk6qc=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/accept-encoding\tv1.13.25\th1:rKwkY3Z+fvt2W0msjdNs6uNewPmXzPayQ961oyuWhes=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/checksum\tv1.11.13\th1:U5HZ8FpTr6tyvulf1nT11Nw4KG1CAsXkuQGdUrIjZ/E=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/presigned-url\tv1.14.12\th1:wzAqMZ2O4+ij9HQqIrk+P9PBGacE0wOTuWB7Mo97//I=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/internal/s3shared\tv1.20.12\th1:H0IaQayT3TLiGIHiNnleQZTbndDlx7LGZ0NWZ5mDwjA=\n\tdep\tgithub.com/aws/aws-sdk-go-v2/service/s3\tv1.114.10\th1:WBJb2VxRzzKnuN94YWqZPiu5a5zc3IleFqgZnmVCyvU=\n\tdep\tgithub.com/aws/smithy-go\tv1.28.9\th1:zkZ058OpNX0iGTK24b+ZUEQSMc11CBA6oO7xtKZfzkY=\n\tdep\tgithub.com/coder/websocket\tv1.8.15\th1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=\n\tdep\tgithub.com/jackc/pgpassfile\tv1.0.0\th1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=\n\tdep\tgithub.com/jackc/pgservicefile\tv0.0.0-20240606120523-5a60cdf6a761\th1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=\n\tdep\tgithub.com/jackc/pgx/v5\tv5.11.0\th1:IzBBtyK9AHqf98cctWFifYSci2hgQR/cd56wB4p+ogg=\n\tdep\tgithub.com/jackc/puddle/v2\tv2.2.2\th1:PR8nw+E/1w0GLuRFSmiioY6UooMp6KJv0/61nB7icHo=\n\tdep\tgolang.org/x/crypto\tv0.58.0\th1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=\n\tdep\tgolang.org/x/net\tv0.62.0\th1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=\n\tdep\tgolang.org/x/sync\tv0.24.0\th1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=\n\tdep\tgolang.org/x/sys\tv0.49.0\th1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=\n\tdep\tgolang.org/x/text\tv0.43.0\th1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=linux\n\tbuild\tGOAMD64=v1\n"
+    },
+    {
+      "name": "guest-agent",
+      "sha256": "c16f77bd82e00e22c9c9b3a98fffa37db34a5473d445127eb1f196c3560f0c8e",
+      "elf_machine": 62,
+      "has_interpreter": false,
+      "build_info": "<private-build>/bin/guest-agent: go1.27.3\n\tpath\tgithub.com/ccycv/agents-cloud/cmd/guest-agent\n\tmod\tgithub.com/ccycv/agents-cloud\t(devel)\t\n\tdep\tgolang.org/x/sys\tv0.49.0\th1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=linux\n\tbuild\tGOAMD64=v1\n"
+    },
+    {
+      "name": "lab-network-io",
+      "sha256": "c8ff441d5041aa404ddeca51d33a2bf885ad71d51613a9d51877c459480e6244",
+      "elf_machine": 62,
+      "has_interpreter": false,
+      "build_info": "<private-build>/bin/lab-network-io: go1.27.3\n\tpath\tgithub.com/ccycv/agents-cloud/cmd/lab-network-io\n\tmod\tgithub.com/ccycv/agents-cloud\t(devel)\t\n\tdep\tgolang.org/x/sys\tv0.49.0\th1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=linux\n\tbuild\tGOAMD64=v1\n"
+    },
+    {
+      "name": "lab-network-gate-symbol",
+      "sha256": "37b9635f2d7dbbf61ea47c96864f615a6eb7e51fd440ff8affcb983a39a6aac7",
+      "elf_machine": 62,
+      "has_interpreter": false,
+      "build_info": "<private-build>/bin/lab-network-gate-symbol: go1.27.3\n\tpath\tgithub.com/ccycv/agents-cloud/cmd/lab-network-gate-symbol\n\tmod\tgithub.com/ccycv/agents-cloud\t(devel)\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=linux\n\tbuild\tGOAMD64=v1\n"
+    }
+  ]
+}
