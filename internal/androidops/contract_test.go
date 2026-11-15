@@ -6,7 +6,7 @@ import (
 )
 
 func binding() Binding {
-	return Binding{1, "11111111-2222-3333-4444-555555555555", strings.Repeat("b", 32), strings.Repeat("c", 64), strings.Repeat("d", 64)}
+	return Binding{2, "11111111-2222-3333-4444-555555555555", strings.Repeat("b", 32), strings.Repeat("c", 64), strings.Repeat("d", 64), strings.Repeat("e", 64)}
 }
 func TestTypedActionBounds(t *testing.T) {
 	b := binding()
@@ -52,5 +52,25 @@ func TestResultIdentityAndSortedBounds(t *testing.T) {
 	}
 	if !ValidActivity("com.example.app/.MainActivity", "com.example.app") || ValidActivity("com.other/.MainActivity", "com.example.app") || ValidActivity("com.example.app/.MainActivity;id", "com.example.app") {
 		t.Fatal("component")
+	}
+}
+
+func TestOldBindingAndContainerRestartRefused(t *testing.T) {
+	b := binding()
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "list", Binding: &b}
+	b.Version = 1
+	if q.Valid() {
+		t.Fatal("legacy binding accepted")
+	}
+	b.Version = 2
+	b.ContainerEpoch = ""
+	if q.Valid() {
+		t.Fatal("missing incarnation")
+	}
+	b = binding()
+	r := Result{Version: 1, OperationID: strings.Repeat("e", 32), DeviceID: q.DeviceID, Action: q.Action, Binding: b}
+	r.Binding.ContainerEpoch = strings.Repeat("f", 64)
+	if r.ValidFor(q, r.OperationID) {
+		t.Fatal("restarted container accepted")
 	}
 }

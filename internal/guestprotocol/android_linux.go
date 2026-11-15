@@ -92,8 +92,9 @@ type androidContainer struct {
 	ID    string `json:"Id"`
 	Image string
 	State struct {
-		Running bool
-		Pid     int
+		Running   bool
+		Pid       int
+		StartedAt string
 	}
 	HostConfig struct {
 		NetworkMode  string

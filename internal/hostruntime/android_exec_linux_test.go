@@ -52,7 +52,7 @@ func TestAndroidInstallUnconfirmedProofNeverReinstalls(t *testing.T) {
 	m.p.Kernel = profile.Kernel
 	m.p.RootFS = profile.RootFS
 	m.p.DataDisk = profile.DataDisk
-	binding := androidops.Binding{Version: 1, GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), ProfileSHA256: profile.AndroidBoot.GuestProfileSHA256, ContainerID: strings.Repeat("2", 64)}
+	binding := androidops.Binding{Version: 2, ContainerEpoch: strings.Repeat("e", 64), GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), ProfileSHA256: profile.AndroidBoot.GuestProfileSHA256, ContainerID: strings.Repeat("2", 64)}
 	upload := fs.Command{Version: fs.Version, Runtime: fs.Runtime{GuestBootID: binding.GuestBootID, AgentEpoch: binding.AgentEpoch, ProjectID: c.ProjectID, MachineID: c.MachineID, AssignmentID: c.AssignmentID, StartOperationID: c.StartOperationID, StartCommandSHA256: c.StartCommandSHA256, NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGenerationSHA256, MachineGeneration: c.MachineGeneration, AssignmentEpoch: c.AssignmentEpoch}, TransferID: strings.Repeat("3", 32), Action: fs.ActionPut, Name: "test.apk", Size: 3, ContentSHA256: strings.Repeat("4", 64), IssuedAt: c.IssuedAt, ExpiresAt: c.IssuedAt.Add(time.Minute)}
 	uh, e := upload.SHA256()
 	if e != nil {

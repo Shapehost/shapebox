@@ -5,6 +5,8 @@ package guestprotocol
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -30,13 +32,31 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return result, errAndroid
 	}
 	binding.ContainerID = containers[0].ID
+	binding.ContainerEpoch, err = androidContainerEpoch(containers[0])
+	if err != nil {
+		return result, err
+	}
 	if !binding.Valid() || (q.Binding != nil && *q.Binding != binding) {
 		return result, errAndroid
 	}
-	observation := AndroidObserveRequest(binding)
+	observation := AndroidObserveRequest{Version: 1, GuestBootID: binding.GuestBootID, AgentEpoch: binding.AgentEpoch, ProfileSHA256: binding.ProfileSHA256, ContainerID: binding.ContainerID}
 	ready, err := b.Observe(ctx, p, observation)
 	if err != nil || ready.ValidateFor(observation, p) != nil || !ready.Ready {
 		return result, errAndroid
+	}
+	checkIncarnation := func() error {
+		c, e := b.container(ctx, p, observation)
+		if e != nil {
+			return e
+		}
+		epoch, e := androidContainerEpoch(c)
+		if e != nil || epoch != binding.ContainerEpoch {
+			return errAndroid
+		}
+		return nil
+	}
+	if err := checkIncarnation(); err != nil {
+		return result, err
 	}
 	result.Binding = binding
 	android := func(args ...string) ([]byte, error) {
@@ -44,7 +64,17 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			return nil, errAndroid
 		}
 		args[0] = "/system/bin/" + args[0]
-		return b.run(ctx, "/usr/bin/docker", append([]string{"exec", binding.ContainerID}, args...)...)
+		if e := checkIncarnation(); e != nil {
+			return nil, e
+		}
+		out, e := b.run(ctx, "/usr/bin/docker", append([]string{"exec", binding.ContainerID}, args...)...)
+		if e != nil {
+			return nil, e
+		}
+		if e = checkIncarnation(); e != nil {
+			return nil, e
+		}
+		return out, nil
 	}
 	switch q.Action {
 	case "describe":
@@ -96,7 +126,7 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 				return e
 			}
 			// Recheck the fixed container immediately before consuming the sealed file.
-			if _, e := b.container(ctx, p, observation); e != nil {
+			if e := checkIncarnation(); e != nil {
 				return e
 			}
 			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", binding.ContainerID, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
@@ -127,6 +157,9 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		result.Package = installedPackage
 	default:
 		return result, errAndroid
+	}
+	if err := checkIncarnation(); err != nil {
+		return result, err
 	}
 	if !result.ValidFor(q, operation) {
 		return result, errAndroid
@@ -200,4 +233,16 @@ func verifyInstalledAndroidAPK(ctx context.Context, run func(context.Context, st
 		return errAndroid
 	}
 	return nil
+}
+
+// A same-ID restart is a distinct signed product incarnation. This is separate
+// from the control and file-stream service epochs and is checked around actions.
+func androidContainerEpoch(c androidContainer) (string, error) {
+	started, e := time.Parse(time.RFC3339Nano, c.State.StartedAt)
+	if e != nil || started.IsZero() || !c.State.Running || c.State.Pid <= 1 || !androidDigest.MatchString(c.ID) {
+		return "", errAndroid
+	}
+	raw := c.ID + "\n" + strconv.Itoa(c.State.Pid) + "\n" + c.State.StartedAt
+	h := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(h[:]), nil
 }

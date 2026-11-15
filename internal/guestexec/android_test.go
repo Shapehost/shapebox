@@ -50,11 +50,17 @@ func TestAndroidCommandHashBindsSessionAndAction(t *testing.T) {
 	c = androidCommandFixture()
 	q := *c.Android
 	q.Action = "list"
-	q.Binding = &androidops.Binding{Version: 1, GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), ProfileSHA256: strings.Repeat("2", 64), ContainerID: strings.Repeat("3", 64)}
+	q.Binding = &androidops.Binding{Version: 2, ContainerEpoch: strings.Repeat("e", 64), GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), ProfileSHA256: strings.Repeat("2", 64), ContainerID: strings.Repeat("3", 64)}
 	c.Android = &q
 	h, e = c.SHA256()
 	if e != nil || h == base {
 		t.Fatal("action not bound", e)
+	}
+	previous := h
+	q.Binding.ContainerEpoch = strings.Repeat("f", 64)
+	h, e = c.SHA256()
+	if e != nil || h == previous {
+		t.Fatal("container incarnation not signed", e)
 	}
 }
 func TestLegacyCommandSerializationOmitsAndroidExtensions(t *testing.T) {

@@ -23,7 +23,7 @@ func (a *androidCoordinator) action(ctx context.Context, q Request) Response {
 		r.Error = "unsupported_android_action"
 		return r
 	}
-	expected := androidops.Binding{Version: 1, GuestBootID: a.boot, AgentEpoch: a.epoch, ProfileSHA256: a.profile.SHA256()}
+	expected := androidops.Binding{Version: 2, GuestBootID: a.boot, AgentEpoch: a.epoch, ProfileSHA256: a.profile.SHA256()}
 	if b := q.AndroidAction.Binding; b != nil && (b.GuestBootID != expected.GuestBootID || b.AgentEpoch != expected.AgentEpoch || b.ProfileSHA256 != expected.ProfileSHA256) {
 		r.Error = "stale_incarnation"
 		return r

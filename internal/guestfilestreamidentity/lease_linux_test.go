@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -110,5 +111,35 @@ func TestLeaseParentCancellationAndBoundedClients(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("unframed caller blocked shutdown")
+	}
+}
+
+func TestServiceLossCancelsAndReapsSubprocess(t *testing.T) {
+	dir := rootDir(t)
+	stop, e := serve(context.Background(), dir, "boot", "epoch")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer stop()
+	ctx, release, e := acquire(context.Background(), dir, "boot", "epoch")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer release()
+	cmd := exec.CommandContext(ctx, "/bin/sleep", "30")
+	cmd.WaitDelay = time.Second
+	if e := cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	stop()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case e := <-done:
+		if e == nil || ctx.Err() == nil {
+			t.Fatal("lost lease reported success")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("subprocess not reaped")
 	}
 }
