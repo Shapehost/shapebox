@@ -679,3 +679,10 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 
 - Final product source `4bf1ffb5807e35f7bd6a3ce7471ba1fec5803f1b` passed coordinator review with no blockers after installed-package/base-APK hash proof and aggregate APK string-allocation fixes. Actual Linux ARM64: 6 androidops + 2 androidruntime + 13 guestprotocol + 5 hostruntime top-level tests passed, zero skips; pinned binaries and original-container preservation verified, owned containers removed. [Evidence](reports/evidence/android-apk-workflow/4bf1ffb/index.json). Earlier PostgreSQL `c2f484b` four-test acceptance remains revision-bound.
 - Managed Android runtime/browser/native APK acceptance remains open. Viewer/input/screenshot work is isolated on a subsequent branch; this APK source does not claim that slice.
+
+
+### M6 Android product composition — runtime acceptance pending
+
+- Viewer PR175 was reviewed and merged into the controller integration branch. APK file-stream correction PR178 adds the actual guest service, managed node/control-plane relay wiring, live protected service lease and signed same-ID container restart fencing. The local composition requires both service artifacts in the candidate manifest and enables the desktop relay for the managed Android fixture.
+- Source `511ec60` passed coordinator-reported Linux assertions without skips: identity 4, bridge 3, committed upload consumption 2, Android protocol 4, hostruntime 5, androidops 8, installer 2. The first six runners confirmed original-container preservation; the installer observer reported a preservation mismatch and its separate rerun remains pending. Preserve that observer receipt; passing assertions are distinct from infrastructure preservation evidence.
+- Combined local source passed six native race packages, 23 Android Python tests and four Linux AMD64 entrypoint builds. These checks do not qualify a candidate. Final composition review, pinned fresh image/build and managed device/browser/native APK acceptance remain open. Cancellation cannot prove rollback of package-manager work inside Docker; unknown outcomes retain the durable no-reinstall fence.
