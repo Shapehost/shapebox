@@ -14,7 +14,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		return false
 	}
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
-	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume" || p[3] == "checkpoint-delete" || p[3] == "checkpoint-abort" || p[3] == "checkpoint-cold-recover")
+	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume" || p[3] == "checkpoint-delete" || p[3] == "checkpoint-abort" || (p[3] == "checkpoint-cold-recover" || p[3] == "checkpoint-cold-dispose"))
 	catalog := (len(p) == 3 || len(p) == 4) && p[0] != "" && p[1] == "checkpoints" && p[2] != ""
 	if !machine && !catalog {
 		return false
@@ -24,7 +24,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		failure(w, 404, "not_found")
 		return true
 	}
-	if machine && p[3] == "checkpoint-cold-recover" {
+	if machine && (p[3] == "checkpoint-cold-recover" || p[3] == "checkpoint-cold-dispose") {
 		return h.checkpointColdRequest(w, r, actor, p[0], p[2])
 	}
 	if catalog && len(p) == 3 && r.Method == http.MethodGet {
@@ -80,7 +80,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false

@@ -3,9 +3,29 @@ package httpapi
 import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"net/http"
+	"strings"
 )
 
 func (h *Handler) checkpointColdRequest(w http.ResponseWriter, r *http.Request, actor, project, machine string) bool {
+	if strings.HasSuffix(r.URL.Path, "/checkpoint-cold-dispose") {
+		if r.Method != http.MethodPost {
+			failure(w, 405, "method_not_allowed")
+			return true
+		}
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.DisposeCheckpointCold(r.Context(), actor, project, machine, in.Key)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
+		}
+		return true
+	}
 	if r.Method == http.MethodGet {
 		v, e := h.machines.GetCheckpointColdRecovery(r.Context(), actor, project, machine)
 		if e != nil {
@@ -48,7 +68,7 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 		} else {
 			writeJSON(w, 200, map[string]any{"cold_recovery": v})
 		}
-	case "/v1/nodes/checkpoints/cold-authorize":
+	case "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-disposal-authorize":
 		var in struct {
 			OperationID string `json:"operation_id"`
 			Hash        string `json:"command_sha256"`
@@ -56,7 +76,11 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 		if !decodeFile(w, r, &in) {
 			return true
 		}
-		g, e := h.machines.AuthorizeCheckpointCold(r.Context(), leaf, in.OperationID, in.Hash)
+		authorize := h.machines.AuthorizeCheckpointCold
+		if strings.HasSuffix(r.URL.Path, "cold-disposal-authorize") {
+			authorize = h.machines.AuthorizeCheckpointColdDisposal
+		}
+		g, e := authorize(r.Context(), leaf, in.OperationID, in.Hash)
 		if e != nil {
 			machineError(w, e)
 		} else {
@@ -68,6 +92,17 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 			return true
 		}
 		v, replay, e := h.machines.CompleteCheckpointCold(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"cold_recovery": v, "replayed": replay})
+		}
+	case "/v1/nodes/checkpoints/cold-disposal-complete":
+		var in hostruntime.CheckpointColdDisposalResult
+		if !decodeCheckpointCleanup(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompleteCheckpointColdDisposal(r.Context(), leaf, in)
 		if e != nil {
 			machineError(w, e)
 		} else {

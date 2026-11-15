@@ -13,24 +13,26 @@ import (
 )
 
 type CheckpointColdOperation struct {
-	OperationID          string                                    `json:"operation_id"`
-	CheckpointID         string                                    `json:"checkpoint_id"`
-	ProjectID            string                                    `json:"project_id"`
-	MachineID            string                                    `json:"machine_id"`
-	NodeID               string                                    `json:"node_id"`
-	IssuerID             string                                    `json:"-"`
-	Command              Command                                   `json:"command"`
-	Receipt              *hostruntime.CheckpointColdRecoveryResult `json:"receipt,omitempty"`
-	SourceDiskMiB        int64                                     `json:"source_disk_mib"`
-	SourceCleanupReceipt *hostruntime.CheckpointCleanupResult      `json:"source_cleanup_receipt,omitempty"`
+	DisposalCommand      *hostruntime.CheckpointColdDisposalCommand `json:"disposal_command,omitempty"`
+	DisposalReceipt      *hostruntime.CheckpointColdDisposalResult  `json:"disposal_receipt,omitempty"`
+	OperationID          string                                     `json:"operation_id"`
+	CheckpointID         string                                     `json:"checkpoint_id"`
+	ProjectID            string                                     `json:"project_id"`
+	MachineID            string                                     `json:"machine_id"`
+	NodeID               string                                     `json:"node_id"`
+	IssuerID             string                                     `json:"-"`
+	Command              Command                                    `json:"command"`
+	Receipt              *hostruntime.CheckpointColdRecoveryResult  `json:"receipt,omitempty"`
+	SourceDiskMiB        int64                                      `json:"source_disk_mib"`
+	SourceCleanupReceipt *hostruntime.CheckpointCleanupResult       `json:"source_cleanup_receipt,omitempty"`
 }
 
-const coldColumns = `operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,receipt,source_disk_mib,source_cleanup_receipt`
+const coldColumns = `operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,receipt,source_disk_mib,source_cleanup_receipt,disposal_command,disposal_receipt`
 
 func scanCold(row scanner) (CheckpointColdOperation, error) {
 	var r CheckpointColdOperation
-	var command, receipt, cleanup []byte
-	if e := row.Scan(&r.OperationID, &r.CheckpointID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &command, &receipt, &r.SourceDiskMiB, &cleanup); e != nil {
+	var command, receipt, cleanup, disposal, disposed []byte
+	if e := row.Scan(&r.OperationID, &r.CheckpointID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &command, &receipt, &r.SourceDiskMiB, &cleanup, &disposal, &disposed); e != nil {
 		return r, e
 	}
 	if json.Unmarshal(command, &r.Command) != nil || !r.Command.Valid() || r.Command.Version != 6 {
@@ -40,6 +42,12 @@ func scanCold(row scanner) (CheckpointColdOperation, error) {
 		return r, ErrConflict
 	}
 	if len(cleanup) > 0 && json.Unmarshal(cleanup, &r.SourceCleanupReceipt) != nil {
+		return r, ErrConflict
+	}
+	if len(disposal) > 0 && (json.Unmarshal(disposal, &r.DisposalCommand) != nil || r.DisposalCommand == nil || !r.DisposalCommand.Valid() || r.DisposalCommand.Cold.SHA256() != r.Command.CheckpointColdRecovery.SHA256()) {
+		return r, ErrConflict
+	}
+	if len(disposed) > 0 && (r.DisposalCommand == nil || json.Unmarshal(disposed, &r.DisposalReceipt) != nil || r.DisposalReceipt == nil || !r.DisposalReceipt.ValidFor(*r.DisposalCommand)) {
 		return r, ErrConflict
 	}
 	return r, nil
