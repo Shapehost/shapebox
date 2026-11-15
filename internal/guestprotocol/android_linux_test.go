@@ -30,9 +30,9 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 	c := androidTestContainer(q, p)
 	var shot bytes.Buffer
 	png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 2, 3)))
-	for _, fail := range []string{"", "container", "storage", "android", "binder", "adb", "adb_server", "display"} {
+	for _, fail := range []string{"", "container", "storage", "storage_identity", "storage_verifier_missing", "android", "binder", "adb", "adb_server", "display"} {
 		t.Run(fail, func(t *testing.T) {
-			b := &linuxAndroidBackend{read: func(path string) ([]byte, error) {
+			b := &linuxAndroidBackend{storage: func([]byte) error { return nil }, read: func(path string) ([]byte, error) {
 				if strings.HasPrefix(path, "/proc/42/") {
 					return []byte("1 0 0:1 / / rw - overlay overlay rw,upperdir=/data/runtime/docker/overlay2/a/diff,workdir=/data/runtime/docker/overlay2/a/work\n2 1 8:16 /android /data rw - ext4 /dev/vdb rw\n"), nil
 				}
@@ -41,6 +41,12 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 				}
 				return []byte(androidTestMounts), nil
 			}, screen: func(context.Context) ([]byte, error) { return shot.Bytes(), nil }}
+			if fail == "storage_identity" {
+				b.storage = func([]byte) error { return errAndroid }
+			}
+			if fail == "storage_verifier_missing" {
+				b.storage = nil
+			}
 			b.run = func(_ context.Context, binary string, args ...string) ([]byte, error) {
 				if fail == "adb_server" && binary == "/usr/bin/adb" {
 					t.Fatal("absent ADB server invoked")
@@ -84,6 +90,9 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 				t.Fatal(e)
 			}
 			want := fail
+			if strings.HasPrefix(want, "storage_") {
+				want = "storage"
+			}
 			if want == "adb_server" {
 				want = "adb"
 			}
@@ -99,21 +108,21 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 func TestAndroidMountAndADBEscapesRefused(t *testing.T) {
 	p, q := androidFixture()
 	c := androidTestContainer(q, p)
-	if androidStorage(c, []byte(androidTestMounts), p) != nil {
+	if androidStorage(c, []byte(androidTestMounts), p, func([]byte) error { return nil }) != nil {
 		t.Fatal("valid storage")
 	}
 	for _, extra := range []string{"4 1 8:32 / /extra rw - ext4 /dev/vdc rw\n", "4 1 0:5 / /data/runtime/docker/netns/abcdef123456 rw - nsfs nsfs rw\n", "4 1 8:32 / /data/runtime/docker/overlay2/a/diff ro - ext4 /dev/vdc ro\n", "4 1 0:5 / /data/runtime/docker/overlay2/x/merged rw - overlay overlay rw\n", "4 1 0:5 / /data/android rw - tmpfs tmpfs rw\n", "4 1 8:0 /else /data/android ro - ext4 /dev/vda ro\n", "4 1 0:5 / /data/runtime/containerd/x rw - tmpfs tmpfs rw\n"} {
-		if androidStorage(c, []byte(androidTestMounts+extra), p) == nil {
+		if androidStorage(c, []byte(androidTestMounts+extra), p, func([]byte) error { return nil }) == nil {
 			t.Fatal("accepted extra mount", extra)
 		}
 	}
 	c.Mounts[0].Source = "/data/android/../escape"
-	if androidStorage(c, []byte(androidTestMounts), p) == nil {
+	if androidStorage(c, []byte(androidTestMounts), p, func([]byte) error { return nil }) == nil {
 		t.Fatal("path escape")
 	}
 	c = androidTestContainer(q, p)
 	c.GraphDriver.Data["UpperDir"] = "/tmp/upper"
-	if androidStorage(c, []byte(androidTestMounts), p) == nil {
+	if androidStorage(c, []byte(androidTestMounts), p, func([]byte) error { return nil }) == nil {
 		t.Fatal("uncovered overlay")
 	}
 	c = androidTestContainer(q, p)
@@ -145,5 +154,56 @@ func TestAndroidDockerNetworkNamespaceIsExplicitlyVolatile(t *testing.T) {
 	p, _ := androidFixture()
 	if androidMountCoverage([]byte(androidTestMounts+"4 1 0:5 net:[123] /run/docker/netns/abcdef123456 rw - nsfs nsfs rw\n"), p) != nil {
 		t.Fatal("fixed Docker network namespace refused")
+	}
+}
+
+func TestAndroidStorageAliasRequiresIndependentIdentity(t *testing.T) {
+	p, q := androidFixture()
+	c := androidTestContainer(q, p)
+	// Kernel root-alias form captured from the failed guest startup, with virtio
+	// block identities. The test verifier models independent fstat/Rdev evidence.
+	raw := []byte("18 0 254:0 / / rw,relatime - ext4 /dev/root rw\n30 18 254:16 / /data rw,relatime - ext4 /dev/vdb rw\n")
+	called := false
+	verified := func(got []byte) error {
+		called = true
+		if !bytes.Equal(got, raw) {
+			return errAndroid
+		}
+		return nil
+	}
+	if androidStorage(c, raw, p, verified) != nil || !called {
+		t.Fatal("verified kernel alias refused")
+	}
+	if androidStorage(c, raw, p, nil) == nil {
+		t.Fatal("missing identity verifier accepted")
+	}
+	if androidStorage(c, raw, p, func([]byte) error { return errAndroid }) == nil {
+		t.Fatal("wrong block identity accepted")
+	}
+	for _, bad := range []string{strings.Replace(string(raw), "ext4", "xfs", 1), strings.Replace(string(raw), " / / ", " /foreign / ", 1), string(raw) + "40 18 254:32 / /foreign rw - ext4 /dev/vdc rw\n"} {
+		if androidStorage(c, []byte(bad), p, func([]byte) error { return nil }) == nil {
+			t.Fatal("foreign mount accepted")
+		}
+	}
+}
+
+func TestAndroidFixedKernelPseudoMounts(t *testing.T) {
+	p, _ := androidFixture()
+	for fs, target := range map[string]string{"securityfs": "/sys/kernel/security", "selinuxfs": "/sys/fs/selinux", "hugetlbfs": "/dev/hugepages", "debugfs": "/sys/kernel/debug", "fusectl": "/sys/fs/fuse/connections", "pstore": "/sys/fs/pstore", "bpf": "/sys/fs/bpf", "autofs": "/proc/sys/fs/binfmt_misc"} {
+		t.Run(fs, func(t *testing.T) {
+			source := fs
+			if fs == "autofs" {
+				source = "systemd-1"
+			}
+			extra := "40 18 0:33 / " + target + " rw - " + fs + " " + source + " rw\n"
+			if androidMountCoverage([]byte(androidTestMounts+extra), p) != nil {
+				t.Fatal("fixed pseudo mount refused")
+			}
+			for _, bad := range []string{strings.Replace(extra, target, "/arbitrary", 1), strings.Replace(extra, " / ", " /subtree ", 1), strings.Replace(extra, " "+source+" rw\n", " /dev/vdc rw\n", 1)} {
+				if androidMountCoverage([]byte(androidTestMounts+bad), p) == nil {
+					t.Fatal("foreign pseudo mount accepted")
+				}
+			}
+		})
 	}
 }

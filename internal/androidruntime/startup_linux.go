@@ -100,6 +100,19 @@ func (localRunner) VerifyStorage() error {
 	if e != nil || len(raw) > 65536 {
 		return ErrUnconfirmed
 	}
+	return VerifyStorageMounts(raw)
+}
+
+// VerifyStorageMounts binds these mountinfo bytes to actual block nodes and the
+// currently mounted root/data devices. It is shared by startup and readiness;
+// accepting the kernel's /dev/root label never substitutes for device identity.
+func VerifyStorageMounts(raw []byte) error {
+	resolved, e := filepath.EvalSymlinks("/data")
+	data, de := os.Stat("/data")
+	if e != nil || de != nil || resolved != "/data" || !data.IsDir() {
+		return ErrUnconfirmed
+	}
+	device := uint64(data.Sys().(*syscall.Stat_t).Dev)
 	root, e := os.Stat("/")
 	if e != nil {
 		return ErrUnconfirmed

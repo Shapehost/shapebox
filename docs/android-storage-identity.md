@@ -7,3 +7,26 @@ The fixed validator accepts either `/dev/vda` or `/dev/root` for the root ext4 m
 Actual run `android-persistent-1b0006d3fac5` reached healthy Docker startup but its Android startup service failed. Its final report records `passed=false`, readiness deadline expiry after 1024.646141 seconds, and `cleanup_verified=true`. The original failed disks remain retained beneath that report. Live read-only evidence showed `/dev/root / ext4`, which the former validator rejects. This correction does not turn that attempt into a pass; a fresh candidate and actual cold-reopen acceptance are required.
 
 Validation before publication: native `go test -race ./internal/androidruntime` passed (1.205s); Linux ARM64 static test compilation and `git diff --check` passed. Portable tests cover both accepted source spellings and wrong device numbers, foreign filesystem/source, subtree bind roots, missing/duplicate mounts and shared root/data. Linux-only tests additionally inspect real regular files, symlinks and (when root with CAP_MKNOD) block versus character devices, mismatched mounted identity and foreign node ownership. Actual Linux execution and fresh guest acceptance are separate pending gates.
+
+## Readiness observation uses the same storage identity
+
+The managed controller's readiness observer independently checked the root mount
+source and still required literal `/dev/vda` after the startup correction. The
+readiness path now requires `androidruntime.VerifyStorageMounts` on the same
+mountinfo bytes before it can credit storage. This shared verifier checks actual
+root/data filesystem device IDs against real, root-owned, non-symlink block
+nodes and exact ext4 mount identities. A missing verifier or rejected device
+identity keeps readiness at `storage`; a `/dev/root` label alone is insufficient.
+The declared profile remains `/dev/vda` and `/dev/vdb`.
+
+The observer also recognizes a fixed set of kernel pseudo-filesystem mounts at
+exact guest targets, without permitting those filesystems at arbitrary writable
+paths or treating a different disk as a covered writable layer. This preserves
+the existing refusal of foreign writable filesystems, nested Android/data mounts
+and overlay upper/work directories outside the fixed data disk.
+
+Native runtime/protocol race checks passed (1.209s and 1.205s). Linux/amd64 test
+compilation passed; actual Linux readiness regression and a fresh candidate boot
+remain pending. The earlier failed startup reports remain preserved. These source
+changes do not qualify cold Android startup, two/100-cycle persistence, or Android
+product APIs.
