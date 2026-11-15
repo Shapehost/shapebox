@@ -39,7 +39,7 @@
     "core/input/vkeys.js": "9a1ce4393e1aa4ace5dcdcf7e032f4a1c03a9cb964b4e0e7b7fcffd3a982eb84",
     "core/input/xtscancodes.js": "f0fc982627e1c02feaac1bd50d7fdd3bcbb05f0062b910d8002f47d1b08967a6",
     "core/ra2.js": "4aeffb60af9c163365170e2af392acb6f0a7c21a0cb6827f85dd776d33277bee",
-    "core/rfb.js": "c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564",
+    "core/rfb.js": "350b0ab402e1158bd8204b20335be13cc617b0aaf3f87c154adb15bc86ba1d0e",
     "core/util/browser.js": "592f56dc2195331c3b8329f8e51fa3a444a89ac85d5fa29e2364508aa9303df7",
     "core/util/cursor.js": "adabe605d73f38e5f29abd302489d4b9e98a9e495823a06a2edbe7f6744856fa",
     "core/util/element.js": "13845321fc5abccc1de25594082d8db15405af56c5f4fc32b3bdd0878bd891e3",
@@ -63,5 +63,13 @@
     "vendor/pako/lib/zlib/messages.js": "7860a8d3c873c28e4f5f92db9ca3e45006e21b084210d87b8b7775cddccf05ed",
     "vendor/pako/lib/zlib/trees.js": "ad9cb5245b9e39edd164234d6ca19febb9dba683f1f99a67af48d62931d91426",
     "vendor/pako/lib/zlib/zstream.js": "240917347c379b1ad33b8bf07cc6981557173bc3408f35e9875866a14b9967b2"
-  }
+  },
+  "local_patches": [
+    {
+      "file": "core/rfb.js",
+      "upstream_sha256": "c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564",
+      "patched_sha256": "350b0ab402e1158bd8204b20335be13cc617b0aaf3f87c154adb15bc86ba1d0e",
+      "description": "Emit completeframe only after a complete full-frame update has flushed while connected; enables session-bound native screenshot export."
+    }
+  ]
 }

@@ -29,13 +29,15 @@ type stream struct {
 	cancel         context.CancelFunc
 }
 type Bridge struct {
-	mu     sync.Mutex
-	ctx    context.Context
-	epochs EpochProvider
-	dial   func(context.Context) (net.Conn, error)
-	active *stream
-	seen   map[string]bool
-	closed bool
+	mu           sync.Mutex
+	ctx          context.Context
+	epochs       EpochProvider
+	dial         func(context.Context) (net.Conn, error)
+	policy       guestdesktop.Policy
+	dialIdentity func(context.Context, guestdesktop.Identity) (net.Conn, error)
+	active       *stream
+	seen         map[string]bool
+	closed       bool
 }
 
 // New requires epochs read from the actual boot and desktop supervisor. It
@@ -48,7 +50,7 @@ func New(ctx context.Context, epochs EpochProvider) (*Bridge, error) {
 	if e != nil || current.Validate() != nil {
 		return nil, ErrUnavailable
 	}
-	return &Bridge{ctx: ctx, epochs: epochs, seen: map[string]bool{}, dial: func(ctx context.Context) (net.Conn, error) {
+	return &Bridge{ctx: ctx, epochs: epochs, seen: map[string]bool{}, policy: guestdesktop.FixedPolicy(), dial: func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", "127.0.0.1:5901")
 	}}, nil
 }
@@ -57,6 +59,9 @@ func (b *Bridge) Discover(ctx context.Context, d guestdesktop.Discovery) (guestd
 	h, e := d.SHA256()
 	if e != nil {
 		return out, e
+	}
+	if d.Policy != b.policy {
+		return out, guestdesktop.ErrInvalid
 	}
 	b.mu.Lock()
 	closed := b.closed
@@ -83,7 +88,7 @@ func (b *Bridge) open(ctx context.Context, q guestdesktop.Open, client net.Conn,
 	defer client.Close()
 	now := time.Now()
 	deadline, valid := localLeaseDeadline(q.Request(), now)
-	if !valid {
+	if !valid || q.Identity.Policy != b.policy {
 		return guestdesktop.ErrInvalid
 	}
 	epochs, e := b.epochs(ctx)
@@ -126,7 +131,12 @@ func (b *Bridge) open(ctx context.Context, q guestdesktop.Open, client net.Conn,
 			<-callbackDone
 		}
 	}()
-	server, e := b.dial(run)
+	var server net.Conn
+	if b.dialIdentity != nil {
+		server, e = b.dialIdentity(run, q.Identity)
+	} else {
+		server, e = b.dial(run)
+	}
 	if e != nil {
 		return e
 	}

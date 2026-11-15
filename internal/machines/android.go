@@ -38,8 +38,7 @@ func (s *Store) AdmitAndroid(ctx context.Context, p auth.Principal, project, mac
 	return s.admitExec(ctx, p.User.ID, project, machine, key, ExecInput{TimeoutMS: 30000, MaxOutputBytes: guestexec.MaxOutputBytes}, &androidAdmission{Session: p.SessionID, Input: in})
 }
 func prepareAndroidCommand(ctx context.Context, tx *sql.Tx, actor string, a *androidAdmission, current Command, c *guestexec.Command) error {
-	var artifacts hostruntime.RuntimeArtifacts
-	if json.Unmarshal(current.Artifacts, &artifacts) != nil || current.Template.RuntimeProfile == nil || *current.Template.RuntimeProfile != hostruntime.AndroidRuntimeShape() || artifacts.Kernel != hostruntime.AndroidKernelSHA256 {
+	if !androidRuntime(current) {
 		return ErrConflict
 	}
 	q := androidops.Request{Version: 1, DeviceID: c.MachineID, Action: a.Input.Action, Binding: a.Input.Binding, Package: a.Input.Package}
@@ -109,4 +108,9 @@ func androidCommandAuthority(ctx context.Context, tx *sql.Tx, actor string, c gu
 		}
 	}
 	return nil
+}
+
+func androidRuntime(c Command) bool {
+	var a hostruntime.RuntimeArtifacts
+	return json.Unmarshal(c.Artifacts, &a) == nil && c.Template.RuntimeProfile != nil && *c.Template.RuntimeProfile == hostruntime.AndroidRuntimeShape() && a.Kernel == hostruntime.AndroidKernelSHA256
 }

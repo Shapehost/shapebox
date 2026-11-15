@@ -4,12 +4,14 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('./desktop_ui.js',import.meta.url),'utf8').replace(/^import .*;\n/,'').replace('export class DesktopUI','class DesktopUI');
 function harness(api){
- const elements=new Map(),sockets=[],rfbs=[];
- const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){}});return elements.get(id);};
+ const elements=new Map(),sockets=[],rfbs=[],downloads=[];
+ const document={createElement:tag=>tag==='canvas'?{width:0,height:0,getContext:()=>({drawImage(){}}),toBlob:cb=>cb({})}:{click(){downloads.push(this.download);}}};
+ const URL={createObjectURL:()=>'blob:test',revokeObjectURL(){}};
+ const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){},querySelector(){return {width:720,height:1280};}});return elements.get(id);};
  class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];sockets.push(this);}send(v){this.sent.push(v);}close(){this.closed=true;}}
  class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;this.socket.close();}}
- const window={};vm.runInNewContext(source,{window,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
- return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element};
+ const window={};vm.runInNewContext(source,{window,document,URL,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
+ return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element,downloads};
 }
 test('ticket is first socket message and never placed in URL; noVNC receives an existing channel',async()=>{
  const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});return path.endsWith('/tickets')?{ticket:'secret-ticket'}:{desktop:{id:'d'}};});
@@ -55,4 +57,14 @@ test('local disconnect preserves noVNC close delivery after a replacement connec
  await h.ui.connect();h.sockets[1].onopen();
  old.onclose();assert.equal(closeDelivered,true);assert.equal(timerPending,false);
  assert.equal(h.ui.socket,h.sockets[1]);assert.notEqual(h.sockets[1].closed,true);
+});
+
+test('native screenshot requires complete frame and clears on disconnect',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});await h.ui.connect();h.sockets[0].onopen();assert.equal(h.element('desktop-screenshot').disabled,true);
+ h.rfbs[0].events.completeframe({detail:{width:1280,height:800}});assert.equal(h.ui.frame,null);
+ h.rfbs[0].events.completeframe({detail:{width:720,height:1280}});assert.equal(h.element('desktop-screenshot').disabled,false);await h.ui.screenshot();assert.equal(h.downloads.length,1);assert.match(h.downloads[0],/^android-m-d-/);
+ h.ui.disconnect();assert.equal(h.ui.frame,null);assert.equal(h.element('desktop-screenshot').disabled,true);await h.ui.screenshot();assert.equal(h.downloads.length,1);
+});
+test('late screenshot encoding after revocation cannot download stale frame',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});await h.ui.connect();h.sockets[0].onopen();h.rfbs[0].events.completeframe({detail:{width:720,height:1280}});let complete;h.ui.frame.canvas.toBlob=cb=>{complete=cb};const exportPending=h.ui.screenshot();h.ui.disconnect();complete({});await exportPending;assert.equal(h.downloads.length,0);
 });

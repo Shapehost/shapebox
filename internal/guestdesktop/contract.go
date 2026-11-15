@@ -68,9 +68,10 @@ type Policy struct {
 	PixelFormat string `json:"pixel_format"`
 }
 
-func FixedPolicy() Policy { return Policy{PolicyID, Width, Height, PixelFormat} }
+func FixedPolicy() Policy   { return Policy{PolicyID, Width, Height, PixelFormat} }
+func AndroidPolicy() Policy { return Policy{"android-rfb3.8-raw-v1", 720, 1280, PixelFormat} }
 func (p Policy) Validate() error {
-	if p != FixedPolicy() {
+	if p != FixedPolicy() && p != AndroidPolicy() {
 		return ErrInvalid
 	}
 	return nil

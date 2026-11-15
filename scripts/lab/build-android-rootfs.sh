@@ -182,6 +182,27 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
+  cat > "$root/etc/systemd/system/agents-cloud-android-desktop.service" <<'UNIT'
+[Unit]
+Description=Agents Cloud bound native Android display
+After=agents-cloud-android.service agents-cloud-adb.service
+Requires=agents-cloud-android.service
+RequiresMountsFor=/data
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/guest-agent --android-desktop
+MemoryMax=256M
+TasksMax=32
+CPUQuota=100%
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=5
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+  ln -s ../agents-cloud-android-desktop.service "$root/etc/systemd/system/multi-user.target.wants/agents-cloud-android-desktop.service"
   mkdir -p "$data/runtime/adb"
   cat > "$root/etc/systemd/system/agents-cloud-android.service" <<'UNIT'
 [Unit]
@@ -206,7 +227,8 @@ UNIT
   cp "$root/etc/agents-cloud/android-profile.json" android-profile.json
   cp "$root/etc/systemd/system/agents-cloud-android.service" android-startup.service
   cp "$root/etc/systemd/system/agents-cloud-adb.service" android-adb.service
-  sha256sum android-profile.json android-startup.service android-adb.service > android-profile.sha256
+  cp "$root/etc/systemd/system/agents-cloud-android-desktop.service" android-desktop.service
+  sha256sum android-profile.json android-startup.service android-adb.service android-desktop.service > android-profile.sha256
 fi
 # Bounded volatile journal; no full disk through persistent logging.
 mkdir -p "$root/etc/systemd/journald.conf.d"
