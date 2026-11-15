@@ -20,6 +20,7 @@ func androidTestContainer(q AndroidObserveRequest, p AndroidProfile) androidCont
 	c.State.Running = true
 	c.State.Pid = 42
 	c.HostConfig.NetworkMode = "bridge"
+	c.HostConfig.Privileged = true
 	_ = json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.HostConfig.PortBindings)
 	_ = json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","RW":true}]`), &c.Mounts)
 	c.GraphDriver.Name = "overlay2"
@@ -240,5 +241,28 @@ func TestAndroidCapturedGuestMountCoverage(t *testing.T) {
 		if androidStorage(c, []byte(foreign), p, func([]byte) error { return nil }) == nil {
 			t.Fatal("foreign writable mount accepted")
 		}
+	}
+}
+
+func TestAndroidReadinessFixedPrivilegedSecurityOptions(t *testing.T) {
+	p, q := androidFixture()
+	c := androidTestContainer(q, p)
+	verify := func([]byte) error { return nil }
+	for _, options := range [][]string{nil, {"label=disable"}} {
+		c.HostConfig.SecurityOpt = options
+		if androidStorage(c, []byte(androidTestMounts), p, verify) != nil {
+			t.Fatal("fixed security profile refused")
+		}
+	}
+	for _, options := range [][]string{{"label=disable", "label=disable"}, {"label=disable", "seccomp=unconfined"}, {"apparmor=unconfined"}, {"label=type:foreign"}} {
+		c.HostConfig.SecurityOpt = options
+		if androidStorage(c, []byte(androidTestMounts), p, verify) == nil {
+			t.Fatal("foreign security profile accepted")
+		}
+	}
+	c.HostConfig.SecurityOpt = []string{"label=disable"}
+	c.HostConfig.Privileged = false
+	if androidStorage(c, []byte(androidTestMounts), p, verify) == nil {
+		t.Fatal("different privilege profile accepted")
 	}
 }
