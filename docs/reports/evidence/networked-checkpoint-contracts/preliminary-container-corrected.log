@@ -1,0 +1,97 @@
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel
+--- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel (0.00s)
+=== RUN   TestCheckpointNetworkProofExactBindings
+--- PASS: TestCheckpointNetworkProofExactBindings (0.00s)
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/none
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/closed
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/request
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ack
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ifindex
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/mixed-response
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/ack-fsync
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/activate
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/proof-fsync
+--- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/none (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/closed (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/request (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ack (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ifindex (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/mixed-response (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/ack-fsync (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/activate (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/proof-fsync (0.00s)
+=== RUN   TestCheckpointNetworkFreshSlotPreferencePreservesCapacity
+--- PASS: TestCheckpointNetworkFreshSlotPreferencePreservesCapacity (0.00s)
+=== RUN   TestRestoreNetworkClosedActivationAndCleanup
+--- PASS: TestRestoreNetworkClosedActivationAndCleanup (0.01s)
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/route
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/policy
+--- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/route (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/policy (0.00s)
+=== RUN   TestRestoreNetworkInterruptedActivationRequiresCleanup
+--- PASS: TestRestoreNetworkInterruptedActivationRequiresCleanup (0.00s)
+=== RUN   TestRestoreNetworkStageCleanupAndMalformedHistory
+--- PASS: TestRestoreNetworkStageCleanupAndMalformedHistory (0.00s)
+=== RUN   TestRestoreNetworkAmbiguousOpenedGateRequiresDrain
+--- PASS: TestRestoreNetworkAmbiguousOpenedGateRequiresDrain (0.00s)
+=== RUN   TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup
+--- PASS: TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup (0.00s)
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route
+--- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route (0.00s)
+=== RUN   TestPersistentNetworkUncertainClaimBlocksReuse
+--- PASS: TestPersistentNetworkUncertainClaimBlocksReuse (0.00s)
+=== RUN   TestPoolFingerprintBindsPolicyNotCounters
+--- PASS: TestPoolFingerprintBindsPolicyNotCounters (0.00s)
+=== RUN   TestPoolPolicyRetainsIsolationForEverySlot
+--- PASS: TestPoolPolicyRetainsIsolationForEverySlot (0.00s)
+=== RUN   TestPoolTransactionLockWaitsAndHonorsCancellation
+--- PASS: TestPoolTransactionLockWaitsAndHonorsCancellation (0.03s)
+=== RUN   TestPoolAmbiguousCreationNeverReleasesSlot
+--- PASS: TestPoolAmbiguousCreationNeverReleasesSlot (0.00s)
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index
+--- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices (0.00s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias (0.00s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index (0.00s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index (0.00s)
+=== RUN   TestPoolGatewayMACRequiresUniqueOwnedUnicastTap
+--- PASS: TestPoolGatewayMACRequiresUniqueOwnedUnicastTap (0.00s)
+=== RUN   TestPoolSpoofMACPinsGatewayAfterFinalLinkReset
+--- PASS: TestPoolSpoofMACPinsGatewayAfterFinalLinkReset (0.00s)
+=== RUN   TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput
+--- PASS: TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput (0.00s)
+PASS
