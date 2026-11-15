@@ -616,3 +616,7 @@ Validation: `go test -race` over execidentity, guestexec, executiongrant, hostru
 ### Recovery authority audit follow-up (2026-11-15)
 
 PR #177 (`62acb2d`) closes direct smoke/fence dispatch after durable reboot fencing. Root reviewed the code with no blockers; focused macOS tests and both native Linux ARM64 protected-registry tests passed. The earlier AMD64-emulated syscall failure remains separately preserved. See [evidence and scope](reboot-retirement-draft.md) and the [retained-root acceptance procedure](reboot-retirement-acceptance-plan.md). Core #166 remains draft and unaccepted; receipt #167 and crash/install #172 are merged into that core, not main. Storage collection and actual retained-root acceptance remain outstanding.
+
+### Prepared reboot inventory draft (2026-11-15)
+
+Measured retained inventory took 34.669 seconds, exceeding the old 30-second mutation grant. Draft `f3887cf` implements separate bounded read-only preparation with continuously held root/fleet/owner locks, then fresh short single-use mutation authority; explicit CLI `reboot-retire-prepared`, no fallback or migration. Portable race/transport/scope tests pass; native Linux and PostgreSQL actual execution are pending coordinator evidence. See [implementation and validation boundaries](reboot-prepared-inventory-implementation.md). Both retained roots remain outside agent mutation scope; no cleanup or retirement acceptance is claimed.
