@@ -55,6 +55,54 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 	if len(ids) == 0 {
 		return errors.Join(failures...)
 	}
+	// Large historical inboxes must not postpone current cleanup behind probes.
+	// The bounded CP hint is untrusted until matched to a durable local assignment;
+	// reconcileAssignment still obtains fresh stop/delete authority.
+	priorityDone := map[string]bool{}
+	if len(ids) > lifecycleBatchLimit {
+		c.mu.Lock()
+		var hints struct {
+			OperationIDs []string `json:"operation_ids"`
+		}
+		hintCtx, hintCancel := context.WithTimeout(ordinary, 10*time.Second)
+		hintErr := c.post(hintCtx, "/v1/nodes/commands/lifecycle-priority", map[string]string{"after": c.lifecyclePriorityCursor}, &hints, true)
+		hintCancel()
+		c.mu.Unlock()
+		if hintErr == nil && len(hints.OperationIDs) > lifecycleBatchLimit {
+			hintErr = errors.New("lifecycle priority exceeds bound")
+		}
+		seen := map[string]bool{}
+		if hintErr == nil {
+			for _, id := range hints.OperationIDs {
+				command, ok := commands[id]
+				receipt, received := receipts[id]
+				if !qualificationHex32.MatchString(id) || seen[id] || !ok || !received || !validCommandReceipt(receipt, command) {
+					hintErr = errors.New("invalid lifecycle priority assignment")
+					break
+				}
+				seen[id] = true
+			}
+		}
+		if hintErr != nil {
+			failures = append(failures, hintErr)
+		} else {
+			for _, id := range hints.OperationIDs {
+				if ordinary.Err() != nil {
+					break
+				}
+				c.mu.Lock()
+				c.lifecyclePriorityCursor = id
+				c.mu.Unlock()
+				priorityDone[id] = true
+				priorityCtx, priorityCancel := context.WithTimeout(ordinary, 10*time.Second)
+				err := c.reconcileAssignmentMode(priorityCtx, commands[id], true)
+				priorityCancel()
+				if err != nil {
+					failures = append(failures, fmt.Errorf("priority assignment %s: %w", id, err))
+				}
+			}
+		}
+	}
 	start := sort.SearchStrings(ids, cursor)
 	if start < len(ids) && ids[start] == cursor {
 		start++
@@ -75,6 +123,9 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 		c.mu.Lock()
 		c.lifecycleCursor = id
 		c.mu.Unlock()
+		if priorityDone[id] {
+			continue
+		}
 		if e = c.reconcileLifecycleAssignment(ordinary, commands[id]); e != nil {
 			failures = append(failures, fmt.Errorf("assignment %s: %w", id, e))
 		}
@@ -93,6 +144,9 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 func (c *Client) reconcileAssignment(ctx context.Context, command machines.Command) error {
+	return c.reconcileAssignmentMode(ctx, command, false)
+}
+func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.Command, cleanupOnly bool) error {
 	var desired machines.DesiredState
 	c.mu.Lock()
 	e := c.post(ctx, "/v1/nodes/commands/desired", map[string]string{"operation_id": command.OperationID, "command_sha256": command.SHA256()}, &desired, true)
@@ -102,6 +156,9 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 	}
 	if desired.OperationID != command.OperationID || desired.CommandSHA256 != command.SHA256() || desired.MachineID != command.MachineID || desired.AssignmentID != command.AssignmentID || desired.NodeID != command.NodeID || desired.DesiredRevision < 0 {
 		return errors.New("invalid desired assignment binding")
+	}
+	if cleanupOnly && desired.DesiredState != "stopped" && desired.DesiredState != "deleted" {
+		return nil
 	}
 	switch desired.DesiredState {
 	case "superseded":
