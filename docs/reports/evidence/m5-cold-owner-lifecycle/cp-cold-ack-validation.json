@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "commit": "8fa44d02ea9656956cb26f61adc4ffadb4889cc9",
+  "checks": [
+    {
+      "command": "go test -race ./internal/nodeclient -run 'TestCheckpointCold' -count=1",
+      "result": "passed",
+      "package_seconds": 16.324
+    },
+    {
+      "command": "go vet ./internal/nodeclient",
+      "result": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    }
+  ],
+  "scope": "Native HTTP fixture tests with production-shaped strict ACK envelopes; installed retry pending"
+}

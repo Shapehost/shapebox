@@ -1,6 +1,6 @@
-# Cold-owner lifecycle — validation in progress
+# Cold-owner lifecycle — bounded installed acceptance
 
-This increment follows merged PR #118 (`4342675`). It implements an ordinary restart and subsequent managed checkpoint lifecycle on the actual fresh cold owner after typed collection of the old source. Installed acceptance remains pending; M5 and the full M0–M7 goal remain in progress.
+This increment follows merged PR #118 (`4342675`). It implements an ordinary restart and subsequent managed checkpoint lifecycle on the actual fresh cold owner after typed collection of the old source. Fresh run `service-split-0518cbd1461e` passed in 522.331501s with normal cleanup at product `6148a20`. Independent post-run cleanup and parent preservation passed. M5 and the full M0–M7 goal remain in progress.
 
 The [contract](../checkpoint-cold-lifecycle.md) binds exact cold completion and source collection through a compact signed anchor. The helper independently resolves protected receipts and the collected graph. New generations and assignments retain the actual cold owner/profile; no fabricated warm predecessor or graceful-stop proof is introduced. Final checkpoint cleanup selects the current descendant graph rather than the retired original source.
 
@@ -78,3 +78,11 @@ Exact three-file fix `6148a2032aac6bd4a9046c82ec165fdf8881f5dc` passed source re
 Actual Linux passed hostruntime 19.977s (mixed provenance 18.11s, original collected case 0.81s, both-boot cases 0.01s), serviceinstall 1.048s, four-package vet and the 4/6/7/9 Python groups. All 1,222 source hashes and four binary pins were verified. Corrected vmctl then completed normal network recovery and separate teardown at **08:00:58.297554 UTC**, with all holds released before schema removal. The original failed `bdda2d…` result remains unchanged; [selected maintenance evidence](evidence/m5-cold-owner-lifecycle/failed-attempt-2-maintenance/index.json) preserves that distinction.
 
 Independent guest inspection at **08:01:15 UTC** found cleanup complete, local storage active and old quarantine preserved. Parent containers, services and firewall exactly matched this run's pre-fresh baseline (distinct from the earlier maintenance interval with an added unrelated service). A fresh full lifecycle run at `6148a20` is now underway; terminal acceptance remains pending.
+
+## Final fresh installed run
+
+`service-split-0518cbd1461e` **passed with normal cleanup** in **522.331501s**, source `6148a20`, with all 1,222 source hashes and four binary hashes unchanged before/after. Original result SHA-256 is `bd15ec19efcf09efc105dfb26cae51b9dc6e666650c0f8ea5969a08b3270d806` (221,841 bytes), archived byte-for-byte with its origin record.
+
+The run denied Start before source collection without allocation, then used the actual fresh cold owner for ordinary Start and two warm Suspend/Resume cycles. RAM process PID 635/start ticks 1247 and guest boot `2f3a1cf6-ffdf-44b7-babd-e3124e453978` persisted across both cycles; counters advanced and independent clock brackets passed. Disk markers and independent writable copies passed. All holds were released and both owner payload sets removed. Start server replay and checkpoint CLI admission-cache replay remain separately scoped; no live lost-response injection or corrupted-RAM recovery is claimed.
+
+Independent inspection at **08:10:34.333524 UTC** verified actual run/work/installation paths and account absent, forwarding zero and no owned namespaces, with local storage active and old quarantine preserved. Parent containers, services and firewall exactly matched the final-run baseline. Owned local PostgreSQL and private DB files were removed; all eight original Docker container ID/name pairs remained unchanged. See the [complete evidence index](evidence/m5-cold-owner-lifecycle/index.json). The first two failed results and their successful separate maintenance remain unchanged. Final runtime evidence is distinct from earlier source validation and the original `b83dfe2` ACK/certificate-recovery build: `6148a20` additionally contains the reviewed shutdown provenance correction.
