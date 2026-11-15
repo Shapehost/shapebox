@@ -88,11 +88,30 @@ def validate_browser_receipt(value,*,token,project,machine,apk_sha256):
     return value
 
 
-def browser_hold(work,origin,password,project,machine,config,progress,deadline,relay):
+def provision_test_identities(request,project):
+    """Real admin APIs provision extra identities; never seed authorization rows."""
+    result={}
+    for role in ('viewer','foreign_owner'):
+        email='android-'+role.replace('_','-')+'-'+secrets.token_hex(6)+'@example.test'
+        password=secrets.token_urlsafe(32)
+        code,receipt=request('/v1/admin/users',{'key':secrets.token_hex(16),'spec':{'email':email},'password':password})
+        user=receipt.get('user_id','')
+        if code!=200 or not isinstance(user,str) or not re.fullmatch('[0-9a-f]{32}',user):raise ValueError('Android test user provisioning unconfirmed; do not retry with another key')
+        result[role]={'email':email,'password':password,'user_id':user}
+    code,membership=request('/v1/admin/projects/'+project+'/members/'+result['viewer']['user_id'],{'key':secrets.token_hex(16),'spec':{'role':'viewer'}})
+    if code!=200 or membership.get('project_id')!=project or membership.get('user_id')!=result['viewer']['user_id'] or membership.get('role')!='viewer':raise ValueError('Android viewer membership unconfirmed')
+    code,foreign=request('/v1/admin/projects',{'key':secrets.token_hex(16),'spec':{'name':'Android isolated foreign project','owner_id':result['foreign_owner']['user_id']}})
+    foreign_project=foreign.get('project_id','')
+    if code!=200 or not isinstance(foreign_project,str) or not re.fullmatch('[0-9a-f]{32}',foreign_project) or foreign_project==project or foreign.get('user_id')!=result['foreign_owner']['user_id']:raise ValueError('Android foreign project unconfirmed')
+    result['foreign_owner']['project_id']=foreign_project
+    return result
+
+
+def browser_hold(work,origin,password,project,machine,config,progress,deadline,relay,test_identities):
     from browser_machine_fixture import _read_private,_write_private
     token=secrets.token_hex(16);connection=work/'android-api-browser-connection.json';done=work/'android-api-browser-done.json'
     if connection.exists() or done.exists():raise ValueError('Existing Android browser handoff')
-    _write_private(connection,dict(origin=origin,email='node-lab@example.test',password=password,project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,**relay))
+    _write_private(connection,dict(origin=origin,email='node-lab@example.test',password=password,project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,test_identities=test_identities,**relay))
     progress.update(stage='awaiting_android_browser',browser_receipt_pending=True)
     try:
         while time.monotonic()<min(deadline,progress['browser_deadline']):
@@ -137,6 +156,8 @@ def run(*,android_config,android_api_policy,work,fixture,provenance,request,orig
     contract=runtime_contract('/etc/agents-cloud-services/runtime-trust.json')
     check(envelope.get('version')==1 and envelope.get('policy')==android_api_policy and envelope.get('fleet')==contract['capacity'] and envelope.get('qualification_reserve')==contract['qualification_reserve'] and envelope.get('node_executable_sha256')==android_config['binary_sha256']['node-agent'],'Qualified Android resource envelope differs')
     code,projects=request('/v1/projects');check(code==200 and len(projects['projects'])==1,'Android test project unavailable');project=projects['projects'][0]['id']
+    test_identities=provision_test_identities(request,project)
+    progress['test_identity_provisioning']={role:{k:v for k,v in account.items() if k!='password'} for role,account in test_identities.items()}
     code,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(code==200,'Android artifact approval failed')
     check(request('/v1/node-capacities/'+node,dict(r['runtime_capacity'],maintenance=False,resource_policy_sha256=policy_digest(android_api_policy)))[0]==204,'Android capacity rejected')
     check(request('/v1/project-quotas/'+project,dict(r['project_quota'],pool='lab'))[0]==204,'Android quota rejected')
@@ -150,7 +171,7 @@ def run(*,android_config,android_api_policy,work,fixture,provenance,request,orig
     first=wait(lambda:state('running'),'Android API machine did not run');progress['first_generation']=first['generation']
     with browser_relay(origin,progress) as relay:
         progress['browser_deadline']=time.monotonic()+1200
-        browser_hold(work,origin,password,project,mid,android_config,progress,deadline,relay)
+        browser_hold(work,origin,password,project,mid,android_config,progress,deadline,relay,test_identities)
     check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Android API deletion rejected');wait(lambda:state('deleted'),'Android API machine not deleted')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'Android API reservation retained'; END IF; END $$")
     check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Android source image mutated')

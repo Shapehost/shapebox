@@ -85,11 +85,26 @@ class SingleAndroidAPIContracts(unittest.TestCase):
                 self.assertTrue(browser);deleted=True;return 202,{}
             self.fail('Unexpected API '+path)
         fixture=SimpleNamespace(profile={'rootfs':{'path':'root'},'data_disk':{'path':'data'}});progress={}
-        with patch.object(Path,'read_text',read),patch('linux_product_fixture.digest',side_effect=lambda path:path),patch('desktop_fixture.browser_relay',return_value=nullcontext({'relay_ip':'10.0.0.1','relay_port':443})),patch.object(a,'browser_hold',side_effect=lambda *args:browser.append(True)):
+        with patch.object(a,'provision_test_identities',return_value={'viewer':{'user_id':'v','password':'private'},'foreign_owner':{'user_id':'f','password':'private'}}),patch.object(Path,'read_text',read),patch('linux_product_fixture.digest',side_effect=lambda path:path),patch('desktop_fixture.browser_relay',return_value=nullcontext({'relay_ip':'10.0.0.1','relay_port':443})),patch.object(a,'browser_hold',side_effect=lambda *args:browser.append(True)):
             a.run(android_config={'binary_sha256':{'node-agent':'nsha'}},android_api_policy=policy,work=Path('/owned'),fixture=fixture,provenance={'root_sha256':'root','data_sha256':'data'},request=request,origin='https://localhost:443',password='fixture',sql=queries.append,progress=progress)
         self.assertTrue(progress['completed']);self.assertEqual(created,2);self.assertTrue(deleted);self.assertEqual(len(queries),1)
         self.assertEqual(next(body for path,body in calls if path.startswith('/v1/project-quotas/'))['machines'],1)
         self.assertIn('resource_policy_sha256',next(body for path,body in calls if path.startswith('/v1/node-capacities/')))
+
+    def test_extra_identities_use_normal_admin_provisioning(self):
+        calls=[];users=['a'*32,'b'*32]
+        def request(path,body):
+            calls.append((path,body))
+            if path=='/v1/admin/users':return 200,{'user_id':users.pop(0)}
+            if path.endswith('/members/'+'a'*32):return 200,{'project_id':'c'*32,'user_id':'a'*32,'role':'viewer'}
+            if path=='/v1/admin/projects':return 200,{'project_id':'d'*32,'user_id':'b'*32}
+            self.fail(path)
+        result=a.provision_test_identities(request,'c'*32)
+        self.assertEqual(len(calls),4);self.assertEqual(result['foreign_owner']['project_id'],'d'*32)
+        self.assertNotEqual(result['viewer']['password'],result['foreign_owner']['password'])
+        self.assertTrue(all(path.startswith('/v1/admin/') for path,body in calls))
+        for code in (403,409,503):
+            with self.assertRaises(ValueError):a.provision_test_identities(lambda *args:(code,{}),'c'*32)
 
     def receipt(self):
         return dict(receipt_id='token',project_id='project',machine_id='machine',checks={k:True for k in a.BROWSER_CHECKS},operation_ids={k:n*32 for k,n in zip(('describe','install','list','launch'),'1234')},transfer_id='5'*32,package='com.agentscloud.counter',installed_sha256='a'*64,binding=dict(version=2,guest_boot_id='11111111-1111-1111-1111-111111111111',agent_epoch='b'*32,profile_sha256=hashlib.sha256(canonical(PROFILE)).hexdigest(),container_id='c'*64,container_epoch='d'*64),screenshot=dict(width=720,height=1280,sha256='e'*64))
