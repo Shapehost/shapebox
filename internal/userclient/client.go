@@ -167,9 +167,14 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var result struct {
-			Error string `json:"error"`
+			Error           string `json:"error"`
+			AdmissionStatus string `json:"admission_status"`
+			Retryable       bool   `json:"retryable"`
 		}
-		json.Unmarshal(data, &result)
+		decodeErr := json.Unmarshal(data, &result)
+		if decodeErr == nil && response.StatusCode == 409 && retirementNonAdmission(data) {
+			return nil, nil, &AdmissionPendingError{}
+		}
 		if !codePattern.MatchString(result.Error) {
 			result.Error = "request_failed"
 		}
@@ -450,4 +455,44 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return nil, errors.New("response received but persistence failed; retry the same request name")
 	}
 	return data, nil
+}
+
+// AdmissionPendingError proves this lifecycle request was not admitted. The
+// durable request file and idempotency key remain unchanged for a bounded retry.
+type AdmissionPendingError struct{}
+
+func (*AdmissionPendingError) Error() string { return "exec_retirement_pending: not_admitted" }
+
+func retirementNonAdmission(data []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(data))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return false
+	}
+	fields := map[string]json.RawMessage{}
+	for d.More() {
+		token, err = d.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := token.(string)
+		if !ok || fields[key] != nil {
+			return false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return false
+		}
+		fields[key] = value
+	}
+	token, err = d.Token()
+	if err != nil || token != json.Delim('}') || len(fields) != 3 {
+		return false
+	}
+	if _, err = d.Token(); err != io.EOF {
+		return false
+	}
+	var code, status string
+	var retry bool
+	return json.Unmarshal(fields["error"], &code) == nil && code == "exec_retirement_pending" && json.Unmarshal(fields["admission_status"], &status) == nil && status == "not_admitted" && json.Unmarshal(fields["retryable"], &retry) == nil && retry
 }
