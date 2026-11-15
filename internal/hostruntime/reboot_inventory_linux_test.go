@@ -68,7 +68,7 @@ func inventoryFixture(t *testing.T) (RecoveryInventoryRequest, func(string, stri
 	digest := hex.EncodeToString(sum[:])
 	artifact := Artifact{Path: "/images/fixture", SHA256: digest}
 	shape := runtimeprofile.Legacy()
-	profile := Profile{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Workspace: root, UID: 61001, GID: 61001, Firecracker: artifact, Jailer: artifact, Kernel: artifact, RootFS: artifact, DataDisk: artifact}
+	profile := Profile{Initrd: &artifact, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Workspace: root, UID: 61001, GID: 61001, Firecracker: artifact, Jailer: artifact, Kernel: artifact, RootFS: artifact, DataDisk: artifact}
 	old, _ := fixedGeneration(context.Background(), profile)
 	obj := inventoryObject(t, root)
 	old.WorkspaceDevice = obj.Device
@@ -102,6 +102,23 @@ func inventoryFixture(t *testing.T) (RecoveryInventoryRequest, func(string, stri
 			if e := os.Chown(filepath.Join(jail, name), int(uid), int(uid)); e != nil {
 				t.Fatal(e)
 			}
+		}
+		for _, name := range []string{"firecracker", "jailer"} {
+			if e := os.WriteFile(filepath.Join(work, name), bytes, 0555); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e := os.WriteFile(filepath.Join(jail, "initrd"), bytes, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chown(filepath.Join(jail, "initrd"), int(uid), int(uid)); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(filepath.Join(jail, "vmlinux"), bytes, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chown(filepath.Join(jail, "vmlinux"), int(uid), int(uid)); e != nil {
+			t.Fatal(e)
 		}
 		if e := os.WriteFile(filepath.Join(jail, "firecracker"), bytes, 0555); e != nil {
 			t.Fatal(e)
@@ -144,7 +161,7 @@ func TestRebootInventoryReadsRealProtectedOldBootFiles(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if !graph.Valid() || len(graph.Owners) != 2 || len(graph.Nodes) != 17 {
+	if !graph.Valid() || len(graph.Owners) != 2 || len(graph.Nodes) != 25 {
 		t.Fatalf("incomplete graph: %d", len(graph.Nodes))
 	}
 	second, e := InspectRecoveryInventory(context.Background(), q)
@@ -165,7 +182,7 @@ func TestRebootInventoryReadsRealProtectedOldBootFiles(t *testing.T) {
 	}
 }
 func TestRebootInventoryRejectsChangedIdentityAndMissingClosure(t *testing.T) {
-	for _, failure := range []string{"missing-launch", "foreign-file", "symlink", "hardlink", "changed-root", "wrong-claim", "root-binding", "cancel"} {
+	for _, failure := range []string{"missing-launch", "foreign-file", "symlink", "hardlink", "changed-root", "wrong-claim", "root-binding", "pinned-jailer", "pinned-kernel", "pinned-initrd", "cancel"} {
 		t.Run(failure, func(t *testing.T) {
 			q, add := inventoryFixture(t)
 			id := strings.Repeat("a", 32)
@@ -188,6 +205,12 @@ func TestRebootInventoryRejectsChangedIdentityAndMissingClosure(t *testing.T) {
 				q.Owners[0].OwnerOperationID = strings.Repeat("b", 32)
 			case "root-binding":
 				inventoryJSON(t, q.FleetProfile.Workspace, "runtime-base-profile.json", workspaceProfileBinding{1, strings.Repeat("f", 64)})
+			case "pinned-jailer":
+				os.WriteFile(filepath.Join(base, "persistent-disks", id, "jailer"), []byte("changed"), 0555)
+			case "pinned-kernel":
+				os.WriteFile(filepath.Join(base, "persistent-disks", id, "jails/firecracker", id, "root/vmlinux"), []byte("changed"), 0600)
+			case "pinned-initrd":
+				os.Remove(filepath.Join(base, "persistent-disks", id, "jails/firecracker", id, "root/initrd"))
 			case "cancel":
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
@@ -217,6 +240,11 @@ func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	source.Source.ProfileSHA256 = sourcePrepared.ProfileSHA256
 	source.Source.StartCommandSHA256 = sourcePrepared.CommandSHA256
 	source.Source.FirecrackerSHA256 = q.FleetProfile.Firecracker.SHA256
+	source.Source.JailerSHA256 = q.FleetProfile.Jailer.SHA256
+	source.Source.KernelSHA256 = q.FleetProfile.Kernel.SHA256
+	source.Source.RootFSSHA256 = q.FleetProfile.RootFS.SHA256
+	source.Source.DataDiskSHA256 = q.FleetProfile.DataDisk.SHA256
+	source.Source.InitrdSHA256 = q.FleetProfile.Initrd.SHA256
 	source.Compatibility.HostBootID = q.OldGeneration.BootID
 	source.IssuedAt = sourcePrepared.PreparedAtUTC.Add(time.Second)
 	manifest.Source = source.ManifestSource()
@@ -249,6 +277,31 @@ func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	manifest.Artifacts.Data = payload(store+checkpoint.DataFileName, 4096, 0600)
 	manifest.Artifacts.Memory = payload(store+checkpoint.MemoryFileName, manifest.Resources.MemoryMiB<<20, 0600)
 	manifest.Artifacts.State = payload(store+checkpoint.StateFileName, 4096, 0600)
+	artifactRoot := filepath.Join(root, base, "checkpoint-artifacts")
+	inputs := filepath.Join(filepath.Dir(root), "publication-inputs")
+	if e := os.Rename(artifactRoot, inputs); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(artifactRoot, 0700); e != nil {
+		t.Fatal(e)
+	}
+	files := make([]*os.File, 4)
+	for i, name := range []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName} {
+		f, e := os.Open(filepath.Join(inputs, manifest.CheckpointID, name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		files[i] = f
+		defer f.Close()
+	}
+	publication, e := checkpoint.Open(artifactRoot)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = publication.Publish(context.Background(), manifest, checkpoint.Sources{Root: files[0], Data: files[1], Memory: files[2], State: files[3]}); e != nil {
+		t.Fatal(e)
+	}
+	publication.Close()
 	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(owner, source.Source.StartCommandSHA256, q.OldGeneration.BootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: manifest.CreatedAt.Add(time.Second)}
 	exit.Runtime.PID = 101
 	exit.Runtime.StartTicks = 1001
@@ -294,7 +347,6 @@ func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	}
 	resumeIdentity := resume.ResumeIdentity()
 	ownership := checkpoint.Ownership{Version: 1, CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 3, Phase: "resume_running", SourceExit: &exit, Resume: &resumeIdentity, Runtime: &runtime}
-	inventoryJSON(t, root, store+"manifest.json", manifest)
 	inventoryJSON(t, root, base+"checkpoint-artifacts/"+manifest.CheckpointID+".ownership.json", ownership)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
@@ -308,6 +360,34 @@ func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	}
 	if !graph.Valid() {
 		t.Fatal("invalid actual warm inventory")
+	}
+	provenancePath := filepath.Join(root, base, "checkpoint-artifacts", manifest.CheckpointID+".provenance.json")
+	provenance, e := os.ReadFile(provenancePath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var altered struct {
+		Version   int                             `json:"version"`
+		Manifest  checkpoint.Manifest             `json:"manifest"`
+		Directory checkpoint.PublicationObject    `json:"directory"`
+		Files     [5]checkpoint.PublicationObject `json:"files"`
+	}
+	if e = json.Unmarshal(provenance, &altered); e != nil {
+		t.Fatal(e)
+	}
+	altered.Directory.Inode++
+	changed, e := json.Marshal(altered)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(provenancePath, append(changed, '\n'), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {
+		t.Fatal("changed publication provenance accepted")
+	}
+	if e = os.WriteFile(provenancePath, provenance, 0600); e != nil {
+		t.Fatal(e)
 	}
 	os.Remove(filepath.Join(root, store, checkpoint.StateFileName))
 	if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {

@@ -460,6 +460,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				if !v.Valid() || v.ColdOrigin != nil || leaf != v.Source.SuspendOperationID+".suspend-intent.json" || v.Source.ProfileSHA256 != owner.ProfileSHA256 || v.Source.DiskOwnerOperationID != owner.OwnerOperationID || v.Source.NodeID != q.NodeID || v.Source.NodeGenerationSHA256 != q.OldGeneration.hash() || v.Source.ProjectID != owner.ProjectID || v.Source.MachineID != owner.MachineID || v.Compatibility.HostBootID != q.OldGeneration.BootID {
 					return inventoryFailure("suspend identity")
 				}
+				expectedInitrd := ""
+				if q.FleetProfile.Initrd != nil {
+					expectedInitrd = q.FleetProfile.Initrd.SHA256
+				}
+				if v.Source.FirecrackerSHA256 != q.FleetProfile.Firecracker.SHA256 || v.Source.JailerSHA256 != q.FleetProfile.Jailer.SHA256 || v.Source.KernelSHA256 != q.FleetProfile.Kernel.SHA256 || v.Source.RootFSSHA256 != q.FleetProfile.RootFS.SHA256 || v.Source.DataDiskSHA256 != q.FleetProfile.DataDisk.SHA256 || v.Source.InitrdSHA256 != expectedInitrd {
+					return inventoryFailure("source artifact pins")
+				}
 				suspends[v.Source.SuspendOperationID] = v
 			case strings.HasSuffix(leaf, ".suspended.json"):
 				var v SuspendResult
@@ -557,6 +564,24 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			f.used = true
 			f.node.Kind = "disk"
 			f.node.OwnerOperationID = owner.OwnerOperationID
+		}
+		for _, artifact := range []struct {
+			relative       string
+			pin            Artifact
+			mode, uid, gid uint32
+		}{
+			{runtime + "/firecracker", q.FleetProfile.Firecracker, 0555, 0, 0},
+			{runtime + "/jailer", q.FleetProfile.Jailer, 0555, 0, 0},
+			{jail + "/vmlinux", q.FleetProfile.Kernel, 0600, owner.RuntimeUID, owner.RuntimeGID},
+		} {
+			if e := s.pinnedArtifact(artifact.relative, owner.OwnerOperationID, artifact.pin, artifact.mode, artifact.uid, artifact.gid); e != nil {
+				return e
+			}
+		}
+		if q.FleetProfile.Initrd != nil {
+			if e := s.pinnedArtifact(jail+"/initrd", owner.OwnerOperationID, *q.FleetProfile.Initrd, 0600, owner.RuntimeUID, owner.RuntimeGID); e != nil {
+				return e
+			}
 		}
 		executable := s.files[jail+"/firecracker"]
 		if executable == nil || executable.used || (executable.node.UID != 0 && executable.node.UID != owner.RuntimeUID) || executable.node.Identity != launched[id].Executable || executable.node.ContentSHA256 != q.FleetProfile.Firecracker.SHA256 || executable.node.Mode&0111 == 0 {
@@ -688,6 +713,28 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			return inventoryFailure("manifest differs")
 		}
 		s.files[manifestPath].node.Manifest = &stored
+		provenancePath := base + "checkpoint-artifacts/" + m.CheckpointID + ".provenance.json"
+		provenance := s.files[provenancePath]
+		if provenance == nil {
+			return inventoryFailure("missing publication provenance")
+		}
+		var published [5]checkpoint.PublicationObject
+		for i, name := range []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName, "manifest.json"} {
+			file := s.files[base+"checkpoint-artifacts/"+m.CheckpointID+"/"+name]
+			if file == nil {
+				return inventoryFailure("publication file missing")
+			}
+			published[i] = inventoryPublicationObject(file.stat)
+		}
+		directory := s.dirs[base+"checkpoint-artifacts/"+m.CheckpointID]
+		observedDirectory := checkpoint.PublicationObject{Device: directory.Identity.Device, Inode: directory.Identity.Inode, Mode: unix.S_IFDIR | directory.Mode, UID: directory.UID, GID: directory.GID}
+		if e := checkpoint.ValidatePublicationSnapshot(provenance.raw, m, observedDirectory, published); e != nil {
+			return inventoryFailure("publication provenance differs")
+		}
+		if e := s.consume(provenancePath, "ownership", owner.OwnerOperationID, nil); e != nil {
+			return e
+		}
+
 		s.edge("manifest_parent", manifestPath, base+"persistent-checkpoints/"+id+".suspended.json")
 		var ownership checkpoint.Ownership
 		if e := s.consume(base+"checkpoint-artifacts/"+m.CheckpointID+".ownership.json", "ownership", owner.OwnerOperationID, &ownership); e != nil {
@@ -752,4 +799,18 @@ func inventoryRuntimeMatches(r checkpoint.RuntimeIdentity, p PersistentOwnership
 }
 func (s *recoveryInventorySnapshot) edge(kind, from, to string) {
 	s.edges = append(s.edges, RecoveryGraphEdge{Kind: kind, From: from, To: to})
+}
+
+func inventoryPublicationObject(st unix.Stat_t) checkpoint.PublicationObject {
+	return checkpoint.PublicationObject{Device: uint64(st.Dev), Inode: st.Ino, Bytes: st.Size, Mode: st.Mode, UID: st.Uid, GID: st.Gid, Links: uint64(st.Nlink)}
+}
+func (s *recoveryInventorySnapshot) pinnedArtifact(name, owner string, pin Artifact, mode, uid, gid uint32) error {
+	file := s.files[name]
+	if file == nil || file.used || file.node.Size <= 0 || file.node.ContentSHA256 != pin.SHA256 || file.node.Mode != mode || file.node.UID != uid || file.node.GID != gid {
+		return inventoryFailure("pinned runtime artifact differs")
+	}
+	file.used = true
+	file.node.Kind = "artifact"
+	file.node.OwnerOperationID = owner
+	return nil
 }
