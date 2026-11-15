@@ -2,9 +2,11 @@
 package androidops
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"io"
 	"regexp"
 )
 
@@ -117,7 +119,9 @@ func ValidActivity(component, p string) bool {
 }
 func DecodeResult(raw []byte, q Request, operation string) (Result, error) {
 	var r Result
-	if len(raw) > 16384 || json.Unmarshal(raw, &r) != nil || !r.ValidFor(q, operation) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if len(raw) > 16384 || decoder.Decode(&r) != nil || decoder.Decode(&struct{}{}) != io.EOF || !r.ValidFor(q, operation) {
 		return r, ErrInvalid
 	}
 	return r, nil
