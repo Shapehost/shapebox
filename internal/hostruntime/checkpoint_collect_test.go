@@ -47,6 +47,14 @@ func TestCheckpointCollectRequiresExactConsumedLineage(t *testing.T) {
 		t.Fatalf("invalid fixture target=%v resume=%v successor=%v collection=%v command=%v result=%v", c.Target.ValidFor(c.Target.Command), c.Resume.ValidFor(c.Resume.Command), c.Successor.ValidFor(c.Successor.Command), r.Collection.Valid(), c.Valid(), r.ValidFor(c))
 	}
 	for name, mutate := range map[string]func(*CheckpointCollectCommand){
+		"foreign project": func(c *CheckpointCollectCommand) {
+			c.Successor.Command.Source.ProjectID = "other"
+			c.Successor.Manifest.Source = c.Successor.Command.ManifestSource()
+		},
+		"changed artifact": func(c *CheckpointCollectCommand) {
+			c.Successor.Command.Source.KernelSHA256 = strings.Repeat("9", 64)
+			c.Successor.Manifest.Source = c.Successor.Command.ManifestSource()
+		},
 		"current checkpoint": func(c *CheckpointCollectCommand) { c.Target = c.Successor },
 		"foreign consumer":   func(c *CheckpointCollectCommand) { c.Successor.SourceExit.Runtime.PID++ },
 		"other owner":        func(c *CheckpointCollectCommand) { c.DiskOwnerOperationID = strings.Repeat("9", 32) },

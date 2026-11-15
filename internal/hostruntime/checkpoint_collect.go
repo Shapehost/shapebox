@@ -35,6 +35,9 @@ func (c CheckpointCollectCommand) Valid() bool {
 	if s.CheckpointID == t.CheckpointID || s.Source.MachineID != c.MachineID || s.Source.NodeID != c.NodeID || s.Source.DiskOwnerOperationID != c.DiskOwnerOperationID || s.Source.ProfileSHA256 != c.ProfileSHA256 || s.Source.NodeGenerationSHA256 != c.NodeGenerationSHA256 || s.Source.GuestBootID != t.Source.GuestBootID || s.Compatibility != t.Compatibility || s.Resources != t.Resources {
 		return false
 	}
+	if s.Source.ProjectID != t.Source.ProjectID || s.Source.NetworkMode != t.Source.NetworkMode || s.Source.ArtifactPolicyID != t.Source.ArtifactPolicyID || s.Source.RuntimeProfileSHA256 != t.Source.RuntimeProfileSHA256 || s.Source.KernelSHA256 != t.Source.KernelSHA256 || s.Source.RootFSSHA256 != t.Source.RootFSSHA256 || s.Source.DataDiskSHA256 != t.Source.DataDiskSHA256 || s.Source.InitrdSHA256 != t.Source.InitrdSHA256 || s.Source.FirecrackerSHA256 != t.Source.FirecrackerSHA256 || s.Source.JailerSHA256 != t.Source.JailerSHA256 {
+		return false
+	}
 	if s.Source.StartOperationID != r.Command.Identity.OperationID || s.Source.StartCommandSHA256 != r.Command.SHA256() || s.Source.Generation != r.Command.Identity.MachineGeneration || s.Source.AssignmentID != r.Command.Identity.AssignmentID || s.Source.AssignmentEpoch != r.Command.Identity.AssignmentEpoch {
 		return false
 	}
