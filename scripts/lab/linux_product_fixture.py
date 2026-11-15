@@ -319,10 +319,15 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
                 def checkpoint_peer_check(cycle, phase, current):
                     observed=verify_checkpoint_peer(workspace=fixture.profile["workspace"], machines=[current,peer_first], execute=execute)
                     return dict(cycle=cycle+1,phase=phase,**observed)
+                from checkpoint_network_config import construct_gate_observer
+                gate_observer=None
+                if checkpoint_network_config.get('closed_gate') is not None:
+                    gate_observer=construct_gate_observer(checkpoint_network_config,work=work,pool_root=fixture.profile['workspace'],
+                        progress=progress.setdefault('checkpoint_closed_gate',{}))
                 disk_strategy=cycle_strategy
                 cycle_strategy=NetworkCheckpointCycles(disk_cycles=disk_strategy,execute=execute,vmctl=vmctl,common=common,project=project,machine=mid,
                     binary=Path(vmctl).parent/'lab-network-io',credential_file=checkpoint_network_config['credential_file'],
-                    endpoint=checkpoint_network_config['endpoint'],run_id=checkpoint_network_config['run_id'],progress=progress.setdefault('checkpoint_network',{}),peer_check=checkpoint_peer_check)
+                    endpoint=checkpoint_network_config['endpoint'],run_id=checkpoint_network_config['run_id'],progress=progress.setdefault('checkpoint_network',{}),peer_check=checkpoint_peer_check,gate_observer=gate_observer)
                 cycle_strategy.collect_historical=disk_strategy.collect_historical
                 cycle_strategy.progress_path=work/'checkpoint-network-progress.json'
                 cycle_strategy.progress['disk_workload']=disk_strategy.progress
