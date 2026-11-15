@@ -21,6 +21,11 @@ def validate_boundary(current, checkpoint, durable):
     return runtime
 
 
+def validate_inbox(command, receipt, expected, digest):
+    check(command==expected and command.get('version')==5,'Durable resume command differs')
+    check(receipt.get('operation_id')==command['operation_id'] and receipt.get('assignment_id')==command['assignment_id'] and receipt.get('node_id')==command['node_id'] and receipt.get('command_sha256')==digest and receipt.get('scope')=='assignment_received' and receipt.get('executed') is False and bool(receipt.get('received_at')), 'Durable assignment receipt differs')
+
+
 def unit_state(unit="agents-cloud-helper.service"):
     keys=('MainPID','FragmentPath','DropInPaths','ActiveState','SubState','Restart','RestartUSec','NRestarts','KillMode')
     raw=subprocess.check_output(['systemctl','show',unit,*['--property='+k for k in keys]],text=True,timeout=5)
@@ -49,9 +54,10 @@ def interrupt(*, work, workspace, current, checkpoint, request, wait, state, end
     vmm=process_identity(runtime['pid']);check(vmm['start_ticks']==runtime['start_ticks'],'Current VMM incarnation differs')
     node_pid=int(subprocess.check_output(['systemctl','show','agents-cloud-node.service','--property=MainPID','--value'],text=True,timeout=5))
     node=validate_unit(unit_state('agents-cloud-node.service'),plan['node_unit'],plan['agent']['sha256'],'agents-cloud-node.service')
-    node_journal=Path('/var/lib/agents-cloud/service-agent/checkpoints')/('resume-'+runtime['command_sha256']+'.json')
-    journal_before=read_private(node_journal,uid=61002)
-    check(journal_before.get('completed') is True and journal_before.get('resume_result')==durable,'Node lacks completed durable resume receipt')
+    inbox=Path('/var/lib/agents-cloud/service-agent/command-inbox')
+    command_path=inbox/(op+'.command.json');receipt_path=inbox/(op+'.receipt.json')
+    command_before=read_private(command_path,uid=61002);receipt_before=read_private(receipt_path,uid=61002)
+    validate_inbox(command_before,receipt_before,checkpoint['resume_command'],runtime['command_sha256'])
     check(hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'),'Exact process signaling unavailable')
     progress.update(completed=False,stage='killing_owned_helper',helper_before=helper,vmm_before=vmm,node_before=node,resume_receipt=durable,peer_policy='verified then normally stopped and deleted before helper loss')
     fd=os.pidfd_open(helper['pid'])
@@ -75,7 +81,7 @@ def interrupt(*, work, workspace, current, checkpoint, request, wait, state, end
         return identity if identity!=node else None
     node_after=wait(node_restarted,'Dependent node did not restart',seconds=60)
     check(exited(node),'Original dependent node remains alive')
-    check(read_private(node_journal,uid=61002)==journal_before,'Node restart changed durable resume journal')
+    check(read_private(command_path,uid=61002)==command_before and read_private(receipt_path,uid=61002)==receipt_before,'Node restart changed durable resume inbox')
     recovered=wait(lambda: state('recovery_required'),'Normal node did not classify dead resume',seconds=120)
     check(recovered['current_operation_id']==op and recovered['generation']==current['generation'] and recovered['desired_state']=='running','Recovery changed runtime generation or desired intent')
     for action in ('stop','suspend','resume','start'):

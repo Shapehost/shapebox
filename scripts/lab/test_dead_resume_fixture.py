@@ -1,6 +1,6 @@
 import copy
 import unittest
-from dead_resume_fixture import validate_boundary
+from dead_resume_fixture import validate_boundary, validate_inbox
 from test_checkpoint_ack_fixture import ArgumentTests
 
 
@@ -12,6 +12,13 @@ class DeadResumeFixtureTests(unittest.TestCase):
         for extra in ('--checkpoint-file-io','--preview-idle','--idle-wake','--checkpoint-resume-ack','--file-stream','--helper-crash-recovery'):
             with self.subTest(extra=extra),self.assertRaises(SystemExit):p.invoke(flags+[extra])
         with self.assertRaises(SystemExit):p.invoke(['--checkpoint-dead-resume'])
+
+    def test_durable_inbox_binds_assignment_without_compacted_work_record(self):
+        command={'version':5,'operation_id':'a'*32,'assignment_id':'b'*32,'node_id':'c'*32}
+        receipt={'operation_id':'a'*32,'assignment_id':'b'*32,'node_id':'c'*32,'command_sha256':'d'*64,'scope':'assignment_received','executed':False,'received_at':'2026-11-15T00:00:00Z'}
+        validate_inbox(command,receipt,copy.deepcopy(command),'d'*64)
+        for change in ({'executed':True},{'scope':'runtime_started'},{'assignment_id':'e'*32},{'command_sha256':'f'*64},{'received_at':''}):
+            with self.subTest(change=change),self.assertRaises(RuntimeError):validate_inbox(command,dict(receipt,**change),command,'d'*64)
 
     def test_fault_requires_current_durable_completed_resume(self):
         current={'current_operation_id':'a'*32,'generation':3}
