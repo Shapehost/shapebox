@@ -53,7 +53,7 @@ class NetworkFixtureTests(unittest.TestCase):
         old = dict(slot=1, guest_cidr='10.252.0.6/30', gateway='10.252.0.5', mac='06:00:fc:00:01:02', gateway_mac='02:00:00:00:00:01')
         target = dict(slot=2, guest_cidr='10.252.0.10/30', gateway='10.252.0.9', mac='06:00:fc:00:02:02', gateway_mac='02:00:00:00:00:02')
         source = dict(network=dict(config=old, rebind_sequence=0, agent_epoch='a'*32, ifindex=2), source=dict(guest_boot_id='boot'))
-        stage = dict(operation_id='b'*32, claim_sha256='c'*64, config=target.copy(), gateway_mac=target['gateway_mac'])
+        stage = dict(operation_id='b'*32, claim_sha256='c'*64, config=dict(target, guest_ip='10.252.0.10', dns_server='1.1.1.1', tap_name='tap0'), gateway_mac=target['gateway_mac'])
         request = dict(source_config=old, target_config=target, generation=1, guest_boot_id='boot', agent_epoch='a'*32,
                        claim_sha256='c'*64, resume_operation_id='b'*32, resume_command_sha256='d'*64)
         ack = dict(guest_boot_id='boot', agent_epoch='a'*32, generation=1,

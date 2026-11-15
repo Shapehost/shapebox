@@ -103,6 +103,9 @@ def validate_network_restore(source, receipt):
           'Restore did not bind a changed network slot and gateway MAC')
     check(request.get('claim_sha256') == stage.get('claim_sha256') and
           all((stage.get('config') or {}).get(k) == config.get(k) for k in ('guest_cidr', 'gateway', 'mac')) and
+          (stage.get('config') or {}).get('guest_ip') == f"10.252.0.{config['slot'] * 4 + 2}" and
+          (stage.get('config') or {}).get('dns_server') == '1.1.1.1' and
+          (stage.get('config') or {}).get('tap_name') == 'tap0' and
           stage.get('gateway_mac') == config.get('gateway_mac') and
           request.get('resume_operation_id') == stage.get('operation_id') and
           request.get('resume_command_sha256') == status.get('command_sha256') and
