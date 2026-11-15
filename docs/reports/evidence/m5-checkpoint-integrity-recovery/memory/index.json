@@ -1,0 +1,45 @@
+{
+  "scope": "Byte-exact bounded installed memory case; state case pending.",
+  "files": [
+    {
+      "path": "guest-after-memory.json",
+      "bytes": 812,
+      "sha256": "dced551509f68925192d324934e3292ac501f6d2089fa7d0f0089d5f21a7eb1c"
+    },
+    {
+      "path": "guest-exec-pid.json",
+      "bytes": 76,
+      "sha256": "488e68d5d684ec9bd0811bbd35cdddfef4c558378aa2510c3a6e3e08f1301212"
+    },
+    {
+      "path": "parent-after-memory.json",
+      "bytes": 2423,
+      "sha256": "3644515e6f126ba4f5fe9161a5d3d23a5c84eb697f660a02fa8563c1e7f63fb0"
+    },
+    {
+      "path": "parent-memory-comparison.json",
+      "bytes": 72,
+      "sha256": "3c8b07023a8481ff63be8fa46be46fd2a894db92c5b43a44b4a26adb983bcfaa"
+    },
+    {
+      "path": "runtime-result-origin.json",
+      "bytes": 186,
+      "sha256": "b329b20f0fc35f88e98b1fb7258ff899d65710116ae3dd360ea5c91fb8f6b988"
+    },
+    {
+      "path": "runtime-result.json",
+      "bytes": 140045,
+      "sha256": "8c5b8a4f768455a2d2d6aa1ca63cc18b79403e750b841827d11f2d0dad27d9b4"
+    },
+    {
+      "path": "vertical-runtime-command.sh",
+      "bytes": 1694,
+      "sha256": "2c7f7dc2d9cca1d55d7a937101eb7114755b027753598b99aead304da989985f"
+    },
+    {
+      "path": "vertical-runtime-validation.log",
+      "bytes": 200,
+      "sha256": "708a3e0a1bae3ccbe4ff7d337be62fcb75cdc58efa4127aa9541f6a3e98a5e61"
+    }
+  ]
+}

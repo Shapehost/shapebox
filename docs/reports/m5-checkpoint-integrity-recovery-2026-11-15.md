@@ -1,6 +1,6 @@
 # Pre-warm checkpoint integrity recovery — validation in progress
 
-This increment follows merged PR #119. The full path is corruption before attempted warm restore, strict Resume refusal before claim, signed integrity diagnosis, explicit abort, acknowledged disk-only cold boot and typed damaged-artifact collection. No installed acceptance is established yet; full M5 remains in progress. See the [contract](../checkpoint-integrity-recovery.md).
+This increment follows merged PR #119. The full path is corruption before attempted warm restore, strict Resume refusal before claim, signed integrity diagnosis, explicit abort, acknowledged disk-only cold boot and typed damaged-artifact collection. The installed memory case passed; the independent state case remains pending. Full M5 remains in progress. See the [contract](../checkpoint-integrity-recovery.md).
 
 ## Source and validation boundaries
 
@@ -35,3 +35,9 @@ Final binary SHA-256 pins:
 - vmctl: `f3c890ee326b9b8d85f8f1486a348e320672bbc7d74e5f6c487a960a289b7ed6`.
 
 Guest preflight was clean at **08:33:43 UTC**. The first installed memory-corruption case is now running. Memory and state cases require separate terminal results and independent cleanup; neither is credited yet. The initial failed combined Linux run remains retained separately from this corrected pass.
+
+## Installed memory case — bounded acceptance
+
+`service-split-92a9911d9afa` at `cef1bf7` passed in **310.679968s** with normal cleanup. All 1,230 source hashes and four binary pins matched before/after. The original result SHA-256 is `8c5b8a4f768455a2d2d6aa1ca63cc18b79403e750b841827d11f2d0dad27d9b4`, archived byte-for-byte in the [memory evidence index](evidence/m5-checkpoint-integrity-recovery/memory/index.json). It contains original-inode fault evidence and exact typed damaged collection.
+
+Independent inspection at **08:40:18.664020 UTC** verified actual run paths and account absent, forwarding zero, no owned namespaces, local storage active and old quarantine preserved. Parent containers, services and firewall matched exactly. This accepts the memory-artifact case only. A separate fresh state-artifact run is now executing; its outcome is pending. Initial Linux fixture failure and test-only source equivalence remain distinct.
