@@ -20,19 +20,23 @@ import (
 	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"golang.org/x/sys/unix"
 )
 
 type report struct {
-	Version       int    `json:"version"`
-	Scope         string `json:"scope"`
-	Status        string `json:"status"`
-	RequestSHA256 string `json:"request_sha256,omitempty"`
-	GraphSHA256   string `json:"graph_sha256,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	Path          string `json:"path,omitempty"`
-	Nodes         int    `json:"nodes,omitempty"`
-	Owners        int    `json:"owners,omitempty"`
+	Version                    int    `json:"version"`
+	Scope                      string `json:"scope"`
+	Status                     string `json:"status"`
+	RequestSHA256              string `json:"request_sha256,omitempty"`
+	RegistrationSHA256         string `json:"registration_sha256,omitempty"`
+	RegistrationArtifactSHA256 string `json:"registration_artifact_sha256,omitempty"`
+	GraphArtifactSHA256        string `json:"graph_artifact_sha256,omitempty"`
+	GraphSHA256                string `json:"graph_sha256,omitempty"`
+	Reason                     string `json:"reason,omitempty"`
+	Path                       string `json:"path,omitempty"`
+	Nodes                      int    `json:"nodes,omitempty"`
+	Owners                     int    `json:"owners,omitempty"`
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
@@ -44,6 +48,11 @@ func run(args []string, out io.Writer) int {
 	fs.SetOutput(io.Discard)
 	input := fs.String("request", "", "protected request JSON")
 	pin := fs.String("request-sha256", "", "exact request SHA256")
+	registrationOutput := fs.String("registration-output", "", "exclusive private admin registration input")
+	currentFile := fs.String("current-observation", "", "protected original-node helper observation")
+	currentPin := fs.String("current-observation-sha256", "", "exact observation bytes SHA256")
+	registrationID := fs.String("registration-id", "", "stable registration identity")
+	graphOutput := fs.String("graph-output", "", "exclusive protected canonical graph artifact")
 	deadline := fs.Duration("deadline", 120*time.Second, "bounded inspection deadline")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *deadline < time.Second || *deadline > 10*time.Minute || len(*pin) != 64 || strings.ToLower(*pin) != *pin {
 		r.Reason = "invalid_arguments"
@@ -100,6 +109,48 @@ func run(args []string, out io.Writer) int {
 				r.Reason = "inventory_refused"
 			}
 			return code
+		}
+		if *registrationOutput != "" {
+			currentRaw, e := readRequest(*currentFile)
+			if e != nil {
+				r.Reason = "unsafe_current_observation"
+				return code
+			}
+			pin := sha256.Sum256(currentRaw)
+			var current hostruntime.GenerationObservation
+			if hex.EncodeToString(pin[:]) != *currentPin || strictJSON(currentRaw, &current) != nil || !current.Valid() {
+				r.Reason = "invalid_current_observation"
+				return code
+			}
+			now := time.Now().UTC()
+			registration := hostruntime.RecoveryRootRegistration{Version: result.graph.Version, GenerationWorkspaceRole: result.graph.GenerationWorkspaceRole, RegistrationID: *registrationID, NodeID: q.NodeID, OldGeneration: q.OldGeneration, CurrentGeneration: current.Generation, CurrentGenerationSHA256: current.SHA256, Root: q.Root, RootDescriptorSHA256: q.Root.SHA256(), GraphSHA256: result.graph.SHA256(), IssuedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+			oldRaw, _ := json.Marshal(q.OldGeneration)
+			oldHash := sha256.Sum256(oldRaw)
+			registration.OldGenerationSHA256 = hex.EncodeToString(oldHash[:])
+			if !registration.ValidFor(result.graph) {
+				r.Reason = "invalid_registration_binding"
+				return code
+			}
+			raw, e := json.Marshal(machines.RebootRegistration{Registration: registration, Graph: result.graph})
+			if e != nil || writeGraphArtifact(*registrationOutput, q.FleetProfile.Workspace, raw) != nil {
+				r.Reason = "registration_export_refused"
+				return code
+			}
+			hash := sha256.Sum256(raw)
+			r.RegistrationArtifactSHA256 = hex.EncodeToString(hash[:])
+			r.RegistrationSHA256 = registration.SHA256()
+		} else if *currentFile != "" || *currentPin != "" || *registrationID != "" {
+			r.Reason = "invalid_registration_arguments"
+			return code
+		}
+		if *graphOutput != "" {
+			raw, e := json.Marshal(result.graph)
+			if e != nil || writeGraphArtifact(*graphOutput, q.FleetProfile.Workspace, raw) != nil {
+				r.Reason = "graph_export_refused"
+				return code
+			}
+			hash := sha256.Sum256(raw)
+			r.GraphArtifactSHA256 = hex.EncodeToString(hash[:])
 		}
 		r.Status = "observed"
 		r.GraphSHA256 = result.graph.SHA256()

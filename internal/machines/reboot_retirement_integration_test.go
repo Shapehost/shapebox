@@ -1,0 +1,154 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+func rebootTestHash(v any) string {
+	raw, _ := json.Marshal(v)
+	h := sha256.Sum256(raw)
+	return hex.EncodeToString(h[:])
+}
+func rebootCPFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, RebootRegistration) {
+	t.Helper()
+	s, db, ctx, policy := admissionFixture(t)
+	artifacts := hostruntime.RuntimeArtifacts{Architecture: "amd64", Helper: strings.Repeat("1", 64), Firecracker: strings.Repeat("2", 64), Jailer: strings.Repeat("3", 64), Kernel: strings.Repeat("4", 64), RootFS: strings.Repeat("5", 64), DataDisk: strings.Repeat("6", 64)}
+	art := func(hash string) hostruntime.Artifact {
+		return hostruntime.Artifact{Path: "/images/" + hash, SHA256: hash}
+	}
+	profile := hostruntime.Profile{Version: 1, Workspace: "/retained/runtime", UID: 61001, GID: 61001, Firecracker: art(artifacts.Firecracker), Jailer: art(artifacts.Jailer), Kernel: art(artifacts.Kernel), RootFS: art(artifacts.RootFS), DataDisk: art(artifacts.DataDisk)}
+	old := hostruntime.HostGeneration{Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdee", MachineIDHash: strings.Repeat("a", 64), Architecture: "amd64", Kernel: "6.8", CPUIdentitySHA256: strings.Repeat("b", 64), HelperSHA256: artifacts.Helper, ProfileSHA256: rebootTestHash(profile), WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 3, Artifacts: &artifacts, PreflightPolicySHA256: strings.Repeat("f", 64)}
+	oldRaw, _ := json.Marshal(old)
+	oldHash := rebootTestHash(old)
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=jsonb_set(receipt,'{host_generation}',$2::jsonb) WHERE node_id='node-a'`, oldHash, string(oldRaw)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, oldHash); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES($1,'reboot')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'operator','operator')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigureQuota(ctx, "admin", execProject, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	template := admissionTemplate(t, s, ctx, policy)
+	cert := deliveryCert(t, db, ctx, "node-a")
+	key, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s = NewStoreWithSigner(db, signer)
+	c := execStoreMachine(t, s, ctx, cert, template, "initial")
+	root := hostruntime.RecoveryRootDescriptor{Version: 1, AllowedParent: hostruntime.RecoveryRootComponent{Path: "/retained", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 1}, Mode: 0700}, Components: []hostruntime.RecoveryRootComponent{{Path: profile.Workspace, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 2}, Mode: 0700}}, FilesystemType: 3}
+	derived := profile
+	derived.Workspace = profile.Workspace + "/fleet/" + c.OperationID
+	derived.UID = 65536
+	derived.GID = 65536
+	derived.PersistentNetworkMode = "isolated_no_nic"
+	owner := hostruntime.RecoveryOwnerProfile{Directory: hostruntime.RecoveryRootComponent{Path: derived.Workspace, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 4}, Mode: 0700}, OwnerOperationID: c.OperationID, ProjectID: execProject, MachineID: c.MachineID, RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: rebootTestHash(derived), RouteSHA256: strings.Repeat("a", 64)}
+	route := hostruntime.RecoveryFleetRoute{Version: 1, Owner: c.OperationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: rebootTestHash(profile), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic"}
+	graph := hostruntime.RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: rebootTestHash(profile), FleetProfile: profile, FleetLimits: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}, FleetDirectory: hostruntime.RecoveryRootComponent{Path: profile.Workspace + "/fleet", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 3}, Mode: 0700}, Owners: []hostruntime.RecoveryOwnerProfile{owner}, Nodes: []hostruntime.RecoveryGraphNode{{Kind: "fleet", OwnerOperationID: c.OperationID, Route: &route, Path: "fleet/" + c.OperationID + ".json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 5}, Mode: 0600, Links: 1, Size: 300, ContentSHA256: owner.RouteSHA256}}, Edges: []hostruntime.RecoveryGraphEdge{}}
+	current := old
+	current.BootID = "11234567-89ab-cdef-0123-456789abcdef"
+	current.WorkspaceInode = 10
+	now := time.Now().UTC()
+	registration := hostruntime.RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: c.NodeID, OldGeneration: old, CurrentGeneration: current, OldGenerationSHA256: oldHash, CurrentGenerationSHA256: rebootTestHash(current), Root: root, RootDescriptorSHA256: root.SHA256(), GraphSHA256: graph.SHA256(), IssuedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	if !registration.ValidFor(graph) {
+		t.Fatal("invalid reboot registration fixture")
+	}
+	return s, db, ctx, cert, c, RebootRegistration{Registration: registration, Graph: graph}
+}
+func TestRebootRetirementRegistrationFenceComputeOnly(t *testing.T) {
+	s, db, ctx, cert, start, input := rebootCPFixture(t)
+	if e := s.RegisterRebootRoot(ctx, "operator", input); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("project operator registered node root", e)
+	}
+	if e := s.RegisterRebootRoot(ctx, "admin", input); e != nil {
+		t.Fatal("register", e)
+	}
+	if _, e := s.AdmitRebootRetirement(ctx, "operator", execProject, start.MachineID, input.Registration.RegistrationID, "retire", true); !errors.Is(e, ErrConflict) {
+		t.Fatal("unconfirmed root admitted", e)
+	}
+	r := input.Registration
+	observed := hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: r.CurrentGeneration, SHA256: r.CurrentGenerationSHA256}
+	if e := s.ConfirmRebootRoot(ctx, cert, r.RegistrationID, r.SHA256(), observed); e != nil {
+		t.Fatal("confirm", e)
+	}
+	command, e := s.AdmitRebootRetirement(ctx, "operator", execProject, start.MachineID, r.RegistrationID, "retire", true)
+	if e != nil {
+		t.Fatal("fence", e)
+	}
+	replay, e := s.AdmitRebootRetirement(ctx, "operator", execProject, start.MachineID, r.RegistrationID, "retire", true)
+	if e != nil || replay.SHA256For(input.Graph) != command.SHA256For(input.Graph) {
+		t.Fatal("unstable admission", e)
+	}
+	if _, e := s.AuthorizeStart(ctx, cert, start.OperationID, start.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("ordinary grant after fence", e)
+	}
+	if _, _, e := s.AdmitExec(ctx, "operator", execProject, start.MachineID, "post-fence", execInput()); e == nil {
+		t.Fatal("exec admitted")
+	}
+	authority, e := s.AuthorizeRebootRetirement(ctx, cert, command.OperationID)
+	if e != nil || authority.Command.SHA256For(authority.Graph) != command.SHA256For(input.Graph) {
+		t.Fatal("authorize", e)
+	}
+	var before []byte
+	if e = db.QueryRowContext(ctx, `SELECT to_jsonb(r)::text FROM machine_reservations r WHERE machine_id=$1`, start.MachineID).Scan(&before); e != nil {
+		t.Fatal(e)
+	}
+	result := hostruntime.RebootRetirementResult{Version: command.Version, CommandSHA256: command.SHA256For(input.Graph), RetirementJournalSHA256: strings.Repeat("c", 64), CurrentGeneration: r.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
+	wrong := result
+	wrong.CommandSHA256 = strings.Repeat("0", 64)
+	if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, wrong); !errors.Is(e, ErrConflict) {
+		t.Fatal("foreign receipt", e)
+	}
+	if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, result); e != nil {
+		t.Fatal("complete", e)
+	}
+	if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, result); e != nil {
+		t.Fatal("exact replay", e)
+	}
+	var compute, logical, disk bool
+	var stored []byte
+	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL,released_at IS NOT NULL,disk_released_at IS NOT NULL,reboot_compute_release_receipt FROM machine_reservations WHERE machine_id=$1`, start.MachineID).Scan(&compute, &logical, &disk, &stored); e != nil {
+		t.Fatal(e)
+	}
+	if !compute || logical || disk || len(stored) == 0 {
+		t.Fatal("wrong reservation delta")
+	}
+	var after []byte
+	if e = db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'compute_released_at'-'reboot_compute_release_receipt')::text FROM machine_reservations r WHERE machine_id=$1`, start.MachineID).Scan(&after); e != nil {
+		t.Fatal(e)
+	}
+	var original, current map[string]any
+	if json.Unmarshal(before, &original) != nil || json.Unmarshal(after, &current) != nil {
+		t.Fatal("reservation JSON")
+	}
+	delete(original, "compute_released_at")
+	delete(original, "reboot_compute_release_receipt")
+	if rebootTestHash(original) != rebootTestHash(current) {
+		t.Fatal("noncompute reservation changed")
+	}
+}

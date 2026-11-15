@@ -150,6 +150,14 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	}
 	seen := map[string]bool{}
 	for machine := range machines {
+		var unsupported bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE source_machine_id=$1 AND state<>'deleted') OR EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))`, machine).Scan(&unsupported); e != nil {
+			return empty, e
+		}
+		if unsupported {
+			return empty, ErrConflict
+		}
+
 		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id`, machine)
 		if e != nil {
 			return empty, e

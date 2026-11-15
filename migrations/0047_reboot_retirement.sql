@@ -41,7 +41,10 @@ ALTER TABLE machine_reservations ADD CHECK(reboot_compute_release_receipt IS NUL
 CREATE FUNCTION reject_reboot_fenced_machine_write() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE machine text;
 BEGIN
- IF TG_TABLE_NAME='machines' THEN machine:=NEW.id; ELSE machine:=NEW.machine_id; END IF;
+ IF TG_TABLE_NAME='machines' THEN machine:=NEW.id;
+ ELSIF TG_TABLE_NAME='disk_snapshots' THEN machine:=NEW.source_machine_id;
+ ELSIF TG_TABLE_NAME IN('snapshot_operations','snapshot_publications') THEN SELECT source_machine_id INTO STRICT machine FROM disk_snapshots WHERE id=NEW.snapshot_id;
+ ELSE machine:=NEW.machine_id; END IF;
  PERFORM id FROM machines WHERE id=machine FOR SHARE;
  IF EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=machine) THEN
   RAISE EXCEPTION 'machine reboot recovery fenced' USING ERRCODE='23514',CONSTRAINT='machine_reboot_recovery_fence';
@@ -55,3 +58,12 @@ CREATE TRIGGER reboot_fence_stops BEFORE INSERT OR UPDATE ON machine_stops FOR E
 CREATE TRIGGER reboot_fence_deletions BEFORE INSERT OR UPDATE ON machine_deletions FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
 CREATE TRIGGER reboot_fence_execs BEFORE INSERT OR UPDATE ON machine_execs FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
 CREATE TRIGGER reboot_fence_files BEFORE INSERT OR UPDATE ON machine_files FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_file_transfers BEFORE INSERT OR UPDATE ON file_transfers FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_desktop_sessions BEFORE INSERT OR UPDATE ON desktop_sessions FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_preview_routes BEFORE INSERT OR UPDATE ON preview_routes FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_terminal_sessions BEFORE INSERT OR UPDATE ON terminal_sessions FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_machine_checkpoint_cold_recoveries BEFORE INSERT OR UPDATE ON machine_checkpoint_cold_recoveries FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_disk_snapshots BEFORE INSERT OR UPDATE ON disk_snapshots FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_snapshot_operations BEFORE INSERT OR UPDATE ON snapshot_operations FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_snapshot_publications BEFORE INSERT OR UPDATE ON snapshot_publications FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_exec_helper_retirements BEFORE INSERT OR UPDATE ON exec_helper_retirements FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();

@@ -31,7 +31,7 @@ func main() {
 	}
 }
 func run(args []string) error {
-	if len(args) > 0 && (args[0] == "reboot-confirm" || args[0] == "reboot-retire") {
+	if len(args) > 0 && (args[0] == "reboot-confirm" || args[0] == "reboot-retire" || args[0] == "reboot-observe") {
 		return rebootRecoveryCommand(args, os.Stdout)
 	}
 	if len(args) > 0 && (args[0] == "certificate-recovery-prepare" || args[0] == "certificate-recovery-redeem") {

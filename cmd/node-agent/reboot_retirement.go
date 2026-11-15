@@ -35,6 +35,16 @@ func rebootRecoveryCommand(args []string, out io.Writer) error {
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	if args[0] == "reboot-observe" {
+		if *operation != "" || *registration != "" || *hash != "" {
+			return errors.New("observation takes only config")
+		}
+		generation, e := localhelper.Generation(ctx, cfg.HelperSocket)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(generation)
+	}
 	if args[0] == "reboot-confirm" {
 		if *registration == "" || *hash == "" || *operation != "" {
 			return errors.New("confirmation requires exact registration and hash")
