@@ -1,6 +1,6 @@
 # Abandoned cold preparation disposal
 
-Status: implementation in progress after merged PR #116. Shared command/result and grant tests pass natively; integrated PostgreSQL, Linux filesystem and installed acceptance are pending. This is a prerequisite within M5-03, not completion of M5.
+Status: implementation in progress after merged PR #116. Shared command/result and grant tests pass natively. CP/worker commit `9447e61` and host/helper commit `3a81b18` (product `d0186d58`) have been reviewed with no remaining blocking findings. Root-only filesystem execution and installed acceptance remain pending; native skips and Linux cross-compilation are not runtime qualification. This is a prerequisite within M5-03, not completion of M5.
 
 An explicit disposal names the exact immutable cold recovery command and a distinct disposal operation. A dedicated short-lived signed grant authorizes the mutation. It does not synthesize a stopped process or an ordinary runtime deletion receipt. The result binds the cold command hash, durable fence hash, optional allocated target profile, verified absence of launch, payload removal and persisted completion time. `ColdCommandSHA256` does not assert that a source claim file existed: a valid disposal can fence a cold command before its first claim.
 
