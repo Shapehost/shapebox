@@ -79,3 +79,20 @@ Local evidence is under
 cleanup; `linux-root.log` records the five passing tests. This proves the isolated
 Linux filesystem contract only, not live helper rollout, CP/node integration or
 microVM/network acceptance.
+
+Independent review of the foundation identified two durability defects: replay
+could acknowledge a renamed state without retrying a failed directory fsync, and
+an existing empty state directory could be interpreted as a fresh floor. Both
+were fixed and independently reviewed at
+`33509cc3b4f75665a0c067c5386bbdc97749cf59`, with no remaining blocking findings.
+Retirement directory inventory is also bounded.
+
+Root then executed all seven selected Linux ARM64 tests at that revision,
+including injected post-rename fsync failure/replay and missing-state refusal.
+All passed; the 1,088-execution test again took 0.16 seconds. Binary SHA-256 was
+`63566918982326ad44b1691388bda8a5e282ca74420911be5dada760877eb01e`.
+Final evidence is in
+`~/.local/share/agents-cloud-helper-retirement-33509cc-40lzmloy/result.json` and
+`linux-root.log`. Existing containers were preserved and the owned test removed.
+The earlier evidence remains retained; neither run constitutes live integration
+acceptance.
