@@ -191,6 +191,9 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var z CheckpointCleanupResult
+	if e := execRetirementLifecycleFence(m.p.Workspace); e != nil {
+		return z, e
+	}
 	if !c.Valid() {
 		return z, ErrInvalid
 	}

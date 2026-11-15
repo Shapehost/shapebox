@@ -22,8 +22,8 @@ def count_intents(directory, *, uid=0):
     count=0
     with os.scandir(directory) as entries:
         for index,entry in enumerate(entries):
-            if index>=LIMIT*3:raise RuntimeError('Helper exec inventory exceeds bound')
-            match=re.fullmatch(r'([0-9a-f]{32})\.(intent|result|expired)\.json',entry.name)
+            if index>=LIMIT*4:raise RuntimeError('Helper exec inventory exceeds bound')
+            match=re.fullmatch(r'([0-9a-f]{32})\.(intent|result|expired|terminal)\.json',entry.name)
             if not match or entry.is_symlink():raise RuntimeError('Unexpected helper exec journal entry')
             if match[2]!='intent':continue
             fd=os.open(entry.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -34,7 +34,7 @@ def count_intents(directory, *, uid=0):
                 raw=os.read(fd,4097)
                 if len(raw)!=metadata.st_size:raise RuntimeError('Helper exec intent changed')
                 value=json.loads(raw)
-                if value.get('version')!=1 or value.get('exec_id')!=match[1] or not re.fullmatch('[0-9a-f]{64}',value.get('command_sha256','')):
+                if value.get('version') not in (1,2) or value.get('exec_id')!=match[1] or not re.fullmatch('[0-9a-f]{64}',value.get('command_sha256','')):
                     raise RuntimeError('Unbound helper exec intent')
                 count+=1
             finally:os.close(fd)

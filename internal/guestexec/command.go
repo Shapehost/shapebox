@@ -120,16 +120,17 @@ func (c Command) ValidateAt(now time.Time) error {
 }
 
 type Result struct {
-	Version       int    `json:"version"`
-	ExecID        string `json:"exec_id"`
-	CommandSHA256 string `json:"command_sha256"`
-	Status        string `json:"status"`
-	ExitCode      *int   `json:"exit_code,omitempty"`
-	TimedOut      bool   `json:"timed_out"`
-	Canceled      bool   `json:"canceled"`
-	Stdout        []byte `json:"stdout,omitempty"`
-	Stderr        []byte `json:"stderr,omitempty"`
-	Truncated     bool   `json:"truncated"`
+	RetirementVersion int    `json:"retirement_version,omitempty"`
+	Version           int    `json:"version"`
+	ExecID            string `json:"exec_id"`
+	CommandSHA256     string `json:"command_sha256"`
+	Status            string `json:"status"`
+	ExitCode          *int   `json:"exit_code,omitempty"`
+	TimedOut          bool   `json:"timed_out"`
+	Canceled          bool   `json:"canceled"`
+	Stdout            []byte `json:"stdout,omitempty"`
+	Stderr            []byte `json:"stderr,omitempty"`
+	Truncated         bool   `json:"truncated"`
 	// StartedAt records the durable attempt, not proof that a process ran.
 	StartedAt   time.Time `json:"started_at"`
 	CompletedAt time.Time `json:"completed_at"`
@@ -137,6 +138,9 @@ type Result struct {
 }
 
 func (r Result) ValidateFor(c Command) error {
+	if r.RetirementVersion != 0 && (r.RetirementVersion != 1 || c.RequestWindowUnix == 0 || r.Status != "completed") {
+		return ErrInvalid
+	}
 	hash, e := c.SHA256()
 	if e != nil {
 		return e
