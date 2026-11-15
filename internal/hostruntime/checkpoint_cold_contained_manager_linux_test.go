@@ -239,3 +239,34 @@ func TestColdContainedRemovalReplaysMissingExecutable(t *testing.T) {
 		t.Fatal("owned payload retained", e)
 	}
 }
+
+func TestColdContainedExecutableMetadataAndContent(t *testing.T) {
+	for _, kind := range []string{"runtime-owner", "foreign-group", "writable", "changed-content"} {
+		t.Run(kind, func(t *testing.T) {
+			_, c, p, prepared, _ := coldContainedFixture(t)
+			path := filepath.Join(p.Workspace, "persistent-disks", prepared.OperationID, "jails", "firecracker", prepared.OperationID, "root", "firecracker")
+			switch kind {
+			case "runtime-owner":
+				if e := os.Chown(path, int(prepared.RuntimeUID), int(prepared.RuntimeGID)); e != nil {
+					t.Fatal(e)
+				}
+			case "foreign-group":
+				if e := os.Chown(path, 0, int(prepared.RuntimeGID)+1); e != nil {
+					t.Fatal(e)
+				}
+			case "writable":
+				if e := os.Chmod(path, 0700); e != nil {
+					t.Fatal(e)
+				}
+			case "changed-content":
+				if e := os.WriteFile(path, []byte("changed binary"), 0500); e != nil {
+					t.Fatal(e)
+				}
+			}
+			e := inspectColdContainedFiles(p, c, prepared)
+			if (e == nil) != (kind == "runtime-owner") {
+				t.Fatal("executable admission", kind, e)
+			}
+		})
+	}
+}

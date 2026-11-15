@@ -138,7 +138,7 @@ func coldOwnedPlanValid(plan coldLaunchRemovalPlan, cold CheckpointColdRecoveryC
 				return false
 			}
 		} else if l == nil && x.Path == jail+"/firecracker" {
-			if x.SHA256 != cold.Abort.Command.Resume.Manifest.Source.FirecrackerSHA256 {
+			if (x.Mode != unix.S_IFREG|0500 && x.Mode != unix.S_IFREG|0555) || x.SHA256 != cold.Abort.Command.Resume.Manifest.Source.FirecrackerSHA256 {
 				return false
 			}
 		} else if x.SHA256 != "" {
@@ -260,7 +260,7 @@ func removeColdOwnedFiles(ctx context.Context, p Profile, cold CheckpointColdRec
 		e = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		current := coldLaunchEntry(x.Path, st)
 		if e == nil && x.SHA256 != "" {
-			current.SHA256, e = coldLaunchBinaryDigest(fd, name, current)
+			current.SHA256, e = coldLaunchPinnedDigest(fd, name, current)
 		}
 		if e == nil && current != x {
 			e = ErrRecoveryRequired
@@ -357,6 +357,15 @@ func coldLaunchBinaryDigest(parent int, name string, expected coldLaunchRemovalE
 	if (name != "firecracker" && name != "jailer") || expected.Size < 1 || expected.Size > 128<<20 || expected.Mode != unix.S_IFREG|0555 || expected.UID != 0 || expected.GID != 0 {
 		return "", ErrRecoveryRequired
 	}
+	return coldLaunchPinnedDigest(parent, name, expected)
+}
+
+// Hash the exact inventoried inode. Ownership and mode admission belongs to the
+// finite-layout validator; the jailer executable is not a top-level artifact.
+func coldLaunchPinnedDigest(parent int, name string, expected coldLaunchRemovalEntry) (string, error) {
+	if expected.Size < 1 || expected.Size > 128<<20 || expected.Mode&unix.S_IFMT != unix.S_IFREG {
+		return "", ErrRecoveryRequired
+	}
 	fd, e := unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if e != nil {
 		return "", e
@@ -399,7 +408,7 @@ func hashContainedExecutable(work int, id string, entries []coldLaunchRemovalEnt
 			if e != nil {
 				return e
 			}
-			digest, e := coldLaunchBinaryDigest(parent, "firecracker", entries[i])
+			digest, e := coldLaunchPinnedDigest(parent, "firecracker", entries[i])
 			unix.Close(parent)
 			if e != nil {
 				return e
