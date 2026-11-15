@@ -18,10 +18,13 @@ class ColdLifecycle(ColdRecovery):
     def before_source_collection(self, *, request, state, endpoint, mid, roots, sql):
         before = state('stopped')
         owners = sorted(p.name for p in roots.iterdir())
+        allocation_query = "SELECT json_build_array((SELECT count(*) FROM operations WHERE action='machine.start'),(SELECT count(*) FROM machine_incarnations WHERE machine_id='" + mid + "'))"
+        allocations = sql(allocation_query).strip()
         check(request(endpoint + '/' + mid + '/start', {'key': secrets.token_hex(16)})[0] == 409, 'Cold restart accepted uncollected source debt')
         after = state('stopped')
         check(after and all(before[k] == after[k] for k in ('generation', 'assignment_id', 'current_operation_id', 'desired_state', 'observed_state')) and owners == sorted(p.name for p in roots.iterdir()), 'Rejected cold restart changed machine or owners')
         sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id='" + mid + "' AND source_disk_released_at IS NULL AND source_cleanup_receipt IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NOT NULL) THEN RAISE EXCEPTION 'rejected restart changed debt'; END IF; END $$")
+        check(sql(allocation_query).strip() == allocations, 'Rejected cold restart allocated an operation or incarnation')
         self.progress['uncollected_source_restart_denied'] = True
 
     def finish_current_owner(self, *, execute, request, wait, state, endpoint, mid, project, vmctl, common, sql, target_workspace, cold_command, cold_receipt, markers, cold_boot, source_cleanup):
