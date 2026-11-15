@@ -1,5 +1,5 @@
 {
-  "scope": "Failed diagnostic and separate maintenance; continuous run aborted after29 verified cycles and manually quarantined with holds retained; no100cycle or normalcleanup acceptance",
+  "scope": "Failed diagnostic and separate maintenance; first continuous run aborted after 29 verified cycles, fresh no-kvmapf run failed after 77/100; holds retained and no 100-cycle or normal-cleanup acceptance",
   "files": {
     "diagnostic-result.json": {
       "sha256": "68257ab568bf1da756b9a7df419ce260b65f6f9058c7bd5685b40465d9a52724",
@@ -80,6 +80,10 @@
     "continuous-post-maintenance-curated.json": {
       "sha256": "92cde34026846567d62094b16ed2616496cafd6b29f0c560a57b1e9e60b91d3f",
       "bytes": 3233
+    },
+    "no-kvmapf-terminal-failure.json": {
+      "sha256": "d757d6cc055cd7c6c7642c8b01d5de6963a5188f80edfdae6408782e8981e85b",
+      "bytes": 1294
     }
   }
 }
