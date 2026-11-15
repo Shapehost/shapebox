@@ -7,7 +7,7 @@ class WitnessGateTests(unittest.TestCase):
     def fixture(self):
         base=datetime.datetime(2026,11,15,tzinfo=datetime.timezone.utc)
         stamp=lambda value:(base+datetime.timedelta(seconds=value)).isoformat()
-        gate=dict(operation_id='b'*32,local_gate_verified=True,held_start_utc=stamp(1),held_end_utc=stamp(3),released_utc=stamp(3.1))
+        gate=dict(operation_id='b'*32,run_id='a'*32,helper_detached=True,local_gate_verified=True,held_start_utc=stamp(1),held_end_utc=stamp(3),released_utc=stamp(3.1))
         rows=[dict(version=1,run_id='a'*32,sequence=7 if i<=31 else 8,observed_utc=stamp(i/10),monotonic_ns=i*100000000+1) for i in range(40)]
         return gate,rows
     def test_covered_hold_and_progress(self):
@@ -38,6 +38,6 @@ class WitnessGateTests(unittest.TestCase):
         self.assertEqual(stable_clock_bounds((0,.1),(.05,.2)),(0,.2))
         with self.assertRaises(ValueError):stable_clock_bounds((0,.1),(.2,.3))
     def test_missing_or_foreign_local_gate_is_not_external_acceptance(self):
-        for change in ({'local_gate_verified':False},{'operation_id':'c'*32}):
+        for change in ({'local_gate_verified':False},{'operation_id':'c'*32},{'run_id':'d'*32},{'helper_detached':False}):
             gate,rows=self.fixture();gate.update(change)
             with self.assertRaises(ValueError):validate_gate(rows,gate,run_id='a'*32,operation_id='b'*32,witness_offset=(0,0),lab_offset=(0,0))

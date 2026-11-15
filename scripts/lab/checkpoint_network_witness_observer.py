@@ -87,6 +87,7 @@ def validate_gate(samples, gate, *, run_id, operation_id, witness_offset, lab_of
             raise ValueError(message)
     require(re.fullmatch('[0-9a-f]{32}', run_id) is not None, 'Invalid witness run')
     require(re.fullmatch('[0-9a-f]{32}', operation_id) is not None and gate.get('operation_id') == operation_id and
+            gate.get('run_id') == run_id and gate.get('helper_detached') is True and
             gate.get('local_gate_verified') is True, 'Missing exact local gate proof')
     for bounds in (witness_offset, lab_offset):
         require(len(bounds) == 2 and bounds[0] <= bounds[1] and bounds[1]-bounds[0] <= .5,
