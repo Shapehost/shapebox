@@ -26,11 +26,12 @@ func rebootFixture() (RecoveryGraph, RebootRetirementCommand, RebootRetirementRe
 	derived.UID = 65536
 	derived.GID = 65536
 	derived.PersistentNetworkMode = "isolated_no_nic"
-	graph.Owners = []RecoveryOwnerProfile{{OwnerOperationID: strings.Repeat("a", 32), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(derived), RouteSHA256: strings.Repeat("a", 64)}}
+	graph.Owners = []RecoveryOwnerProfile{{ProjectID: strings.Repeat("d", 32), MachineID: strings.Repeat("f", 32), OwnerOperationID: strings.Repeat("a", 32), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(derived), RouteSHA256: strings.Repeat("a", 64)}}
 	graph.Nodes = append([]RecoveryGraphNode{{Kind: "fleet", OwnerOperationID: strings.Repeat("a", 32), Path: "fleet/" + strings.Repeat("a", 32) + ".json", Identity: ObjectIdentity{1, 4}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, graph.Nodes...)
+	graph.Nodes[0].Route = &RecoveryFleetRoute{Version: 1, Owner: graph.Owners[0].OwnerOperationID, OperationID: graph.Owners[0].OwnerOperationID, CommandSHA256: strings.Repeat("a", 64), ProfileSHA256: graph.OldProfileSHA256, RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic"}
 	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
-	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: strings.Repeat("c", 32), ProjectID: strings.Repeat("d", 32), OldGeneration: old, CurrentGeneration: current, OldGenerationSHA256: old.hash(), CurrentGenerationSHA256: current.hash(), Root: root, RootDescriptorSHA256: root.SHA256(), GraphSHA256: graph.SHA256(), IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
-	command := RebootRetirementCommand{Version: 1, OperationID: strings.Repeat("e", 32), MachineID: strings.Repeat("f", 32), Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: at, ProcessStateLossAcknowledged: true}
+	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: strings.Repeat("c", 32), OldGeneration: old, CurrentGeneration: current, OldGenerationSHA256: old.hash(), CurrentGenerationSHA256: current.hash(), Root: root, RootDescriptorSHA256: root.SHA256(), GraphSHA256: graph.SHA256(), IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
+	command := RebootRetirementCommand{ProjectID: strings.Repeat("d", 32), SelectedOwnerIDs: []string{strings.Repeat("a", 32)}, SelectedOperationIDs: []string{strings.Repeat("a", 32)}, Version: 1, OperationID: strings.Repeat("e", 32), MachineID: strings.Repeat("f", 32), Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: at, ProcessStateLossAcknowledged: true}
 	result := RebootRetirementResult{Version: 1, CommandSHA256: command.SHA256For(graph), RetirementJournalSHA256: strings.Repeat("c", 64), CurrentGeneration: current, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: at.Add(time.Second)}
 	return graph, command, result
 }
@@ -61,13 +62,17 @@ func TestRebootRetirementCanonicalRoundTrip(t *testing.T) {
 }
 func TestRebootGraphRefusesMalformedInventory(t *testing.T) {
 	cases := map[string]func(*RecoveryGraph){
-		"traversal":         func(g *RecoveryGraph) { g.Nodes[0].Path = "../foreign" },
-		"noncanonical path": func(g *RecoveryGraph) { g.Nodes[0].Path = "a/../record" },
-		"unknown kind":      func(g *RecoveryGraph) { g.Nodes[0].Kind = "other" },
-		"hard link":         func(g *RecoveryGraph) { g.Nodes[0].Links = 2 },
-		"writable":          func(g *RecoveryGraph) { g.Nodes[0].Mode = 0666 },
-		"missing digest":    func(g *RecoveryGraph) { g.Nodes[0].ContentSHA256 = "" },
-		"duplicate":         func(g *RecoveryGraph) { g.Nodes = append(g.Nodes, g.Nodes[0]) },
+		"route owner":        func(g *RecoveryGraph) { g.Nodes[0].Route.Owner = strings.Repeat("b", 32) },
+		"route path":         func(g *RecoveryGraph) { g.Nodes[0].Route.OperationID = strings.Repeat("9", 32) },
+		"route base profile": func(g *RecoveryGraph) { g.Nodes[0].Route.ProfileSHA256 = g.Owners[0].ProfileSHA256 },
+		"route uid":          func(g *RecoveryGraph) { g.Nodes[0].Route.RuntimeUID++ },
+		"traversal":          func(g *RecoveryGraph) { g.Nodes[0].Path = "../foreign" },
+		"noncanonical path":  func(g *RecoveryGraph) { g.Nodes[0].Path = "a/../record" },
+		"unknown kind":       func(g *RecoveryGraph) { g.Nodes[0].Kind = "other" },
+		"hard link":          func(g *RecoveryGraph) { g.Nodes[0].Links = 2 },
+		"writable":           func(g *RecoveryGraph) { g.Nodes[0].Mode = 0666 },
+		"missing digest":     func(g *RecoveryGraph) { g.Nodes[0].ContentSHA256 = "" },
+		"duplicate":          func(g *RecoveryGraph) { g.Nodes = append(g.Nodes, g.Nodes[0]) },
 		"inode alias": func(g *RecoveryGraph) {
 			n := g.Nodes[0]
 			n.Path = "ownership/second.json"
@@ -145,7 +150,7 @@ func TestRebootManifestUsesExistingCheckpointValidation(t *testing.T) {
 	_, m, _ := checkpointCommandFixture()
 	m.Source.ProfileSHA256 = g.Owners[0].ProfileSHA256
 	m.Source.NodeID = "lab-node"
-	m.Source.ProjectID = c.Registration.ProjectID
+	m.Source.ProjectID = c.ProjectID
 	m.Source.MachineID = c.MachineID
 	m.Compatibility.HostBootID = c.Registration.OldGeneration.BootID
 	g.Nodes[1].Kind = "manifest"
@@ -217,13 +222,19 @@ func TestRebootGraphBindsMultipleDerivedFleetOwners(t *testing.T) {
 	route.Path = "fleet/" + second.OwnerOperationID + ".json"
 	route.Identity.Inode = 5
 	route.ContentSHA256 = second.RouteSHA256
+	copiedRoute := *route.Route
+	route.Route = &copiedRoute
+	route.Route.Owner = second.OwnerOperationID
+	route.Route.OperationID = second.OwnerOperationID
+	route.Route.RuntimeUID = second.RuntimeUID
+	route.Route.RuntimeGID = second.RuntimeGID
 	g.Nodes = append(g.Nodes, route)
 	for i, owner := range g.Owners {
 		_, m, _ := checkpointCommandFixture()
 		m.Source.ProfileSHA256 = owner.ProfileSHA256
 		m.Source.DiskOwnerOperationID = owner.OwnerOperationID
 		m.Source.NodeID = c.Registration.NodeID
-		m.Source.ProjectID = c.Registration.ProjectID
+		m.Source.ProjectID = c.ProjectID
 		m.Source.MachineID = c.MachineID
 		m.Compatibility.HostBootID = c.Registration.OldGeneration.BootID
 		g.Nodes = append(g.Nodes, RecoveryGraphNode{Kind: "manifest", OwnerOperationID: owner.OwnerOperationID, Path: "fleet/" + owner.OwnerOperationID + "/checkpoint-artifacts/manifest.json", Identity: ObjectIdentity{1, uint64(10 + i)}, Mode: 0600, Links: 1, Size: 4096, ContentSHA256: strings.Repeat("f", 64), Manifest: &m})
@@ -231,6 +242,8 @@ func TestRebootGraphBindsMultipleDerivedFleetOwners(t *testing.T) {
 	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].key() < g.Nodes[j].key() })
 	c.Registration.GraphSHA256 = g.SHA256()
 	c.RegistrationSHA256 = c.Registration.SHA256()
+	c.SelectedOwnerIDs = append(c.SelectedOwnerIDs, second.OwnerOperationID)
+	c.SelectedOperationIDs = append(c.SelectedOperationIDs, second.OwnerOperationID)
 	if g.Owners[0].ProfileSHA256 == g.Owners[1].ProfileSHA256 || !c.ValidFor(g) {
 		t.Fatal("actual derived owner profiles refused")
 	}
@@ -246,5 +259,102 @@ func TestRebootGraphBindsMultipleDerivedFleetOwners(t *testing.T) {
 	}
 	if g.Valid() {
 		t.Fatal("cross-owner profile accepted")
+	}
+}
+
+func TestRebootFullFleetInventorySelectedMachineAndRoutes(t *testing.T) {
+	g, c, _ := rebootFixture()
+	// A peer belongs to a different project/machine in the same registered fleet.
+	peer := g.Owners[0]
+	peer.OwnerOperationID = strings.Repeat("b", 32)
+	peer.ProjectID = strings.Repeat("1", 32)
+	peer.MachineID = strings.Repeat("2", 32)
+	peer.RuntimeUID++
+	peer.RuntimeGID++
+	peer.RouteSHA256 = strings.Repeat("d", 64)
+	p := g.FleetProfile
+	p.Workspace += "/fleet/" + peer.OwnerOperationID
+	p.UID = peer.RuntimeUID
+	p.GID = peer.RuntimeGID
+	p.PersistentNetworkMode = peer.NetworkMode
+	peer.ProfileSHA256 = profileHash(p)
+	g.Owners = append(g.Owners, peer)
+	peerRoute := g.Nodes[0]
+	route := *peerRoute.Route
+	peerRoute.Route = &route
+	route.Owner = peer.OwnerOperationID
+	route.OperationID = peer.OwnerOperationID
+	route.RuntimeUID = peer.RuntimeUID
+	route.RuntimeGID = peer.RuntimeGID
+	peerRoute.OwnerOperationID = peer.OwnerOperationID
+	peerRoute.Path = "fleet/" + peer.OwnerOperationID + ".json"
+	peerRoute.Identity.Inode = 20
+	peerRoute.ContentSHA256 = peer.RouteSHA256
+	g.Nodes = append(g.Nodes, peerRoute)
+	_, manifest, _ := checkpointCommandFixture()
+	manifest.Source.DiskOwnerOperationID = peer.OwnerOperationID
+	manifest.Source.ProfileSHA256 = peer.ProfileSHA256
+	manifest.Source.ProjectID = peer.ProjectID
+	manifest.Source.MachineID = peer.MachineID
+	manifest.Source.NodeID = c.Registration.NodeID
+	manifest.Compatibility.HostBootID = c.Registration.OldGeneration.BootID
+	g.Nodes = append(g.Nodes, RecoveryGraphNode{Kind: "manifest", OwnerOperationID: peer.OwnerOperationID, Path: "fleet/" + peer.OwnerOperationID + "/checkpoint-artifacts/manifest.json", Identity: ObjectIdentity{1, 21}, Mode: 0600, Links: 1, Size: 4096, ContentSHA256: strings.Repeat("f", 64), Manifest: &manifest})
+	// Restart and warm-resume route operations preserve the original disk owner.
+	for i, id := range []string{strings.Repeat("8", 32), strings.Repeat("9", 32)} {
+		node := g.Nodes[0]
+		copyRoute := *node.Route
+		node.Route = &copyRoute
+		copyRoute.OperationID = id
+		if i == 1 {
+			copyRoute.RestoreManifestSHA256 = strings.Repeat("7", 64)
+		}
+		node.Path = "fleet/" + id + ".json"
+		node.Identity.Inode = uint64(30 + i)
+		node.ContentSHA256 = strings.Repeat("6", 64)
+		g.Nodes = append(g.Nodes, node)
+		c.SelectedOperationIDs = append(c.SelectedOperationIDs, id)
+	}
+	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].key() < g.Nodes[j].key() })
+	sort.Strings(c.SelectedOperationIDs)
+	c.Registration.GraphSHA256 = g.SHA256()
+	c.RegistrationSHA256 = c.Registration.SHA256()
+	if !c.ValidFor(g) {
+		t.Fatal("complete fleet with peer and multiple routes refused")
+	}
+	before := g.SHA256()
+	omitted := c
+	omitted.SelectedOperationIDs = append([]string{}, c.SelectedOperationIDs[1:]...)
+	if omitted.ValidFor(g) {
+		t.Fatal("omitted selected route accepted")
+	}
+	foreign := c
+	foreign.SelectedOwnerIDs = append(append([]string{}, c.SelectedOwnerIDs...), peer.OwnerOperationID)
+	if foreign.ValidFor(g) {
+		t.Fatal("foreign selected owner accepted")
+	}
+	foreign = c
+	foreign.SelectedOperationIDs = append(append([]string{}, c.SelectedOperationIDs...), peer.OwnerOperationID)
+	if foreign.ValidFor(g) {
+		t.Fatal("foreign selected route accepted")
+	}
+	if g.SHA256() != before {
+		t.Fatal("selection mutated unrelated inventory")
+	}
+	// When the second owner is another ancestor of the target machine it cannot
+	// be omitted merely because the first owner's route closure is complete.
+	g.Owners[1].ProjectID = c.ProjectID
+	g.Owners[1].MachineID = c.MachineID
+	manifest.Source.ProjectID = c.ProjectID
+	manifest.Source.MachineID = c.MachineID
+	c.Registration.GraphSHA256 = g.SHA256()
+	c.RegistrationSHA256 = c.Registration.SHA256()
+	if !g.Valid() || c.ValidFor(g) {
+		t.Fatal("matching ancestor omission not refused")
+	}
+	c.SelectedOwnerIDs = append(c.SelectedOwnerIDs, peer.OwnerOperationID)
+	c.SelectedOperationIDs = append(c.SelectedOperationIDs, peer.OwnerOperationID)
+	sort.Strings(c.SelectedOperationIDs)
+	if !c.ValidFor(g) {
+		t.Fatal("full matching owner closure refused")
 	}
 }

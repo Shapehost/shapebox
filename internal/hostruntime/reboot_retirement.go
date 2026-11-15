@@ -93,7 +93,10 @@ func (r RecoveryRootDescriptor) SHA256() string {
 // RecoveryGraphNode retains the exact record hash separately from a manifest's
 // semantic digest. Mutable disks have observed hashes, not invented publication
 // provenance. Actual ownership and complete journal inventory require inspection.
+type RecoveryFleetRoute fleetEntry
+
 type RecoveryGraphNode struct {
+	Route            *RecoveryFleetRoute  `json:"route,omitempty"`
 	Kind             string               `json:"kind"`
 	OwnerOperationID string               `json:"owner_operation_id"`
 	Path             string               `json:"path"`
@@ -111,6 +114,9 @@ func (n RecoveryGraphNode) key() string {
 	return n.Kind + "\x00" + n.OwnerOperationID + "\x00" + n.Path
 }
 func (n RecoveryGraphNode) valid() bool {
+	if (n.Kind == "fleet") != (n.Route != nil) {
+		return false
+	}
 	switch n.Kind {
 	case "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
 	default:
@@ -144,6 +150,8 @@ func (e RecoveryGraphEdge) valid() bool {
 // RecoveryOwnerProfile reproduces fleet.manager's exact derivation; it does
 // not grant permission to instantiate that manager or create its workspace.
 type RecoveryOwnerProfile struct {
+	ProjectID            string                `json:"project_id"`
+	MachineID            string                `json:"machine_id"`
 	OwnerOperationID     string                `json:"owner_operation_id"`
 	RuntimeUID           uint32                `json:"runtime_uid"`
 	RuntimeGID           uint32                `json:"runtime_gid"`
@@ -155,7 +163,7 @@ type RecoveryOwnerProfile struct {
 }
 
 func (o RecoveryOwnerProfile) derived(base Profile, limits FleetLimits) (Profile, bool) {
-	if !operationPattern.MatchString(o.OwnerOperationID) || !validRuntimeProfile(o.RuntimeProfile, o.RuntimeProfileSHA256) ||
+	if !operationPattern.MatchString(o.ProjectID) || !operationPattern.MatchString(o.MachineID) || !operationPattern.MatchString(o.OwnerOperationID) || !validRuntimeProfile(o.RuntimeProfile, o.RuntimeProfileSHA256) ||
 		o.RuntimeUID < limits.UIDBase || o.RuntimeUID >= limits.UIDBase+1024 || o.RuntimeGID != limits.GIDBase+(o.RuntimeUID-limits.UIDBase) ||
 		(o.NetworkMode != "isolated_no_nic" && o.NetworkMode != "restricted_ipv4_egress") || !digestPattern.MatchString(o.RouteSHA256) {
 		return Profile{}, false
@@ -223,16 +231,27 @@ func (g RecoveryGraph) Valid() bool {
 		if !ok {
 			return false
 		}
-		if n.Kind == "fleet" && n.Path == "fleet/"+n.OwnerOperationID+".json" {
-			if n.ContentSHA256 != owner.RouteSHA256 {
+		if n.Kind == "fleet" {
+			route := n.Route
+			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID ||
+				n.Path != "fleet/"+route.OperationID+".json" || route.ProfileSHA256 != g.OldProfileSHA256 || !digestPattern.MatchString(route.CommandSHA256) ||
+				route.RuntimeUID != owner.RuntimeUID || route.RuntimeGID != owner.RuntimeGID || route.NetworkMode != owner.NetworkMode ||
+				!sameRuntimeProfile(route.RuntimeProfile, owner.RuntimeProfile) || route.RuntimeProfileSHA256 != owner.RuntimeProfileSHA256 ||
+				(route.RestoreManifestSHA256 != "" && !digestPattern.MatchString(route.RestoreManifestSHA256)) {
 				return false
 			}
-			routes[n.OwnerOperationID] = true
+			if route.OperationID == owner.OwnerOperationID {
+				if n.ContentSHA256 != owner.RouteSHA256 {
+					return false
+				}
+				routes[owner.OwnerOperationID] = true
+			}
 		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
 			return false
 		}
+
 		derived, _ := owner.derived(g.FleetProfile, g.FleetLimits)
-		if n.Manifest != nil && (n.Manifest.Source.ProfileSHA256 != owner.ProfileSHA256 || n.Manifest.Source.NetworkMode != owner.NetworkMode || n.Manifest.Resources != derived.RuntimeShape()) {
+		if n.Manifest != nil && (n.Manifest.Source.ProjectID != owner.ProjectID || n.Manifest.Source.MachineID != owner.MachineID || n.Manifest.Source.ProfileSHA256 != owner.ProfileSHA256 || n.Manifest.Source.NetworkMode != owner.NetworkMode || n.Manifest.Resources != derived.RuntimeShape()) {
 			return false
 		}
 		paths[n.Path] = true
@@ -264,7 +283,6 @@ type RecoveryRootRegistration struct {
 	Version                 int                    `json:"version"`
 	RegistrationID          string                 `json:"registration_id"`
 	NodeID                  string                 `json:"node_id"`
-	ProjectID               string                 `json:"project_id"`
 	OldGeneration           HostGeneration         `json:"old_generation"`
 	CurrentGeneration       HostGeneration         `json:"current_generation"`
 	OldGenerationSHA256     string                 `json:"old_generation_sha256"`
@@ -277,7 +295,7 @@ type RecoveryRootRegistration struct {
 }
 
 func (r RecoveryRootRegistration) valid() bool {
-	if r.Version != 1 || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !operationPattern.MatchString(r.ProjectID) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
+	if r.Version != 1 || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
 		return false
 	}
 	root := r.Root.Components[len(r.Root.Components)-1]
@@ -288,7 +306,7 @@ func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 		return false
 	}
 	for _, n := range g.Nodes {
-		if n.Manifest != nil && (n.Manifest.Source.NodeID != r.NodeID || n.Manifest.Source.ProjectID != r.ProjectID || n.Manifest.Compatibility.HostBootID != r.OldGeneration.BootID) {
+		if n.Manifest != nil && (n.Manifest.Source.NodeID != r.NodeID || n.Manifest.Compatibility.HostBootID != r.OldGeneration.BootID) {
 			return false
 		}
 	}
@@ -302,6 +320,9 @@ func (r RecoveryRootRegistration) SHA256() string {
 }
 
 type RebootRetirementCommand struct {
+	ProjectID                    string                   `json:"project_id"`
+	SelectedOwnerIDs             []string                 `json:"selected_owner_ids"`
+	SelectedOperationIDs         []string                 `json:"selected_operation_ids"`
 	Version                      int                      `json:"version"`
 	OperationID                  string                   `json:"operation_id"`
 	MachineID                    string                   `json:"machine_id"`
@@ -314,14 +335,53 @@ type RebootRetirementCommand struct {
 }
 
 func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
-	if c.Version != 1 || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
+	if !operationPattern.MatchString(c.ProjectID) || len(c.SelectedOwnerIDs) == 0 || len(c.SelectedOwnerIDs) > len(g.Owners) || len(c.SelectedOperationIDs) == 0 || len(c.SelectedOperationIDs) > len(g.Nodes) || c.Version != 1 || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
 		return false
 	}
-	for _, n := range g.Nodes {
-		if n.OwnerOperationID == c.OperationID || (n.Manifest != nil && n.Manifest.Source.MachineID != c.MachineID) {
+	selected := map[string]bool{}
+	last := ""
+	for _, id := range c.SelectedOwnerIDs {
+		if !operationPattern.MatchString(id) || id <= last {
 			return false
 		}
+		selected[id] = true
+		last = id
 	}
+	found := 0
+	for _, owner := range g.Owners {
+		if (owner.ProjectID == c.ProjectID && owner.MachineID == c.MachineID) != selected[owner.OwnerOperationID] {
+			return false
+		}
+		if selected[owner.OwnerOperationID] {
+			if owner.ProjectID != c.ProjectID || owner.MachineID != c.MachineID {
+				return false
+			}
+			found++
+		}
+	}
+	if found != len(selected) {
+		return false
+	}
+	operations := map[string]bool{}
+	for _, n := range g.Nodes {
+		if n.OwnerOperationID == c.OperationID || (n.Route != nil && n.Route.OperationID == c.OperationID) {
+			return false
+		}
+		if selected[n.OwnerOperationID] && n.Route != nil {
+			operations[n.Route.OperationID] = true
+		}
+	}
+	last = ""
+	for _, id := range c.SelectedOperationIDs {
+		if !operationPattern.MatchString(id) || id <= last || !operations[id] {
+			return false
+		}
+		last = id
+	}
+	if len(operations) != len(c.SelectedOperationIDs) {
+		return false
+	}
+
 	return true
 }
 func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {
