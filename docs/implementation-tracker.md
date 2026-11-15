@@ -640,3 +640,9 @@ The `a0c6b50` source bundle and seven binaries are staged, and its network-rebin
 candidate built with verified hashes but remains unqualified. Two-cycle closed-gate
 acceptance, separate 100-cycle network reliability and broader milestone gates
 remain open; the frozen disk-only run is independent.
+
+### Android startup observation timing
+
+Actual cold acceptance `android-persistent-5a3afee20a2b` at harness `08e7d06` failed after37.874723seconds: the first bounded Docker inspect timed out while serial evidence showed guest control running and containerd still starting. No Android readiness or cold-reopen acceptance was established. The failed disks are retained under the report; harness cleanup passed, and parent container/service/firewall comparisons matched the run baseline. Private evidence: `agents-cloud-android-cold-08e7d06-j16gn4zz`.
+
+The initial Docker discovery probe now permits its bounded timeout to retry inside the unchanged overall readiness deadline. Timed-out output is never promoted into an incarnation binding; cancellation/truncation remain fatal. Seven focused adapter tests pass, including delayed startup success, zero readiness credit from partial timed-out output, and deadline exhaustion. This is an observer correction; product image and resource limits are unchanged. Fresh runtime acceptance remains pending.
