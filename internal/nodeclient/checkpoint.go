@@ -16,19 +16,21 @@ import (
 )
 
 type CheckpointRuntime struct {
-	ColdDisposal       func(context.Context, string, hostruntime.CheckpointColdDisposalCommand, executiongrant.Grant) (hostruntime.CheckpointColdDisposalResult, error)
-	ColdDisposalLookup func(context.Context, string, hostruntime.CheckpointColdDisposalCommand) (hostruntime.CheckpointColdDisposalResult, bool, error)
-	Cold               func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdRecoveryResult, error)
-	ColdLookup         func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error)
-	Abort              func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
-	AbortLookup        func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
-	Cleanup            func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
-	CleanupLookup      func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
-	Discover           func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
-	Suspend            func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error)
-	Resume             func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.ResumeResult, error)
-	SuspendLookup      func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error)
-	ResumeLookup       func(context.Context, string, machines.Command) (hostruntime.ResumeResult, bool, error)
+	ColdLaunchRecovery       func(context.Context, string, hostruntime.CheckpointColdLaunchRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdLaunchRecoveryResult, error)
+	ColdLaunchRecoveryLookup func(context.Context, string, hostruntime.CheckpointColdLaunchRecoveryCommand) (hostruntime.CheckpointColdLaunchRecoveryResult, bool, error)
+	ColdDisposal             func(context.Context, string, hostruntime.CheckpointColdDisposalCommand, executiongrant.Grant) (hostruntime.CheckpointColdDisposalResult, error)
+	ColdDisposalLookup       func(context.Context, string, hostruntime.CheckpointColdDisposalCommand) (hostruntime.CheckpointColdDisposalResult, bool, error)
+	Cold                     func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdRecoveryResult, error)
+	ColdLookup               func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error)
+	Abort                    func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
+	AbortLookup              func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
+	Cleanup                  func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
+	CleanupLookup            func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
+	Discover                 func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
+	Suspend                  func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error)
+	Resume                   func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.ResumeResult, error)
+	SuspendLookup            func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error)
+	ResumeLookup             func(context.Context, string, machines.Command) (hostruntime.ResumeResult, bool, error)
 }
 
 func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
@@ -38,29 +40,35 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
-	ColdDisposal       *hostruntime.CheckpointColdDisposalCommand `json:"cold_disposal,omitempty"`
-	ColdDisposalResult *hostruntime.CheckpointColdDisposalResult  `json:"cold_disposal_result,omitempty"`
-	Cold               *machines.Command                          `json:"cold,omitempty"`
-	ColdResult         *hostruntime.CheckpointColdRecoveryResult  `json:"cold_result,omitempty"`
-	Abort              *hostruntime.CheckpointAbortCommand        `json:"abort,omitempty"`
-	AbortResult        *hostruntime.CheckpointAbortResult         `json:"abort_result,omitempty"`
-	Cleanup            *hostruntime.CheckpointCleanupCommand      `json:"cleanup,omitempty"`
-	CleanupResult      *hostruntime.CheckpointCleanupResult       `json:"cleanup_result,omitempty"`
-	Version            int                                        `json:"version"`
-	Phase              string                                     `json:"phase"`
-	CheckpointID       string                                     `json:"checkpoint_id"`
-	SHA256             string                                     `json:"sha256"`
-	Discovery          *hostruntime.CheckpointDiscovery           `json:"discovery,omitempty"`
-	Suspend            *hostruntime.SuspendCommand                `json:"suspend,omitempty"`
-	Resume             *machines.Command                          `json:"resume,omitempty"`
-	Intent             bool                                       `json:"intent"`
-	DiscoveryResult    *hostruntime.CheckpointDiscoveryResult     `json:"discovery_result,omitempty"`
-	SuspendResult      *hostruntime.SuspendResult                 `json:"suspend_result,omitempty"`
-	ResumeResult       *hostruntime.ResumeResult                  `json:"resume_result,omitempty"`
-	Completed          bool                                       `json:"completed"`
+	ColdLaunchRecovery       *hostruntime.CheckpointColdLaunchRecoveryCommand `json:"cold_launch_recovery,omitempty"`
+	ColdLaunchRecoveryResult *hostruntime.CheckpointColdLaunchRecoveryResult  `json:"cold_launch_recovery_result,omitempty"`
+	PriorDisposal            *hostruntime.CheckpointColdDisposalCommand       `json:"prior_disposal,omitempty"`
+	ColdDisposal             *hostruntime.CheckpointColdDisposalCommand       `json:"cold_disposal,omitempty"`
+	ColdDisposalResult       *hostruntime.CheckpointColdDisposalResult        `json:"cold_disposal_result,omitempty"`
+	Cold                     *machines.Command                                `json:"cold,omitempty"`
+	ColdResult               *hostruntime.CheckpointColdRecoveryResult        `json:"cold_result,omitempty"`
+	Abort                    *hostruntime.CheckpointAbortCommand              `json:"abort,omitempty"`
+	AbortResult              *hostruntime.CheckpointAbortResult               `json:"abort_result,omitempty"`
+	Cleanup                  *hostruntime.CheckpointCleanupCommand            `json:"cleanup,omitempty"`
+	CleanupResult            *hostruntime.CheckpointCleanupResult             `json:"cleanup_result,omitempty"`
+	Version                  int                                              `json:"version"`
+	Phase                    string                                           `json:"phase"`
+	CheckpointID             string                                           `json:"checkpoint_id"`
+	SHA256                   string                                           `json:"sha256"`
+	Discovery                *hostruntime.CheckpointDiscovery                 `json:"discovery,omitempty"`
+	Suspend                  *hostruntime.SuspendCommand                      `json:"suspend,omitempty"`
+	Resume                   *machines.Command                                `json:"resume,omitempty"`
+	Intent                   bool                                             `json:"intent"`
+	DiscoveryResult          *hostruntime.CheckpointDiscoveryResult           `json:"discovery_result,omitempty"`
+	SuspendResult            *hostruntime.SuspendResult                       `json:"suspend_result,omitempty"`
+	ResumeResult             *hostruntime.ResumeResult                        `json:"resume_result,omitempty"`
+	Completed                bool                                             `json:"completed"`
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "cold-launch-recovery" && s.ColdLaunchRecoveryResult != nil {
+		return s.ColdLaunchRecoveryResult
+	}
 	if s.Phase == "cold-disposal" && s.ColdDisposalResult != nil {
 		return s.ColdDisposalResult
 	}
@@ -92,6 +100,10 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "cold-launch-recovery" && s.ColdLaunchRecovery != nil {
+		d := s.ColdLaunchRecovery
+		return d.Cold.Abort.Command.Resume.Manifest.Source.NodeID, d.Cold.Identity.NodeGenerationSHA256, d.OperationID, d.SHA256()
+	}
 	if s.Phase == "cold-disposal" && s.ColdDisposal != nil {
 		d := s.ColdDisposal
 		return d.Cold.Abort.Command.Resume.Manifest.Source.NodeID, d.Cold.Identity.NodeGenerationSHA256, d.OperationID, d.SHA256()
@@ -129,10 +141,13 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase != "cold-launch-recovery" && (s.ColdLaunchRecovery != nil || s.ColdLaunchRecoveryResult != nil || s.PriorDisposal != nil) {
+		return false
+	}
 	if s.Phase != "cold-disposal" && (s.ColdDisposal != nil || s.ColdDisposalResult != nil) {
 		return false
 	}
-	if s.Phase != "cold" && s.Phase != "cold-disposal" && (s.Cold != nil || s.ColdResult != nil) {
+	if s.Phase != "cold" && s.Phase != "cold-disposal" && s.Phase != "cold-launch-recovery" && (s.Cold != nil || s.ColdResult != nil) {
 		return false
 	}
 	_, _, _, hash := s.binding()
@@ -146,6 +161,13 @@ func (s checkpointState) valid() bool {
 		return false
 	}
 	switch s.Phase {
+	case "cold-launch-recovery":
+		if s.ColdLaunchRecovery == nil || !s.ColdLaunchRecovery.Valid() || s.Cold == nil || !s.Cold.Valid() || s.Cold.Version != 6 || s.Cold.CheckpointColdRecovery.SHA256() != s.ColdLaunchRecovery.Cold.SHA256() || s.CheckpointID != s.ColdLaunchRecovery.Cold.Abort.Command.Resume.Manifest.CheckpointID || s.ColdResult != nil || s.Discovery != nil || s.Suspend != nil || s.Resume != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.ColdLaunchRecoveryResult != nil && !s.ColdLaunchRecoveryResult.ValidFor(*s.ColdLaunchRecovery) {
+			return false
+		}
+		if s.PriorDisposal != nil && (!s.PriorDisposal.Valid() || s.PriorDisposal.Cold.SHA256() != s.ColdLaunchRecovery.Cold.SHA256()) {
+			return false
+		}
 	case "cold-disposal":
 		if s.ColdDisposal == nil || !s.ColdDisposal.Valid() || s.Cold == nil || !s.Cold.Valid() || s.Cold.Version != 6 || s.Cold.CheckpointColdRecovery.SHA256() != s.ColdDisposal.Cold.SHA256() || s.CheckpointID != s.ColdDisposal.Cold.Abort.Command.Resume.Manifest.CheckpointID || s.ColdResult != nil || s.Discovery != nil || s.Suspend != nil || s.Resume != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.ColdDisposalResult != nil && !s.ColdDisposalResult.ValidFor(*s.ColdDisposal) {
 			return false
@@ -356,6 +378,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "cold-launch-recovery" {
+		return c.flushColdLaunchRecoveryCheckpoint(ctx, s)
+	}
 	if s.Phase == "cold-disposal" {
 		return c.flushColdDisposalCheckpoint(ctx, s)
 	}

@@ -35,7 +35,7 @@ func (s *Store) NextCheckpointCold(ctx context.Context, leaf *x509.Certificate) 
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return nil, e
 	}
-	r, e := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE node_id=$1 AND receipt IS NULL AND disposal_receipt IS NULL ORDER BY CASE WHEN disposal_command IS NOT NULL THEN 0 ELSE 1 END,created_at,operation_id LIMIT 1`, node))
+	r, e := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE node_id=$1 AND receipt IS NULL AND disposal_receipt IS NULL AND launch_recovery_receipt IS NULL ORDER BY CASE WHEN launch_recovery_command IS NOT NULL THEN -1 WHEN disposal_command IS NOT NULL THEN 0 ELSE 1 END,created_at,operation_id LIMIT 1`, node))
 	if e == sql.ErrNoRows {
 		return nil, tx.Commit()
 	}
@@ -58,7 +58,7 @@ func (s *Store) AuthorizeCheckpointCold(ctx context.Context, leaf *x509.Certific
 	if e != nil {
 		return empty, e
 	}
-	if r.Receipt != nil || r.DisposalCommand != nil || r.Command.SHA256() != hash {
+	if r.Receipt != nil || r.DisposalCommand != nil || r.LaunchRecoveryCommand != nil || r.Command.SHA256() != hash {
 		return empty, ErrConflict
 	}
 	if e = member(ctx, tx, r.IssuerID, r.ProjectID, true); e != nil {
@@ -102,7 +102,7 @@ func (s *Store) CompleteCheckpointCold(ctx context.Context, leaf *x509.Certifica
 	if e != nil {
 		return empty, false, e
 	}
-	if r.DisposalReceipt != nil || !input.ValidFor(*r.Command.CheckpointColdRecovery) {
+	if r.DisposalReceipt != nil || r.LaunchRecoveryReceipt != nil || !input.ValidFor(*r.Command.CheckpointColdRecovery) {
 		return empty, false, ErrConflict
 	}
 	if r.Receipt != nil {
@@ -140,6 +140,15 @@ func (s *Store) CompleteCheckpointCold(ctx context.Context, leaf *x509.Certifica
 			return empty, false, e
 		}
 		if e = observationEvent(ctx, tx, r.DisposalCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
+			return empty, false, e
+		}
+	}
+	if r.LaunchRecoveryCommand != nil {
+		var rev int64
+		if e = tx.QueryRowContext(ctx, `UPDATE operations SET status='failed',revision=revision+1,observed_state=$2 WHERE id=$1 RETURNING revision`, r.LaunchRecoveryCommand.OperationID, string(raw)).Scan(&rev); e != nil {
+			return empty, false, e
+		}
+		if e = observationEvent(ctx, tx, r.LaunchRecoveryCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
 			return empty, false, e
 		}
 	}
