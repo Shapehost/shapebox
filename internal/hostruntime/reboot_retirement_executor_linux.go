@@ -296,7 +296,7 @@ func writeRebootJournal(dirfd int, name string, value any) error {
 	if len(raw) > MaxRebootContractBytes {
 		return ErrInvalid
 	}
-	fd, e := unix.Openat(dirfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	fd, e := unix.Openat(dirfd, ".", unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0600)
 	if e != nil {
 		return e
 	}
@@ -306,6 +306,12 @@ func writeRebootJournal(dirfd int, name string, value any) error {
 		return e
 	}
 	if e = f.Sync(); e != nil {
+		f.Close()
+		return e
+	}
+	// Publish only complete, fsynced bytes. A crash before exclusive linking
+	// leaves no named partial intent that could permanently poison replay.
+	if e = unix.Linkat(fd, "", dirfd, name, unix.AT_EMPTY_PATH); e != nil {
 		f.Close()
 		return e
 	}
