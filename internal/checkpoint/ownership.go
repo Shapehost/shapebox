@@ -69,6 +69,11 @@ func exitValid(e *ExitProof, m Manifest, operation, command string) bool {
 func resumeValid(r *ResumeIdentity, m Manifest) bool {
 	return r != nil && ownerID.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && ownerDigest.MatchString(r.CommandSHA256) && r.MachineGeneration <= 1024 && r.MachineGeneration > m.Source.Generation && r.MachineGeneration-m.Source.Generation == 1 && ownerID.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256
 }
+
+// ValidFor validates an already-read ownership record against its manifest.
+// It does not authenticate the source bytes or inspect/lock a checkpoint store.
+func (o Ownership) ValidFor(m Manifest) bool { return m.Valid() && o.valid(m) }
+
 func (o Ownership) valid(m Manifest) bool {
 	if o.Version != 1 || o.CheckpointID != m.CheckpointID || o.ManifestSHA256 != m.SHA256() || o.Revision < 1 || o.Revision > 5 || !exitValid(o.SourceExit, m, m.Source.StartOperationID, m.Source.StartCommandSHA256) {
 		return false
