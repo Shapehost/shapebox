@@ -1,0 +1,30 @@
+{
+  "scope": "Coordinator transcription of observed agent messages; not raw execution logs",
+  "shared": {
+    "commit": "d079628",
+    "command": "go test -race ./internal/hostruntime -run '^TestCheckpointIntegrityRefusalAuthority$' -count=1",
+    "seconds": 1.449,
+    "passed": true,
+    "prior_selector_1_513_did_not_include_new_test": true
+  },
+  "host": {
+    "commit": "ca27683d8ad3193b781d7f84409b6ef2621364bc",
+    "reported_focused_race_seconds": [
+      4.07,
+      2.519
+    ],
+    "vet": "passed"
+  },
+  "store": {
+    "commit": "40888a01736c99f0b660becfa4b8086f5ea98bb7",
+    "reported_full_race_seconds": 28.784,
+    "reported_followup_seconds": 1.985,
+    "vet": "passed",
+    "linux_crossbuild": "passed",
+    "root_uid_gid_actual_execution": "pending"
+  },
+  "transport": {
+    "commit": "42d19b892e92af41a2d0e2fc4a3d1e14bb2461e1",
+    "reported_strict_http_race_seconds": 1.828
+  }
+}

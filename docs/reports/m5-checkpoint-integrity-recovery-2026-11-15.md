@@ -1,6 +1,6 @@
-# Pre-warm checkpoint integrity recovery — validation in progress
+# Pre-warm checkpoint integrity recovery — bounded acceptance
 
-This increment follows merged PR #119. The full path is corruption before attempted warm restore, strict Resume refusal before claim, signed integrity diagnosis, explicit abort, acknowledged disk-only cold boot and typed damaged-artifact collection. The installed memory case passed; the independent state case remains pending. Full M5 remains in progress. See the [contract](../checkpoint-integrity-recovery.md).
+This increment follows merged PR #119. The full path is corruption before attempted warm restore, strict Resume refusal before claim, signed integrity diagnosis, explicit abort, acknowledged disk-only cold boot and typed damaged-artifact collection. Separate installed memory and state cases passed with normal cleanup and independent environment verification. Full M5 remains in progress. See the [contract](../checkpoint-integrity-recovery.md).
 
 ## Source and validation boundaries
 
@@ -41,3 +41,11 @@ Guest preflight was clean at **08:33:43 UTC**. The first installed memory-corrup
 `service-split-92a9911d9afa` at `cef1bf7` passed in **310.679968s** with normal cleanup. All 1,230 source hashes and four binary pins matched before/after. The original result SHA-256 is `8c5b8a4f768455a2d2d6aa1ca63cc18b79403e750b841827d11f2d0dad27d9b4`, archived byte-for-byte in the [memory evidence index](evidence/m5-checkpoint-integrity-recovery/memory/index.json). It contains original-inode fault evidence and exact typed damaged collection.
 
 Independent inspection at **08:40:18.664020 UTC** verified actual run paths and account absent, forwarding zero, no owned namespaces, local storage active and old quarantine preserved. Parent containers, services and firewall matched exactly. This accepts the memory-artifact case only. A separate fresh state-artifact run is now executing; its outcome is pending. Initial Linux fixture failure and test-only source equivalence remain distinct.
+
+## Installed state case and final bounded outcome
+
+`service-split-121e9ec72c1f` passed in **307.665053s** with normal cleanup at the same `cef1bf7` source. All 1,230 source hashes and four binary pins matched before/after. Original state-case SHA-256 is `b00c38415a6ded15697c199489603226f8def1c34cc0e8295ddd076ce355cbda`; both installed results are archived byte-for-byte in the [complete evidence index](evidence/m5-checkpoint-integrity-recovery/index.json).
+
+Independent inspection at **08:47:11.551820 UTC** verified actual state-run paths/account absent, forwarding zero, no owned namespaces, local storage active and old quarantine preserved. Parent containers, services and firewall exactly matched the state-run baseline. Owned PostgreSQL and private DB files were removed, with the original eight container ID/name pairs unchanged.
+
+Both bounded artifact cases now establish pre-warm same-inode corruption, strict warm refusal before claim, signed diagnosis, explicit abort and disk-only cold recovery, followed by typed damaged collection and full hold release. The production source is unchanged from reviewed `40888a`; `cef1bf7` changes only the failed synthetic fixture. Initial failure, corrected Linux run, PostgreSQL flows and transcribed native summaries remain separately identified. This does not accept missing/substituted files, damaged disks, unprovenanced legacy checkpoints, old-boot recovery, 100-cycle reliability, off-host durability or full M5 completion.

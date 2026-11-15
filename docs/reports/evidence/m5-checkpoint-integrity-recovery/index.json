@@ -1,0 +1,170 @@
+{
+  "scope": "Byte-exact memory/state installed receipts and root execution logs. Initial failed Linux fixture run distinct from corrected test-only run. Native summary is explicitly transcribed. Raw trailing whitespace preserved.",
+  "files": [
+    {
+      "path": "binary-pins.json",
+      "bytes": 338,
+      "sha256": "408c848113dbbb0fa62c0a9537641becc0389e87992bd25545da2f6e12453de7"
+    },
+    {
+      "path": "cp-integrity-initial-pg.log",
+      "bytes": 199,
+      "sha256": "845923bcb8d0214747fb832bae0ee9a1405006f80937ecf1269dbe8eee103209"
+    },
+    {
+      "path": "cp-integrity-legacy-pg.log",
+      "bytes": 181,
+      "sha256": "80df2d1a9ab89b9baf7521b5d056d9e7c7a0859df3b3b6eb12af75fc565ce0df"
+    },
+    {
+      "path": "guest-before-state.json",
+      "bytes": 812,
+      "sha256": "291f39e19df3b236254d1663c4240196b993e06613956988a27ac50eba6c2ac1"
+    },
+    {
+      "path": "harness-validation.json",
+      "bytes": 797,
+      "sha256": "90bb0dd58126aaf8fd48abbc3801c8874a44dcda77274edf350be5ba1fcfd9c5"
+    },
+    {
+      "path": "initial-source-manifest.json",
+      "bytes": 144250,
+      "sha256": "cb9165f957106078813294dfe430bc0a5d464a36863995fd17b52456d6ab2cc2"
+    },
+    {
+      "path": "initial-vertical-build-command.sh",
+      "bytes": 3016,
+      "sha256": "b10ab66b2c9bf8732358942624ec0c8ee75414f809eb3f6a7890b5d40783c0ac"
+    },
+    {
+      "path": "initial-vertical-build.log",
+      "bytes": 111310,
+      "sha256": "95aa49120157b32b1723ddac04a265bd1d5098b69c6f751456293b1458b97921"
+    },
+    {
+      "path": "local-cleanup.json",
+      "bytes": 134,
+      "sha256": "14f44abc06d641f60aca59c53267d3d64634557cf2ef8d6cfaebe2b48e8629a4"
+    },
+    {
+      "path": "memory/guest-after-memory.json",
+      "bytes": 812,
+      "sha256": "dced551509f68925192d324934e3292ac501f6d2089fa7d0f0089d5f21a7eb1c"
+    },
+    {
+      "path": "memory/guest-exec-pid.json",
+      "bytes": 76,
+      "sha256": "488e68d5d684ec9bd0811bbd35cdddfef4c558378aa2510c3a6e3e08f1301212"
+    },
+    {
+      "path": "memory/index.json",
+      "bytes": 1369,
+      "sha256": "fad4723e2bdb54469721951000feb44cb31f155c329eabc3839d9c49b96a1633"
+    },
+    {
+      "path": "memory/parent-after-memory.json",
+      "bytes": 2423,
+      "sha256": "3644515e6f126ba4f5fe9161a5d3d23a5c84eb697f660a02fa8563c1e7f63fb0"
+    },
+    {
+      "path": "memory/parent-memory-comparison.json",
+      "bytes": 72,
+      "sha256": "3c8b07023a8481ff63be8fa46be46fd2a894db92c5b43a44b4a26adb983bcfaa"
+    },
+    {
+      "path": "memory/runtime-result-origin.json",
+      "bytes": 186,
+      "sha256": "b329b20f0fc35f88e98b1fb7258ff899d65710116ae3dd360ea5c91fb8f6b988"
+    },
+    {
+      "path": "memory/runtime-result.json",
+      "bytes": 140045,
+      "sha256": "8c5b8a4f768455a2d2d6aa1ca63cc18b79403e750b841827d11f2d0dad27d9b4"
+    },
+    {
+      "path": "memory/vertical-runtime-command.sh",
+      "bytes": 1694,
+      "sha256": "2c7f7dc2d9cca1d55d7a937101eb7114755b027753598b99aead304da989985f"
+    },
+    {
+      "path": "memory/vertical-runtime-validation.log",
+      "bytes": 200,
+      "sha256": "708a3e0a1bae3ccbe4ff7d337be62fcb75cdc58efa4127aa9541f6a3e98a5e61"
+    },
+    {
+      "path": "native-validation-summary.json",
+      "bytes": 903,
+      "sha256": "50f1e70a232936c890cf04b76aeb393ab456030cf80a2aaaae1f97f360d72e8a"
+    },
+    {
+      "path": "parent-before-runtime.json",
+      "bytes": 2423,
+      "sha256": "5df0508f889da1fccb4accc563c7b18c5705affc88d2362d283968d702edabe7"
+    },
+    {
+      "path": "parent-before-state-runtime.json",
+      "bytes": 2423,
+      "sha256": "3644515e6f126ba4f5fe9161a5d3d23a5c84eb697f660a02fa8563c1e7f63fb0"
+    },
+    {
+      "path": "source-manifest.json",
+      "bytes": 144250,
+      "sha256": "ab1df1307dec0e31222c9c76c162202a792b82f26664a848fd16e55da08e3e91"
+    },
+    {
+      "path": "state/guest-after-state.json",
+      "bytes": 812,
+      "sha256": "44c922640601551df540c07390d3c3963bf37eb65ebecfb383b3471659321de1"
+    },
+    {
+      "path": "state/guest-exec-pid.json",
+      "bytes": 76,
+      "sha256": "c74f35cc1fa9e9346ba8e788b2260602b6f1fd54dcd2f054e1b853b98ad2d409"
+    },
+    {
+      "path": "state/parent-after-state.json",
+      "bytes": 2423,
+      "sha256": "ddc9fa6ebc282afb911fe74193ade79ec88842a574c86598c74a8574e3c26507"
+    },
+    {
+      "path": "state/parent-state-comparison.json",
+      "bytes": 72,
+      "sha256": "3c8b07023a8481ff63be8fa46be46fd2a894db92c5b43a44b4a26adb983bcfaa"
+    },
+    {
+      "path": "state/runtime-result-origin.json",
+      "bytes": 186,
+      "sha256": "60c27692e258e2582815a76e864a4187f6967c98c2e289665f870bc77c15f197"
+    },
+    {
+      "path": "state/runtime-result.json",
+      "bytes": 140030,
+      "sha256": "b00c38415a6ded15697c199489603226f8def1c34cc0e8295ddd076ce355cbda"
+    },
+    {
+      "path": "state/vertical-runtime-command.sh",
+      "bytes": 1693,
+      "sha256": "5ee455b9680e17227705c5bbc3f6e5b558a3156cf4593f62bb01c5625e82e1e3"
+    },
+    {
+      "path": "state/vertical-runtime-validation.log",
+      "bytes": 200,
+      "sha256": "53dd0a500c2e1b3e92b210f7842f0a498eb619753a5ae06c5c4bda1f1220cac1"
+    },
+    {
+      "path": "test-fixture-source-equivalence.json",
+      "bytes": 227,
+      "sha256": "c843344dd2478d740f96e8343ad8d8aa47dabaf76bdecf9335fe8f433c4b8173"
+    },
+    {
+      "path": "vertical-build-command.sh",
+      "bytes": 2367,
+      "sha256": "be0fbc1dbfb535ff195e4358a3bfd789a96c58eb246a10ac3015550076252547"
+    },
+    {
+      "path": "vertical-build.log",
+      "bytes": 4085,
+      "sha256": "bf5e20ef75edb3be7c769243411dac057a076a512980ca39e15412563fcfaa6d"
+    }
+  ]
+}
