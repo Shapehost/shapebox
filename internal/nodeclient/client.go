@@ -85,6 +85,7 @@ type Client struct {
 	runtimeExecRetirement     RuntimeExecRetirement
 	runtimeExec               RuntimeExec
 	lifecycleCursor           string
+	lifecyclePriorityCursor   string
 	runtimeAuthorizedStop     RuntimeAuthorizedStop
 	runtimeLookup             RuntimeLookup
 	runtimeDelete             RuntimeDelete

@@ -270,6 +270,21 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
 		t.Fatal(e)
 	}
+	desired, e := s.Desired(ctx, cert, c.OperationID, c.SHA256())
+	if e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
+		t.Fatal("completed checkpoint cleanup still requests ordinary delete", desired, e)
+	}
+	// An inconsistent retained typed result cannot supply terminal authority.
+	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=jsonb_set(cleanup_receipt,'{artifacts_removed}','false'::jsonb) WHERE id=$1`, r.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Desired(ctx, cert, c.OperationID, c.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("corrupt cleanup accepted", e)
+	}
+	rawReceipt, _ := json.Marshal(receipt)
+	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=$2 WHERE id=$1`, r.ID, string(rawReceipt)); e != nil {
+		t.Fatal(e)
+	}
 	if _, replay, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil || !replay {
 		t.Fatal("lost cleanup reply replay", e)
 	}
