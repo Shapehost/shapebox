@@ -10,6 +10,12 @@ The first actual PostgreSQL selector `^TestCheckpointRecovery` failed in 1.810s,
 
 Pre-freeze review identified read-only side effects from shared lock creation and manager/sweeper accounting. Frozen node/helper source `ade63fbddcb463b4f40d036889b7fa6ff1c0948e` resolves these findings with existing protected locks and observation-only activity bookkeeping. Exact-source review found no remaining blocker. Focused native race tests passed: hostruntime 4.461s, localhelper 1.720s, and node recovery/lifecycle 2.567s; vet for all three packages and Linux cross-compilation passed. Actual Linux resource validation and the installed run remain pending.
 
+## First Linux preflight failure
+
+Actual Linux source `ade63fb` failed the hostruntime preflight after 5.838s at `TestCheckpointRecoveryProbeReadOnlyAndExact`: the probe fixture was invalid. The script stopped before binary builds or installed runtime execution; the original log is retained separately as `linux-preflight-attempt-1`. The initial timing explanation was unconfirmed and is not a product finding.
+
+An exact verbose native rerun established that this test skips on the Mac with `root-owned journal fixture requires root`; the earlier aggregate native host success did not execute its read-only manager assertions. The Linux case was its first actual execution in this qualification. The missing required machine-command hash is under investigation; fixture correction and actual Linux rerun remain pending. Production validation has not been weakened.
+
 ## Installed acceptance boundary
 
 A bounded transient systemd probe confirmed that helper SIGKILL also replaces the node because of the installed service dependency. The planned fixture completes two warm resumes, verifies and normally deletes the peer before the fault, then signals only the exact owned helper via pidfd. It must verify installed unit/binary/UID identity, one helper restart, replacement-node durable assignment continuity, original VMM death, unchanged current machine incarnation and retained reservations.
