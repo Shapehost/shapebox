@@ -92,5 +92,47 @@ inodes, interrupted moves, archive tampering, foreign paths/boot guard rejection
 symlink/hardlink sources, and unowned anchors. The temporary test paths are
 resolved on macOS; production symlink rejection remains strict. These local tests
 use a controlled rename adapter and do not establish actual Linux `renameat2`,
-systemd/account behavior, or completed lab recovery. Coordinator review and actual
-Linux/retained-host validation remain required before the recovery is credited.
+systemd/account behavior, or completed lab recovery. The subsequent coordinator review and actual Linux/retained-host validation are
+recorded below.
+
+
+## Actual lab recovery
+
+PR [#195](https://github.com/ccycv/agents-cloud/pull/195) merged as
+`c83a9a7` after coordinator review of final source `098152d` with no blocking
+findings. The executable code remains `a640c78`. The coordinator ran all eight
+focused tests on actual Linux (PASS, 0.074 seconds), plus a kernel
+`renameat2(RENAME_NOREPLACE)` collision/inode-preservation proof (PASS).
+
+QGA 67285 produced nine archive entries. The coordinator reviewed manifest
+SHA-256 `b2fd732e2bc861c933e9708a4c1d257d6a3077fdc87ac108f4eda42de98c0b3f`
+before QGA 67308 applied it with exit 0. The receipt records installation
+archived, exact account removed, no schema actions, and original work/report/runtime
+preserved. QGA 67413 then confirmed all fixed active installation paths absent,
+all three units not found and inactive with MainPID 0, original failed report
+hash unchanged, and both 442 and e604 retained runtime roots present.
+
+The [sanitized result](reports/evidence/e604-archive-result.json) preserves these
+outcomes. Local source receipt
+`/Users/cristian/.local/share/agents-cloud-tools/e604-archive-result.json`
+has SHA-256 `06fe74a768df12e72e7fa1feb8d3dd642dc81c7ca70aa3c2249021c9c7ba27f6`.
+Parent inventory receipts observed at 2026-11-15 22:34:27.852688 and
+22:34:51.910830 UTC compare equal after removing only `observed_at`: seven
+container IDs/names, active services, normalized firewall hash and lab VM UUID
+are unchanged. Their private local paths and hashes are:
+
+- `e604-archive-parent-before.json` in the same tools directory:
+  `701a02c486fdd293d52dc96d93535eb084a76c7a46d847be06dfa04784cf0e97`.
+- `e604-archive-parent-after.json` in the same tools directory:
+  `4ba045f89daa0cfa49ed292f3a1f560dac496bbf0551354947d85ce69e12aedc`.
+
+The documentation agent independently read all three receipts, checked their
+SHA-256 hashes and compared the parent inventories. Linux execution and QGA
+observations above were supplied by the executing coordinator. No new runtime
+mutation was performed for this documentation update.
+
+This proves the scoped installation archive recovery. It does not prove
+control-plane hold release, complete resource cleanup, successful network
+checkpoint acceptance or Android acceptance. The original terminal failure
+report remains unchanged and the preserved schemas/runtime require separate
+ownership-aware follow-up.
