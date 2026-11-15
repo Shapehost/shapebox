@@ -67,7 +67,7 @@ func retirementTransition(old, next *execRetirementState) bool {
 		return false
 	}
 	if old == nil {
-		return next.Command.Sequence == 1 && next.Receipt == nil
+		return next.Command.Sequence == 1 && next.Command.RetiredBefore == 0 && next.Receipt == nil
 	}
 	if !old.valid() {
 		return false
@@ -77,7 +77,7 @@ func retirementTransition(old, next *execRetirementState) bool {
 	if a == b {
 		return (old.Receipt == nil && next.Receipt != nil) || reflect.DeepEqual(old, next)
 	}
-	return old.Receipt != nil && next.Receipt == nil && next.Command.Sequence == old.Command.Sequence+1 && next.Command.OwnerOperationID == old.Command.OwnerOperationID && next.Command.NodeID == old.Command.NodeID && next.Command.RejectThroughUnix >= old.Command.RejectThroughUnix
+	return old.Receipt != nil && next.Command.RetiredBefore == old.Receipt.RetiredCount && next.Receipt == nil && next.Command.Sequence == old.Command.Sequence+1 && next.Command.OwnerOperationID == old.Command.OwnerOperationID && next.Command.NodeID == old.Command.NodeID && next.Command.RejectThroughUnix >= old.Command.RejectThroughUnix
 }
 
 // A single fixed pending file prevents unbounded crash debris. It is promoted
@@ -252,7 +252,7 @@ func (m *PersistentManager) RetireExec(ctx context.Context, c guestexec.Retireme
 	if e = syncDir(dir); e != nil {
 		return empty, e
 	}
-	receipt := guestexec.RetirementReceipt{Version: 1, RetirementID: c.RetirementID, CommandSHA256: hash, OwnerOperationID: c.OwnerOperationID, Sequence: c.Sequence, RejectThroughUnix: c.RejectThroughUnix, CompletedAt: time.Now().UTC()}
+	receipt := guestexec.RetirementReceipt{RetiredCount: c.RetiredBefore + uint64(len(c.Entries)), Version: 1, RetirementID: c.RetirementID, CommandSHA256: hash, OwnerOperationID: c.OwnerOperationID, Sequence: c.Sequence, RejectThroughUnix: c.RejectThroughUnix, CompletedAt: time.Now().UTC()}
 	next := &execRetirementState{Version: 1, Command: c, Receipt: &receipt}
 	if e = writeExecRetirement(m.p.Workspace, state, next); e != nil {
 		return empty, e

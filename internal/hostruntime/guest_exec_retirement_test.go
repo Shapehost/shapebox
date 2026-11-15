@@ -23,7 +23,7 @@ func TestExecRetirementMonotonicTransitions(t *testing.T) {
 	}
 	done := *pending
 	h, _ := pending.Command.SHA256()
-	done.Receipt = &guestexec.RetirementReceipt{Version: 1, RetirementID: pending.Command.RetirementID, CommandSHA256: h, OwnerOperationID: pending.Command.OwnerOperationID, Sequence: 1, RejectThroughUnix: pending.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
+	done.Receipt = &guestexec.RetirementReceipt{RetiredCount: 1, Version: 1, RetirementID: pending.Command.RetirementID, CommandSHA256: h, OwnerOperationID: pending.Command.OwnerOperationID, Sequence: 1, RejectThroughUnix: pending.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
 	if !retirementTransition(pending, &done) {
 		t.Fatal("completion")
 	}
@@ -32,9 +32,15 @@ func TestExecRetirementMonotonicTransitions(t *testing.T) {
 	}
 	next := foreign
 	next.Command.Sequence = 2
+	next.Command.RetiredBefore = 1
 	if !retirementTransition(&done, &next) {
 		t.Fatal("same-second next batch refused")
 	}
+	next.Command.RetiredBefore = 2
+	if retirementTransition(&done, &next) {
+		t.Fatal("skipped retired count")
+	}
+	next.Command.RetiredBefore = 1
 	next.Command.RejectThroughUnix--
 	if retirementTransition(&done, &next) {
 		t.Fatal("floor regressed")
