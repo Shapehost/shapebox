@@ -1,6 +1,6 @@
 # Persistent build execution
 
-Current M5-03 work: [explicit cold recovery](checkpoint-cold-recovery.md) is being implemented after merged PR115. Shared authority binds an exact aborted attempt to a fresh disk owner and explicit process-loss acknowledgment. Installed recovery, interruption reconciliation and sequenced normal cleanup remain pending; full M5 remains IN_PROGRESS.
+Current M5-03 work: [explicit cold recovery](checkpoint-cold-recovery.md) is being implemented after merged PR115. Shared authority binds an exact aborted attempt to a fresh disk owner and explicit process-loss acknowledgment. Installed recovery and sequenced normal cleanup remain pending. Partial preparation is fail-held; typed abandoned-preparation disposal, grant-expiry/uncertain-launch crash coverage and corrupted-RAM disk-only recovery remain separate required gates. Full M5 remains IN_PROGRESS.
 
 Previous accepted M5-03 increment: [pre-launch refusal and explicit abort](checkpoint-prelaunch-refusal.md) passed bounded installed acceptance in `service-split-39539198c5ac` (263.411920s, normal cleanup verified). Actual compatibility refusal, no-launch ownership, durable abort, truthful source deletion and reservation release were verified at source `3ced038`; product code remains `519ce3d`/`7dc11b0`. All 1,138 source hashes and four binary pins matched before and after. M5 remains IN_PROGRESS: explicit cold-boot recovery with process-loss disclosure is now in progress; live stale-valid-grant injection and broader fault gates remain open.
 
