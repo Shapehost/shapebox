@@ -26,6 +26,7 @@ import (
 var poolInterfacePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`)
 
 type poolClaim struct {
+	TapMAC                string    `json:"tap_mac,omitempty"`
 	Version               int       `json:"version"`
 	ID                    string    `json:"id"`
 	Namespace             string    `json:"namespace"`
@@ -150,6 +151,7 @@ func poolDirectory(workspace string, create bool) (string, error) {
 func poolBase(c poolClaim) poolClaim {
 	c.HostPolicySHA256 = ""
 	c.NamespacePolicySHA256 = ""
+	c.TapMAC = ""
 	c.HostIfIndex = 0
 	c.InnerIfIndex = 0
 	c.TapIfIndex = 0
@@ -242,7 +244,7 @@ func readPool(workspace string) (map[string]poolEntry, error) {
 				if !r.ActivationIntent || active != r.Claim {
 					return nil, ErrRecoveryRequired
 				}
-			} else if active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 {
+			} else if active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 || active.TapMAC != "" {
 				return nil, ErrRecoveryRequired
 			}
 
@@ -677,9 +679,9 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 }
 
 func (n *PersistentNetwork) Setup(ctx context.Context, uid uint32) error {
-	return n.setup(ctx, uid, false)
+	return n.setup(ctx, uid, false, 0)
 }
-func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool) (err error) {
+func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool, avoidSlot int) (err error) {
 	stage := "request"
 	defer func() {
 		if err != nil {
@@ -688,7 +690,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool)
 	}()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.allocated || n.released || uid == 0 {
+	if n.allocated || n.released || uid == 0 || avoidSlot < 0 || avoidSlot > persistentNetworkSlots {
 		return ErrInvalid
 	}
 	stage = "transaction-lock"
@@ -719,13 +721,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool)
 			used[entry.Claim.Slot] = true
 		}
 	}
-	slot := 0
-	for i := 1; i <= persistentNetworkSlots; i++ {
-		if !used[i] {
-			slot = i
-			break
-		}
-	}
+	slot := persistentPreferredSlot(used, avoidSlot)
 	if slot == 0 {
 		return ErrBusy
 	}
@@ -836,6 +832,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool)
 		}
 		n.claim.InnerIfIndex = links[n.net.inner].Index
 		n.claim.TapIfIndex = links["tap0"].Index
+		n.claim.TapMAC = links["tap0"].MAC
 		if e = n.verifyRestoreKernel(ctx, false); e != nil {
 			return e
 		}
@@ -1119,7 +1116,7 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	defer func() {
 		restoreCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, e := guestExec(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure})
+		_, e := guestExec(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure + "; /bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1"})
 		if e != nil {
 			result.FailedStage = "restore-network"
 			err = errors.Join(err, e)
@@ -1179,7 +1176,7 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 		return result, e
 	}
 	result.SpoofedIPDenied = true
-	if e := call("ipv6-config", "ip", "-6", "addr", "add", "2001:db8::2/64", "dev", "eth0"); e != nil {
+	if e := call("ipv6-config", "sh", "-c", "/bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=0; /bin/busybox ip -6 addr add 2001:db8::2/64 dev eth0"); e != nil {
 		return result, e
 	}
 	if e := negative("ipv6-deny", "ipv6_drops", "ping6", "-I", "eth0", "-c", "1", "-W", "1", "2001:db8::1"); e != nil {

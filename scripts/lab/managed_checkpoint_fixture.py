@@ -58,7 +58,7 @@ def exited(runtime):
         return True
 
 
-def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None, cycle_strategy=None, dead_resume=None):
+def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None, cycle_strategy=None, dead_resume=None, admission_retry=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     owner = owned_id(first['operation_id'])
     workspace = Path(roots) / owner
@@ -86,7 +86,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             args += ['--checkpoint', owned_id(checkpoint_id)]
         else:
             args += ['--machine', mid, '--request', request_key]
-        result = subprocess.run(args, capture_output=True, timeout=65)
+        invoke=lambda: subprocess.run(args, capture_output=True, timeout=65)
+        result = admission_retry(invoke, action) if admission_retry is not None else invoke()
         check(result.returncode == 0 and len(result.stdout) <= 262144 and len(result.stderr) <= 16384, 'Managed checkpoint CLI failed: ' + action)
         return json.loads(result.stdout)
 

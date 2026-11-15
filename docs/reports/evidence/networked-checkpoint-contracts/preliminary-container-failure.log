@@ -1,0 +1,119 @@
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel
+--- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel (0.00s)
+=== RUN   TestCheckpointNetworkProofExactBindings
+--- PASS: TestCheckpointNetworkProofExactBindings (0.00s)
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/none
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/closed
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/request
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ack
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ifindex
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/mixed-response
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/ack-fsync
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/activate
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/proof-fsync
+--- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/none (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/closed (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/request (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ack (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ifindex (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/mixed-response (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/ack-fsync (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/activate (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/proof-fsync (0.00s)
+=== RUN   TestCheckpointNetworkFreshSlotPreferencePreservesCapacity
+--- PASS: TestCheckpointNetworkFreshSlotPreferencePreservesCapacity (0.00s)
+=== RUN   TestRestoreNetworkClosedActivationAndCleanup
+    network_pool_restore_test.go:34: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestRestoreNetworkClosedActivationAndCleanup (0.00s)
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/route
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/policy
+    network_pool_restore_test.go:72: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/route (0.00s)
+    --- FAIL: TestRestoreNetworkRefusesChangedKernelOrReceipt/policy (0.00s)
+=== RUN   TestRestoreNetworkInterruptedActivationRequiresCleanup
+    network_pool_restore_test.go:109: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestRestoreNetworkInterruptedActivationRequiresCleanup (0.00s)
+=== RUN   TestRestoreNetworkStageCleanupAndMalformedHistory
+    network_pool_restore_test.go:131: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestRestoreNetworkStageCleanupAndMalformedHistory (0.00s)
+=== RUN   TestRestoreNetworkAmbiguousOpenedGateRequiresDrain
+    network_pool_restore_test.go:149: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestRestoreNetworkAmbiguousOpenedGateRequiresDrain (0.00s)
+=== RUN   TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup
+    network_pool_test.go:240: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup (0.00s)
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy
+    network_pool_test.go:290: persistent network setup transaction-lock: read-only file system
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding
+    network_pool_test.go:290: persistent network setup transaction-lock: read-only file system
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table
+    network_pool_test.go:290: persistent network setup transaction-lock: read-only file system
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route
+    network_pool_test.go:290: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestPersistentNetworkRejectsChangedOrUnownedForwarding (0.00s)
+    --- FAIL: TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy (0.00s)
+    --- FAIL: TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding (0.00s)
+    --- FAIL: TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table (0.00s)
+    --- FAIL: TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route (0.00s)
+=== RUN   TestPersistentNetworkUncertainClaimBlocksReuse
+--- PASS: TestPersistentNetworkUncertainClaimBlocksReuse (0.00s)
+=== RUN   TestPoolFingerprintBindsPolicyNotCounters
+--- PASS: TestPoolFingerprintBindsPolicyNotCounters (0.00s)
+=== RUN   TestPoolPolicyRetainsIsolationForEverySlot
+--- PASS: TestPoolPolicyRetainsIsolationForEverySlot (0.00s)
+=== RUN   TestPoolTransactionLockWaitsAndHonorsCancellation
+    network_pool_test.go:370: read-only file system
+--- FAIL: TestPoolTransactionLockWaitsAndHonorsCancellation (0.00s)
+=== RUN   TestPoolAmbiguousCreationNeverReleasesSlot
+    network_pool_test.go:410: ambiguous table adopted for cleanup
+--- FAIL: TestPoolAmbiguousCreationNeverReleasesSlot (0.00s)
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias
+    network_pool_test.go:448: persistent network setup transaction-lock: read-only file system
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index
+    network_pool_test.go:448: persistent network setup transaction-lock: read-only file system
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index
+    network_pool_test.go:448: persistent network setup transaction-lock: read-only file system
+--- FAIL: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices (0.00s)
+    --- FAIL: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias (0.00s)
+    --- FAIL: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index (0.00s)
+    --- FAIL: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index (0.00s)
+=== RUN   TestPoolGatewayMACRequiresUniqueOwnedUnicastTap
+--- PASS: TestPoolGatewayMACRequiresUniqueOwnedUnicastTap (0.00s)
+=== RUN   TestPoolSpoofMACPinsGatewayAfterFinalLinkReset
+--- PASS: TestPoolSpoofMACPinsGatewayAfterFinalLinkReset (0.00s)
+=== RUN   TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput
+--- PASS: TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput (0.00s)
+FAIL

@@ -1,0 +1,5 @@
+{
+  "remote": "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b",
+  "scope": "disposable process only",
+  "outcome": "failed: delayed attach stop consumed as breakpoint; target exited during detach verification"
+}

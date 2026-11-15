@@ -1,0 +1,62 @@
+{
+  "no_live_owned_executables": true,
+  "results": [
+    {
+      "root": "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b",
+      "removed": [],
+      "already_absent": [
+        "gate-disposable.test",
+        "lab-network-gate-symbol"
+      ],
+      "markers": {
+        "normal/ready.json": {
+          "pid": 10014
+        },
+        "normal/arm.json": {},
+        "normal/done.json": {
+          "no_runtime_created": true,
+          "resumed": true
+        }
+      }
+    },
+    {
+      "root": "/opt/agents-cloud-lab/gate-debugger-contract-ce505b342de6",
+      "removed": [
+        {
+          "name": "gate-disposable.test",
+          "sha256": "c6b2864a9395598e06d723b8fe41ba780654d46a970756b323bf1c0534387bf2",
+          "inode": 341048,
+          "bytes": 18931747
+        },
+        {
+          "name": "lab-network-gate-symbol",
+          "sha256": "37b9635f2d7dbbf61ea47c96864f615a6eb7e51fd440ff8affcb983a39a6aac7",
+          "inode": 341049,
+          "bytes": 5123386
+        }
+      ],
+      "already_absent": [],
+      "markers": {
+        "normal/ready.json": {
+          "pid": 10430
+        },
+        "normal/arm.json": {},
+        "normal/done.json": {
+          "no_runtime_created": true,
+          "resumed": true
+        },
+        "normal/exit.json": {},
+        "injected-exception/ready.json": {
+          "pid": 10448
+        },
+        "injected-exception/arm.json": {},
+        "injected-exception/done.json": {
+          "no_runtime_created": true,
+          "resumed": true
+        },
+        "injected-exception/exit.json": {}
+      }
+    }
+  ],
+  "retained": "source scripts, logs, markers, metadata and input archives; archives have mode0666 under root0700 directories and prior cleanup refused them"
+}

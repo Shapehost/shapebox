@@ -1,0 +1,16 @@
+test_executing_code_and_changed_input_do_not_self_certify (test_network_endpoint_transition.PreparationTests.test_executing_code_and_changed_input_do_not_self_certify) ... ok
+test_local_package_preserves_old_key_and_pins_new_bounds (test_network_endpoint_transition.PreparationTests.test_local_package_preserves_old_key_and_pins_new_bounds) ... ok
+test_rollback_summary_reports_original_active_cap (test_network_endpoint_transition.PreparationTests.test_rollback_summary_reports_original_active_cap) ... ok
+test_wrong_pin_symlink_and_public_secret_fail (test_network_endpoint_transition.PreparationTests.test_wrong_pin_symlink_and_public_secret_fail) ... ok
+test_altered_unit_and_wrong_executable_inode_refused (test_network_endpoint_transition.RootTransitionTests.test_altered_unit_and_wrong_executable_inode_refused) ... ok
+test_apply_rollback_preserves_old_state_inode_binary_and_key (test_network_endpoint_transition.RootTransitionTests.test_apply_rollback_preserves_old_state_inode_binary_and_key) ... ok
+test_consumed_new_run_refuses_before_stopping_service (test_network_endpoint_transition.RootTransitionTests.test_consumed_new_run_refuses_before_stopping_service) ... ok
+test_incompatible_destination_refuses_before_service_stop (test_network_endpoint_transition.RootTransitionTests.test_incompatible_destination_refuses_before_service_stop) ... ok
+test_interrupted_archive_is_explicitly_recoverable (test_network_endpoint_transition.RootTransitionTests.test_interrupted_archive_is_explicitly_recoverable) ... ok
+test_uncertain_start_keeps_record_and_never_rolls_back_automatically (test_network_endpoint_transition.RootTransitionTests.test_uncertain_start_keeps_record_and_never_rolls_back_automatically) ... ok
+test_unknown_or_consumed_run_cannot_be_rolled_back_as_fresh (test_network_endpoint_transition.StateTests.test_unknown_or_consumed_run_cannot_be_rolled_back_as_fresh) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.023s
+
+OK

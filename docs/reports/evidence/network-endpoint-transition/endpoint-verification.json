@@ -1,0 +1,39 @@
+{
+  "driver_commit": "0e146015793bb46cce2234d9fafc34d101d1b4a3",
+  "new_run_id": "5ad656aafa6c8b5a0960ae1d41f24a7a",
+  "observed_at": "2026-11-15T17:06:08.577633+00:00",
+  "old_binary_credential_unit_preserved": true,
+  "old_state": {
+    "journal_sha256": "80346b3e53790823da0a2eb67eaca4d43737f7ad7a6fbff909a8ff6c85c2b81d",
+    "lock_device": 2049,
+    "lock_inode": 129827,
+    "max_sequence": 100000,
+    "run_id": "94cf35256bf5e87090b838980685c281",
+    "sequence": 0,
+    "state_device": 2049,
+    "state_inode": 129820
+  },
+  "old_state_exactly_preserved": true,
+  "proof": {
+    "runtime": {
+      "active": true,
+      "binary_path": "/usr/local/lib/ac-net-fixture/releases/a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade/lab-network-endpoint",
+      "binary_sha256": "a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade",
+      "pid": 5166,
+      "start_ticks": "1860969"
+    },
+    "state": {
+      "journal_sha256": "9a3f834ee2903dabb310328a30292f37d1e732e84b2c1adaba6de9483d18b6a3",
+      "lock_device": 2049,
+      "lock_inode": 129867,
+      "max_sequence": 200000,
+      "run_id": "5ad656aafa6c8b5a0960ae1d41f24a7a",
+      "sequence": 0,
+      "state_device": 2049,
+      "state_inode": 129862
+    }
+  },
+  "scope": "Endpoint readiness only; no network microVM acceptance",
+  "server_id": 176202380,
+  "source_commit": "a0c6b500a5eac350545a9ffa82179af7d36b6567"
+}

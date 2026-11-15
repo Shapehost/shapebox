@@ -1,0 +1,28 @@
+Exact disposable inputs verified
+GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1
+
+/usr/bin/gdb: warning: Couldn't determine a path for the index cache directory.
+Traceback (most recent call last):
+  File "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/run.py", line 29, in <module>
+    boundary.reached(timeout=8);time.sleep(.2)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/checkpoint_gate_observer.py", line 149, in reached
+    check('reason="breakpoint-hit"' in line and 'bkptno="' + self.breakpoint + '"' in line,
+  File "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/checkpoint_ack_fixture.py", line 15, in check
+    raise RuntimeError(message)
+RuntimeError: Unexpected helper stop, boundary not established
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/run.py", line 33, in <module>
+    if boundary is not None:boundary.close()
+                            ^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/checkpoint_gate_observer.py", line 186, in close
+    check(process_identity(self.identity['pid']) == self.identity, 'Helper disappeared during detach')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/checkpoint_ack_fixture.py", line 67, in process_identity
+    executable = os.readlink(path / 'exe')
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/proc/10014/exe'
+

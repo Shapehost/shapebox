@@ -10,13 +10,14 @@ import (
 // SuspendCommand is immutable authority input, not evidence of a checkpoint.
 // Its own hash slot is empty; ManifestSource binds the resulting command hash.
 type SuspendCommand struct {
-	ColdOrigin    *CheckpointColdOrigin    `json:"cold_origin,omitempty"`
-	Version       int                      `json:"version"`
-	CheckpointID  string                   `json:"checkpoint_id"`
-	Source        checkpoint.Source        `json:"source"`
-	Compatibility checkpoint.Compatibility `json:"compatibility"`
-	Resources     runtimeprofile.Shape     `json:"resources"`
-	IssuedAt      time.Time                `json:"issued_at"`
+	Network       *checkpoint.NetworkSnapshot `json:"network,omitempty"`
+	ColdOrigin    *CheckpointColdOrigin       `json:"cold_origin,omitempty"`
+	Version       int                         `json:"version"`
+	CheckpointID  string                      `json:"checkpoint_id"`
+	Source        checkpoint.Source           `json:"source"`
+	Compatibility checkpoint.Compatibility    `json:"compatibility"`
+	Resources     runtimeprofile.Shape        `json:"resources"`
+	IssuedAt      time.Time                   `json:"issued_at"`
 }
 
 func checkpointTime(t time.Time) bool {
@@ -29,7 +30,7 @@ func (c SuspendCommand) Valid() bool {
 	if s.SuspendCommandSHA256 == s.StartCommandSHA256 {
 		s.SuspendCommandSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	}
-	return (c.ColdOrigin == nil || (c.ColdOrigin.Valid() && s.DiskOwnerOperationID == c.ColdOrigin.ColdOperationID && s.Generation >= c.ColdOrigin.ColdGeneration && s.ProfileSHA256 == c.ColdOrigin.TargetProfileSHA256)) && c.Version == 1 && operationPattern.MatchString(c.CheckpointID) && c.Source.SuspendCommandSHA256 == "" && s.Valid() && c.Compatibility.Valid() && c.Resources.Valid() && c.Resources.SHA256() == s.RuntimeProfileSHA256 && checkpointTime(c.IssuedAt)
+	return c.Network.ValidFor(s.NetworkMode) && (c.ColdOrigin == nil || (c.ColdOrigin.Valid() && s.DiskOwnerOperationID == c.ColdOrigin.ColdOperationID && s.Generation >= c.ColdOrigin.ColdGeneration && s.ProfileSHA256 == c.ColdOrigin.TargetProfileSHA256)) && c.Version == 1 && operationPattern.MatchString(c.CheckpointID) && c.Source.SuspendCommandSHA256 == "" && s.Valid() && c.Compatibility.Valid() && c.Resources.Valid() && c.Resources.SHA256() == s.RuntimeProfileSHA256 && checkpointTime(c.IssuedAt)
 }
 func (c SuspendCommand) Canonical() SuspendCommand { c.IssuedAt = c.IssuedAt.UTC(); return c }
 func (c SuspendCommand) SHA256() string {
@@ -93,7 +94,7 @@ func checkpointRuntimeMatches(r checkpoint.RuntimeIdentity, operation, hash, boo
 func (r SuspendResult) ValidFor(c SuspendCommand) bool {
 	m := r.Manifest
 	e := r.SourceExit
-	return c.Valid() && r.Version == 1 && r.Command.Valid() && r.Command.SHA256() == c.SHA256() && m.Valid() && m.CheckpointID == c.CheckpointID && m.Source == c.ManifestSource() && m.Compatibility == c.Compatibility && m.Resources == c.Resources && !m.CreatedAt.Before(c.IssuedAt) && checkpointRuntimeMatches(e.Runtime, c.Source.StartOperationID, c.Source.StartCommandSHA256, c.Compatibility.HostBootID) && digestPattern.MatchString(e.ReceiptSHA256) && checkpointTime(e.ExitedAt) && !e.ExitedAt.Before(m.CreatedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(e.ExitedAt)
+	return c.Valid() && r.Version == 1 && r.Command.Valid() && r.Command.SHA256() == c.SHA256() && m.Valid() && m.CheckpointID == c.CheckpointID && m.Source == c.ManifestSource() && m.Network.Equal(c.Network) && m.Compatibility == c.Compatibility && m.Resources == c.Resources && !m.CreatedAt.Before(c.IssuedAt) && checkpointRuntimeMatches(e.Runtime, c.Source.StartOperationID, c.Source.StartCommandSHA256, c.Compatibility.HostBootID) && digestPattern.MatchString(e.ReceiptSHA256) && checkpointTime(e.ExitedAt) && !e.ExitedAt.Before(m.CreatedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(e.ExitedAt)
 }
 func (r SuspendResult) ValidateFor(c SuspendCommand) error {
 	if !r.ValidFor(c) {
@@ -113,10 +114,10 @@ type ResumeResult struct {
 func (r ResumeResult) ValidFor(c ResumeCommand) bool {
 	s := r.Status
 	m := c.Manifest
-	if !c.Valid() || r.Version != 1 || !r.Command.Valid() || r.Command.Canonical() != c.Canonical() || !s.ValidObservation() || s.State != "running" || !s.StartedSuccessfully() || s.OperationID != c.Identity.OperationID || s.CommandSHA256 != c.SHA256() || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID != m.Source.GuestBootID || s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Source.RuntimeProfileSHA256 || s.ProfileSHA256 != c.ProfileSHA256 || !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
+	if !c.Valid() || r.Version != 1 || !r.Command.Valid() || r.Command.SHA256() != c.SHA256() || !s.ValidObservation() || s.State != "running" || !s.StartedSuccessfully() || s.OperationID != c.Identity.OperationID || s.CommandSHA256 != c.SHA256() || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID != m.Source.GuestBootID || s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Source.RuntimeProfileSHA256 || s.ProfileSHA256 != c.ProfileSHA256 || !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
 		return false
 	}
-	return checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
+	return checkpointNetworkResumeValid(c, s.Evidence) && checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
 }
 func (r ResumeResult) ValidateFor(c ResumeCommand) error {
 	if !r.ValidFor(c) {

@@ -282,14 +282,22 @@ func ServeWithFirecrackerNetworkRebind(ctx context.Context, listener net.Listene
 func (n *networkCoordinator) handle(ctx context.Context, q Request, next func(context.Context, Request) Response) Response {
 	out := Response{Version: Version, ID: q.ID}
 	if q.Op == "network_rebind" {
-		if q.Android != nil || q.Version != Version || q.Network == nil || q.ID != q.Network.ResumeOperationID || q.Shutdown != nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil {
+		if q.Android != nil || q.NetworkObserve != nil || q.Version != Version || q.Network == nil || q.ID != q.Network.ResumeOperationID || q.Shutdown != nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil {
 			out.Error = "invalid_request"
 			return out
 		}
 		out.Network, out.Error = n.rebind(ctx, *q.Network)
 		return out
 	}
-	if q.Network != nil {
+	if q.Op == "network_observe" {
+		if q.Version != Version || len(q.ID) == 0 || len(q.ID) > 128 || q.NetworkObserve == nil || q.Network != nil || q.Shutdown != nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil {
+			out.Error = "invalid_request"
+			return out
+		}
+		out.NetworkState, out.Error = n.observe(ctx, *q.NetworkObserve)
+		return out
+	}
+	if q.Network != nil || q.NetworkObserve != nil {
 		out.Error = "invalid_request"
 		return out
 	}

@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "source_commit": "f051e28",
+  "scope": "Linux ARM64 root container contracts with fake kernel observations; not microVM or real packet acceptance",
+  "host_pass_cases": 61,
+  "forwarding_pass_cases": 43,
+  "guest_pass_cases": 39,
+  "guest_skipped": [
+    "TestNetworkRebindRealNamespace: explicit opt-in absent"
+  ],
+  "postgresql_race_seconds": 3.959,
+  "files": [
+    {
+      "path": "preliminary-container-failure.log",
+      "sha256": "bd4ce776a50456819e013ccb945b05fa5c714ed60a6473082f2e6f8c6890e837",
+      "bytes": 9092
+    },
+    {
+      "path": "preliminary-container-corrected.log",
+      "sha256": "7a8bd17a70b785a206c20459a40c82772ebcc09db9664f63bdc68c03075355cd",
+      "bytes": 6987
+    },
+    {
+      "path": "hostruntime-linux.log",
+      "sha256": "2cd7789bbdc38873137b21b69ee5e63617a02cc54571a0e3d1f7ecc577c7a048",
+      "bytes": 9003
+    },
+    {
+      "path": "forwarding-linux.log",
+      "sha256": "92e530e3b80f78e9eef1cf667c9ad85044b0cd23dfc6a11bc23f39cd3061a40d",
+      "bytes": 7609
+    },
+    {
+      "path": "guestprotocol-linux.log",
+      "sha256": "3a1fedf639756965c55faf25be66a6625a1f9dedb1cb97e989c8e16c0ac4585a",
+      "bytes": 5515
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "ec5377568d260d3e72cedee9a8298413134e225e1ada842dcf7784a43f874d34",
+      "bytes": 117791
+    }
+  ],
+  "preliminary_failure": "read-only container /run prevented lock creation; corrected private tmpfs with same preliminary binary passed",
+  "remaining": [
+    "actual immutable image build and qualification",
+    "composed CLI workload wiring",
+    "real microVM warm restore and packet-gate validation",
+    "typed full cleanup and preservation"
+  ],
+  "composition": {
+    "source_commit": "3c95410",
+    "review": "no blocking findings on exact merge and wiring",
+    "postgresql_race_seconds": 3.872,
+    "python_tests": 28,
+    "container_failure": "Expanded collection tests require private writable /root; corrected same binary with tmpfs /root passed",
+    "files": [
+      {
+        "path": "composed-container-failure.log",
+        "sha256": "863213ead27b9482858c4f9c243093e7d18ddd253b473c56285b786c15233c62",
+        "bytes": 17130
+      },
+      {
+        "path": "composed-hostruntime-linux.log",
+        "sha256": "0b28606d93a2b4a49af057015f4f48a796c07a1a2caa64d4823173cabf969d9a",
+        "bytes": 16443
+      },
+      {
+        "path": "composed-forwarding-linux.log",
+        "sha256": "b987cba8bcb9a0009c6b17fbf67cc31a0f6b62bcbebdcae952797780ae707da1",
+        "bytes": 10051
+      },
+      {
+        "path": "composed-source-manifest.json",
+        "sha256": "c9d95189ca85bc8690b0da70cfe3ee6bd8c8d89531bbe980b64ec24ed50b1880",
+        "bytes": 143303
+      }
+    ],
+    "hostruntime": {
+      "passed_cases": 104,
+      "skipped_cases": 0
+    },
+    "forwarding": {
+      "passed_cases": 54,
+      "skipped_cases": 0
+    }
+  }
+}

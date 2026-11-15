@@ -1,0 +1,31 @@
+{
+  "cause": "Existing /etc/ac-net-fixture ancestor is service-owned; root-owned credential path guard refused it",
+  "failed_attempt_preserved": true,
+  "failed_driver_commit": "73e6d8948e07ecbedf830a7fdb38801bbb235c2d",
+  "failure_phase": "archived",
+  "independent_original_state_equal": true,
+  "observed_at": "2026-11-15T16:59:30.411404+00:00",
+  "restored": {
+    "plan_sha256": "7fded46eebca42462d62756831ea04a72ee870d03432fffb30aca8544b6899ec",
+    "runtime": {
+      "active": true,
+      "binary_path": "/usr/local/bin/lab-network-endpoint",
+      "binary_sha256": "edf86c5278bb06af97fa8ecee76a8a8bb59e7b7d6dfa939c34e0bfc9c33c4194",
+      "pid": 4599,
+      "start_ticks": "1819761"
+    },
+    "state": {
+      "journal_sha256": "80346b3e53790823da0a2eb67eaca4d43737f7ad7a6fbff909a8ff6c85c2b81d",
+      "lock_device": 2049,
+      "lock_inode": 129827,
+      "max_sequence": 100000,
+      "run_id": "94cf35256bf5e87090b838980685c281",
+      "sequence": 0,
+      "state_device": 2049,
+      "state_inode": 129820
+    },
+    "version": 1
+  },
+  "rollback_completed": true,
+  "transition_run_id": "68a7787ae9a77155f9b1de5a9e41810f"
+}

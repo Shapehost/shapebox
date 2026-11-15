@@ -1,0 +1,7 @@
+{
+  "scope": "Isolated Linux filesystem and fake service contracts; no endpoint action",
+  "files": {
+    "result.json": "32605e0d96fa6d0f58ac7b8a20b58e20c9b747292cb99664817a882800a2b89e",
+    "linux-root.log": "d5b4ac2d54646d00e81f548153f2b232e17b25eb8919532229de5cf58bc4f688"
+  }
+}

@@ -1,0 +1,117 @@
+=thread-group-added,id="i1"
+(gdb) 
+1^done
+(gdb) 
+2^done
+(gdb) 
+3^done
+(gdb) 
+4^done
+(gdb) 
+5^done
+(gdb) 
+6^done
+(gdb) 
+7^done
+(gdb) 
+~"Signal        Stop\tPrint\tPass to program\tDescription\n"
+~"SIGURG        No\tNo\tYes\t\tUrgent I/O condition\n"
+8^done
+(gdb) 
+=thread-group-started,id="i1",pid="10430"
+=thread-created,id="1",group-id="i1"
+=thread-created,id="2",group-id="i1"
+~"[New LWP 10434]\n"
+*running,thread-id="2"
+=thread-created,id="3",group-id="i1"
+~"[New LWP 10433]\n"
+*running,thread-id="3"
+=thread-created,id="4",group-id="i1"
+~"[New LWP 10432]\n"
+*running,thread-id="4"
+=thread-created,id="5",group-id="i1"
+~"[New LWP 10431]\n"
+*running,thread-id="5"
+9^done
+~"runtime.futex () at /Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/runtime/sys_linux_amd64.s:576\n"
+&"warning: 576\t/Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/runtime/sys_linux_amd64.s: No such file or directory\n"
+*stopped,frame={addr="0x0000000000494ee3",func="runtime.futex",args=[],file="/Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/runtime/sys_linux_amd64.s",fullname="/Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/runtime/sys_linux_amd64.s",line="576",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+10^done,bkpt={number="1",type="hw breakpoint",disp="keep",enabled="y",addr="0x00000000007d25c0",func="github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",file="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",fullname="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",line="87",thread-groups=["i1"],times="0",original-location="*0x7d25c0"}
+(gdb) 
+11^running
+*running,thread-id="all"
+(gdb) 
+=breakpoint-modified,bkpt={number="1",type="hw breakpoint",disp="keep",enabled="y",addr="0x00000000007d25c0",func="github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",file="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",fullname="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",line="87",thread-groups=["i1"],times="1",original-location="*0x7d25c0"}
+~"[Switching to LWP 10433]\n"
+~"\n"
+~"Thread 3 \"gate-disposable\" hit Breakpoint 1, github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork (s=..., ctx=..., ready=..., m=..., ~r0=...) at /private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go:87\n"
+&"warning: 87\t/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go: No such file or directory\n"
+*stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00000000007d25c0",func="github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",args=[{name="s"},{name="ctx"},{name="ready"},{name="m"},{name="~r0"}],file="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",fullname="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",line="87",arch="i386:x86-64"},thread-id="3",stopped-threads="all",core="3"
+(gdb) 
+=thread-exited,id="1",group-id="i1"
+=thread-exited,id="2",group-id="i1"
+=thread-exited,id="3",group-id="i1"
+=thread-exited,id="4",group-id="i1"
+=thread-exited,id="5",group-id="i1"
+=thread-group-exited,id="i1"
+~"[Inferior 1 (process 10430) detached]\n"
+12^done
+=thread-group-added,id="i1"
+(gdb) 
+1^done
+(gdb) 
+2^done
+(gdb) 
+3^done
+(gdb) 
+4^done
+(gdb) 
+5^done
+(gdb) 
+6^done
+(gdb) 
+7^done
+(gdb) 
+~"Signal        Stop\tPrint\tPass to program\tDescription\n"
+~"SIGURG        No\tNo\tYes\t\tUrgent I/O condition\n"
+8^done
+(gdb) 
+=thread-group-started,id="i1",pid="10448"
+=thread-created,id="1",group-id="i1"
+=thread-created,id="2",group-id="i1"
+~"[New LWP 10452]\n"
+*running,thread-id="2"
+=thread-created,id="3",group-id="i1"
+~"[New LWP 10451]\n"
+*running,thread-id="3"
+=thread-created,id="4",group-id="i1"
+~"[New LWP 10450]\n"
+*running,thread-id="4"
+=thread-created,id="5",group-id="i1"
+~"[New LWP 10449]\n"
+*running,thread-id="5"
+9^done
+~"internal/runtime/syscall/linux.Syscall6 () at /Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/internal/runtime/syscall/linux/asm_linux_amd64.s:36\n"
+&"warning: 36\t/Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/internal/runtime/syscall/linux/asm_linux_amd64.s: No such file or directory\n"
+*stopped,frame={addr="0x000000000041136e",func="internal/runtime/syscall/linux.Syscall6",args=[],file="/Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/internal/runtime/syscall/linux/asm_linux_amd64.s",fullname="/Users/cristian/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/src/internal/runtime/syscall/linux/asm_linux_amd64.s",line="36",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+10^done,bkpt={number="1",type="hw breakpoint",disp="keep",enabled="y",addr="0x00000000007d25c0",func="github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",file="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",fullname="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",line="87",thread-groups=["i1"],times="0",original-location="*0x7d25c0"}
+(gdb) 
+11^running
+*running,thread-id="all"
+(gdb) 
+=breakpoint-modified,bkpt={number="1",type="hw breakpoint",disp="keep",enabled="y",addr="0x00000000007d25c0",func="github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",file="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",fullname="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",line="87",thread-groups=["i1"],times="1",original-location="*0x7d25c0"}
+~"\n"
+~"Thread 1 \"gate-disposable\" hit Breakpoint 1, github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork (s=..., ctx=..., ready=..., m=..., ~r0=...) at /private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go:87\n"
+&"warning: 87\t/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go: No such file or directory\n"
+*stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00000000007d25c0",func="github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",args=[{name="s"},{name="ctx"},{name="ready"},{name="m"},{name="~r0"}],file="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",fullname="/private/tmp/agents-cloud-networked-admission/internal/hostruntime/checkpoint_network_linux.go",line="87",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+=thread-exited,id="1",group-id="i1"
+=thread-exited,id="2",group-id="i1"
+=thread-exited,id="3",group-id="i1"
+=thread-exited,id="4",group-id="i1"
+=thread-exited,id="5",group-id="i1"
+=thread-group-exited,id="i1"
+~"[Inferior 1 (process 10448) detached]\n"
+12^done

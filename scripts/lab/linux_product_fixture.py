@@ -107,7 +107,7 @@ def preview_callback_method(callback, name):
         method()
 
 
-def run(*, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False,checkpoint_ack_loss=None,idle_wake=False,preview_idle=False,checkpoint_file_io=False,checkpoint_dead_resume=False,checkpoint_prelaunch_refusal=False,checkpoint_cold_recovery=False,checkpoint_cold_disposal=False,checkpoint_cold_contained_recovery=False,checkpoint_cold_launch_recovery=False,checkpoint_cold_lifecycle=False,checkpoint_integrity_recovery=None,checkpoint_io_reliability=False,checkpoint_io_cycles=None):
+def run(*, checkpoint_network_config=None, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False,checkpoint_ack_loss=None,idle_wake=False,preview_idle=False,checkpoint_file_io=False,checkpoint_dead_resume=False,checkpoint_prelaunch_refusal=False,checkpoint_cold_recovery=False,checkpoint_cold_disposal=False,checkpoint_cold_contained_recovery=False,checkpoint_cold_launch_recovery=False,checkpoint_cold_lifecycle=False,checkpoint_integrity_recovery=None,checkpoint_io_reliability=False,checkpoint_io_cycles=None):
     check(resource_envelope_config is None or (preinstalled_runtime and not any((paired_snapshots,publication_destination is not None,node_memory_pressure is not None,publication_memory_pressure,publication_memory_cancel))),'Resource envelope requires isolated fresh runtime mode')
     check(not publication_memory_cancel or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_memory_pressure,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication cancellation OOM requires isolated fresh publication mode')
     check(not publication_memory_pressure or (preinstalled_runtime and publication_destination is not None and paired_snapshots and not any((publication_worker_crash,publication_cancellation,publication_managed_restore,publication_import_abort,node_memory_pressure is not None))),'Publication OOM requires isolated fresh publication mode')
@@ -125,8 +125,14 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         check(checkpoint_io_cycles is None or type(checkpoint_io_cycles) is int and 2<=checkpoint_io_cycles<=100, 'Invalid reliability cycle count')
     else:
         check(checkpoint_io_cycles is None, 'Reliability cycle count requires reliability mode')
+    check(checkpoint_network_config is None or (managed_checkpoint and checkpoint_io_reliability), 'Network checkpoint requires sustained managed I/O mode')
     reliability_cycles=100 if checkpoint_io_cycles is None else checkpoint_io_cycles
     deadline=time.monotonic()+(1800+360*reliability_cycles if checkpoint_io_reliability else 2400 if managed_checkpoint else 2400 if preview_gateway else 3600 if file_stream_retention else 4800 if publication_managed_restore else 3600 if publication_worker_crash or publication_cancellation or publication_memory_pressure or publication_memory_cancel else 2400 if paired_snapshots else 1800 if helper_crash_recovery or graceful_shutdown else 3600 if browser_file_stream else 2400 if browser_terminal else 1500 if preview_helper or file_stream or guest_files_api or guest_pty or terminal_relay or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash else 900)
+    if checkpoint_network_config is not None:
+        from checkpoint_network_cycle_count import run_budgets
+        deadline=time.monotonic()+run_budgets(reliability_cycles)['fixture']
+        from checkpoint_retirement_admission import request_adapter
+        request=request_adapter(request,deadline=deadline-15,progress=progress.setdefault('retirement_admission',{}))
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -186,7 +192,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
             sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM node_capacities WHERE node_id='"+node_id+"' AND resource_policy_sha256='"+pin+"' AND vcpus="+str(ceiling['vcpus'])+" AND memory_mib="+str(ceiling['memory_mib'])+" AND disk_mib="+str(ceiling['disk_mib'])+" AND maintenance=false) THEN RAISE EXCEPTION 'resource capacity differs'; END IF; END $$")
         resource_baseline=verify_capacity_and_restart(config=resource_envelope_config,node_id=node_id,executable_sha256=node_sha,qualification=qualification,observe=resource_probe.observe,restart=resource_probe.restart,request=request,assert_capacity=assert_capacity,progress=progress.setdefault('resource_envelope',{}).setdefault('capacity_restart',{}))
     check(request('/v1/project-quotas/'+project,{'pool':'lab','machines':3 if idle_wake else 2,'vcpus':3 if idle_wake else 2,'memory_mib':4608 if idle_wake else 3072,'disk_mib':37248 if idle_wake else 45056 if managed_checkpoint else 12288})[0]==204,'Candidate quota failed')
-    spec=dict(name='ubuntu-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='' if managed_checkpoint else 'restricted_ipv4_egress',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
+    spec=dict(name='ubuntu-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='' if managed_checkpoint and checkpoint_network_config is None else 'restricted_ipv4_egress',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
     status,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec});check(status==200,'Candidate template failed')
     endpoint='/v1/projects/'+project+'/machines'
     badshape=dict(SHAPE);badshape['pids_max']=128
@@ -261,11 +267,12 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
     def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False, allow_owner_loss=False):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
+        budget_before=helper_exec_budget.before(machine_id) if helper_exec_budget is not None else None
+        check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted after capacity wait')
         if checkpoint_io_reliability:
             from checkpoint_exec_budget import request_name
             request_key=request_name()
         else:request_key='candidate-'+secrets.token_hex(8)
-        budget_before=helper_exec_budget.before(machine_id) if helper_exec_budget is not None else None
         attempt={'sequence':len(progress['exec_attempts'])+1,'request_key':request_key,'machine_id':machine_id}
         progress['exec_attempts'].append(attempt)
         done=subprocess.run([str(vmctl),'user','exec',*common,'--project',project,'--machine',machine_id,'--command-stdin','--request',request_key,'--wait=true','--interval','1s','--timeout','120s'],input=json.dumps(payload).encode(),capture_output=True,timeout=125)
@@ -318,12 +325,39 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
                 return request(endpoint+'/'+mid+'/terminals',{'key':terminal_key,'open_spec':{'rows':24,'cols':80,'idle_timeout_ms':60000,'max_lifetime_ms':3600000}})
             cycle_strategy=IdleCycles(request=request,wait=wait,state=state,sql=sql,endpoint=endpoint,machine=mid,template_id=template['template']['id'],progress=progress.setdefault('idle_wake',{}),terminal_wake=terminal_wake,activity_proof=lambda stale:prove_application_activity(stale=stale,execute=execute,request=request,vmctl=vmctl,common=common,project=project,machine=first),terminal_proof=lambda machine:prove_terminal(binary=Path(vmctl).parent/'idle-terminal-client',origin=origin,ca_file=ca_file,password=password,project=project,machine=machine))
         if checkpoint_io_reliability:
-            from checkpoint_exec_budget import HelperExecBudget
-            helper_exec_budget=HelperExecBudget(roots,first,peer_first,reliability_cycles,progress.setdefault('helper_exec_budget',{}))
+            if checkpoint_network_config is None:
+                from checkpoint_exec_budget import HelperExecBudget
+                helper_exec_budget=HelperExecBudget(roots,first,peer_first,reliability_cycles,progress.setdefault('helper_exec_budget',{}))
+            else:
+                from checkpoint_exec_retirement_budget import RetiringHelperExecBudget
+                from checkpoint_exec_capacity import make_capacity_probe
+                capacity_probe=make_capacity_probe(sql=sql,project=project,node=node_id,machines={mid,peer_id},cli_directory=state_dir,
+                    node_directory=Path('/var/lib/agents-cloud/service-agent/guest-execs'),progress=progress.setdefault('exec_capacity',{}))
+                helper_exec_budget=RetiringHelperExecBudget(roots,first,peer_first,progress.setdefault('helper_exec_budget',{}),
+                    deadline=deadline-125,capacity_probe=capacity_probe)
             from checkpoint_io_reliability_fixture import CheckpointIOCycles
             cycle_strategy=CheckpointIOCycles(cycles=reliability_cycles,execute=execute,progress=progress.setdefault('checkpoint_io_reliability',{}))
             cycle_strategy.progress['helper_exec_budget']=progress['helper_exec_budget']
             cycle_strategy.progress_path=work/'checkpoint-io-progress.json'
+            if checkpoint_network_config is not None:
+                from checkpoint_network_fixture import NetworkCheckpointCycles
+                from checkpoint_network_peer import verify as verify_checkpoint_peer
+                def checkpoint_peer_check(cycle, phase, current):
+                    observed=verify_checkpoint_peer(workspace=fixture.profile["workspace"], machines=[current,peer_first], execute=execute)
+                    return dict(cycle=cycle+1,phase=phase,**observed)
+                from checkpoint_network_config import construct_gate_observer
+                gate_observer=None
+                if checkpoint_network_config.get('closed_gate') is not None:
+                    gate_observer=construct_gate_observer(checkpoint_network_config,work=work,pool_root=fixture.profile['workspace'],
+                        progress=progress.setdefault('checkpoint_closed_gate',{}))
+                disk_strategy=cycle_strategy
+                cycle_strategy=NetworkCheckpointCycles(disk_cycles=disk_strategy,execute=execute,vmctl=vmctl,common=common,project=project,machine=mid,
+                    binary=Path(vmctl).parent/'lab-network-io',credential_file=checkpoint_network_config['credential_file'],
+                    endpoint=checkpoint_network_config['endpoint'],run_id=checkpoint_network_config['run_id'],progress=progress.setdefault('checkpoint_network',{}),peer_check=checkpoint_peer_check,gate_observer=gate_observer)
+                cycle_strategy.collect_historical=disk_strategy.collect_historical
+                cycle_strategy.progress_path=work/'checkpoint-network-progress.json'
+                cycle_strategy.progress['disk_workload']=disk_strategy.progress
+
         if checkpoint_file_io:
             from warm_file_cleanup_fixture import WarmFileCycles
             cycle_strategy=WarmFileCycles(work=work,binary=Path(vmctl).parent/'warm-file-client',vmctl=vmctl,origin=origin,ca_file=ca_file,password=password,project=project,first=first,peer=peer_first,execute=execute,sql=sql,progress=progress.setdefault('warm_file_cleanup',{}))
@@ -355,7 +389,11 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
                 from prelaunch_refusal_fixture import run as run_prelaunch
                 run_prelaunch(work=work,execute=execute,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress.setdefault('prelaunch_refusal',{}),cold_recovery=cold,fault_factory=getattr(cold, 'fault_factory', None))
             else:
-                run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
+                admission_retry=None
+                if checkpoint_network_config is not None:
+                    from checkpoint_retirement_admission import retry_cli
+                    admission_retry=lambda invoke,action: retry_cli(invoke,action=action,deadline=deadline-65,progress=progress.setdefault('retirement_admission',{}))
+                run_managed_checkpoint(admission_retry=admission_retry,execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
         finally:
             if (preview_idle or checkpoint_file_io) and cycle_strategy is not None:
                 cycle_strategy.cleanup()

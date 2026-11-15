@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -27,12 +28,27 @@ func warmCleanupResumeAttempt(t *testing.T, s *Store, ctx context.Context, cert 
 	h := strings.Repeat("e", 64)
 	compat := checkpoint.Compatibility{Architecture: "amd64", HostID: "lab", HostBootID: "01234567-89ab-cdef-0123-456789abcdee", HostKernel: "6.8", CPUFingerprintSHA256: h, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}
 	d := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: r.Discovery, RequestSHA256: r.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: r.Discovery.Source.ProfileSHA256, GuestBootID: r.Discovery.Source.GuestBootID, ObservedAt: r.Discovery.IssuedAt}
+	if current.Template.NetworkMode == "restricted_ipv4_egress" {
+		d.Network = &checkpoint.NetworkSnapshot{AgentEpoch: strings.Repeat("b", 32), IfIndex: 2, Config: networkCleanupConfig(1)}
+		if current.CheckpointResume != nil {
+			var raw []byte
+			if e = s.db.QueryRowContext(ctx, `SELECT resume_receipt FROM machine_checkpoints WHERE resume_operation_id=$1`, current.OperationID).Scan(&raw); e != nil {
+				t.Fatal(e)
+			}
+			var previous hostruntime.ResumeResult
+			if json.Unmarshal(raw, &previous) != nil || !previous.ValidFor(*current.CheckpointResume) || previous.Status.Evidence.CheckpointNetwork == nil {
+				t.Fatal("previous accepted network resume")
+			}
+			proof := previous.Status.Evidence.CheckpointNetwork
+			d.Network = &checkpoint.NetworkSnapshot{AgentEpoch: proof.Request.AgentEpoch, IfIndex: proof.Acknowledgement.Observed.IfIndex, Config: proof.Request.TargetConfig, RebindSequence: proof.Request.Generation}
+		}
+	}
 	r, _, e = s.CompleteCheckpointDiscovery(ctx, cert, d)
 	if e != nil {
 		t.Fatal("discovery complete", key, e)
 	}
 	sc := *r.SuspendCommand
-	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
+	manifest := checkpoint.Manifest{Network: sc.Network, Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
 	suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: sc.IssuedAt}, CompletedAt: sc.IssuedAt}
 	if _, _, e = s.CompleteSuspend(ctx, cert, suspended); e != nil {
 		t.Fatal("suspend complete", key, e)
@@ -54,6 +70,12 @@ func warmCleanupResumeAttempt(t *testing.T, s *Store, ctx context.Context, cert 
 	report.Status.RuntimeProfileSHA256 = shape.SHA256()
 	report.Status.GuestBootID = rc.Manifest.Source.GuestBootID
 	report.Status.Evidence.GuestBootID = report.Status.GuestBootID
+	if rc.Manifest.Network != nil {
+		report.Status.NetworkMode = "restricted_ipv4_egress"
+		report.Status.Evidence.Network = fullNetworkProof()
+		report.Status.Evidence.NetworkRebind = true
+		report.Status.Evidence.CheckpointNetwork = networkCleanupResumeProof(rc)
+	}
 	resumed := hostruntime.ResumeResult{Version: 1, Command: rc, Status: report.Status, Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: compat.HostBootID, PID: 200, StartTicks: 2, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: rc.IssuedAt}
 	if !resumed.ValidFor(rc) {
 		t.Fatal("resume fixture")

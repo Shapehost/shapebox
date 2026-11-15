@@ -16,7 +16,7 @@ func TestForwardingDrainCheckpointHistoryCannotBeSkippedByName(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	for _, family := range []string{"persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-collections"} {
+	for _, family := range []string{"persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections"} {
 		for _, mode := range []string{"empty", "partial", "symlink", "payload", "foreign_completion"} {
 			t.Run(family+"/"+mode, func(t *testing.T) {
 				root, e := os.MkdirTemp("/run", "agents-cloud-checkpoint-drain-")

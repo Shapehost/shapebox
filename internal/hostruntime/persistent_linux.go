@@ -75,6 +75,8 @@ func persistentAdmission(p Profile, retained int) error {
 }
 
 type persistentSession struct {
+	restoreNetworkStage                            *PersistentNetworkStage
+	restoreNetworkRequest                          *guestprotocol.NetworkRebindRequest
 	ownership                                      PersistentOwnership
 	network                                        *PersistentNetwork
 	p                                              Profile
@@ -205,7 +207,19 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 		if e != nil {
 			return nil, e
 		}
-		if e = s.network.Setup(ctx, p.UID); e != nil {
+		if restore != nil {
+			if restore.Network == nil {
+				return nil, ErrRecoveryRequired
+			}
+			stage, e := s.network.SetupForRestorePreferringFreshSlot(ctx, p.UID, restore.Network.Config.Slot)
+			if e != nil {
+				return nil, e
+			}
+			s.restoreNetworkStage = &stage
+			if e = s.prepareCheckpointNetwork(ctx, *restore, commandSHA); e != nil {
+				return nil, e
+			}
+		} else if e = s.network.Setup(ctx, p.UID); e != nil {
 			return nil, fmt.Errorf("persistent network setup: %w", e)
 		}
 	}
@@ -267,7 +281,18 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 		return nil, e
 	}
 	if restore != nil {
-		if e = loadCheckpointPaused(ctx, s.client, s.checkpointPaused); e != nil {
+		verify := s.checkpointPaused
+		var overrides []firecracker.NetworkOverride
+		if s.restoreNetworkStage != nil {
+			overrides = []firecracker.NetworkOverride{{IfaceID: "eth0", HostDevName: "tap0"}}
+			verify = func(c context.Context) error {
+				if e := s.checkpointPaused(c); e != nil {
+					return e
+				}
+				return s.network.VerifyClosedForRestore(c, *s.restoreNetworkStage)
+			}
+		}
+		if e = loadCheckpointPausedNetwork(ctx, s.client, verify, overrides); e != nil {
 			return nil, e
 		}
 	} else {
@@ -302,12 +327,14 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 	}
 	guestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	var checkpointReady guestprotocol.Response
 	for {
 		r, e := guestRequest(guestCtx, s.vsock, guestprotocol.Request{Version: 1, ID: "persistent-ready", Op: "ready"})
 		if e == nil && containsWord(strings.Join(r.Capabilities, " "), "exec-v1") {
 			if restore != nil && !checkpointClockReady(r, "persistent-ready", restore.Source.GuestBootID) {
 				return nil, fmt.Errorf("checkpoint restored clock capability: %w", ErrRecoveryRequired)
 			}
+			checkpointReady = r
 			break
 		}
 		if e = waitTick(guestCtx); e != nil {
@@ -328,10 +355,16 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 	if e != nil {
 		return nil, e
 	}
+	s.evidence.NetworkRebind = checkpointNetworkReady(checkpointReady, "persistent-ready", strings.TrimSpace(string(boot)))
 	s.evidence.GuestReady = true
 	s.evidence.GuestBootID = strings.TrimSpace(string(boot))
 	if restore != nil && s.evidence.GuestBootID != restore.Source.GuestBootID {
 		return nil, ErrRecoveryRequired
+	}
+	if restore != nil && restore.Network != nil {
+		if e = s.activateCheckpointNetwork(ctx, checkpointReady, *restore); e != nil {
+			return nil, e
+		}
 	}
 	out, e := guestExec(ctx, s.vsock, "persistent-block", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {f=1} END {exit !f}' /proc/mounts; printf '%s\n' "$1" > /data/persistent-probe; /bin/busybox sync; /bin/busybox cat /data/persistent-probe`, "probe", id})
 	if e != nil || string(out) != id+"\n" {

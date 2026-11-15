@@ -27,7 +27,7 @@ func main() {
 	flag.StringVar(&c.RootLedger, "root-ledger", "", "new absolute acknowledgment ledger path on guest root filesystem")
 	flag.StringVar(&c.DataLedger, "data-ledger", "", "new absolute acknowledgment ledger path on different data filesystem")
 	flag.StringVar(&progressPath, "progress-file", "", "new absolute bounded progress JSON file")
-	flag.Uint64Var(&c.MaxRequests, "requests", 100000, "maximum acknowledged exchanges (1..100000)")
+	flag.Uint64Var(&c.MaxRequests, "requests", labnetwork.MaxSequenceLimit, "maximum acknowledged exchanges (1..200000)")
 	flag.IntVar(&c.PayloadBytes, "payload-bytes", 32768, "deterministic payload bytes per exchange (1..65536)")
 	flag.DurationVar(&c.Interval, "interval", 250*time.Millisecond, "minimum interval between acknowledged exchanges")
 	flag.DurationVar(&c.RequestTimeout, "request-timeout", 10*time.Second, "single HTTP attempt timeout")

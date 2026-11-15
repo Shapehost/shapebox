@@ -26,7 +26,7 @@ import (
 
 func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.Compatibility, error) {
 	var c checkpoint.Compatibility
-	if persistentNetworkMode(p) != "isolated_no_nic" {
+	if persistentNetworkMode(p) != "isolated_no_nic" && persistentNetworkMode(p) != "restricted_ipv4_egress" {
 		return c, ErrInvalid
 	}
 	if e := ctx.Err(); e != nil {
@@ -73,7 +73,7 @@ func CurrentCheckpointCompatibility(ctx context.Context, p Profile) (checkpoint.
 		Version                                 int
 		Root, Data, Vsock, Network, ClockPolicy string
 		CID                                     int
-	}{1, "/root.ext4", "/data.ext4", "/vsock.sock", "isolated_no_nic", "guest-clock-sync-v1", 3})
+	}{1, "/root.ext4", "/data.ext4", "/vsock.sock", persistentNetworkMode(p), "guest-clock-sync-v1", 3})
 	layoutHash := sha256.Sum256(layout)
 	// Version output is observed from pinned executable descriptors; binary hashes
 	// are separately bound by the command/profile.
@@ -155,6 +155,10 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 	if e != nil || !checkpointClockReady(ready, "checkpoint-clock-capability", s.evidence.GuestBootID) {
 		return nil, fmt.Errorf("checkpoint clock capability: %w", ErrRecoveryRequired)
 	}
+	networkState, e := s.CheckpointNetwork(ctx)
+	if e != nil {
+		return nil, e
+	}
 	// From this point every failure retains the intent/capture and never resumes.
 	if e = s.client.Pause(ctx); e != nil {
 		return nil, e
@@ -172,7 +176,7 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 	if e = s.client.CreateFullSnapshot(ctx, firecracker.SnapshotPaths{MemoryPath: "/" + memName, StatePath: "/" + stateName}); e != nil {
 		return nil, e
 	}
-	out = &checkpointCapture{}
+	out = &checkpointCapture{Network: networkState}
 	capture := out
 	defer func() {
 		if err != nil {
@@ -366,7 +370,7 @@ func (b *checkpointVersionBuffer) Write(p []byte) (int, error) {
 }
 
 func startCheckpointPersistentSession(ctx context.Context, p Profile, id, commandSHA string, m checkpoint.Manifest, artifactRoot string) (persistentBackend, error) {
-	if !m.Valid() || !operationPattern.MatchString(id) || !digestPattern.MatchString(commandSHA) || persistentNetworkMode(p) != "isolated_no_nic" || m.Source.NetworkMode != "isolated_no_nic" || m.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, m) {
+	if !m.Valid() || !operationPattern.MatchString(id) || !digestPattern.MatchString(commandSHA) || persistentNetworkMode(p) != m.Source.NetworkMode || m.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, m) {
 		return nil, ErrInvalid
 	}
 	current, e := CurrentCheckpointCompatibility(ctx, p)
@@ -382,7 +386,7 @@ func startCheckpointPersistentSession(ctx context.Context, p Profile, id, comman
 	}
 	defer store.Close()
 	verified, e := store.Verify(ctx, m.CheckpointID, m.SHA256())
-	if e != nil || verified != m {
+	if e != nil || !verified.Equal(m) {
 		return nil, ErrRecoveryRequired
 	}
 	// Reopen through protected no-follow ancestry, then independently hash every
@@ -522,10 +526,13 @@ type checkpointLoader interface {
 }
 
 func loadCheckpointPaused(ctx context.Context, client checkpointLoader, verify func(context.Context) error) error {
+	return loadCheckpointPausedNetwork(ctx, client, verify, nil)
+}
+func loadCheckpointPausedNetwork(ctx context.Context, client checkpointLoader, verify func(context.Context) error, network []firecracker.NetworkOverride) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	if e := client.LoadSnapshot(ctx, firecracker.LoadSnapshot{MemoryPath: "/checkpoint-memory.bin", StatePath: "/checkpoint-state.bin", ClockRealtime: false, VsockPath: "/vsock.sock"}); e != nil {
+	if e := client.LoadSnapshot(ctx, firecracker.LoadSnapshot{MemoryPath: "/checkpoint-memory.bin", StatePath: "/checkpoint-state.bin", ClockRealtime: false, VsockPath: "/vsock.sock", NetworkOverrides: network}); e != nil {
 		return e
 	}
 	if e := verify(ctx); e != nil {

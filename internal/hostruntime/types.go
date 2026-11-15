@@ -69,19 +69,21 @@ func (s *StorageEvidence) Passed() bool {
 }
 
 type Evidence struct {
-	Storage                  *StorageEvidence  `json:"storage,omitempty"`
-	CgroupLimits             map[string]string `json:"cgroup_limits,omitempty"`
-	Network                  *NetworkEvidence  `json:"network,omitempty"`
-	GuestReady               bool              `json:"guest_ready"`
-	BlockProbeVerified       bool              `json:"block_probe_verified"`
-	CleanupVerified          bool              `json:"cleanup_verified"`
-	VMState                  string            `json:"vm_state"`
-	GuestBootID              string            `json:"guest_boot_id"`
-	RuntimeUID               uint32            `json:"runtime_uid"`
-	SeccompMode              int               `json:"seccomp_mode"`
-	CgroupVerified           bool              `json:"cgroup_verified"`
-	NetworkNamespaceVerified bool              `json:"network_namespace_verified"`
-	ChrootVerified           bool              `json:"chroot_verified"`
+	NetworkRebind            bool                       `json:"network_rebind,omitempty"`
+	CheckpointNetwork        *CheckpointNetworkEvidence `json:"checkpoint_network,omitempty"`
+	Storage                  *StorageEvidence           `json:"storage,omitempty"`
+	CgroupLimits             map[string]string          `json:"cgroup_limits,omitempty"`
+	Network                  *NetworkEvidence           `json:"network,omitempty"`
+	GuestReady               bool                       `json:"guest_ready"`
+	BlockProbeVerified       bool                       `json:"block_probe_verified"`
+	CleanupVerified          bool                       `json:"cleanup_verified"`
+	VMState                  string                     `json:"vm_state"`
+	GuestBootID              string                     `json:"guest_boot_id"`
+	RuntimeUID               uint32                     `json:"runtime_uid"`
+	SeccompMode              int                        `json:"seccomp_mode"`
+	CgroupVerified           bool                       `json:"cgroup_verified"`
+	NetworkNamespaceVerified bool                       `json:"network_namespace_verified"`
+	ChrootVerified           bool                       `json:"chroot_verified"`
 }
 type Receipt struct {
 	HostGeneration   *HostGeneration `json:"host_generation,omitempty"`

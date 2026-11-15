@@ -96,3 +96,57 @@ Final evidence is in
 `linux-root.log`. Existing containers were preserved and the owned test removed.
 The earlier evidence remains retained; neither run constitutes live integration
 acceptance.
+
+## Cumulative owner frontier
+
+The follow-up command binds `retired_before`, and its receipt binds
+`retired_count = retired_before + len(entries)`. The first batch starts at zero;
+every later batch must start at the previous receipt's exact count. Counts are
+bounded by 2^53, checked before addition. These are cumulative executions removed,
+not generation counters or a replacement for the unchanged live-identity cap.
+The new command hash includes the frontier even at zero; deploy the matching
+CP/node/helper contract together, with no migration claim for older in-flight
+retirement commands.
+
+Root executed the seven Linux ARM64 tests at
+`80e7b1f07f0d580cba59c0baed91fad47c65d859`; all passed, including exact cumulative
+counts through 1,088 executions. Binary SHA-256:
+`4357c52bec6e4b3ec566a3ff745db84d56d7cc1feae3874e1d664588b182defd`.
+Evidence is under
+`~/.local/share/agents-cloud-helper-cumulative-80e7b1f-3ur9kfnu/` in `result.json`
+and `linux-root.log`. Existing containers were preserved and the owned test
+removed. The concurrent frozen disk qualification run contains none of this
+retirement implementation and retains independent evidence.
+
+The receipt-aware harness module samples helper state before and after counting
+live intents, retrying boundedly while retirement changes that state. Each
+successful exec must add exactly one to `live_intents + retired_count`, even if
+several batches completed between observations. It refuses owner changes,
+unproven deletion, unexpected growth, missing/foreign receipts and counter
+regression. At the live cap it waits within the existing run deadline for typed
+retirement to free capacity. Callers must allocate their v2 request identity only
+AFTER this capacity wait so the five-minute admission window does not expire.
+The module does not remove probes or automatically retry an uncertain execution.
+
+The combined network fixture selects receipt-aware accounting automatically when
+`checkpoint_network_config` is supplied. The disk-only fixture keeps its existing
+per-owner reservation contract. Network mode also observes actual CP project/node
+exec counts, the UID-protected node inbox and the CLI's retained request count
+under its existing compaction rules. Initial foreign execution history is refused.
+The observer does not delete files or advance floors. It leaves 32 CLI request
+slots for lifecycle operations and waits for the actual CP/node limits to permit
+another execution; helper reclamation alone is not treated as CP/node collection.
+Capacity counts are included with the helper budget progress evidence. Waiting is
+bounded by the original run deadline with the CLI's125-second allowance reserved.
+Exhaustion retains the run's failure evidence; no execution is restarted.
+
+Lifecycle admission can race background retirement after a capacity observation.
+The network harness therefore retries only the explicit product response
+`exec_retirement_pending` with `admission_status: not_admitted` and
+`retryable: true`. HTTP requires status409; CLI requires exit75, empty stdout and
+one exact JSON stderr envelope. It preserves the same request name/body and the
+original deadline. Generic conflicts, transport failures, partial output and all
+guest exec failures remain failures, with no automatic execution retry. The
+matching product diagnostic must establish transaction rollback before emitting
+this envelope. This is admission coordination, not replaying an uncertain guest
+command.

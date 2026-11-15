@@ -42,7 +42,7 @@ func transferWarmCleanup(ctx context.Context, tx *sql.Tx, original fs.Command) (
 			return nil, ErrConflict
 		}
 		manifest := cp.SuspendReceipt.Manifest
-		if manifest.CheckpointID != cp.ID || current.CheckpointResume.ManifestSHA256 != manifest.SHA256() || current.CheckpointResume.Manifest != manifest || manifest.Source.GuestBootID != original.GuestBootID {
+		if manifest.CheckpointID != cp.ID || current.CheckpointResume.ManifestSHA256 != manifest.SHA256() || !current.CheckpointResume.Manifest.Equal(manifest) || manifest.Source.GuestBootID != original.GuestBootID {
 			return nil, ErrConflict
 		}
 		source, err := loadCommand(ctx, tx, original.NodeID, manifest.Source.StartOperationID)

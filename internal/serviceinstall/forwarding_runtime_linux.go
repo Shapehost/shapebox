@@ -151,7 +151,7 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					return e
 				}
 				return filepath.SkipDir
-			case "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-collections":
+			case "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections":
 				history, e := checkpointHistory(filepath.Dir(path))
 				if e != nil {
 					return e

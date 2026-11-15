@@ -123,6 +123,9 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e != nil {
 		return empty, false, e
 	}
+	if e = checkpointNetworkSource(ctx, tx, c); e != nil {
+		return empty, false, e
+	}
 	origin, e := coldOriginForCommand(ctx, tx, c)
 	if e != nil {
 		return empty, false, e

@@ -33,10 +33,19 @@ func (n *PersistentNetwork) restoreNamespaceIdentity() (ObjectIdentity, error) {
 func (n *PersistentNetwork) restoreStage() PersistentNetworkStage {
 	raw, _ := json.Marshal(n.claim)
 	sum := sha256.Sum256(raw)
-	return PersistentNetworkStage{Version: 1, OperationID: n.claim.ID, ClaimSHA256: hex.EncodeToString(sum[:]), Config: persistentPoolAddresses(n.claim.Slot).PersistentNetworkConfig}
+	return PersistentNetworkStage{GatewayMAC: n.claim.TapMAC, Version: 1, OperationID: n.claim.ID, ClaimSHA256: hex.EncodeToString(sum[:]), Config: persistentPoolAddresses(n.claim.Slot).PersistentNetworkConfig}
 }
 func (n *PersistentNetwork) SetupForRestore(ctx context.Context, uid uint32) (PersistentNetworkStage, error) {
-	if e := n.setup(ctx, uid, true); e != nil {
+	return n.setupForRestore(ctx, uid, 0)
+}
+func (n *PersistentNetwork) SetupForRestorePreferringFreshSlot(ctx context.Context, uid uint32, sourceSlot int) (PersistentNetworkStage, error) {
+	if sourceSlot < 1 || sourceSlot > persistentNetworkSlots {
+		return PersistentNetworkStage{}, ErrInvalid
+	}
+	return n.setupForRestore(ctx, uid, sourceSlot)
+}
+func (n *PersistentNetwork) setupForRestore(ctx context.Context, uid uint32, avoidSlot int) (PersistentNetworkStage, error) {
+	if e := n.setup(ctx, uid, true, avoidSlot); e != nil {
 		return PersistentNetworkStage{}, e
 	}
 	n.mu.Lock()
@@ -122,7 +131,7 @@ func (n *PersistentNetwork) verifyRestoreKernel(ctx context.Context, opened bool
 	}
 	a := persistentPoolAddresses(n.claim.Slot)
 	inner, tap := links[n.net.inner], links["tap0"]
-	if inner.Index != n.claim.InnerIfIndex || tap.Index != n.claim.TapIfIndex || !linkUp(inner) || !linkUp(tap) || !exactIPv4(inner, a.PeerIP) || !exactIPv4(tap, a.Gateway) {
+	if (n.claim.TapMAC != "" && tap.MAC != n.claim.TapMAC) || inner.Index != n.claim.InnerIfIndex || tap.Index != n.claim.TapIfIndex || !linkUp(inner) || !linkUp(tap) || !exactIPv4(inner, a.PeerIP) || !exactIPv4(tap, a.Gateway) {
 		return ErrRecoveryRequired
 	}
 	for name := range links {

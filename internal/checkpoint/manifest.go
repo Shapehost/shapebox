@@ -82,6 +82,7 @@ type Artifacts struct {
 	State  Artifact `json:"state"`
 }
 type Manifest struct {
+	Network       *NetworkSnapshot     `json:"network,omitempty"`
 	Kind          string               `json:"kind"`
 	Durability    string               `json:"durability"`
 	SnapshotType  string               `json:"snapshot_type"`
@@ -123,7 +124,7 @@ func (c Compatibility) Valid() bool {
 }
 func (a Artifact) Valid() bool { return a.Bytes > 0 && digest.MatchString(a.SHA256) }
 func (m Manifest) Valid() bool {
-	if m.Kind != "execution" || m.Durability != "local-only" || m.SnapshotType != "full" || m.Version != 1 || !identifier.MatchString(m.CheckpointID) || !m.Source.Valid() || !m.Compatibility.Valid() || !m.Resources.Valid() || m.Resources.SHA256() != m.Source.RuntimeProfileSHA256 || m.CreatedAt.IsZero() || m.CreatedAt.Year() < 1970 || m.CreatedAt.Year() > 9999 {
+	if !m.Network.ValidFor(m.Source.NetworkMode) || m.Kind != "execution" || m.Durability != "local-only" || m.SnapshotType != "full" || m.Version != 1 || !identifier.MatchString(m.CheckpointID) || !m.Source.Valid() || !m.Compatibility.Valid() || !m.Resources.Valid() || m.Resources.SHA256() != m.Source.RuntimeProfileSHA256 || m.CreatedAt.IsZero() || m.CreatedAt.Year() < 1970 || m.CreatedAt.Year() > 9999 {
 		return false
 	}
 	_, offset := m.CreatedAt.Zone()

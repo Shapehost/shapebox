@@ -19,17 +19,18 @@ const MaxFrame = 64 * 1024
 const MaxOutput = 16 * 1024
 
 type Request struct {
-	Android  *AndroidObserveRequest `json:"android,omitempty"`
-	Network  *NetworkRebindRequest  `json:"network,omitempty"`
-	Shutdown *ShutdownRequest       `json:"shutdown,omitempty"`
-	PTY      *guestpty.Request      `json:"pty,omitempty"`
-	Discover *guestpty.Discovery    `json:"discover,omitempty"`
-	Version  int                    `json:"version"`
-	ID       string                 `json:"id"`
-	Op       string                 `json:"op"`
-	Exec     *ExecRequest           `json:"exec,omitempty"`
-	Clock    *ClockRequest          `json:"clock,omitempty"`
-	File     *guestfile.Command     `json:"file,omitempty"`
+	NetworkObserve *NetworkObserveRequest `json:"network_observe,omitempty"`
+	Android        *AndroidObserveRequest `json:"android,omitempty"`
+	Network        *NetworkRebindRequest  `json:"network,omitempty"`
+	Shutdown       *ShutdownRequest       `json:"shutdown,omitempty"`
+	PTY            *guestpty.Request      `json:"pty,omitempty"`
+	Discover       *guestpty.Discovery    `json:"discover,omitempty"`
+	Version        int                    `json:"version"`
+	ID             string                 `json:"id"`
+	Op             string                 `json:"op"`
+	Exec           *ExecRequest           `json:"exec,omitempty"`
+	Clock          *ClockRequest          `json:"clock,omitempty"`
+	File           *guestfile.Command     `json:"file,omitempty"`
 }
 type ClockRequest struct {
 	UnixSeconds int64 `json:"unix_seconds"`
@@ -46,6 +47,7 @@ type ExecRequest struct {
 	MaxOutputBytes int      `json:"max_output_bytes"`
 }
 type Response struct {
+	NetworkState         *NetworkState             `json:"network_state,omitempty"`
 	Android              *AndroidReadiness         `json:"android,omitempty"`
 	AndroidProfileSHA256 string                    `json:"android_profile_sha256,omitempty"`
 	AndroidBootID        string                    `json:"android_boot_id,omitempty"`

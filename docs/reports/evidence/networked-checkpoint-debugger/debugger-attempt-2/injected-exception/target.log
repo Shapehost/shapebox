@@ -1,0 +1,3 @@
+=== RUN   TestCheckpointGateDisposableDebuggerBoundary
+--- PASS: TestCheckpointGateDisposableDebuggerBoundary (0.59s)
+PASS

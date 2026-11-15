@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 )
 
 // This backend must never be reached by admission-rejection tests. It does not
@@ -103,8 +104,11 @@ func TestCheckpointManagerRejectsSourceBindingBeforeCapture(t *testing.T) {
 		"firecracker":       func(c *SuspendCommand) { c.Source.FirecrackerSHA256 = strings.Repeat("e", 64) },
 		"jailer":            func(c *SuspendCommand) { c.Source.JailerSHA256 = strings.Repeat("e", 64) },
 		"initrd":            func(c *SuspendCommand) { c.Source.InitrdSHA256 = strings.Repeat("e", 64) },
-		"network":           func(c *SuspendCommand) { c.Source.NetworkMode = "restricted_ipv4_egress" },
-		"resources":         func(c *SuspendCommand) { c.Resources.MemoryMiB++; c.Source.RuntimeProfileSHA256 = c.Resources.SHA256() },
+		"network": func(c *SuspendCommand) {
+			c.Source.NetworkMode = "restricted_ipv4_egress"
+			c.Network = &checkpoint.NetworkSnapshot{AgentEpoch: strings.Repeat("a", 32), IfIndex: 2, Config: guestprotocol.NetworkConfig{Slot: 1, GuestCIDR: "10.252.0.6/30", Gateway: "10.252.0.5", MAC: "06:00:fc:00:01:02", GatewayMAC: "06:11:22:33:44:55"}}
+		},
+		"resources": func(c *SuspendCommand) { c.Resources.MemoryMiB++; c.Source.RuntimeProfileSHA256 = c.Resources.SHA256() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, c, _, b := checkpointManagerFixture(t)

@@ -1,0 +1,41 @@
+{
+  "observed_at": "2026-11-15T14:09:51.217542+00:00",
+  "scope": "Exact disposable debugger input archives only; verified contents under root0700 parents",
+  "no_live_owned_executables": true,
+  "receipts": [
+    {
+      "path": "/opt/agents-cloud-lab/gate-debugger-contract-0b1282230b1b/inputs.tar.gz",
+      "sha256": "a1ff631cc9a416717a38a83385095257877ab241de8cb7e026ea6a85c4d8f654",
+      "device": 64769,
+      "inode": 341004,
+      "bytes": 12374356,
+      "mode": "0o666",
+      "members_verified": [
+        "checkpoint_ack_fixture.py",
+        "checkpoint_gate_observer.py",
+        "gate-disposable.test",
+        "lab-network-gate-symbol",
+        "pins.json",
+        "run.py"
+      ],
+      "removed": true
+    },
+    {
+      "path": "/opt/agents-cloud-lab/gate-debugger-contract-ce505b342de6/inputs.tar.gz",
+      "sha256": "6ab7e53c69a022e7a4c39ba57d18866c07a8face02781d84cffd966f7b1fd913",
+      "device": 64769,
+      "inode": 341046,
+      "bytes": 12375080,
+      "mode": "0o666",
+      "members_verified": [
+        "checkpoint_ack_fixture.py",
+        "checkpoint_gate_observer.py",
+        "gate-disposable.test",
+        "lab-network-gate-symbol",
+        "pins.json",
+        "run.py"
+      ],
+      "removed": true
+    }
+  ]
+}
