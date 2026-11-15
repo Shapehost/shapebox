@@ -29,7 +29,14 @@ func bootArtifacts(p Profile) []bootArtifact {
 	return out
 }
 func normalBootSource(p Profile) (firecracker.BootSource, error) {
-	b := firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init"}
+	if !validAndroidBootProfile(p) {
+		return firecracker.BootSource{}, ErrInvalid
+	}
+	init := "/init"
+	if p.AndroidBoot != nil && p.Initrd == nil {
+		init = "/sbin/init"
+	}
+	b := firecracker.BootSource{KernelImagePath: "/vmlinux", BootArgs: bootPrefix(p) + " init=" + init}
 	if p.Initrd != nil {
 		b.InitrdPath = "/initrd"
 		b.BootArgs += " ac.boot=normal"

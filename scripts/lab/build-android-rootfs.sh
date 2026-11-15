@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 base=/var/lib/agents-cloud/android-images
 base_sha=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
+busybox_sha=dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14
 key_sha=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
 docker_version='5:29.9.3-1~ubuntu.24.04~noble'
 containerd_version='2.4.2-3~ubuntu.24.04~noble'
@@ -29,7 +30,18 @@ if [[ ${1:-} != --worker ]]; then
     cp --reflink=auto -- "$2" "$run/redroid.tar"
     printf '%s  redroid.tar\n' "$3" > "$run/archive.sha256"
   fi
-  if [[ $persistent_android == 1 ]]; then [[ $# == 3 ]] || { echo "Persistent Android requires the pinned offline archive" >&2; exit 1; }; [[ $3 == caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8 ]]; touch "$run/persistent-android"; fi
+  if [[ $persistent_android == 1 ]]; then [[ $# == 3 ]] || { echo "Persistent Android requires the pinned offline archive" >&2; exit 1; }; [[ $3 == caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8 ]]; touch "$run/persistent-android";
+    [[ -f /usr/bin/busybox && ! -L /usr/bin/busybox && $(stat -c %u /usr/bin/busybox) == 0 ]]
+    [[ $(( 8#$(stat -c %a /usr/bin/busybox) & 8#22 )) == 0 ]] || { echo 'Writable BusyBox input' >&2; exit 1; }
+    [[ $(sha256sum /usr/bin/busybox | cut -d ' ' -f1) == "$busybox_sha" ]]
+    readelf -h /usr/bin/busybox | grep -q 'Advanced Micro Devices X86-64'
+    ! readelf -l /usr/bin/busybox | grep -q INTERP
+    timeout 5 /usr/bin/busybox --list > "$run/busybox-applets.txt"
+    [[ $(stat -c %s "$run/busybox-applets.txt") -le 16384 ]]
+    for applet in cat sh awk sync ip arp nslookup wget nc ping ping6 date; do grep -Fxq "$applet" "$run/busybox-applets.txt"; done
+    cp -- /usr/bin/busybox "$run/busybox"
+    [[ $(sha256sum "$run/busybox" | cut -d ' ' -f1) == "$busybox_sha" ]]
+  fi
   echo "Build directory: $run"
   exec systemd-run --unit="agents-cloud-rootfs-${run##*-}" --wait --pipe --collect \
     -p PrivateMounts=yes -p MemoryMax=4G -p MemorySwapMax=0 -p CPUQuota=200% \
@@ -142,6 +154,9 @@ if [[ -f redroid.tar ]]; then
 fi
 # Explicit product-startup candidate; historical smoke mode remains unchanged.
 if [[ -f persistent-android ]]; then
+  [[ $(sha256sum busybox | cut -d ' ' -f1) == "$busybox_sha" ]]
+  install -m 0755 busybox "$root/usr/bin/busybox"
+  [[ $(chroot "$root" /bin/busybox sha256sum /bin/busybox | cut -d ' ' -f1) == "$busybox_sha" ]]
   cat > "$root/etc/docker/daemon.json" <<'JSON'
 {"data-root":"/data/runtime/docker","storage-driver":"overlay2","features":{"containerd-snapshotter":false},"log-driver":"local","log-opts":{"max-size":"10m","max-file":"2"},"userland-proxy":true}
 JSON
@@ -205,6 +220,6 @@ truncate -s 8G data.ext4
 mkfs.ext4 -q -F -d "$root" root.ext4
 mkfs.ext4 -q -F -d "$data" data.ext4
 sha256sum base.tar.gz docker.asc guest-agent packages.tsv build-script.sh root.ext4 data.ext4 > SHA256SUMS
-if [[ -f persistent-android ]]; then cat android-profile.sha256 >> SHA256SUMS; fi
+if [[ -f persistent-android ]]; then cat android-profile.sha256 >> SHA256SUMS; sha256sum busybox >> SHA256SUMS; fi
 printf 'UNQUALIFIED: first boot, Docker, offline import, Android and checkpoints remain untested.\n' > QUALIFICATION.txt
 echo "Candidate images prepared at $run; no containers started or images promoted."

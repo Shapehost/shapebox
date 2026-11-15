@@ -1,0 +1,25 @@
+{
+  "observed_at": "2026-11-15T18:16:37.988986+00:00",
+  "path": "/usr/bin/busybox",
+  "sha256": "dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14",
+  "bytes": 2124608,
+  "amd64": true,
+  "interp_absent": true,
+  "verified_applets": [
+    "sh",
+    "cat",
+    "echo",
+    "sleep",
+    "sync",
+    "dd",
+    "mkdir",
+    "rm",
+    "stat",
+    "date",
+    "sha256sum",
+    "test",
+    "head",
+    "tail"
+  ],
+  "scope": "read-only existing pinned binary discovery; no candidate modification"
+}
