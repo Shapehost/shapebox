@@ -378,13 +378,14 @@ class ClosedGateObserver:
         self.progress, self.used = progress, False
         self.directory = self.work / 'checkpoint-gate-observer'
         self.directory.mkdir(mode=0o700)
-        self.progress.update(completed=False, external_witness_required=True, external_witness_verified=False)
+        self.progress.update(completed=False, attempted=False, external_witness_required=True, external_witness_verified=False)
 
     def resume(self, *, cycle, suspended, before, control, call):
         if cycle != 0:
             return call()
         check(not self.used, 'Closed gate observer already consumed')
         self.used = True
+        self.progress['attempted'] = True
         source = suspended['suspend_receipt']['manifest']
         owner = source['source']['disk_owner_operation_id']
         check(HEX32.fullmatch(owner or '') and type(before.get('pid')) is int, 'Invalid gate source owner')

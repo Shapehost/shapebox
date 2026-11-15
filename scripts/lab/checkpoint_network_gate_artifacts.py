@@ -30,3 +30,19 @@ def archive_released_marker(work, report):
     try: os.fsync(directory)
     finally: os.close(directory)
     return dict(file=target.name, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+
+
+def archive_gate_outcome(work, report, *, gate_attempted, passed):
+    """Missing evidence is optional only on a failed run before any gate attempt."""
+    if type(gate_attempted) is not bool or type(passed) is not bool:
+        raise ValueError('Invalid gate archive lifecycle')
+    source = Path(work) / 'checkpoint-gate-observer' / 'released.json'
+    try:
+        source.lstat()
+    except FileNotFoundError:
+        if not gate_attempted and not passed:
+            return dict(state='not_reached', reason='gate_resume_not_attempted')
+        raise
+    # Existing, unsafe, interrupted, raced or malformed evidence remains a real
+    # archive failure; never let optionality weaken a successful gate proof.
+    return archive_released_marker(work, report)
