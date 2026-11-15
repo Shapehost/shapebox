@@ -1,3 +1,5 @@
+import ast
+from types import SimpleNamespace
 import hashlib
 import json
 import tempfile
@@ -10,6 +12,32 @@ from android_managed_contract import resources
 from runtime_install_fixture import validate_installed_runtime
 
 class ManagedAndroidTests(unittest.TestCase):
+    def test_managed_android_wires_both_control_plane_and_node_relays(self):
+        # Evaluate the real harness argv expression and relay assignments without
+        # importing its host-mutating main function or launching subprocesses.
+        source=Path(__file__).with_name('service_split_smoke.py')
+        tree=ast.parse(source.read_text(),filename=str(source))
+        launch=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='launch')
+        popen=next(n for n in ast.walk(launch) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name) and n.func.value.id=='subprocess' and n.func.attr=='Popen')
+        keys={'desktop_relay','file_stream_relay'}
+        statements=[]
+        for n in ast.walk(tree):
+            if not isinstance(n,ast.If):continue
+            if any(isinstance(a,ast.Assign) and any(isinstance(target,ast.Subscript) and isinstance(target.value,ast.Name) and target.value.id=='node_cfg' and isinstance(target.slice,ast.Constant) and target.slice.value in keys for target in a.targets) for a in n.body):
+                statements.append(n)
+        self.assertEqual(len(statements),2)
+        class Options(SimpleNamespace):
+            def __getattr__(self,name):return False
+        for android,desktop,files,expected in [(True,False,False,keys),(False,False,False,set()),(False,True,False,{'desktop_relay'}),(False,False,True,{'file_stream_relay'})]:
+            with self.subTest(android=android,desktop=desktop,files=files):
+                env=dict(android_config={'cycles':2} if android else None,options=Options(desktop_candidate=desktop,file_stream=files),BIN=Path('/fixture/bin'),work=Path('/fixture/work'),preview_mode=False,node_cfg={})
+                argv=eval(compile(ast.Expression(popen.args[0]),str(source),'eval'),env)
+                exec(compile(ast.Module(body=statements,type_ignores=[]),str(source),'exec'),env)
+                flags={key for key in keys if '--'+key.replace('_','-') in argv}
+                self.assertEqual(flags,expected)
+                self.assertEqual({key for key in keys if env['node_cfg'].get(key) is True},expected)
+                self.assertEqual(argv[0],'/fixture/bin/control-plane')
+
     def test_exclusive_upload_preserves_existing_file_and_symlink(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)/'fixture.apk';p.write_bytes(b'preserve')

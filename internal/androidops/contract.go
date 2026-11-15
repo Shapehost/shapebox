@@ -10,7 +10,7 @@ import (
 	"regexp"
 )
 
-const Capability = "android-actions-v1"
+const Capability = "android-actions-v2"
 const MaxPackages = 128
 
 var ErrInvalid = errors.New("invalid Android operation")
@@ -20,15 +20,16 @@ var boot = regexp.MustCompile(`^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
 var pkg = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`)
 
 type Binding struct {
-	Version       int    `json:"version"`
-	GuestBootID   string `json:"guest_boot_id"`
-	AgentEpoch    string `json:"agent_epoch"`
-	ProfileSHA256 string `json:"profile_sha256"`
-	ContainerID   string `json:"container_id"`
+	Version        int    `json:"version"`
+	GuestBootID    string `json:"guest_boot_id"`
+	AgentEpoch     string `json:"agent_epoch"`
+	ProfileSHA256  string `json:"profile_sha256"`
+	ContainerID    string `json:"container_id"`
+	ContainerEpoch string `json:"container_epoch"`
 }
 
 func (b Binding) Valid() bool {
-	return b.Version == 1 && boot.MatchString(b.GuestBootID) && id.MatchString(b.AgentEpoch) && digest.MatchString(b.ProfileSHA256) && digest.MatchString(b.ContainerID)
+	return b.Version == 2 && boot.MatchString(b.GuestBootID) && id.MatchString(b.AgentEpoch) && digest.MatchString(b.ProfileSHA256) && digest.MatchString(b.ContainerID) && digest.MatchString(b.ContainerEpoch)
 }
 
 type Upload struct {
@@ -68,7 +69,7 @@ func (r Request) Valid() bool {
 	case "launch":
 		return r.Upload == nil && ValidPackage(r.Package)
 	case "install":
-		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID && r.Upload.Command.AgentEpoch == r.Binding.AgentEpoch
+		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID
 	default:
 		return false
 	}

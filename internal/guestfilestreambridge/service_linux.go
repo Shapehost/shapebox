@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/ccycv/agents-cloud/internal/guestfilestreamidentity"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"os"
 	"strings"
@@ -42,5 +43,11 @@ func Run(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	defer listener.Close()
+	closeIdentity, e := guestfilestreamidentity.Serve(ctx, boot, epoch)
+	if e != nil {
+		return e
+	}
+	defer closeIdentity()
 	return bridge.Serve(ctx, listener)
 }

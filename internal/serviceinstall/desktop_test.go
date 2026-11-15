@@ -29,3 +29,13 @@ func TestDesktopRelayRequiresExplicitRuntimeWithoutChangingDefault(t *testing.T)
 		t.Fatal("desktop mode lost")
 	}
 }
+
+func TestFileStreamRelayRequiresExplicitRuntime(t *testing.T) {
+	if validateRuntimeNode(Plan{}, nodeclient.Config{FileStreamRelay: true}) == nil {
+		t.Fatal("file stream without runtime")
+	}
+	p := publicationPlanFixture(t)
+	if e := validateRuntimeNode(p, nodeclient.Config{FileStreamRelay: true, AutoQualification: p.Config.Runtime.QualificationReserve != nil}); e != nil {
+		t.Fatal(e)
+	}
+}

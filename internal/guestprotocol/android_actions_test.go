@@ -15,6 +15,7 @@ type actionFake struct {
 func (f *actionFake) Action(_ context.Context, _ AndroidProfile, q androidops.Request, b androidops.Binding, id string) (androidops.Result, error) {
 	f.actions++
 	b.ContainerID = strings.Repeat("c", 64)
+	b.ContainerEpoch = strings.Repeat("f", 64)
 	return androidops.Result{Version: 1, OperationID: id, DeviceID: q.DeviceID, Action: q.Action, Binding: b}, nil
 }
 func TestAndroidActionFencesAndOldBackend(t *testing.T) {
@@ -31,7 +32,7 @@ func TestAndroidActionFencesAndOldBackend(t *testing.T) {
 		t.Fatal(r)
 	}
 	q.Exec = nil
-	binding := androidops.Binding(b)
+	binding := androidops.Binding{Version: 2, GuestBootID: b.GuestBootID, AgentEpoch: b.AgentEpoch, ProfileSHA256: b.ProfileSHA256, ContainerID: b.ContainerID, ContainerEpoch: strings.Repeat("f", 64)}
 	binding.AgentEpoch = strings.Repeat("e", 32)
 	q.AndroidAction = &androidops.Request{Version: 1, DeviceID: strings.Repeat("d", 32), Action: "list", Binding: &binding}
 	if r := a.handle(context.Background(), q, next); r.Error != "stale_incarnation" || f.actions != 1 {

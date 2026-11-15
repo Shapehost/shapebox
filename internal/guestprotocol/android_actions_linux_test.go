@@ -4,6 +4,8 @@ package guestprotocol
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"strings"
 	"testing"
 )
@@ -73,6 +75,45 @@ func TestAndroidInstalledAPKProof(t *testing.T) {
 			}
 			if failure == "" && (resolves != 2 || hashes != 1) {
 				t.Fatal("incomplete proof", resolves, hashes)
+			}
+		})
+	}
+}
+
+func TestAndroidActionRejectsSameIDRestartBeforeMutation(t *testing.T) {
+	p, q := androidFixture()
+	c := androidTestContainer(q, p)
+	c.State.StartedAt = "2026-11-15T10:00:00Z"
+	epoch, e := androidContainerEpoch(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	binding := androidops.Binding{Version: 2, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, ProfileSHA256: q.ProfileSHA256, ContainerID: c.ID, ContainerEpoch: epoch}
+	request := androidops.Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "launch", Binding: &binding, Package: "org.example.app"}
+	for _, change := range []string{"pid", "start", "invalid"} {
+		t.Run(change, func(t *testing.T) {
+			restarted := c
+			switch change {
+			case "pid":
+				restarted.State.Pid++
+			case "start":
+				restarted.State.StartedAt = "2026-11-15T11:00:00Z"
+			case "invalid":
+				restarted.State.StartedAt = ""
+			}
+			calls := 0
+			b := &linuxAndroidBackend{run: func(_ context.Context, bin string, args ...string) ([]byte, error) {
+				calls++
+				if len(args) == 0 || args[0] != "inspect" {
+					t.Fatal("mutation reached")
+				}
+				return json.Marshal([]androidContainer{restarted})
+			}}
+			if _, e := b.Action(context.Background(), p, request, binding, strings.Repeat("b", 32)); e == nil {
+				t.Fatal("restart accepted")
+			}
+			if calls != 1 {
+				t.Fatal("unexpected side effects", calls)
 			}
 		})
 	}
