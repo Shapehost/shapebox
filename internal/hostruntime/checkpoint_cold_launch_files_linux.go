@@ -101,8 +101,11 @@ func coldLaunchInventory(fd int, prefix, id string, out *[]coldLaunchRemovalEntr
 	return nil
 }
 func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecoveryCommand, p PersistentOwnership, l LaunchedOwnership, creatorGID uint32) bool {
+	return coldOwnedPlanValid(plan, c.Cold, c.SHA256(), p, &l, creatorGID)
+}
+func coldOwnedPlanValid(plan coldLaunchRemovalPlan, cold CheckpointColdRecoveryCommand, commandSHA string, p PersistentOwnership, l *LaunchedOwnership, creatorGID uint32) bool {
 	hash, e := p.SHA256()
-	if e != nil || l.Validate(p) != nil || plan.Version != 1 || plan.CommandSHA256 != c.SHA256() || plan.PreparedSHA256 != hash || len(plan.Entries) < 1 || len(plan.Entries) > 128 {
+	if e != nil || (l != nil && l.Validate(p) != nil) || plan.Version != 1 || plan.CommandSHA256 != commandSHA || plan.PreparedSHA256 != hash || len(plan.Entries) < 1 || len(plan.Entries) > 128 {
 		return false
 	}
 	seen := map[string]bool{}
@@ -127,11 +130,15 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 		}
 		fixedBinary := x.Path == "firecracker" || x.Path == "jailer"
 		if fixedBinary {
-			expected := c.Cold.Abort.Command.Resume.Manifest.Source.FirecrackerSHA256
+			expected := cold.Abort.Command.Resume.Manifest.Source.FirecrackerSHA256
 			if x.Path == "jailer" {
-				expected = c.Cold.Abort.Command.Resume.Manifest.Source.JailerSHA256
+				expected = cold.Abort.Command.Resume.Manifest.Source.JailerSHA256
 			}
 			if x.UID != 0 || x.GID != 0 || x.Mode != unix.S_IFREG|0555 || x.SHA256 != expected {
+				return false
+			}
+		} else if l == nil && x.Path == jail+"/firecracker" {
+			if x.SHA256 != cold.Abort.Command.Resume.Manifest.Source.FirecrackerSHA256 {
 				return false
 			}
 		} else if x.SHA256 != "" {
@@ -143,7 +150,7 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 		if x.Mode&07000 != 0 || (kind == unix.S_IFDIR || kind == unix.S_IFREG) && x.Mode&0022 != 0 {
 			return false
 		}
-		if x.Path == jail+"/firecracker" && (x.Object != l.Executable || kind != unix.S_IFREG) {
+		if x.Path == jail+"/firecracker" && (kind != unix.S_IFREG || (l != nil && x.Object != l.Executable)) {
 			return false
 		}
 		if x.Path == jail && x.Object != p.Jail {
@@ -162,22 +169,26 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 // A durable, fully validated plan permits only disappearance on replay. Every
 // surviving inode and every directory prefix is checked again before unlink.
 func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunchRecoveryCommand, prepared PersistentOwnership) error {
-	creatorGID, groupErr := coldLaunchCreatorGID(p.Workspace, c.Cold, prepared.ProfileSHA256)
-	if groupErr != nil {
-		return groupErr
+	launched, e := readPersistentLaunched(p.Workspace, c.Cold.Identity.OperationID)
+	if e != nil {
+		return e
 	}
-	launched, err := readPersistentLaunched(p.Workspace, c.Cold.Identity.OperationID)
-	if err != nil {
-		return err
+	return removeColdOwnedFiles(ctx, p, c.Cold, c.SHA256(), "checkpoint-cold-launch-recovery", prepared, &launched)
+}
+func removeColdOwnedFiles(ctx context.Context, p Profile, cold CheckpointColdRecoveryCommand, commandSHA, family string, prepared PersistentOwnership, launched *LaunchedOwnership) error {
+	creatorGID, e := coldLaunchCreatorGID(p.Workspace, cold, prepared.ProfileSHA256)
+	if e != nil {
+		return e
 	}
-	dir := filepath.Join(p.Workspace, "checkpoint-cold-launch-recovery")
+
+	dir := filepath.Join(p.Workspace, family)
 	raw, e := readCheckpointCleanupFile(filepath.Join(dir, "plan.json"))
 	replay := e == nil
 	var plan coldLaunchRemovalPlan
 	if e != nil && !os.IsNotExist(e) {
 		return e
 	}
-	if replay && (decode(raw, &plan) != nil || !coldLaunchPlanValid(plan, c, prepared, launched, creatorGID)) {
+	if replay && (decode(raw, &plan) != nil || !coldOwnedPlanValid(plan, cold, commandSHA, prepared, launched, creatorGID)) {
 		return ErrRecoveryRequired
 	}
 	parent, e := openOwnershipPath(filepath.Join(p.Workspace, "persistent-disks"), unix.O_RDONLY|unix.O_DIRECTORY)
@@ -185,7 +196,7 @@ func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunc
 		return e
 	}
 	defer unix.Close(parent)
-	id := c.Cold.Identity.OperationID
+	id := cold.Identity.OperationID
 	work, e := deleteOpen(parent, id)
 	if e == unix.ENOENT && replay {
 		return unix.Fsync(parent)
@@ -198,10 +209,15 @@ func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunc
 	if e = coldLaunchInventory(work, "", id, &actual); e != nil {
 		return e
 	}
+	if launched == nil {
+		if e = hashContainedExecutable(work, id, actual, !replay); e != nil {
+			return e
+		}
+	}
 	if !replay {
 		hash, _ := prepared.SHA256()
-		plan = coldLaunchRemovalPlan{1, c.SHA256(), hash, actual}
-		if !coldLaunchPlanValid(plan, c, prepared, launched, creatorGID) {
+		plan = coldLaunchRemovalPlan{1, commandSHA, hash, actual}
+		if !coldOwnedPlanValid(plan, cold, commandSHA, prepared, launched, creatorGID) {
 			return ErrRecoveryRequired
 		}
 		if e = ctx.Err(); e != nil {
@@ -373,4 +389,65 @@ func coldLaunchCreatorGID(workspace string, c CheckpointColdRecoveryCommand, pro
 		return 0, ErrRecoveryRequired
 	}
 	return allocation.Files[0].GID, nil
+}
+
+func hashContainedExecutable(work int, id string, entries []coldLaunchRemovalEntry, required bool) error {
+	path := "jails/firecracker/" + id + "/root/firecracker"
+	for i := range entries {
+		if entries[i].Path == path {
+			parent, e := unix.Openat2(work, filepath.Dir(path), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+			if e != nil {
+				return e
+			}
+			digest, e := coldLaunchBinaryDigest(parent, "firecracker", entries[i])
+			unix.Close(parent)
+			if e != nil {
+				return e
+			}
+			entries[i].SHA256 = digest
+			return nil
+		}
+	}
+	if required {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func inspectColdContainedFiles(p Profile, c CheckpointColdContainedRecoveryCommand, prepared PersistentOwnership) error {
+	gid, e := coldLaunchCreatorGID(p.Workspace, c.Cold, prepared.ProfileSHA256)
+	if e != nil {
+		return e
+	}
+	fd, e := openOwnershipPath(filepath.Join(p.Workspace, "persistent-disks", c.Cold.Identity.OperationID), unix.O_RDONLY|unix.O_DIRECTORY)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(fd)
+	var entries []coldLaunchRemovalEntry
+	if e = coldLaunchInventory(fd, "", prepared.OperationID, &entries); e != nil {
+		return e
+	}
+	if e = hashContainedExecutable(fd, prepared.OperationID, entries, true); e != nil {
+		return e
+	}
+	hash, _ := prepared.SHA256()
+	if !coldOwnedPlanValid(coldLaunchRemovalPlan{1, c.SHA256(), hash, entries}, c.Cold, c.SHA256(), prepared, nil, gid) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func removeColdContainedFiles(ctx context.Context, p Profile, c CheckpointColdContainedRecoveryCommand, prepared PersistentOwnership) error {
+	return removeColdOwnedFiles(ctx, p, c.Cold, c.SHA256(), "checkpoint-cold-contained-recovery", prepared, nil)
+}
+func verifyColdContainedRemovalMetadata(workspace string, c CheckpointColdContainedRecoveryCommand, p PersistentOwnership) error {
+	gid, e := coldLaunchCreatorGID(workspace, c.Cold, p.ProfileSHA256)
+	if e != nil {
+		return e
+	}
+	raw, e := readCheckpointCleanupFile(filepath.Join(workspace, "checkpoint-cold-contained-recovery", "plan.json"))
+	var plan coldLaunchRemovalPlan
+	if e != nil || decode(raw, &plan) != nil || !coldOwnedPlanValid(plan, c.Cold, c.SHA256(), p, nil, gid) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }

@@ -125,6 +125,21 @@ func VerifyDeletedCheckpointColdHistory(ctx context.Context, workspace string) e
 }
 
 func verifyColdPreparedMetadata(workspace string, c CheckpointColdRecoveryCommand, profile string) error {
+	if _, err := os.Lstat(filepath.Join(workspace, "persistent-ownership", c.Identity.OperationID+".containment.json")); err == nil {
+		prepared, err := readPersistentPrepared(workspace, c.Identity.OperationID)
+		if err != nil {
+			return err
+		}
+		if prepared.ProfileSHA256 != profile || prepared.CommandSHA256 != c.SHA256() {
+			return ErrRecoveryRequired
+		}
+		if _, err = readPersistentContainment(workspace, prepared); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
 	dir := filepath.Join(workspace, "checkpoint-cold-recovery")
 	var prepared, launch checkpointColdPrepared
 	raw, e := readCheckpointCleanupFile(filepath.Join(dir, "prepared.json"))

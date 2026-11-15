@@ -14,33 +14,35 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
-	coldLaunchRecoveries map[string]CheckpointColdLaunchRecoveryCommand
-	coldLaunchRecovered  map[string]CheckpointColdLaunchRecoveryResult
-	coldDisposals        map[string]CheckpointColdDisposalCommand
-	coldDisposed         map[string]CheckpointColdDisposalResult
-	coldClaims           map[string]CheckpointColdRecoveryCommand
-	coldCompleted        map[string]CheckpointColdRecoveryResult
-	aborts               map[string]CheckpointAbortCommand
-	aborted              map[string]CheckpointAbortResult
-	recovered            map[string]checkpointRecoveredExit
-	stopped              map[string]PersistentStatus
-	stops                map[string]checkpointStopIntent
-	present              bool
-	active               bool
-	diskMiB              int64
-	suspends             map[string]SuspendCommand
-	suspended            map[string]SuspendResult
-	resumes              map[string]ResumeCommand
-	resumed              map[string]ResumeResult
-	exited               map[string]checkpoint.ExitProof
-	owners               map[string]checkpoint.Ownership
+	coldContainedRecoveries map[string]CheckpointColdContainedRecoveryCommand
+	coldContainedRecovered  map[string]CheckpointColdContainedRecoveryResult
+	coldLaunchRecoveries    map[string]CheckpointColdLaunchRecoveryCommand
+	coldLaunchRecovered     map[string]CheckpointColdLaunchRecoveryResult
+	coldDisposals           map[string]CheckpointColdDisposalCommand
+	coldDisposed            map[string]CheckpointColdDisposalResult
+	coldClaims              map[string]CheckpointColdRecoveryCommand
+	coldCompleted           map[string]CheckpointColdRecoveryResult
+	aborts                  map[string]CheckpointAbortCommand
+	aborted                 map[string]CheckpointAbortResult
+	recovered               map[string]checkpointRecoveredExit
+	stopped                 map[string]PersistentStatus
+	stops                   map[string]checkpointStopIntent
+	present                 bool
+	active                  bool
+	diskMiB                 int64
+	suspends                map[string]SuspendCommand
+	suspended               map[string]SuspendResult
+	resumes                 map[string]ResumeCommand
+	resumed                 map[string]ResumeResult
+	exited                  map[string]checkpoint.ExitProof
+	owners                  map[string]checkpoint.Ownership
 }
 
 func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
 	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
 }
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -77,6 +79,18 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, err
 		}
 		switch {
+		case strings.HasSuffix(name, ".cold-contained-recovery-intent.json"):
+			var c CheckpointColdContainedRecoveryCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Cold.Identity.OperationID+".cold-contained-recovery-intent.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.coldContainedRecoveries[c.Cold.Identity.OperationID] = c
+		case strings.HasSuffix(name, ".cold-contained-recovered.json"):
+			var r CheckpointColdContainedRecoveryResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Cold.Identity.OperationID+".cold-contained-recovered.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.coldContainedRecovered[r.Command.Cold.Identity.OperationID] = r
 		case strings.HasSuffix(name, ".cold-launch-recovery-intent.json"):
 			var c CheckpointColdLaunchRecoveryCommand
 			if decode(raw, &c) != nil || !c.Valid() || name != c.Cold.Identity.OperationID+".cold-launch-recovery-intent.json" {
@@ -311,7 +325,11 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 		if !ok || snapshotHash(a) != snapshotHash(c.Abort) {
 			return g, ErrRecoveryRequired
 		}
-		if recovered, ok := g.coldLaunchRecovered[c.Identity.OperationID]; ok {
+		if recovered, ok := g.coldContainedRecovered[c.Identity.OperationID]; ok {
+			if recovered.Command.Cold.SHA256() != c.SHA256() {
+				return g, ErrRecoveryRequired
+			}
+		} else if recovered, ok := g.coldLaunchRecovered[c.Identity.OperationID]; ok {
 			if recovered.Command.Cold.SHA256() != c.SHA256() {
 				return g, ErrRecoveryRequired
 			}
@@ -368,6 +386,23 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 	}
 	for id := range g.coldLaunchRecovered {
 		if _, ok := g.coldLaunchRecoveries[id]; !ok {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, c := range g.coldContainedRecoveries {
+		if len(g.coldCompleted) != 0 || len(g.coldDisposals) != 0 || len(g.coldLaunchRecoveries) != 0 || g.coldClaims[c.Cold.Abort.Command.Resume.Identity.OperationID].SHA256() != c.Cold.SHA256() {
+			return g, ErrRecoveryRequired
+		}
+		if r, ok := g.coldContainedRecovered[id]; ok {
+			if !r.ValidFor(c) {
+				return g, ErrRecoveryRequired
+			}
+		} else {
+			g.active = true
+		}
+	}
+	for id := range g.coldContainedRecovered {
+		if _, ok := g.coldContainedRecoveries[id]; !ok {
 			return g, ErrRecoveryRequired
 		}
 	}

@@ -187,10 +187,13 @@ func recoveryEmptyCgroup(f *os.File) error {
 	return nil
 }
 func inspectRecoveryResources(ctx context.Context, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) (r *recoveryResources, err error) {
+	return inspectRecoveryResourcesMode(ctx, p, prepared, &launched, false)
+}
+func inspectRecoveryResourcesMode(ctx context.Context, p Profile, prepared PersistentOwnership, launched *LaunchedOwnership, containedLive bool) (r *recoveryResources, err error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
-	if os.Geteuid() != 0 || prepared.Validate() != nil || launched.Validate(prepared) != nil || prepared.ProfileSHA256 != profileHash(p) || prepared.RuntimeProfileSHA256 != p.RuntimeShape().SHA256() || prepared.RuntimeUID != p.UID || prepared.RuntimeGID != p.GID || prepared.NetworkMode != persistentNetworkMode(p) {
+	if os.Geteuid() != 0 || prepared.Validate() != nil || (launched != nil && launched.Validate(prepared) != nil) || prepared.ProfileSHA256 != profileHash(p) || prepared.RuntimeProfileSHA256 != p.RuntimeShape().SHA256() || prepared.RuntimeUID != p.UID || prepared.RuntimeGID != p.GID || prepared.NetworkMode != persistentNetworkMode(p) {
 		return nil, ErrRecoveryRequired
 	}
 	maximum := p.RuntimeShape().DiskMiB << 20
@@ -204,8 +207,10 @@ func inspectRecoveryResources(ctx context.Context, p Profile, prepared Persisten
 	if e = recoveryDead(prepared.Helper); e != nil {
 		return nil, e
 	}
-	if e = recoveryDead(launched.Process); e != nil {
-		return nil, e
+	if launched != nil {
+		if e = recoveryDead(launched.Process); e != nil {
+			return nil, e
+		}
 	}
 	r = &recoveryResources{}
 	defer func() {
@@ -246,18 +251,20 @@ func inspectRecoveryResources(ctx context.Context, p Profile, prepared Persisten
 		}
 	}
 	r.cgPath = filepath.Join(persistentCgroup, prepared.OperationID)
-	r.cgroup, st, e = recoveryOpen(r.cgPath, prepared.Cgroup, true, true)
+	r.cgroup, st, e = recoveryOpen(r.cgPath, prepared.Cgroup, true, !containedLive)
 	if e != nil {
 		return r, e
 	}
 	if r.cgroup != nil && (st.Uid != 0 || st.Mode&0022 != 0) {
 		return r, ErrRecoveryRequired
 	}
-	if e = recoveryEmptyCgroup(r.cgroup); e != nil {
-		return r, e
+	if !containedLive {
+		if e = recoveryEmptyCgroup(r.cgroup); e != nil {
+			return r, e
+		}
 	}
 	r.nsPath = filepath.Join("/run/netns", "ac-persistent-"+prepared.OperationID)
-	r.namespace, st, e = recoveryOpen(r.nsPath, prepared.Namespace, false, true)
+	r.namespace, st, e = recoveryOpen(r.nsPath, prepared.Namespace, false, !containedLive)
 	if e != nil {
 		return r, e
 	}
@@ -271,8 +278,10 @@ func inspectRecoveryResources(ctx context.Context, p Profile, prepared Persisten
 		if unix.Fstatfs(int(r.namespace.Fd()), &fs) != nil || fs.Type != unix.NSFS_MAGIC || st.Uid != 0 {
 			return r, ErrRecoveryRequired
 		}
-		if e = recoveryNamespaceUnused(ctx, prepared.Namespace, int(r.namespace.Fd())); e != nil {
-			return r, e
+		if !containedLive {
+			if e = recoveryNamespaceUnused(ctx, prepared.Namespace, int(r.namespace.Fd())); e != nil {
+				return r, e
+			}
 		}
 	}
 	if e = recoveryNamespaceAliases(ctx, "/run/netns", filepath.Base(r.nsPath), prepared.Namespace); e != nil {
@@ -509,6 +518,10 @@ func recoverPersistentResources(ctx context.Context, p Profile, prepared Persist
 		return e
 	}
 	defer r.close()
+	return drainRecoveryResources(ctx, p, prepared, r)
+}
+func drainRecoveryResources(ctx context.Context, p Profile, prepared PersistentOwnership, r *recoveryResources) error {
+	var e error
 	// No mutation occurs until all present resources have passed the full proof.
 	if e = ctx.Err(); e != nil {
 		return e

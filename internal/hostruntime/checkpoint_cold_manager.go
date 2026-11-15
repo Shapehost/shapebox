@@ -117,7 +117,7 @@ func (m *PersistentManager) coldRecoverCheckpoint(ctx context.Context, c Checkpo
 	if e = writeExclusive(persistent, c.Identity.OperationID+".intent.json", status); e != nil {
 		return z, e
 	}
-	session, e := startPreparedPersistentSession(ctx, m.p, c.Identity.OperationID, c.SHA256())
+	session, e := startContainedPreparedPersistentSession(ctx, m.p, c.Identity.OperationID, c.SHA256())
 	if session != nil {
 		m.session = session
 		m.active = status

@@ -29,3 +29,7 @@ func startPreparedPersistentSession(context.Context, Profile, string, string) (p
 func retiredRestartCount(string, map[string]PersistentStatus) (int, error) {
 	return 0, ErrRecoveryRequired
 }
+
+func startContainedPreparedPersistentSession(context.Context, Profile, string, string) (persistentBackend, error) {
+	return nil, ErrRecoveryRequired
+}

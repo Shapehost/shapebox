@@ -78,6 +78,11 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	if err != nil || !checkpointCleanupMatchesProfile(intent, intent.ProfileSHA256, graph) {
 		return z, fmt.Errorf("checkpoint inactive lineage: %w", ErrRecoveryRequired)
 	}
+	if intent.ContainedRecovery != nil {
+		if e := verifyColdContainedRecoveredTarget(workspace, *intent.ContainedRecovery); e != nil {
+			return z, e
+		}
+	}
 	if intent.LaunchRecovery != nil {
 		if e := verifyColdLaunchRecoveredTarget(workspace, *intent.LaunchRecovery); e != nil {
 			return z, e

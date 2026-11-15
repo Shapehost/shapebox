@@ -148,12 +148,12 @@ func ownershipDir(workspace string, create bool) (*os.File, *os.File, error) {
 		dir.Close()
 		return fail(ErrRecoveryRequired)
 	}
-	entries, e := dir.ReadDir(2049)
+	entries, e := dir.ReadDir(3073)
 	if e != nil && e != io.EOF {
 		dir.Close()
 		return fail(e)
 	}
-	if len(entries) > 2048 {
+	if len(entries) > 3072 {
 		dir.Close()
 		return fail(ErrRecoveryRequired)
 	}
@@ -162,6 +162,8 @@ func ownershipDir(workspace string, create bool) (*os.File, *os.File, error) {
 		suffix := ""
 		if strings.HasSuffix(name, ".prepared.json") {
 			suffix = ".prepared.json"
+		} else if strings.HasSuffix(name, ".containment.json") {
+			suffix = ".containment.json"
 		} else if strings.HasSuffix(name, ".launched.json") {
 			suffix = ".launched.json"
 		}
@@ -212,7 +214,7 @@ func ownershipWrite(dir *os.File, name string, value any) error {
 	if _, e = dir.Seek(0, 0); e != nil {
 		return e
 	}
-	entries, e := dir.ReadDir(2049)
+	entries, e := dir.ReadDir(3073)
 	if e != nil && e != io.EOF {
 		return e
 	}
@@ -275,6 +277,15 @@ func readPersistentPrepared(workspace, id string) (PersistentOwnership, error) {
 	e = ownershipRead(dir, id+".prepared.json", &r)
 	if e == nil && (r.OperationID != id || r.Validate() != nil) {
 		e = ErrRecoveryRequired
+	}
+	if e == nil {
+		var a PersistentContainment
+		ae := ownershipRead(dir, id+".containment.json", &a)
+		if ae == nil && !a.ValidFor(r) {
+			e = ErrRecoveryRequired
+		} else if ae != nil && !os.IsNotExist(ae) {
+			e = ae
+		}
 	}
 	return r, e
 }
