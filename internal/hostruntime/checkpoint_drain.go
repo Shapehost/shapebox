@@ -76,6 +76,11 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	if err != nil || !checkpointCleanupMatchesProfile(intent, intent.ProfileSHA256, graph) {
 		return z, fmt.Errorf("checkpoint inactive lineage: %w", ErrRecoveryRequired)
 	}
+	if intent.Cold != nil {
+		if e := verifyCheckpointColdStopped(ctx, workspace, *intent.Cold); e != nil {
+			return z, e
+		}
+	}
 	z = CheckpointDrainHistory{Unlaunched: map[string]string{}, Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
 	for _, s := range graph.suspended {
 		src := s.Manifest.Source
