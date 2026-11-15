@@ -1,0 +1,27 @@
+{
+  "recovery": {
+    "version": 1,
+    "source": "b25d2dae2aedf1b82d9364923d139764337cfc4c",
+    "binary_sha256": "6ae89bfdc98bff4a466ea820f5574d3a46d52d963e02bcb9865abd22c6e01a86",
+    "started_at": "2026-11-15T21:38:08.357204+00:00",
+    "before_journal": {
+      "intent.json": "ef7168bda2446e0443d56c5068f75790519950944019d8f8d44c46c243b92df9",
+      "complete.json": "97fe03a3c3042eff7050bb14123d7a8a91810494072167acdd146f919489612c"
+    },
+    "exit_code": 0,
+    "stdout": "{\"scope\":\"owned_same_boot_forwarding\",\"status\":\"rolled_back\"}\n",
+    "stderr": "",
+    "after_journal": {
+      "intent.json": "ef7168bda2446e0443d56c5068f75790519950944019d8f8d44c46c243b92df9",
+      "complete.json": "97fe03a3c3042eff7050bb14123d7a8a91810494072167acdd146f919489612c",
+      "rollback.json": "d9eca9301a6708e17e8496b7fafaa39f7e30bafff38c05520e54fc5dbf3a051d",
+      "rolled-back.json": "50208d78350a7a160dec59a82df1499b6ca7da33e54c5eb11c97e342118e68bb"
+    }
+  },
+  "verification": {
+    "matches_install_preparation_baseline": true,
+    "matches_original_fixture_baseline": true,
+    "current_ip_forward": 0,
+    "original_ip_forward": 0
+  }
+}
