@@ -1,0 +1,6 @@
+{
+  "control-plane": "ed74aa9f92e8d7d0bb4be806cd4431286f5181f80ee0df4cf1bb36e85f706b43",
+  "node-agent": "75a099b29a7ebbe10d9013a847f59100745c3136e16c5c86adc741d21de16578",
+  "vmctl": "f3c890ee326b9b8d85f8f1486a348e320672bbc7d74e5f6c487a960a289b7ed6",
+  "guest-agent": "0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce"
+}

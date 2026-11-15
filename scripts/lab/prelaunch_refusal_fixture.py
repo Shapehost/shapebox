@@ -104,7 +104,7 @@ def no_launch(workspace, operation):
             check(not path.exists() and not path.is_symlink(), 'Refused resume has launch evidence')
 
 
-def run(*, work, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, cold_recovery=None):
+def run(*, work, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, cold_recovery=None, fault_factory=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     workspace = Path(roots) / owned_id(first['operation_id'])
     progress.update(completed=False, stage='suspend', machine_id=mid, peer_id=peer_id)
@@ -139,19 +139,23 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
     wait(lambda: state('stopped', peer_id), 'Peer did not stop')
     check(request(endpoint + '/' + peer_id + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Peer deletion refused')
     wait(lambda: state('deleted', peer_id), 'Peer did not delete')
-    progress.update(stage='compatibility_fault', peer_policy='normally stopped and deleted before helper restart', original_artifact_pins=pins, source_ownership=ownership)
-    view = HelperCPUView(work, progress)
+    progress.update(stage='compatibility_fault' if fault_factory is None else 'execution_integrity_fault', peer_policy='normally stopped and deleted before fault injection', original_artifact_pins=pins, source_ownership=ownership)
+    view = HelperCPUView(work, progress) if fault_factory is None else fault_factory(work=work, progress=progress, workspace=workspace, checkpoint_id=cid, manifest=source_receipt['manifest'], pins=pins)
     try:
         view.install()
+        if fault_factory is not None:
+            pins = view.expected_pins
         key = 'prelaunch-resume-' + secrets.token_hex(8)
         attempted = cli('resume', key)
         command = attempted['resume_command']
         operation = owned_id(command['operation_id'])
         check(cli('resume', key)['resume_command'] == command, 'Resume admission replay differs')
-        refused = wait(lambda: state('resume_refused'), 'Normal node did not report incompatible preclaim', seconds=180)
+        refused = wait(lambda: state('resume_refused'), 'Normal node did not report preclaim refusal', seconds=180)
         observed = checkpoint_state('resuming')
         proof = observed['refusal_observation']
-        check(proof['classification'] == 'incompatible_preclaim' and proof['probe']['resume'] == command['checkpoint_resume'], 'Refusal proof differs from current attempt')
+        check(proof['classification'] == getattr(view, 'classification', 'incompatible_preclaim') and proof['probe']['resume'] == command['checkpoint_resume'], 'Refusal proof differs from current attempt')
+        if fault_factory is not None:
+            view.validate_proof(proof)
         check(refused['current_operation_id'] == operation and refused['generation'] == first['generation'] + 1 and refused['desired_state'] == 'running', 'Refusal changed admitted incarnation')
         holds(False)
         no_launch(workspace, operation)

@@ -15,7 +15,7 @@ import (
 )
 
 func TestCheckpointRefusalRequiresFailedInspectAndExactCPProbe(t *testing.T) {
-	for _, scenario := range []string{"healthy", "valid", "changed_probe", "helper_refused", "changed_ack"} {
+	for _, scenario := range []string{"healthy", "valid", "valid_integrity", "changed_integrity_ack", "changed_probe", "helper_refused", "changed_ack"} {
 		t.Run(scenario, func(t *testing.T) {
 			command, resume := checkpointLifecycleFixture(t)
 			now := time.Now().UTC()
@@ -38,6 +38,9 @@ func TestCheckpointRefusalRequiresFailedInspectAndExactCPProbe(t *testing.T) {
 					var result hostruntime.CheckpointResumeRefusalResult
 					if json.NewDecoder(r.Body).Decode(&result) != nil || !result.ValidFor(q) {
 						t.Error("invalid observation")
+					}
+					if scenario == "changed_integrity_ack" && result.Integrity != nil {
+						result.Integrity.Memory.ObservedSHA256 = strings.Repeat("f", 64)
 					}
 					if scenario == "changed_ack" {
 						result.CurrentCompatibility.MicrocodeFingerprintSHA256 = strings.Repeat("e", 64)
@@ -67,7 +70,14 @@ func TestCheckpointRefusalRequiresFailedInspectAndExactCPProbe(t *testing.T) {
 				current.MicrocodeFingerprintSHA256 = strings.Repeat("3", 64)
 				source := probe.Resume.Manifest.Source
 				exit := checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: source.StartOperationID, CommandSHA256: source.StartCommandSHA256, HostBootID: current.HostBootID, PID: 10, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, ReceiptSHA256: strings.Repeat("4", 64), ExitedAt: probe.Resume.Manifest.CreatedAt.Add(time.Second)}
-				return hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: probe, RequestSHA256: probe.SHA256(), CurrentCompatibility: current, SourceExit: exit, OwnershipRevision: 1, Classification: hostruntime.CheckpointResumeRefusalClassification, ObservedAt: time.Now().UTC()}, nil
+				result := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: probe, RequestSHA256: probe.SHA256(), CurrentCompatibility: current, SourceExit: exit, OwnershipRevision: 1, Classification: hostruntime.CheckpointResumeRefusalClassification, ObservedAt: time.Now().UTC()}
+				if scenario == "valid_integrity" || scenario == "changed_integrity_ack" {
+					m := probe.Resume.Manifest
+					result.CurrentCompatibility = probe.Resume.CurrentCompatibility
+					result.Classification = hostruntime.CheckpointIntegrityRefusalClassification
+					result.Integrity = &checkpoint.DiskRecoveryEvidence{Version: 1, CheckpointID: m.CheckpointID, ManifestSHA256: m.SHA256(), ProvenanceSHA256: strings.Repeat("a", 64), Memory: checkpoint.ArtifactObservation{ExpectedSHA256: m.Artifacts.Memory.SHA256, ObservedSHA256: strings.Repeat("e", 64), Bytes: m.Artifacts.Memory.Bytes, Device: 1, Inode: 2}, State: checkpoint.ArtifactObservation{ExpectedSHA256: m.Artifacts.State.SHA256, ObservedSHA256: m.Artifacts.State.SHA256, Bytes: m.Artifacts.State.Bytes, Device: 1, Inode: 3}}
+				}
+				return result, nil
 			})
 			ctx := context.WithValue(context.Background(), recoveryProbeBudgetKey{}, &recoveryProbeBudget{})
 			err := client.observeFailedCheckpointRefusal(ctx, command)
@@ -77,7 +87,7 @@ func TestCheckpointRefusalRequiresFailedInspectAndExactCPProbe(t *testing.T) {
 				}
 				return
 			}
-			if scenario == "valid" {
+			if scenario == "valid" || scenario == "valid_integrity" {
 
 				if err != nil || authorized != 1 || helper != 1 || observed != 1 {
 					t.Fatal("probe flow", err)

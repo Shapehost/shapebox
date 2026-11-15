@@ -1,0 +1,21 @@
+{
+  "observed_at": "2026-11-15T08:40:18.664020+00:00",
+  "owned_paths_absent": {
+    "/etc/systemd/system/agents-cloud-helper.service.d": true,
+    "/opt/agents-cloud-services": true,
+    "/etc/agents-cloud-services": true,
+    "/var/lib/agents-cloud/service-agent": true,
+    "/var/lib/agents-cloud/service-install": true,
+    "/var/lib/agents-cloud-node": true,
+    "/etc/systemd/system/agents-cloud-node.service": true,
+    "/etc/systemd/system/agents-cloud-helper.service": true,
+    "/opt/agents-cloud-lab/service-split-92a9911d9afa": true,
+    "/var/lib/agents-cloud/runs/managed-service-split-92a9911d9afa": true
+  },
+  "forwarding": "0",
+  "namespaces": "",
+  "local_store_active": true,
+  "old_quarantine_preserved": true,
+  "boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+  "account_absent": true
+}

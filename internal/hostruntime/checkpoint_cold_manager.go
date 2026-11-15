@@ -233,7 +233,7 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 	if !ok || snapshotHash(abort) != snapshotHash(c.Abort) || graph.active {
 		return z, ErrRecoveryRequired
 	}
-	if _, e = checkpointPreclaimProof(ctx, old.p, c.Abort.Command.Resume, graph); e != nil {
+	if _, e = checkpointPreclaimProof(ctx, old.p, c.Abort.Command.Resume, graph, c.Abort.Command.Refusal.Integrity); e != nil {
 		return z, e
 	}
 	if len(graph.coldClaims) != 0 {

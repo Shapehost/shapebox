@@ -1,0 +1,26 @@
+{
+  "source_commit": "a878e52",
+  "commands": [
+    {
+      "command": "python3 -m unittest discover -s scripts/lab -p 'test_checkpoint_integrity_fixture.py'",
+      "tests": 5,
+      "seconds": 0.028,
+      "result": "pass"
+    },
+    {
+      "command": "python3 -m unittest discover -s scripts/lab -p 'test_prelaunch_refusal_fixture.py'",
+      "tests": 7,
+      "seconds": 0.021,
+      "result": "pass"
+    },
+    {
+      "command": "python3 -m unittest discover -s scripts/lab -p 'test_cold_lifecycle_fixture.py'",
+      "tests": 4,
+      "seconds": 0.02,
+      "result": "pass"
+    }
+  ],
+  "initial_failure": "Mac Python 3.9 lacks hashlib.file_digest; replaced new helper with bounded streaming SHA256 and reran affected tests",
+  "py_compile": "passed",
+  "remote_runtime": "not yet run"
+}

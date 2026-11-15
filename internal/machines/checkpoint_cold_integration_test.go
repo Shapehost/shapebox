@@ -15,7 +15,7 @@ import (
 
 func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) { testCheckpointColdRecovery(t, false) }
 func TestCheckpointColdOwnerLifecycle(t *testing.T)            { testCheckpointColdRecovery(t, true) }
-func testCheckpointColdRecovery(t *testing.T, lifecycle bool) {
+func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, launched := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
 	q, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
@@ -29,6 +29,25 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool) {
 	compat := q.Resume.CurrentCompatibility
 	compat.CPUFingerprintSHA256 = strings.Repeat("f", 64)
 	refused := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: compat, SourceExit: r.SuspendReceipt.SourceExit, OwnershipRevision: 1, ObservedAt: q.IssuedAt, Classification: hostruntime.CheckpointResumeRefusalClassification}
+	if len(integrity) > 0 && integrity[0] {
+		refused.CurrentCompatibility = q.Resume.CurrentCompatibility
+		refused.Classification = hostruntime.CheckpointIntegrityRefusalClassification
+		proof := checkpointIntegrityEvidence(q.Resume.Manifest)
+		refused.Integrity = &proof
+		bad := refused
+		changed := proof
+		changed.ManifestSHA256 = strings.Repeat("0", 64)
+		bad.Integrity = &changed
+		if _, _, err := s.ObserveCheckpointRefusal(ctx, cert, bad); err == nil {
+			t.Fatal("foreign integrity manifest accepted")
+		}
+		raw, _ := json.Marshal(refused)
+		var wire hostruntime.CheckpointResumeRefusalResult
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		refused = wire
+	}
 	if _, _, e = s.ObserveCheckpointRefusal(ctx, cert, refused); e != nil {
 		t.Fatal(e)
 	}
@@ -152,6 +171,17 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool) {
 	cc := *cleanup.CleanupCommand
 	if cc.Cold == nil || cc.Abort == nil || cc.StartOperationID != start.OperationID {
 		t.Fatal("cleanup ownership")
+	}
+	if refused.Integrity != nil {
+		if cc.Abort.Command.Refusal.Integrity == nil || cc.Abort.Command.Refusal.Integrity.SHA256() != refused.Integrity.SHA256() {
+			t.Fatal("cleanup lost integrity authority")
+		}
+		raw, _ := json.Marshal(cc)
+		var wire hostruntime.CheckpointCleanupCommand
+		if err := json.Unmarshal(raw, &wire); err != nil || wire.SHA256() != cc.SHA256() {
+			t.Fatal("cleanup wire binding", err)
+		}
+		cc = wire
 	}
 	terminal := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, ArtifactsRemoved: true, CompletedAt: now, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}}
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil {

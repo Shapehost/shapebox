@@ -287,6 +287,11 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 		} else if e != unix.ENOENT {
 			return e
 		}
+		if e = unix.Fstatat(root, m.CheckpointID+".provenance.json", &st, unix.AT_SYMLINK_NOFOLLOW); e == nil {
+			return ErrStore
+		} else if e != unix.ENOENT {
+			return e
+		}
 		names, e := inventory(root, 4096)
 		if e != nil {
 			return e
@@ -377,6 +382,14 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			return e
 		}
 		if e = unix.Fsync(dir); e != nil {
+			return e
+		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		// Provenance is durable before publication. An orphaned record after a crash
+		// fences this ID; replay must never adopt an unpublished directory.
+		if e = publishProvenance(root, dir, m); e != nil {
 			return e
 		}
 		if e = ctx.Err(); e != nil {
