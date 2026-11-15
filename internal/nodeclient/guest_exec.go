@@ -334,7 +334,7 @@ func (c *Client) flushExec(ctx context.Context, s execState) error {
 	}
 	receipt.ReceivedAt = receipt.ReceivedAt.UTC()
 	s.Completion = &receipt
-	s.Collectible = s.Window != 0 && (s.Result.Status == "completed" || s.Result.Status == "rejected")
+	s.Collectible = s.Window != 0 && s.Result.Status == "completed" && s.Result.RetirementVersion == 1
 	if e := c.saveExec(s); e != nil {
 		return e
 	}
@@ -358,6 +358,9 @@ func (c *Client) ReconcileExec(ctx context.Context) error {
 	c.mu.Unlock()
 	if !open {
 		return errors.New("client closed")
+	}
+	if e := c.flushExecRetirement(ctx); e != nil {
+		return e
 	}
 	floor, e := c.compactExecInbox(time.Now())
 	if e != nil {

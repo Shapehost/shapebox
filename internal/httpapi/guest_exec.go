@@ -66,7 +66,7 @@ func (h *Handler) guestExecRequest(w http.ResponseWriter, r *http.Request, actor
 }
 
 func isNodeExecRoute(path string) bool {
-	return path == "/v1/nodes/exec/next" || path == "/v1/nodes/exec/authorize" || path == "/v1/nodes/exec/complete"
+	return path == "/v1/nodes/exec/retirement-next" || path == "/v1/nodes/exec/retirement-authorize" || path == "/v1/nodes/exec/retirement-complete" || path == "/v1/nodes/exec/retirement-ack" || path == "/v1/nodes/exec/next" || path == "/v1/nodes/exec/authorize" || path == "/v1/nodes/exec/complete"
 }
 
 // Called only after machineRequest checks JSON, forbidden browser credentials,
@@ -82,6 +82,51 @@ func (h *Handler) nodeExecRequest(w http.ResponseWriter, r *http.Request) bool {
 	}
 	leaf := r.TLS.PeerCertificates[0]
 	switch r.URL.Path {
+	case "/v1/nodes/exec/retirement-next":
+		var in struct{}
+		if !decodeExec(w, r, &in) {
+			return true
+		}
+		result, err := h.machines.NextExecRetirement(r.Context(), leaf)
+		if err != nil {
+			machineError(w, err)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"retirement": result})
+	case "/v1/nodes/exec/retirement-authorize", "/v1/nodes/exec/retirement-complete", "/v1/nodes/exec/retirement-ack":
+		var in struct {
+			Command guestexec.RetirementCommand  `json:"command"`
+			Receipt *guestexec.RetirementReceipt `json:"receipt,omitempty"`
+		}
+		if !decodeExec(w, r, &in) {
+			return true
+		}
+		if r.URL.Path == "/v1/nodes/exec/retirement-authorize" {
+			result, err := h.machines.AuthorizeExecRetirement(r.Context(), leaf, in.Command)
+			if err != nil {
+				machineError(w, err)
+				return true
+			}
+			writeJSON(w, 200, result)
+		} else if r.URL.Path == "/v1/nodes/exec/retirement-complete" {
+			if in.Receipt == nil {
+				failure(w, 400, "invalid_request")
+				return true
+			}
+			result, err := h.machines.CompleteExecRetirement(r.Context(), leaf, in.Command, *in.Receipt)
+			if err != nil {
+				machineError(w, err)
+				return true
+			}
+			writeJSON(w, 200, result)
+		} else {
+			result, err := h.machines.AckExecRetirement(r.Context(), leaf, in.Command)
+			if err != nil {
+				machineError(w, err)
+				return true
+			}
+			writeJSON(w, 200, result)
+		}
 	case "/v1/nodes/exec/next":
 		var in struct{}
 		if !decodeExec(w, r, &in) {
