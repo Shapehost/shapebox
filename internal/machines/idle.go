@@ -49,7 +49,13 @@ func idlePrincipal(ctx context.Context, tx *sql.Tx, p auth.Principal, project st
 }
 
 func idleMachine(ctx context.Context, tx *sql.Tx, project, machine string) (Machine, error) {
-	return scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2`, machine, project))
+	m, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2`, machine, project))
+	if err == sql.ErrNoRows {
+		// Project membership alone does not authorize a machine in another
+		// project. Keep absent and out-of-scope machines indistinguishable.
+		return Machine{}, ErrUnauthorized
+	}
+	return m, err
 }
 func idleState(ctx context.Context, tx *sql.Tx, m Machine) (IdleState, error) {
 	out := IdleState{Policy: IdlePolicy{Version: 1}, Leases: []KeepaliveLease{}}
