@@ -1,0 +1,11 @@
+{
+  "commit": "8d547552b3b510c99d8aa1ea3c23f991adcc57e7",
+  "focused_python_tests": 6,
+  "native_seconds": 0.017,
+  "linux_seconds": 0.018,
+  "cross_filesystem_preflight_passed": true,
+  "reviewed_by": "publication_node",
+  "review_outcome": "no blocking findings",
+  "product_rebuild_needed": false,
+  "product_equivalence": "1180 manifests compared; only two lab Python files changed; four binary hashes verified"
+}

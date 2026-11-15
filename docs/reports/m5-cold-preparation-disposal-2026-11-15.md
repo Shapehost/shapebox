@@ -1,4 +1,4 @@
-# Abandoned cold preparation disposal — validation in progress
+# Abandoned cold preparation disposal — bounded installed acceptance
 
 This increment follows the cold-recovery acceptance merged in PR #116. It adds explicit disposal of a cold attempt that has not launched, retaining the source checkpoint and logical machine charge until separate typed source cleanup. The full implementation goal and M5 remain in progress.
 
@@ -14,7 +14,7 @@ The control plane separately tracks target disk release, retaining the logical m
 
 - Shared contract/grant native race checks and vet passed.
 - Actual PostgreSQL tests passed for disposal/winner races, exact replay, unrelated reservation preservation, logical machine quota, target-only compute/disk release, final source cleanup, inventory, HTTP authorization/Origin/CSRF, and migration preservation.
-- Focused native worker/client/HTTP race checks and 40 dashboard tests passed. Actual Linux root validation at aggregate `0aa3335` passed: hostruntime 54.101s, helper 2.530s, grants 1.084s, node 26.756s and serviceinstall 1.038s. All new disposal cases executed; opt-in RAM/reset tests were skipped. Final actual PostgreSQL disposal/completion race checks passed in 6.908s. Installed acceptance remains unproven.
+- Focused native worker/client/HTTP race checks and 40 dashboard tests passed. Actual Linux root validation at aggregate `0aa3335` passed: hostruntime 54.101s, helper 2.530s, grants 1.084s, node 26.756s and serviceinstall 1.038s. All new disposal cases executed; opt-in RAM/reset tests were skipped. Final actual PostgreSQL disposal/completion race checks passed in 6.908s. Installed acceptance subsequently passed below.
 - Four disposal fixture tests, seven existing refusal/cold tests and Python compilation passed.
 - Fresh strict SSH verification reached the expected isolated VM UUID. Guest preflight at `2026-11-15T04:17:56.055772Z` found previous fixture resources absent, forwarding disabled, no network namespaces, local object storage active and the old quarantine preserved.
 
@@ -32,4 +32,16 @@ A separate cross-filesystem namespace preflight reproduced a shared bind when th
 
 Read-only digest review also found that Python JSON reserialization can change field order from Go's canonical command bytes. The join now hashes the exact bounded, protected Go-written source claim bytes after semantic equality and stable file-pin checks. An archived valid cold command round trip through actual Go marshaling produced the same digest in Go and Python (`90279373599dcabcb32d2f69c6cce2bc428400d2dde5a32d903ce0cf27862210`). Six focused Python tests passed in 0.018s, including shared-leaf correction, mount replacement/duplicate/view refusal and reordered-input digest binding. This digest issue was caught in review, not observed as the first run's failure.
 
-Separate typed maintenance disposed the target and collected the source with cleanup operation `40955129aff07d5321d6108be0b345b7`; both machines became deleted, the checkpoint retired and source debt was released. Teardown finished at 04:40:48 UTC; independent inspection at 04:41:07 found the owned fixture clean. Parent containers, services and firewall matched the baseline. The original failed result was not rewritten. Fresh installed acceptance, final evidence inventory and PR publication remain pending.
+Separate typed maintenance disposed the target and collected the source with cleanup operation `40955129aff07d5321d6108be0b345b7`; both machines became deleted, the checkpoint retired and source debt was released. Teardown finished at 04:40:48 UTC; independent inspection at 04:41:07 found the owned fixture clean. Parent containers, services and firewall matched the baseline. The original failed result was not rewritten. Fresh installed acceptance subsequently passed below; the failed result remains unchanged.
+
+## Accepted installed run
+
+Run `service-split-67417638cfae` passed in **293.939816 seconds**, with normal cleanup, at reviewed harness `8d547552b3b510c99d8aa1ea3c23f991adcc57e7`. The product is unchanged from tested aggregate `0aa3335`; source manifest comparison permitted only the two fault-harness Python changes and verified reuse of all four binaries. All 1,180 source hashes and four binary hashes matched before and after execution.
+
+The helper-only fault produced an authenticated 2 GiB root clone while the data clone and launch markers remained absent. The read-only lookup joined the incomplete cold call before the exact fault mount was removed. The original source remained unchanged. Disposal `ae01d827b954a767f7c2e9e6ba9cd21b` removed the recorded target, released target compute/disk charges, and retained source debt and logical machine count without rolling generation backward. Ordinary lifecycle and second-cold admission were refused. Separate source cleanup `58f8cff8cd2d8d02196843cf70d53ddb` collected the old source and released all remaining holds.
+
+The private mount and namespace override were restored. Independent guest inspection at **04:48:25 UTC** verified the owned installation, account and run directories absent, no network namespaces, forwarding disabled, local object storage active and the old quarantine preserved. Current parent containers, services and normalized firewall matched the before-state. The owned local PostgreSQL container was removed and the original eight local containers preserved.
+
+The [evidence index](evidence/m5-cold-preparation-disposal/index.json) preserves original accepted bytes (SHA-256 `fb42bd7e2ec39b5a654c4ea2a800fee98122f902024b1056b09e7739ef8508ba`), source/binary pins, tests, preflights, failed attempt and separate maintenance. `disposal-final-pg.log` records an initial command without the integration tag that ran no tests; only `disposal-final-pg-actual.log` supplies the final PostgreSQL integration proof.
+
+This is bounded prelaunch disposal acceptance. It does not test an uncertain launched owner, corrupted RAM, off-host durability, or subsequent cold-owner Start/Suspend parity. CLI replay evidence covers cached admission plus fresh terminal reads, not an injected lost HTTP reply. Full M5 and the full build remain in progress.

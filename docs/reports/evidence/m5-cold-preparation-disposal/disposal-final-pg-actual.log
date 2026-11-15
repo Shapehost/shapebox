@@ -1,0 +1,8 @@
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/disposal_wins
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins
+--- PASS: TestCheckpointColdDisposalHoldsAndRaces (5.51s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/disposal_wins (3.44s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins (2.06s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	6.908s
