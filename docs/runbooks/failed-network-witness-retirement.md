@@ -290,3 +290,65 @@ activation must retain this protected parent and create only its service-owned
 plus preserved inode/original metadata and post-hardening failure retention.
 
 Actual archive acceptance: reviewed source `716216a` archived consumed failed run `5ad656aafa6c8b5a0960ae1d41f24a7a` at sequence141, followed by independent endpoint verification. Service stopped, whole state and ownership-lock identity preserved, protected credential copy matches, fixed parent hardened without replacing its inode, and no new identity/key generated. [Receipt, paths and terminal-client scope](../hetzner-network-endpoint.md#failed-witness-archive-verified) preserve the original failed report and distinguish archival from e604 CP storage cleanup or fresh activation.
+## Fresh identity preparation and reviewed activation
+
+`scripts/lab/activate_fresh_failed_witness.py` supplies two distinct commands,
+`prepare` and `activate`, after archive-only execution has succeeded. Both use
+the same exclusive root transition lock and require Linux root, the exact old
+run archive and an independently checked `--expected-machine-id`. Stage this
+file alongside the archive executor and its five documented Python dependencies;
+verify every file against the reviewed immutable source manifest before running.
+Source tests do not authorize execution or establish that an archive exists.
+
+Preparation rechecks the durable `archived` phase, original report/evidence
+hashes, original unit, unchanged authenticated old journal/inodes, original
+credential and machine identity. The endpoint must remain stopped, active state
+must be absent, and its parent must have the previously verified root:service-GID
+0750 protection. Only then does it exclusively create/fsync `intent/fresh` and
+generate a random128-bit new run and independent256-bit credential. Existing
+fresh directories or credential destinations block another attempt. Private
+mode0400 credential, new unit and plan files are fsynced before `prepared` is
+recorded. The original archive phase stays unchanged. Private plan metadata
+contains the new credential digest for integrity; stdout never contains it.
+
+The sanitized preparation output contains the new run ID, new unit hash and
+old archive receipt hash. Root must review the proposed unit against the archived
+unit: only run ID and credential path may differ, with executable, listener,
+limits and service identity preserved. Then use the reviewed values as
+`--expected-new-run-id` and `--expected-new-unit-sha256` for `activate`, along
+with the independent machine identity. Do not generate these expectations by
+blindly trusting an unreviewed live plan. No command examples here represent an
+executed transition or an allocated real identity.
+
+Activation revalidates all archived and prepared inputs, old live unit,
+stopped endpoint and protected empty active-state location. It persists
+`activating` before creating the new service credential and service-owned0700
+state child. After the exact reviewed unit is installed it persists `configured`,
+daemon-reloads and starts once. Observation lasts at most20 seconds with no HTTP
+exchange. Success requires the exact executable/service/cgroup, authenticated
+sequence0 with empty payload hashes and zero commit timestamp, unchanged new
+unit/key and the original archive still matching all proofs. Only then is
+`active` recorded; the original run remains failed.
+
+Every attempted activation is non-repeatable: any `activating`, `configured` or
+`active` phase blocks another invocation. Failure retains new and old artifacts
+for explicit reconciliation, with no reset, new identity, retry, automatic
+rollback or restart. A failed startup observation may leave the fresh service
+running; it is not accepted or available for workload launch until reviewed.
+The original consumed run is never restarted. The runtime owner must still
+confirm lab cleanup/resource availability before launching the fresh client.
+
+Local validation: five focused tests pass. They use real temporary private
+files, signed journal fixtures and directory operations with controlled host and
+root-ownership checks. Tests prove no randomness before valid durable archival,
+private file modes, preserved old journal, reviewed unit/run enforcement,
+corrupted input refusal, nonzero startup rejection and non-repeatable failed
+startup. They do not prove actual systemd/endpoint startup or network acceptance.
+
+Dependency validation: root reviewed archive executor `716216a` with no blockers
+and independently passed its eight tests. A separate actual Linux-root scoped
+parent-hardening check in an isolated local container verified UID999/GID988
+0700 → root/GID9880750 with the same parent inode and unchanged child UID/GID/inode.
+The container used no network, a read-only root and a temporary proof filesystem.
+An earlier diagnostic image lacked Python and executed no check. This validates
+the hardening dependency only, not archival or fresh activation on the endpoint.
