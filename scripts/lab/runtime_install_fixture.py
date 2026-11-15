@@ -5,11 +5,17 @@ from pathlib import Path
 
 CONFIG = Path('/etc/agents-cloud-services')
 
-def runtime_contract(trust_file,paired_snapshots=False,managed_checkpoint=False,idle_wake=False):
+def runtime_contract(trust_file,paired_snapshots=False,managed_checkpoint=False,idle_wake=False,android_cycles=None):
+    if android_cycles is not None:
+        from android_managed_fixture import runtime_contract as android_contract
+        return android_contract(trust_file,android_cycles)
     return {'trust_file':trust_file,'capacity':{'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':37248 if idle_wake else 45056 if managed_checkpoint else 21504 if paired_snapshots else 12288},'qualification_reserve':{'vcpus':1,'memory_mib':1536,'disk_mib':6144}}
 
-def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False,resource_policy=None,managed_checkpoint=False,idle_wake=False):
+def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=False,publication=False,resource_policy=None,managed_checkpoint=False,idle_wake=False,android_cycles=None):
     contract=runtime_contract(str(CONFIG/'runtime-trust.json'),paired_snapshots,managed_checkpoint,idle_wake)
+    if android_cycles is not None:
+        from android_managed_fixture import runtime_contract as android_contract
+        contract=android_contract(str(CONFIG/'runtime-trust.json'),android_cycles)
     expected={'runtime_trust_file':contract['trust_file'],'runtime_capacity':contract['capacity'],'qualification_reserve':contract['qualification_reserve']}
     if any(helper.get(k)!=v for k,v in expected.items()):
         raise RuntimeError('Installed helper runtime contract differs')
@@ -25,8 +31,8 @@ def validate_installed_runtime(node_id, node, helper, trust,paired_snapshots=Fal
     if publication and (node.get('publication_reconciliation') is not True or node.get('publication_backend_file')!='/run/credentials/agents-cloud-node.service/publication-backend.json'):
         raise RuntimeError('Installed publication configuration differs')
 
-def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None,expected_preview_ports=None,managed_checkpoint=False,idle_wake=False):
-    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication,resource_policy=resource_policy,managed_checkpoint=managed_checkpoint,idle_wake=idle_wake)
+def verify_installed_runtime(node_id,paired_snapshots=False,publication=False,resource_policy=None,expected_preview_ports=None,managed_checkpoint=False,idle_wake=False,android_cycles=None):
+    validate_installed_runtime(node_id,*(json.loads((CONFIG/name).read_text()) for name in ('node.json','helper.json','runtime-trust.json')),paired_snapshots=paired_snapshots,publication=publication,resource_policy=resource_policy,managed_checkpoint=managed_checkpoint,idle_wake=idle_wake,android_cycles=android_cycles)
 
     profile=json.loads((CONFIG/'smoke-profile.json').read_text())
     if profile.get('preview_ports') != expected_preview_ports:

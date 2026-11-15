@@ -290,7 +290,7 @@ func (n *networkCoordinator) handle(ctx context.Context, q Request, next func(co
 		return out
 	}
 	if q.Op == "network_observe" {
-		if q.Version != Version || len(q.ID) == 0 || len(q.ID) > 128 || q.NetworkObserve == nil || q.Network != nil || q.Shutdown != nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil {
+		if q.Version != Version || len(q.ID) == 0 || len(q.ID) > 128 || q.NetworkObserve == nil || q.Android != nil || q.Network != nil || q.Shutdown != nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil {
 			out.Error = "invalid_request"
 			return out
 		}

@@ -49,6 +49,11 @@ func TestAndroidBindingAndPayloadIsolation(t *testing.T) {
 		t.Fatal("mixed payload accepted")
 	}
 	req.Exec = nil
+	req.NetworkObserve = &NetworkObserveRequest{}
+	if a.handle(context.Background(), req, next).Error != "invalid_android_observe" {
+		t.Fatal("network observation mixed with Android")
+	}
+	req.NetworkObserve = nil
 	f.foreign = true
 	if a.handle(context.Background(), req, next).Error != "android_observation_unconfirmed" {
 		t.Fatal("foreign response accepted")
