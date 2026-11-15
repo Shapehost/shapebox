@@ -59,6 +59,9 @@ type PersistentFleet struct {
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
 	p = copyPreviewPolicy(p)
+	if e := recoveryAdmissionFence(p); e != nil {
+		return nil, e
+	}
 	if !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
 		return nil, ErrInvalid
 	}
@@ -88,6 +91,11 @@ func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*Pe
 	}
 	lock, e := persistentLock(dir)
 	if e != nil {
+		identity.Close()
+		return nil, e
+	}
+	if e = recoveryAdmissionFence(p); e != nil {
+		lock.Close()
 		identity.Close()
 		return nil, e
 	}

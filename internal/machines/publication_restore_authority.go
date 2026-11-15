@@ -125,6 +125,9 @@ func (s *Store) AuthorizePublicationRestore(ctx context.Context, leaf *x509.Cert
 	if !received {
 		return z, ErrConflict
 	}
+	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
+		return z, e
+	}
 	grant, e := s.signer.SignPublicationRestore(scope, hash, node, c.NodeGeneration, operation, time.Now().UTC())
 	if e != nil {
 		return z, e

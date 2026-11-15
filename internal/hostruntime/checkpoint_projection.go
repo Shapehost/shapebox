@@ -426,7 +426,7 @@ func (m *PersistentManager) checkpointOpenLocked(ctx context.Context) error {
 		if m.session != nil {
 			return ErrRecoveryRequired
 		}
-		lock, e := persistentLock(m.p.Workspace)
+		lock, e := persistentProfileLock(m.p)
 		if e != nil {
 			return e
 		}

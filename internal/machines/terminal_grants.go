@@ -41,6 +41,9 @@ func (s *Store) TerminalDiscovery(ctx context.Context, p auth.Principal, project
 	if e != nil {
 		return empty, grant, e
 	}
+	if e := rebootUnfenced(ctx, tx, r.MachineID); e != nil {
+		return empty, grant, e
+	}
 	grant, e = s.signer.SignPTYDiscoveryUntil(hash, d.NodeID, d.NodeGenerationSHA256, d.StartOperationID, now, until)
 	if e != nil {
 		return empty, grant, e
@@ -116,6 +119,9 @@ func (s *Store) AuthorizeTerminalRequest(ctx context.Context, p auth.Principal, 
 	hash, e := q.SHA256()
 	if e != nil {
 		return empty, ErrInvalid
+	}
+	if e := rebootUnfenced(ctx, tx, r.MachineID); e != nil {
+		return empty, e
 	}
 	grant, e := s.signer.SignPTYUntil(hash, r.NodeID, r.NodeGenerationSHA256, r.StartOperationID, r.ID, now, until)
 	if e != nil {

@@ -1,0 +1,113 @@
+package hostruntime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+)
+
+// RebootRetirementExecution contains immutable CP authority plus its separately
+// bounded graph artifact. It is not accepted by ordinary runtime dispatch.
+type RebootRetirementExecution struct {
+	Command RebootRetirementCommand `json:"command"`
+	Graph   RecoveryGraph           `json:"graph"`
+	Grant   executiongrant.Grant    `json:"grant"`
+}
+
+// RebootRecoveryPolicy comes only from protected administrator configuration.
+// AllowedParents cannot be enlarged by a request or a signed project command.
+type RebootRecoveryPolicy struct {
+	StateDirectory string   `json:"state_directory"`
+	NodeID         string   `json:"node_id"`
+	PublicKey      string   `json:"public_key"`
+	AllowedParents []string `json:"allowed_parents"`
+}
+
+func (p RebootRecoveryPolicy) authorize(c RebootRetirementCommand, g RecoveryGraph, grant executiongrant.Grant, current GenerationObservation, now time.Time) error {
+	if !filepath.IsAbs(p.StateDirectory) || filepath.Clean(p.StateDirectory) != p.StateDirectory || p.StateDirectory == "/" {
+		return ErrInvalid
+	}
+	if len(p.AllowedParents) == 0 || len(p.AllowedParents) > 16 || p.NodeID == "" || p.PublicKey == "" || !c.ValidFor(g) || c.Registration.NodeID != p.NodeID || !current.Valid() || current.SHA256 != c.Registration.CurrentGenerationSHA256 {
+		return ErrInvalid
+	}
+	allowed := false
+	seen := map[string]bool{}
+	for _, parent := range p.AllowedParents {
+		if !filepath.IsAbs(parent) || filepath.Clean(parent) != parent || parent == "/" || seen[parent] {
+			return ErrInvalid
+		}
+		seen[parent] = true
+		if parent == c.Registration.Root.AllowedParent.Path {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return ErrInvalid
+	}
+	return executiongrant.VerifyCheckpointFor(p.PublicKey, grant, executiongrant.RebootRetirementScope, c.SHA256For(g), p.NodeID, current.SHA256, c.OperationID, now)
+}
+
+func recoveryInventoryFromCommand(c RebootRetirementCommand, g RecoveryGraph) RecoveryInventoryRequest {
+	claims := make([]RecoveryOwnerClaim, len(g.Owners))
+	for i, o := range g.Owners {
+		claims[i] = RecoveryOwnerClaim{o.OwnerOperationID, o.ProjectID, o.MachineID}
+	}
+	return RecoveryInventoryRequest{Version: c.Version, GenerationWorkspaceRole: c.Registration.GenerationWorkspaceRole, NodeID: c.Registration.NodeID, Root: c.Registration.Root, FleetProfile: g.FleetProfile, FleetLimits: g.FleetLimits, OldGeneration: c.Registration.OldGeneration, Owners: claims}
+}
+
+// RetireRegisteredRoot is recovery-only. A configured same-node observation and
+// a dedicated grant are rechecked under exclusion before any durable mutation.
+func RetireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error)) (RebootRetirementResult, error) {
+	return retireRegisteredRoot(ctx, p, in, observe)
+}
+
+// WithRecoveryState binds administrator configuration without changing legacy
+// serialized profile bytes or artifact/qualification hashes.
+func WithRecoveryState(p Profile, directory string) Profile {
+	p.recoveryStateDirectory = directory
+	p.recoveryFleetRoot = p.Workspace
+	return p
+}
+
+func recoveryAdmissionFence(p Profile) error {
+	if p.recoveryStateDirectory == "" {
+		return nil
+	}
+	state, e := os.Lstat(p.recoveryStateDirectory)
+	if e != nil || !state.IsDir() || state.Mode().Perm() != 0700 || !ownedByCurrentUser(state) {
+		return ErrRecoveryRequired
+	}
+	root := p.recoveryFleetRoot
+	if root == "" {
+		return ErrInvalid
+	}
+	_, e = os.Lstat(filepath.Join(p.recoveryStateDirectory, rebootRootKey(root)))
+	if os.IsNotExist(e) {
+		return nil
+	}
+	// Any retained registry entry, including an interrupted empty directory or a
+	// malformed entry, blocks ordinary admission. Only recovery dispatch reads it.
+	return ErrRecoveryRequired
+}
+
+func rebootRootKey(root string) string {
+	h := sha256.Sum256([]byte("agents-cloud-reboot-root-v1\x00" + root))
+	return hex.EncodeToString(h[:])
+}
+
+func persistentProfileLock(p Profile) (*os.File, error) {
+	f, e := persistentLock(p.Workspace)
+	if e != nil {
+		return nil, e
+	}
+	if e = recoveryAdmissionFence(p); e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}

@@ -71,7 +71,7 @@ func (m *PersistentManager) recoverStopped(ctx context.Context, r RecoveryReques
 	if m.closed || (m.ctx != nil && m.ctx.Err() != nil) || m.session != nil || m.lock != nil || m.guestExecPending() {
 		return zero, ErrRecoveryRequired
 	}
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		return zero, e
 	}

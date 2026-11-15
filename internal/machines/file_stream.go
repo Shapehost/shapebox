@@ -238,6 +238,9 @@ func (s *Store) FileTransferDiscovery(ctx context.Context, p auth.Principal, pro
 	if r.ExpiresAt.Before(until) {
 		until = r.ExpiresAt
 	}
+	if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
+		return d, g, e
+	}
 	g, e = s.signer.SignFileStreamDiscovery(r.Discovery, now, until)
 	if e != nil {
 		return d, g, e
@@ -383,6 +386,9 @@ func (s *Store) AuthorizeFileTransfer(ctx context.Context, p auth.Principal, pro
 	if historical {
 		g, e = s.signHistoricalFileTransfer(ctx, tx, &r, scope, now, until)
 	} else {
+		if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
+			return empty, g, e
+		}
 		g, e = s.signer.SignFileStream(scope, *r.Command, d, now, until)
 	}
 	if e != nil {

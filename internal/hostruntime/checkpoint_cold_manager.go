@@ -49,7 +49,7 @@ func (m *PersistentManager) coldRecoverCheckpoint(ctx context.Context, c Checkpo
 	if !c.Valid() || m.closed || m.session != nil || ctx.Err() != nil || (m.ctx != nil && m.ctx.Err() != nil) {
 		return z, ErrRecoveryRequired
 	}
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		return z, e
 	}
@@ -332,7 +332,7 @@ func (f *PersistentFleet) ensureColdSourceReceipt(ctx context.Context, c Checkpo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lock == nil {
-		m.lock, e = persistentLock(m.p.Workspace)
+		m.lock, e = persistentProfileLock(m.p)
 		if e != nil {
 			return e
 		}

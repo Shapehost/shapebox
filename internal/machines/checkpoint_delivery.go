@@ -31,6 +31,9 @@ func checkpointNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id 
 	if e := tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); e != nil {
 		return empty, e
 	}
+	if e := rebootUnfenced(ctx, tx, machine); e != nil {
+		return empty, e
+	}
 	return scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, id))
 }
 func checkpointFreshSuspend(ctx context.Context, tx *sql.Tx, r CheckpointOperation) error {

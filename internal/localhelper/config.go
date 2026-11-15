@@ -12,7 +12,13 @@ import (
 	"path/filepath"
 )
 
+type RebootRecoveryConfig struct {
+	StateDirectory string   `json:"state_directory"`
+	AllowedParents []string `json:"allowed_parents"`
+}
+
 type Config struct {
+	RebootRecovery       *RebootRecoveryConfig             `json:"reboot_recovery,omitempty"`
 	ResourcePolicy       *resourcepolicy.Policy            `json:"resource_policy,omitempty"`
 	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
 	RuntimeCapacity      *hostruntime.FleetLimits          `json:"runtime_capacity,omitempty"`
@@ -44,6 +50,29 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
+	if c.RebootRecovery != nil {
+		if c.RuntimeTrustFile == "" || c.SmokeProfileFile == "" || len(c.RebootRecovery.AllowedParents) == 0 || len(c.RebootRecovery.AllowedParents) > 16 {
+			return errors.New("reboot recovery requires configured trust and bounded parents")
+		}
+		if e := trustedPath(c.RebootRecovery.StateDirectory, true); e != nil {
+			return e
+		}
+		info, e := os.Stat(c.RebootRecovery.StateDirectory)
+		if e != nil || info.Mode().Perm() != 0700 {
+			return errors.New("reboot state must be private")
+		}
+		seen := map[string]bool{}
+		for _, parent := range c.RebootRecovery.AllowedParents {
+			if parent == "/" || seen[parent] {
+				return errors.New("invalid recovery parent")
+			}
+			seen[parent] = true
+			if e := trustedPath(parent, true); e != nil {
+				return e
+			}
+		}
+	}
+
 	if c.ResourcePolicy != nil && (c.ResourcePolicy.ValidateStructure() != nil || c.RuntimeCapacity == nil || !c.RuntimeCapacity.Valid() || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("resource envelope requires explicit policy and initialized fleet")
 	}

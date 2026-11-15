@@ -38,9 +38,10 @@ type profiledRuntime interface {
 }
 
 type runtimeHandler struct {
-	manager    persistentRuntime
-	trust      RuntimeTrust
-	generation generationOperation
+	rebootRecovery *hostruntime.RebootRecoveryPolicy
+	manager        persistentRuntime
+	trust          RuntimeTrust
+	generation     generationOperation
 }
 
 func loadRuntimeTrust(path string) (RuntimeTrust, error) {
@@ -66,6 +67,10 @@ func loadRuntimeTrust(path string) (RuntimeTrust, error) {
 func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.manager == nil {
 		http.Error(w, "persistent runtime disabled", 404)
+		return
+	}
+	if r.URL.Path == rebootRetirementPath {
+		h.serveRebootRetirement(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, checkpointPrefix) {

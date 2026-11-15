@@ -12,14 +12,16 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Profile struct {
-	PreviewPorts          []uint16              `json:"preview_ports,omitempty"`
-	Initrd                *Artifact             `json:"initrd,omitempty"`
-	RuntimeProfile        *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
-	RuntimeProfileSHA256  string                `json:"runtime_profile_sha256,omitempty"`
-	CgroupRoot            string                `json:"cgroup_root,omitempty"`
-	PersistentNetworkMode string                `json:"persistent_network_mode,omitempty"`
-	networkWorkspace      string
-	qualificationNetwork  bool
+	PreviewPorts           []uint16              `json:"preview_ports,omitempty"`
+	Initrd                 *Artifact             `json:"initrd,omitempty"`
+	RuntimeProfile         *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256   string                `json:"runtime_profile_sha256,omitempty"`
+	CgroupRoot             string                `json:"cgroup_root,omitempty"`
+	PersistentNetworkMode  string                `json:"persistent_network_mode,omitempty"`
+	recoveryStateDirectory string
+	recoveryFleetRoot      string
+	networkWorkspace       string
+	qualificationNetwork   bool
 
 	RestrictedNetwork bool     `json:"restricted_network,omitempty"`
 	Version           int      `json:"version"`

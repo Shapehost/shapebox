@@ -191,6 +191,13 @@ func (s *recoveryInventorySnapshot) consume(name, kind, owner string, out any) e
 	return nil
 }
 func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (RecoveryGraph, error) {
+	return inspectRecoveryInventoryHeld(ctx, q, nil)
+}
+
+// inspectRecoveryInventoryHeld keeps the validated directory locks and inode
+// pins until the recovery-only callback completes. It never opens a fleet or
+// upgrades a lock by reopening an already-held directory.
+func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryRequest, complete func(RecoveryGraph) error) (RecoveryGraph, error) {
 	var empty RecoveryGraph
 	if !q.validGenerationRole() || q.NodeID == "" || len(q.NodeID) > 128 || !utf8.ValidString(q.NodeID) || strings.IndexFunc(q.NodeID, unicode.IsControl) >= 0 || ctx == nil || os.Geteuid() != 0 || !q.Root.Valid() || !rebootProfileValid(q.FleetProfile) || !q.FleetLimits.Valid() || !rebootGenerationValid(q.OldGeneration) || len(q.Owners) == 0 || len(q.Owners) > 1024 {
 		return empty, ErrInvalid
@@ -395,6 +402,14 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		unix.Close(fd)
 		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
 			return empty, inventoryFailure("named root identity changed")
+		}
+	}
+	if complete != nil {
+		if e := ctx.Err(); e != nil {
+			return empty, e
+		}
+		if e := complete(graph); e != nil {
+			return empty, e
 		}
 	}
 	return graph, nil

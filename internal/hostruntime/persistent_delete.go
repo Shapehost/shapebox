@@ -53,7 +53,7 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 		return empty, ErrRecoveryRequired
 	}
 	if m.session == nil {
-		lock, e := persistentLock(m.p.Workspace)
+		lock, e := persistentProfileLock(m.p)
 		if e != nil {
 			return empty, e
 		}

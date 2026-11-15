@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const RebootRetirementScope = "linux_reboot_retirement"
+
 const CheckpointDiscoveryScope = "linux_checkpoint_discovery"
 const CheckpointSuspendScope = "linux_checkpoint_suspend"
 const CheckpointResumeScope = "linux_checkpoint_resume"
@@ -21,7 +23,7 @@ const CheckpointColdContainedRecoveryScope = "linux_checkpoint_cold_contained_re
 const CheckpointMaxLifetime = 30 * time.Second
 
 func checkpointScope(scope string) bool {
-	return scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
+	return scope == RebootRetirementScope || scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
 }
 
 // SignCheckpoint binds the entire validated immutable command hash. Callers

@@ -268,7 +268,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	if m.session != nil || m.guestExecPending() {
 		return zero, ErrBusy
 	}
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		return zero, e
 	}

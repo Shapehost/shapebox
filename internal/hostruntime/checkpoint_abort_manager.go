@@ -85,7 +85,7 @@ func (m *PersistentManager) checkpointAbortLock(ctx context.Context) error {
 		return ErrRecoveryRequired
 	}
 	if m.lock == nil {
-		l, e := persistentLock(m.p.Workspace)
+		l, e := persistentProfileLock(m.p)
 		if e != nil {
 			return e
 		}

@@ -122,6 +122,9 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 // Called with authenticated node and snapshot row locked. Capture never follows
 // a changed incarnation; delete is independent of the source machine's lifetime.
 func snapshotAuthority(ctx context.Context, tx *sql.Tx, o SnapshotOperation, r Snapshot, dispatch bool) error {
+	if e := rebootUnfenced(ctx, tx, o.Command.SourceMachineID); e != nil {
+		return e
+	}
 	if o.Action == "delete" {
 		if r.State != "deleting" || r.ManifestSHA256 != o.Command.SnapshotManifestSHA256 {
 			return ErrConflict

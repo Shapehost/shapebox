@@ -1,0 +1,182 @@
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"sort"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+// RebootReservationBinding is the immutable pre-fence component snapshot. Disk
+// and logical ownership are retained even when compute is already released.
+type RebootReservationBinding struct {
+	MachineID       string `json:"machine_id"`
+	ProjectID       string `json:"project_id"`
+	NodeID          string `json:"node_id"`
+	VCPUs           int64  `json:"vcpus"`
+	MemoryMiB       int64  `json:"memory_mib"`
+	DiskMiB         int64  `json:"disk_mib"`
+	ComputeReleased bool   `json:"compute_released"`
+}
+type RebootOwnershipClosure struct {
+	Version             int                        `json:"version"`
+	GraphSHA256         string                     `json:"graph_sha256"`
+	OldGenerationSHA256 string                     `json:"old_generation_sha256"`
+	Reservations        []RebootReservationBinding `json:"reservations"`
+}
+
+// validateRebootOwnership derives authority exclusively from the original CP
+// rows. Graph consistency alone is never an ownership authorization.
+func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostruntime.RecoveryRootRegistration, g hostruntime.RecoveryGraph) (RebootOwnershipClosure, error) {
+	var empty RebootOwnershipClosure
+	if !registration.ValidFor(g) {
+		return empty, ErrInvalid
+	}
+	var accepted bool
+	oldRaw, _ := json.Marshal(registration.OldGeneration)
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, registration.NodeID, registration.OldGenerationSHA256, string(oldRaw)).Scan(&accepted); e != nil {
+		return empty, e
+	}
+	if !accepted {
+		return empty, ErrConflict
+	}
+	owners := map[string]hostruntime.RecoveryOwnerProfile{}
+	machines := map[string]bool{}
+	for _, o := range g.Owners {
+		if machines[o.MachineID] {
+			return empty, ErrConflict
+		}
+		owners[o.OwnerOperationID] = o
+		machines[o.MachineID] = true
+	}
+	routes := map[string]hostruntime.RecoveryFleetRoute{}
+	manifests := map[string]string{}
+	for _, n := range g.Nodes {
+		if n.Route != nil {
+			if _, ok := routes[n.Route.OperationID]; ok {
+				return empty, ErrConflict
+			}
+			routes[n.Route.OperationID] = *n.Route
+		}
+		if n.Manifest != nil {
+			id := n.Manifest.CheckpointID
+			hash := n.Manifest.SHA256()
+			if old, ok := manifests[id]; ok && old != hash {
+				return empty, ErrConflict
+			}
+			manifests[id] = hash
+		}
+	}
+	// The original generation is a scope boundary: no held machine on that exact
+	// authenticated generation may be silently omitted from the full fleet graph.
+	rows, e := tx.QueryContext(ctx, `SELECT m.id,m.project_id,m.operation_id,r.node_id,r.vcpus,r.memory_mib,r.disk_mib,r.compute_released_at IS NOT NULL FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE r.node_id=$1 AND r.released_at IS NULL AND EXISTS(SELECT 1 FROM machine_incarnations i WHERE i.machine_id=m.id AND i.node_generation_sha256=$2) ORDER BY m.id FOR UPDATE OF m,r`, registration.NodeID, registration.OldGenerationSHA256)
+	if e != nil {
+		return empty, e
+	}
+	closure := RebootOwnershipClosure{Version: 1, GraphSHA256: g.SHA256(), OldGenerationSHA256: registration.OldGenerationSHA256}
+	found := map[string]bool{}
+	for rows.Next() {
+		var r RebootReservationBinding
+		var owner string
+		if e = rows.Scan(&r.MachineID, &r.ProjectID, &owner, &r.NodeID, &r.VCPUs, &r.MemoryMiB, &r.DiskMiB, &r.ComputeReleased); e != nil {
+			rows.Close()
+			return empty, e
+		}
+		o, ok := owners[owner]
+		if !ok || o.MachineID != r.MachineID || o.ProjectID != r.ProjectID {
+			rows.Close()
+			return empty, ErrConflict
+		}
+		found[owner] = true
+		closure.Reservations = append(closure.Reservations, r)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return empty, e
+	}
+	if len(found) != len(owners) {
+		return empty, ErrConflict
+	}
+	// Read exact commands through the normal canonical decoder, including old
+	// restart/warm routes, rather than trusting fields reconstructed from files.
+	var operations []string
+	for owner, o := range owners {
+		rows, e = tx.QueryContext(ctx, `SELECT operation_id,node_generation_sha256 FROM machine_incarnations WHERE machine_id=$1 AND node_id=$2 ORDER BY generation`, o.MachineID, registration.NodeID)
+		if e != nil {
+			return empty, e
+		}
+		for rows.Next() {
+			var op, generation string
+			if e = rows.Scan(&op, &generation); e != nil {
+				rows.Close()
+				return empty, e
+			}
+			if generation != registration.OldGenerationSHA256 {
+				rows.Close()
+				return empty, ErrConflict
+			}
+			r, ok := routes[op]
+			if !ok || r.Owner != owner {
+				rows.Close()
+				return empty, ErrConflict
+			}
+			operations = append(operations, op)
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return empty, e
+		}
+	}
+	if len(operations) != len(routes) {
+		return empty, ErrConflict
+	}
+	for _, op := range operations {
+		c, e := loadCommand(ctx, tx, registration.NodeID, op)
+		if e != nil {
+			return empty, e
+		}
+		r := routes[op]
+		o := owners[r.Owner]
+		if c.MachineID != o.MachineID || c.SHA256() != r.CommandSHA256 || c.NodeGeneration != registration.OldGenerationSHA256 || c.ColdOrigin != nil || c.CheckpointColdRecovery != nil {
+			return empty, ErrConflict
+		}
+		if op != r.Owner && c.DiskOwnerOperationID != r.Owner {
+			return empty, ErrConflict
+		}
+	}
+	seen := map[string]bool{}
+	for machine := range machines {
+		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id`, machine)
+		if e != nil {
+			return empty, e
+		}
+		for rows.Next() {
+			var id string
+			var raw []byte
+			if e = rows.Scan(&id, &raw); e != nil {
+				rows.Close()
+				return empty, e
+			}
+			var receipt hostruntime.SuspendResult
+			if json.Unmarshal(raw, &receipt) != nil || !receipt.ValidFor(receipt.Command) || manifests[id] != receipt.Manifest.SHA256() {
+				rows.Close()
+				return empty, ErrConflict
+			}
+			seen[id] = true
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return empty, e
+		}
+	}
+	if len(seen) != len(manifests) {
+		return empty, ErrConflict
+	}
+	sort.Slice(closure.Reservations, func(i, j int) bool { return closure.Reservations[i].MachineID < closure.Reservations[j].MachineID })
+	return closure, nil
+}

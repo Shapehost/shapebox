@@ -89,7 +89,7 @@ func (m *PersistentManager) CollectCheckpoint(ctx context.Context, c CheckpointC
 	}
 	if m.lock == nil {
 		var err error
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return z, err
 		}

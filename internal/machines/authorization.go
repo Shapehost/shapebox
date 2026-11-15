@@ -61,6 +61,9 @@ func (s *Store) AuthorizeStart(ctx context.Context, leaf *x509.Certificate, oper
 	if receivedHash != hash {
 		return empty, ErrConflict
 	}
+	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
+		return empty, e
+	}
 	grant, e := s.signer.Sign(hash, node, c.NodeGeneration, operation, time.Now())
 	if e != nil {
 		return empty, e

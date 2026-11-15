@@ -133,7 +133,7 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 		return PersistentStatus{}, ErrInvalid
 	}
 	if m.session == nil {
-		lock, e := persistentLock(m.p.Workspace)
+		lock, e := persistentProfileLock(m.p)
 		if e != nil {
 			return PersistentStatus{}, e
 		}
