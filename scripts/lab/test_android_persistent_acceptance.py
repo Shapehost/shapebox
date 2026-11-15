@@ -27,6 +27,7 @@ class AcceptanceContracts(unittest.TestCase):
         with self.assertRaises(RuntimeError): a.validate_manifest(raw+b'0'*64+b'  busybox\n')
         for invalid in [raw+raw.splitlines()[0]+b'\n', raw.replace(b'android-profile.json', b'../profile.json'),
                         b'\n'.join(line for line in raw.splitlines() if b'android-file-stream.service' not in line),
+                        b'\n'.join(line for line in raw.splitlines() if b'android-desktop.service' not in line),
                         b'\n'.join(line for line in raw.splitlines() if b'android-' not in line)]:
             with self.assertRaises(RuntimeError): a.validate_manifest(invalid)
 

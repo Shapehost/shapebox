@@ -86,6 +86,14 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	if _, _, e = s.ObserveRuntime(ctx, cert, report); e != nil {
 		t.Fatal(e)
 	}
+	viewer := terminalTestPrincipal(t, db, ctx, "viewer")
+	desktop, _, e := s.CreateDesktop(ctx, viewer, execProject, m.ID, "android-native-view", "view")
+	if e != nil || desktop.Discovery.Policy != guestdesktop.AndroidPolicy() {
+		t.Fatal("Android native policy not selected", desktop, e)
+	}
+	if _, _, e = s.CreateDesktop(ctx, viewer, execProject, m.ID, "android-native-control", "control"); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer admitted input", e)
+	}
 	p := terminalTestPrincipal(t, db, ctx, "operator")
 	key := "exec-v2-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + strings.Repeat("6", 32)
 	record, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, AndroidInput{Action: "describe"})

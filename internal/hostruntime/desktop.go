@@ -86,7 +86,10 @@ func (c *desktopConn) watch(ctx context.Context) {
 		}
 	}
 }
-func (m *PersistentManager) desktopOwner(ctx context.Context, r guestdesktop.Runtime) (desktopBackend, error) {
+func (m *PersistentManager) desktopOwner(ctx context.Context, r guestdesktop.Runtime, policy guestdesktop.Policy) (desktopBackend, error) {
+	if policy.Validate() != nil || (policy == guestdesktop.AndroidPolicy() && (m.p.AndroidBoot == nil || !validAndroidBootProfile(m.p))) {
+		return nil, ErrProfileConflict
+	}
 	if m.closed || m.ctx.Err() != nil || m.lock == nil || m.active.State != "running" || m.active.OperationID != r.StartOperationID || m.active.CommandSHA256 != r.StartCommandSHA256 {
 		return nil, ErrProfileConflict
 	}
@@ -132,7 +135,7 @@ func (m *PersistentManager) DesktopDiscover(ctx context.Context, d guestdesktop.
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, e := m.desktopOwner(ctx, d.Runtime)
+	b, e := m.desktopOwner(ctx, d.Runtime, d.Policy)
 	if e != nil {
 		return z, e
 	}
@@ -164,7 +167,7 @@ func (m *PersistentManager) DesktopOpen(ctx context.Context, q guestdesktop.Open
 	if q.Identity.GuestBootID != m.active.GuestBootID {
 		return nil, ErrProfileConflict
 	}
-	b, e := m.desktopOwner(ctx, q.Identity.Runtime)
+	b, e := m.desktopOwner(ctx, q.Identity.Runtime, q.Identity.Policy)
 	if e != nil {
 		return nil, e
 	}
@@ -196,7 +199,7 @@ func (m *PersistentManager) DesktopRenew(ctx context.Context, q guestdesktop.Ren
 	if q.Identity.GuestBootID != m.active.GuestBootID {
 		return ErrProfileConflict
 	}
-	b, e := m.desktopOwner(ctx, q.Identity.Runtime)
+	b, e := m.desktopOwner(ctx, q.Identity.Runtime, q.Identity.Policy)
 	if e != nil {
 		return e
 	}
