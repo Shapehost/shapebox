@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type RebootRecoveryConfig struct {
@@ -68,12 +69,16 @@ func validateConfig(c Config) error {
 		}
 		seen := map[string]bool{}
 		for _, parent := range c.RebootRecovery.AllowedParents {
-			if parent == "/" || seen[parent] {
+			if parent == "/" || seen[parent] || parent == c.RebootRecovery.StateDirectory || strings.HasPrefix(c.RebootRecovery.StateDirectory, parent+"/") || strings.HasPrefix(parent, c.RebootRecovery.StateDirectory+"/") {
 				return errors.New("invalid recovery parent")
 			}
 			seen[parent] = true
 			if e := trustedPath(parent, true); e != nil {
 				return e
+			}
+			parentInfo, e := os.Stat(parent)
+			if e != nil || os.SameFile(info, parentInfo) {
+				return errors.New("recovery registry aliases retained parent")
 			}
 		}
 	}
