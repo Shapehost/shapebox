@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -188,5 +189,57 @@ func TestGuestExecRetirementRejectsPrematureFloor(t *testing.T) {
 	}
 	if _, e = os.Lstat(filepath.Join(m.p.Workspace, "exec-retirement")); !os.IsNotExist(e) {
 		t.Fatal("premature floor persisted")
+	}
+}
+
+func TestGuestExecRetirementMissingStateFailsClosed(t *testing.T) {
+	m, _, _, _ := execFixture(t)
+	dir := filepath.Join(m.p.Workspace, "exec-retirement")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := readExecRetirement(m.p.Workspace); e == nil {
+		t.Fatal("empty existing directory resets floor")
+	}
+	for _, name := range []string{"unexpected1", "unexpected2", "unexpected3"} {
+		if e := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := readExecRetirement(m.p.Workspace); e == nil {
+		t.Fatal("unbounded/foreign inventory accepted")
+	}
+}
+func TestGuestExecRetirementReplayCompletesRenameDurability(t *testing.T) {
+	m, _, _, _ := execFixture(t)
+	pending := retirementStateFixture()
+	if e := writeExecRetirement(m.p.Workspace, nil, pending); e != nil {
+		t.Fatal(e)
+	}
+	done := *pending
+	hash, _ := pending.Command.SHA256()
+	done.Receipt = &guestexec.RetirementReceipt{Version: 1, RetirementID: pending.Command.RetirementID, CommandSHA256: hash, OwnerOperationID: pending.Command.OwnerOperationID, Sequence: pending.Command.Sequence, RejectThroughUnix: pending.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
+	dir := filepath.Join(m.p.Workspace, "exec-retirement")
+	injected := errors.New("injected directory fsync failure")
+	if e := writeExecRetirementWithSync(m.p.Workspace, pending, &done, func(path string) error {
+		if path == dir {
+			return injected
+		}
+		return syncDir(path)
+	}); !errors.Is(e, injected) {
+		t.Fatal("missing injected failure", e)
+	}
+	if _, e := readExecRetirementWithSync(m.p.Workspace, func(string) error { return injected }); !errors.Is(e, injected) {
+		t.Fatal("replay success before durability", e)
+	}
+	calls := 0
+	state, e := readExecRetirementWithSync(m.p.Workspace, func(path string) error {
+		if path == dir {
+			calls++
+		}
+		return syncDir(path)
+	})
+	if e != nil || state.Receipt == nil || calls != 1 {
+		t.Fatal("replay did not finish durability", calls, e)
 	}
 }

@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -83,6 +84,9 @@ func retirementTransition(old, next *execRetirementState) bool {
 // only when it is a valid successor of the committed state; invalid partial
 // writes fail closed and require explicit recovery rather than losing a fence.
 func readExecRetirement(workspace string) (*execRetirementState, error) {
+	return readExecRetirementWithSync(workspace, syncDir)
+}
+func readExecRetirementWithSync(workspace string, syncDirectory func(string) error) (*execRetirementState, error) {
 	dir := filepath.Join(workspace, "exec-retirement")
 	if _, e := os.Lstat(dir); os.IsNotExist(e) {
 		return nil, nil
@@ -90,7 +94,7 @@ func readExecRetirement(workspace string) (*execRetirementState, error) {
 	if e := trusted(dir, true); e != nil {
 		return nil, e
 	}
-	files, e := os.ReadDir(dir)
+	files, e := boundedRetirementDirectory(dir)
 	if e != nil {
 		return nil, e
 	}
@@ -113,6 +117,12 @@ func readExecRetirement(workspace string) (*execRetirementState, error) {
 	var pending execRetirementState
 	e = execRead(filepath.Join(dir, "state.pending.json"), &pending)
 	if os.IsNotExist(e) {
+		if old == nil {
+			return nil, ErrRecoveryRequired
+		}
+		if e = syncDirectory(dir); e != nil {
+			return nil, e
+		}
 		return old, nil
 	}
 	if e != nil || !retirementTransition(old, &pending) {
@@ -121,12 +131,15 @@ func readExecRetirement(workspace string) (*execRetirementState, error) {
 	if e = os.Rename(filepath.Join(dir, "state.pending.json"), filepath.Join(dir, "state.json")); e != nil {
 		return nil, e
 	}
-	if e = syncDir(dir); e != nil {
+	if e = syncDirectory(dir); e != nil {
 		return nil, e
 	}
 	return &pending, nil
 }
 func writeExecRetirement(workspace string, old, next *execRetirementState) error {
+	return writeExecRetirementWithSync(workspace, old, next, syncDir)
+}
+func writeExecRetirementWithSync(workspace string, old, next *execRetirementState, syncDirectory func(string) error) error {
 	if !retirementTransition(old, next) {
 		return ErrRecoveryRequired
 	}
@@ -137,7 +150,7 @@ func writeExecRetirement(workspace string, old, next *execRetirementState) error
 	if e := trusted(dir, true); e != nil {
 		return e
 	}
-	if e := syncDir(workspace); e != nil {
+	if e := syncDirectory(workspace); e != nil {
 		return e
 	}
 	if e := writeExclusive(dir, "state.pending.json", next); e != nil {
@@ -146,7 +159,7 @@ func writeExecRetirement(workspace string, old, next *execRetirementState) error
 	if e := os.Rename(filepath.Join(dir, "state.pending.json"), filepath.Join(dir, "state.json")); e != nil {
 		return e
 	}
-	return syncDir(dir)
+	return syncDirectory(dir)
 }
 func (m *PersistentManager) RetireExec(ctx context.Context, c guestexec.RetirementCommand, g executiongrant.Grant, public string) (guestexec.RetirementReceipt, error) {
 	var empty guestexec.RetirementReceipt
@@ -310,7 +323,7 @@ func VerifyExecRetirementHistory(workspace string) error {
 	if e := trusted(dir, true); e != nil {
 		return e
 	}
-	files, e := os.ReadDir(dir)
+	files, e := boundedRetirementDirectory(dir)
 	if e != nil || len(files) != 1 || files[0].Name() != "state.json" {
 		return ErrRecoveryRequired
 	}
@@ -359,7 +372,7 @@ func execRetirementLifecycleFence(workspace string) error {
 	if e := trusted(dir, true); e != nil {
 		return e
 	}
-	files, e := os.ReadDir(dir)
+	files, e := boundedRetirementDirectory(dir)
 	if e != nil || len(files) != 1 || files[0].Name() != "state.json" {
 		return ErrRecoveryRequired
 	}
@@ -368,4 +381,20 @@ func execRetirementLifecycleFence(workspace string) error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+func boundedRetirementDirectory(dir string) ([]os.DirEntry, error) {
+	f, e := os.Open(dir)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	entries, e := f.ReadDir(3)
+	if e != nil && e != io.EOF {
+		return nil, e
+	}
+	if len(entries) > 2 {
+		return nil, ErrRecoveryRequired
+	}
+	return entries, nil
 }
