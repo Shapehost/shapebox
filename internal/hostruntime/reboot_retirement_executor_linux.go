@@ -211,7 +211,16 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 				return ErrRecoveryRequired
 			}
 		}
+		epochs := map[int64]string{}
+		_, replay := intents[c.OperationID]
 		for id, prior := range intents {
+			if priorID, duplicate := epochs[prior.Command.FenceEpoch]; duplicate && priorID != id {
+				return ErrRecoveryRequired
+			}
+			epochs[prior.Command.FenceEpoch] = id
+			if !replay && prior.Command.FenceEpoch >= c.FenceEpoch {
+				return ErrRecoveryRequired
+			}
 			if _, complete := results[id]; !complete && id != c.OperationID {
 				return ErrRecoveryRequired
 			}

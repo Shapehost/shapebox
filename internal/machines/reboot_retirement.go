@@ -275,6 +275,11 @@ func (s *Store) AuthorizeRebootRetirement(ctx context.Context, leaf *x509.Certif
 		return out, ErrNoCapacity
 	}
 	now := time.Now().UTC()
+	// Expired registration may only replay an already completed CP receipt;
+	// it never mints new helper execution authority.
+	if !now.Before(in.Registration.ExpiresAt) {
+		return out, ErrConflict
+	}
 	out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootRetirementScope, out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, now.Add(30*time.Second))
 	if e != nil {
 		return out, e
