@@ -69,3 +69,8 @@ The workload uses the isolated lab's no-NIC profile. Its fsynced root/data prefi
 The three-cycle diagnostic itself did not qualify renewal intervals. The unfinished continuous run separately records the certificate rotation and four accepted qualifications above. Those observations do not close the reliability gate.
 
 Byte-exact diagnostic, validation and separate maintenance evidence is indexed in [the evidence manifest](evidence/m5-checkpoint-io-reliability/index.json). The index now also includes a byte-preserved kernel-stall observation and the last three monitor records available when this update was prepared. They are observations, not a terminal acceptance receipt. Separate abort/quarantine, disk-expansion and preservation evidence has also been indexed; the curated post-maintenance record hashes its retained full observation and distinguishes coordinator-reported actions from raw fields.
+
+## Fresh qualification after isolated maintenance
+
+Fresh workaround qualification **IN_PROGRESS**: after separate maintenance, new run `service-split-8fac286b8669` started on boot `b0a6125a-cb90-4700-a5a9-fcc03f5e1243` with `no-kvmapf` and the expanded 144 GiB lab data disk. Rebased source `beebfad3d1375de1004a9ee92464c7ef538cabcc` includes the merged staged-network reader; actual Linux affected race suites passed (hostruntime 10.626 s, serviceinstall 1.045 s), all 1,281 source hashes and four binaries were pinned, and the full guest candidate remained unchanged. At 12:40:22 UTC, two cycles were verified and cycle 3 was in progress. This is a fresh run, not continuation or success credit for the deliberately aborted 29-cycle attempt. Full 100-cycle acceptance remains pending.
+
