@@ -1,0 +1,549 @@
+{
+  "typed_cleanup_completed": true,
+  "cleanup_receipt": {
+    "artifacts_removed": true,
+    "command": {
+      "abort": {
+        "command": {
+          "issued_at": "2026-11-15T02:48:54.702864Z",
+          "operation_id": "6683593c24b31b63eaa1b37b241e02b0",
+          "refusal": {
+            "classification": "incompatible_preclaim",
+            "current_compatibility": {
+              "architecture": "amd64",
+              "cpu_fingerprint_sha256": "d56d7f5146a718d796548ec589414ebf7698a71ff810f9cba81c1c138f3cec0f",
+              "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+              "firecracker_version": "Firecracker v1.16.0",
+              "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+              "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+              "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+              "jailer_version": "Jailer v1.16.0",
+              "microcode_fingerprint_sha256": "394277a9304b9096611b3176a645fd1073da963eed3b901a597907c31cab6de3"
+            },
+            "observed_at": "2026-11-15T02:48:52.698452894Z",
+            "ownership_revision": 1,
+            "probe": {
+              "challenge_id": "3dcf5dfd6cadd9216ae27992847144a8",
+              "expires_at": "2026-11-15T02:49:20.8078Z",
+              "issued_at": "2026-11-15T02:48:50.8078Z",
+              "resume": {
+                "current_compatibility": {
+                  "architecture": "amd64",
+                  "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+                  "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+                  "firecracker_version": "Firecracker v1.16.0",
+                  "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+                  "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+                  "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+                  "jailer_version": "Jailer v1.16.0",
+                  "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+                },
+                "identity": {
+                  "assignment_epoch": 1,
+                  "assignment_id": "dfe5ff1980a76ebdf02c0a6088d444bc",
+                  "command_sha256": "",
+                  "machine_generation": 2,
+                  "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+                  "operation_id": "b7631329c92b751c0a9e8361a1d4edcc"
+                },
+                "issued_at": "2026-11-15T02:48:33.737509Z",
+                "machine_command_sha256": "a19867dfe8d9d114cc3214a8d7ee4978cab234db72f887987595fc447f6b9956",
+                "manifest": {
+                  "artifacts": {
+                    "data": {
+                      "bytes": 1073741824,
+                      "sha256": "da5c824f83737e139e04cb4ef01057d71332af52d3b862403f91776bd66334df"
+                    },
+                    "memory": {
+                      "bytes": 1073741824,
+                      "sha256": "27e22e225b7a620a1b10baa7832e17b866fe840ca2952bf7ba4511dcf720ea2a"
+                    },
+                    "root": {
+                      "bytes": 2147483648,
+                      "sha256": "cc2a7eed1dfecda7daed831b8855ce9a5239dff8cc35a4f90ede0f750d15bef4"
+                    },
+                    "state": {
+                      "bytes": 14545,
+                      "sha256": "3cea266374abaae0ec0ae46dd0c054d3f7e44cb4d3830b5d5c05ab56323bb82c"
+                    }
+                  },
+                  "checkpoint_id": "d47efdf23cd3ac23211f3ea87693840a",
+                  "compatibility": {
+                    "architecture": "amd64",
+                    "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+                    "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+                    "firecracker_version": "Firecracker v1.16.0",
+                    "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+                    "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+                    "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+                    "jailer_version": "Jailer v1.16.0",
+                    "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+                  },
+                  "created_at": "2026-11-15T02:47:31.07725457Z",
+                  "durability": "local-only",
+                  "kind": "execution",
+                  "resources": {
+                    "disk_mib": 3072,
+                    "memory_mib": 1024,
+                    "overhead_mib": 512,
+                    "pids_max": 64,
+                    "snapshot_mib": 3072,
+                    "vcpus": 1,
+                    "version": 1
+                  },
+                  "snapshot_type": "full",
+                  "source": {
+                    "artifact_policy_id": "f015da60487eb21185c17e9799b86c9d",
+                    "assignment_epoch": 1,
+                    "assignment_id": "32b071ba746041d807f6c62867f7ff79",
+                    "data_disk_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+                    "disk_owner_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                    "firecracker_sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+                    "generation": 1,
+                    "guest_boot_id": "2e968c02-5964-4ff3-8bfb-fa85dbb153d8",
+                    "initrd_sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+                    "jailer_sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+                    "kernel_sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+                    "machine_id": "451c7bc1adfdfc32ffe3169e8b7ab780",
+                    "network_mode": "isolated_no_nic",
+                    "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+                    "node_id": "ccf6e1bd5a0497884d3005ba1a3ac17b",
+                    "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+                    "project_id": "5a949031adbb4b267d332b9f61793afb",
+                    "rootfs_sha256": "6820d81d5c1978be808fd00b2b93ca8f72afbb3cdc93459cf7a6696c6e36e6be",
+                    "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+                    "start_command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+                    "start_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                    "suspend_command_sha256": "c5e746be96aaf17338c00aaaeeb1752967c1cb6d97091a01d7494d3e90df5f95",
+                    "suspend_operation_id": "1ea374e352b804d518e91abbf81e1de4"
+                  },
+                  "version": 1
+                },
+                "manifest_sha256": "f18a7f8533d4033cabea10fd568935b88645f17471ebde61d96b7c12820a6c56",
+                "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+                "version": 1
+              },
+              "version": 1
+            },
+            "request_sha256": "66f1bbfb5e37d4be329bb568841c550726ddf3d898afe2bb13f23b1917849dbb",
+            "source_exit": {
+              "exited_at": "2026-11-15T02:47:36.215063986Z",
+              "receipt_sha256": "3d603eb5b95a72e1523cc42cca9b1c5a49336c1d4cfd5f171e6d21dd8b77f4d6",
+              "runtime": {
+                "cgroup_device": 28,
+                "cgroup_inode": 14592,
+                "command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+                "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+                "operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                "pid": 38466,
+                "start_ticks": 1786852
+              }
+            },
+            "version": 1
+          },
+          "resume": {
+            "current_compatibility": {
+              "architecture": "amd64",
+              "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+              "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+              "firecracker_version": "Firecracker v1.16.0",
+              "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+              "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+              "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+              "jailer_version": "Jailer v1.16.0",
+              "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+            },
+            "identity": {
+              "assignment_epoch": 1,
+              "assignment_id": "dfe5ff1980a76ebdf02c0a6088d444bc",
+              "command_sha256": "",
+              "machine_generation": 2,
+              "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+              "operation_id": "b7631329c92b751c0a9e8361a1d4edcc"
+            },
+            "issued_at": "2026-11-15T02:48:33.737509Z",
+            "machine_command_sha256": "a19867dfe8d9d114cc3214a8d7ee4978cab234db72f887987595fc447f6b9956",
+            "manifest": {
+              "artifacts": {
+                "data": {
+                  "bytes": 1073741824,
+                  "sha256": "da5c824f83737e139e04cb4ef01057d71332af52d3b862403f91776bd66334df"
+                },
+                "memory": {
+                  "bytes": 1073741824,
+                  "sha256": "27e22e225b7a620a1b10baa7832e17b866fe840ca2952bf7ba4511dcf720ea2a"
+                },
+                "root": {
+                  "bytes": 2147483648,
+                  "sha256": "cc2a7eed1dfecda7daed831b8855ce9a5239dff8cc35a4f90ede0f750d15bef4"
+                },
+                "state": {
+                  "bytes": 14545,
+                  "sha256": "3cea266374abaae0ec0ae46dd0c054d3f7e44cb4d3830b5d5c05ab56323bb82c"
+                }
+              },
+              "checkpoint_id": "d47efdf23cd3ac23211f3ea87693840a",
+              "compatibility": {
+                "architecture": "amd64",
+                "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+                "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+                "firecracker_version": "Firecracker v1.16.0",
+                "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+                "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+                "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+                "jailer_version": "Jailer v1.16.0",
+                "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+              },
+              "created_at": "2026-11-15T02:47:31.07725457Z",
+              "durability": "local-only",
+              "kind": "execution",
+              "resources": {
+                "disk_mib": 3072,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "pids_max": 64,
+                "snapshot_mib": 3072,
+                "vcpus": 1,
+                "version": 1
+              },
+              "snapshot_type": "full",
+              "source": {
+                "artifact_policy_id": "f015da60487eb21185c17e9799b86c9d",
+                "assignment_epoch": 1,
+                "assignment_id": "32b071ba746041d807f6c62867f7ff79",
+                "data_disk_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+                "disk_owner_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                "firecracker_sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+                "generation": 1,
+                "guest_boot_id": "2e968c02-5964-4ff3-8bfb-fa85dbb153d8",
+                "initrd_sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+                "jailer_sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+                "kernel_sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+                "machine_id": "451c7bc1adfdfc32ffe3169e8b7ab780",
+                "network_mode": "isolated_no_nic",
+                "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+                "node_id": "ccf6e1bd5a0497884d3005ba1a3ac17b",
+                "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+                "project_id": "5a949031adbb4b267d332b9f61793afb",
+                "rootfs_sha256": "6820d81d5c1978be808fd00b2b93ca8f72afbb3cdc93459cf7a6696c6e36e6be",
+                "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+                "start_command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+                "start_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                "suspend_command_sha256": "c5e746be96aaf17338c00aaaeeb1752967c1cb6d97091a01d7494d3e90df5f95",
+                "suspend_operation_id": "1ea374e352b804d518e91abbf81e1de4"
+              },
+              "version": 1
+            },
+            "manifest_sha256": "f18a7f8533d4033cabea10fd568935b88645f17471ebde61d96b7c12820a6c56",
+            "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+            "version": 1
+          },
+          "version": 1
+        },
+        "completed_at": "2026-11-15T02:48:57.144830256Z",
+        "fence_sha256": "3afa990037c7a4b967a78bc389cfacf5ba3ec1951f26e1056822fbca440ec645",
+        "ownership_revision": 1,
+        "source_exit": {
+          "exited_at": "2026-11-15T02:47:36.215063986Z",
+          "receipt_sha256": "3d603eb5b95a72e1523cc42cca9b1c5a49336c1d4cfd5f171e6d21dd8b77f4d6",
+          "runtime": {
+            "cgroup_device": 28,
+            "cgroup_inode": 14592,
+            "command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+            "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+            "operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+            "pid": 38466,
+            "start_ticks": 1786852
+          }
+        },
+        "version": 1
+      },
+      "checkpoints": [
+        {
+          "checkpoint_id": "d47efdf23cd3ac23211f3ea87693840a",
+          "manifest_sha256": "f18a7f8533d4033cabea10fd568935b88645f17471ebde61d96b7c12820a6c56"
+        }
+      ],
+      "disk_owner_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+      "machine_id": "451c7bc1adfdfc32ffe3169e8b7ab780",
+      "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+      "node_id": "ccf6e1bd5a0497884d3005ba1a3ac17b",
+      "operation_id": "2cb124f2b2fbdc3c4b27425471cb5239",
+      "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+      "start_command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+      "start_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+      "version": 1
+    },
+    "completed_at": "2026-11-15T02:53:05.601445805Z",
+    "deleted": {
+      "command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+      "delete_operation_id": "2cb124f2b2fbdc3c4b27425471cb5239",
+      "deleted_at": "2026-11-15T02:53:05.601445805Z",
+      "disks_removed": true,
+      "original_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+      "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+      "runtime_stopped": true,
+      "scope": "persistent_linux_delete",
+      "version": 1
+    },
+    "version": 1
+  },
+  "abort_receipt": {
+    "command": {
+      "issued_at": "2026-11-15T02:48:54.702864Z",
+      "operation_id": "6683593c24b31b63eaa1b37b241e02b0",
+      "refusal": {
+        "classification": "incompatible_preclaim",
+        "current_compatibility": {
+          "architecture": "amd64",
+          "cpu_fingerprint_sha256": "d56d7f5146a718d796548ec589414ebf7698a71ff810f9cba81c1c138f3cec0f",
+          "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+          "firecracker_version": "Firecracker v1.16.0",
+          "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+          "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+          "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+          "jailer_version": "Jailer v1.16.0",
+          "microcode_fingerprint_sha256": "394277a9304b9096611b3176a645fd1073da963eed3b901a597907c31cab6de3"
+        },
+        "observed_at": "2026-11-15T02:48:52.698452894Z",
+        "ownership_revision": 1,
+        "probe": {
+          "challenge_id": "3dcf5dfd6cadd9216ae27992847144a8",
+          "expires_at": "2026-11-15T02:49:20.8078Z",
+          "issued_at": "2026-11-15T02:48:50.8078Z",
+          "resume": {
+            "current_compatibility": {
+              "architecture": "amd64",
+              "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+              "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+              "firecracker_version": "Firecracker v1.16.0",
+              "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+              "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+              "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+              "jailer_version": "Jailer v1.16.0",
+              "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+            },
+            "identity": {
+              "assignment_epoch": 1,
+              "assignment_id": "dfe5ff1980a76ebdf02c0a6088d444bc",
+              "command_sha256": "",
+              "machine_generation": 2,
+              "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+              "operation_id": "b7631329c92b751c0a9e8361a1d4edcc"
+            },
+            "issued_at": "2026-11-15T02:48:33.737509Z",
+            "machine_command_sha256": "a19867dfe8d9d114cc3214a8d7ee4978cab234db72f887987595fc447f6b9956",
+            "manifest": {
+              "artifacts": {
+                "data": {
+                  "bytes": 1073741824,
+                  "sha256": "da5c824f83737e139e04cb4ef01057d71332af52d3b862403f91776bd66334df"
+                },
+                "memory": {
+                  "bytes": 1073741824,
+                  "sha256": "27e22e225b7a620a1b10baa7832e17b866fe840ca2952bf7ba4511dcf720ea2a"
+                },
+                "root": {
+                  "bytes": 2147483648,
+                  "sha256": "cc2a7eed1dfecda7daed831b8855ce9a5239dff8cc35a4f90ede0f750d15bef4"
+                },
+                "state": {
+                  "bytes": 14545,
+                  "sha256": "3cea266374abaae0ec0ae46dd0c054d3f7e44cb4d3830b5d5c05ab56323bb82c"
+                }
+              },
+              "checkpoint_id": "d47efdf23cd3ac23211f3ea87693840a",
+              "compatibility": {
+                "architecture": "amd64",
+                "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+                "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+                "firecracker_version": "Firecracker v1.16.0",
+                "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+                "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+                "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+                "jailer_version": "Jailer v1.16.0",
+                "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+              },
+              "created_at": "2026-11-15T02:47:31.07725457Z",
+              "durability": "local-only",
+              "kind": "execution",
+              "resources": {
+                "disk_mib": 3072,
+                "memory_mib": 1024,
+                "overhead_mib": 512,
+                "pids_max": 64,
+                "snapshot_mib": 3072,
+                "vcpus": 1,
+                "version": 1
+              },
+              "snapshot_type": "full",
+              "source": {
+                "artifact_policy_id": "f015da60487eb21185c17e9799b86c9d",
+                "assignment_epoch": 1,
+                "assignment_id": "32b071ba746041d807f6c62867f7ff79",
+                "data_disk_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+                "disk_owner_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                "firecracker_sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+                "generation": 1,
+                "guest_boot_id": "2e968c02-5964-4ff3-8bfb-fa85dbb153d8",
+                "initrd_sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+                "jailer_sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+                "kernel_sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+                "machine_id": "451c7bc1adfdfc32ffe3169e8b7ab780",
+                "network_mode": "isolated_no_nic",
+                "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+                "node_id": "ccf6e1bd5a0497884d3005ba1a3ac17b",
+                "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+                "project_id": "5a949031adbb4b267d332b9f61793afb",
+                "rootfs_sha256": "6820d81d5c1978be808fd00b2b93ca8f72afbb3cdc93459cf7a6696c6e36e6be",
+                "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+                "start_command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+                "start_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+                "suspend_command_sha256": "c5e746be96aaf17338c00aaaeeb1752967c1cb6d97091a01d7494d3e90df5f95",
+                "suspend_operation_id": "1ea374e352b804d518e91abbf81e1de4"
+              },
+              "version": 1
+            },
+            "manifest_sha256": "f18a7f8533d4033cabea10fd568935b88645f17471ebde61d96b7c12820a6c56",
+            "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+            "version": 1
+          },
+          "version": 1
+        },
+        "request_sha256": "66f1bbfb5e37d4be329bb568841c550726ddf3d898afe2bb13f23b1917849dbb",
+        "source_exit": {
+          "exited_at": "2026-11-15T02:47:36.215063986Z",
+          "receipt_sha256": "3d603eb5b95a72e1523cc42cca9b1c5a49336c1d4cfd5f171e6d21dd8b77f4d6",
+          "runtime": {
+            "cgroup_device": 28,
+            "cgroup_inode": 14592,
+            "command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+            "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+            "operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+            "pid": 38466,
+            "start_ticks": 1786852
+          }
+        },
+        "version": 1
+      },
+      "resume": {
+        "current_compatibility": {
+          "architecture": "amd64",
+          "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+          "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+          "firecracker_version": "Firecracker v1.16.0",
+          "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+          "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+          "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+          "jailer_version": "Jailer v1.16.0",
+          "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+        },
+        "identity": {
+          "assignment_epoch": 1,
+          "assignment_id": "dfe5ff1980a76ebdf02c0a6088d444bc",
+          "command_sha256": "",
+          "machine_generation": 2,
+          "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+          "operation_id": "b7631329c92b751c0a9e8361a1d4edcc"
+        },
+        "issued_at": "2026-11-15T02:48:33.737509Z",
+        "machine_command_sha256": "a19867dfe8d9d114cc3214a8d7ee4978cab234db72f887987595fc447f6b9956",
+        "manifest": {
+          "artifacts": {
+            "data": {
+              "bytes": 1073741824,
+              "sha256": "da5c824f83737e139e04cb4ef01057d71332af52d3b862403f91776bd66334df"
+            },
+            "memory": {
+              "bytes": 1073741824,
+              "sha256": "27e22e225b7a620a1b10baa7832e17b866fe840ca2952bf7ba4511dcf720ea2a"
+            },
+            "root": {
+              "bytes": 2147483648,
+              "sha256": "cc2a7eed1dfecda7daed831b8855ce9a5239dff8cc35a4f90ede0f750d15bef4"
+            },
+            "state": {
+              "bytes": 14545,
+              "sha256": "3cea266374abaae0ec0ae46dd0c054d3f7e44cb4d3830b5d5c05ab56323bb82c"
+            }
+          },
+          "checkpoint_id": "d47efdf23cd3ac23211f3ea87693840a",
+          "compatibility": {
+            "architecture": "amd64",
+            "cpu_fingerprint_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+            "device_layout_sha256": "a0195823ff744a88d7936d04174b5ba114bfda1de55c238826366f3562e7b0b8",
+            "firecracker_version": "Firecracker v1.16.0",
+            "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+            "host_id": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+            "host_kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+            "jailer_version": "Jailer v1.16.0",
+            "microcode_fingerprint_sha256": "e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"
+          },
+          "created_at": "2026-11-15T02:47:31.07725457Z",
+          "durability": "local-only",
+          "kind": "execution",
+          "resources": {
+            "disk_mib": 3072,
+            "memory_mib": 1024,
+            "overhead_mib": 512,
+            "pids_max": 64,
+            "snapshot_mib": 3072,
+            "vcpus": 1,
+            "version": 1
+          },
+          "snapshot_type": "full",
+          "source": {
+            "artifact_policy_id": "f015da60487eb21185c17e9799b86c9d",
+            "assignment_epoch": 1,
+            "assignment_id": "32b071ba746041d807f6c62867f7ff79",
+            "data_disk_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+            "disk_owner_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+            "firecracker_sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+            "generation": 1,
+            "guest_boot_id": "2e968c02-5964-4ff3-8bfb-fa85dbb153d8",
+            "initrd_sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+            "jailer_sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+            "kernel_sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+            "machine_id": "451c7bc1adfdfc32ffe3169e8b7ab780",
+            "network_mode": "isolated_no_nic",
+            "node_generation_sha256": "85521d302e749f8ca61a90f3f438b146c3b695c2aac56b7795d7b7624f7bd5fe",
+            "node_id": "ccf6e1bd5a0497884d3005ba1a3ac17b",
+            "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+            "project_id": "5a949031adbb4b267d332b9f61793afb",
+            "rootfs_sha256": "6820d81d5c1978be808fd00b2b93ca8f72afbb3cdc93459cf7a6696c6e36e6be",
+            "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+            "start_command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+            "start_operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+            "suspend_command_sha256": "c5e746be96aaf17338c00aaaeeb1752967c1cb6d97091a01d7494d3e90df5f95",
+            "suspend_operation_id": "1ea374e352b804d518e91abbf81e1de4"
+          },
+          "version": 1
+        },
+        "manifest_sha256": "f18a7f8533d4033cabea10fd568935b88645f17471ebde61d96b7c12820a6c56",
+        "profile_sha256": "147a045eb48cf16f612a5f344409cb256e0ba27d8cff4aec724d69b1b7f3a79e",
+        "version": 1
+      },
+      "version": 1
+    },
+    "completed_at": "2026-11-15T02:48:57.144830256Z",
+    "fence_sha256": "3afa990037c7a4b967a78bc389cfacf5ba3ec1951f26e1056822fbca440ec645",
+    "ownership_revision": 1,
+    "source_exit": {
+      "exited_at": "2026-11-15T02:47:36.215063986Z",
+      "receipt_sha256": "3d603eb5b95a72e1523cc42cca9b1c5a49336c1d4cfd5f171e6d21dd8b77f4d6",
+      "runtime": {
+        "cgroup_device": 28,
+        "cgroup_inode": 14592,
+        "command_sha256": "528b8cb47e862d0fb1403039b6fbea613c18814f531b7e6c51e59377c6213cba",
+        "host_boot_id": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+        "operation_id": "2daaa8bd29c7dc1d84eb886dbbb9751c",
+        "pid": 38466,
+        "start_ticks": 1786852
+      }
+    },
+    "version": 1
+  },
+  "original_result_sha256": "4b955deb4a7b6ef7b06d9bf64a2cf8916fe45e053b7b5182cb192f326944b028",
+  "original_passed": false,
+  "separate_maintenance": true
+}

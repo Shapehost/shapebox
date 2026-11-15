@@ -1,0 +1,5 @@
+{
+  "containers": true,
+  "services": true,
+  "firewall_sha256": true
+}

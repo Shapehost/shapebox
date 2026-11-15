@@ -239,7 +239,7 @@ func (s *Store) AuthorizeResume(ctx context.Context, leaf *x509.Certificate, id,
 	if e != nil {
 		return empty, e
 	}
-	if r.State != "resuming" || r.ResumeCommand == nil || r.ResumeCommand.SHA256() != hash {
+	if (r.State != "resuming" || r.RefusalObservation != nil) || r.ResumeCommand == nil || r.ResumeCommand.SHA256() != hash {
 		return empty, ErrConflict
 	}
 	var issuer string
@@ -298,7 +298,7 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 		}
 		return r, true, tx.Commit()
 	}
-	if r.State != "resuming" {
+	if r.State != "resuming" && r.State != "aborting" {
 		return empty, false, ErrConflict
 	}
 	var current string
@@ -309,6 +309,19 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 		return empty, false, ErrConflict
 	}
 	raw, _ := json.Marshal(input)
+	if r.State == "aborting" {
+		if r.AbortCommand == nil || r.AbortReceipt != nil {
+			return empty, false, ErrConflict
+		}
+		var rev int64
+		if e = tx.QueryRowContext(ctx, `UPDATE operations SET status='failed',revision=revision+1,observed_state=$2 WHERE id=$1 RETURNING revision`, r.AbortCommand.OperationID, string(raw)).Scan(&rev); e != nil {
+			return empty, false, e
+		}
+		if e = observationEvent(ctx, tx, r.AbortCommand.OperationID, "operation.transitioned", rev, raw); e != nil {
+			return empty, false, e
+		}
+	}
+
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='running',resume_receipt=$2 WHERE id=$1`, r.ID, string(raw)); e != nil {
 		return empty, false, e
 	}
@@ -372,7 +385,7 @@ func (s *Store) NextCheckpoint(ctx context.Context, leaf *x509.Certificate) (*Ch
 		return nil, e
 	}
 	var id string
-	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning') AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) ORDER BY CASE WHEN state='cleaning' THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node).Scan(&id)
+	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting') AND (state<>'resuming' OR refusal_observation IS NULL) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) ORDER BY CASE WHEN state IN ('cleaning','aborting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node).Scan(&id)
 	if e == sql.ErrNoRows {
 		return nil, tx.Commit()
 	}

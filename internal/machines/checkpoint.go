@@ -16,6 +16,10 @@ import (
 // CheckpointOperation is durable control-plane state, not a claim that guest
 // memory has been saved. Only SuspendReceipt establishes verified source exit.
 type CheckpointOperation struct {
+	RefusalProbe        *hostruntime.CheckpointResumeRefusalProbe  `json:"refusal_probe,omitempty"`
+	RefusalObservation  *hostruntime.CheckpointResumeRefusalResult `json:"refusal_observation,omitempty"`
+	AbortCommand        *hostruntime.CheckpointAbortCommand        `json:"abort_command,omitempty"`
+	AbortReceipt        *hostruntime.CheckpointAbortResult         `json:"abort_receipt,omitempty"`
 	RecoveryProbe       *hostruntime.CheckpointRecoveryProbe       `json:"recovery_probe,omitempty"`
 	RecoveryObservation *hostruntime.CheckpointRecoveryProbeResult `json:"recovery_observation,omitempty"`
 	CleanupCommand      *hostruntime.CheckpointCleanupCommand      `json:"cleanup_command,omitempty"`
@@ -34,12 +38,12 @@ type CheckpointOperation struct {
 	CreatedAt           time.Time                                  `json:"created_at"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro []byte
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro)
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar []byte
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar)
 	if e != nil {
 		return r, e
 	}
@@ -49,7 +53,7 @@ func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	for _, v := range []struct {
 		raw []byte
 		dst any
-	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}} {
+	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}} {
 		if len(v.raw) > 0 && json.Unmarshal(v.raw, v.dst) != nil {
 			return r, ErrConflict
 		}

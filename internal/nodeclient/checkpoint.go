@@ -16,6 +16,8 @@ import (
 )
 
 type CheckpointRuntime struct {
+	Abort         func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
+	AbortLookup   func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
 	Cleanup       func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
 	CleanupLookup func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
 	Discover      func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
@@ -32,6 +34,8 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	Abort           *hostruntime.CheckpointAbortCommand    `json:"abort,omitempty"`
+	AbortResult     *hostruntime.CheckpointAbortResult     `json:"abort_result,omitempty"`
 	Cleanup         *hostruntime.CheckpointCleanupCommand  `json:"cleanup,omitempty"`
 	CleanupResult   *hostruntime.CheckpointCleanupResult   `json:"cleanup_result,omitempty"`
 	Version         int                                    `json:"version"`
@@ -50,6 +54,10 @@ type checkpointState struct {
 
 func (s checkpointState) result() any {
 	switch s.Phase {
+	case "abort":
+		if s.AbortResult != nil {
+			return s.AbortResult
+		}
 	case "cleanup":
 		if s.CleanupResult != nil {
 			return s.CleanupResult
@@ -71,6 +79,11 @@ func (s checkpointState) result() any {
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
 	switch s.Phase {
+	case "abort":
+		if s.Abort != nil {
+			d := s.Abort
+			return d.Resume.Manifest.Source.NodeID, d.Resume.Identity.NodeGenerationSHA256, d.OperationID, d.SHA256()
+		}
 	case "cleanup":
 		if s.Cleanup != nil {
 			d := s.Cleanup
@@ -102,7 +115,14 @@ func (s checkpointState) valid() bool {
 	if s.Phase != "cleanup" && (s.Cleanup != nil || s.CleanupResult != nil) {
 		return false
 	}
+	if s.Phase != "abort" && (s.Abort != nil || s.AbortResult != nil) {
+		return false
+	}
 	switch s.Phase {
+	case "abort":
+		if s.Abort == nil || !s.Abort.Valid() || s.Resume == nil || !s.Resume.Valid() || s.Resume.Version != 5 || s.CheckpointID != s.Abort.Resume.Manifest.CheckpointID || s.Resume.CheckpointResume.SHA256() != s.Abort.Resume.SHA256() || s.Discovery != nil || s.Suspend != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.AbortResult != nil && !s.AbortResult.ValidFor(*s.Abort) {
+			return false
+		}
 	case "cleanup":
 		if !s.Cleanup.Valid() || s.Discovery != nil || s.Suspend != nil || s.Resume != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.CleanupResult != nil && !s.CleanupResult.ValidFor(*s.Cleanup) {
 			return false
@@ -274,6 +294,10 @@ func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkp
 func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
 	s := checkpointState{Version: 1, CheckpointID: o.ID}
 	switch o.State {
+	case "aborting":
+		s.Phase = "abort"
+		s.Abort = o.AbortCommand
+		s.Resume = o.ResumeCommand
 	case "cleaning":
 		s.Phase = "cleanup"
 		s.Cleanup = o.CleanupCommand
@@ -296,7 +320,12 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	}
 	return s, nil
 }
-func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
+func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	defer func() {
+		if resultErr != nil && s.Phase == "resume" && ctx.Err() == nil {
+			resultErr = errors.Join(resultErr, c.observeFailedCheckpointRefusal(ctx, *s.Resume))
+		}
+	}()
 	if s.Completed {
 		return nil
 	}
@@ -308,6 +337,33 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 	}
 	if s.result() == nil {
 		switch s.Phase {
+		case "abort":
+			if r.AbortLookup == nil || r.ResumeLookup == nil {
+				return errors.New("checkpoint abort lookup unavailable")
+			}
+			v, found, e := r.AbortLookup(ctx, socket, *s.Abort)
+			if e != nil {
+				return e
+			}
+			if found {
+				s.Intent = true
+				s.AbortResult = &v
+			} else {
+				resumed, launched, e := r.ResumeLookup(ctx, socket, *s.Resume)
+				if e != nil {
+					return e
+				}
+				if launched {
+					resume := checkpointState{Version: 1, Phase: "resume", CheckpointID: s.CheckpointID, SHA256: s.Resume.CheckpointResume.SHA256(), Resume: s.Resume, Intent: true, ResumeResult: &resumed}
+					if e = c.saveCheckpoint(resume); e != nil {
+						return e
+					}
+					if e = c.flushCheckpoint(ctx, resume); e != nil {
+						return e
+					}
+					return c.compactCheckpointRecords(map[string]checkpointState{s.key(): s}, func(checkpointState) bool { return true })
+				}
+			}
 		case "cleanup":
 			if r.CleanupLookup == nil {
 				return errors.New("checkpoint cleanup lookup unavailable")
@@ -361,7 +417,7 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		}
 		node, generation, op, _ := s.binding()
 		p := auth.Grant.Payload
-		scope := map[string]string{"cleanup": executiongrant.CheckpointCleanupScope, "discovery": executiongrant.CheckpointDiscoveryScope, "suspend": executiongrant.CheckpointSuspendScope, "resume": executiongrant.CheckpointResumeScope}[s.Phase]
+		scope := map[string]string{"abort": executiongrant.CheckpointAbortScope, "cleanup": executiongrant.CheckpointCleanupScope, "discovery": executiongrant.CheckpointDiscoveryScope, "suspend": executiongrant.CheckpointSuspendScope, "resume": executiongrant.CheckpointResumeScope}[s.Phase]
 		now := time.Now()
 		if p.Scope != scope || p.CommandSHA256 != s.SHA256 || p.NodeID != node || p.NodeGenerationSHA256 != generation || p.OperationID != op || !now.Before(p.ExpiresAt) || p.IssuedAt.After(now.Add(5*time.Second)) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.CheckpointMaxLifetime {
 			return errors.New("checkpoint authority binding")
@@ -376,6 +432,15 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 			return e
 		}
 		switch s.Phase {
+		case "abort":
+			if r.Abort == nil {
+				return errors.New("checkpoint abort unavailable")
+			}
+			v, e := r.Abort(ctx, socket, *s.Abort, auth.Grant)
+			if e != nil {
+				return e
+			}
+			s.AbortResult = &v
 		case "cleanup":
 			if r.Cleanup == nil {
 				return errors.New("checkpoint cleanup unavailable")
@@ -431,6 +496,10 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		return errors.New("checkpoint completion binding")
 	}
 	switch s.Phase {
+	case "abort":
+		if o.AbortReceipt == nil || !sameCheckpointJSON(o.AbortReceipt, s.AbortResult) {
+			return errors.New("checkpoint abort completion")
+		}
 	case "cleanup":
 		if o.CleanupReceipt == nil || !sameCheckpointJSON(o.CleanupReceipt, s.CleanupResult) {
 			return errors.New("checkpoint cleanup completion")
@@ -453,7 +522,19 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) error {
 		}
 	}
 	s.Completed = true
-	return c.saveCheckpoint(s)
+	if e := c.saveCheckpoint(s); e != nil {
+		return e
+	}
+	if s.Phase == "abort" {
+		records, e := c.readCheckpoints()
+		if e != nil {
+			return e
+		}
+		return c.compactCheckpointRecords(records, func(old checkpointState) bool {
+			return old.Phase == "resume" && old.CheckpointID == s.CheckpointID && old.Resume != nil && old.Resume.CheckpointResume.SHA256() == s.Abort.Resume.SHA256() && old.result() == nil
+		})
+	}
+	return nil
 }
 func sameCheckpointJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
@@ -533,7 +614,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	if n != node {
 		return errors.New("foreign checkpoint delivery")
 	}
-	if pendingErr != nil && (s.Phase != "cleanup" || s.key() == failedKey) {
+	if pendingErr != nil && ((s.Phase != "cleanup" && s.Phase != "abort") || s.key() == failedKey) {
 		return nil
 	}
 	if old, ok := records[s.key()]; ok {

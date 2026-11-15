@@ -11,16 +11,17 @@ type CheckpointPin struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 type CheckpointCleanupCommand struct {
-	NodeGenerationSHA256 string          `json:"node_generation_sha256"`
-	Version              int             `json:"version"`
-	OperationID          string          `json:"operation_id"`
-	MachineID            string          `json:"machine_id"`
-	NodeID               string          `json:"node_id"`
-	StartOperationID     string          `json:"start_operation_id"`
-	StartCommandSHA256   string          `json:"start_command_sha256"`
-	DiskOwnerOperationID string          `json:"disk_owner_operation_id"`
-	ProfileSHA256        string          `json:"profile_sha256"`
-	Checkpoints          []CheckpointPin `json:"checkpoints"`
+	Abort                *CheckpointAbortResult `json:"abort,omitempty"`
+	NodeGenerationSHA256 string                 `json:"node_generation_sha256"`
+	Version              int                    `json:"version"`
+	OperationID          string                 `json:"operation_id"`
+	MachineID            string                 `json:"machine_id"`
+	NodeID               string                 `json:"node_id"`
+	StartOperationID     string                 `json:"start_operation_id"`
+	StartCommandSHA256   string                 `json:"start_command_sha256"`
+	DiskOwnerOperationID string                 `json:"disk_owner_operation_id"`
+	ProfileSHA256        string                 `json:"profile_sha256"`
+	Checkpoints          []CheckpointPin        `json:"checkpoints"`
 }
 
 func (c CheckpointCleanupCommand) Valid() bool {
@@ -29,6 +30,26 @@ func (c CheckpointCleanupCommand) Valid() bool {
 	}
 	for i, p := range c.Checkpoints {
 		if !operationPattern.MatchString(p.CheckpointID) || !digestPattern.MatchString(p.ManifestSHA256) || (i > 0 && c.Checkpoints[i-1].CheckpointID >= p.CheckpointID) {
+			return false
+		}
+	}
+	if c.Abort != nil {
+		a := c.Abort
+		if !a.ValidFor(a.Command) {
+			return false
+		}
+		r := a.Command.Resume
+		s := r.Manifest.Source
+		if c.OperationID == a.Command.OperationID || c.OperationID == r.Identity.OperationID || c.MachineID != s.MachineID || c.NodeID != s.NodeID || c.NodeGenerationSHA256 != r.Identity.NodeGenerationSHA256 || c.StartOperationID != s.StartOperationID || c.StartCommandSHA256 != s.StartCommandSHA256 || c.DiskOwnerOperationID != s.DiskOwnerOperationID || c.ProfileSHA256 != s.ProfileSHA256 {
+			return false
+		}
+		found := false
+		for _, p := range c.Checkpoints {
+			if p.CheckpointID == r.Manifest.CheckpointID && p.ManifestSHA256 == r.ManifestSHA256 {
+				found = true
+			}
+		}
+		if !found {
 			return false
 		}
 	}

@@ -1,0 +1,80 @@
+agents-cloud-helper.service: Got notification message from PID 40115, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40121, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40141, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40161, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40176, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40183, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40190, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40198, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40211, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40214, but reception only permitted for main PID 39862
+agents-cloud-helper.service: Got notification message from PID 40226, but reception only permitted for main PID 39862
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 1min 2.124s CPU time, 8.9G memory peak, 0B memory swap peak.
+Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Got notification message from PID 40336, but reception only permitted for main PID 40328
+agents-cloud-helper.service: Got notification message from PID 40339, but reception only permitted for main PID 40328
+Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Got notification message from PID 40369, but reception only permitted for main PID 40328
+agents-cloud-helper.service: Got notification message from PID 40381, but reception only permitted for main PID 40328
+agents-cloud-helper.service: Got notification message from PID 40382, but reception only permitted for main PID 40328
+2026/11/15 02:59:25 local runtime /v1/linux-runtime/inspect failed: smoke receipt not found
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 16.952s CPU time, 2.7G memory peak, 0B memory swap peak.
+Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Got notification message from PID 40593, but reception only permitted for main PID 40582
+Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Got notification message from PID 40611, but reception only permitted for main PID 40582
+agents-cloud-helper.service: Got notification message from PID 40629, but reception only permitted for main PID 40582
+agents-cloud-helper.service: Got notification message from PID 40630, but reception only permitted for main PID 40582
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 19.163s CPU time, 3.0G memory peak, 0B memory swap peak.
+Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Got notification message from PID 41127, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41130, but reception only permitted for main PID 41119
+Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Got notification message from PID 41161, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41308, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41320, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41352, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41359, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41388, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41396, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41430, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41437, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41465, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41472, but reception only permitted for main PID 41119
+agents-cloud-helper.service: Got notification message from PID 41492, but reception only permitted for main PID 41119
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 1min 1.801s CPU time, 8.9G memory peak, 0B memory swap peak.
+Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Got notification message from PID 41558, but reception only permitted for main PID 41549
+agents-cloud-helper.service: Got notification message from PID 41560, but reception only permitted for main PID 41549
+Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Got notification message from PID 41607, but reception only permitted for main PID 41549
+agents-cloud-helper.service: Got notification message from PID 41618, but reception only permitted for main PID 41549
+agents-cloud-helper.service: Got notification message from PID 41619, but reception only permitted for main PID 41549
+agents-cloud-helper.service: Got notification message from PID 41722, but reception only permitted for main PID 41549
+2026/11/15 03:05:54 local runtime /v1/linux-runtime/inspect failed: smoke receipt not found
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 16.922s CPU time, 2.8G memory peak, 0B memory swap peak.
+Starting agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Got notification message from PID 41819, but reception only permitted for main PID 41810
+agents-cloud-helper.service: Got notification message from PID 41822, but reception only permitted for main PID 41810
+Started agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Got notification message from PID 41859, but reception only permitted for main PID 41810
+agents-cloud-helper.service: Got notification message from PID 41860, but reception only permitted for main PID 41810
+Stopping agents-cloud-helper.service - Agents Cloud privileged local helper...
+agents-cloud-helper.service: Deactivated successfully.
+Stopped agents-cloud-helper.service - Agents Cloud privileged local helper.
+agents-cloud-helper.service: Consumed 18.705s CPU time, 3.1G memory peak, 0B memory swap peak.

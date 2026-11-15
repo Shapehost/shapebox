@@ -1,0 +1,27 @@
+{
+  "record_type": "recorded actual root tool result, not raw subprocess transcript",
+  "attempts": [
+    {
+      "command": "go test -race -tags integration ./internal/machines -run '^TestCheckpointPrelaunch' -count=1 -v",
+      "passed": true,
+      "tests": 2,
+      "seconds": 2.909,
+      "source": "working integration draft after cb2040206ee20e24949c07a69cb3d5d3a889f31d"
+    },
+    {
+      "command": "go test -race -tags integration ./internal/machines ./migrations -run 'TestCheckpointPrelaunch|TestCheckpointRecovery|TestManagedCheckpoint|TestIdle' -count=1 -v",
+      "source": "e00a38b1bb6395000fad5be80b3aa09d124c88c9",
+      "passed": true,
+      "packages": {
+        "machines": {
+          "tests": 21,
+          "seconds": 13.397
+        },
+        "migrations": {
+          "tests": 2,
+          "seconds": 2.539
+        }
+      }
+    }
+  ]
+}

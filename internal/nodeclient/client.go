@@ -101,6 +101,7 @@ type Client struct {
 	rootPEM, nodeCA           []byte
 	lock                      *os.File
 
+	checkpointRefusalObserver  CheckpointRefusalObserver
 	checkpointRecoveryObserver CheckpointRecoveryObserver
 	checkpointRecoveryCursor   string
 }

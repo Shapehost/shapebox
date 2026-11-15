@@ -213,7 +213,11 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				return e
 			} else if history != nil {
 				op, ok := history.Operations[route.OperationID]
-				if !ok || strings.TrimSuffix(d.Name(), ".json") != route.OperationID || history.DiskOwnerOperationID != route.Owner || op.CommandSHA256 != route.CommandSHA256 {
+				hash := op.CommandSHA256
+				if !ok {
+					hash, ok = history.Unlaunched[route.OperationID]
+				}
+				if !ok || strings.TrimSuffix(d.Name(), ".json") != route.OperationID || history.DiskOwnerOperationID != route.Owner || hash != route.CommandSHA256 {
 					return ErrRecoveryRequired
 				}
 				return nil
