@@ -1,3 +1,8 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
+import argparse
+import ast
+import sys
 import copy
 import hashlib
 import json
@@ -9,6 +14,20 @@ from android_managed_contract import resources as managed_resources
 from android_persistent_acceptance import PROFILE,canonical
 
 class SingleAndroidAPIContracts(unittest.TestCase):
+    def test_exclusive_harness_mode_dispatches_without_snapshot_flags(self):
+        source=Path(__file__).with_name('service_split_smoke.py');tree=ast.parse(source.read_text());main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='main');statements=[]
+        for n in main.body:
+            statements.append(n)
+            if isinstance(n,ast.Delete) and any(isinstance(t,ast.Attribute) and t.attr=='android_managed_config' for t in n.targets):break
+        code=compile(ast.Module(body=statements,type_ignores=[]),str(source),'exec')
+        for extra in ([],['--managed-checkpoint'],['--snapshot-initrd','/foreign'],['--android-managed-config','/other']):
+            with self.subTest(extra=extra),patch.object(sys,'argv',['fixture','--android-api-config','/config',*extra]),patch.object(a,'load',return_value={'candidate':'/candidate','api_only':True}):
+                env={'argparse':argparse,'__doc__':'test','BIN':Path('/bins')}
+                if extra:
+                    with patch('sys.stderr'),self.assertRaises(SystemExit):exec(code,env)
+                else:
+                    exec(code,env);options=env['options'];self.assertTrue(options.runtime_install_policy);self.assertEqual(options.linux_product_candidate,'/candidate');self.assertFalse(options.managed_checkpoint);self.assertFalse(options.checkpoint_io_reliability);self.assertIsNone(options.snapshot_initrd)
+
     def observed(self):
         r=a.resources();return dict(runtime_capacity=r['runtime_capacity'],qualification_reserve=r['qualification_reserve'],project_quota=r['project_quota'],available_memory_bytes=r['required_available_memory_bytes'],free_bytes=r['required_free_bytes'],vcpus=4)
     def test_one_slot_full_shape_and_existing_managed_gate_unchanged(self):
@@ -35,7 +54,7 @@ class SingleAndroidAPIContracts(unittest.TestCase):
             value['binary_sha256']['guest-agent']='f'*64
             with self.assertRaises(ValueError):a.load('/config','/bin')
     def test_installed_identity_capacity_and_both_relays(self):
-        r=a.runtime_contract('/etc/agents-cloud-services/runtime-trust.json');policy={'host':{'runtime_budget_bytes':12<<30}}
+        r=a.runtime_contract('/etc/agents-cloud-services/runtime-trust.json');policy={'version':1,'node':{'memory_max_bytes':256<<20,'swap_max_bytes':0,'transfer_slots':1},'host':{'system_reserve_bytes':2<<30,'helper_reserve_bytes':256<<20,'node_reserve_bytes':256<<20,'runtime_budget_bytes':12<<30}}
         node=dict(expected_node_id='node',helper_socket='/run/agents-cloud-helper/helper.sock',**{k:True for k in ('auto_qualification','runtime_reconciliation','lifecycle_reconciliation','exec_reconciliation','desktop_relay','file_stream_relay')})
         helper=dict(runtime_trust_file=r['trust_file'],runtime_capacity=r['capacity'],qualification_reserve=r['qualification_reserve'],resource_policy=policy)
         a.validate_installed(node,helper,{'node_id':'node'},'node',policy)
@@ -44,6 +63,34 @@ class SingleAndroidAPIContracts(unittest.TestCase):
             with self.assertRaises(ValueError):a.validate_installed(bad,helper,{'node_id':'node'},'node',policy)
         bad=copy.deepcopy(helper);bad['qualification_reserve']['memory_mib']-=1
         with self.assertRaises(ValueError):a.validate_installed(node,bad,{'node_id':'node'},'node',policy)
+    def test_run_uses_one_public_machine_and_waits_for_browser_before_cleanup(self):
+        r=a.resources();contract=a.runtime_contract('/etc/agents-cloud-services/runtime-trust.json');policy={'version':1,'node':{'memory_max_bytes':256<<20,'swap_max_bytes':0,'transfer_slots':1},'host':{'system_reserve_bytes':2<<30,'helper_reserve_bytes':256<<20,'node_reserve_bytes':256<<20,'runtime_budget_bytes':12<<30}}
+        node=dict(expected_node_id='n',helper_socket='/run/agents-cloud-helper/helper.sock',**{k:True for k in ('auto_qualification','runtime_reconciliation','lifecycle_reconciliation','exec_reconciliation','desktop_relay','file_stream_relay')})
+        helper=dict(runtime_trust_file=contract['trust_file'],runtime_capacity=contract['capacity'],qualification_reserve=contract['qualification_reserve'],resource_policy=policy)
+        generation=dict(runtime_profile=a.SHAPE,runtime_profile_sha256=a.SHAPE_SHA,artifacts={'rootfs':'root','data_disk':'data'},resource_envelope=dict(version=1,policy=policy,fleet=contract['capacity'],qualification_reserve=contract['qualification_reserve'],node_executable_sha256='nsha'))
+        identity=dict(node_id='n',qualification=dict(accepted=True,receipt={'host_generation':generation}))
+        def read(path,*args,**kwargs):return json.dumps({'identity.json':identity,'node.json':node,'helper.json':helper,'runtime-trust.json':{'node_id':'n'}}[path.name])
+        calls=[];created=0;deleted=False;browser=[];queries=[]
+        def request(path,body=None):
+            nonlocal created,deleted
+            calls.append((path,body))
+            if path=='/v1/projects':return 200,{'projects':[{'id':'p'}]}
+            if path=='/v1/node-artifact-policies':return 200,{'id':'policy'}
+            if path.startswith(('/v1/node-capacities/','/v1/project-quotas/')):return 204,{}
+            if path=='/v1/machine-templates':return 200,{'template':{'id':'t'}}
+            if path=='/v1/projects/p/machines':
+                if body is None:return 200,{'machines':[{'id':'m','observed_state':'deleted' if deleted else 'running','generation':1}]}
+                created+=1;return (202,{'machine':{'id':'m'}}) if created==1 else (409,{})
+            if path.endswith('/m/delete'):
+                self.assertTrue(browser);deleted=True;return 202,{}
+            self.fail('Unexpected API '+path)
+        fixture=SimpleNamespace(profile={'rootfs':{'path':'root'},'data_disk':{'path':'data'}});progress={}
+        with patch.object(Path,'read_text',read),patch('linux_product_fixture.digest',side_effect=lambda path:path),patch('desktop_fixture.browser_relay',return_value=nullcontext({'relay_ip':'10.0.0.1','relay_port':443})),patch.object(a,'browser_hold',side_effect=lambda *args:browser.append(True)):
+            a.run(android_config={'binary_sha256':{'node-agent':'nsha'}},android_api_policy=policy,work=Path('/owned'),fixture=fixture,provenance={'root_sha256':'root','data_sha256':'data'},request=request,origin='https://localhost:443',password='fixture',sql=queries.append,progress=progress)
+        self.assertTrue(progress['completed']);self.assertEqual(created,2);self.assertTrue(deleted);self.assertEqual(len(queries),1)
+        self.assertEqual(next(body for path,body in calls if path.startswith('/v1/project-quotas/'))['machines'],1)
+        self.assertIn('resource_policy_sha256',next(body for path,body in calls if path.startswith('/v1/node-capacities/')))
+
     def receipt(self):
         return dict(receipt_id='token',project_id='project',machine_id='machine',checks={k:True for k in a.BROWSER_CHECKS},operation_ids={k:n*32 for k,n in zip(('describe','install','list','launch'),'1234')},transfer_id='5'*32,package='com.agentscloud.counter',installed_sha256='a'*64,binding=dict(version=2,guest_boot_id='11111111-1111-1111-1111-111111111111',agent_epoch='b'*32,profile_sha256=hashlib.sha256(canonical(PROFILE)).hexdigest(),container_id='c'*64,container_epoch='d'*64),screenshot=dict(width=720,height=1280,sha256='e'*64))
     def test_browser_receipt_needs_all_proofs_and_exact_identity(self):

@@ -47,11 +47,16 @@ def load(path,binary_directory):
     return dict(value,api_only=True)
 
 
-def prepare(fixture,config):
-    candidate=Path(config['candidate']);r=resources()
+def preflight():
+    r=resources()
     memory={line.split(':')[0]:int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines()}
     observed=dict(runtime_capacity=r['runtime_capacity'],project_quota=r['project_quota'],qualification_reserve=r['qualification_reserve'],free_bytes=shutil.disk_usage('/var/lib/agents-cloud').free,available_memory_bytes=memory['MemAvailable'],vcpus=len(os.sched_getaffinity(0)))
     admit(observed)
+    return observed
+
+
+def prepare(fixture,config):
+    candidate=Path(config['candidate']);r=resources();observed=preflight()
     rows=validate_candidate(candidate,hashlib.sha256(Path(fixture.guest).read_bytes()).hexdigest())
     if 'busybox' not in rows or hashlib.sha256(private_read(Path(config['kernel']),64<<20)).hexdigest()!=KERNEL_SHA:raise ValueError('Android artifact pin mismatch')
     if any(Path(fixture.profile['workspace']).iterdir()):raise ValueError('Android workspace must be fresh')

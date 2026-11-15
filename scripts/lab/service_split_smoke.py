@@ -486,6 +486,9 @@ def main():
     persistent_helper_config=None
     persistent_helper_original=None
     require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    if android_config and android_config.get('api_only'):
+        from android_api_fixture import preflight as android_api_preflight
+        android_api_preflight()
     if options.managed_checkpoint:
         if options.idle_wake:
             from idle_wake_fixture import preflight_storage
