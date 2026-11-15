@@ -16,6 +16,9 @@ func TestCheckpointColdClonesOnlyAuthenticatedDisks(t *testing.T) {
 	p.GID = 61012
 	c, _ := coldRecoveryFixture()
 	c.Abort.Command.Resume.Manifest = m
+	if e := os.Mkdir(filepath.Join(p.Workspace, "checkpoint-cold-recovery"), 0700); e != nil {
+		t.Fatal(e)
+	}
 	sourceRoot := filepath.Dir(source)
 	// This low-level test intentionally makes RAM/state unavailable. The caller's
 	// full Store.Verify is separate; materialization itself must consume disks only.
@@ -59,6 +62,9 @@ func TestCheckpointColdRejectsChangedSourceWithoutLaunch(t *testing.T) {
 			p.GID = 61012
 			c, _ := coldRecoveryFixture()
 			c.Abort.Command.Resume.Manifest = m
+			if e := os.Mkdir(filepath.Join(p.Workspace, "checkpoint-cold-recovery"), 0700); e != nil {
+				t.Fatal(e)
+			}
 			path := filepath.Join(source, checkpoint.RootFileName)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

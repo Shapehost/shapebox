@@ -1,0 +1,12 @@
+# github.com/ccycv/agents-cloud/internal/machines [github.com/ccycv/agents-cloud/internal/machines.test]
+internal/machines/checkpoint_cold_disposal_integration_test.go:165:91: template.VCPUs undefined (type Template has no field or method VCPUs)
+internal/machines/checkpoint_cold_disposal_integration_test.go:165:128: template.MemoryMiB undefined (type Template has no field or method MemoryMiB)
+internal/machines/checkpoint_cold_disposal_integration_test.go:165:147: template.OverheadMiB undefined (type Template has no field or method OverheadMiB)
+internal/machines/checkpoint_cold_disposal_integration_test.go:165:188: template.DiskMiB undefined (type Template has no field or method DiskMiB)
+internal/machines/checkpoint_cold_disposal_integration_test.go:165:205: template.SnapshotMiB undefined (type Template has no field or method SnapshotMiB)
+FAIL	github.com/ccycv/agents-cloud/internal/machines [build failed]
+=== RUN   TestCheckpointColdDisposalUpgradePreservesVersion38
+--- PASS: TestCheckpointColdDisposalUpgradePreservesVersion38 (0.36s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	1.705s
+FAIL

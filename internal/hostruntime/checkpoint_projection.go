@@ -14,6 +14,8 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
+	coldDisposals map[string]CheckpointColdDisposalCommand
+	coldDisposed  map[string]CheckpointColdDisposalResult
 	coldClaims    map[string]CheckpointColdRecoveryCommand
 	coldCompleted map[string]CheckpointColdRecoveryResult
 	aborts        map[string]CheckpointAbortCommand
@@ -36,7 +38,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
 }
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -73,6 +75,18 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, err
 		}
 		switch {
+		case strings.HasSuffix(name, ".cold-disposal-intent.json"):
+			var c CheckpointColdDisposalCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Cold.Identity.OperationID+".cold-disposal-intent.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.coldDisposals[c.Cold.Identity.OperationID] = c
+		case strings.HasSuffix(name, ".cold-disposed.json"):
+			var r CheckpointColdDisposalResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Cold.Identity.OperationID+".cold-disposed.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.coldDisposed[r.Command.Cold.Identity.OperationID] = r
 		case strings.HasSuffix(name, ".cold-claim.json"):
 			var c CheckpointColdRecoveryCommand
 			if decode(raw, &c) != nil || !c.Valid() || name != c.Abort.Command.Resume.Identity.OperationID+".cold-claim.json" {
@@ -280,7 +294,11 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 		if !ok || snapshotHash(a) != snapshotHash(c.Abort) {
 			return g, ErrRecoveryRequired
 		}
-		if r, ok := g.coldCompleted[id]; ok {
+		if disposed, ok := g.coldDisposed[c.Identity.OperationID]; ok {
+			if disposed.Command.Cold.SHA256() != c.SHA256() {
+				return g, ErrRecoveryRequired
+			}
+		} else if r, ok := g.coldCompleted[id]; ok {
 			if !r.ValidFor(c) {
 				return g, ErrRecoveryRequired
 			}
@@ -291,6 +309,27 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 	}
 	for id := range g.coldCompleted {
 		if _, ok := g.coldClaims[id]; !ok {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, c := range g.coldDisposals {
+		a, ok := g.aborted[c.Cold.Abort.Command.Resume.Identity.OperationID]
+		if !ok || snapshotHash(a) != snapshotHash(c.Cold.Abort) || len(g.coldCompleted) != 0 {
+			return g, ErrRecoveryRequired
+		}
+		if claim, ok := g.coldClaims[c.Cold.Abort.Command.Resume.Identity.OperationID]; ok && claim.SHA256() != c.Cold.SHA256() {
+			return g, ErrRecoveryRequired
+		}
+		if r, ok := g.coldDisposed[id]; ok {
+			if !r.ValidFor(c) {
+				return g, ErrRecoveryRequired
+			}
+		} else {
+			g.active = true
+		}
+	}
+	for id := range g.coldDisposed {
+		if _, ok := g.coldDisposals[id]; !ok {
 			return g, ErrRecoveryRequired
 		}
 	}

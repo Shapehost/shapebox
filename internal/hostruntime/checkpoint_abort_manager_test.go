@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-func prelaunchManagerFixture(t *testing.T) (*PersistentManager, CheckpointAbortCommand) {
+func prelaunchManagerFixture(t *testing.T, requested ...string) (*PersistentManager, CheckpointAbortCommand) {
 	t.Helper()
-	m, cleanup, g := deadResumeFixture(t)
+	m, cleanup, g := deadResumeFixture(t, requested...)
 	r := g.resumed[cleanup.StartOperationID]
 	c := r.Command
 	for _, name := range []string{c.Identity.OperationID + ".resume-intent.json", c.Identity.OperationID + ".resumed.json"} {

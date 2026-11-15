@@ -107,6 +107,7 @@ func run(args []string) error {
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
+		ColdDisposal: localhelper.DisposeCheckpointCold, ColdDisposalLookup: localhelper.LookupCheckpointColdDisposal,
 		Cold: localhelper.ColdRecoverCheckpoint, ColdLookup: localhelper.LookupCheckpointColdRecovery,
 		Abort: localhelper.RuntimeCheckpointAbort, AbortLookup: localhelper.RuntimeCheckpointAbortLookup,
 		Cleanup: func(ctx context.Context, path string, c hostruntime.CheckpointCleanupCommand, g executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error) {

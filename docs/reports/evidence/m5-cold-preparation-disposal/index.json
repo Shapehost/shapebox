@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "scope": "bounded installed unlaunched cold preparation disposal; same-host local fixture",
+  "product_source_commit": "0aa3335b6ddd989e02985474bf7f49fc3c80bfc9",
+  "accepted_harness_source_commit": "8d547552b3b510c99d8aa1ea3c23f991adcc57e7",
+  "accepted_run": "service-split-67417638cfae",
+  "accepted_result_original_bytes": true,
+  "prior_failed_run": "service-split-312e13ac35b0",
+  "failed_result_original_bytes": true,
+  "maintenance_is_separate_from_acceptance": true,
+  "file_count": 51,
+  "files": {
+    "binary-pins.json": {
+      "sha256": "28ff9ba143c63bc784b304bb8d109df3f2213dfea0b890cf8ae50b1036cae2d9",
+      "bytes": 327
+    },
+    "cp-cold-disposal-migration-upgrades.log": {
+      "sha256": "07ac0574a3dc0e4545890b27d41513651aeb1dd03eac648caa390ee2607b6ecd",
+      "bytes": 53
+    },
+    "cp-cold-disposal-native.log": {
+      "sha256": "65abd058fccd7a4012d75ee4cfdd7ab7d9b656451fcc115ecc96eb875b15ba4d",
+      "bytes": 183
+    },
+    "cp-cold-disposal-pg-expanded.log": {
+      "sha256": "9af394e9b16ff634e90fb3873b9c6e922b8c5f8741c267e4bfe68c0287cda161",
+      "bytes": 465
+    },
+    "cp-cold-disposal-pg-final.log": {
+      "sha256": "41db479ee633cb0fa8fa7f1dae7a315fcc42202dc25c9c243226a712c5c1ffce",
+      "bytes": 1509
+    },
+    "cp-cold-disposal-pg-inventory.log": {
+      "sha256": "6e07fdeb4798fa2dd3a702e3694b002cfc4b6aea53fab9359d3a4e627ec919db",
+      "bytes": 60
+    },
+    "cp-cold-disposal-pg.log": {
+      "sha256": "cf9ce7715cc2bea75806f1fe09cd06395fb5ec52ae45bdeab2f5d32baf81c936",
+      "bytes": 1113
+    },
+    "cp-cold-disposal-ui.log": {
+      "sha256": "faaa1e243cc456ea67dca384050d7bbce3be6298c4f8c67d46a24d86d35acf5b",
+      "bytes": 8368
+    },
+    "cp-cold-disposal-worker-final.log": {
+      "sha256": "5426b7598547746c8f46e53dc78a86a36eace00802895dfd7200abb0d7fb0a46",
+      "bytes": 62
+    },
+    "disposal-final-pg-actual.log": {
+      "sha256": "6f74938d0ab8b44b722929c861c5151e8941f1466c4183cebf3b234ccfcddf2d",
+      "bytes": 465
+    },
+    "disposal-final-pg.log": {
+      "sha256": "ea2d7acc1e4a4415a949a5fa37096b58d777fff5c3ef21b6a1c2150f60a761bb",
+      "bytes": 78
+    },
+    "failed-attempt-1/guest-exec-pid.json": {
+      "sha256": "07db456e00c965a6b922976aafc5ccb2ee8bdb6cf14a6ef2d854e2156c3b51f0",
+      "bytes": 77
+    },
+    "failed-attempt-1/guest-final-state.json": {
+      "sha256": "99428b8e76ada99d068153921c982bac1893b36c12e4d6b50cc6ff3d625b26be",
+      "bytes": 812
+    },
+    "failed-attempt-1/maintenance-command.sh": {
+      "sha256": "20a4d37298fb65e8d2811d1967853e4f8f700f8ebd14b05c5cbd666c9e1cb8ce",
+      "bytes": 7175
+    },
+    "failed-attempt-1/maintenance-disposal-admission.json": {
+      "sha256": "3cc2bf5dc85d5d0d5cda81c8c9bf4144522f59660b542fe55d4de0f45a5dd9f8",
+      "bytes": 33422
+    },
+    "failed-attempt-1/maintenance-disposal-completed.json": {
+      "sha256": "b91aa9b7f2e735e2529c046b77a62e95f9b4970e6a26e5dc14872688747f6f32",
+      "bytes": 50065
+    },
+    "failed-attempt-1/maintenance-product-cleanup.json": {
+      "sha256": "576047b587aa03c4a9c36e0fae061bccae616b08cac3f701d3050b2e4a20af21",
+      "bytes": 48160
+    },
+    "failed-attempt-1/maintenance-product.log": {
+      "sha256": "0a34f0b6ecada1b438e8d8e4c257af72ff34972e4a57779c6a0ab9e4883e80c5",
+      "bytes": 121
+    },
+    "failed-attempt-1/maintenance-qualification-recovery.json": {
+      "sha256": "e3dc080c50ae298c78b88fcd82e3d425405cc731cab35e3b3112de17fcba40fb",
+      "bytes": 62
+    },
+    "failed-attempt-1/maintenance-teardown-command.sh": {
+      "sha256": "67672434c2932d5c854f8aaff8beb1cb222ca974c9458e81c67d3c5b367d98c9",
+      "bytes": 3748
+    },
+    "failed-attempt-1/maintenance-teardown.json": {
+      "sha256": "46ac9fed0326c6d4ba43a18fc17b4374fe7f2f38cb791eba98b696ef38286de1",
+      "bytes": 388
+    },
+    "failed-attempt-1/maintenance-teardown.log": {
+      "sha256": "afe9129122a4404e171b6202345f0e867f4f7773f36513ddf8f198006985e17c",
+      "bytes": 370
+    },
+    "failed-attempt-1/parent-after-failed.json": {
+      "sha256": "6364aac67c95c86c0b6e51a665859b8b7ca0a01f3a6fbe8250c34c47cfe3488c",
+      "bytes": 2348
+    },
+    "failed-attempt-1/runtime-result-origin.json": {
+      "sha256": "bcc4e4796c4a0df5e3bd481b1cfc0ad7f27a67665046f695270dcfd6db4c49b0",
+      "bytes": 185
+    },
+    "failed-attempt-1/runtime-result.json": {
+      "sha256": "03dda56074faa00dacd99b0bcd629f70671dee1d08a9341fd543e0ab73defd20",
+      "bytes": 71454
+    },
+    "failed-attempt-1/vertical-runtime-command.sh": {
+      "sha256": "d2e41b870f9d54b721a7c0f166eacf64ffb1e8980de8025de5f3f5d4a3010721",
+      "bytes": 1662
+    },
+    "failed-attempt-1/vertical-runtime-validation.log": {
+      "sha256": "c13b778742225382132846ecd91d4d02037b6216224770cfd53bdd664037df2d",
+      "bytes": 15914
+    },
+    "guest-before-state.json": {
+      "sha256": "9e83424d0d8941f64072a50878d05a012e695dabf51b0a4c160d12c55574b781",
+      "bytes": 812
+    },
+    "guest-exec-pid.json": {
+      "sha256": "274b485296aab1bf539b02ef288a7737e0bc0a3c80230ac467b2a0103d3b4c02",
+      "bytes": 76
+    },
+    "guest-final-state.json": {
+      "sha256": "55341665c384b2ac3e27167a3e135b0f846f6fc87a6d38a796d4e9fd238192f1",
+      "bytes": 812
+    },
+    "harness-reuse-command.sh": {
+      "sha256": "62ebed884cc4936a1c8051dcef8aec89700159aa4d6b858e118f9297db7ca9a4",
+      "bytes": 1599
+    },
+    "harness-reuse.log": {
+      "sha256": "85d98f1e8380a09068ccfeae244ac3a047bc89e5e06ed944508d968193069d70",
+      "bytes": 596
+    },
+    "harness-validation.json": {
+      "sha256": "7a179f4db62b71c5b6d6d93c7686232ade8663a111d24d5a57a3cd49dfbcd609",
+      "bytes": 418
+    },
+    "initial-source-manifest.json": {
+      "sha256": "3351e8955a508cd9da610be0781c1700bffe26c7a46b9b5de6db92060133687b",
+      "bytes": 137907
+    },
+    "local-containers-before.txt": {
+      "sha256": "10a2dd27e58c5563e58d1c21c2445a2b569ca5b19a5aa29beae654eb1e4bfbc0",
+      "bytes": 287
+    },
+    "local-fixture-cleanup.json": {
+      "sha256": "db61261cd41971a4e584ee1d8a92c32b59052af633c41d4d7d428b9ba2419390",
+      "bytes": 220
+    },
+    "namespace-crossfs-preflight-command.sh": {
+      "sha256": "e799d476abb0b0ed3cf7b4ed256d4fda8c104263b592610e2984d3cfe79045da",
+      "bytes": 4368
+    },
+    "namespace-crossfs-preflight.log": {
+      "sha256": "ff7dab09f3a4223254adf3577c8734b69ba8e9b0e55667b831e2febbc8ded591",
+      "bytes": 436
+    },
+    "namespace-preflight-attempt1.log": {
+      "sha256": "a29d5661403667d90963ba1bdcc2cc64ecf9ccd2ab1dee8b777327e37b98e14f",
+      "bytes": 89
+    },
+    "namespace-preflight-basic.log": {
+      "sha256": "31fa31d1b6390f65ae1e7849bfb8a47c02aec3f1a848a86b93f971adafdeba8c",
+      "bytes": 310
+    },
+    "namespace-preflight-command.sh": {
+      "sha256": "3c3a95d5200de96deadbad0eabdb7afa43f6482ed18dcebb46b27f5d12965505",
+      "bytes": 3634
+    },
+    "namespace-preflight.log": {
+      "sha256": "0f6968b40170bceb3200b71bd0a8093956f75e979dbf41b8826d3e39f205216c",
+      "bytes": 350
+    },
+    "parent-after.json": {
+      "sha256": "f5b5fa0e75fc70aff3054f031e109c6f8429d48b92903d6ca4672209312a5bd0",
+      "bytes": 2348
+    },
+    "parent-before.json": {
+      "sha256": "cfce578ba53713f5d0e9fbf0709e8e6af1ced19061533ed3d74bf4587f51ea5e",
+      "bytes": 2348
+    },
+    "runtime-result-origin.json": {
+      "sha256": "9279cb2acad712155750457aed042de78163d750afc9006753bc0c8c8e2af77d",
+      "bytes": 186
+    },
+    "runtime-result.json": {
+      "sha256": "fb42bd7e2ec39b5a654c4ea2a800fee98122f902024b1056b09e7739ef8508ba",
+      "bytes": 129196
+    },
+    "source-manifest.json": {
+      "sha256": "df1d002bc37ad4af8992dfd05828047574760c8ae3dd4a8066e9ee2635c12682",
+      "bytes": 137907
+    },
+    "vertical-build-command.sh": {
+      "sha256": "306f017d103ddc0508023012c42cd75295748cc3b61477802839be09756d3bf6",
+      "bytes": 2720
+    },
+    "vertical-build.log": {
+      "sha256": "1f5cbd0c1302f74adc43ca92cf9de8c1d0197275b57d77d5bf5cb827a9e5a1cf",
+      "bytes": 65292
+    },
+    "vertical-runtime-command.sh": {
+      "sha256": "d89f1caad8890cb367ece8162cbc8d1351cdaff2a8d8ff8380df02830d0221e0",
+      "bytes": 1662
+    },
+    "vertical-runtime-validation.log": {
+      "sha256": "e5262c5fe2683a89751965e16fadc2b0302bfbaefa61de931b059cce3cc76e6e",
+      "bytes": 199
+    }
+  },
+  "non_result_text_normalization": "Trailing blank EOF lines removed from tool output logs and parent observation JSON; original result bytes unchanged."
+}

@@ -109,7 +109,7 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 		return e
 	}
 	var eligible bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_capacities cap ON cap.node_id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN machine_reservations r ON r.machine_id=$1 WHERE n.id=$2 AND n.pool=$3 AND n.reported_generation=$4 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND NOT cap.maintenance AND q.receipt->'host_generation'->'artifacts'=$5::jsonb AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.node_id=n.id AND r.project_id=$6 AND r.vcpus=$7 AND r.memory_mib=$8 AND r.disk_mib=$9)`, c.MachineID, c.NodeID, pool, c.NodeGeneration, string(c.Artifacts), project, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB).Scan(&eligible)
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_capacities cap ON cap.node_id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN machine_reservations r ON r.machine_id=$1 WHERE n.id=$2 AND n.pool=$3 AND n.reported_generation=$4 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND NOT cap.maintenance AND q.receipt->'host_generation'->'artifacts'=$5::jsonb AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL AND r.node_id=n.id AND r.project_id=$6 AND r.vcpus=$7 AND r.memory_mib=$8 AND r.disk_mib=$9)`, c.MachineID, c.NodeID, pool, c.NodeGeneration, string(c.Artifacts), project, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB).Scan(&eligible)
 	if e != nil {
 		return e
 	}

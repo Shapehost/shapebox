@@ -30,6 +30,14 @@ func (c *Client) reconcileColdCheckpoint(ctx context.Context) error {
 		return errors.New("invalid cold checkpoint delivery")
 	}
 	s := checkpointState{Version: 1, Phase: "cold", CheckpointID: r.CheckpointID, SHA256: r.Command.SHA256(), Cold: &r.Command}
+	if r.DisposalCommand != nil {
+		s.Phase = "cold-disposal"
+		s.ColdDisposal = r.DisposalCommand
+		s.SHA256 = r.DisposalCommand.SHA256()
+		if !s.valid() {
+			return errors.New("invalid cold disposal delivery")
+		}
+	}
 	records, e := c.readCheckpoints()
 	if e != nil {
 		return e
@@ -43,7 +51,7 @@ func (c *Client) reconcileColdCheckpoint(ctx context.Context) error {
 	if e = c.saveCheckpoint(s); e != nil {
 		return e
 	}
-	return c.flushColdCheckpoint(ctx, s)
+	return c.flushCheckpoint(ctx, s)
 }
 func (c *Client) flushColdCheckpoint(ctx context.Context, s checkpointState) error {
 	if !s.valid() {
@@ -116,5 +124,14 @@ func (c *Client) flushColdCheckpoint(ctx context.Context, s checkpointState) err
 		return e
 	}
 	s.Completed = true
-	return c.saveCheckpoint(s)
+	if e := c.saveCheckpoint(s); e != nil {
+		return e
+	}
+	records, e := c.readCheckpoints()
+	if e != nil {
+		return e
+	}
+	return c.compactCheckpointRecords(records, func(old checkpointState) bool {
+		return old.Phase == "cold-disposal" && old.Cold != nil && old.Cold.OperationID == s.Cold.OperationID && old.ColdDisposalResult == nil
+	})
 }

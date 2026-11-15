@@ -55,6 +55,7 @@ type Template struct {
 	CreatedAt time.Time    `json:"created_at"`
 }
 type Machine struct {
+	ColdPending          bool       `json:"cold_pending"`
 	ColdRecovered        bool       `json:"cold_recovered"`
 	ColdSourceHeld       bool       `json:"cold_source_held"`
 	LifecycleOperationID string     `json:"lifecycle_operation_id,omitempty"`

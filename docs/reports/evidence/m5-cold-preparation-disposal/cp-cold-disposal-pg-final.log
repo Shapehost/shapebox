@@ -1,0 +1,26 @@
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/disposal_wins
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins
+--- PASS: TestCheckpointColdDisposalHoldsAndRaces (5.64s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/disposal_wins (3.49s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins (2.16s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	7.246s
+=== RUN   TestCheckpointColdDisposalHTTPAuthority
+=== RUN   TestCheckpointColdDisposalHTTPAuthority/anonymous
+=== RUN   TestCheckpointColdDisposalHTTPAuthority/foreign-origin
+=== RUN   TestCheckpointColdDisposalHTTPAuthority/csrf
+=== RUN   TestCheckpointColdDisposalHTTPAuthority/unknown-field
+=== RUN   TestCheckpointColdDisposalHTTPAuthority/running-not-cold
+--- PASS: TestCheckpointColdDisposalHTTPAuthority (0.53s)
+    --- PASS: TestCheckpointColdDisposalHTTPAuthority/anonymous (0.00s)
+    --- PASS: TestCheckpointColdDisposalHTTPAuthority/foreign-origin (0.00s)
+    --- PASS: TestCheckpointColdDisposalHTTPAuthority/csrf (0.00s)
+    --- PASS: TestCheckpointColdDisposalHTTPAuthority/unknown-field (0.00s)
+    --- PASS: TestCheckpointColdDisposalHTTPAuthority/running-not-cold (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.498s
+=== RUN   TestCheckpointColdDisposalUpgradePreservesVersion38
+--- PASS: TestCheckpointColdDisposalUpgradePreservesVersion38 (0.35s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	1.598s

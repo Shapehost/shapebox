@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func checkpointProjectionFixture(t *testing.T) (Profile, SuspendResult, ResumeCommand, func(checkpoint.Ownership)) {
+func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, SuspendResult, ResumeCommand, func(checkpoint.Ownership)) {
 	t.Helper()
 	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
@@ -21,7 +21,14 @@ func checkpointProjectionFixture(t *testing.T) (Profile, SuspendResult, ResumeCo
 			t.Fatal(e)
 		}
 	}
-	dir, e := os.MkdirTemp(parent, ".checkpoint-projection-")
+	var dir string
+	var e error
+	if len(requested) == 1 {
+		dir = requested[0]
+		e = os.Mkdir(dir, 0700)
+	} else {
+		dir, e = os.MkdirTemp(parent, ".checkpoint-projection-")
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
