@@ -341,7 +341,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
+	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -408,7 +408,9 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return p.Response, nil
 	}
 	path := "/v1/projects/" + project + "/machines"
-	if action == "snapshot-publish" {
+	if action == "checkpoint-cancel" {
+		path = "/v1/projects/" + project + "/checkpoints/" + target + "/cancel"
+	} else if action == "snapshot-publish" {
 		path = "/v1/projects/" + url.PathEscape(project) + "/snapshots/" + url.PathEscape(target) + "/publications"
 	} else if action == "publication-cancel" || action == "publication-restore" {
 		path = "/v1/projects/" + url.PathEscape(project) + "/publications/" + url.PathEscape(target) + "/" + strings.TrimPrefix(action, "publication-")

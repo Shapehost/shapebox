@@ -59,6 +59,14 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		} else {
 			v, replay, e = h.machines.Resume(r.Context(), actor, p[0], p[2], in.Key)
 		}
+	} else if len(p) == 4 && p[3] == "cancel" {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CancelCheckpointDiscovery(r.Context(), actor, p[0], p[2], in.Key)
 	} else if len(p) == 4 && p[3] == "discovery-refresh" {
 		var in struct {
 			DiscoverySHA256 string `json:"discovery_sha256"`
@@ -80,7 +88,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -100,6 +108,23 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 		return h.nodeCheckpointColdRequest(w, r)
 	}
 	leaf := r.TLS.PeerCertificates[0]
+	if r.URL.Path == "/v1/nodes/checkpoints/discovery-cancellation" {
+		var in struct {
+			CheckpointID    string `json:"checkpoint_id"`
+			DiscoverySHA256 string `json:"discovery_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.CheckpointDiscoveryCancellation(r.Context(), leaf, in.CheckpointID, in.DiscoverySHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
+		return true
+	}
+
 	if r.URL.Path == "/v1/nodes/checkpoints/refusal-probe" {
 		var in struct {
 			OperationID   string `json:"operation_id"`
