@@ -18,6 +18,8 @@ PARTIAL_BYTES = 65536
 PARTIAL_SHA = hashlib.sha256(b'A' * PARTIAL_BYTES).hexdigest()
 
 
+WRITER_SCRIPT = 'set -eu; echo $$ >/run/warm-io.pid; n=0; while :; do n=$((n+1)); printf "%s\\n" "$n" >>/data/warm-io.log; sync -f /data/warm-io.log; printf "%s\\n" "$n" >/run/warm-io.next; mv /run/warm-io.next /run/warm-io.ack; sleep 1; done'
+
 def event(process, expected, seconds=45):
     raw = bytearray()
     end = time.monotonic() + seconds
@@ -48,8 +50,9 @@ def parse_stage(output, identifier):
     return dict(device=int(dev), inode=int(inode), size=int(size), sha256=PARTIAL_SHA, command=intent['command'])
 
 
-def validate_closure(closed, transfer_id, started, expires):
+def validate_closure(closed, transfer_id, started, expires, opened_at):
     check(closed.get('remote') is True and closed.get('terminal_status_received') is False and closed.get('transfer_id')==transfer_id, 'Partial stream did not close remotely')
+    check(closed.get('opened_at')==opened_at and type(closed.get('elapsed_ms')) is int and 0<=closed['elapsed_ms']<180000,'Closure belongs to wrong socket or client deadline')
     closed_at=datetime.datetime.fromisoformat(closed['closed_at'].replace('Z','+00:00')).timestamp()
     check(closed.get('client_timeout') is False and started<=closed_at<expires, 'Stream closure outside signed Suspend/live lease window')
 
@@ -100,7 +103,7 @@ class WarmFileCycles:
         if cycle == 0:
             for mid in (self.mid,self.peer):
                 check(self.execute(['/bin/systemctl','is-active','guest-file-stream.service'],machine_id=mid).strip()=='active', 'Guest file-stream bridge inactive before I/O')
-            script = 'echo $$ >/run/warm-io.pid; n=0; while :; do n=$((n+1)); printf "%s\\n" "$n" >>/data/warm-io.log; sync -f /data/warm-io.log; printf "%s\\n" "$n" >/run/warm-io.next; mv /run/warm-io.next /run/warm-io.ack; sleep 1; done'
+            script = WRITER_SCRIPT
             self.execute(['/bin/sh','-c',"set -eu; test ! -e /data/warm-io.log; umask 077; cat >/run/warm-io.sh <<'SCRIPT'\n"+script+"\nSCRIPT\nsystemd-run --quiet --collect --unit=agents-cloud-warm-io --property=RuntimeMaxSec=1200 --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh /run/warm-io.sh; sleep 2"])
             self.original = self.start()
             self.stage_before = self.stage(self.original)
@@ -124,7 +127,7 @@ class WarmFileCycles:
     def resume(self, cycle, cli, suspended):
         if cycle == 0:
             closed = event(self.process,'stream_closed')
-            validate_closure(closed,self.original['id'],self.suspend_started,self.lease_expiry)
+            validate_closure(closed,self.original['id'],self.suspend_started,self.lease_expiry,self.opened_at)
             self.progress['partial_stream_closure']=closed
             check(self.process.wait(timeout=10)==0, 'Partial client failed')
             self.process = None

@@ -1,8 +1,12 @@
+import os
+import subprocess
+import tempfile
+from pathlib import Path
 import io
 import json
 import unittest
 from unittest.mock import Mock
-from warm_file_cleanup_fixture import PARTIAL_SHA, parse_stage, WarmFileCycles, validate_closure
+from warm_file_cleanup_fixture import PARTIAL_SHA, parse_stage, WarmFileCycles, validate_closure, WRITER_SCRIPT
 from test_checkpoint_ack_fixture import ArgumentTests
 
 class WarmFixtureTests(unittest.TestCase):
@@ -32,10 +36,22 @@ class WarmFixtureTests(unittest.TestCase):
         strategy.start.assert_not_called();cli.assert_not_called()
 
     def test_expiry_or_client_timeout_is_not_suspend_proof(self):
-        event={'remote':True,'terminal_status_received':False,'transfer_id':'a'*32,'closed_at':'1970-01-01T00:00:15Z','client_timeout':False}
-        validate_closure(event,'a'*32,10,20)
-        for change in ({'closed_at':'1970-01-01T00:00:20Z'},{'closed_at':'1970-01-01T00:00:09Z'},{'client_timeout':True},{'remote':False}):
-            with self.subTest(change=change),self.assertRaises(RuntimeError):validate_closure(dict(event,**change),'a'*32,10,20)
+        event={'remote':True,'terminal_status_received':False,'transfer_id':'a'*32,'closed_at':'1970-01-01T00:00:15Z','client_timeout':False,'opened_at':'1970-01-01T00:00:01Z','elapsed_ms':14000}
+        validate_closure(event,'a'*32,10,20,event['opened_at'])
+        for change in ({'closed_at':'1970-01-01T00:00:20Z'},{'closed_at':'1970-01-01T00:00:09Z'},{'client_timeout':True},{'remote':False},{'opened_at':'other'},{'elapsed_ms':180000}):
+            with self.subTest(change=change),self.assertRaises(RuntimeError):validate_closure(dict(event,**change),'a'*32,10,20,event['opened_at'])
+
+    def test_failed_fsync_never_publishes_writer_ack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'run').mkdir();(root/'data').mkdir();(root/'bin').mkdir()
+            fake=root/'bin'/'sync';fake.write_text('#!/bin/sh\nexit 23\n');fake.chmod(0o700)
+            script=WRITER_SCRIPT.replace('/run/',str(root/'run')+'/').replace('/data/',str(root/'data')+'/')
+            result=subprocess.run(['/bin/sh','-c',script],env=dict(os.environ,PATH=str(root/'bin')+':/usr/bin:/bin'),capture_output=True,timeout=3)
+            self.assertEqual(result.returncode,23)
+            self.assertEqual((root/'data'/'warm-io.log').read_text(),'1\n')
+            self.assertFalse((root/'run'/'warm-io.ack').exists())
+            self.assertFalse((root/'run'/'warm-io.next').exists())
 
     def test_changed_stage_refuses_release(self):
         strategy=WarmFileCycles.__new__(WarmFileCycles)
