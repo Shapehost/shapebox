@@ -280,7 +280,11 @@ func (s *Store) AuthorizeRebootRetirement(ctx context.Context, leaf *x509.Certif
 	if !now.Before(in.Registration.ExpiresAt) {
 		return out, ErrConflict
 	}
-	out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootRetirementScope, out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, now.Add(30*time.Second))
+	expires := now.Add(30 * time.Second)
+	if in.Registration.ExpiresAt.Before(expires) {
+		expires = in.Registration.ExpiresAt
+	}
+	out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootRetirementScope, out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
 	if e != nil {
 		return out, e
 	}
