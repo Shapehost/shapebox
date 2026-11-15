@@ -40,3 +40,15 @@ Maintenance subsequently completed typed discovery cancellation and admitted ord
 The first actual PostgreSQL recovery selector failed because migration 0041 was not registered. Registration and a version-40 preservation test landed in `fb7326b`. The next actual run passed migration upgrade (2.952s) and HTTP tests (2.984s), but all three enrollment recovery tests failed at issuance with PostgreSQL `42P08` (inconsistent parameter typing for `$8`). SQL-only `e175304043eca627fe54c71016345b75c4102278` explicitly casts both lifetime uses to bigint; source review found no blocking issue in that delta. The actual enrollment rerun at `e175304` passed all three tests in 3.708s: expired same-node recovery (0.43s), concurrent redemption/admin revocation (0.42s), and expiry during signing (1.51s). Earlier failed attempts remain separate.
 
 Source review also found ticket expiry could cross while signing. `ff773d9a2b9b2f9c6a57cbf7da86bf5a7a18d856` conditionally consumes only a still-unexpired, unconsumed ticket after signing, rolling back identity/readiness changes otherwise; its delayed-signer regression checks rollback. Exact source review cleared that correction. Offline client `b83dfe2a40538b0678b252a9326e945796182088` passed exact source review, including repeat-recovery archival without discarding unresolved pending state. Focused native races passed nodeclient 1.851s/userclient 2.077s; command packages receive compile-only credit, and four-package vet passed. These checks do not establish retained-fixture recovery or fresh lifecycle acceptance.
+
+### Pinned Linux recovery validation
+
+Frozen product `b83dfe2` passed actual Linux validation with all 1,222 source hashes verified. The nodeclient selector `CertificateRecovery|Checkpoint|CanceledDiscovery` passed in 29.180s and userclient in 1.051s; CLI packages compiled, vet passed, and the four focused Python groups passed (4/6/7/9 tests). These checks do not establish installed recovery.
+
+Built binary SHA-256 pins:
+
+- Control plane: `8e378fdbe133d4aac7cbd0d915271aea76e761006429ca39cfb4b1728771e41a`.
+- Node/helper: `0654ee39356277550972d0860e271f0f3358e244db512a2f4c5540023d44f172`.
+- vmctl: `fd6360c1ab8dab311ff9ae751788ed016decc926356dc7bfe45df7da1e6d1a2d`.
+
+The full guest candidate remained unchanged. A second maintenance execution is now attempting explicit offline certificate recovery followed by normal typed Stop/Delete. Its terminal outcome is pending; the original failed lifecycle result and earlier unsuccessful maintenance remain distinct.
