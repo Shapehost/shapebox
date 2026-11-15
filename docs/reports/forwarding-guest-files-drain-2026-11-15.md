@@ -70,8 +70,8 @@ Root then ran native Linux ARM64 binaries against root-owned fixtures:
   before-run artifact ends in `0ke98yyr`; its container-preservation check passed.
 - Corrected exact-source binary SHA256
   `1b4bb4c3e2976a62c11f139814addab8ac2e177c032e48e25d3560ecbff4936a`
-  passed all34 guest-file subcases and all17 existing guest-exec subcases,
-  without skips, test process exit0. Private evidence:
+  passed all 34 guest-file subcases and all 17 existing guest-exec subcases,
+  without skips, test process exit 0. Private evidence:
   `/Users/cristian/.local/share/agents-cloud-reboot-atomic-b25d2da-after-hp7s3oha`.
 - The outer after-run harness assertion **failed** because its all-container
   before/after comparison reported `original_containers_preserved=false`.
@@ -82,9 +82,22 @@ Root then ran native Linux ARM64 binaries against root-owned fixtures:
   No redundant rerun or unrelated-container action was performed.
 
 A separate unshipped diagnostic binary was prepared from exact b25 source plus
-one reviewed-source wrapper. It requires root and an explicit environment target
-match, and calls only `drainedWorkspace` with a60second context for the fixed
+one diagnostic-only wrapper. It requires root and an explicit environment target
+match, and calls only `drainedWorkspace` with a 60-second context for the fixed
 retained e604 workspace. It is not vmctl/network-recover, performs no release or
 forwarding mutation, and has not been executed by this agent. Its metadata lives
 under `/Users/cristian/.local/share/agents-cloud-tools/forwarding-drain-diagnostic-b25d2da-wnxguu8q`.
-Actual retained-workspace acceptance/recovery remains separate and pending.
+Root subsequently verified the diagnostic binary SHA256
+`99ea11da096d149d326c56780027c8a5454a228ace12bc65f8a0e0f97f43f038`,
+uploaded it to the explicitly owned diagnostic directory and ran only the fixed
+read-only target test. The actual retained e604 workspace check passed in0.02s,
+QGA66766 exit0. No recovery, forwarding mutation or resource release occurred.
+The source wrapper SHA256 is
+`e235cc81af9f34cb12a515b5d74f81d02ca85f6d9c8288976153776c4ab87736`.
+This is actual drain-verifier evidence, not a successful network-recover command.
+
+The feature branch also composed current integration
+`78107cb` without conflicts; only the existing witness fix/tests/docs were added
+from base. The guest-file implementation and its tests remain identical to the
+reviewed/tested b25 source. Actual scoped forwarding recovery remains root-owned
+and pending final merge/preflight.
