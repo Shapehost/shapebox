@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 // allocation identity, not their original contents. Every other retained entry
 // is drawn from the finite ordinary-runtime layout and pinned before deletion.
 type coldLaunchRemovalEntry struct {
+	SHA256 string         `json:"sha256,omitempty"`
 	Path   string         `json:"path"`
 	Object ObjectIdentity `json:"object"`
 	Mode   uint32         `json:"mode"`
@@ -36,7 +39,7 @@ func coldLaunchEntry(path string, st unix.Stat_t) coldLaunchRemovalEntry {
 	if st.Mode&unix.S_IFMT == unix.S_IFREG {
 		size = st.Size
 	}
-	return coldLaunchRemovalEntry{path, ObjectIdentity{uint64(st.Dev), st.Ino}, st.Mode, st.Uid, st.Gid, size}
+	return coldLaunchRemovalEntry{Path: path, Object: ObjectIdentity{uint64(st.Dev), st.Ino}, Mode: st.Mode, UID: st.Uid, GID: st.Gid, Size: size}
 }
 func coldLaunchInventory(fd int, prefix, id string, out *[]coldLaunchRemovalEntry) error {
 	var st unix.Stat_t
@@ -75,7 +78,14 @@ func coldLaunchInventory(fd int, prefix, id string, out *[]coldLaunchRemovalEntr
 		if !deleteAllowed(path, kind) || kind == unix.S_IFREG && (st.Nlink != 1 || st.Size < 0) {
 			return ErrRecoveryRequired
 		}
-		*out = append(*out, coldLaunchEntry(path, st))
+		entry := coldLaunchEntry(path, st)
+		if prefix == "" && (name == "firecracker" || name == "jailer") {
+			entry.SHA256, e = coldLaunchBinaryDigest(fd, name, entry)
+			if e != nil {
+				return e
+			}
+		}
+		*out = append(*out, entry)
 		if kind == unix.S_IFDIR {
 			child, err := deleteOpen(fd, name)
 			if err != nil {
@@ -104,7 +114,7 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 		}
 		seen[x.Path] = true
 		if i == 0 {
-			if x.Path != "" || x.Object != p.Work || kind != unix.S_IFDIR || x.UID != 0 || x.GID != uint32(os.Getegid()) || x.Mode&0777 != 0700 {
+			if x.SHA256 != "" || x.Path != "" || x.Object != p.Work || kind != unix.S_IFDIR || x.UID != 0 || x.GID != uint32(os.Getegid()) || x.Mode&0777 != 0700 {
 				return false
 			}
 			continue
@@ -115,7 +125,19 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 		if strings.HasPrefix(x.Path, "jails/firecracker/") && !strings.HasPrefix(x.Path, "jails/firecracker/"+p.OperationID+"/") && x.Path != "jails/firecracker/"+p.OperationID {
 			return false
 		}
-		if !((x.UID == 0 && x.GID == uint32(os.Getegid())) || (x.UID == p.RuntimeUID && x.GID == p.RuntimeGID)) {
+		fixedBinary := x.Path == "firecracker" || x.Path == "jailer"
+		if fixedBinary {
+			expected := c.Cold.Abort.Command.Resume.Manifest.Source.FirecrackerSHA256
+			if x.Path == "jailer" {
+				expected = c.Cold.Abort.Command.Resume.Manifest.Source.JailerSHA256
+			}
+			if x.UID != 0 || x.GID != 0 || x.Mode != unix.S_IFREG|0555 || x.SHA256 != expected {
+				return false
+			}
+		} else if x.SHA256 != "" {
+			return false
+		}
+		if !fixedBinary && !((x.UID == 0 && x.GID == uint32(os.Getegid())) || (x.UID == p.RuntimeUID && x.GID == p.RuntimeGID)) {
 			return false
 		}
 		if x.Mode&07000 != 0 || (kind == unix.S_IFDIR || kind == unix.S_IFREG) && x.Mode&0022 != 0 {
@@ -216,7 +238,11 @@ func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunc
 		name := filepath.Base(x.Path)
 		var st unix.Stat_t
 		e = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
-		if e == nil && coldLaunchEntry(x.Path, st) != x {
+		current := coldLaunchEntry(x.Path, st)
+		if e == nil && x.SHA256 != "" {
+			current.SHA256, e = coldLaunchBinaryDigest(fd, name, current)
+		}
+		if e == nil && current != x {
 			e = ErrRecoveryRequired
 		}
 		if e == nil {
@@ -295,4 +321,31 @@ func inspectColdLaunchFiles(p Profile, c CheckpointColdLaunchRecoveryCommand, pr
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// Fixed top-level binaries are installed root:root 0555, independently of the
+// helper service group. No other root:root exception is inferred from this.
+func coldLaunchBinaryDigest(parent int, name string, expected coldLaunchRemovalEntry) (string, error) {
+	if (name != "firecracker" && name != "jailer") || expected.Size < 1 || expected.Size > 128<<20 || expected.Mode != unix.S_IFREG|0555 || expected.UID != 0 || expected.GID != 0 {
+		return "", ErrRecoveryRequired
+	}
+	fd, e := unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+	if e != nil {
+		return "", e
+	}
+	f := os.NewFile(uintptr(fd), "retained binary")
+	defer f.Close()
+	var st unix.Stat_t
+	if e = unix.Fstat(fd, &st); e != nil || st.Nlink != 1 || coldLaunchEntry(expected.Path, st) != expected {
+		return "", ErrRecoveryRequired
+	}
+	h := sha256.New()
+	n, e := io.Copy(h, io.LimitReader(f, expected.Size+1))
+	if e != nil || n != expected.Size {
+		return "", ErrRecoveryRequired
+	}
+	if e = unix.Fstat(fd, &st); e != nil || st.Nlink != 1 || coldLaunchEntry(expected.Path, st) != expected {
+		return "", ErrRecoveryRequired
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

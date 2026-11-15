@@ -10,8 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -31,6 +33,18 @@ func coldLaunchedFixture(t *testing.T) (*PersistentFleet, CheckpointColdLaunchRe
 			seals.Root = seal
 		} else {
 			seals.Data = seal
+		}
+	}
+	for _, name := range []string{"firecracker", "jailer"} {
+		path := filepath.Join(p.Workspace, "persistent-disks", c.Cold.Identity.OperationID, name)
+		if e = os.WriteFile(path, []byte("cold launch immutable binary fixture"), 0555); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Chown(path, 0, 0); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Chmod(path, 0555); e != nil {
+			t.Fatal(e)
 		}
 	}
 	coldPrepared := checkpointColdPrepared{1, c.Cold.SHA256(), profileHash(p), seals}
@@ -347,5 +361,66 @@ func TestCheckpointColdLaunchRecoveryMutatedTargetPreservesSource(t *testing.T) 
 	}
 	if digest(source) != before {
 		t.Fatal("source changed")
+	}
+}
+
+func TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root service group fixture requires root")
+	}
+	if os.Getenv("AGENTS_COLD_GROUP_CHILD") != "1" {
+		exe, e := os.Executable()
+		if e != nil {
+			t.Fatal(e)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup$", "-test.v")
+		cmd.Env = append(os.Environ(), "AGENTS_COLD_GROUP_CHILD=1")
+		if out, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("service group subprocess: %v: %s", e, out)
+		}
+		return
+	}
+	if e := syscall.Setgid(61002); e != nil {
+		t.Fatal(e)
+	}
+	for _, kind := range []string{"valid", "content", "gid", "writable", "owner", "otherpath"} {
+		t.Run(kind, func(t *testing.T) {
+			f, c, p, _, _ := coldLaunchedFixture(t)
+			work := filepath.Join(p.Workspace, "persistent-disks", c.Cold.Identity.OperationID)
+			artifact := filepath.Join(work, "firecracker")
+			switch kind {
+			case "content":
+				if e := os.WriteFile(artifact, []byte("changed immutable bytes"), 0555); e != nil {
+					t.Fatal(e)
+				}
+			case "gid":
+				if e := os.Chown(artifact, 0, 65000); e != nil {
+					t.Fatal(e)
+				}
+			case "writable":
+				if e := os.Chmod(artifact, 0755); e != nil {
+					t.Fatal(e)
+				}
+			case "owner":
+				if e := os.Chown(artifact, int(p.UID), 0); e != nil {
+					t.Fatal(e)
+				}
+			case "otherpath":
+				if e := os.Chown(filepath.Join(work, "jails"), 0, 0); e != nil {
+					t.Fatal(e)
+				}
+			}
+			before := probeTree(t, p.Workspace)
+			_, e := f.recoverCheckpointColdLaunch(context.Background(), c, noColdLaunchResources, noColdLaunchResources)
+			if kind == "valid" {
+				if e != nil {
+					t.Fatal(e)
+				}
+			} else {
+				if e == nil || snapshotHash(before) != snapshotHash(probeTree(t, p.Workspace)) {
+					t.Fatal("unsafe artifact accepted or changed", e)
+				}
+			}
+		})
 	}
 }
