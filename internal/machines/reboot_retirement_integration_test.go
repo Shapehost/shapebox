@@ -321,3 +321,51 @@ func rebootCPSupersessionFixture(t *testing.T, expired bool) {
 		t.Fatal("append-only authority history", total, current, e)
 	}
 }
+
+func TestRebootRetirementHistoricalReceiptAfterExpiryWithoutSigner(t *testing.T) {
+	s, db, ctx, cert, start, input := rebootCPFixture(t)
+	input.Registration.ExpiresAt = time.Now().UTC().Add(3 * time.Second)
+	r := input.Registration
+	if e := s.RegisterRebootRoot(ctx, "admin", input); e != nil {
+		t.Fatal(e)
+	}
+	observation := hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: r.CurrentGeneration, SHA256: r.CurrentGenerationSHA256}
+	if e := s.ConfirmRebootRoot(ctx, cert, r.RegistrationID, r.SHA256(), observation); e != nil {
+		t.Fatal(e)
+	}
+	command, e := s.AdmitRebootRetirement(ctx, "operator", execProject, start.MachineID, r.RegistrationID, "receipt", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.RebootRetirementReceipt(ctx, cert, command.OperationID); !errors.Is(e, ErrConflict) {
+		t.Fatal("pending operation returned receipt", e)
+	}
+	result := hostruntime.RebootRetirementResult{Version: command.Version, CommandSHA256: command.SHA256For(input.Graph), RetirementJournalSHA256: command.RetirementJournalSHA256For(input.Graph), CurrentGeneration: r.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
+	if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, result); e != nil {
+		t.Fatal(e)
+	}
+	snapshot := func() string {
+		t.Helper()
+		var raw string
+		if e := db.QueryRowContext(ctx, `SELECT jsonb_build_object('retirement',to_jsonb(t),'reservation',to_jsonb(r),'machine',to_jsonb(m),'epoch',to_jsonb(e),'registration',to_jsonb(g))::text FROM machine_reboot_retirements t JOIN machine_reservations r ON r.machine_id=t.machine_id JOIN machines m ON m.id=t.machine_id JOIN node_recovery_epochs e ON e.node_id=t.node_id JOIN node_recovery_registrations g ON g.id=t.registration_id WHERE t.operation_id=$1`, command.OperationID).Scan(&raw); e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	before := snapshot()
+	time.Sleep(time.Until(r.ExpiresAt) + time.Millisecond)
+	withoutSigner := NewStoreWithSigner(db, nil)
+	if _, e = withoutSigner.RebootRetirementReceipt(ctx, nil, command.OperationID); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("unauthenticated receipt read", e)
+	}
+	receipt, e := withoutSigner.RebootRetirementReceipt(ctx, cert, command.OperationID)
+	if e != nil || !receipt.Valid() || rebootTestHash(receipt.Result) != rebootTestHash(result) {
+		t.Fatal("expired historical retrieval", e)
+	}
+	if before != snapshot() {
+		t.Fatal("receipt retrieval mutated recovery state")
+	}
+	if _, e = s.AuthorizeRebootRetirement(ctx, cert, command.OperationID); e == nil {
+		t.Fatal("expired execution authority minted")
+	}
+}
