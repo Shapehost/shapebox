@@ -1,6 +1,6 @@
 # Historical file cleanup after warm resume
 
-Status: source integration is under review. No installed runtime acceptance is established. This increment enables narrowly scoped cleanup and metadata reconciliation for an existing file transfer after managed checkpoint resume; it does not enable old-generation file access. M5 and the full M0–M7 goal remain open.
+Status: bounded installed acceptance passed in run `service-split-d5b51cbf1b94` at `57dd1cf` with normal cleanup; see the [validation report](reports/m5-warm-file-cleanup-2026-11-15.md). This increment enables narrowly scoped cleanup and metadata reconciliation for an existing file transfer after managed checkpoint resume; it does not enable old-generation file access. M5 and the full M0–M7 goal remain open.
 
 ## Authority contract
 
@@ -16,15 +16,15 @@ Historical cleanup never broadly cancels current file work. Live data/control op
 
 Metadata lookup gives no right to read the captured file. The original command and terminal receipt still govern CP accounting; selecting an envelope, an absent status, transport failure or stale-target refusal cannot release a hold. System cleanup rotates unavailable targets rather than allowing one stale transfer to monopolize delivery. Committed transfers remain excluded from automatic cleanup.
 
-## Acceptance required before qualification
+## Acceptance requirements and remaining qualification
 
 Focused source tests cover scope/expiry separation, changed command/target/manifest, broken or repeated lineage, multiple new assignments with epoch 1, maximum transport bounds, protected graph checks, actual epoch mismatch and successor stream preservation. PostgreSQL tests must cover historical receipt reconciliation, concurrent lifecycle selection, system cleanup retries and unrelated hold preservation. Exact commands/results belong in the validation report.
 
-The next installed fixture must hold a real partial upload, acknowledge actual guest disk writes, perform signed suspend with joined I/O cancellation, and resume the same RAM process. It must refuse old data authority, reconcile/release the exact original staging, demonstrate successor work and same-name destinations remain untouched, replay a lost release response, and finish typed checkpoint deletion plus ordinary network/account cleanup. No database backdating, fabricated receipts or manual guest journal edits may substitute for these observations.
+The installed fixture must hold a real partial upload, acknowledge actual guest disk writes, perform signed suspend with joined I/O cancellation, and resume the same RAM process. It must refuse old data authority, reconcile/release the exact original staging, demonstrate successor work and same-name destinations remain untouched, replay a lost release response, and finish typed checkpoint deletion plus ordinary network/account cleanup. No database backdating, fabricated receipts or manual guest journal edits may substitute for these observations.
 
 If cleanup refuses, retain the original failed result and storage holds. Do not rewrite the old command to the new generation, delete staging by path, or interpret metadata lookup as data authorization. Any separately authorized maintenance must have its own evidence and cannot convert a failed normal run into a pass.
 
-## Isolated installed fixture (not yet qualified)
+## Isolated installed fixture (bounded acceptance passed)
 
 The source fixture uses `--checkpoint-file-io --managed-checkpoint --runtime-install-policy --linux-product-candidate DIRECTORY --snapshot-initrd FILE`. It excludes preview, idle and ACK modes, enables the file relay before installation, and preserves the existing two-cycle 64 GiB free-space preflight. Both guests must report an active file-stream service through authenticated execution before I/O starts. The current full guest binary, not the historical minimal clock-only guest, is required.
 
