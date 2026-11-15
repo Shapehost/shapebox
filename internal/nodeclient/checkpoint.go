@@ -572,11 +572,11 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 		}
 
 	case "discovery":
-		if o.Discovery.SHA256() != s.SHA256 || o.SuspendCommand == nil || !o.SuspendCommand.Valid() || o.SuspendCommand.CheckpointID != s.CheckpointID || o.SuspendCommand.Source != s.Discovery.Source || o.SuspendCommand.Resources != s.Discovery.Resources || o.SuspendCommand.Compatibility != s.DiscoveryResult.Compatibility {
+		if o.Discovery.SHA256() != s.SHA256 || o.SuspendCommand == nil || !o.SuspendCommand.Valid() || o.SuspendCommand.CheckpointID != s.CheckpointID || o.SuspendCommand.Source != s.Discovery.Source || o.SuspendCommand.Resources != s.Discovery.Resources || o.SuspendCommand.Compatibility != s.DiscoveryResult.Compatibility || !sameCheckpointJSON(o.SuspendCommand.ColdOrigin, s.Discovery.ColdOrigin) {
 			return errors.New("checkpoint discovery completion")
 		}
 	case "suspend":
-		if o.SuspendReceipt == nil || *o.SuspendReceipt != *s.SuspendResult {
+		if o.SuspendReceipt == nil || !sameCheckpointJSON(o.SuspendReceipt, s.SuspendResult) {
 			return errors.New("checkpoint suspend completion")
 		}
 	case "resume":
@@ -662,6 +662,26 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	}
 	if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/next", struct{}{}, &next); e != nil {
 		return e
+	}
+	// Only authenticated terminal cancellation can discard a read-only discovery.
+	// Mutation phases and their results never enter this compaction path.
+	for _, key := range keys {
+		old, ok := records[key]
+		if !ok || old.Phase != "discovery" || (next.Checkpoint != nil && next.Checkpoint.ID == old.CheckpointID) {
+			continue
+		}
+		var proof machines.CheckpointDiscoveryCancellation
+		if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/discovery-cancellation", map[string]string{"checkpoint_id": old.CheckpointID, "discovery_sha256": old.SHA256}, &proof); e != nil {
+			return e
+		}
+		if proof.CheckpointID != old.CheckpointID || proof.NodeID != node || proof.DiscoverySHA256 != old.SHA256 || proof.SourceOperationID != old.Discovery.Source.StartOperationID {
+			return errors.New("invalid discovery cancellation binding")
+		}
+		if proof.Canceled {
+			if e = c.compactCheckpointRecords(records, func(record checkpointState) bool { return record.Phase == "discovery" && record.key() == old.key() }); e != nil {
+				return e
+			}
+		}
 	}
 	if next.Checkpoint == nil {
 		return nil

@@ -13,6 +13,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,6 +92,17 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		if status != 403 {
 			t.Fatal("browser session on recovery endpoint", path, status)
 		}
+	}
+	for _, browser := range []bool{false, true} {
+		status, _ := request(server.Client(), "/v1/node-certificate-recoveries/redeem", map[string]string{"token": "invalid", "csr_pem": "invalid"}, browser)
+		want := 403
+		if status != want {
+			t.Fatal("recovery redemption authority", browser, status)
+		}
+	}
+	statusNoSession, _ := request(server.Client(), "/v1/nodes/0123456789abcdef0123456789abcdef/certificate-recovery", map[string]any{"key": "recovery", "prior_fingerprint": strings.Repeat("a", 64), "csr_sha256": strings.Repeat("b", 64), "ttl_seconds": 60}, false)
+	if statusNoSession != 403 {
+		t.Fatal("recovery issuance requires browser Origin and admin session", statusNoSession)
 	}
 	client := server.Client()
 	status, ticket := request(client, "/v1/node-enrollments", map[string]any{"pool": "default", "key": "ticket1", "ttl_seconds": 600}, true)

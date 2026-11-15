@@ -17,6 +17,8 @@ type CheckpointDrainedOperation struct {
 	ExitedAt      time.Time
 }
 type CheckpointDrainHistory struct {
+	// CheckpointResumed records terminal provenance from validated resume receipts.
+	CheckpointResumed    map[string]bool
 	Unlaunched           map[string]string
 	Operations           map[string]CheckpointDrainedOperation
 	DiskOwnerOperationID string
@@ -91,7 +93,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 			return z, e
 		}
 	}
-	z = CheckpointDrainHistory{Unlaunched: map[string]string{}, Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
+	z = CheckpointDrainHistory{CheckpointResumed: map[string]bool{}, Unlaunched: map[string]string{}, Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
 	for _, s := range graph.suspended {
 		src := s.Manifest.Source
 		var started PersistentStatus
@@ -111,6 +113,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 		z.Operations[src.StartOperationID] = CheckpointDrainedOperation{src.StartCommandSHA256, intent.ProfileSHA256, started.StartedAt, s.SourceExit.ExitedAt}
 	}
 	for id, r := range graph.resumed {
+		z.CheckpointResumed[id] = true
 		exit, ok := graph.exited[id]
 		if !ok || exit.Runtime != r.Runtime || exit.ExitedAt.Before(r.Status.StartedAt) {
 			return z, ErrRecoveryRequired
@@ -124,6 +127,9 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 		z.Unlaunched[id] = r.Command.Resume.SHA256()
 	}
 
+	if err = addCollectedPredecessors(ctx, workspace, graph, result, &z); err != nil {
+		return z, err
+	}
 	for id := range z.Operations {
 		if err = persistentDeleteResourcesAbsent(id); err != nil {
 			return z, err

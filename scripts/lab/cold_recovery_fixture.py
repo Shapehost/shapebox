@@ -59,6 +59,13 @@ class ColdRecovery:
         self.progress.update(restored_qualification=qualification, restored_node_ready=True)
         return qualification
 
+    def before_source_collection(self, **context):
+        pass
+
+    def finish_current_owner(self, *, request, wait, state, endpoint, mid, **context):
+        check(request(endpoint + '/' + mid + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Cold owner ordinary deletion refused')
+        wait(lambda: state('deleted'), 'Cold owner did not delete', seconds=180)
+
     def finish(self, *, execute, request, wait, state, roots, endpoint, project, first, vmctl, common, sql, checkpoint_id, abort_receipt, source_workspace, source_pins, source_ownership, failed_machine, before_boot):
         mid = owned_id(first['id'])
         cid = owned_id(checkpoint_id)
@@ -122,6 +129,7 @@ class ColdRecovery:
         self.progress.update(stage='stop', cold_command=command, cold_receipt=receipt, running_machine=running, disk_markers_retained=True, fresh_pair_independently_writable=True, fresh_boot_identity=True, distinct_runtime_uid=True, volatile_state_lost=True, source_artifacts_unchanged=True, both_owner_holds_retained=True, second_successor_denied=True)
         check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Cold owner stop refused')
         wait(lambda: state('stopped'), 'Cold owner did not stop', seconds=180)
+        self.before_source_collection(request=request, state=state, endpoint=endpoint, mid=mid, roots=roots, sql=sql)
         key = 'cold-source-delete-' + secrets.token_hex(8)
         deleting = cli('checkpoint-delete', key)['checkpoint']
         deleted = wait(lambda: checkpoint_status(True), 'Cold source cleanup did not retire checkpoint', seconds=300)
@@ -131,8 +139,7 @@ class ColdRecovery:
         check(state('stopped'), 'Old-source cleanup changed current stopped owner')
         sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NOT NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE operation_id='" + op + "' AND source_disk_released_at IS NOT NULL AND source_cleanup_receipt IS NOT NULL) THEN RAISE EXCEPTION 'cold staged cleanup accounting differs'; END IF; END $$")
         self.progress.update(stage='delete_current', source_cleanup_receipt=cleanup, source_debt_released_current_disk_held=True)
-        check(request(endpoint + '/' + mid + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Cold owner ordinary deletion refused')
-        wait(lambda: state('deleted'), 'Cold owner did not delete', seconds=180)
+        self.finish_current_owner(execute=execute, request=request, wait=wait, state=state, endpoint=endpoint, mid=mid, project=project, vmctl=vmctl, common=common, sql=sql, target_workspace=target_workspace, cold_command=command, cold_receipt=receipt, markers=new_marker * 2, cold_boot=boot, source_cleanup=cleanup)
         for workspace in (source_workspace, target_workspace):
             for path in workspace.rglob('*'):
                 if path.name in ('memory.bin', 'state.bin', 'checkpoint-memory.bin', 'checkpoint-state.bin', 'root.ext4', 'rootfs.ext4', 'data.ext4'):

@@ -13,7 +13,9 @@ import (
 	"time"
 )
 
-func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) {
+func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) { testCheckpointColdRecovery(t, false) }
+func TestCheckpointColdOwnerLifecycle(t *testing.T)            { testCheckpointColdRecovery(t, true) }
+func testCheckpointColdRecovery(t *testing.T, lifecycle bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, launched := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
 	q, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
@@ -164,6 +166,10 @@ func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) {
 	}
 	if e = db.QueryRowContext(ctx, `SELECT source_disk_released_at IS NOT NULL FROM machine_checkpoint_cold_recoveries WHERE operation_id=$1`, cold.OperationID).Scan(&held); e != nil || !held {
 		t.Fatal("source debt retained", e)
+	}
+	if lifecycle {
+		testColdOwnerLifecycle(t, s, db, ctx, cert, cold, stopped)
+		return
 	}
 	deletion, _, e := s.Delete(ctx, "operator", execProject, current.MachineID, "delete-current")
 	if e != nil {

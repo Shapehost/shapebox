@@ -1,0 +1,9 @@
+{
+  "revision": "ff773d9a2b9b2f9c6a57cbf7da86bf5a7a18d856",
+  "session": 63474,
+  "command": "test -tags integration -race ./internal/enrollment ./internal/httpapi ./migrations -run 'TestCertificateRecovery|TestEnrollmentHTTPRequiresMTLSAndRevocation|TestNodeCertificateRecoveryUpgradePreservesVersion40' -count=1 -v",
+  "exit_code": 1,
+  "recovery": "3 tests failed at issuance: inconsistent types deduced for parameter $8 (SQLSTATE 42P08)",
+  "http": "PASS 2.984s",
+  "migration_upgrade": "PASS 2.952s"
+}

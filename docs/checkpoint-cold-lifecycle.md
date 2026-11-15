@@ -1,0 +1,15 @@
+# Lifecycle after explicit cold recovery
+
+Status: implementation in progress after merged PR #118. No installed lifecycle acceptance is claimed. M5 remains in progress.
+
+A successful cold boot has its own owner workspace, runtime profile and generation. Later Start and checkpoint operations must use that actual owner, never the original pre-recovery machine operation or a fabricated warm-resume predecessor. Initially the original source checkpoint debt must have an exact typed collection receipt before admitting the ordinary lifecycle.
+
+`CheckpointColdOrigin` is a compact signed-command anchor. It binds the cold operation, generation, target profile, inner cold command hash, outer command preimage hash, complete cold result hash, old source disk owner and exact source cleanup operation/result hash. `ColdMachineCommandSHA256` means the stored outer preimage binding (`Cold.Command.MachineCommandSHA256`); the outer command's delegated SHA256 is already the inner cold command hash. Receipt hashes use the exact JSON struct serialization without a trailing newline. The anchor contains no recursive full receipts and cannot establish collection by itself.
+
+The control plane selects anchors from its accepted immutable receipts. The helper independently resolves the protected target cold-completion and old source-collection records, verifies the entire collected graph and payload absence, and binds the actual owner/profile/generation. Optional anchors on RestartSpec, checkpoint discovery and suspend are included in existing command hashes and grants. Nil fields preserve old wire encoding. A copied or missing anchor, changed receipt, wrong owner/profile, uncollected source, disposed/uncertain cold target or stale authority must fail without allocation. Ordinary restart still requires an honest current stopped receipt.
+
+Required installed sequence: Stop → collect old source → Start with a new operation/assignment and monotonic generation → Suspend/Resume twice → Stop and typed final checkpoint cleanup. Prove disk markers survive, Start produces a new boot, subsequent warm cycles preserve the new process PID/start ticks/boot and advancing RAM counter, duplicate requests do not fork executors, and final payload/resource/namespace/reservation cleanup passes. Direct suspend of a cold owner is allowed only if its authenticated source and collection predicates are equally coherent; it needs separate test evidence.
+
+The intended runtime changes remain pending validation. Marker-only launch uncertainty, old-host-boot recovery, corrupted-RAM disk-only recovery and broader M0–M7 gates are not closed by this increment.
+
+Bounded installed acceptance: run `service-split-0518cbd1461e`, product `6148a20`, passed ordinary Start after old-source collection and two same-RAM checkpoint cycles with normal typed cleanup in 522.331501s. Independent guest/parent preservation and local-fixture cleanup passed; see the [report and evidence](reports/m5-cold-owner-lifecycle-2026-11-15.md). This is not 100-cycle, off-host, corrupted-RAM or full M5 acceptance.

@@ -1,0 +1,70 @@
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/disposal_wins
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins
+--- PASS: TestCheckpointColdDisposalHoldsAndRaces (5.64s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/disposal_wins (3.56s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins (2.08s)
+=== RUN   TestCheckpointColdRecoveryAuthorityAndHolds
+--- PASS: TestCheckpointColdRecoveryAuthorityAndHolds (3.23s)
+=== RUN   TestCheckpointColdOwnerLifecycle
+--- PASS: TestCheckpointColdOwnerLifecycle (5.64s)
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/recovery_wins
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/completed_cold_wins
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/prior_disposal_wins
+--- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces (9.79s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/recovery_wins (4.24s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/completed_cold_wins (2.87s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/prior_disposal_wins (2.68s)
+=== RUN   TestManagedCheckpointSuspendResumeAuthorityAndHolds
+--- PASS: TestManagedCheckpointSuspendResumeAuthorityAndHolds (0.54s)
+=== RUN   TestManagedCheckpointConcurrentAdmissionAndRefresh
+--- PASS: TestManagedCheckpointConcurrentAdmissionAndRefresh (0.80s)
+=== RUN   TestManagedCheckpointRefreshRequiresCurrentAuthority
+--- PASS: TestManagedCheckpointRefreshRequiresCurrentAuthority (0.44s)
+=== RUN   TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold
+--- PASS: TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold (0.50s)
+=== RUN   TestManagedCheckpointTwoCyclesSeedObservationAndStop
+--- PASS: TestManagedCheckpointTwoCyclesSeedObservationAndStop (0.67s)
+=== RUN   TestManagedCheckpointDeliverySkipsExpiredAndPrioritizesCleanup
+--- PASS: TestManagedCheckpointDeliverySkipsExpiredAndPrioritizesCleanup (0.53s)
+=== RUN   TestCheckpointPrelaunchAbortHoldsAndCleanup
+--- PASS: TestCheckpointPrelaunchAbortHoldsAndCleanup (0.89s)
+=== RUN   TestCheckpointPrelaunchClaimWinsAbort
+--- PASS: TestCheckpointPrelaunchClaimWinsAbort (0.62s)
+=== RUN   TestCheckpointRecoveryAuthorityHoldsAndCleanup
+--- PASS: TestCheckpointRecoveryAuthorityHoldsAndCleanup (0.87s)
+=== RUN   TestCheckpointRecoveryExpiredChallengeRefresh
+--- PASS: TestCheckpointRecoveryExpiredChallengeRefresh (0.63s)
+=== RUN   TestCheckpointRecoveryDoesNotReleaseFileHold
+--- PASS: TestCheckpointRecoveryDoesNotReleaseFileHold (0.63s)
+=== RUN   TestCheckpointRecoveryStopRace
+--- PASS: TestCheckpointRecoveryStopRace (0.59s)
+=== RUN   TestRuntimeObservationsMonotonicReplayAndReservations
+--- PASS: TestRuntimeObservationsMonotonicReplayAndReservations (0.38s)
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/inode_only
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/boot
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/helper
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/profile
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/artifacts
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/workspace
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/device
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/historical_unaccepted
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/current_not_ready
+=== RUN   TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/stop_incomplete
+--- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement (4.16s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/inode_only (0.42s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/boot (0.40s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/helper (0.41s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/profile (0.43s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/artifacts (0.42s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/workspace (0.40s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/device (0.40s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/historical_unaccepted (0.41s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/current_not_ready (0.44s)
+    --- PASS: TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement/stop_incomplete (0.42s)
+=== RUN   TestColdRestartIncarnationsComputeAndHistoricalIsolation
+--- PASS: TestColdRestartIncarnationsComputeAndHistoricalIsolation (0.56s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	38.747s

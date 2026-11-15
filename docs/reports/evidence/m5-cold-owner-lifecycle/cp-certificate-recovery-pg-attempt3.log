@@ -1,0 +1,8 @@
+=== RUN   TestCertificateRecoveryExpiredSameNode
+--- PASS: TestCertificateRecoveryExpiredSameNode (0.43s)
+=== RUN   TestCertificateRecoveryConcurrentAndAdminRevocation
+--- PASS: TestCertificateRecoveryConcurrentAndAdminRevocation (0.42s)
+=== RUN   TestCertificateRecoveryExpiryDuringSigningRollsBack
+--- PASS: TestCertificateRecoveryExpiryDuringSigningRollsBack (1.51s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/enrollment	3.708s

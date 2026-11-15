@@ -107,7 +107,8 @@ func (c *Client) flushColdLaunchRecoveryCheckpoint(ctx context.Context, s checkp
 		}
 	}
 	var ack struct {
-		Cold *machines.CheckpointColdOperation `json:"cold_recovery"`
+		Replayed bool                              `json:"replayed"`
+		Cold     *machines.CheckpointColdOperation `json:"cold_recovery"`
 	}
 	if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/cold-launch-recovery-complete", s.ColdLaunchRecoveryResult, &ack); e != nil {
 		return e

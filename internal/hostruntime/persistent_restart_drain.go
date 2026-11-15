@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 )
 
@@ -20,6 +21,20 @@ func VerifyDeletedRestartHistory(ctx context.Context, workspace string) error {
 	lineage, e := readRestartLineage(workspace)
 	if e != nil {
 		return e
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, "checkpoint-deletions")); err == nil {
+		h, e := VerifyCollectedCheckpointHistory(ctx, workspace)
+		if e != nil {
+			return e
+		}
+		for id, p := range lineage.Records {
+			if h.Operations[id].CommandSHA256 != p.Record.Spec.CommandSHA256 || h.Operations[p.Record.Spec.PreviousOperationID].CommandSHA256 != p.Record.Spec.PreviousCommandSHA256 {
+				return ErrRecoveryRequired
+			}
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	read := func(path string, out any) error {
 		if e := ctx.Err(); e != nil {

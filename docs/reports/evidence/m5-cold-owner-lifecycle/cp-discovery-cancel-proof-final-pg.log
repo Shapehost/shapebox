@@ -1,0 +1,4 @@
+=== RUN   TestCheckpointDiscoveryCancellationAuthorityAndHolds
+--- PASS: TestCheckpointDiscoveryCancellationAuthorityAndHolds (0.66s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	2.050s

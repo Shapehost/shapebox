@@ -121,8 +121,9 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e != nil {
 		return empty, false, e
 	}
-	if c.Version == 6 {
-		return empty, false, ErrConflict
+	origin, e := coldOriginForCommand(ctx, tx, c)
+	if e != nil {
+		return empty, false, e
 	}
 	if c.Generation >= 1024 {
 		return empty, false, ErrConflict
@@ -188,7 +189,7 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 		owner = c.OperationID
 	}
 	src := checkpoint.Source{ProjectID: project, MachineID: machine, Generation: c.Generation, AssignmentID: c.AssignmentID, AssignmentEpoch: c.Epoch, NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), SuspendOperationID: op, DiskOwnerOperationID: owner, ArtifactPolicyID: c.Template.ArtifactPolicyID, NetworkMode: c.Template.EffectiveNetworkMode(), ProfileSHA256: profile, RuntimeProfileSHA256: c.Template.EffectiveRuntimeProfile().SHA256(), KernelSHA256: a.Kernel, RootFSSHA256: a.RootFS, DataDiskSHA256: a.DataDisk, InitrdSHA256: a.Initrd, FirecrackerSHA256: a.Firecracker, JailerSHA256: a.Jailer, GuestBootID: boot}
-	d := hostruntime.CheckpointDiscovery{Version: 1, CheckpointID: checkpointID, ChallengeID: challenge, Source: src, Resources: c.Template.EffectiveRuntimeProfile(), IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	d := hostruntime.CheckpointDiscovery{ColdOrigin: origin, Version: 1, CheckpointID: checkpointID, ChallengeID: challenge, Source: src, Resources: c.Template.EffectiveRuntimeProfile(), IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
 	if !d.Valid() {
 		return empty, false, ErrConflict
 	}

@@ -1,0 +1,34 @@
+{
+  "commit": "0706650fbcb93737513c24dc3f4839ffa62b51b5",
+  "checks": [
+    {
+      "command": "go test -race ./internal/nodeclient -run 'TestCanceledDiscovery|TestCheckpoint' -count=1",
+      "result": "passed",
+      "seconds": 30.343,
+      "scope_note": "Before final test-only mutation-journal preservation assertion."
+    },
+    {
+      "command": "go test -race ./internal/nodeclient -run '^TestCanceledDiscovery' -count=1",
+      "result": "passed",
+      "seconds": 1.589,
+      "scope_note": "Final readonly pruning regression including refreshed old challenge, foreign-source refusal and mutation journal preservation."
+    },
+    {
+      "command": "go test -race ./internal/userclient ./cmd/vmctl -run 'TestSnapshotMutationsPreserveRequestAndActionAcrossRestart' -count=1",
+      "result": "passed",
+      "userclient_seconds": 1.524,
+      "vmctl_seconds": 1.386,
+      "scope_note": "vmctl compiled; selector matched no vmctl tests."
+    },
+    {
+      "command": "go vet ./internal/machines ./internal/httpapi ./internal/nodeclient ./internal/userclient ./cmd/vmctl",
+      "result": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    }
+  ],
+  "postgresql_note": "Parent ran real PostgreSQL. Earlier final log machines4.153s/httpapi2.060s preceded refreshed-old-challenge assertion; parent subsequently confirmed final affected-selector pass2.050s including assertion. No independent rerun by this agent.",
+  "installed_acceptance": "pending; prior installed failure retained separately"
+}

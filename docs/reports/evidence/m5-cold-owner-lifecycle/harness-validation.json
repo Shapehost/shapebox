@@ -1,0 +1,21 @@
+{
+  "commit": "7511029",
+  "tests": [
+    {
+      "selector": "test_cold_lifecycle_fixture.py",
+      "count": 4,
+      "seconds": 0.018
+    },
+    {
+      "selector": "test_cold_launch_recovery_fixture.py",
+      "count": 9,
+      "seconds": 0.018
+    },
+    {
+      "selector": "test_cold_disposal_fixture.py",
+      "count": 6,
+      "seconds": 0.018
+    }
+  ],
+  "passed": true
+}

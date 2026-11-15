@@ -73,9 +73,9 @@ func TestCheckpointColdDisposalLostReplyAndWinner(t *testing.T) {
 						http.Error(w, "lost", 503)
 						return
 					}
-					json.NewEncoder(w).Encode(map[string]any{"cold_recovery": machines.CheckpointColdOperation{OperationID: command.OperationID, CheckpointID: q.Abort.Command.Resume.Manifest.CheckpointID, Command: command, DisposalCommand: &disposal, DisposalReceipt: &proof}})
+					json.NewEncoder(w).Encode(map[string]any{"replayed": true, "cold_recovery": machines.CheckpointColdOperation{OperationID: command.OperationID, CheckpointID: q.Abort.Command.Resume.Manifest.CheckpointID, Command: command, DisposalCommand: &disposal, DisposalReceipt: &proof}})
 				case "/v1/nodes/checkpoints/cold-complete":
-					json.NewEncoder(w).Encode(map[string]any{"cold_recovery": machines.CheckpointColdOperation{OperationID: command.OperationID, CheckpointID: q.Abort.Command.Resume.Manifest.CheckpointID, Command: command, Receipt: &result}})
+					json.NewEncoder(w).Encode(map[string]any{"replayed": true, "cold_recovery": machines.CheckpointColdOperation{OperationID: command.OperationID, CheckpointID: q.Abort.Command.Resume.Manifest.CheckpointID, Command: command, Receipt: &result}})
 				case "/v1/nodes/commands/ack":
 					json.NewEncoder(w).Encode(machines.CommandReceipt{OperationID: command.OperationID, AssignmentID: command.AssignmentID, NodeID: command.NodeID, CommandSHA256: command.SHA256(), Scope: "assignment_received", ReceivedAt: time.Now().UTC()})
 				default:

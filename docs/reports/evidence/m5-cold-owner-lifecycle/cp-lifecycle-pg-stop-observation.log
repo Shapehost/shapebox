@@ -1,0 +1,4 @@
+=== RUN   TestCheckpointColdOwnerLifecycle
+--- PASS: TestCheckpointColdOwnerLifecycle (5.68s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	7.086s

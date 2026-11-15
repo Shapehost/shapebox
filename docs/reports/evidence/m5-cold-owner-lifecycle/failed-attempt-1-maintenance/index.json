@@ -1,0 +1,40 @@
+{
+  "scope": "Explicit nonsecret metadata and selected typed receipts only; command logs and private inputs omitted. Independent observation summary transcribes executor evidence. Original failed result remains unchanged in executor archive.",
+  "files": [
+    {
+      "path": "independent-observation-summary.json",
+      "bytes": 493,
+      "sha256": "df0a2b576c50d68a6435a44abe04e00af2ca473db6d6ab8ed1c4027a77d78610"
+    },
+    {
+      "path": "maintenance-certificate-preparation.json",
+      "bytes": 227,
+      "sha256": "ee6a27d2a1e0f8c4cf9e008ba455ccd1b59583864b71aaf9970a654e55b4b2b2"
+    },
+    {
+      "path": "maintenance-certificate-redeemed.json",
+      "bytes": 411,
+      "sha256": "07aec899910480670cda8599cd1968cfef2bee8b3c15cadb0119cdeef3a22b55"
+    },
+    {
+      "path": "maintenance-certificate-ticket-public.json",
+      "bytes": 143,
+      "sha256": "8c6ce07dbdf3794b8c751045fe25f03c87eba9d3b7fdf3319bdb1f7b0feaba9b"
+    },
+    {
+      "path": "maintenance-product-cleanup-selected.json",
+      "bytes": 2282,
+      "sha256": "38acf74b65c82b65a401380cc49cb2d8b0b63e65dd5607637b9c1bd3959b2175"
+    },
+    {
+      "path": "maintenance-teardown.json",
+      "bytes": 388,
+      "sha256": "70636a5fcaa6e1825e9a1a4f832758990ad0787bf15e05958c38ca0731a635ed"
+    },
+    {
+      "path": "runtime-result-origin.json",
+      "bytes": 186,
+      "sha256": "bce3781987c01faae95592a5ce84466d9a672c3a616f05571d08413f17888aeb"
+    }
+  ]
+}

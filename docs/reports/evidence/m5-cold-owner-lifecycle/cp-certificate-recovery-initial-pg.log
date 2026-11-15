@@ -1,0 +1,6 @@
+=== RUN   TestCertificateRecoveryExpiredSameNode
+    certificate_recovery_integration_test.go:25: live identity recovery ERROR: relation "node_certificate_recoveries" does not exist (SQLSTATE 42P01)
+--- FAIL: TestCertificateRecoveryExpiredSameNode (0.43s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/enrollment	1.029s
+FAIL

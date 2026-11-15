@@ -220,3 +220,9 @@ test('uncertain cold launch recovery requires explicit discard acknowledgment an
  a.run("machineRequest=null;machines[0].cold_pending=false;machines[0].desired_state='suspended';machines[0].observed_state='cold_target_recovered';renderMachines()");assert.match(allText(a.get('machine-list')),/dead cold target and its disk changes were recovered and removed/);assert.doesNotMatch(allText(a.get('machine-list')),/without a launch|Idle and wake|current stopped machine/);for(const action of ['start','stop','delete','checkpoint-cold-recover-uncertain'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-delete')"),true);
  const viewer=await machineApp(false);viewer.run("machines=[{id:'m1',cold_pending:true,desired_state:'running',observed_state:'pending'}];renderMachines()");assert.doesNotMatch(allText(viewer.get('machine-list')),/Recover dead uncertain cold launch/);
 });
+
+ test('collected cold owner can restart and later checkpoint cleanup is final',async()=>{
+ const a=await machineApp();a.run("machines=[{id:'m1',cold_recovered:true,cold_source_held:false,checkpoint_held:false,desired_state:'stopped',observed_state:'stopped',runtime_stopped_at:'2026-01-01T00:00:00Z'}];renderMachines()");assert.equal(a.run("machineActionAllowed(machines[0],'start')"),true);
+ a.run("machines[0].checkpoint_held=true;renderMachines()");assert.equal(a.run("machineActionAllowed(machines[0],'delete')"),false);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-delete')"),true);assert.match(allText(a.get('machine-list')),/Delete checkpoint machine/);
+ a.run("globalThis.confirmation='';window.confirm=message=>{confirmation=message;return false;}");await a.run("beginMachine('checkpoint-delete','m1')");assert.match(a.run('confirmation'),/Delete this machine/);assert.doesNotMatch(a.run('confirmation'),/will be preserved/);
+ });

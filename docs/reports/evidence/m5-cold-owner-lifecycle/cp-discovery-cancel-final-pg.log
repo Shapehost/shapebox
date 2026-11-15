@@ -1,0 +1,28 @@
+=== RUN   TestCheckpointDiscoveryCancellationAuthorityAndHolds
+--- PASS: TestCheckpointDiscoveryCancellationAuthorityAndHolds (0.63s)
+=== RUN   TestCheckpointDiscoveryCancellationRaces
+=== RUN   TestCheckpointDiscoveryCancellationRaces/cancel-first
+=== RUN   TestCheckpointDiscoveryCancellationRaces/issue-first
+=== RUN   TestCheckpointDiscoveryCancellationRaces/concurrent
+=== RUN   TestCheckpointDiscoveryCancellationRaces/two-cancel
+--- PASS: TestCheckpointDiscoveryCancellationRaces (1.79s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/cancel-first (0.42s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/issue-first (0.46s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/concurrent (0.45s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/two-cancel (0.46s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	4.153s
+=== RUN   TestCheckpointDiscoveryCancellationHTTPAuthority
+=== RUN   TestCheckpointDiscoveryCancellationHTTPAuthority/anonymous
+=== RUN   TestCheckpointDiscoveryCancellationHTTPAuthority/foreign-origin
+=== RUN   TestCheckpointDiscoveryCancellationHTTPAuthority/csrf
+=== RUN   TestCheckpointDiscoveryCancellationHTTPAuthority/unknown-field
+=== RUN   TestCheckpointDiscoveryCancellationHTTPAuthority/missing-checkpoint
+--- PASS: TestCheckpointDiscoveryCancellationHTTPAuthority (0.66s)
+    --- PASS: TestCheckpointDiscoveryCancellationHTTPAuthority/anonymous (0.00s)
+    --- PASS: TestCheckpointDiscoveryCancellationHTTPAuthority/foreign-origin (0.00s)
+    --- PASS: TestCheckpointDiscoveryCancellationHTTPAuthority/csrf (0.00s)
+    --- PASS: TestCheckpointDiscoveryCancellationHTTPAuthority/unknown-field (0.00s)
+    --- PASS: TestCheckpointDiscoveryCancellationHTTPAuthority/missing-checkpoint (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.060s

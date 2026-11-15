@@ -139,7 +139,7 @@ func (s *Store) Rotate(ctx context.Context, presented *x509.Certificate, key str
 		return Identity{}, ErrUnavailable
 	}
 	var pending bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_rotation_receipts WHERE node_id=$1 AND acknowledged_at IS NULL)", id).Scan(&pending); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_rotation_receipts WHERE node_id=$1 AND acknowledged_at IS NULL AND superseded_at IS NULL)", id).Scan(&pending); err != nil {
 		return Identity{}, err
 	}
 	if pending {

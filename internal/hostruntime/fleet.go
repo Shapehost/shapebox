@@ -535,6 +535,9 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if err = checkpointLifecycleFence(checkpointManager.p.Workspace); err != nil {
 		return zero, err
 	}
+	if err = checkColdOrigin(ctx, checkpointManager.p.Workspace, profileHash(checkpointManager.p), s.ColdOrigin); err != nil {
+		return zero, err
+	}
 	want := fleetEntry{RuntimeProfile: cloneRuntimeProfile(shape), RuntimeProfileSHA256: profileRuntimeHash(shape), RuntimeUID: previous.RuntimeUID, RuntimeGID: previous.RuntimeGID, Version: 1, Owner: previous.Owner, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, NetworkMode: mode, ProfileSHA256: profileHash(f.p)}
 	existing, exists := entries[s.OperationID]
 	if exists && !sameFleetEntry(existing, want) {

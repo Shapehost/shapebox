@@ -88,7 +88,8 @@ func (c *Client) flushColdDisposalCheckpoint(ctx context.Context, s checkpointSt
 		}
 	}
 	var ack struct {
-		Cold *machines.CheckpointColdOperation `json:"cold_recovery"`
+		Replayed bool                              `json:"replayed"`
+		Cold     *machines.CheckpointColdOperation `json:"cold_recovery"`
 	}
 	if e := c.checkpointPost(ctx, "/v1/nodes/checkpoints/cold-disposal-complete", s.ColdDisposalResult, &ack); e != nil {
 		return e

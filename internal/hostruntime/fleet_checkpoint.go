@@ -68,6 +68,9 @@ func (f *PersistentFleet) DiscoverCheckpoint(ctx context.Context, d CheckpointDi
 	if m.session == nil || m.active.State != "running" || m.active.OperationID != d.Source.StartOperationID || m.active.CommandSHA256 != d.Source.StartCommandSHA256 || m.active.GuestBootID != d.Source.GuestBootID || profileHash(m.p) != d.Source.ProfileSHA256 || m.p.RuntimeShape() != d.Resources {
 		return z, ErrProfileConflict
 	}
+	if e = checkColdOrigin(work, m.p.Workspace, profileHash(m.p), d.ColdOrigin); e != nil {
+		return z, e
+	}
 	if _, e = m.session.Inspect(work); e != nil {
 		return z, e
 	}

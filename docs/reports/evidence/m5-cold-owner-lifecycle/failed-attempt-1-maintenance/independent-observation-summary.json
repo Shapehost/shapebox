@@ -1,0 +1,16 @@
+{
+  "source": "root independent post-maintenance inspection",
+  "observed_at": "2026-11-15T07:45:55Z",
+  "owned_paths_absent": true,
+  "network_namespaces_empty": true,
+  "forwarding": 0,
+  "local_store_active": true,
+  "old_quarantine_preserved": true,
+  "parent_containers_unchanged": true,
+  "parent_firewall_unchanged": true,
+  "all_previous_parent_services_running": true,
+  "additional_parent_services": [
+    "claude-sustained-34c378d3.service"
+  ],
+  "exact_service_equality": false
+}

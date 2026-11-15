@@ -1,0 +1,21 @@
+{
+  "source_contract_commit": "4ddd96c",
+  "command": "/Users/cristian/.local/share/mise/installs/go/1.26.9/bin/go test -race ./internal/hostruntime -run ^TestCheckpointColdOrigin -count=1",
+  "working_directory": "/private/tmp/agents-cloud-cold-lifecycle",
+  "exit_code": 0,
+  "package": "github.com/ccycv/agents-cloud/internal/hostruntime",
+  "elapsed_seconds": 3.596,
+  "scope": "shared cold-origin binding and legacy encoding tests",
+  "vet": {
+    "executed": false,
+    "reason": "Not run by coordinator; no vet pass claimed"
+  },
+  "reconstructed_from_observed_tool_output": true,
+  "followup": {
+    "commit": "62a743f",
+    "command": "/Users/cristian/.local/share/mise/installs/go/1.26.9/bin/go test -race ./internal/hostruntime -run ^TestCheckpointColdOrigin -count=1",
+    "exit_code": 0,
+    "elapsed_seconds": 3.64,
+    "scope": "JSON-decoded suspend and discovery anchor structural binding, changed-anchor refusal"
+  }
+}

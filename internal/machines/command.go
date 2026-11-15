@@ -12,6 +12,7 @@ import (
 )
 
 type Command struct {
+	ColdOrigin             *hostruntime.CheckpointColdOrigin          `json:"cold_origin,omitempty"`
 	CheckpointColdRecovery *hostruntime.CheckpointColdRecoveryCommand `json:"checkpoint_cold_recovery,omitempty"`
 	CheckpointResume       *hostruntime.ResumeCommand                 `json:"checkpoint_resume,omitempty"`
 	PublicationRestore     *hostruntime.PublicationRestoreSource      `json:"publication_restore,omitempty"`
@@ -42,6 +43,9 @@ var commandID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var commandHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (c Command) Valid() bool {
+	if c.ColdOrigin != nil && (!c.ColdOrigin.Valid() || (c.Version != 2 && c.Version != 5) || c.DiskOwnerOperationID != c.ColdOrigin.ColdOperationID || c.Generation <= c.ColdOrigin.ColdGeneration) {
+		return false
+	}
 	if c.Version == 6 {
 		return c.validCheckpointColdRecovery()
 	}

@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"os"
 	"path/filepath"
@@ -29,6 +30,10 @@ func TestCollectedCheckpointGracefulShutdownDrain(t *testing.T) {
 				}
 			}
 			resume := result.Command
+			history, err := VerifyCollectedCheckpointHistory(context.Background(), p.Workspace)
+			if err != nil || !history.CheckpointResumed[resume.Identity.OperationID] || history.CheckpointResumed[s.Manifest.Source.StartOperationID] {
+				t.Fatal("incorrect collected terminal provenance", err)
+			}
 			stopped := result.Status
 			ended := resume.IssuedAt.Add(time.Second)
 			stopped.State = "stopped"
@@ -91,6 +96,90 @@ func TestCollectedCheckpointGracefulShutdownDrain(t *testing.T) {
 			}
 			if _, err = os.Stat(filepath.Join(p.Workspace, "persistent", stopped.OperationID+".stopped.json")); !os.IsNotExist(err) {
 				t.Fatal("ordinary stopped journal fabricated", err)
+			}
+		})
+	}
+}
+
+// Compose a real protected cold-origin/collected-source and restart lineage
+// with two terminal checkpoint intervals. This exercises mixed shutdown receipt
+// provenance; runtime identities are fixtures, not guest execution evidence.
+func TestColdRestartCheckpointShutdownProvenance(t *testing.T) {
+	for _, kind := range []string{"valid", "missing-ordinary", "substituted-ordinary", "missing-checkpoint-with-ordinary-decoy"} {
+		t.Run(kind, func(t *testing.T) {
+			p, a := coldOriginManagerFixture(t)
+			restart := coldOriginRestartRecord(t, p, a)
+			h := CheckpointDrainHistory{CheckpointResumed: map[string]bool{}, Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: a.ColdOperationID, ProfileSHA256: profileHash(p)}
+			h.Operations[restart.Spec.OperationID] = CheckpointDrainedOperation{restart.Spec.CommandSHA256, profileHash(p), restart.PreparedAt, restart.PreparedAt.Add(time.Second)}
+			var statuses []PersistentStatus
+			var original PersistentStatus
+			if e := execRead(filepath.Join(p.Workspace, "persistent", a.ColdOperationID+".stopped.json"), &original); e != nil {
+				t.Fatal(e)
+			}
+			statuses = append(statuses, original)
+			for i, id := range []string{strings.Repeat("4", 32), strings.Repeat("5", 32)} {
+				st := observationFixture()
+				st.OperationID = id
+				st.CommandSHA256 = strings.Repeat(string(rune('a'+i)), 64)
+				st.ProfileSHA256 = profileHash(p)
+				st.StartedAt = restart.PreparedAt.Add(time.Duration(2+i*2) * time.Second)
+				end := st.StartedAt.Add(time.Second)
+				st.State = "stopped"
+				st.StoppedAt = &end
+				st.Evidence.CleanupVerified = true
+				h.Operations[id] = CheckpointDrainedOperation{st.CommandSHA256, st.ProfileSHA256, st.StartedAt, end}
+				h.CheckpointResumed[id] = true
+				statuses = append(statuses, st)
+			}
+			if e := addCollectedPredecessors(context.Background(), p.Workspace, checkpointProjection{}, CheckpointCleanupResult{CompletedAt: restart.PreparedAt.Add(10 * time.Second)}, &h); e != nil {
+				t.Fatal(e)
+			}
+			shutdown, _ := checkpointDirectory(p.Workspace, "persistent-shutdown")
+			checkpoints, _ := checkpointDirectory(p.Workspace, "persistent-checkpoints")
+			for i, st := range statuses {
+				q := guestprotocol.ShutdownRequest{Version: 1, StopOperationID: strings.Repeat(string(rune('6'+i)), 32), StartOperationID: st.OperationID, StartCommandSHA256: st.CommandSHA256, GuestBootID: st.GuestBootID, AgentEpoch: strings.Repeat("7", 32)}
+				zero := 0
+				st.Shutdown = &ShutdownEvidence{Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID, StartCommandSHA256: q.StartCommandSHA256, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, RequestSHA256: q.SHA256(), GuestAccepted: true, GuestDrained: true, GuestSynced: true, ProcessExited: true, ExitCode: &zero, Outcome: "guest_shutdown_observed"}
+				intent := ShutdownEvidence{Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID, StartCommandSHA256: q.StartCommandSHA256, GuestBootID: q.GuestBootID}
+				request := intent
+				request.AgentEpoch = q.AgentEpoch
+				request.RequestSHA256 = q.SHA256()
+				for phase, evidence := range map[string]ShutdownEvidence{"intent": intent, "request": request} {
+					if e := writeExclusive(shutdown, st.OperationID+"."+phase+".json", shutdownRecord{Version: 1, Phase: phase, Evidence: evidence}); e != nil {
+						t.Fatal(e)
+					}
+				}
+				terminal := filepath.Join(checkpoints, st.OperationID+".checkpoint-stopped.json")
+				if i == 0 {
+					terminal = filepath.Join(p.Workspace, "persistent", st.OperationID+".stopped.json")
+				}
+				if i == 0 && kind == "substituted-ordinary" {
+					st.CommandSHA256 = strings.Repeat("f", 64)
+				}
+				raw, e := json.Marshal(st)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = os.WriteFile(terminal, raw, 0600); e != nil {
+					t.Fatal(e)
+				}
+				if i == 0 && kind == "missing-ordinary" {
+					if e = os.Remove(terminal); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if i == 1 && kind == "missing-checkpoint-with-ordinary-decoy" {
+					if e = os.Remove(terminal); e != nil {
+						t.Fatal(e)
+					}
+					if e = os.WriteFile(filepath.Join(p.Workspace, "persistent", st.OperationID+".stopped.json"), raw, 0600); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			e := verifyCompletedShutdownHistory(context.Background(), p.Workspace, &h)
+			if (e == nil) != (kind == "valid") {
+				t.Fatalf("%s: %v", kind, e)
 			}
 		})
 	}

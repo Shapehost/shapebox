@@ -33,7 +33,7 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		failure(w, 403, "machine_credentials_required")
 		return
 	}
-	if r.URL.Path == "/v1/node-enrollments/redeem" {
+	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/node-certificate-recoveries/redeem" {
 		if !h.admitLogin() {
 			failure(w, 429, "try_later")
 			return
@@ -45,7 +45,13 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &input) {
 			return
 		}
-		identity, err := h.enrollment.Redeem(r.Context(), input.Token, []byte(input.CSR))
+		var identity enrollment.Identity
+		var err error
+		if r.URL.Path == "/v1/node-certificate-recoveries/redeem" {
+			identity, err = h.enrollment.RedeemCertificateRecovery(r.Context(), input.Token, []byte(input.CSR))
+		} else {
+			identity, err = h.enrollment.Redeem(r.Context(), input.Token, []byte(input.CSR))
+		}
 		if err != nil {
 			nodeError(w, err)
 			return
@@ -300,7 +306,7 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
-	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !(strings.HasPrefix(path, "/v1/nodes/") && strings.HasSuffix(path, "/revoke")) {
+	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
 		return false
 	}
 	if h.enrollment == nil {
@@ -308,6 +314,31 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 		return true
 	}
 	switch {
+	case strings.HasSuffix(path, "/certificate-recovery") && r.Method == http.MethodPost:
+		parts := strings.Split(strings.TrimPrefix(path, "/v1/nodes/"), "/")
+		if len(parts) != 2 || parts[0] == "" {
+			failure(w, 404, "not_found")
+			return true
+		}
+		var input struct {
+			Key   string `json:"key"`
+			Prior string `json:"prior_fingerprint"`
+			CSR   string `json:"csr_sha256"`
+			TTL   int64  `json:"ttl_seconds"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		if input.TTL < 60 || input.TTL > 600 {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		ticket, err := h.enrollment.IssueCertificateRecovery(r.Context(), actor, parts[0], input.Key, input.Prior, input.CSR, time.Duration(input.TTL)*time.Second)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"id": ticket.ID, "node_id": ticket.NodeID, "expires_at": ticket.ExpiresAt, "token": ticket.Token, "token_available": ticket.Token != ""})
 	case path == "/v1/node-enrollments" && r.Method == http.MethodPost:
 		var input struct {
 			Pool       string `json:"pool"`

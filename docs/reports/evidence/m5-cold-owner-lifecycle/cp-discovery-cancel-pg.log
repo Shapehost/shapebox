@@ -1,0 +1,14 @@
+=== RUN   TestCheckpointDiscoveryCancellationAuthorityAndHolds
+--- PASS: TestCheckpointDiscoveryCancellationAuthorityAndHolds (0.56s)
+=== RUN   TestCheckpointDiscoveryCancellationRaces
+=== RUN   TestCheckpointDiscoveryCancellationRaces/cancel-first
+=== RUN   TestCheckpointDiscoveryCancellationRaces/issue-first
+=== RUN   TestCheckpointDiscoveryCancellationRaces/concurrent
+=== RUN   TestCheckpointDiscoveryCancellationRaces/two-cancel
+--- PASS: TestCheckpointDiscoveryCancellationRaces (1.76s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/cancel-first (0.47s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/issue-first (0.43s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/concurrent (0.43s)
+    --- PASS: TestCheckpointDiscoveryCancellationRaces/two-cancel (0.44s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	3.713s

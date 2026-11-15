@@ -1,0 +1,51 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestCheckpointDiscoveryCancellationHTTPAuthority(t *testing.T) {
+	f, _, _ := terminalRunningFixture(t)
+	path := "/v1/projects/" + f.project + "/checkpoints/" + strings.Repeat("a", 32) + "/cancel"
+	for _, tc := range []struct {
+		name, origin, csrf, body string
+		cookie                   bool
+		want                     int
+	}{
+		{"anonymous", f.server.URL, auth.CSRF(f.token), `{"key":"dispose"}`, false, 401},
+		{"foreign-origin", "https://foreign.example", auth.CSRF(f.token), `{"key":"dispose"}`, true, 403},
+		{"csrf", f.server.URL, "wrong", `{"key":"dispose"}`, true, 403},
+		{"unknown-field", f.server.URL, auth.CSRF(f.token), `{"key":"dispose","force":true}`, true, 400},
+		{"missing-checkpoint", f.server.URL, auth.CSRF(f.token), `{"key":"dispose"}`, true, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, e := http.NewRequest("POST", f.server.URL+path, strings.NewReader(tc.body))
+			if e != nil {
+				t.Fatal(e)
+			}
+			r.Header.Set("Origin", tc.origin)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-CSRF-Token", tc.csrf)
+			if tc.cookie {
+				r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+			}
+			response, e := http.DefaultClient.Do(r)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != tc.want {
+				t.Fatalf("status %d want %d", response.StatusCode, tc.want)
+			}
+		})
+	}
+	var count int
+	if e := f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM operations WHERE action='machine.checkpoint.cancel'`).Scan(&count); e != nil || count != 0 {
+		t.Fatal("denied request mutated authority", count, e)
+	}
+}

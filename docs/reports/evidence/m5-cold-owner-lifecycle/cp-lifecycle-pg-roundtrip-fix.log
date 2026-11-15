@@ -1,0 +1,6 @@
+=== RUN   TestCheckpointColdOwnerLifecycle
+    checkpoint_cold_integration_test.go:171: ERROR: new row for relation "machine_checkpoint_cold_recoveries" violates check constraint "machine_checkpoint_cold_recoveries_check" (SQLSTATE 23514)
+--- FAIL: TestCheckpointColdOwnerLifecycle (3.11s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/machines	3.505s
+FAIL

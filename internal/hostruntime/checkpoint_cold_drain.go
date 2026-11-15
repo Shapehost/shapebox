@@ -87,6 +87,30 @@ func VerifyDeletedCheckpointColdHistory(ctx context.Context, workspace string) e
 	if g.coldClaims[id].SHA256() != c.SHA256() || snapshotHash(g.coldCompleted[id]) != snapshotHash(r) {
 		return ErrRecoveryRequired
 	}
+	if _, err := os.Lstat(filepath.Join(workspace, "checkpoint-deletions")); err == nil {
+		h, err := VerifyCollectedCheckpointHistory(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		if h.Operations[c.Identity.OperationID].CommandSHA256 != c.SHA256() {
+			return ErrRecoveryRequired
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	lineage, err := readRestartLineage(workspace)
+	if err != nil {
+		return err
+	}
+	if len(lineage.Records) > 0 {
+		for _, p := range lineage.Records {
+			if p.Record.Spec.ColdOrigin == nil || p.Record.Spec.ColdOrigin.ColdResultSHA256 != snapshotHash(r) {
+				return ErrRecoveryRequired
+			}
+		}
+		return VerifyDeletedRestartHistory(ctx, workspace)
+	}
 	var deleted DeleteReceipt
 	if e = execRead(filepath.Join(workspace, "persistent-deletions", c.Identity.OperationID+".receipt.json"), &deleted); e != nil {
 		return e

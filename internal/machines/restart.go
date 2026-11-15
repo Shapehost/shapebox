@@ -83,6 +83,13 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if !ready {
 		return empty, false, ErrConflict
 	}
+	var checkpointsHeld bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=$1 AND r.released_at IS NULL)`, m.ID).Scan(&checkpointsHeld); e != nil {
+		return empty, false, e
+	}
+	if checkpointsHeld {
+		return empty, false, ErrConflict
+	}
 	old, e := loadCommand(ctx, tx, node, m.CurrentOperationID)
 	if e != nil {
 		return empty, false, e
@@ -130,10 +137,14 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if e != nil {
 		return empty, false, e
 	}
-	command := old
-	if command.Version == 6 {
-		return empty, false, ErrConflict
+	origin, e := coldOriginForCommand(ctx, tx, old)
+	if e != nil {
+		return empty, false, e
 	}
+	command := old
+	command.ColdOrigin = origin
+	command.CheckpointColdRecovery = nil
+	command.CheckpointResume = nil
 	command.Version = 2
 	command.Action = "machine.start"
 	command.OperationID = operation
@@ -142,7 +153,10 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	command.NodeGeneration = generation
 	command.PreviousOperationID = old.OperationID
 	command.PreviousCommandSHA256 = old.SHA256()
-	command.DiskOwnerOperationID = m.OperationID
+	command.DiskOwnerOperationID = old.DiskOwnerOperationID
+	if command.DiskOwnerOperationID == "" {
+		command.DiskOwnerOperationID = old.OperationID
+	}
 	if !command.Valid() {
 		return empty, false, ErrConflict
 	}

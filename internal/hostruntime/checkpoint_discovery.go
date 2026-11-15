@@ -10,13 +10,14 @@ import (
 // CheckpointDiscovery requests current helper-observed compatibility. Source
 // profile and boot are already accepted control-plane observations, not tenant input.
 type CheckpointDiscovery struct {
-	Version      int                  `json:"version"`
-	CheckpointID string               `json:"checkpoint_id"`
-	ChallengeID  string               `json:"challenge_id"`
-	Source       checkpoint.Source    `json:"source"`
-	Resources    runtimeprofile.Shape `json:"resources"`
-	IssuedAt     time.Time            `json:"issued_at"`
-	ExpiresAt    time.Time            `json:"expires_at"`
+	ColdOrigin   *CheckpointColdOrigin `json:"cold_origin,omitempty"`
+	Version      int                   `json:"version"`
+	CheckpointID string                `json:"checkpoint_id"`
+	ChallengeID  string                `json:"challenge_id"`
+	Source       checkpoint.Source     `json:"source"`
+	Resources    runtimeprofile.Shape  `json:"resources"`
+	IssuedAt     time.Time             `json:"issued_at"`
+	ExpiresAt    time.Time             `json:"expires_at"`
 }
 
 func (d CheckpointDiscovery) Valid() bool {
@@ -25,7 +26,7 @@ func (d CheckpointDiscovery) Valid() bool {
 	if s.SuspendCommandSHA256 == s.StartCommandSHA256 {
 		s.SuspendCommandSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	}
-	return d.Version == 1 && operationPattern.MatchString(d.CheckpointID) && operationPattern.MatchString(d.ChallengeID) && d.Source.SuspendCommandSHA256 == "" && s.Valid() && d.Resources.Valid() && d.Resources.SHA256() == s.RuntimeProfileSHA256 && checkpointTime(d.IssuedAt) && checkpointTime(d.ExpiresAt) && d.ExpiresAt.After(d.IssuedAt) && d.ExpiresAt.Sub(d.IssuedAt) <= 60*time.Second
+	return (d.ColdOrigin == nil || (d.ColdOrigin.Valid() && s.DiskOwnerOperationID == d.ColdOrigin.ColdOperationID && s.Generation >= d.ColdOrigin.ColdGeneration && s.ProfileSHA256 == d.ColdOrigin.TargetProfileSHA256)) && d.Version == 1 && operationPattern.MatchString(d.CheckpointID) && operationPattern.MatchString(d.ChallengeID) && d.Source.SuspendCommandSHA256 == "" && s.Valid() && d.Resources.Valid() && d.Resources.SHA256() == s.RuntimeProfileSHA256 && checkpointTime(d.IssuedAt) && checkpointTime(d.ExpiresAt) && d.ExpiresAt.After(d.IssuedAt) && d.ExpiresAt.Sub(d.IssuedAt) <= 60*time.Second
 }
 func (d CheckpointDiscovery) SHA256() string {
 	if !d.Valid() {

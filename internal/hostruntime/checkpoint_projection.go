@@ -130,6 +130,9 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			if decode(raw, &c) != nil || !c.Valid() || name != c.Source.SuspendOperationID+".suspend-intent.json" || c.Source.ProfileSHA256 != profile || c.Resources != shape {
 				return g, ErrRecoveryRequired
 			}
+			if err = checkColdOrigin(ctx, workspace, profile, c.ColdOrigin); err != nil {
+				return g, err
+			}
 			g.suspends[c.Source.SuspendOperationID] = c
 		case strings.HasSuffix(name, ".suspended.json"):
 			var r SuspendResult
