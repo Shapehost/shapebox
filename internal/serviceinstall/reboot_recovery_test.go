@@ -52,9 +52,12 @@ func TestRebootRecoveryInstallRequiresExplicitPinnedBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 	var generated struct {
-		Recovery *RebootRecoveryConfig `json:"reboot_recovery"`
+		Recovery *struct {
+			StateDirectory string                     `json:"state_directory"`
+			Identity       hostruntime.ObjectIdentity `json:"state_directory_identity"`
+		} `json:"reboot_recovery"`
 	}
-	if e = json.Unmarshal(raw, &generated); e != nil || generated.Recovery == nil || generated.Recovery.StateDirectory != "/var/lib/recovery" {
+	if e = json.Unmarshal(raw, &generated); e != nil || generated.Recovery == nil || generated.Recovery.StateDirectory != "/var/lib/recovery" || generated.Recovery.Identity != (hostruntime.ObjectIdentity{Device: 1, Inode: 2}) {
 		t.Fatal("missing explicit generated policy", e)
 	}
 }

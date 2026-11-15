@@ -55,7 +55,11 @@ func rebootCrashFixture(t *testing.T) rebootCrashInput {
 	if e = os.Mkdir(state, 0700); e != nil {
 		t.Fatal(e)
 	}
-	policy := RebootRecoveryPolicy{StateDirectory: state, NodeID: q.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{q.Root.AllowedParent.Path}}
+	identity, e := RecoveryRegistryIdentity(state)
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := RebootRecoveryPolicy{StateDirectory: state, StateDirectoryIdentity: identity, NodeID: q.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{q.Root.AllowedParent.Path}}
 	input := RebootRetirementExecution{Command: c, Graph: g, Grant: grant}
 	return rebootCrashInput{policy, input, observation}
 }
@@ -127,7 +131,7 @@ func TestRebootRetirementCrashReplayAtJournalBoundaries(t *testing.T) {
 				if e != nil || graph.SHA256() != input.Execution.Graph.SHA256() {
 					t.Fatal("retained root changed", e)
 				}
-				if e = recoveryAdmissionFence(WithRecoveryState(q.FleetProfile, input.Policy.StateDirectory)); e == nil {
+				if e = recoveryAdmissionFence(WithRecoveryState(q.FleetProfile, input.Policy.StateDirectory, input.Policy.StateDirectoryIdentity)); e == nil {
 					t.Fatal("crash reopened ordinary admission")
 				}
 			})
@@ -158,5 +162,29 @@ func TestRebootRetirementMissingRootFenceRefusesNonemptyRegistry(t *testing.T) {
 	raw, e := os.ReadFile(filepath.Join(dir, "unidentified"))
 	if e != nil || string(raw) != "retained" {
 		t.Fatal("unknown contents changed", e)
+	}
+}
+
+func TestRebootRetirementRegistryReplacementCannotReopenAdmission(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned registry requires root")
+	}
+	input := rebootCrashFixture(t)
+	profile := WithRecoveryState(input.Execution.Graph.FleetProfile, input.Policy.StateDirectory, input.Policy.StateDirectoryIdentity)
+	if e := recoveryAdmissionFence(profile); e != nil {
+		t.Fatal("empty original registry refused", e)
+	}
+	if e := os.Rename(input.Policy.StateDirectory, input.Policy.StateDirectory+".retained"); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(input.Policy.StateDirectory, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := recoveryAdmissionFence(profile); e == nil {
+		t.Fatal("replacement registry reopened admission")
+	}
+	observe := func(context.Context) (GenerationObservation, error) { return input.Observation, nil }
+	if _, e := RetireRegisteredRoot(context.Background(), input.Policy, input.Execution, observe); e == nil {
+		t.Fatal("replacement registry accepted retirement")
 	}
 }

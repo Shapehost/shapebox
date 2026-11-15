@@ -24,7 +24,7 @@ func TestRebootRetirementPolicyCannotEnlargeRootAuthority(t *testing.T) {
 		t.Fatal(e)
 	}
 	current := GenerationObservation{Version: 1, Scope: "generation_observation", Generation: command.Registration.CurrentGeneration, SHA256: command.Registration.CurrentGenerationSHA256}
-	policy := RebootRecoveryPolicy{StateDirectory: "/var/lib/agents-cloud-recovery", NodeID: command.Registration.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{command.Registration.Root.AllowedParent.Path}}
+	policy := RebootRecoveryPolicy{StateDirectory: "/var/lib/agents-cloud-recovery", StateDirectoryIdentity: ObjectIdentity{1, 2}, NodeID: command.Registration.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{command.Registration.Root.AllowedParent.Path}}
 	if e = policy.authorize(command, graph, grant, current, now); e != nil {
 		t.Fatal(e)
 	}

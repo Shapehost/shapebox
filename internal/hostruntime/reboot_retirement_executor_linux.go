@@ -89,7 +89,7 @@ func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPo
 	state := os.NewFile(uintptr(statefd), p.StateDirectory)
 	defer state.Close()
 	stateIdentity, st, e := ownershipObjectFD(statefd)
-	if e != nil || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
+	if e != nil || stateIdentity != p.StateDirectoryIdentity || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
 		return result, ErrRecoveryRequired
 	}
 	if unix.Flock(statefd, unix.LOCK_EX|unix.LOCK_NB) != nil {
@@ -384,4 +384,42 @@ func writeRebootJournalWithHook(dirfd int, name string, value any, hook func(str
 	}
 	reached("directory_synced")
 	return nil
+}
+
+// RecoveryRegistryIdentity pins the root-private directory configured by the
+// administrator. Persist this identity in config to refuse path replacement
+// across helper restarts as well as between requests.
+func RecoveryRegistryIdentity(path string) (ObjectIdentity, error) {
+	fd, e := openOwnershipPath(path, unix.O_RDONLY|unix.O_DIRECTORY)
+	if e != nil {
+		return ObjectIdentity{}, e
+	}
+	defer unix.Close(fd)
+	identity, st, e := ownershipObjectFD(fd)
+	if e != nil || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
+		return ObjectIdentity{}, ErrRecoveryRequired
+	}
+	return identity, nil
+}
+
+func recoveryRegistryHasFence(path string, expected ObjectIdentity, key string) (bool, error) {
+	fd, e := openOwnershipPath(path, unix.O_RDONLY|unix.O_DIRECTORY)
+	if e != nil {
+		return false, e
+	}
+	defer unix.Close(fd)
+	identity, st, e := ownershipObjectFD(fd)
+	if e != nil || identity != expected || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
+		return false, ErrRecoveryRequired
+	}
+	var entry unix.Stat_t
+	e = unix.Fstatat(fd, key, &entry, unix.AT_SYMLINK_NOFOLLOW)
+	if e != nil && !os.IsNotExist(e) {
+		return false, e
+	}
+	named, namedErr := RecoveryRegistryIdentity(path)
+	if namedErr != nil || named != expected {
+		return false, ErrRecoveryRequired
+	}
+	return e == nil, nil
 }

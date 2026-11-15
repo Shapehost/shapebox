@@ -13,8 +13,9 @@ import (
 )
 
 type RebootRecoveryConfig struct {
-	StateDirectory string   `json:"state_directory"`
-	AllowedParents []string `json:"allowed_parents"`
+	StateDirectoryIdentity hostruntime.ObjectIdentity `json:"state_directory_identity"`
+	StateDirectory         string                     `json:"state_directory"`
+	AllowedParents         []string                   `json:"allowed_parents"`
 }
 
 type Config struct {
@@ -60,6 +61,10 @@ func validateConfig(c Config) error {
 		info, e := os.Stat(c.RebootRecovery.StateDirectory)
 		if e != nil || info.Mode().Perm() != 0700 {
 			return errors.New("reboot state must be private")
+		}
+		identity, e := hostruntime.RecoveryRegistryIdentity(c.RebootRecovery.StateDirectory)
+		if e != nil || !c.RebootRecovery.StateDirectoryIdentity.Valid() || identity != c.RebootRecovery.StateDirectoryIdentity {
+			return errors.New("recovery registry identity changed")
 		}
 		seen := map[string]bool{}
 		for _, parent := range c.RebootRecovery.AllowedParents {
