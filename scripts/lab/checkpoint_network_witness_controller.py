@@ -4,7 +4,7 @@
 Run an explicit operator command after the read-only witness sampler is ready.
 A timed-out command is retained for operator recovery, never silently killed.
 """
-from checkpoint_network_cycle_count import validate_cycle_count,run_budgets,MAX_WITNESS_SAMPLE_BYTES,MAX_WITNESS_SAMPLE_ROWS
+from checkpoint_network_cycle_count import validate_cycle_count,run_budgets,MAX_WITNESS_SAMPLE_BYTES,MAX_WITNESS_SAMPLE_ROWS,MAX_NETWORK_REQUESTS
 import argparse
 import contextlib
 import tempfile
@@ -161,7 +161,7 @@ def first_sample(path, sampler, run_id, timeout=20):
         with open(path, 'rb') as stream: raw = stream.read(4097)
         if b'\n' in raw:
             item = document(raw.split(b'\n', 1)[0], 4096)
-            require(item.get('version') == 1 and item.get('run_id') == run_id, 'Foreign first witness sample')
+            require(item.get('version') == 1 and item.get('run_id') == run_id and type(item.get('max_sequence')) is int and item['max_sequence']==MAX_NETWORK_REQUESTS, 'Foreign first witness sample or endpoint sequence cap')
             return
         time.sleep(.1)
     raise ValueError('Witness sampler readiness timed out')

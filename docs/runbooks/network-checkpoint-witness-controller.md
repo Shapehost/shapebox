@@ -149,7 +149,7 @@ that is failed acceptance with an exact retained live handle, never permission t
 restart an ongoing workload or claim the remaining cycles passed.
 
 At ten samples per second, the maximum40,320-second sampler produces at most
-403,201 rows. Its128 MiB byte bound covers approximately88.7 MB of maximal current
+403,201 rows. Its128 MiB byte bound covers approximately99 MB of maximal current
 rows; parsing is controller-local and bounded. The client keeps its250 ms workload
 interval, with the reviewed200,000-exchange and128 MiB-per-ledger limits. Both
 client and endpoint binaries, all Python readers, source pins and a fresh endpoint
@@ -165,3 +165,9 @@ do not run this follow-up launcher against it, even with `--cycles 2`. The later
 module and matching local controller/launcher, even if Go binaries and candidate
 image are unchanged. This change belongs in a separately reviewed PR stacked on
 PR #128; it does not replace the selected two-cycle evidence.
+
+The controller now requires the trusted witness sampler to report the fresh
+endpoint journal's exact `max_sequence: 200000` before starting the lab command,
+and revalidates that cap in every accepted sample. A prior100,000-cap endpoint
+fails preflight; do not mutate its bound journal. Preserve it and provision the
+new reviewed endpoint run/config with matching binary and manifest evidence.

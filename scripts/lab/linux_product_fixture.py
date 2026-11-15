@@ -131,6 +131,8 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
     if checkpoint_network_config is not None:
         from checkpoint_network_cycle_count import run_budgets
         deadline=time.monotonic()+run_budgets(reliability_cycles)['fixture']
+        from checkpoint_retirement_admission import request_adapter
+        request=request_adapter(request,deadline=deadline-15,progress=progress.setdefault('retirement_admission',{}))
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -387,7 +389,11 @@ def run(*, checkpoint_network_config=None, work, fixture, provenance, request, c
                 from prelaunch_refusal_fixture import run as run_prelaunch
                 run_prelaunch(work=work,execute=execute,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress.setdefault('prelaunch_refusal',{}),cold_recovery=cold,fault_factory=getattr(cold, 'fault_factory', None))
             else:
-                run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
+                admission_retry=None
+                if checkpoint_network_config is not None:
+                    from checkpoint_retirement_admission import retry_cli
+                    admission_retry=lambda invoke,action: retry_cli(invoke,action=action,deadline=deadline-65,progress=progress.setdefault('retirement_admission',{}))
+                run_managed_checkpoint(admission_retry=admission_retry,execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
         finally:
             if (preview_idle or checkpoint_file_io) and cycle_strategy is not None:
                 cycle_strategy.cleanup()

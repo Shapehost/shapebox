@@ -139,3 +139,14 @@ another execution; helper reclamation alone is not treated as CP/node collection
 Capacity counts are included with the helper budget progress evidence. Waiting is
 bounded by the original run deadline with the CLI's125-second allowance reserved.
 Exhaustion retains the run's failure evidence; no execution is restarted.
+
+Lifecycle admission can race background retirement after a capacity observation.
+The network harness therefore retries only the explicit product response
+`exec_retirement_pending` with `admission_status: not_admitted` and
+`retryable: true`. HTTP requires status409; CLI requires exit75, empty stdout and
+one exact JSON stderr envelope. It preserves the same request name/body and the
+original deadline. Generic conflicts, transport failures, partial output and all
+guest exec failures remain failures, with no automatic execution retry. The
+matching product diagnostic must establish transaction rollback before emitting
+this envelope. This is admission coordination, not replaying an uncertain guest
+command.

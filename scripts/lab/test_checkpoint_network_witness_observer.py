@@ -8,7 +8,7 @@ class WitnessGateTests(unittest.TestCase):
         base=datetime.datetime(2026,11,15,tzinfo=datetime.timezone.utc)
         stamp=lambda value:(base+datetime.timedelta(seconds=value)).isoformat()
         gate=dict(operation_id='b'*32,run_id='a'*32,helper_detached=True,local_gate_verified=True,held_start_utc=stamp(1),held_end_utc=stamp(3),released_utc=stamp(3.1))
-        rows=[dict(version=1,run_id='a'*32,sequence=7 if i<=31 else 8,observed_utc=stamp(i/10),monotonic_ns=i*100000000+1) for i in range(40)]
+        rows=[dict(version=1,run_id='a'*32,max_sequence=200000,sequence=7 if i<=31 else 8,observed_utc=stamp(i/10),monotonic_ns=i*100000000+1) for i in range(40)]
         return gate,rows
     def test_covered_hold_and_progress(self):
         gate,rows=self.fixture()

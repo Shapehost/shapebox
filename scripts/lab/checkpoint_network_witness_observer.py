@@ -32,8 +32,9 @@ while time.monotonic()<end:
  st=lock.lstat()
  assert identity==(st.st_dev,st.st_ino) and value['version']==1 and value['run_id']==run
  assert (value['lock_device'],value['lock_inode'])==identity
+ assert type(value['max_sequence']) is int and value['max_sequence']==200000
  assert type(value['sequence']) is int and 0<=value['sequence']<=200000
- print(json.dumps(dict(version=1,run_id=run,sequence=value['sequence'],committed_at=value['committed_at'],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),monotonic_ns=time.monotonic_ns())),flush=True)
+ print(json.dumps(dict(version=1,run_id=run,max_sequence=value['max_sequence'],sequence=value['sequence'],committed_at=value['committed_at'],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),monotonic_ns=time.monotonic_ns())),flush=True)
  time.sleep(.1)
 '''
 
@@ -100,7 +101,7 @@ def validate_gate(samples, gate, *, run_id, operation_id, witness_offset, lab_of
     previous = None
     first = None
     for sample in samples:
-        require(sample.get('version') == 1 and sample.get('run_id') == run_id, 'Foreign witness sample')
+        require(sample.get('version') == 1 and sample.get('run_id') == run_id and type(sample.get('max_sequence')) is int and sample['max_sequence']==MAX_NETWORK_REQUESTS, 'Foreign witness sample or endpoint sequence cap')
         stamp = utc(sample['observed_utc'])
         seq, mono = sample['sequence'], sample['monotonic_ns']
         require(type(seq) is int and 0 <= seq <= MAX_NETWORK_REQUESTS and type(mono) is int and mono > 0,
