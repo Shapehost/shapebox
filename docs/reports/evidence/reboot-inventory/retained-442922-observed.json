@@ -1,0 +1,17 @@
+{
+  "observed_at": "2026-11-15T18:21:28.925659+00:00",
+  "source_commit": "de415d3",
+  "diagnostic_binary_sha256": "278077f906826e30a326462f29c0b888db337851652b81bf7543c854b44b2350",
+  "exit_code": 0,
+  "stdout_sha256": "a13ab44b7a9dc70445cb102f17f4de706eed144182b6475afe22cb7f9ec50f57",
+  "result": {
+    "version": 1,
+    "scope": "read_only_inventory_diagnostic",
+    "status": "observed",
+    "request_sha256": "e2eac8d478f3308362641d98a732c81753f9dd0759a7afd0568d98edc6201e28",
+    "graph_sha256": "9717c38622325a84e4c7a6864b2e9abb9d171aba91dcc8955800aa97640d0e0f",
+    "nodes": 1234,
+    "owners": 2
+  },
+  "scope": "Read-only inspection; no retirement or resource release"
+}
