@@ -22,9 +22,9 @@ class NetworkFixtureTests(unittest.TestCase):
         message = dict(Domain='agents-cloud-lab-network-response-v1', RequestSHA256=hashlib.sha256(canonical(identity)).hexdigest(),
                        Version=1, RunID=run_id, Sequence=seq, Bytes=size, PayloadSHA256=req_sha,
                        ResponseSHA256=body_sha, CommittedAt='2026-11-15T12:00:00.123Z')
-        receipt = dict(Version=1, RunID=run_id, Sequence=seq, PayloadSHA256=req_sha,
-                       Response=base64.b64encode(body).decode(), ResponseSHA256=body_sha,
-                       CommittedAt=message['CommittedAt'], MAC=hmac.new(key, canonical(message), hashlib.sha256).hexdigest())
+        receipt = dict(version=1, run_id=run_id, sequence=seq, payload_sha256=req_sha,
+                       response=base64.b64encode(body).decode(), response_sha256=body_sha,
+                       committed_at=message['CommittedAt'], mac=hmac.new(key, canonical(message), hashlib.sha256).hexdigest())
         p = dict(version=1, run_id=run_id, endpoint='http://8.8.8.8/v1/exchange', pinned_ipv4='8.8.8.8',
                  local_contract_only=False, different_filesystems=True, sequence=seq, payload_bytes=size,
                  verified_request_payload_bytes=seq * size, verified_response_payload_bytes=seq * size,
@@ -35,7 +35,7 @@ class NetworkFixtureTests(unittest.TestCase):
         p, args = self.fixture()
         result = validate_progress(p, **args)
         self.assertEqual(result['sequence'], 5)
-        self.assertNotIn('Response', result)
+        self.assertNotIn('response', result)
         self.assertNotIn('secret', result)
 
     def test_corruption_scope_and_counter_refusals(self):
@@ -44,8 +44,8 @@ class NetworkFixtureTests(unittest.TestCase):
                              ('verified_response_payload_bytes', 1), ('acknowledged_bytes_per_ledger', 129 << 20)]:
             p, args = self.fixture(); p[field] = value
             with self.assertRaises(RuntimeError): validate_progress(p, **args)
-        for field, value in [('MAC', '0' * 64), ('PayloadSHA256', '0' * 64), ('Response', ''),
-                             ('RunID', 'b' * 32), ('CommittedAt', '2026-11-15T12:00:00+02:00')]:
+        for field, value in [('mac', '0' * 64), ('payload_sha256', '0' * 64), ('response', ''),
+                             ('run_id', 'b' * 32), ('committed_at', '2026-11-15T12:00:00+02:00')]:
             p, args = self.fixture(); p['receipt'][field] = value
             with self.assertRaises(RuntimeError): validate_progress(p, **args)
         p, args = self.fixture(); args['secret'] = b'0' * 32
