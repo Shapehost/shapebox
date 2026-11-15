@@ -63,7 +63,19 @@ def measure_clock(call, attempts=3):
     return result
 
 
-def validate_gate(samples, gate, *, run_id, witness_offset, lab_offset):
+def stable_clock_bounds(before, after):
+    for bounds in (before, after):
+        if len(bounds)!=2 or not all(isinstance(x,(int,float)) and math.isfinite(x) for x in bounds) or not 0<=bounds[1]-bounds[0]<=.5:
+            raise ValueError('Invalid before/after clock bounds')
+    if max(before[0],after[0])>min(before[1],after[1]):
+        raise ValueError('Clock bounds do not overlap')
+    result=min(before[0],after[0]),max(before[1],after[1])
+    if result[1]-result[0]>.5:
+        raise ValueError('Clock uncertainty grew beyond gate budget')
+    return result
+
+
+def validate_gate(samples, gate, *, run_id, operation_id, witness_offset, lab_offset):
     """Offsets bound each remote clock minus controller clock, from RTT probes.
 
     Only samples whose entire uncertainty interval lies inside the held interval
@@ -74,6 +86,8 @@ def validate_gate(samples, gate, *, run_id, witness_offset, lab_offset):
         if not ok:
             raise ValueError(message)
     require(re.fullmatch('[0-9a-f]{32}', run_id) is not None, 'Invalid witness run')
+    require(re.fullmatch('[0-9a-f]{32}', operation_id) is not None and gate.get('operation_id') == operation_id and
+            gate.get('local_gate_verified') is True, 'Missing exact local gate proof')
     for bounds in (witness_offset, lab_offset):
         require(len(bounds) == 2 and bounds[0] <= bounds[1] and bounds[1]-bounds[0] <= .5,
                 'Clock uncertainty exceeds gate budget')
@@ -82,6 +96,7 @@ def validate_gate(samples, gate, *, run_id, witness_offset, lab_offset):
     inner_start, inner_end = start-lab_offset[0], end-lab_offset[1]
     inside, after = [], []
     previous = None
+    first = None
     for sample in samples:
         require(sample.get('version') == 1 and sample.get('run_id') == run_id, 'Foreign witness sample')
         stamp = utc(sample['observed_utc'])
@@ -91,6 +106,9 @@ def validate_gate(samples, gate, *, run_id, witness_offset, lab_offset):
         if previous:
             require(mono > previous[0] and stamp >= previous[1] and seq >= previous[2], 'Witness observation regressed')
             require(abs((stamp-previous[1])-(mono-previous[0])/1e9) <= .05, 'Witness clock jumped')
+        if first is None:
+            first = mono, stamp
+        require(abs((stamp-first[1])-(mono-first[0])/1e9) <= .05, 'Witness clock drift exceeded budget')
         previous = mono, stamp, seq
         low, high = stamp-witness_offset[1], stamp-witness_offset[0]
         if low >= inner_start and high <= inner_end:
