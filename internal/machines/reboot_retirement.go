@@ -183,10 +183,8 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	if e != nil {
 		return empty, e
 	}
-	a, _ := json.Marshal(closure)
-	b, _ := json.Marshal(original)
-	if !bytes.Equal(a, b) {
-		return empty, ErrConflict
+	if e = validateRebootClosureProgress(ctx, tx, in, original, closure); e != nil {
+		return empty, e
 	}
 	var reservation RebootReservationBinding
 	for _, v := range closure.Reservations {

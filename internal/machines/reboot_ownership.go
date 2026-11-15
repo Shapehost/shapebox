@@ -188,3 +188,48 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	sort.Slice(closure.Reservations, func(i, j int) bool { return closure.Reservations[i].MachineID < closure.Reservations[j].MachineID })
 	return closure, nil
 }
+
+// validateRebootClosureProgress allows only receipt-proven compute retirement
+// within this registration. A root can own multiple machines; retiring one must
+// not invalidate the original closure for the next, or bless unrelated changes.
+func validateRebootClosureProgress(ctx context.Context, tx *sql.Tx, in RebootRegistration, original, current RebootOwnershipClosure) error {
+	if original.Version != current.Version || original.GraphSHA256 != current.GraphSHA256 || original.OldGenerationSHA256 != current.OldGenerationSHA256 || len(original.Reservations) != len(current.Reservations) {
+		return ErrConflict
+	}
+	for i, before := range original.Reservations {
+		after := current.Reservations[i]
+		if before == after {
+			continue
+		}
+		if before.ComputeReleased || !after.ComputeReleased {
+			return ErrConflict
+		}
+		after.ComputeReleased = false
+		if before != after {
+			return ErrConflict
+		}
+		var commandRaw, fenceRaw, resultRaw, receiptRaw []byte
+		e := tx.QueryRowContext(ctx, `SELECT t.command,t.fence,t.result,r.reboot_compute_release_receipt FROM machine_reboot_retirements t JOIN machine_reservations r ON r.machine_id=t.machine_id WHERE t.machine_id=$1 AND t.registration_id=$2 AND t.completed_at IS NOT NULL AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL AND r.disk_released_at IS NULL`, before.MachineID, in.Registration.RegistrationID).Scan(&commandRaw, &fenceRaw, &resultRaw, &receiptRaw)
+		if e != nil {
+			if e == sql.ErrNoRows {
+				return ErrConflict
+			}
+			return e
+		}
+		var command hostruntime.RebootRetirementCommand
+		var fence RebootFence
+		var result, receipt hostruntime.RebootRetirementResult
+		if json.Unmarshal(commandRaw, &command) != nil || json.Unmarshal(fenceRaw, &fence) != nil || json.Unmarshal(resultRaw, &result) != nil || json.Unmarshal(receiptRaw, &receipt) != nil {
+			return ErrConflict
+		}
+		if command.RegistrationSHA256 != in.Registration.SHA256() || command.MachineID != before.MachineID || command.ProjectID != before.ProjectID || command.FenceSHA256 != rebootFenceHash(fence) || fence.Reservation != before || !result.ValidFor(command, in.Graph) || !receipt.ValidFor(command, in.Graph) {
+			return ErrConflict
+		}
+		resultCanonical, _ := json.Marshal(result)
+		receiptCanonical, _ := json.Marshal(receipt)
+		if string(resultCanonical) != string(receiptCanonical) {
+			return ErrConflict
+		}
+	}
+	return nil
+}

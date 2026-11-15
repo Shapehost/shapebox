@@ -158,4 +158,34 @@ func TestRebootRetirementRegistrationFenceComputeOnly(t *testing.T) {
 	if rebootTestHash(original) != rebootTestHash(current) {
 		t.Fatal("noncompute reservation changed")
 	}
+
+	// A completed owner may change only its compute bit in the registered closure.
+	// This is required before admitting another owner from the same retained root.
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	registered, initialClosure, e := loadRebootRegistration(ctx, tx, r.RegistrationID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	progressed, e := validateRebootOwnership(ctx, tx, r, input.Graph)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = validateRebootClosureProgress(ctx, tx, registered, initialClosure, progressed); e != nil {
+		t.Fatal("receipt-proven closure progress", e)
+	}
+	progressed.Reservations[0].DiskMiB++
+	if e = validateRebootClosureProgress(ctx, tx, registered, initialClosure, progressed); !errors.Is(e, ErrConflict) {
+		t.Fatal("disk mutation accepted", e)
+	}
+	progressed.Reservations[0].DiskMiB--
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_reservations SET reboot_compute_release_receipt=NULL WHERE machine_id=$1`, start.MachineID); e != nil {
+		t.Fatal(e)
+	}
+	if e = validateRebootClosureProgress(ctx, tx, registered, initialClosure, progressed); !errors.Is(e, ErrConflict) {
+		t.Fatal("unproven compute release accepted", e)
+	}
 }
