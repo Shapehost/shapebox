@@ -14,7 +14,7 @@ from network_endpoint_transition import STATE, TRANSITIONS, json_bytes, digest
 
 class Fake(archive.FailedArchiveHost):
     def __init__(self,root):
-        super().__init__(root,os.geteuid(),os.getegid())
+        super().__init__(root.resolve(),os.geteuid(),os.getegid())
         self.active=True;self.calls=[];self.fault=None
     def unit_and_binary(self,p):
         if self.fault=='unit_after_stop' and not self.active:raise RuntimeError('changed unit')
@@ -34,7 +34,7 @@ class Fake(archive.FailedArchiveHost):
 
 class ArchiveTests(unittest.TestCase):
     def fixture(self,root):
-        host=Fake(root);state=host.path(STATE);state.mkdir(parents=True,mode=0o700)
+        host=Fake(root);state=host.path(STATE);state.mkdir(parents=True,mode=0o700);state.parent.chmod(0o700)
         lock=state/'owner.lock';lock.touch(mode=0o600);info=lock.stat()
         key=b'd'*64+b'\n'
         credential=host.path(archive.CREDENTIAL);credential.parent.mkdir(parents=True);credential.write_bytes(key);credential.chmod(0o600)
@@ -60,6 +60,8 @@ class ArchiveTests(unittest.TestCase):
             with self.protections(p):result=host.archive(p,b'report',b'terminal',b'endpoint')
             destination=host.path(TRANSITIONS)/('failed-'+archive.planner.RUN)
             self.assertEqual(host.calls,['stop']);self.assertFalse(host.active)
+            self.assertEqual(host.path(STATE).parent.stat().st_mode&0o777,0o750)
+            self.assertEqual(json.loads((destination/'baseline.json').read_bytes())['original_service_parent']['mode'],0o700)
             self.assertFalse(host.path(STATE).exists());self.assertEqual((destination/'old-state').stat().st_ino,original.st_ino)
             self.assertEqual((destination/'old-state/owner.lock').stat().st_ino,lock.st_ino)
             self.assertEqual((destination/'old.credential').read_bytes(),key)
@@ -96,6 +98,21 @@ class ArchiveTests(unittest.TestCase):
                 with self.protections(p),self.assertRaises(RuntimeError):host.archive(p,b'report',b'terminal',b'endpoint')
                 self.assertEqual(host.calls,[])
 
+    def test_parent_identity_mode_and_replacement_fail_closed(self):
+        for fault in ('mode','symlink','replacement'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as d:
+                host,p,key=self.fixture(Path(d));parent=host.path(STATE).parent
+                if fault=='mode':parent.chmod(0o777)
+                if fault=='symlink':
+                    moved=parent.with_name('moved');parent.rename(moved);parent.symlink_to(moved)
+                if fault=='replacement':
+                    with patch.object(archive,'checked_parent'):expected=host.service_parent()
+                    parent.rename(parent.with_name('moved'));parent.mkdir(mode=0o700)
+                    with patch.object(archive,'checked_parent'),self.assertRaises(RuntimeError):host.harden_service_parent(expected)
+                    continue
+                with self.protections(p),self.assertRaises(RuntimeError):host.archive(p,b'report',b'terminal',b'endpoint')
+                self.assertEqual(host.calls,[])
+
     def test_owner_lock_contention_blocks_archive_after_stop(self):
         import fcntl
         with tempfile.TemporaryDirectory() as d:
@@ -115,7 +132,7 @@ class ArchiveTests(unittest.TestCase):
             with self.protections(p),patch.object(archive,'write_new',side_effect=failing),self.assertRaises(OSError):host.archive(p,b'report',b'terminal',b'endpoint')
             transition=host.path(TRANSITIONS)/('failed-'+archive.planner.RUN)
             self.assertEqual((transition/'old-state').stat().st_ino,original)
-            self.assertEqual(json.loads((transition/'phase.json').read_bytes())['phase'],'stopped')
+            self.assertEqual(json.loads((transition/'phase.json').read_bytes())['phase'],'parent_hardened')
             self.assertEqual(host.path(archive.CREDENTIAL).read_bytes(),key)
             self.assertEqual(host.calls,['stop'])
 

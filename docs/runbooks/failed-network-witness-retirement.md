@@ -263,10 +263,28 @@ preparation and reviewed-unit activation require a separate implementation and
 review; the archived receipt is not permission to reuse the old run or to bypass
 that boundary. No key or credential digest appears in stdout.
 
-Local validation: seven archive unit tests pass using real temporary files,
+Local validation: eight archive unit tests pass using real temporary files,
 rename/inode checks and ownership flock, with controlled host observations and
 protected-root checks replaced for the local fixture. They cover successful
 preservation, identity/journal/unfinished-intent rejection before stop, populated
 cgroup/listener checks, a held journal lock, post-stop corruption and post-rename
 write failure. These are source contract tests, not actual systemd, isolated
 Linux root or endpoint acceptance. The six planner tests also pass.
+
+
+Live-layout correction for the archive executor: root observed the fixed
+`/var/lib/ac-net-fixture` parent as service UID999/GID988 mode0700. That direct
+parent alone may match the resolved service account mode0700 during preflight;
+all ancestors above it still require canonical root ownership without other-user
+write access. The executor records its original device/inode/UID/GID/mode in the
+private baseline. Only after the owned service is stopped, the cgroup/listener
+checks pass and the exact journal ownership lock is acquired, it opens that fixed
+parent with O_DIRECTORY/O_NOFOLLOW, rechecks identity, changes only that descriptor
+to root:service-GID mode0750 and fsyncs it. It preserves directory inode, child
+state ownership/inodes and credential bytes. The `parent_hardened` phase is
+persisted before archival. No recursive ownership change occurs. A failure after
+hardening retains the recorded original metadata and stopped intent for review;
+it does not automatically restore service-writable parent permissions. Fresh
+activation must retain this protected parent and create only its service-owned
+0700 child. Local tests cover wrong mode, symlink and replaced directory refusal,
+plus preserved inode/original metadata and post-hardening failure retention.

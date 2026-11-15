@@ -59,8 +59,35 @@ class FailedArchiveHost(RotationHost):
         check(not os.path.lexists(self.path(UNIT+'.pending')))
         return unit
 
+    def service_parent(self):
+        path=self.path(STATE).parent
+        checked_parent(path.parent)
+        check(path==path.resolve())
+        info=path.lstat()
+        check(stat.S_ISDIR(info.st_mode) and info.st_gid==self.gid)
+        check((info.st_uid,stat.S_IMODE(info.st_mode)) in ((self.uid,0o700),(os.geteuid(),0o750)))
+        return dict(device=info.st_dev,inode=info.st_ino,uid=info.st_uid,gid=info.st_gid,mode=stat.S_IMODE(info.st_mode))
+
+    def harden_service_parent(self,expected):
+        path=self.path(STATE).parent
+        check(self.service_parent()==expected)
+        fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            info=os.fstat(fd)
+            check((info.st_dev,info.st_ino,info.st_uid,info.st_gid,stat.S_IMODE(info.st_mode))==(expected['device'],expected['inode'],expected['uid'],expected['gid'],expected['mode']))
+            # Only this fixed parent is changed. Child state/journal and key
+            # ownership stay intact; no chmod/chown recursion is permitted.
+            os.fchown(fd,os.geteuid(),self.gid);os.fchmod(fd,0o750);os.fsync(fd)
+            after=os.fstat(fd);visible=path.lstat()
+            check((after.st_dev,after.st_ino)==(expected['device'],expected['inode'])==(visible.st_dev,visible.st_ino))
+            check(after.st_uid==os.geteuid() and after.st_gid==self.gid and stat.S_IMODE(after.st_mode)==0o750)
+        finally:os.close(fd)
+        sync_directory(path.parent)
+        checked_parent(path)
+
     def authenticated_state(self,path,key):
-        checked_parent(Path(path).parent)
+        if Path(path)==self.path(STATE):self.service_parent()
+        else:checked_parent(Path(path).parent)
         result=self.state_for(path,key)
         raw=read_file(Path(path)/'state.json',4096,self.uid)
         value=authenticated_journal(raw,key)
@@ -116,6 +143,7 @@ class FailedArchiveHost(RotationHost):
         check(runtime['active'] and runtime['pid']==endpoint['service_pid'] and int(runtime['start_ticks'])==endpoint['service_start_ticks'])
         check(runtime['binary_path']==BINARY and runtime['binary_sha256']==planner.ENDPOINT_BINARY)
         self.cgroup_identity()
+        parent=self.service_parent()
         state=self.authenticated_state(self.path(STATE),key)
         check(state['journal_sha256']==endpoint['journal_sha256'] and state['sequence']==endpoint['sequence'])
         transition=self.path(TRANSITIONS)/('failed-'+planner.RUN)
@@ -125,7 +153,7 @@ class FailedArchiveHost(RotationHost):
         ensure_root_directory(transition.parent,0o700)
         check(transition.parent.stat().st_dev==self.path(STATE).stat().st_dev)
         transition.mkdir(mode=0o700);sync_directory(transition.parent)
-        baseline=dict(state=state,runtime=runtime,machine_id=endpoint['machine_id'])
+        baseline=dict(state=state,runtime=runtime,machine_id=endpoint['machine_id'],original_service_parent=parent)
         for name,raw in (('plan.json',json_bytes(p)),('baseline.json',json_bytes(baseline)),('old.service',unit),('failed-report.json',report_raw),('terminal.json',terminal_raw),('endpoint.json',endpoint_raw)):
             write_new(transition/name,raw)
         self.phase(transition,dict(phase='prepared',old_run_id=planner.RUN))
@@ -143,6 +171,9 @@ class FailedArchiveHost(RotationHost):
             stopped_key=read_credential(self.path(CREDENTIAL),self.uid)
             check(stopped_key==key and self.authenticated_state(self.path(STATE),stopped_key)==state)
             self.phase(transition,dict(phase='stopped',old_run_id=planner.RUN))
+            self.harden_service_parent(parent)
+            check(self.authenticated_state(self.path(STATE),key)==state and read_credential(self.path(CREDENTIAL),self.uid)==key)
+            self.phase(transition,dict(phase='parent_hardened',old_run_id=planner.RUN,original_service_parent=parent))
             os.rename(self.path(STATE),transition/'old-state')
             sync_directory(self.path(STATE).parent);sync_directory(transition)
             write_new(transition/'old.credential',key)
