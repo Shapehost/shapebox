@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "<stdin>", line 14, in <module>
+  File "/opt/agents-cloud-lab/cold-uncertain-f81950255a8b/scripts/lab/managed_forwarding_reboot.py", line 210, in before_cleanup
+    run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+  File "/opt/agents-cloud-lab/cold-uncertain-f81950255a8b/scripts/lab/managed_forwarding_reboot.py", line 45, in run
+    require(not check or result.returncode == 0, 'Scoped reboot fixture command failed: ' + Path(args[0]).name)
+  File "/opt/agents-cloud-lab/cold-uncertain-f81950255a8b/scripts/lab/managed_forwarding_reboot.py", line 32, in require
+    raise RuntimeError(message)
+RuntimeError: Scoped reboot fixture command failed: vmctl
+

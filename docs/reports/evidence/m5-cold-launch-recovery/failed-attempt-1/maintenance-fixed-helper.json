@@ -1,0 +1,1 @@
+{"path": "/opt/agents-cloud-lab/cold-uncertain-f81950255a8b/bin/node-agent", "sha256": "8eec08767896f6a3d728293b72fff27a002e4969af16fa34820e377ac2450274", "source_commit": "f81950255a8b6d771ece9ed8789fea4977153ea6", "original_unit_unchanged": true, "temporary_override": "/etc/systemd/system/agents-cloud-helper.service.d/90-owned-cold-recovery-maintenance.conf"}

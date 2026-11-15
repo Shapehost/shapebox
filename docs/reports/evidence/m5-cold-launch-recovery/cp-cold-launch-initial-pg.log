@@ -1,0 +1,30 @@
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/recovery_wins
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/completed_cold_wins
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/prior_disposal_wins
+--- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces (9.72s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/recovery_wins (4.28s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/completed_cold_wins (2.75s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/prior_disposal_wins (2.69s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	11.766s
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority/anonymous
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority/foreign-origin
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority/csrf
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority/unknown-field
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority/missing-ack
+=== RUN   TestCheckpointColdLaunchRecoveryHTTPAuthority/running-not-cold
+--- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority (0.57s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority/anonymous (0.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority/foreign-origin (0.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority/csrf (0.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority/unknown-field (0.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority/missing-ack (0.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHTTPAuthority/running-not-cold (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.981s
+=== RUN   TestCheckpointColdLaunchRecoveryUpgradePreservesVersion39
+--- PASS: TestCheckpointColdLaunchRecoveryUpgradePreservesVersion39 (0.33s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	2.024s
