@@ -1,0 +1,10 @@
+{
+  "observed_at": "2026-11-15T17:51:58.648332+00:00",
+  "remote": "/opt/agents-cloud-lab/android-candidate-2ece016adc24",
+  "files": {
+    "bin/guest-agent": "f5eafd36ab4c30848a7e726d822be3bcf55226626d7a77d3fa43e126b0b2d01c",
+    "build-android-rootfs.sh": "633e18bf11790322fd73ec2446bab76002e3f5e31221709e965c299f430eb463"
+  },
+  "source_commit": "2ece016adc249d35d27d881d4eba109808704c46",
+  "scope": "staged only; no candidate build or service changes"
+}

@@ -1,0 +1,17 @@
+{
+  "observed_at": "2026-11-15T17:55:59.833653+00:00",
+  "candidate_mounts_absent": true,
+  "services": {
+    "agents-cloud-node.service": "active",
+    "agents-cloud-helper.service": "active",
+    "agents-cloud-local-object-store.service": "active"
+  },
+  "data_free_bytes": 63342481408,
+  "root_free_bytes": 2345316352,
+  "scope": "post-builder resource and service checks; current qualification remains active",
+  "parent_preserved": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true
+  }
+}
