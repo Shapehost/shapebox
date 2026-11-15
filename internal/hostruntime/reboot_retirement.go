@@ -118,11 +118,11 @@ func (n RecoveryGraphNode) valid() bool {
 		return false
 	}
 	switch n.Kind {
-	case "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
+	case "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
 	default:
 		return false
 	}
-	if !operationPattern.MatchString(n.OwnerOperationID) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
+	if (n.Kind != "base" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
 		return false
 	}
 	if n.Kind == "manifest" {
@@ -230,6 +230,12 @@ func (g RecoveryGraph) Valid() bool {
 	for _, n := range g.Nodes {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
 			return false
+		}
+		if n.Kind == "base" {
+			paths[n.Path] = true
+			objects[n.Identity] = true
+			last = n.key()
+			continue
 		}
 		owner, ok := owners[n.OwnerOperationID]
 		if !ok {

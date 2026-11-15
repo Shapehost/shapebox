@@ -1,0 +1,755 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"golang.org/x/sys/unix"
+)
+
+const recoveryInventoryBytes = 128 << 30
+const recoveryInventoryMetadata = 1 << 20
+
+type recoveryInventoryFile struct {
+	node RecoveryGraphNode
+	raw  []byte
+	stat unix.Stat_t
+	used bool
+}
+type recoveryInventorySnapshot struct {
+	root          string
+	files         map[string]*recoveryInventoryFile
+	dirs          map[string]RecoveryRootComponent
+	held          []*os.File
+	total         int64
+	metadataBytes int64
+	entries       int
+	edges         []RecoveryGraphEdge
+}
+
+func (s *recoveryInventorySnapshot) close() {
+	for _, f := range s.held {
+		f.Close()
+	}
+}
+func inventoryFailure(reason string) error {
+	return fmt.Errorf("%w: retained inventory %s", ErrRecoveryRequired, reason)
+}
+func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative string, device uint64) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	duplicate, e := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	directory := os.NewFile(uintptr(duplicate), relative)
+	defer directory.Close()
+	entries, e := directory.ReadDir(MaxRebootGraphNodes + 1)
+	if e != nil && e != io.EOF {
+		return e
+	}
+	s.entries += len(entries)
+	if s.entries > MaxRebootGraphNodes {
+		return inventoryFailure("entry bound")
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		name := path.Join(relative, entry.Name())
+		if !rebootPath(name, false) {
+			return inventoryFailure("path")
+		}
+		parts := strings.Split(name, "/")
+		if parts[0] != "fleet" && name != "runtime-base-profile.json" {
+			return inventoryFailure("unsupported root context " + parts[0])
+		}
+		if len(parts) > 1 && parts[0] == "fleet" {
+			ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
+			if !operationPattern.MatchString(ownerOrRoute) {
+				return inventoryFailure("unknown fleet path")
+			}
+		}
+		if len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
+			return inventoryFailure("unsupported family " + parts[2])
+		}
+		filefd, e := unix.Openat(fd, entry.Name(), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if e != nil {
+			return inventoryFailure("unsafe object")
+		}
+		f := os.NewFile(uintptr(filefd), name)
+		identity, st, e := ownershipObjectFD(filefd)
+		if e != nil || identity.Device != device || st.Mode&0022 != 0 {
+			f.Close()
+			return inventoryFailure("object identity")
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if st.Mode&07000 != 0 {
+				f.Close()
+				return inventoryFailure("directory mode")
+			}
+			if e = unix.Flock(filefd, unix.LOCK_SH|unix.LOCK_NB); e != nil {
+				f.Close()
+				return ErrBusy
+			}
+			s.held = append(s.held, f)
+			s.dirs[name] = RecoveryRootComponent{Path: path.Join(s.root, name), Identity: identity, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 07777}
+			if e = s.walk(ctx, filefd, name, device); e != nil {
+				return e
+			}
+			continue
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size < 0 || st.Size > recoveryInventoryBytes-s.total {
+			f.Close()
+			return inventoryFailure("unsupported object or byte bound")
+		}
+		s.total += st.Size
+		hasher := sha256.New()
+		var raw []byte
+		if strings.HasSuffix(name, ".json") {
+			if st.Size > recoveryInventoryMetadata || st.Size > MaxRebootContractBytes-s.metadataBytes {
+				f.Close()
+				return inventoryFailure("metadata bound")
+			}
+			s.metadataBytes += st.Size
+			raw, e = io.ReadAll(io.LimitReader(f, recoveryInventoryMetadata+1))
+			if e == nil {
+				_, e = hasher.Write(raw)
+			}
+		} else {
+			_, e = io.Copy(hasher, &inventoryContextReader{ctx: ctx, reader: io.LimitReader(f, st.Size+1)})
+		}
+		var after unix.Stat_t
+		statErr := unix.Fstat(filefd, &after)
+		f.Close()
+		if e != nil || statErr != nil || !inventorySameStat(st, after) {
+			return inventoryFailure("changed file")
+		}
+		s.files[name] = &recoveryInventoryFile{node: RecoveryGraphNode{Path: name, Identity: identity, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 07777, Links: uint64(st.Nlink), Size: st.Size, ContentSHA256: hex.EncodeToString(hasher.Sum(nil))}, raw: raw, stat: st}
+	}
+	return nil
+}
+
+type inventoryContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *inventoryContextReader) Read(p []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.reader.Read(p)
+}
+func (s *recoveryInventorySnapshot) consume(name, kind, owner string, out any) error {
+	f := s.files[name]
+	if f == nil || f.used || f.node.UID != 0 || f.node.Mode != 0600 || f.raw == nil {
+		return inventoryFailure("missing or substituted " + kind)
+	}
+	if out != nil && decode(f.raw, out) != nil {
+		return inventoryFailure("invalid " + kind)
+	}
+	f.used = true
+	f.node.Kind = kind
+	f.node.OwnerOperationID = owner
+	return nil
+}
+func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (RecoveryGraph, error) {
+	var empty RecoveryGraph
+	if q.NodeID == "" || len(q.NodeID) > 128 || !utf8.ValidString(q.NodeID) || strings.IndexFunc(q.NodeID, unicode.IsControl) >= 0 || ctx == nil || os.Geteuid() != 0 || !q.Root.Valid() || !rebootProfileValid(q.FleetProfile) || !q.FleetLimits.Valid() || !rebootGenerationValid(q.OldGeneration) || len(q.Owners) == 0 || len(q.Owners) > 1024 {
+		return empty, ErrInvalid
+	}
+	root := q.Root.Components[len(q.Root.Components)-1]
+	if q.FleetProfile.Workspace != root.Path || profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity != (ObjectIdentity{q.OldGeneration.WorkspaceDevice, q.OldGeneration.WorkspaceInode}) || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
+		return empty, ErrInvalid
+	}
+	snapshot := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	defer snapshot.close()
+	components := append([]RecoveryRootComponent{q.Root.AllowedParent}, q.Root.Components...)
+	for _, component := range components {
+		fd, e := openOwnershipPath(component.Path, unix.O_RDONLY|unix.O_DIRECTORY)
+		if e != nil {
+			return empty, e
+		}
+		f := os.NewFile(uintptr(fd), component.Path)
+		snapshot.held = append(snapshot.held, f)
+		identity, st, e := ownershipObjectFD(fd)
+		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
+			return empty, inventoryFailure("registered ancestor changed")
+		}
+		if e = unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB); e != nil {
+			return empty, ErrBusy
+		}
+	}
+	rootfd := int(snapshot.held[len(snapshot.held)-1].Fd())
+	var fs unix.Statfs_t
+	if unix.Fstatfs(rootfd, &fs) != nil || int64(fs.Type) != q.Root.FilesystemType {
+		return empty, inventoryFailure("filesystem changed")
+	}
+	if e := snapshot.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
+		return empty, e
+	}
+	graph := RecoveryGraph{Version: 1, FleetProfile: q.FleetProfile, FleetLimits: q.FleetLimits, FleetDirectory: snapshot.dirs["fleet"], RootDescriptorSHA256: q.Root.SHA256(), OldProfileSHA256: q.OldGeneration.ProfileSHA256, Owners: []RecoveryOwnerProfile{}, Nodes: []RecoveryGraphNode{}, Edges: []RecoveryGraphEdge{}}
+	var binding workspaceProfileBinding
+	if e := snapshot.consume("runtime-base-profile.json", "base", "", &binding); e != nil {
+		return empty, e
+	}
+	if binding.Version != 1 || binding.ProfileSHA256 != graph.OldProfileSHA256 {
+		return empty, inventoryFailure("base profile binding")
+	}
+	claims := map[string]RecoveryOwnerClaim{}
+	for _, claim := range q.Owners {
+		if !operationPattern.MatchString(claim.OwnerOperationID) || !operationPattern.MatchString(claim.ProjectID) || !operationPattern.MatchString(claim.MachineID) || claims[claim.OwnerOperationID].OwnerOperationID != "" {
+			return empty, ErrInvalid
+		}
+		claims[claim.OwnerOperationID] = claim
+	}
+	routes := map[string]RecoveryFleetRoute{}
+	for name, file := range snapshot.files {
+		if path.Dir(name) != "fleet" {
+			continue
+		}
+		id := strings.TrimSuffix(path.Base(name), ".json")
+		if !operationPattern.MatchString(id) || name != "fleet/"+id+".json" {
+			return empty, inventoryFailure("unknown fleet record")
+		}
+		var route RecoveryFleetRoute
+		if e := snapshot.consume(name, "fleet", "pending", &route); e != nil {
+			return empty, e
+		}
+		if route.OperationID != id || route.Version != 1 || route.ProfileSHA256 != graph.OldProfileSHA256 || claims[route.Owner].OwnerOperationID == "" {
+			return empty, inventoryFailure("unclaimed route")
+		}
+		file.node.OwnerOperationID = route.Owner
+		copyRoute := route
+		file.node.Route = &copyRoute
+		routes[id] = route
+	}
+	for id, claim := range claims {
+		route, ok := routes[id]
+		if !ok || route.Owner != id {
+			return empty, inventoryFailure("missing owner route")
+		}
+		owner := RecoveryOwnerProfile{Directory: snapshot.dirs["fleet/"+id], OwnerOperationID: id, ProjectID: claim.ProjectID, MachineID: claim.MachineID, RuntimeUID: route.RuntimeUID, RuntimeGID: route.RuntimeGID, NetworkMode: route.NetworkMode, RuntimeProfile: route.RuntimeProfile, RuntimeProfileSHA256: route.RuntimeProfileSHA256, RouteSHA256: snapshot.files["fleet/"+id+".json"].node.ContentSHA256}
+		derived := q.FleetProfile
+		derived.Workspace = path.Join(root.Path, "fleet", id)
+		derived.UID = owner.RuntimeUID
+		derived.GID = owner.RuntimeGID
+		derived.PersistentNetworkMode = owner.NetworkMode
+		derived.RuntimeProfile = cloneRuntimeProfile(owner.RuntimeProfile)
+		derived.RuntimeProfileSHA256 = owner.RuntimeProfileSHA256
+		owner.ProfileSHA256 = profileHash(derived)
+		if _, ok = owner.derived(q.FleetProfile, q.FleetLimits); !ok || owner.NetworkMode != "isolated_no_nic" {
+			return empty, inventoryFailure("unsupported owner profile")
+		}
+		graph.Owners = append(graph.Owners, owner)
+		if e := snapshot.validateOwner(ctx, q, owner, routes); e != nil {
+			return empty, e
+		}
+	}
+	// No unclassified file or empty foreign directory is silently omitted.
+	for name, file := range snapshot.files {
+		if !file.used {
+			return empty, inventoryFailure("unsupported record " + name)
+		}
+		graph.Nodes = append(graph.Nodes, file.node)
+	}
+	for name := range snapshot.dirs {
+		if name == "fleet" {
+			continue
+		}
+		parts := strings.Split(name, "/")
+		if len(parts) < 2 || parts[0] != "fleet" || claims[parts[1]].OwnerOperationID == "" {
+			return empty, inventoryFailure("unsupported directory")
+		}
+		if len(parts) > 2 && !inventorySupportedFamily(parts[2]) {
+			return empty, inventoryFailure("unsupported family " + parts[2])
+		}
+	}
+	graph.Edges = snapshot.edges
+	for name := range snapshot.dirs {
+		parts := strings.Split(name, "/")
+		if len(parts) <= 3 {
+			continue
+		}
+		covered := false
+		for file := range snapshot.files {
+			if strings.HasPrefix(file, name+"/") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return empty, inventoryFailure("unaccounted empty descendant")
+		}
+	}
+	sort.Slice(graph.Owners, func(i, j int) bool { return graph.Owners[i].OwnerOperationID < graph.Owners[j].OwnerOperationID })
+	sort.Slice(graph.Nodes, func(i, j int) bool { return graph.Nodes[i].key() < graph.Nodes[j].key() })
+	sort.Slice(graph.Edges, func(i, j int) bool { return graph.Edges[i].key() < graph.Edges[j].key() })
+	if !graph.Valid() {
+		return empty, inventoryFailure("graph validation")
+	}
+	// Re-observe names and every inode/content while locks remain held. An
+	// advisory lock is not sufficient against an uncooperative namespace writer.
+	second := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	defer second.close()
+	if e := second.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
+		return empty, e
+	}
+	if len(snapshot.files) != len(second.files) || len(snapshot.dirs) != len(second.dirs) {
+		return empty, inventoryFailure("inventory changed")
+	}
+	for name, file := range snapshot.files {
+		other := second.files[name]
+		if other == nil || !inventorySameStat(file.stat, other.stat) || file.node.ContentSHA256 != other.node.ContentSHA256 {
+			return empty, inventoryFailure("file changed during inspection")
+		}
+	}
+	for name, directory := range snapshot.dirs {
+		if second.dirs[name] != directory {
+			return empty, inventoryFailure("directory changed during inspection")
+		}
+	}
+	for _, component := range append(components, graph.FleetDirectory) {
+		fd, e := openOwnershipPath(component.Path, unix.O_RDONLY|unix.O_DIRECTORY)
+		if e != nil {
+			return empty, inventoryFailure("named root replaced")
+		}
+		identity, st, e := ownershipObjectFD(fd)
+		unix.Close(fd)
+		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
+			return empty, inventoryFailure("named root identity changed")
+		}
+	}
+	return graph, nil
+}
+func inventorySupportedFamily(name string) bool {
+	switch name {
+	case "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks":
+		return true
+	}
+	return false
+}
+
+func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q RecoveryInventoryRequest, owner RecoveryOwnerProfile, routes map[string]RecoveryFleetRoute) error {
+	base := "fleet/" + owner.OwnerOperationID + "/"
+	for name, directory := range s.dirs {
+		if strings.HasPrefix(name, base) && directory.UID != 0 && directory.UID != owner.RuntimeUID {
+			return inventoryFailure("foreign directory owner")
+		}
+	}
+
+	prepared := map[string]PersistentOwnership{}
+	launched := map[string]LaunchedOwnership{}
+	starts := map[string]PersistentStatus{}
+	intents := map[string]PersistentStatus{}
+	stops := map[string]PersistentStatus{}
+	stopIntents := map[string]PersistentStatus{}
+	suspends := map[string]SuspendCommand{}
+	suspended := map[string]SuspendResult{}
+	resumes := map[string]ResumeCommand{}
+	resumed := map[string]ResumeResult{}
+	restarts := map[string]map[string]restartRecord{}
+	for name := range s.files {
+		if !strings.HasPrefix(name, base) {
+			continue
+		}
+		relative := strings.TrimPrefix(name, base)
+		parts := strings.Split(relative, "/")
+		if len(parts) != 2 {
+			continue
+		}
+		family, leaf := parts[0], parts[1]
+		parse := func(kind string, value any) error { return s.consume(name, kind, owner.OwnerOperationID, value) }
+		switch family {
+		case "persistent":
+			var value PersistentStatus
+			if e := parse("result", &value); e != nil {
+				return e
+			}
+			route, ok := routes[value.OperationID]
+			if !ok || route.Owner != owner.OwnerOperationID || value.Version != 1 || value.Scope != "persistent_linux_runtime" || value.CommandSHA256 != route.CommandSHA256 || value.ProfileSHA256 != owner.ProfileSHA256 || !sameRuntimeProfile(value.RuntimeProfile, owner.RuntimeProfile) || value.NetworkMode != owner.NetworkMode || !checkpointTime(value.StartedAt) {
+				return inventoryFailure("persistent identity")
+			}
+			switch leaf {
+			case value.OperationID + ".intent.json":
+				if value.State != "starting" || value.Shutdown != nil || value.GuestBootID != "" || value.StoppedAt != nil || snapshotHash(value.Evidence) != snapshotHash(Evidence{}) {
+					return inventoryFailure("start intent")
+				}
+				intents[value.OperationID] = value
+			case value.OperationID + ".started.json":
+				if !value.ValidObservation() || value.State != "running" {
+					return inventoryFailure("start result")
+				}
+				starts[value.OperationID] = value
+			case value.OperationID + ".stop-intent.json":
+				if !value.ValidObservation() || value.State != "running" || value.Shutdown != nil {
+					return inventoryFailure("stop intent")
+				}
+				stopIntents[value.OperationID] = value
+			case value.OperationID + ".stopped.json":
+				if !value.ValidObservation() || value.State != "stopped" {
+					return inventoryFailure("stop result")
+				}
+				stops[value.OperationID] = value
+			default:
+				return inventoryFailure("unsupported persistent phase")
+			}
+		case "persistent-ownership":
+			if strings.HasSuffix(leaf, ".prepared.json") {
+				var v PersistentOwnership
+				if e := parse("ownership", &v); e != nil {
+					return e
+				}
+				route, ok := routes[v.OperationID]
+				if !ok || route.Owner != owner.OwnerOperationID || leaf != v.OperationID+".prepared.json" || v.Validate() != nil || v.ProfileSHA256 != owner.ProfileSHA256 || v.CommandSHA256 != route.CommandSHA256 || v.RuntimeUID != owner.RuntimeUID || v.RuntimeGID != owner.RuntimeGID || v.BootID != q.OldGeneration.BootID || v.NetworkMode != owner.NetworkMode {
+					return inventoryFailure("prepared provenance")
+				}
+				prepared[v.OperationID] = v
+			} else if strings.HasSuffix(leaf, ".launched.json") {
+				var v LaunchedOwnership
+				if e := parse("ownership", &v); e != nil {
+					return e
+				}
+				if leaf != v.OperationID+".launched.json" {
+					return inventoryFailure("launch filename")
+				}
+				launched[v.OperationID] = v
+			} // containment is consumed after prepared identities are known.
+		case "persistent-lineage":
+			var value restartRecord
+			if e := parse("intent", &value); e != nil {
+				return e
+			}
+			if !value.valid() || value.ProfileSHA256 != owner.ProfileSHA256 || value.Spec.DiskOwnerOperationID != owner.OwnerOperationID || value.Spec.ColdOrigin != nil {
+				return inventoryFailure("restart provenance")
+			}
+			suffix := strings.TrimPrefix(leaf, value.Spec.OperationID)
+			if strings.HasSuffix(leaf, ".successor.json") || strings.HasSuffix(leaf, ".retired.json") {
+				suffix = strings.TrimPrefix(leaf, value.Spec.PreviousOperationID)
+			}
+			switch suffix {
+			case ".intent.json", ".prepared.json", ".successor.json", ".retired.json", ".launch.json":
+			default:
+				return inventoryFailure("restart phase")
+			}
+			if restarts[value.Spec.OperationID] == nil {
+				restarts[value.Spec.OperationID] = map[string]restartRecord{}
+			}
+			restarts[value.Spec.OperationID][suffix] = value
+		case "persistent-checkpoints":
+			switch {
+			case strings.HasSuffix(leaf, ".suspend-intent.json"):
+				var v SuspendCommand
+				if e := parse("intent", &v); e != nil {
+					return e
+				}
+				if !v.Valid() || v.ColdOrigin != nil || leaf != v.Source.SuspendOperationID+".suspend-intent.json" || v.Source.ProfileSHA256 != owner.ProfileSHA256 || v.Source.DiskOwnerOperationID != owner.OwnerOperationID || v.Source.NodeID != q.NodeID || v.Source.NodeGenerationSHA256 != q.OldGeneration.hash() || v.Source.ProjectID != owner.ProjectID || v.Source.MachineID != owner.MachineID || v.Compatibility.HostBootID != q.OldGeneration.BootID {
+					return inventoryFailure("suspend identity")
+				}
+				suspends[v.Source.SuspendOperationID] = v
+			case strings.HasSuffix(leaf, ".suspended.json"):
+				var v SuspendResult
+				if e := parse("result", &v); e != nil {
+					return e
+				}
+				if !v.ValidFor(v.Command) || leaf != v.Command.Source.SuspendOperationID+".suspended.json" {
+					return inventoryFailure("suspend result")
+				}
+				suspended[v.Command.Source.SuspendOperationID] = v
+			case strings.HasSuffix(leaf, ".resume-intent.json"):
+				var v ResumeCommand
+				if e := parse("intent", &v); e != nil {
+					return e
+				}
+				if !v.Valid() || leaf != v.Identity.OperationID+".resume-intent.json" || v.ProfileSHA256 != owner.ProfileSHA256 {
+					return inventoryFailure("resume identity")
+				}
+				resumes[v.Identity.OperationID] = v
+			case strings.HasSuffix(leaf, ".resumed.json"):
+				var v ResumeResult
+				if e := parse("result", &v); e != nil {
+					return e
+				}
+				if !v.ValidFor(v.Command) || leaf != v.Command.Identity.OperationID+".resumed.json" {
+					return inventoryFailure("resume result")
+				}
+				resumed[v.Command.Identity.OperationID] = v
+			default:
+				return inventoryFailure("unsupported checkpoint phase")
+			}
+		}
+	}
+	for id, value := range launched {
+		p, ok := prepared[id]
+		if !ok || value.Validate(p) != nil {
+			return inventoryFailure("launch without exact preparation")
+		}
+	}
+	for id, p := range prepared {
+		if _, ok := launched[id]; !ok {
+			return inventoryFailure("unproven launch")
+		}
+		containment := base + "persistent-ownership/" + id + ".containment.json"
+		if s.files[containment] != nil {
+			var value PersistentContainment
+			if e := s.consume(containment, "ownership", owner.OwnerOperationID, &value); e != nil {
+				return e
+			}
+			if !value.ValidFor(p) {
+				return inventoryFailure("containment identity")
+			}
+		}
+		retired := false
+		for _, phases := range restarts {
+			record := phases[".intent.json"]
+			if record.Spec.PreviousOperationID == id && len(phases) == 5 {
+				if _, ok := stops[id]; !ok {
+					return inventoryFailure("retired predecessor missing stop")
+				}
+				if record.Root.Device != p.RootDisk.Device || record.Root.Inode != p.RootDisk.Inode || record.Root.Bytes != p.RootSize || record.Data.Device != p.DataDisk.Device || record.Data.Inode != p.DataDisk.Inode || record.Data.Bytes != p.DataSize {
+					return inventoryFailure("restart source seal identity")
+				}
+				retired = true
+			}
+		}
+		if retired {
+			prefix := base + "persistent-disks/" + id
+			for name := range s.files {
+				if strings.HasPrefix(name, prefix+"/") {
+					return inventoryFailure("retired predecessor still present")
+				}
+			}
+			for name := range s.dirs {
+				if name == prefix || strings.HasPrefix(name, prefix+"/") {
+					return inventoryFailure("retired predecessor directory remains")
+				}
+			}
+			continue
+		}
+		runtime := base + "persistent-disks/" + id
+		jail := runtime + "/jails/firecracker/" + id + "/root"
+		if s.dirs[runtime].Identity != p.Work || s.dirs[jail].Identity != p.Jail {
+			return inventoryFailure("runtime directory provenance")
+		}
+		for _, item := range []struct {
+			name     string
+			identity ObjectIdentity
+			size     int64
+		}{{"root.ext4", p.RootDisk, p.RootSize}, {"data.ext4", p.DataDisk, p.DataSize}} {
+			f := s.files[jail+"/"+item.name]
+			if f == nil || f.used || f.node.Identity != item.identity || f.node.Size != item.size || f.node.UID != owner.RuntimeUID || f.node.GID != owner.RuntimeGID || f.node.Mode != 0600 {
+				return inventoryFailure("retained disk provenance")
+			}
+			f.used = true
+			f.node.Kind = "disk"
+			f.node.OwnerOperationID = owner.OwnerOperationID
+		}
+		executable := s.files[jail+"/firecracker"]
+		if executable == nil || executable.used || (executable.node.UID != 0 && executable.node.UID != owner.RuntimeUID) || executable.node.Identity != launched[id].Executable || executable.node.ContentSHA256 != q.FleetProfile.Firecracker.SHA256 || executable.node.Mode&0111 == 0 {
+			return inventoryFailure("retained executable provenance")
+		}
+		executable.used = true
+		executable.node.Kind = "artifact"
+		executable.node.OwnerOperationID = owner.OwnerOperationID
+	}
+	for id, route := range routes {
+		if route.Owner != owner.OwnerOperationID {
+			continue
+		}
+		if command, ok := resumes[id]; ok {
+			result, done := resumed[id]
+			source, exists := suspended[command.Manifest.Source.SuspendOperationID]
+			if !done || !exists || !result.ValidFor(command) || command.ManifestSHA256 != source.Manifest.SHA256() || route.CommandSHA256 != command.SHA256() || route.RestoreManifestSHA256 != command.ManifestSHA256 {
+				return inventoryFailure("warm route closure")
+			}
+		} else {
+			intent, ok := intents[id]
+			started, startedOK := starts[id]
+			if !ok || !startedOK || !intent.StartedAt.Equal(started.StartedAt) {
+				return inventoryFailure("ordinary route closure")
+			}
+			if id != owner.OwnerOperationID && restarts[id] == nil {
+				return inventoryFailure("missing restart lineage")
+			}
+		}
+		if route.OperationID != route.Owner {
+			s.edge("command_parent", "fleet/"+route.OperationID+".json", "fleet/"+route.Owner+".json")
+		}
+		s.edge("command_parent", base+"persistent-ownership/"+id+".prepared.json", "fleet/"+id+".json")
+		s.edge("command_parent", base+"persistent-ownership/"+id+".launched.json", base+"persistent-ownership/"+id+".prepared.json")
+		if _, ok := prepared[id]; !ok {
+			return inventoryFailure("missing runtime preparation")
+		}
+	}
+	for id := range starts {
+		if _, ok := intents[id]; !ok {
+			return inventoryFailure("orphan started record")
+		}
+	}
+	for id, intent := range stopIntents {
+		start, ok := starts[id]
+		if !ok || snapshotHash(intent) != snapshotHash(start) {
+			return inventoryFailure("stop intent differs")
+		}
+		if _, ok := stops[id]; !ok {
+			return inventoryFailure("unfinished stop")
+		}
+	}
+	for id, stop := range stops {
+		start, ok := starts[id]
+		if !ok || !stop.StartedAt.Equal(start.StartedAt) {
+			return inventoryFailure("orphan stopped record")
+		}
+	}
+	successors := map[string]string{}
+	for id, phases := range restarts {
+		if len(phases) != 5 {
+			return inventoryFailure("incomplete restart")
+		}
+		initial, ok := phases[".intent.json"]
+		if !ok {
+			return inventoryFailure("restart intent missing")
+		}
+		for _, phase := range phases {
+			if !sameRestartRecord(initial, phase) {
+				return inventoryFailure("restart phases differ")
+			}
+		}
+		previousID := initial.Spec.PreviousOperationID
+		if successors[previousID] != "" {
+			return inventoryFailure("multiple restart successors")
+		}
+		successors[previousID] = id
+		if initial.Spec.Generation > 2 {
+			prior := restarts[previousID][".intent.json"]
+			if prior.Spec.Generation+1 != initial.Spec.Generation || prior.Spec.DiskOwnerOperationID != owner.OwnerOperationID {
+				return inventoryFailure("restart generation gap")
+			}
+		}
+		for suffix := range phases {
+			recordPathID := id
+			if suffix == ".successor.json" || suffix == ".retired.json" {
+				recordPathID = previousID
+			}
+			s.edge("command_parent", base+"persistent-lineage/"+recordPathID+suffix, "fleet/"+id+".json")
+		}
+		route, ok := routes[id]
+		previous, exists := routes[initial.Spec.PreviousOperationID]
+		if !ok || !exists || route.Owner != owner.OwnerOperationID || previous.Owner != owner.OwnerOperationID || route.CommandSHA256 != initial.Spec.CommandSHA256 || previous.CommandSHA256 != initial.Spec.PreviousCommandSHA256 {
+			return inventoryFailure("restart route binding")
+		}
+		if _, ok = stopIntents[initial.Spec.PreviousOperationID]; !ok {
+			return inventoryFailure("restart missing stop intent")
+		}
+		if _, ok = stops[initial.Spec.PreviousOperationID]; !ok {
+			return inventoryFailure("restart predecessor not stopped")
+		}
+	}
+	if len(resumes) != len(resumed) || len(suspends) != len(suspended) {
+		return inventoryFailure("incomplete checkpoint")
+	}
+	for id, command := range suspends {
+		result, ok := suspended[id]
+		if !ok || !result.ValidFor(command) {
+			return inventoryFailure("suspend phases differ")
+		}
+		sourceRoute, ok := routes[command.Source.StartOperationID]
+		if !ok || sourceRoute.Owner != owner.OwnerOperationID || sourceRoute.CommandSHA256 != command.Source.StartCommandSHA256 {
+			return inventoryFailure("suspend route binding")
+		}
+		sourcePrepared, exists := prepared[command.Source.StartOperationID]
+		sourceLaunch := launched[command.Source.StartOperationID]
+		if !exists || !inventoryRuntimeMatches(result.SourceExit.Runtime, sourcePrepared, sourceLaunch) {
+			return inventoryFailure("source exit runtime identity")
+		}
+		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspend-intent.json", "fleet/"+command.Source.StartOperationID+".json")
+		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspended.json", base+"persistent-checkpoints/"+id+".suspend-intent.json")
+		m := result.Manifest
+		manifestPath := base + "checkpoint-artifacts/" + m.CheckpointID + "/manifest.json"
+		var stored checkpoint.Manifest
+		if e := s.consume(manifestPath, "manifest", owner.OwnerOperationID, &stored); e != nil {
+			return e
+		}
+		if !stored.Equal(m) {
+			return inventoryFailure("manifest differs")
+		}
+		s.files[manifestPath].node.Manifest = &stored
+		s.edge("manifest_parent", manifestPath, base+"persistent-checkpoints/"+id+".suspended.json")
+		var ownership checkpoint.Ownership
+		if e := s.consume(base+"checkpoint-artifacts/"+m.CheckpointID+".ownership.json", "ownership", owner.OwnerOperationID, &ownership); e != nil {
+			return e
+		}
+		if !ownership.ValidFor(m) || ownership.SourceExit == nil || *ownership.SourceExit != result.SourceExit {
+			return inventoryFailure("checkpoint ownership")
+		}
+
+		if ownership.Resume != nil {
+			resume, ok := resumes[ownership.Resume.OperationID]
+			if !ok || *ownership.Resume != resume.ResumeIdentity() || ownership.Runtime == nil || *ownership.Runtime != resumed[ownership.Resume.OperationID].Runtime || ownership.ResumeExit != nil {
+				return inventoryFailure("unsupported or incomplete checkpoint consumer")
+			}
+		}
+		for name, artifact := range map[string]checkpoint.Artifact{checkpoint.RootFileName: m.Artifacts.Root, checkpoint.DataFileName: m.Artifacts.Data, checkpoint.MemoryFileName: m.Artifacts.Memory, checkpoint.StateFileName: m.Artifacts.State} {
+			if e := s.payload(base+"checkpoint-artifacts/"+m.CheckpointID+"/"+name, owner.OwnerOperationID, "artifact", artifact, 0, 0600); e != nil {
+				return e
+			}
+			capture := base + "checkpoint-captures/" + m.CheckpointID + "/" + name
+			if s.files[capture] != nil {
+				if e := s.payload(capture, owner.OwnerOperationID, "artifact", artifact, 0, 0600); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	for id, command := range resumes {
+		if !inventoryRuntimeMatches(resumed[id].Runtime, prepared[id], launched[id]) {
+			return inventoryFailure("resume runtime identity")
+		}
+		s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", base+"checkpoint-artifacts/"+command.Manifest.CheckpointID+"/manifest.json")
+		s.edge("command_parent", base+"persistent-checkpoints/"+id+".resumed.json", base+"persistent-checkpoints/"+id+".resume-intent.json")
+		jail := base + "persistent-disks/" + id + "/jails/firecracker/" + id + "/root/"
+		for name, artifact := range map[string]checkpoint.Artifact{"checkpoint-memory.bin": command.Manifest.Artifacts.Memory, "checkpoint-state.bin": command.Manifest.Artifacts.State} {
+			if e := s.payload(jail+name, owner.OwnerOperationID, "backing", artifact, 0, 0444); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func (s *recoveryInventorySnapshot) payload(name, owner, kind string, want checkpoint.Artifact, uid, mode uint32) error {
+	f := s.files[name]
+	if f == nil || f.used || f.node.Size != want.Bytes || f.node.ContentSHA256 != want.SHA256 || f.node.UID != uid || f.node.Mode != mode {
+		return inventoryFailure("artifact identity")
+	}
+	f.used = true
+	f.node.Kind = kind
+	f.node.OwnerOperationID = owner
+	return nil
+}
+
+func inventorySameStat(a, b unix.Stat_t) bool {
+	a.Atim = unix.Timespec{}
+	b.Atim = unix.Timespec{}
+	return a == b
+}
+
+func inventoryRuntimeMatches(r checkpoint.RuntimeIdentity, p PersistentOwnership, l LaunchedOwnership) bool {
+	return p.Validate() == nil && l.Validate(p) == nil && r.OperationID == p.OperationID && r.CommandSHA256 == p.CommandSHA256 && r.HostBootID == p.BootID && r.PID == l.Process.PID && r.StartTicks == l.Process.StartTicks && r.CgroupDevice == p.Cgroup.Device && r.CgroupInode == p.Cgroup.Inode
+}
+func (s *recoveryInventorySnapshot) edge(kind, from, to string) {
+	s.edges = append(s.edges, RecoveryGraphEdge{Kind: kind, From: from, To: to})
+}

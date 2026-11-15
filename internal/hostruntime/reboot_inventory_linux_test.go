@@ -1,0 +1,356 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"golang.org/x/sys/unix"
+	"io"
+)
+
+func inventoryJSON(t *testing.T, root, name string, value any) {
+	t.Helper()
+	raw, e := json.Marshal(value)
+	if e != nil {
+		t.Fatal(e)
+	}
+	file := filepath.Join(root, name)
+	if e = os.MkdirAll(filepath.Dir(file), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(file, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+func inventoryObject(t *testing.T, name string) ObjectIdentity {
+	t.Helper()
+	var st unix.Stat_t
+	if e := unix.Lstat(name, &st); e != nil {
+		t.Fatal(e)
+	}
+	return ObjectIdentity{uint64(st.Dev), st.Ino}
+}
+func inventoryComponent(t *testing.T, name string) RecoveryRootComponent {
+	t.Helper()
+	var st unix.Stat_t
+	if e := unix.Lstat(name, &st); e != nil {
+		t.Fatal(e)
+	}
+	return RecoveryRootComponent{Path: name, Identity: ObjectIdentity{uint64(st.Dev), st.Ino}, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 07777}
+}
+func inventoryFixture(t *testing.T) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("requires Linux root protected filesystem")
+	}
+	parent, e := os.MkdirTemp("/root", ".reboot-inventory-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(parent) })
+	root := filepath.Join(parent, "runtime")
+	if e = os.Mkdir(root, 0700); e != nil {
+		t.Fatal(e)
+	}
+	bytes := []byte("pinned disposable VMM executable")
+	sum := sha256.Sum256(bytes)
+	digest := hex.EncodeToString(sum[:])
+	artifact := Artifact{Path: "/images/fixture", SHA256: digest}
+	shape := runtimeprofile.Legacy()
+	profile := Profile{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Workspace: root, UID: 61001, GID: 61001, Firecracker: artifact, Jailer: artifact, Kernel: artifact, RootFS: artifact, DataDisk: artifact}
+	old, _ := fixedGeneration(context.Background(), profile)
+	obj := inventoryObject(t, root)
+	old.WorkspaceDevice = obj.Device
+	old.WorkspaceInode = obj.Inode
+	var fs unix.Statfs_t
+	if e = unix.Statfs(root, &fs); e != nil {
+		t.Fatal(e)
+	}
+	old.FilesystemType = int64(fs.Type)
+	q := RecoveryInventoryRequest{NodeID: "lab", Root: RecoveryRootDescriptor{Version: 1, AllowedParent: inventoryComponent(t, parent), Components: []RecoveryRootComponent{inventoryComponent(t, root)}, FilesystemType: int64(fs.Type)}, FleetProfile: profile, FleetLimits: FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}, OldGeneration: old}
+	inventoryJSON(t, root, "runtime-base-profile.json", workspaceProfileBinding{1, profileHash(profile)})
+	add := func(owner, id string, uid uint32) PersistentOwnership {
+		derived := profile
+		derived.Workspace = filepath.Join(root, "fleet", owner)
+		derived.UID = uid
+		derived.GID = uid
+		derived.PersistentNetworkMode = "isolated_no_nic"
+		hash := strings.Repeat("b", 64)
+		route := fleetEntry{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Owner: owner, OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(profile), NetworkMode: "isolated_no_nic", RuntimeUID: uid, RuntimeGID: uid}
+		inventoryJSON(t, root, "fleet/"+id+".json", route)
+		relative := "fleet/" + owner + "/persistent-disks/" + id
+		work := filepath.Join(root, relative)
+		jail := filepath.Join(work, "jails/firecracker", id, "root")
+		if e := os.MkdirAll(jail, 0700); e != nil {
+			t.Fatal(e)
+		}
+		for _, name := range []string{"root.ext4", "data.ext4"} {
+			if e := os.WriteFile(filepath.Join(jail, name), []byte("retained-disk"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Chown(filepath.Join(jail, name), int(uid), int(uid)); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e := os.WriteFile(filepath.Join(jail, "firecracker"), bytes, 0555); e != nil {
+			t.Fatal(e)
+		}
+		at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: "isolated_no_nic", BootID: old.BootID, Helper: ProcessIdentity{100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
+		preparedHash, e := prepared.SHA256()
+		if e != nil {
+			t.Fatal(e)
+		}
+		launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: preparedHash, OperationID: id, Process: ProcessIdentity{101, 1001}, Executable: inventoryObject(t, filepath.Join(jail, "firecracker")), LaunchedAt: at.Add(time.Second)}
+		base := "fleet/" + owner + "/"
+		inventoryJSON(t, root, base+"persistent-ownership/"+id+".prepared.json", prepared)
+		inventoryJSON(t, root, base+"persistent-ownership/"+id+".launched.json", launched)
+		status := observationFixture()
+		status.RuntimeProfile = &shape
+		status.RuntimeProfileSHA256 = shape.SHA256()
+		status.OperationID = id
+		status.CommandSHA256 = hash
+		status.ProfileSHA256 = profileHash(derived)
+		status.Evidence.RuntimeUID = uid
+		status.StartedAt = at
+		inventoryJSON(t, root, base+"persistent/"+id+".started.json", status)
+		status.State = "starting"
+		status.Evidence = Evidence{}
+		status.GuestBootID = ""
+		inventoryJSON(t, root, base+"persistent/"+id+".intent.json", status)
+		return prepared
+	}
+	return q, add
+}
+func TestRebootInventoryReadsRealProtectedOldBootFiles(t *testing.T) {
+	q, add := inventoryFixture(t)
+	owner := strings.Repeat("a", 32)
+	peer := strings.Repeat("c", 32)
+	add(owner, owner, 65536)
+	add(peer, peer, 65537)
+	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}, {peer, strings.Repeat("1", 32), strings.Repeat("2", 32)}}
+	graph, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !graph.Valid() || len(graph.Owners) != 2 || len(graph.Nodes) != 17 {
+		t.Fatalf("incomplete graph: %d", len(graph.Nodes))
+	}
+	second, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil || second.SHA256() != graph.SHA256() {
+		t.Fatal("read-only replay differs", e)
+	}
+	for _, family := range []string{"checkpoint-cold-recovery", "publication-import-allocation", "guest-files", "guest-exec", "snapshot-exports", "checkpoint-collections", "checkpoint-network"} {
+		t.Run(family, func(t *testing.T) {
+			dir := filepath.Join(q.FleetProfile.Workspace, "fleet", owner, family)
+			if e := os.Mkdir(dir, 0700); e != nil {
+				t.Fatal(e)
+			}
+			defer os.Remove(dir)
+			if _, e := InspectRecoveryInventory(context.Background(), q); e == nil {
+				t.Fatal("unsupported empty family silently omitted")
+			}
+		})
+	}
+}
+func TestRebootInventoryRejectsChangedIdentityAndMissingClosure(t *testing.T) {
+	for _, failure := range []string{"missing-launch", "foreign-file", "symlink", "hardlink", "changed-root", "wrong-claim", "root-binding", "cancel"} {
+		t.Run(failure, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			id := strings.Repeat("a", 32)
+			add(id, id, 65536)
+			q.Owners = []RecoveryOwnerClaim{{id, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			base := filepath.Join(q.FleetProfile.Workspace, "fleet", id)
+			ctx := context.Background()
+			switch failure {
+			case "missing-launch":
+				os.Remove(filepath.Join(base, "persistent-ownership", id+".launched.json"))
+			case "foreign-file":
+				os.WriteFile(filepath.Join(base, "foreign"), []byte("foreign"), 0600)
+			case "symlink":
+				os.Symlink("/etc/passwd", filepath.Join(base, "foreign"))
+			case "hardlink":
+				os.Link(filepath.Join(base, "persistent", id+".started.json"), filepath.Join(base, "alias"))
+			case "changed-root":
+				q.Root.Components[0].Identity.Inode++
+			case "wrong-claim":
+				q.Owners[0].OwnerOperationID = strings.Repeat("b", 32)
+			case "root-binding":
+				inventoryJSON(t, q.FleetProfile.Workspace, "runtime-base-profile.json", workspaceProfileBinding{1, strings.Repeat("f", 64)})
+			case "cancel":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			if _, e := InspectRecoveryInventory(ctx, q); e == nil {
+				t.Fatal("unsafe inventory accepted")
+			}
+		})
+	}
+}
+
+func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
+	q, add := inventoryFixture(t)
+	owner := strings.Repeat("a", 32)
+	resumeID := strings.Repeat("f", 32)
+	sourcePrepared := add(owner, owner, 65536)
+	targetPrepared := add(owner, resumeID, 65536)
+	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+	root := q.FleetProfile.Workspace
+	base := "fleet/" + owner + "/"
+	source, manifest, resume := checkpointCommandFixture()
+	source.Source.ProjectID = q.Owners[0].ProjectID
+	source.Source.MachineID = q.Owners[0].MachineID
+	source.Source.NodeID = q.NodeID
+	source.Source.NodeGenerationSHA256 = q.OldGeneration.hash()
+	source.Source.ProfileSHA256 = sourcePrepared.ProfileSHA256
+	source.Source.StartCommandSHA256 = sourcePrepared.CommandSHA256
+	source.Source.FirecrackerSHA256 = q.FleetProfile.Firecracker.SHA256
+	source.Compatibility.HostBootID = q.OldGeneration.BootID
+	source.IssuedAt = sourcePrepared.PreparedAtUTC.Add(time.Second)
+	manifest.Source = source.ManifestSource()
+	manifest.Compatibility = source.Compatibility
+	manifest.CreatedAt = source.IssuedAt.Add(time.Second)
+	payload := func(relative string, size int64, mode os.FileMode) checkpoint.Artifact {
+		file := filepath.Join(root, relative)
+		if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
+			t.Fatal(e)
+		}
+		f, e := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = f.Truncate(size); e != nil {
+			t.Fatal(e)
+		}
+		hasher := sha256.New()
+		if _, e = io.Copy(hasher, f); e != nil {
+			t.Fatal(e)
+		}
+		f.Close()
+		if e = os.Chmod(file, mode); e != nil {
+			t.Fatal(e)
+		}
+		return checkpoint.Artifact{Bytes: size, SHA256: hex.EncodeToString(hasher.Sum(nil))}
+	}
+	store := base + "checkpoint-artifacts/" + manifest.CheckpointID + "/"
+	manifest.Artifacts.Root = payload(store+checkpoint.RootFileName, 4096, 0600)
+	manifest.Artifacts.Data = payload(store+checkpoint.DataFileName, 4096, 0600)
+	manifest.Artifacts.Memory = payload(store+checkpoint.MemoryFileName, manifest.Resources.MemoryMiB<<20, 0600)
+	manifest.Artifacts.State = payload(store+checkpoint.StateFileName, 4096, 0600)
+	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(owner, source.Source.StartCommandSHA256, q.OldGeneration.BootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: manifest.CreatedAt.Add(time.Second)}
+	exit.Runtime.PID = 101
+	exit.Runtime.StartTicks = 1001
+	exit.Runtime.CgroupDevice = sourcePrepared.Cgroup.Device
+	exit.Runtime.CgroupInode = sourcePrepared.Cgroup.Inode
+	suspended := SuspendResult{Version: 1, Command: source, Manifest: manifest, SourceExit: exit, CompletedAt: exit.ExitedAt}
+	resume.Manifest = manifest
+	resume.ManifestSHA256 = manifest.SHA256()
+	resume.ProfileSHA256 = targetPrepared.ProfileSHA256
+	resume.CurrentCompatibility = manifest.Compatibility
+	resume.Identity.NodeGenerationSHA256 = q.OldGeneration.hash()
+	resume.IssuedAt = exit.ExitedAt.Add(time.Second)
+	if !suspended.ValidFor(source) || !resume.Valid() {
+		t.Fatal("invalid checkpoint fixture")
+	}
+	targetPrepared.CommandSHA256 = resume.SHA256()
+	targetPrepared.PreparedAtUTC = resume.IssuedAt
+	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".prepared.json", targetPrepared)
+	preparedHash, _ := targetPrepared.SHA256()
+	targetJail := filepath.Join(root, base, "persistent-disks", resumeID, "jails/firecracker", resumeID, "root")
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: resumeID, PreparedSHA256: preparedHash, Process: ProcessIdentity{102, 1002}, Executable: inventoryObject(t, filepath.Join(targetJail, "firecracker")), LaunchedAt: resume.IssuedAt.Add(time.Second)}
+	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".launched.json", launch)
+	route := fleetEntry{Version: 1, Owner: owner, OperationID: resumeID, CommandSHA256: resume.SHA256(), ProfileSHA256: profileHash(q.FleetProfile), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", RuntimeProfile: q.FleetProfile.RuntimeProfile, RuntimeProfileSHA256: q.FleetProfile.RuntimeProfileSHA256, RestoreManifestSHA256: manifest.SHA256()}
+	inventoryJSON(t, root, "fleet/"+resumeID+".json", route)
+	os.Remove(filepath.Join(root, base, "persistent", resumeID+".intent.json"))
+	os.Remove(filepath.Join(root, base, "persistent", resumeID+".started.json"))
+	status := observationFixture()
+	status.RuntimeProfile = &manifest.Resources
+	status.RuntimeProfileSHA256 = manifest.Resources.SHA256()
+	status.OperationID = resumeID
+	status.CommandSHA256 = resume.SHA256()
+	status.ProfileSHA256 = resume.ProfileSHA256
+	status.StartedAt = launch.LaunchedAt
+	status.Evidence.RuntimeUID = 65536
+	runtime := checkpointRuntimeFixture(resumeID, resume.SHA256(), q.OldGeneration.BootID)
+	runtime.PID = launch.Process.PID
+	runtime.StartTicks = launch.Process.StartTicks
+	runtime.CgroupDevice = targetPrepared.Cgroup.Device
+	runtime.CgroupInode = targetPrepared.Cgroup.Inode
+	resumed := ResumeResult{Version: 1, Command: resume, Status: status, Runtime: runtime, CompletedAt: status.StartedAt.Add(time.Second)}
+	if !resumed.ValidFor(resume) {
+		t.Fatal("invalid resumed fixture")
+	}
+	resumeIdentity := resume.ResumeIdentity()
+	ownership := checkpoint.Ownership{Version: 1, CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 3, Phase: "resume_running", SourceExit: &exit, Resume: &resumeIdentity, Runtime: &runtime}
+	inventoryJSON(t, root, store+"manifest.json", manifest)
+	inventoryJSON(t, root, base+"checkpoint-artifacts/"+manifest.CheckpointID+".ownership.json", ownership)
+	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
+	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
+	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
+	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resumed.json", resumed)
+	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-memory.bin", manifest.Artifacts.Memory.Bytes, 0444)
+	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-state.bin", manifest.Artifacts.State.Bytes, 0444)
+	graph, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !graph.Valid() {
+		t.Fatal("invalid actual warm inventory")
+	}
+	os.Remove(filepath.Join(root, store, checkpoint.StateFileName))
+	if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {
+		t.Fatal("missing execution payload silently accepted")
+	}
+}
+
+func TestRebootInventoryCompletedRestartRetiredSource(t *testing.T) {
+	q, add := inventoryFixture(t)
+	owner := strings.Repeat("a", 32)
+	next := strings.Repeat("c", 32)
+	original := add(owner, owner, 65536)
+	add(owner, next, 65536)
+	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+	root := q.FleetProfile.Workspace
+	base := "fleet/" + owner + "/"
+	var started PersistentStatus
+	raw, e := os.ReadFile(filepath.Join(root, base, "persistent", owner+".started.json"))
+	if e != nil || json.Unmarshal(raw, &started) != nil {
+		t.Fatal(e)
+	}
+	inventoryJSON(t, root, base+"persistent/"+owner+".stop-intent.json", started)
+	inventoryJSON(t, root, base+"persistent/"+owner+".stopped.json", stoppedObservation(started))
+	hash := sha256.Sum256([]byte("retained-disk"))
+	record := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: RestartSpec{OperationID: next, CommandSHA256: original.CommandSHA256, PreviousOperationID: owner, PreviousCommandSHA256: original.CommandSHA256, DiskOwnerOperationID: owner, Generation: 2}, ProfileSHA256: original.ProfileSHA256, RuntimeProfile: q.FleetProfile.RuntimeProfile, RuntimeProfileSHA256: q.FleetProfile.RuntimeProfileSHA256, Root: retainedDiskSeal{SHA256: hex.EncodeToString(hash[:]), Bytes: 13, Device: original.RootDisk.Device, Inode: original.RootDisk.Inode}, Data: retainedDiskSeal{SHA256: hex.EncodeToString(hash[:]), Bytes: 13, Device: original.DataDisk.Device, Inode: original.DataDisk.Inode}, PreparedAt: started.StartedAt.Add(2 * time.Minute)}
+	for _, suffix := range []string{".intent.json", ".prepared.json", ".launch.json", ".successor.json", ".retired.json"} {
+		id := next
+		if suffix == ".successor.json" || suffix == ".retired.json" {
+			id = owner
+		}
+		inventoryJSON(t, root, base+"persistent-lineage/"+id+suffix, record)
+	}
+	if e = os.RemoveAll(filepath.Join(root, base, "persistent-disks", owner)); e != nil {
+		t.Fatal(e)
+	}
+	graph, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil || !graph.Valid() {
+		t.Fatal(e)
+	}
+	if e = os.Remove(filepath.Join(root, base, "persistent-lineage", owner+".retired.json")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {
+		t.Fatal("incomplete source retirement accepted")
+	}
+}
