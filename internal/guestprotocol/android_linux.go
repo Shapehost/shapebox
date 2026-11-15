@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -170,6 +171,10 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 		}
 		switch fs {
 		case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup2", "devpts", "mqueue", "binder":
+		case "nsfs":
+			if !regexp.MustCompile(`^/run/docker/netns/[0-9a-f]{12,64}$`).MatchString(target) {
+				return errAndroid
+			}
 		case "overlay":
 			if !strings.HasPrefix(target, "/data/runtime/docker/overlay2/") || !strings.HasSuffix(target, "/merged") {
 				return errAndroid

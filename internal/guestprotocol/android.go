@@ -96,7 +96,7 @@ func (a *androidCoordinator) handle(ctx context.Context, q Request, next func(co
 		return r
 	}
 	r := Response{Version: Version, ID: q.ID}
-	if q.Op != "android_observe" || q.Version != Version || q.ID == "" || q.Android == nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil || q.Network != nil || q.Shutdown != nil || !q.Android.Valid() {
+	if q.Op != "android_observe" || q.Version != Version || q.ID == "" || len(q.ID) > 128 || q.Android == nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil || q.Network != nil || q.Shutdown != nil || !q.Android.Valid() {
 		r.Error = "invalid_android_observe"
 		return r
 	}
