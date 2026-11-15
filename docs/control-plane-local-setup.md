@@ -1,6 +1,6 @@
 # Local control-plane setup and bootstrap
 
-This guide describes the staged M1 browser authentication slice. Integrated Go/real-PostgreSQL unit, race and vet checks have passed; actual TLS Chrome setup/login/reload/logout/project-list and service-restart verification also passed; final review passed and PR #10 merged; commands below are the intended workflow, not a claim of completed deployment. The browser currently provides administrator setup, login/logout and a project list. It does not create machines or deliver host enrollment, terminal/desktop access or lifecycle controls.
+This guide describes the staged M1 browser authentication slice. Integrated Go/real-PostgreSQL unit, race and vet checks have passed; actual TLS Chrome setup/login/reload/logout/project-list and service-restart verification also passed; final review passed and PR #10 merged; commands below are the intended workflow, not a claim of completed deployment. This historical report covers bootstrap/authentication only. Current product source also includes machine lifecycle, terminal, desktop and files. Use the [persistent Linux workflow](runbooks/linux-user-workflow.md) for the combined installation, operator onboarding and ordinary-user path; complete fresh-install acceptance remains pending.
 
 ## Build and local files
 
@@ -76,7 +76,7 @@ Sessions are opaque random credentials, with hashes stored in PostgreSQL, a 12-h
 
 The authenticated `GET /v1/session` returns a deterministic CSRF value derived from the raw session using HMAC-SHA256 with the fixed `agents-cloud/csrf/v1` domain separator. The response is not cached; no raw CSRF value is stored in the database. Mutations require the configured exact Origin and expected CSRF value; bootstrap/login have their own strict Origin boundary. Logout revokes the database session. Project reads and scoped operation reads check current membership, not a caller-supplied project string alone.
 
-The browser project list is intentionally limited to the authenticated foundation. OIDC, password recovery, API keys, node enrollment, project-management UI and machine lifecycle controls are later work. The original M0 dedicated-host and Android checkpoint/cycle gates also remain open.
+The original project-list qualification was limited to the authentication foundation. OIDC, password recovery, enrollment and machine lifecycle subsequently gained separate bounded evidence. General account/project-management and API-key capabilities retain their own open gates. The original M0 dedicated-host and Android checkpoint/cycle gates also remain open.
 
 ## Validation and remaining gates
 

@@ -1,0 +1,21 @@
+{
+  "name": "linux-desktop",
+  "pool": "lab",
+  "artifact_policy_id": "REPLACE_WITH_APPROVED_POLICY_ID",
+  "network_mode": "restricted_ipv4_egress",
+  "runtime_profile": {
+    "version": 1,
+    "vcpus": 2,
+    "memory_mib": 2048,
+    "overhead_mib": 512,
+    "disk_mib": 6144,
+    "snapshot_mib": 6144,
+    "pids_max": 256
+  },
+  "runtime_profile_sha256": "35861c6a8738128a779a80de9768da389d851c59b54cf6abf15dc2beb63837f6",
+  "vcpus": 2,
+  "memory_mib": 2048,
+  "overhead_mib": 512,
+  "disk_mib": 6144,
+  "snapshot_mib": 6144
+}
