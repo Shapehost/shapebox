@@ -8,6 +8,8 @@ Project viewers may create immutable view sessions; owners, administrators and o
 
 Android machines with the exact approved Android shape and pinned kernel receive the explicit signed `android-rfb3.8-raw-v1` policy at 720×1280. Legacy desktop policy and serialized requests remain unchanged at 1280×800. Older validators reject the unknown Android policy. The trusted gateway requires ServerInit geometry to match the authorized policy exactly and independently rejects all viewer keyboard/pointer messages, unsupported encodings, clipboard, resize and extension messages. The helper additionally requires its owned Android boot profile for native Android sessions.
 
+The viewer candidate builder includes the separate `android-desktop.service` artifact in its checksum manifest; the matching validator requires this service pin and refuses an older candidate missing it. The already frozen controller/APK builder and its historical candidates remain separate.
+
 The Android guest service uses the existing host-CID-only desktop vsock port 1025. It creates no TCP listener. Its display epoch hashes the full pinned image/profile, guest boot, container ID, container PID and start timestamp. Discovery, opening and renewal validate this identity; each capture and input repeats the container check. Replacement or restarting the container invalidates the old session. A separate service instance has a fresh agent epoch, preventing reuse after service restart.
 
 ## Bounds and fixed operations
