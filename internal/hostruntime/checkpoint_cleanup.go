@@ -11,6 +11,7 @@ type CheckpointPin struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 type CheckpointCleanupCommand struct {
+	Disposal             *CheckpointColdDisposalResult `json:"disposal,omitempty"`
 	Cold                 *CheckpointColdRecoveryResult `json:"cold,omitempty"`
 	Abort                *CheckpointAbortResult        `json:"abort,omitempty"`
 	NodeGenerationSHA256 string                        `json:"node_generation_sha256"`
@@ -41,7 +42,7 @@ func (c CheckpointCleanupCommand) Valid() bool {
 		}
 		r := a.Command.Resume
 		s := r.Manifest.Source
-		if c.OperationID == a.Command.OperationID || c.OperationID == r.Identity.OperationID || c.MachineID != s.MachineID || c.NodeID != s.NodeID || (c.Cold == nil && c.NodeGenerationSHA256 != r.Identity.NodeGenerationSHA256) || c.StartOperationID != s.StartOperationID || c.StartCommandSHA256 != s.StartCommandSHA256 || c.DiskOwnerOperationID != s.DiskOwnerOperationID || c.ProfileSHA256 != s.ProfileSHA256 {
+		if c.OperationID == a.Command.OperationID || c.OperationID == r.Identity.OperationID || c.MachineID != s.MachineID || c.NodeID != s.NodeID || (c.Cold == nil && c.Disposal == nil && c.NodeGenerationSHA256 != r.Identity.NodeGenerationSHA256) || c.StartOperationID != s.StartOperationID || c.StartCommandSHA256 != s.StartCommandSHA256 || c.DiskOwnerOperationID != s.DiskOwnerOperationID || c.ProfileSHA256 != s.ProfileSHA256 {
 			return false
 		}
 		found := false
@@ -57,6 +58,12 @@ func (c CheckpointCleanupCommand) Valid() bool {
 	if c.Cold != nil {
 		cold := c.Cold
 		if c.Abort == nil || !cold.ValidFor(cold.Command) || snapshotHash(cold.Command.Abort) != snapshotHash(*c.Abort) || c.OperationID == cold.Command.Identity.OperationID || c.NodeGenerationSHA256 != cold.Command.Identity.NodeGenerationSHA256 {
+			return false
+		}
+	}
+	if c.Disposal != nil {
+		d := c.Disposal
+		if c.Cold != nil || c.Abort == nil || !d.ValidFor(d.Command) || snapshotHash(d.Command.Cold.Abort) != snapshotHash(*c.Abort) || c.OperationID == d.Command.OperationID || c.OperationID == d.Command.Cold.Identity.OperationID || c.NodeGenerationSHA256 != d.Command.Cold.Identity.NodeGenerationSHA256 {
 			return false
 		}
 	}
