@@ -479,7 +479,7 @@ func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
 // Supersedes proves the exact predecessor and unchanged retained scope. Only
 // current boot identity and registration lifetime may change across authority.
 func (c RebootRetirementCommand) Supersedes(prior RebootRetirementCommand, g RecoveryGraph) bool {
-	return c.ValidFor(g) && prior.ValidFor(g) && c.Predecessor != nil && c.Predecessor.OperationID == prior.OperationID && c.Predecessor.CommandSHA256 == prior.SHA256For(g) && c.MachineID == prior.MachineID && c.ProjectID == prior.ProjectID && c.FenceEpoch > prior.FenceEpoch && c.Registration.NodeID == prior.Registration.NodeID && c.Registration.OldGenerationSHA256 == prior.Registration.OldGenerationSHA256 && c.Registration.RootDescriptorSHA256 == prior.Registration.RootDescriptorSHA256 && c.Registration.RegistrationID != prior.Registration.RegistrationID
+	return c.ValidFor(g) && prior.ValidFor(g) && c.Predecessor != nil && c.Predecessor.OperationID == prior.OperationID && c.Predecessor.CommandSHA256 == prior.SHA256For(g) && c.MachineID == prior.MachineID && c.ProjectID == prior.ProjectID && c.FenceEpoch > prior.FenceEpoch && c.Registration.NodeID == prior.Registration.NodeID && c.Registration.OldGenerationSHA256 == prior.Registration.OldGenerationSHA256 && c.Registration.RootDescriptorSHA256 == prior.Registration.RootDescriptorSHA256 && c.Registration.RegistrationID != prior.Registration.RegistrationID && (!c.IssuedAt.Before(prior.Registration.ExpiresAt) || c.Registration.CurrentGeneration.BootID != prior.Registration.CurrentGeneration.BootID)
 }
 
 func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {

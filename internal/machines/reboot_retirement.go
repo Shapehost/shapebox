@@ -201,7 +201,7 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	e = tx.QueryRowContext(ctx, `SELECT command,result IS NOT NULL FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL FOR UPDATE`, machine).Scan(&priorRaw, &priorComplete)
 	if e == nil {
 		var prior hostruntime.RebootRetirementCommand
-		if priorComplete || json.Unmarshal(priorRaw, &prior) != nil || !prior.ValidFor(g) || prior.Registration.RegistrationID == registrationID || prior.Registration.NodeID != r.NodeID || prior.Registration.RootDescriptorSHA256 != r.RootDescriptorSHA256 || prior.Registration.OldGenerationSHA256 != r.OldGenerationSHA256 || (time.Now().UTC().Before(prior.Registration.ExpiresAt) && prior.Registration.CurrentGenerationSHA256 == r.CurrentGenerationSHA256) {
+		if priorComplete || json.Unmarshal(priorRaw, &prior) != nil || !prior.ValidFor(g) || prior.Registration.RegistrationID == registrationID || prior.Registration.NodeID != r.NodeID || prior.Registration.RootDescriptorSHA256 != r.RootDescriptorSHA256 || prior.Registration.OldGenerationSHA256 != r.OldGenerationSHA256 || (time.Now().UTC().Before(prior.Registration.ExpiresAt) && prior.Registration.CurrentGeneration.BootID == r.CurrentGeneration.BootID) {
 			return empty, ErrConflict
 		}
 		predecessor = &prior
