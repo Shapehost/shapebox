@@ -596,3 +596,5 @@ clean; all three selected Linux root Android boot tests passed without skips,
 including production lane derivation. Nine Python contracts passed. Actual cold
 acceptance, retention dependency integration and managed Android two/100 cycles
 remain open; no VM/quota resize has occurred.
+
+2026-11-15: Added the [offline Android RAM/durable counter APK fixture](architecture/android-counter-fixture.md): process-owned RAM/canary, exclusive restart refusal, bounded fsynced state and independent `AC_RAM_V1` observation contract. Offline JVM/signature/permission checks and three Python contract tests passed; no app installation or Android runtime acceptance. The new immutable BusyBox-equipped candidate `candidate-ZPpoAmkl` has eleven manifest files verified and remains unqualified. M0-10 and managed Android two/100 cycles remain open; frozen Linux/network runs are unchanged.
