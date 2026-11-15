@@ -1,0 +1,80 @@
+Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+2026/11/15 01:42:33 INFO file_stream_node stage=helper_open outcome=started
+2026/11/15 01:42:34 INFO file_stream_node stage=helper_open outcome=ready
+2026/11/15 01:42:34 INFO file_stream_node stage=data_ready outcome=ready
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+2026/11/15 01:45:06 INFO file_stream_node stage=helper_open outcome=started
+2026/11/15 01:45:08 INFO file_stream_node stage=helper_open outcome=ready
+2026/11/15 01:45:08 INFO file_stream_node stage=data_ready outcome=ready
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment e31795690d91c683a07b857ac825d3e7: missing desired deletion operation
+assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment e31795690d91c683a07b857ac825d3e7: missing desired deletion operation
+assignment 0fe026299635a65fc3bced51f879e412: helper probe rejected
+assignment 99af497789705f0401b3f11dc15ab911: helper probe rejected
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+agents-cloud-node.service: Consumed 1.139s CPU time, 11.5M memory peak, 0B memory swap peak.
+Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 6ef6883b276acefdfd50de8c6c78fa78: helper probe rejected
+assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+control-plane request failed
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 6ef6883b276acefdfd50de8c6c78fa78: helper probe rejected
+assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 6ef6883b276acefdfd50de8c6c78fa78: helper probe rejected
+assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+control-plane request failed
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 6ef6883b276acefdfd50de8c6c78fa78: helper probe rejected
+assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Started agents-cloud-node.service - Agents Cloud unprivileged inventory agent.
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 6ef6883b276acefdfd50de8c6c78fa78: helper probe rejected
+assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+assignment ea5cdd6e0cff593077ac0e7ca3c4db81: helper probe rejected
+control-plane request failed
+Heartbeat accepted
+Runtime reconciliation incomplete; retaining durable work for the next iteration: assignment 6ef6883b276acefdfd50de8c6c78fa78: helper probe rejected
+assignment d2758b45332c1b6bcb874d0511b95d28: helper probe rejected
+assignment ea5cdd6e0cff593077ac0e7ca3c4db81: helper probe rejected
+Heartbeat accepted
+Stopping agents-cloud-node.service - Agents Cloud unprivileged inventory agent...
+agents-cloud-node.service: Deactivated successfully.
+Stopped agents-cloud-node.service - Agents Cloud unprivileged inventory agent.

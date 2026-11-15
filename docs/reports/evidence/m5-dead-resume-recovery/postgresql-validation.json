@@ -1,0 +1,35 @@
+{
+  "record_type": "recorded actual root tool results, not raw subprocess transcript",
+  "cp_source_commit": "edf4ae758fca13a83bd0964bfb819ca62baf5afd",
+  "attempts": [
+    {
+      "command": "go test -race -tags integration ./internal/machines -run '^TestCheckpointRecovery' -count=1 -v",
+      "passed": false,
+      "seconds": 1.81,
+      "failures": [
+        "ordinary report fixture did not copy exact accepted status",
+        "expired probe fixture used PostgreSQL timestamp text rather than RFC3339"
+      ]
+    },
+    {
+      "command": "go test -race -tags integration ./internal/machines -run '^TestCheckpointRecovery' -count=1 -v",
+      "passed": true,
+      "tests": 4,
+      "seconds": 4.05
+    },
+    {
+      "command": "go test -race -tags integration ./internal/machines ./migrations -run 'TestCheckpointRecovery|TestManagedCheckpoint|TestIdle' -count=1 -v",
+      "passed": true,
+      "packages": {
+        "machines": {
+          "tests": 19,
+          "seconds": 11.983
+        },
+        "migrations": {
+          "tests": 1,
+          "seconds": 1.662
+        }
+      }
+    }
+  ]
+}
