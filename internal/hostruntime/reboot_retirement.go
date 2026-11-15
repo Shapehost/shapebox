@@ -473,6 +473,21 @@ func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {
 	return rebootHash("command", c)
 }
 
+// RetirementJournalSHA256For binds the deterministic durable intent schema. It
+// proves no write by itself; completion still requires the authenticated node's
+// validated result and exact control-plane fence.
+func (c RebootRetirementCommand) RetirementJournalSHA256For(g RecoveryGraph) string {
+	if !c.ValidFor(g) {
+		return ""
+	}
+	return rebootHash("retirement-intent", struct {
+		Version       int                     `json:"version"`
+		Command       RebootRetirementCommand `json:"command"`
+		CommandSHA256 string                  `json:"command_sha256"`
+		GraphSHA256   string                  `json:"graph_sha256"`
+	}{1, c, c.SHA256For(g), g.SHA256()})
+}
+
 type RebootRetirementResult struct {
 	Version                 int            `json:"version"`
 	CommandSHA256           string         `json:"command_sha256"`
@@ -484,7 +499,7 @@ type RebootRetirementResult struct {
 }
 
 func (r RebootRetirementResult) ValidFor(c RebootRetirementCommand, g RecoveryGraph) bool {
-	return c.ValidFor(g) && r.Version == c.Version && r.CommandSHA256 == c.SHA256For(g) && digestPattern.MatchString(r.RetirementJournalSHA256) && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.hash() == c.Registration.CurrentGenerationSHA256 && r.TerminationBasis == "authenticated_same_node_boot_transition" && r.ProcessStateLost && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && r.CompletedAt.Before(c.Registration.ExpiresAt)
+	return c.ValidFor(g) && r.Version == c.Version && r.CommandSHA256 == c.SHA256For(g) && r.RetirementJournalSHA256 == c.RetirementJournalSHA256For(g) && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.hash() == c.Registration.CurrentGenerationSHA256 && r.TerminationBasis == "authenticated_same_node_boot_transition" && r.ProcessStateLost && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && r.CompletedAt.Before(c.Registration.ExpiresAt)
 }
 
 // DecodeRecoveryGraph accepts only the canonical artifact encoding. The byte

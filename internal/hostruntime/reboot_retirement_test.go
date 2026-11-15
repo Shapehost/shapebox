@@ -33,7 +33,7 @@ func rebootFixture() (RecoveryGraph, RebootRetirementCommand, RebootRetirementRe
 	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: strings.Repeat("c", 32), OldGeneration: old, CurrentGeneration: current, OldGenerationSHA256: old.hash(), CurrentGenerationSHA256: current.hash(), Root: root, RootDescriptorSHA256: root.SHA256(), GraphSHA256: graph.SHA256(), IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
 	command := RebootRetirementCommand{ProjectID: strings.Repeat("d", 32), SelectedOwnerIDs: []string{strings.Repeat("a", 32)}, SelectedOperationIDs: []string{strings.Repeat("a", 32)}, Version: 1, OperationID: strings.Repeat("e", 32), MachineID: strings.Repeat("f", 32), Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: at, ProcessStateLossAcknowledged: true}
-	result := RebootRetirementResult{Version: 1, CommandSHA256: command.SHA256For(graph), RetirementJournalSHA256: strings.Repeat("c", 64), CurrentGeneration: current, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: at.Add(time.Second)}
+	result := RebootRetirementResult{Version: 1, CommandSHA256: command.SHA256For(graph), RetirementJournalSHA256: command.RetirementJournalSHA256For(graph), CurrentGeneration: current, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: at.Add(time.Second)}
 	return graph, command, result
 }
 func TestRebootRetirementCanonicalRoundTrip(t *testing.T) {
@@ -395,5 +395,16 @@ func TestRebootDirectoryAncestryIdentityBinding(t *testing.T) {
 				t.Fatal("invalid directory ancestry accepted")
 			}
 		})
+	}
+}
+
+func TestRebootRetirementReceiptBindsJournalIntent(t *testing.T) {
+	g, c, r := rebootFixture()
+	if !r.ValidFor(c, g) {
+		t.Fatal("fixture")
+	}
+	r.RetirementJournalSHA256 = strings.Repeat("c", 64)
+	if r.ValidFor(c, g) {
+		t.Fatal("unbound journal accepted")
 	}
 }

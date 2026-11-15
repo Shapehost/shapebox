@@ -122,7 +122,7 @@ func TestRebootRetirementRegistrationFenceComputeOnly(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT to_jsonb(r)::text FROM machine_reservations r WHERE machine_id=$1`, start.MachineID).Scan(&before); e != nil {
 		t.Fatal(e)
 	}
-	result := hostruntime.RebootRetirementResult{Version: command.Version, CommandSHA256: command.SHA256For(input.Graph), RetirementJournalSHA256: strings.Repeat("c", 64), CurrentGeneration: r.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
+	result := hostruntime.RebootRetirementResult{Version: command.Version, CommandSHA256: command.SHA256For(input.Graph), RetirementJournalSHA256: command.RetirementJournalSHA256For(input.Graph), CurrentGeneration: r.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
 	wrong := result
 	wrong.CommandSHA256 = strings.Repeat("0", 64)
 	if e = s.CompleteRebootRetirement(ctx, cert, command.OperationID, wrong); !errors.Is(e, ErrConflict) {
