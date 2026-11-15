@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -137,7 +138,11 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		s.total += st.Size
 		hasher := sha256.New()
 		var raw []byte
-		if strings.HasSuffix(name, ".json") {
+		if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, "/firecracker.pid") {
+			if strings.HasSuffix(name, "/firecracker.pid") && (st.Size < 1 || st.Size > 10) {
+				f.Close()
+				return inventoryFailure("jailer PID metadata bound")
+			}
 			if st.Size > recoveryInventoryMetadata || st.Size > MaxRebootContractBytes-s.metadataBytes {
 				f.Close()
 				return inventoryFailure("metadata bound")
@@ -627,6 +632,19 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		jail := runtime + "/jails/firecracker/" + id + "/root"
 		if s.dirs[runtime].Identity != p.Work || s.dirs[jail].Identity != p.Jail {
 			return inventoryFailure("runtime directory provenance")
+		}
+		// A retained jailer PID is historical provenance only. Its absence is not
+		// evidence of process exit; its presence never authorizes a signal.
+		pidPath := jail + "/firecracker.pid"
+		if f := s.files[pidPath]; f != nil {
+			pid := launched[id].Process.PID
+			if f.used || pid <= 0 || int64(pid) > 2147483647 || string(f.raw) != strconv.Itoa(pid) || f.node.UID != 0 || f.node.GID != owner.Directory.GID || f.node.Mode != 0600 {
+				return inventoryFailure("jailer PID provenance")
+			}
+			f.used = true
+			f.node.Kind = "ownership"
+			f.node.OwnerOperationID = owner.OwnerOperationID
+			s.edge("command_parent", pidPath, base+"persistent-ownership/"+id+".launched.json")
 		}
 		for _, item := range []struct {
 			name     string
