@@ -264,3 +264,60 @@ func TestRebootRegistrationRefusesUnresolvedPrivateExec(t *testing.T) {
 		t.Fatal("pending private exec registered", e)
 	}
 }
+
+func TestRebootRetirementSecondBootSupersedesPendingAuthority(t *testing.T) {
+	t.Run("second-boot", func(t *testing.T) { rebootCPSupersessionFixture(t, false) })
+	t.Run("expired-same-boot", func(t *testing.T) { rebootCPSupersessionFixture(t, true) })
+}
+func rebootCPSupersessionFixture(t *testing.T, expired bool) {
+	s, db, ctx, cert, start, input := rebootCPFixture(t)
+	if expired {
+		input.Registration.ExpiresAt = time.Now().UTC().Add(3 * time.Second)
+	}
+	confirm := func(in RebootRegistration) {
+		t.Helper()
+		if e := s.RegisterRebootRoot(ctx, "admin", in); e != nil {
+			t.Fatal(e)
+		}
+		r := in.Registration
+		if e := s.ConfirmRebootRoot(ctx, cert, r.RegistrationID, r.SHA256(), hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: r.CurrentGeneration, SHA256: r.CurrentGenerationSHA256}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	confirm(input)
+	prior, e := s.AdmitRebootRetirement(ctx, "operator", execProject, start.MachineID, input.Registration.RegistrationID, "prior", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if expired {
+		time.Sleep(time.Until(input.Registration.ExpiresAt) + time.Millisecond)
+	}
+	next := input
+	next.Registration.RegistrationID = strings.Repeat("c", 32)
+	if !expired {
+		next.Registration.CurrentGeneration.BootID = "21234567-89ab-cdef-0123-456789abcdef"
+	}
+	next.Registration.CurrentGenerationSHA256 = rebootTestHash(next.Registration.CurrentGeneration)
+	next.Registration.IssuedAt = time.Now().UTC()
+	next.Registration.ExpiresAt = next.Registration.IssuedAt.Add(10 * time.Minute)
+	confirm(next)
+	replacement, e := s.AdmitRebootRetirement(ctx, "operator", execProject, start.MachineID, next.Registration.RegistrationID, "replacement", true)
+	if e != nil || !replacement.Supersedes(prior, input.Graph) {
+		t.Fatal("second boot replacement", e)
+	}
+	if _, e = s.AuthorizeRebootRetirement(ctx, cert, prior.OperationID); e == nil {
+		t.Fatal("superseded grant minted")
+	}
+	oldResult := hostruntime.RebootRetirementResult{Version: prior.Version, CommandSHA256: prior.SHA256For(input.Graph), RetirementJournalSHA256: prior.RetirementJournalSHA256For(input.Graph), CurrentGeneration: prior.Registration.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
+	if e = s.CompleteRebootRetirement(ctx, cert, prior.OperationID, oldResult); e == nil {
+		t.Fatal("superseded receipt accepted")
+	}
+	result := hostruntime.RebootRetirementResult{Version: replacement.Version, CommandSHA256: replacement.SHA256For(input.Graph), RetirementJournalSHA256: replacement.RetirementJournalSHA256For(input.Graph), CurrentGeneration: replacement.Registration.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
+	if e = s.CompleteRebootRetirement(ctx, cert, replacement.OperationID, result); e != nil {
+		t.Fatal(e)
+	}
+	var total, current int
+	if e = db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE superseded_at IS NULL) FROM machine_reboot_retirements WHERE machine_id=$1`, start.MachineID).Scan(&total, &current); e != nil || total != 2 || current != 1 {
+		t.Fatal("append-only authority history", total, current, e)
+	}
+}

@@ -15,6 +15,10 @@ import (
 )
 
 func TestRebootRetirementExecutorDurableReceiptAndFence(t *testing.T) {
+	t.Run("completed-predecessor", func(t *testing.T) { rebootExecutorSupersessionFixture(t, false) })
+	t.Run("intent-only-predecessor", func(t *testing.T) { rebootExecutorSupersessionFixture(t, true) })
+}
+func rebootExecutorSupersessionFixture(t *testing.T, intentOnly bool) {
 	q, add := inventoryFixture(t)
 	owner := strings.Repeat("a", 32)
 	add(owner, owner, 65536)
@@ -73,6 +77,38 @@ func TestRebootRetirementExecutorDurableReceiptAndFence(t *testing.T) {
 		t.Fatal("ordinary admission ignored fence")
 	}
 	dir := filepath.Join(state, rebootRootKey(q.FleetProfile.Workspace))
+
+	// Lost CP delivery may require a new registration after another reboot.
+	// The new signed command binds the exact predecessor; old journal survives.
+	if intentOnly {
+		// Construct the exact durable state present after intent fsync but before
+		// result publication; this fixture deliberately omits the previous result.
+		if e = os.Remove(filepath.Join(dir, c.OperationID+".result.json")); e != nil {
+			t.Fatal(e)
+		}
+	}
+	successor := c
+	successor.OperationID = strings.Repeat("1", 32)
+	successor.FenceEpoch++
+	successor.Predecessor = &RebootRetirementPredecessor{OperationID: c.OperationID, CommandSHA256: c.SHA256For(g)}
+	successor.Registration.RegistrationID = strings.Repeat("2", 32)
+	successor.Registration.CurrentGeneration.BootID = "21234567-89ab-cdef-0123-456789abcdef"
+	successor.Registration.CurrentGenerationSHA256 = successor.Registration.CurrentGeneration.hash()
+	successor.RegistrationSHA256 = successor.Registration.SHA256()
+	successorGrant, e := signer.SignCheckpoint(executiongrant.RebootRetirementScope, successor.SHA256For(g), q.NodeID, successor.Registration.CurrentGenerationSHA256, successor.OperationID, now, now.Add(30*time.Second))
+	if e != nil {
+		t.Fatal(e)
+	}
+	successorInput := RebootRetirementExecution{Command: successor, Graph: g, Grant: successorGrant}
+	successorObserve := func(context.Context) (GenerationObservation, error) {
+		return GenerationObservation{Version: 1, Scope: "generation_observation", Generation: successor.Registration.CurrentGeneration, SHA256: successor.Registration.CurrentGenerationSHA256}, nil
+	}
+	if got, e := RetireRegisteredRoot(context.Background(), policy, successorInput, successorObserve); e != nil || !got.ValidFor(successor, g) {
+		t.Fatal("signed successor failed", e)
+	}
+	if _, e = RetireRegisteredRoot(context.Background(), policy, input, observe); e == nil {
+		t.Fatal("superseded journal replay accepted")
+	}
 	if e = os.WriteFile(filepath.Join(dir, "foreign"), []byte("x"), 0600); e != nil {
 		t.Fatal(e)
 	}
