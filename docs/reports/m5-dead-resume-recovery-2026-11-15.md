@@ -14,7 +14,7 @@ Pre-freeze review identified read-only side effects from shared lock creation an
 
 Actual Linux source `ade63fb` failed the hostruntime preflight after 5.838s at `TestCheckpointRecoveryProbeReadOnlyAndExact`: the probe fixture was invalid. The script stopped before binary builds or installed runtime execution; the original log is retained separately as `linux-preflight-attempt-1`. The initial timing explanation was unconfirmed and is not a product finding.
 
-An exact verbose native rerun established that this test skips on the Mac with `root-owned journal fixture requires root`; the earlier aggregate native host success did not execute its read-only manager assertions. The Linux case was its first actual execution in this qualification. The missing required machine-command hash is under investigation; fixture correction and actual Linux rerun remain pending. Production validation has not been weakened.
+An exact verbose native rerun established that this test skips on the Mac with `root-owned journal fixture requires root`; the earlier aggregate native host success did not execute its read-only manager assertions. The Linux case was its first actual execution in this qualification. The confirmed cause was the missing required machine-command hash. Fixture-only correction `2da0dafbc568ead1b3706d69aae63d67fb7e1dcd` sets that v5 binding before deriving every dependent hash, receipt and ownership record. Exact-source review found no blocker; the timeline and production validation are unchanged. Actual Linux rerun remains pending.
 
 ## Installed acceptance boundary
 
