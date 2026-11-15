@@ -17,3 +17,9 @@ An initial shared-test compilation attempt encountered the store's in-progress u
 Frozen `40888a` was delivered as 1,230 verified source files. Actual Linux root checkpoint/host/helper/grant/node/service tests and binary build are running. Installed memory and state corruption cases are planned only after those gates pass. Each must preserve original inode/size/metadata and source ownership, prove ordinary warm refusal before claim, retain the damaged bytes through explicit cold recovery, and finish truthful typed collection with all holds released and independent environment checks.
 
 Missing files, replaced inodes, changed size/mode/owner/link count, I/O failure, unprovenanced legacy checkpoints, disk corruption, old boot and uncertain launch remain held. This increment does not establish off-host durability, 100-cycle reliability or full M5 completion.
+
+## Initial actual Linux run — fixture failure retained
+
+Frozen `40888a` first full Linux run failed hostruntime after 160.853s in three new integrity-manager fixture cases. The fixture moved only the checkpoint directory and left its old ownership journal, so production Publish correctly refused reuse. The correction moves the whole synthetic store aside, creates a fresh private store, republishes through production Publish and records source exit through the real transition. No product guard is weakened; corrected execution remains pending.
+
+The same run passed the complete checkpoint package in **32.803s**, including actual root UID/GID drift negatives, localhelper **8.544s**, executiongrant **1.097s**, nodeclient **35.029s** and serviceinstall **1.053s**. Python groups 5/4/6/7/9 passed. Existing opt-in RAM/reset cases skipped and receive no acceptance credit. Initial source manifest/build log/command are retained separately; package passes do not convert the failed combined run into a pass. No installed run is credited.
