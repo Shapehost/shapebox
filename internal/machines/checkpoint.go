@@ -121,6 +121,9 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e != nil {
 		return empty, false, e
 	}
+	if c.Version == 6 {
+		return empty, false, ErrConflict
+	}
 	if c.Generation >= 1024 {
 		return empty, false, ErrConflict
 	}

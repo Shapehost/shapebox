@@ -62,7 +62,7 @@ func loadCommand(ctx context.Context, tx *sql.Tx, node, operation string) (Comma
 	return c, nil
 }
 func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, c Command) error {
-	if c.Version == 5 {
+	if c.Version == 5 || c.Version == 6 {
 		return ErrConflict
 	} // Dedicated checkpoint dispatch and grants only.
 	// Requester authorization precedes quota/node locks, as at admission.
@@ -161,7 +161,7 @@ func (s *Store) NextCommand(ctx context.Context, leaf *x509.Certificate) (*Comma
 		return nil, e
 	}
 	var operation string
-	e = tx.QueryRowContext(ctx, `SELECT m.current_operation_id FROM machines m JOIN machine_templates t ON t.id=m.template_id JOIN node_artifact_policies p ON p.id=t.artifact_policy_id JOIN project_quotas quota ON quota.project_id=m.project_id JOIN node_inventory v ON v.id=m.node_id JOIN nodes n ON n.id=m.node_id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_capacities cap ON cap.node_id=n.id WHERE m.node_id=$1 AND (t.network_mode='' OR $2) AND NOT cap.maintenance AND q.receipt->'host_generation'->'artifacts'=p.manifest AND m.desired_state='running' AND m.observed_state='pending' AND NOT EXISTS(SELECT 1 FROM machine_command_receipts r WHERE r.operation_id=m.current_operation_id) AND p.revoked_at IS NULL AND quota.pool=t.pool AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND n.reported_generation=m.node_generation_sha256 ORDER BY m.created_at,m.id LIMIT 1`, node, networkOK).Scan(&operation)
+	e = tx.QueryRowContext(ctx, `SELECT m.current_operation_id FROM machines m JOIN machine_templates t ON t.id=m.template_id JOIN node_artifact_policies p ON p.id=t.artifact_policy_id JOIN project_quotas quota ON quota.project_id=m.project_id JOIN node_inventory v ON v.id=m.node_id JOIN nodes n ON n.id=m.node_id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_capacities cap ON cap.node_id=n.id WHERE m.node_id=$1 AND (t.network_mode='' OR $2) AND NOT cap.maintenance AND q.receipt->'host_generation'->'artifacts'=p.manifest AND m.desired_state='running' AND m.observed_state='pending' AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.operation_id=m.current_operation_id) AND NOT EXISTS(SELECT 1 FROM machine_command_receipts r WHERE r.operation_id=m.current_operation_id) AND p.revoked_at IS NULL AND quota.pool=t.pool AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND n.reported_generation=m.node_generation_sha256 ORDER BY m.created_at,m.id LIMIT 1`, node, networkOK).Scan(&operation)
 	if errors.Is(e, sql.ErrNoRows) {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
 			return nil, e

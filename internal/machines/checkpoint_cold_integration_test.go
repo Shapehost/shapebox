@@ -1,0 +1,178 @@
+//go:build integration
+
+package machines
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, launched := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	q, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
+	if e != nil {
+		t.Fatal(e)
+	}
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, q.Resume.Manifest.CheckpointID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	compat := q.Resume.CurrentCompatibility
+	compat.CPUFingerprintSHA256 = strings.Repeat("f", 64)
+	refused := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: compat, SourceExit: r.SuspendReceipt.SourceExit, OwnershipRevision: 1, ObservedAt: q.IssuedAt, Classification: hostruntime.CheckpointResumeRefusalClassification}
+	if _, _, e = s.ObserveCheckpointRefusal(ctx, cert, refused); e != nil {
+		t.Fatal(e)
+	}
+
+	r, _, e = s.AbortCheckpointResume(ctx, "operator", execProject, current.MachineID, "cancel")
+	if e != nil {
+		t.Fatal(e)
+	}
+	fence := hostruntime.CheckpointAbortResult{Version: 1, Command: *r.AbortCommand, FenceSHA256: r.AbortCommand.FenceSHA256(), SourceExit: refused.SourceExit, OwnershipRevision: 1, CompletedAt: r.AbortCommand.IssuedAt}
+	if _, _, e = s.CompleteCheckpointAbort(ctx, cert, fence); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", false); !errors.Is(e, ErrInvalid) {
+		t.Fatal("missing acknowledgment", e)
+	}
+	if _, _, e = s.ColdRecoverCheckpoint(ctx, "viewer", execProject, current.MachineID, "viewer", true); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer", e)
+	}
+	var hostBytes []byte
+	if e = db.QueryRowContext(ctx, `SELECT q.receipt->'host_generation' FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`, current.NodeID).Scan(&hostBytes); e != nil {
+		t.Fatal(e)
+	}
+	var host hostruntime.HostGeneration
+	if e = json.Unmarshal(hostBytes, &host); e != nil {
+		t.Fatal(e)
+	}
+	host.CPUIdentitySHA256 = strings.Repeat("e", 64)
+	hostBytes, _ = json.Marshal(host)
+	digest := sha256.Sum256(hostBytes)
+	newGeneration := hex.EncodeToString(digest[:])
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$2,receipt=jsonb_set(receipt,'{host_generation}',$3::jsonb) WHERE node_id=$1`, current.NodeID, newGeneration, string(hostBytes)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, current.NodeID, newGeneration); e != nil {
+		t.Fatal(e)
+	}
+	cold, replayed, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", true)
+	if e != nil || replayed {
+		t.Fatal("admit", e)
+	}
+	if cold.Command.NodeGeneration != newGeneration || cold.Command.CheckpointColdRecovery.Abort.Command.Resume.Identity.NodeGenerationSHA256 != current.NodeGeneration {
+		t.Fatal("current/source node generations conflated")
+	}
+	if cold.Command.Generation != current.Generation+1 || cold.Command.DiskOwnerOperationID != cold.OperationID {
+		t.Fatal("new owner")
+	}
+	same, replayed, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", true)
+	if e != nil || !replayed || same.Command.SHA256() != cold.Command.SHA256() {
+		t.Fatal("replay", e)
+	}
+	if _, _, e = s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "different", true); !errors.Is(e, ErrConflict) {
+		t.Fatal("duplicate", e)
+	}
+	next, e := s.NextCommand(ctx, cert)
+	if e != nil || next != nil {
+		t.Fatal("generic launch", e)
+	}
+	if _, e = s.AuthorizeCheckpointCold(ctx, cert, cold.OperationID, cold.Command.SHA256()); e != nil {
+		t.Fatal("authorize", e)
+	}
+	var debt int64
+	if e = db.QueryRowContext(ctx, `SELECT source_disk_mib FROM machine_checkpoint_cold_recoveries WHERE operation_id=$1 AND source_disk_released_at IS NULL`, cold.OperationID).Scan(&debt); e != nil || debt != current.ReservedDiskMiB {
+		t.Fatal("source debt", e)
+	}
+	qcold := *cold.Command.CheckpointColdRecovery
+	status := launched.Status
+	status.OperationID = cold.OperationID
+	status.CommandSHA256 = cold.Command.SHA256()
+	status.GuestBootID = "01234567-89ab-cdef-0123-456789abcdee"
+	status.Evidence.GuestBootID = status.GuestBootID
+	status.StartedAt = qcold.IssuedAt
+	status.ProfileSHA256 = strings.Repeat("9", 64)
+	runtime := launched.Runtime
+	runtime.OperationID = cold.OperationID
+	runtime.CommandSHA256 = cold.Command.SHA256()
+	done := hostruntime.CheckpointColdRecoveryResult{Version: 1, Command: qcold, Status: status, Runtime: runtime, CurrentCompatibility: qcold.Abort.Command.Resume.Manifest.Compatibility, CompletedAt: qcold.IssuedAt, ProcessStateLost: true}
+	done.CurrentCompatibility.CPUFingerprintSHA256 = strings.Repeat("d", 64)
+	if !done.ValidFor(qcold) {
+		t.Fatal("invalid synthetic result")
+	}
+	bad := done
+	bad.Status.GuestBootID = qcold.Abort.Command.Resume.Manifest.Source.GuestBootID
+	if _, _, e = s.CompleteCheckpointCold(ctx, cert, bad); e == nil {
+		t.Fatal("warm boot accepted")
+	}
+	if _, _, e = s.CompleteCheckpointCold(ctx, cert, done); e != nil {
+		t.Fatal("complete", e)
+	}
+	if _, replayed, e = s.CompleteCheckpointCold(ctx, cert, done); e != nil || !replayed {
+		t.Fatal("result replay", e)
+	}
+	if _, _, e = s.Delete(ctx, "operator", execProject, current.MachineID, "early-delete"); !errors.Is(e, ErrConflict) {
+		t.Fatal("old owner bypass", e)
+	}
+	stop, _, e := s.Stop(ctx, "operator", execProject, current.MachineID, "stop-cold")
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	if _, e = s.AuthorizeStop(ctx, cert, cold.OperationID, cold.Command.SHA256()); e != nil {
+		t.Fatal("stop authority", e)
+	}
+	stopped := status
+	stopped.State = "stopped"
+	now := time.Now().UTC()
+	stopped.StoppedAt = &now
+	stopped.Evidence.CleanupVerified = true
+	if _, _, e = s.ObserveRuntime(ctx, cert, RuntimeObservation{ReportKey: strings.Repeat("8", 32), OperationID: cold.OperationID, CommandSHA256: cold.Command.SHA256(), ObservedAt: now, Status: stopped}); e != nil {
+		t.Fatal("stopped observation", e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: cold.Command.SHA256(), Status: stopped}); e != nil {
+		t.Fatal("stop completion", e)
+	}
+	if _, _, e = s.Start(ctx, "operator", execProject, current.MachineID, "start"); !errors.Is(e, ErrConflict) {
+		t.Fatal("generic restart", e)
+	}
+	cleanup, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "collect-source")
+	if e != nil {
+		t.Fatal("source cleanup", e)
+	}
+	cc := *cleanup.CleanupCommand
+	if cc.Cold == nil || cc.Abort == nil || cc.StartOperationID != start.OperationID {
+		t.Fatal("cleanup ownership")
+	}
+	terminal := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, ArtifactsRemoved: true, CompletedAt: now, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}}
+	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil {
+		t.Fatal("source completion", e)
+	}
+	if _, replayed, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil || !replayed {
+		t.Fatal("source replay", e)
+	}
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, current.MachineID).Scan(&held); e != nil || !held {
+		t.Fatal("current owner released by source receipt", e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT source_disk_released_at IS NOT NULL FROM machine_checkpoint_cold_recoveries WHERE operation_id=$1`, cold.OperationID).Scan(&held); e != nil || !held {
+		t.Fatal("source debt retained", e)
+	}
+	deletion, _, e := s.Delete(ctx, "operator", execProject, current.MachineID, "delete-current")
+	if e != nil {
+		t.Fatal("current deletion", e)
+	}
+	if _, _, e = s.CompleteDelete(ctx, cert, deleteReceipt(cold.Command, deletion, RuntimeObservation{Status: stopped})); e != nil {
+		t.Fatal("current completion", e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, current.MachineID).Scan(&held); e != nil || !held {
+		t.Fatal("final holds", e)
+	}
+}

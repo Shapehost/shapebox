@@ -131,6 +131,9 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 		return empty, false, e
 	}
 	command := old
+	if command.Version == 6 {
+		return empty, false, ErrConflict
+	}
 	command.Version = 2
 	command.Action = "machine.start"
 	command.OperationID = operation

@@ -20,7 +20,7 @@ import (
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -33,7 +33,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
+	case "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -48,6 +48,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	project := flags.String("project", "", "project ID")
 	template := flags.String("template", "", "template ID for create")
 	machine := flags.String("machine", "", "machine ID")
+	acknowledgeLoss := flags.Bool("acknowledge-process-loss", false, "acknowledge that cold recovery loses RAM and running processes")
 	checkpoint := flags.String("checkpoint", "", "checkpoint ID")
 	discoveryHash := flags.String("discovery-sha256", "", "exact discovery hash for compare-and-swap refresh")
 	publication := flags.String("publication", "", "publication ID")
@@ -66,6 +67,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	}
 	if (action == "watch" || (action == "exec" && *waitExec)) && (*interval < time.Second || *interval > 30*time.Second) {
 		return errors.New("interval must be 1s..30s")
+	}
+	if *acknowledgeLoss && action != "checkpoint-cold-recover" {
+		return errors.New("process loss acknowledgment only applies to cold recovery")
+	}
+	if action == "checkpoint-cold-recover" && !*acknowledgeLoss {
+		return errors.New("cold recovery requires --acknowledge-process-loss; RAM and running processes will be lost")
 	}
 	if *timeout < time.Second || *timeout > 30*time.Minute {
 		return errors.New("timeout must be 1s..30m")
@@ -183,8 +190,11 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		_, e = fmt.Fprintln(out, "Signed out. Local session cleared.")
 		return e
-	case "checkpoint", "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication":
+	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication":
 		id := *operation
+		if action == "checkpoint-cold-status" {
+			id = *machine
+		}
 		if action == "checkpoint" {
 			id = *checkpoint
 		}
@@ -200,6 +210,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		if action == "snapshot-recovery" && !*jsonOutput {
 			return printSnapshotRecovery(out, data)
+		}
+		return print(data)
+	case "checkpoint-cold-recover":
+		data, e := c.ColdRecoverCheckpoint(ctx, *request, *project, *machine, *acknowledgeLoss)
+		if e != nil {
+			return e
 		}
 		return print(data)
 	case "checkpoint-refresh":

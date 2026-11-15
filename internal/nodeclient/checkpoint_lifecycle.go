@@ -28,7 +28,7 @@ func (c *Client) incorporateCheckpointResume(ctx context.Context, command machin
 func (c *Client) prepareCheckpointResume(ctx context.Context, command machines.Command) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.lock == nil || command.Version != 5 || !command.Valid() || command.NodeID != c.state.NodeID {
+	if c.lock == nil || (command.Version != 5 && command.Version != 6) || !command.Valid() || command.NodeID != c.state.NodeID {
 		return errors.New("invalid checkpoint lifecycle reservation")
 	}
 	dir := filepath.Join(c.cfg.StateDirectory, "command-inbox")
