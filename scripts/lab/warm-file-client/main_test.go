@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
 )
@@ -194,5 +195,41 @@ func TestReleaseConflictRetriesRespectDeadline(t *testing.T) {
 	})
 	if err == nil || calls != 1 || time.Since(start) > time.Second {
 		t.Fatal("release retry exceeded deadline", calls, err)
+	}
+}
+
+func TestPartialUploadThroughProductionBoundedStream(t *testing.T) {
+	for _, fragmented := range []bool{false, true} {
+		name := "oversized_single_message_rejected"
+		if fragmented {
+			name = "fragmented_file_chunk_preserved"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, client, peer := socketPair(t)
+			stream := filestreamrelay.Stream(ctx, peer)
+			defer stream.Close()
+			readDone := make(chan error, 1)
+			got := make([]byte, len(partialFrame()))
+			go func() { _, err := io.ReadFull(stream, got); readDone <- err }()
+			if fragmented {
+				if err := sendPartial(ctx, client); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				_ = client.Write(ctx, websocket.MessageBinary, partialFrame())
+			}
+			select {
+			case err := <-readDone:
+				if fragmented {
+					if err != nil || !bytes.Equal(got, partialFrame()) {
+						t.Fatal("fragmented file bytes changed", err)
+					}
+				} else if err == nil {
+					t.Fatal("oversized original message unexpectedly accepted")
+				}
+			case <-ctx.Done():
+				t.Fatal("bounded adapter failed to resolve")
+			}
+		})
 	}
 }

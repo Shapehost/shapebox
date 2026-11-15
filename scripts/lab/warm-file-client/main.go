@@ -164,6 +164,21 @@ func partialFrame() []byte {
 	}
 	return frame
 }
+
+// The file chunk includes a 12-byte header, so it cannot fit in one 64 KiB
+// WebSocket message. Fragment transport messages without changing file framing.
+func sendPartial(ctx context.Context, ws *websocket.Conn) error {
+	frame := partialFrame()
+	for len(frame) > 0 {
+		n := min(len(frame), 32<<10)
+		if err := ws.Write(ctx, websocket.MessageBinary, frame[:n]); err != nil {
+			return err
+		}
+		frame = frame[n:]
+	}
+	return nil
+}
+
 func terminalRelease(ctx context.Context, c *userclient.Client, project, machine, id string) (userclient.FileTransfer, error) {
 	t, e := retryRelease(ctx, func(call context.Context) (userclient.FileTransfer, error) {
 		return c.FileTransferAction(call, project, machine, id, "release")
@@ -330,7 +345,7 @@ func run() error {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(16384)
-	if e = ws.Write(ctx, websocket.MessageBinary, partialFrame()); e != nil {
+	if e = sendPartial(ctx, ws); e != nil {
 		return invalid
 	}
 	chunkHash := sha256.Sum256(bytes.Repeat([]byte{'A'}, chunkBytes))
