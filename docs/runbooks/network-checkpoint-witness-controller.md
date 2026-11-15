@@ -145,3 +145,13 @@ remain bounded by those maxima. The 370-second difference budgets terminal clock
 and report retrieval, not additional workload time. Measured duration is not a
 guarantee: budget exhaustion fails closed and retains the exact live handle; do
 not restart the workload to obtain another observation window.
+
+Compatibility boundary: the count-aware guest launcher imports
+`scripts/lab/checkpoint_network_cycle_count.py` from its selected remote source
+bundle. The already staged `0e317a372c9a` two-cycle bundle lacks that module.
+Keep using its matching original controller and launcher for that qualification;
+do not run this follow-up launcher against it, even with `--cycles 2`. The later
+100-cycle run requires a freshly verified source bundle including the shared
+module and matching local controller/launcher, even if Go binaries and candidate
+image are unchanged. This change belongs in a separately reviewed PR stacked on
+PR #128; it does not replace the selected two-cycle evidence.
