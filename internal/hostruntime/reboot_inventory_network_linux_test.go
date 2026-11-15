@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func TestRebootInventoryRetainedOrdinaryNetwork(t *testing.T) {
+func inventoryOrdinaryNetworkGroup(t *testing.T, gid int) {
 	q, add := inventoryFixture(t)
 	id := strings.Repeat("a", 32)
 	p := add(id, id, 65536)
@@ -62,6 +62,12 @@ func TestRebootInventoryRetainedOrdinaryNetwork(t *testing.T) {
 		}
 		inventoryJSON(t, root, name, status)
 	}
+	for _, name := range []string{filepath.Join(root, "fleet"), filepath.Join(root, "fleet", id), filepath.Join(root, "persistent-network"), filepath.Join(root, "persistent-network", id+".intent.json"), filepath.Join(root, "persistent-network", id+".active.json")} {
+		if e := os.Chown(name, 0, gid); e != nil {
+			t.Fatal(e)
+		}
+	}
+	q.Root.Components[len(q.Root.Components)-1] = inventoryComponent(t, root)
 	first, e := InspectRecoveryInventory(context.Background(), q)
 	if e != nil {
 		t.Fatal(e)
@@ -78,6 +84,18 @@ func TestRebootInventoryRetainedOrdinaryNetwork(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatal("network records missing", count)
+	}
+	if gid == 61002 {
+		file := filepath.Join(root, "persistent-network", id+".active.json")
+		if e := os.Chown(file, 0, 0); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := InspectRecoveryInventory(context.Background(), q); e == nil {
+			t.Fatal("mixed captured network group accepted")
+		}
+		if e := os.Chown(file, 0, gid); e != nil {
+			t.Fatal(e)
+		}
 	}
 	claim.Owner = strings.Repeat("f", 64)
 	inventoryJSON(t, root, "persistent-network/"+id+".active.json", claim)
@@ -150,4 +168,14 @@ func TestRetainedNetworkSnapshotBindings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRebootInventoryRetainedOrdinaryNetwork(t *testing.T) {
+	t.Run("root_group", func(t *testing.T) { inventoryOrdinaryNetworkGroup(t, 0) })
+	t.Run("historical_service_group", func(t *testing.T) {
+		if os.Getegid() != 0 {
+			t.Skip("requires root inspector group zero")
+		}
+		inventoryOrdinaryNetworkGroup(t, 61002)
+	})
 }

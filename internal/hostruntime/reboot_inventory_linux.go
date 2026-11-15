@@ -356,7 +356,7 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "guest-exec", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks":
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks":
 		return true
 	}
 	return false
@@ -380,6 +380,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	suspended := map[string]SuspendResult{}
 	resumes := map[string]ResumeCommand{}
 	resumed := map[string]ResumeResult{}
+	exited := map[string]checkpoint.ExitProof{}
 	restarts := map[string]map[string]restartRecord{}
 	for name := range s.files {
 		if !strings.HasPrefix(name, base) {
@@ -504,6 +505,15 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 					return inventoryFailure("resume identity")
 				}
 				resumes[v.Identity.OperationID] = v
+			case strings.HasSuffix(leaf, ".resume-exited.json"):
+				var v checkpoint.ExitProof
+				if e := parse("result", &v); e != nil {
+					return e
+				}
+				if leaf != v.Runtime.OperationID+".resume-exited.json" || !digestPattern.MatchString(v.ReceiptSHA256) || !checkpointTime(v.ExitedAt) {
+					return inventoryFailure("resume exit identity")
+				}
+				exited[v.Runtime.OperationID] = v
 			case strings.HasSuffix(leaf, ".resumed.json"):
 				var v ResumeResult
 				if e := parse("result", &v); e != nil {
@@ -517,6 +527,14 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return inventoryFailure("unsupported checkpoint phase")
 			}
 		}
+	}
+	collected, e := s.inspectCheckpointCollections(q, owner, prepared, launched, suspended, resumed, exited)
+	if e != nil {
+		return e
+	}
+	retiredResumes := map[string]bool{}
+	for _, result := range collected {
+		retiredResumes[result.Command.Resume.Command.Identity.OperationID] = true
 	}
 	for id, value := range launched {
 		p, ok := prepared[id]
@@ -538,7 +556,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return inventoryFailure("containment identity")
 			}
 		}
-		retired := false
+		retired := retiredResumes[id]
 		for _, phases := range restarts {
 			record := phases[".intent.json"]
 			if record.Spec.PreviousOperationID == id && len(phases) == 5 {
@@ -722,6 +740,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspend-intent.json", "fleet/"+command.Source.StartOperationID+".json")
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspended.json", base+"persistent-checkpoints/"+id+".suspend-intent.json")
 		m := result.Manifest
+		if collection, ok := collected[m.CheckpointID]; ok {
+			if snapshotHash(collection.Command.Target) != snapshotHash(result) {
+				return inventoryFailure("collected target differs")
+			}
+			s.edge("manifest_parent", base+"checkpoint-artifacts/"+m.CheckpointID+".collected.json", base+"persistent-checkpoints/"+id+".suspended.json")
+			continue
+		}
 		manifestPath := base + "checkpoint-artifacts/" + m.CheckpointID + "/manifest.json"
 		var stored checkpoint.Manifest
 		if e := s.consume(manifestPath, "manifest", owner.OwnerOperationID, &stored); e != nil {
@@ -764,8 +789,14 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 
 		if ownership.Resume != nil {
 			resume, ok := resumes[ownership.Resume.OperationID]
-			if !ok || *ownership.Resume != resume.ResumeIdentity() || ownership.Runtime == nil || *ownership.Runtime != resumed[ownership.Resume.OperationID].Runtime || ownership.ResumeExit != nil {
+			if !ok || *ownership.Resume != resume.ResumeIdentity() || ownership.Runtime == nil || *ownership.Runtime != resumed[ownership.Resume.OperationID].Runtime {
 				return inventoryFailure("unsupported or incomplete checkpoint consumer")
+			}
+			if ownership.ResumeExit != nil {
+				exit, ok := exited[ownership.Resume.OperationID]
+				if !ok || exit != *ownership.ResumeExit {
+					return inventoryFailure("checkpoint consumer exit differs")
+				}
 			}
 		}
 		for name, artifact := range map[string]checkpoint.Artifact{checkpoint.RootFileName: m.Artifacts.Root, checkpoint.DataFileName: m.Artifacts.Data, checkpoint.MemoryFileName: m.Artifacts.Memory, checkpoint.StateFileName: m.Artifacts.State} {
@@ -784,13 +815,39 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if !inventoryRuntimeMatches(resumed[id].Runtime, prepared[id], launched[id]) {
 			return inventoryFailure("resume runtime identity")
 		}
-		s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", base+"checkpoint-artifacts/"+command.Manifest.CheckpointID+"/manifest.json")
+		manifestPath := base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + "/manifest.json"
+		if _, ok := collected[command.Manifest.CheckpointID]; ok {
+			manifestPath = base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + ".collected.json"
+		}
+		s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", manifestPath)
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".resumed.json", base+"persistent-checkpoints/"+id+".resume-intent.json")
+		if retiredResumes[id] {
+			continue
+		}
 		jail := base + "persistent-disks/" + id + "/jails/firecracker/" + id + "/root/"
 		for name, artifact := range map[string]checkpoint.Artifact{"checkpoint-memory.bin": command.Manifest.Artifacts.Memory, "checkpoint-state.bin": command.Manifest.Artifacts.State} {
 			if e := s.payload(jail+name, owner.OwnerOperationID, "backing", artifact, 0, 0444); e != nil {
 				return e
 			}
+		}
+	}
+	for id, exit := range exited {
+		result, ok := resumed[id]
+		if !ok || exit.Runtime != result.Runtime || exit.ExitedAt.Before(result.CompletedAt) {
+			return inventoryFailure("orphan or foreign resume exit")
+		}
+		successors := 0
+		for sid, successor := range suspended {
+			if successor.Command.Source.StartOperationID == id {
+				if successor.SourceExit != exit {
+					return inventoryFailure("successor resume exit differs")
+				}
+				successors++
+				s.edge("command_parent", base+"persistent-checkpoints/"+id+".resume-exited.json", base+"persistent-checkpoints/"+sid+".suspended.json")
+			}
+		}
+		if successors != 1 {
+			return inventoryFailure("resume exit missing exact successor")
 		}
 	}
 	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {

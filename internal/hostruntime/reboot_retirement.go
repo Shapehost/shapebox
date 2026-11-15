@@ -125,7 +125,7 @@ func (n RecoveryGraphNode) valid() bool {
 	if (n.Kind != "base" && n.Kind != "qualification" && n.Kind != "qualification-network" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || (n.Kind == "qualification-network" && (n.OwnerOperationID != "" || !qualificationPoolRecordPath(n.Path))) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
 		return false
 	}
-	if n.Kind == "manifest" {
+	if n.Kind == "manifest" || (n.Kind == "collection" && n.Manifest != nil) {
 		return n.Manifest != nil && n.Manifest.Valid() && n.Manifest.Source.DiskOwnerOperationID == n.OwnerOperationID
 	}
 	return n.Manifest == nil
@@ -216,7 +216,7 @@ func (g RecoveryGraph) Valid() bool {
 	uids := map[uint32]bool{}
 	directories := map[ObjectIdentity]bool{g.FleetDirectory.Identity: true}
 	if n := g.NetworkDirectory; n != nil {
-		if !n.valid() || n.Path != path.Join(g.FleetProfile.Workspace, "persistent-network") || n.Mode != 0700 || n.GID != 0 || n.Identity.Device != g.FleetDirectory.Identity.Device || directories[n.Identity] {
+		if !n.valid() || n.Path != path.Join(g.FleetProfile.Workspace, "persistent-network") || n.Mode != 0700 || n.GID != g.FleetDirectory.GID || n.Identity.Device != g.FleetDirectory.Identity.Device || directories[n.Identity] {
 			return false
 		}
 		directories[n.Identity] = true
