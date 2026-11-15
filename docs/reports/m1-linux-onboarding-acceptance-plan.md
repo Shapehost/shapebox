@@ -92,14 +92,29 @@ Preserve the persistent installation for subsequent work; do not erase its
 schema or journals to manufacture a cleanup result. Any separate teardown must
 follow owned-state checks and is not an upgrade/uninstall acceptance claim.
 
-## C. Gates held for real project/member provisioning
+## C. Ordinary accounts and independent projects (not executed)
 
-The fresh bootstrap produces one administrator/project owner. Current source does
-not provide the full normal API for creating another project, adding an ordinary
-member, changing roles or removing membership. Therefore ordinary non-admin
-onboarding, different-project ticket/attach denial and current authorization after
-membership removal remain explicitly **not executed**. Implement those product
-APIs and then use them to extend B; no SQL-seeded alternate path is permitted.
+Use [project/member provisioning](../runbooks/project-membership.md) through the
+normal administrator APIs/CLI to create two ordinary local users and two separate
+projects with explicit owners. Use separate private CLI profiles/browser contexts
+for the administrator, user A and user B; never copy sessions between identities.
+Check `platform_admin=false` at each ordinary login and exact project inventory.
+Set quotas through the existing operator API, then repeat B as user A in project A.
+User B must fail project A machine reads, mutations and ticket/attach attempts.
+Neither ordinary user may call the platform provisioning APIs.
+
+Give B viewer membership in A, verify only the existing viewer-permitted actions,
+then change/remove that membership with a new request. Verify live terminal,
+desktop, file and preview authorities follow the changed role/removal, including
+previously minted tickets and active attachments under their documented recheck
+bounds. Replaying the older member-set request must return only its historical
+receipt and must not restore membership. Verify last-enabled-owner demotion/removal
+fails and current admin demotion/logout prevents old provisioning request replay.
+
+These are required installed acceptance observations, not claimed from unit or
+integration tests. Initial account creation is one-shot, including retries: resolve
+ambiguous replies using administrator inventory and intended-user login, not a new
+password or account. No SQL-seeded provisioning path is permitted.
 
 ## Evidence and stopping conditions
 
