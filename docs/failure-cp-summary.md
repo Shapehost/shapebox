@@ -23,3 +23,13 @@ counts, payload exclusion and unchanged reservations. Checkpoint collection
 operation/status/receipt presence is included alongside suspend/resume/abort.
 The test compiles locally but skips without the isolated test database variable;
 actual PostgreSQL execution remains pending. No runtime acceptance is claimed.
+
+Actual PostgreSQL execution subsequently passed at exact source
+`f9a8ef77b6d625fc3c7082f9ba40645e59b065fe`: canonical integration test 0.82s,
+package 0.990s, with all seven sections successfully captured from the real
+migrated schema and seeded failed-peer/hold assertions satisfied. Root reviewed
+the capture and integration test at that revision without blocking findings.
+Private log:
+`/Users/cristian/.local/share/agents-cloud-tools/failure-summary-pg-f9a8ef7.log`.
+This supersedes the pending PostgreSQL statement above. Installed failed-run
+capture and fresh disk/network reliability acceptance remain separate gates.
