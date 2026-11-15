@@ -10,6 +10,7 @@ import (
 )
 
 const CheckpointResumeRefusalClassification = "incompatible_preclaim"
+const CheckpointIntegrityRefusalClassification = "execution_artifact_corrupt_preclaim"
 const CheckpointPrelaunchMaxBytes = 64 << 10
 
 // CheckpointResumeRefusalProbe requests diagnosis only. Absence of a claim at
@@ -48,14 +49,15 @@ func (q CheckpointResumeRefusalProbe) SHA256() string {
 }
 
 type CheckpointResumeRefusalResult struct {
-	Version              int                          `json:"version"`
-	Probe                CheckpointResumeRefusalProbe `json:"probe"`
-	RequestSHA256        string                       `json:"request_sha256"`
-	CurrentCompatibility checkpoint.Compatibility     `json:"current_compatibility"`
-	SourceExit           checkpoint.ExitProof         `json:"source_exit"`
-	OwnershipRevision    int                          `json:"ownership_revision"`
-	ObservedAt           time.Time                    `json:"observed_at"`
-	Classification       string                       `json:"classification"`
+	Integrity            *checkpoint.DiskRecoveryEvidence `json:"integrity,omitempty"`
+	Version              int                              `json:"version"`
+	Probe                CheckpointResumeRefusalProbe     `json:"probe"`
+	RequestSHA256        string                           `json:"request_sha256"`
+	CurrentCompatibility checkpoint.Compatibility         `json:"current_compatibility"`
+	SourceExit           checkpoint.ExitProof             `json:"source_exit"`
+	OwnershipRevision    int                              `json:"ownership_revision"`
+	ObservedAt           time.Time                        `json:"observed_at"`
+	Classification       string                           `json:"classification"`
 }
 
 func checkpointPrelaunchExitValid(e checkpoint.ExitProof, c ResumeCommand) bool {
@@ -64,7 +66,15 @@ func checkpointPrelaunchExitValid(e checkpoint.ExitProof, c ResumeCommand) bool 
 }
 func (r CheckpointResumeRefusalResult) ValidFor(q CheckpointResumeRefusalProbe) bool {
 	current, expected := r.CurrentCompatibility, q.Resume.CurrentCompatibility
-	return q.Valid() && r.Version == 1 && r.Probe.SHA256() == q.SHA256() && r.RequestSHA256 == q.SHA256() && current.Valid() && current != expected && current.HostID == expected.HostID && current.HostBootID == expected.HostBootID && current.Architecture == expected.Architecture && r.OwnershipRevision == 1 && checkpointPrelaunchExitValid(r.SourceExit, q.Resume) && checkpointTime(r.ObservedAt) && q.ValidAt(r.ObservedAt) && !r.ObservedAt.Before(r.SourceExit.ExitedAt) && r.Classification == CheckpointResumeRefusalClassification && checkpointPrelaunchBounded(r)
+	classificationValid := false
+	switch r.Classification {
+	case CheckpointResumeRefusalClassification:
+		classificationValid = r.Integrity == nil && current != expected
+	case CheckpointIntegrityRefusalClassification:
+		source := q.Resume.Manifest.Compatibility
+		classificationValid = r.Integrity != nil && r.Integrity.ValidFor(q.Resume.Manifest) && current.HostID == source.HostID && current.HostBootID == source.HostBootID && current.Architecture == source.Architecture
+	}
+	return classificationValid && q.Valid() && r.Version == 1 && r.Probe.SHA256() == q.SHA256() && r.RequestSHA256 == q.SHA256() && current.Valid() && current.HostID == expected.HostID && current.HostBootID == expected.HostBootID && current.Architecture == expected.Architecture && r.OwnershipRevision == 1 && checkpointPrelaunchExitValid(r.SourceExit, q.Resume) && checkpointTime(r.ObservedAt) && q.ValidAt(r.ObservedAt) && !r.ObservedAt.Before(r.SourceExit.ExitedAt) && checkpointPrelaunchBounded(r)
 }
 
 // CheckpointAbortCommand is separate mutation authority. The historical refusal
