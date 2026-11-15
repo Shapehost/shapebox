@@ -11,20 +11,21 @@ type CheckpointPin struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 type CheckpointCleanupCommand struct {
-	LaunchRecovery       *CheckpointColdLaunchRecoveryResult `json:"launch_recovery,omitempty"`
-	Disposal             *CheckpointColdDisposalResult       `json:"disposal,omitempty"`
-	Cold                 *CheckpointColdRecoveryResult       `json:"cold,omitempty"`
-	Abort                *CheckpointAbortResult              `json:"abort,omitempty"`
-	NodeGenerationSHA256 string                              `json:"node_generation_sha256"`
-	Version              int                                 `json:"version"`
-	OperationID          string                              `json:"operation_id"`
-	MachineID            string                              `json:"machine_id"`
-	NodeID               string                              `json:"node_id"`
-	StartOperationID     string                              `json:"start_operation_id"`
-	StartCommandSHA256   string                              `json:"start_command_sha256"`
-	DiskOwnerOperationID string                              `json:"disk_owner_operation_id"`
-	ProfileSHA256        string                              `json:"profile_sha256"`
-	Checkpoints          []CheckpointPin                     `json:"checkpoints"`
+	ContainedRecovery    *CheckpointColdContainedRecoveryResult `json:"contained_recovery,omitempty"`
+	LaunchRecovery       *CheckpointColdLaunchRecoveryResult    `json:"launch_recovery,omitempty"`
+	Disposal             *CheckpointColdDisposalResult          `json:"disposal,omitempty"`
+	Cold                 *CheckpointColdRecoveryResult          `json:"cold,omitempty"`
+	Abort                *CheckpointAbortResult                 `json:"abort,omitempty"`
+	NodeGenerationSHA256 string                                 `json:"node_generation_sha256"`
+	Version              int                                    `json:"version"`
+	OperationID          string                                 `json:"operation_id"`
+	MachineID            string                                 `json:"machine_id"`
+	NodeID               string                                 `json:"node_id"`
+	StartOperationID     string                                 `json:"start_operation_id"`
+	StartCommandSHA256   string                                 `json:"start_command_sha256"`
+	DiskOwnerOperationID string                                 `json:"disk_owner_operation_id"`
+	ProfileSHA256        string                                 `json:"profile_sha256"`
+	Checkpoints          []CheckpointPin                        `json:"checkpoints"`
 }
 
 func (c CheckpointCleanupCommand) Valid() bool {
@@ -43,7 +44,7 @@ func (c CheckpointCleanupCommand) Valid() bool {
 		}
 		r := a.Command.Resume
 		s := r.Manifest.Source
-		if c.OperationID == a.Command.OperationID || c.OperationID == r.Identity.OperationID || c.MachineID != s.MachineID || c.NodeID != s.NodeID || (c.Cold == nil && c.Disposal == nil && c.LaunchRecovery == nil && c.NodeGenerationSHA256 != r.Identity.NodeGenerationSHA256) || c.StartOperationID != s.StartOperationID || c.StartCommandSHA256 != s.StartCommandSHA256 || c.DiskOwnerOperationID != s.DiskOwnerOperationID || c.ProfileSHA256 != s.ProfileSHA256 {
+		if c.OperationID == a.Command.OperationID || c.OperationID == r.Identity.OperationID || c.MachineID != s.MachineID || c.NodeID != s.NodeID || (c.Cold == nil && c.Disposal == nil && c.LaunchRecovery == nil && c.ContainedRecovery == nil && c.NodeGenerationSHA256 != r.Identity.NodeGenerationSHA256) || c.StartOperationID != s.StartOperationID || c.StartCommandSHA256 != s.StartCommandSHA256 || c.DiskOwnerOperationID != s.DiskOwnerOperationID || c.ProfileSHA256 != s.ProfileSHA256 {
 			return false
 		}
 		found := false
@@ -71,6 +72,12 @@ func (c CheckpointCleanupCommand) Valid() bool {
 	if c.LaunchRecovery != nil {
 		r := c.LaunchRecovery
 		if c.Cold != nil || c.Disposal != nil || c.Abort == nil || !r.ValidFor(r.Command) || snapshotHash(r.Command.Cold.Abort) != snapshotHash(*c.Abort) || c.OperationID == r.Command.OperationID || c.OperationID == r.Command.Cold.Identity.OperationID || c.NodeGenerationSHA256 != r.Command.Cold.Identity.NodeGenerationSHA256 {
+			return false
+		}
+	}
+	if c.ContainedRecovery != nil {
+		r := c.ContainedRecovery
+		if c.Cold != nil || c.Disposal != nil || c.LaunchRecovery != nil || c.Abort == nil || !r.ValidFor(r.Command) || snapshotHash(r.Command.Cold.Abort) != snapshotHash(*c.Abort) || c.OperationID == r.Command.OperationID || c.OperationID == r.Command.Cold.Identity.OperationID || c.NodeGenerationSHA256 != r.Command.Cold.Identity.NodeGenerationSHA256 {
 			return false
 		}
 	}
