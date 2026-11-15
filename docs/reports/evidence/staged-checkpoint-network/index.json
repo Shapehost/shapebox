@@ -1,0 +1,16 @@
+{
+  "files": {
+    "serviceinstall.log": {
+      "sha256": "557e6bfd367935c487fff61c1fcfe9446bb112b3b30e379eb2576d6ed9f263d9",
+      "bytes": 2521
+    },
+    "validation.json": {
+      "sha256": "932efad5962d8469e67e585b885f9bb306081075ec69b5504715186fd561cbb0",
+      "bytes": 1841
+    },
+    "hostruntime.log": {
+      "sha256": "169548f1c4bf9dfc012901ddf0bbfa707aef7cdc22315252fd98cad700e3ef21",
+      "bytes": 1815
+    }
+  }
+}

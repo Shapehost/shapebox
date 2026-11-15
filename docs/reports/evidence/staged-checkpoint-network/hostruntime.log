@@ -1,0 +1,27 @@
+=== RUN   TestRestoreNetworkClosedActivationAndCleanup
+--- PASS: TestRestoreNetworkClosedActivationAndCleanup (0.01s)
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/route
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/policy
+--- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/route (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/policy (0.00s)
+=== RUN   TestRestoreNetworkInterruptedActivationRequiresCleanup
+--- PASS: TestRestoreNetworkInterruptedActivationRequiresCleanup (0.00s)
+=== RUN   TestRestoreNetworkStageCleanupAndMalformedHistory
+--- PASS: TestRestoreNetworkStageCleanupAndMalformedHistory (0.00s)
+=== RUN   TestRestoreNetworkAmbiguousOpenedGateRequiresDrain
+--- PASS: TestRestoreNetworkAmbiguousOpenedGateRequiresDrain (0.00s)
+PASS
