@@ -127,3 +127,15 @@ regression. At the live cap it waits within the existing run deadline for typed
 retirement to free capacity. Callers must allocate their v2 request identity only
 AFTER this capacity wait so the five-minute admission window does not expire.
 The module does not remove probes or automatically retry an uncertain execution.
+
+The combined network fixture selects receipt-aware accounting automatically when
+`checkpoint_network_config` is supplied. The disk-only fixture keeps its existing
+per-owner reservation contract. Network mode also observes actual CP project/node
+exec counts, the UID-protected node inbox and the CLI's retained request count
+under its existing compaction rules. Initial foreign execution history is refused.
+The observer does not delete files or advance floors. It leaves 32 CLI request
+slots for lifecycle operations and waits for the actual CP/node limits to permit
+another execution; helper reclamation alone is not treated as CP/node collection.
+Capacity counts are included with the helper budget progress evidence. Waiting is
+bounded by the original run deadline with the CLI's125-second allowance reserved.
+Exhaustion retains the run's failure evidence; no execution is restarted.

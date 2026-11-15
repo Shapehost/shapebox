@@ -32,6 +32,19 @@ class RetirementBudgetTests(unittest.TestCase):
             with patch('checkpoint_exec_retirement_budget.count_intents',side_effect=raced):
                 sample=owner_snapshot(owner,uid=os.getuid())
             self.assertEqual(sample['cumulative_intents'],1);self.assertEqual(len(calls),2)
+    def test_strict_reader_error_retried_only_with_changed_retirement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);a,_=self.owners(root);owner=root/a['operation_id'];calls=[]
+            def raced(path,**kwargs):
+                calls.append(1)
+                if len(calls)==1:
+                    self.state(owner,1,0,1);raise RuntimeError('strict inventory incomplete')
+                return 0
+            with patch('checkpoint_exec_retirement_budget.count_intents',side_effect=raced):
+                self.assertEqual(owner_snapshot(owner,uid=os.getuid())['cumulative_intents'],1)
+            self.assertEqual(len(calls),2)
+            with patch('checkpoint_exec_retirement_budget.count_intents',side_effect=RuntimeError('strict corruption')):
+                with self.assertRaisesRegex(RuntimeError,'strict corruption'):owner_snapshot(owner,uid=os.getuid())
     def test_skipped_batches_preserve_exact_request_accounting(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);a,b=self.owners(root);owner=root/a['operation_id']

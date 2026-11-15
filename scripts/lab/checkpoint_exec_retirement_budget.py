@@ -92,12 +92,13 @@ def owner_snapshot(owner,*,uid=0,deadline=None):
     while True:
         first=read_state(owner,uid)
         if first!='pending':
+            failure=None
             try:live=count_intents(owner/'guest-exec',uid=uid)
-            except FileNotFoundError:
-                live=None # Unlink raced retirement; retry only if its state changed.
+            except (RuntimeError,OSError) as error:
+                failure=error # Retry only with a changed/pending retirement proof.
             second=read_state(owner,uid)
             if first==second and second!='pending':
-                if live is None:raise RuntimeError('Missing stable owner exec journal')
+                if failure is not None:raise failure
                 evidence=validate_state(second,owner.name)
                 if live+evidence['retired_count']>MAX_COUNT:raise RuntimeError('Cumulative owner counter exceeds bound')
                 evidence.update(live_intents=live,cumulative_intents=live+evidence['retired_count'])
@@ -111,8 +112,8 @@ class RetiringHelperExecBudget:
     Admission waits for typed reclamation before the unchanged live cap is full.
     It never restarts a command, changes its identity, or removes proof probes.
     """
-    def __init__(self,roots,primary,peer,progress,*,deadline,uid=0):
-        self.uid,self.progress,self.deadline=uid,progress,deadline;self.owners={}
+    def __init__(self,roots,primary,peer,progress,*,deadline,uid=0,capacity_probe=None):
+        self.uid,self.progress,self.deadline=uid,progress,deadline;self.capacity_probe=capacity_probe;self.owners={}
         for machine in (primary,peer):
             identifier,owner=machine['id'],machine['operation_id']
             if not hex_value(identifier,32) or not hex_value(owner,32) or identifier in self.owners:raise RuntimeError('Invalid stable owner mapping')
@@ -134,7 +135,10 @@ class RetiringHelperExecBudget:
         while True:
             row,sample=self.observe(machine)
             if sample['cumulative_intents']!=row['initial']+row['issued']:raise RuntimeError('Unexpected owner execution growth or unproven deletion')
-            if sample['live_intents']<LIMIT:
+            capacity=self.capacity_probe() if self.capacity_probe is not None else dict(ready=True)
+            if type(capacity) is not dict or type(capacity.get('ready')) is not bool:raise RuntimeError('Invalid execution capacity proof')
+            if 'counts' in capacity:self.progress['capacity']=capacity['counts']
+            if sample['live_intents']<LIMIT and capacity['ready']:
                 row['wait_seconds']+=time.monotonic()-began;self.publish();return sample['cumulative_intents']
             if time.monotonic()>=self.deadline:raise RuntimeError('Owner capacity unavailable before run deadline')
             time.sleep(min(1,max(0,self.deadline-time.monotonic())))
