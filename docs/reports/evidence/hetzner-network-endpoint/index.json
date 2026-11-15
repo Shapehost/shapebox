@@ -15,6 +15,10 @@
     "service.unit": {
       "bytes": 855,
       "sha256": "05fb831e2712bd6b60182d5ed51aaa9dc061137b177a853b7b93be78f22a602e"
+    },
+    "catalog-selection.json": {
+      "bytes": 19894,
+      "sha256": "02ebcb9e0991e867e2d44cd7e865b6537878d9bbc4626eab35d776656d4139ae"
     }
   },
   "scope": "Provider deployment and outer lab VM public endpoint validation only"

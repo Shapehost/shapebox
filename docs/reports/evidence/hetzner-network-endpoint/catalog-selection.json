@@ -1,0 +1,785 @@
+{
+  "source": "Authenticated Hetzner GET /v1/server_types, catalog at provisioning",
+  "pagination": {
+    "last_page": 1,
+    "next_page": null,
+    "page": 1,
+    "per_page": 50,
+    "previous_page": null,
+    "total_entries": 26
+  },
+  "filter": "available, no deprecation, >=1CPU, >=1GiB RAM, >=10GiB disk, x86 or arm",
+  "sort": "hourly gross, monthly gross; IPv4 adds same price at all locations",
+  "selected": {
+    "type": "cpx02",
+    "location": "hel1",
+    "cores": 1,
+    "memory_gib": 1,
+    "disk_gib": 20,
+    "architecture": "x86",
+    "hourly_gross_eur": "0.0096800000000000",
+    "monthly_gross_eur": "6.0379000000000000"
+  },
+  "eligible_offers": [
+    {
+      "type": "cpx02",
+      "location": "hel1",
+      "cores": 1,
+      "memory_gib": 1,
+      "disk_gib": 20,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0096800000000000",
+      "monthly_gross_eur": "6.0379000000000000"
+    },
+    {
+      "type": "cax11",
+      "location": "fsn1",
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 40,
+      "architecture": "arm",
+      "hourly_gross_eur": "0.0116160000000000",
+      "monthly_gross_eur": "7.2479000000000000"
+    },
+    {
+      "type": "cax11",
+      "location": "nbg1",
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 40,
+      "architecture": "arm",
+      "hourly_gross_eur": "0.0116160000000000",
+      "monthly_gross_eur": "7.2479000000000000"
+    },
+    {
+      "type": "cpx02",
+      "location": "fsn1",
+      "cores": 1,
+      "memory_gib": 1,
+      "disk_gib": 20,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0116160000000000",
+      "monthly_gross_eur": "7.2479000000000000"
+    },
+    {
+      "type": "cpx02",
+      "location": "nbg1",
+      "cores": 1,
+      "memory_gib": 1,
+      "disk_gib": 20,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0116160000000000",
+      "monthly_gross_eur": "7.2479000000000000"
+    },
+    {
+      "type": "cpx02",
+      "location": "sin",
+      "cores": 1,
+      "memory_gib": 1,
+      "disk_gib": 20,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0145200000000000",
+      "monthly_gross_eur": "9.0629000000000000"
+    },
+    {
+      "type": "cpx12",
+      "location": "hel1",
+      "cores": 1,
+      "memory_gib": 2,
+      "disk_gib": 40,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0183920000000000",
+      "monthly_gross_eur": "11.4829000000000000"
+    },
+    {
+      "type": "cpx12",
+      "location": "fsn1",
+      "cores": 1,
+      "memory_gib": 2,
+      "disk_gib": 40,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0222640000000000",
+      "monthly_gross_eur": "13.9029000000000000"
+    },
+    {
+      "type": "cpx12",
+      "location": "nbg1",
+      "cores": 1,
+      "memory_gib": 2,
+      "disk_gib": 40,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0222640000000000",
+      "monthly_gross_eur": "13.9029000000000000"
+    },
+    {
+      "type": "cpx12",
+      "location": "sin",
+      "cores": 1,
+      "memory_gib": 2,
+      "disk_gib": 40,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0300080000000000",
+      "monthly_gross_eur": "18.7429000000000000"
+    },
+    {
+      "type": "cpx22",
+      "location": "hel1",
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0319440000000000",
+      "monthly_gross_eur": "19.9529000000000000"
+    },
+    {
+      "type": "cpx11",
+      "location": "ash",
+      "cores": 2,
+      "memory_gib": 2,
+      "disk_gib": 40,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0338800000000000",
+      "monthly_gross_eur": "21.1629000000000000"
+    },
+    {
+      "type": "cpx11",
+      "location": "hil",
+      "cores": 2,
+      "memory_gib": 2,
+      "disk_gib": 40,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0338800000000000",
+      "monthly_gross_eur": "21.1629000000000000"
+    },
+    {
+      "type": "cpx22",
+      "location": "fsn1",
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0377520000000000",
+      "monthly_gross_eur": "23.5829000000000000"
+    },
+    {
+      "type": "cpx22",
+      "location": "nbg1",
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0377520000000000",
+      "monthly_gross_eur": "23.5829000000000000"
+    },
+    {
+      "type": "cpx22",
+      "location": "sin",
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0514250000000000",
+      "monthly_gross_eur": "32.0529000000000000"
+    },
+    {
+      "type": "cpx32",
+      "location": "hel1",
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0582010000000000",
+      "monthly_gross_eur": "36.2879000000000000"
+    },
+    {
+      "type": "cpx21",
+      "location": "ash",
+      "cores": 3,
+      "memory_gib": 4,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0620730000000000",
+      "monthly_gross_eur": "38.7079000000000000"
+    },
+    {
+      "type": "cpx21",
+      "location": "hil",
+      "cores": 3,
+      "memory_gib": 4,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0620730000000000",
+      "monthly_gross_eur": "38.7079000000000000"
+    },
+    {
+      "type": "cpx32",
+      "location": "fsn1",
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0688490000000000",
+      "monthly_gross_eur": "42.9429000000000000"
+    },
+    {
+      "type": "cpx32",
+      "location": "nbg1",
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0688490000000000",
+      "monthly_gross_eur": "42.9429000000000000"
+    },
+    {
+      "type": "ccx13",
+      "location": "hel1",
+      "cores": 2,
+      "memory_gib": 8,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0707850000000000",
+      "monthly_gross_eur": "44.1529000000000000"
+    },
+    {
+      "type": "ccx13",
+      "location": "fsn1",
+      "cores": 2,
+      "memory_gib": 8,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0833690000000000",
+      "monthly_gross_eur": "52.0179000000000000"
+    },
+    {
+      "type": "ccx13",
+      "location": "nbg1",
+      "cores": 2,
+      "memory_gib": 8,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0833690000000000",
+      "monthly_gross_eur": "52.0179000000000000"
+    },
+    {
+      "type": "ccx13",
+      "location": "ash",
+      "cores": 2,
+      "memory_gib": 8,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0843370000000000",
+      "monthly_gross_eur": "52.6229000000000000"
+    },
+    {
+      "type": "ccx13",
+      "location": "hil",
+      "cores": 2,
+      "memory_gib": 8,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0843370000000000",
+      "monthly_gross_eur": "52.6229000000000000"
+    },
+    {
+      "type": "cpx32",
+      "location": "sin",
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.0949850000000000",
+      "monthly_gross_eur": "59.2779000000000000"
+    },
+    {
+      "type": "ccx13",
+      "location": "sin",
+      "cores": 2,
+      "memory_gib": 8,
+      "disk_gib": 80,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1046650000000000",
+      "monthly_gross_eur": "65.3279000000000000"
+    },
+    {
+      "type": "cpx42",
+      "location": "hel1",
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 320,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1143450000000000",
+      "monthly_gross_eur": "71.3779000000000000"
+    },
+    {
+      "type": "cpx31",
+      "location": "ash",
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1211210000000000",
+      "monthly_gross_eur": "75.6129000000000000"
+    },
+    {
+      "type": "cpx31",
+      "location": "hil",
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1211210000000000",
+      "monthly_gross_eur": "75.6129000000000000"
+    },
+    {
+      "type": "cpx42",
+      "location": "fsn1",
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 320,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1347940000000000",
+      "monthly_gross_eur": "84.0829000000000000"
+    },
+    {
+      "type": "cpx42",
+      "location": "nbg1",
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 320,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1347940000000000",
+      "monthly_gross_eur": "84.0829000000000000"
+    },
+    {
+      "type": "ccx23",
+      "location": "hel1",
+      "cores": 4,
+      "memory_gib": 16,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1415700000000000",
+      "monthly_gross_eur": "88.3179000000000000"
+    },
+    {
+      "type": "cpx52",
+      "location": "hel1",
+      "cores": 12,
+      "memory_gib": 24,
+      "disk_gib": 480,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1648020000000000",
+      "monthly_gross_eur": "102.8379000000000000"
+    },
+    {
+      "type": "ccx23",
+      "location": "fsn1",
+      "cores": 4,
+      "memory_gib": 16,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1667380000000000",
+      "monthly_gross_eur": "104.0479000000000000"
+    },
+    {
+      "type": "ccx23",
+      "location": "nbg1",
+      "cores": 4,
+      "memory_gib": 16,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1667380000000000",
+      "monthly_gross_eur": "104.0479000000000000"
+    },
+    {
+      "type": "ccx23",
+      "location": "ash",
+      "cores": 4,
+      "memory_gib": 16,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1696420000000000",
+      "monthly_gross_eur": "105.8629000000000000"
+    },
+    {
+      "type": "ccx23",
+      "location": "hil",
+      "cores": 4,
+      "memory_gib": 16,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1696420000000000",
+      "monthly_gross_eur": "105.8629000000000000"
+    },
+    {
+      "type": "cpx42",
+      "location": "sin",
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 320,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1812580000000000",
+      "monthly_gross_eur": "113.1229000000000000"
+    },
+    {
+      "type": "cpx52",
+      "location": "fsn1",
+      "cores": 12,
+      "memory_gib": 24,
+      "disk_gib": 480,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1948100000000000",
+      "monthly_gross_eur": "121.5929000000000000"
+    },
+    {
+      "type": "cpx52",
+      "location": "nbg1",
+      "cores": 12,
+      "memory_gib": 24,
+      "disk_gib": 480,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.1948100000000000",
+      "monthly_gross_eur": "121.5929000000000000"
+    },
+    {
+      "type": "ccx23",
+      "location": "sin",
+      "cores": 4,
+      "memory_gib": 16,
+      "disk_gib": 160,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2104190000000000",
+      "monthly_gross_eur": "131.2729000000000000"
+    },
+    {
+      "type": "cpx62",
+      "location": "hel1",
+      "cores": 16,
+      "memory_gib": 32,
+      "disk_gib": 640,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2142910000000000",
+      "monthly_gross_eur": "133.6929000000000000"
+    },
+    {
+      "type": "ccx33",
+      "location": "hel1",
+      "cores": 8,
+      "memory_gib": 32,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2278430000000000",
+      "monthly_gross_eur": "142.1629000000000000"
+    },
+    {
+      "type": "cpx41",
+      "location": "ash",
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2336510000000000",
+      "monthly_gross_eur": "145.7929000000000000"
+    },
+    {
+      "type": "cpx41",
+      "location": "hil",
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2336510000000000",
+      "monthly_gross_eur": "145.7929000000000000"
+    },
+    {
+      "type": "cpx62",
+      "location": "fsn1",
+      "cores": 16,
+      "memory_gib": 32,
+      "disk_gib": 640,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2520430000000000",
+      "monthly_gross_eur": "157.2879000000000000"
+    },
+    {
+      "type": "cpx62",
+      "location": "nbg1",
+      "cores": 16,
+      "memory_gib": 32,
+      "disk_gib": 640,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2520430000000000",
+      "monthly_gross_eur": "157.2879000000000000"
+    },
+    {
+      "type": "cpx52",
+      "location": "sin",
+      "cores": 12,
+      "memory_gib": 24,
+      "disk_gib": 480,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2607550000000000",
+      "monthly_gross_eur": "162.7329000000000000"
+    },
+    {
+      "type": "ccx33",
+      "location": "fsn1",
+      "cores": 8,
+      "memory_gib": 32,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2684990000000000",
+      "monthly_gross_eur": "167.5729000000000000"
+    },
+    {
+      "type": "ccx33",
+      "location": "nbg1",
+      "cores": 8,
+      "memory_gib": 32,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2684990000000000",
+      "monthly_gross_eur": "167.5729000000000000"
+    },
+    {
+      "type": "ccx33",
+      "location": "ash",
+      "cores": 8,
+      "memory_gib": 32,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2733390000000000",
+      "monthly_gross_eur": "170.5979000000000000"
+    },
+    {
+      "type": "ccx33",
+      "location": "hil",
+      "cores": 8,
+      "memory_gib": 32,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.2733390000000000",
+      "monthly_gross_eur": "170.5979000000000000"
+    },
+    {
+      "type": "cpx62",
+      "location": "sin",
+      "cores": 16,
+      "memory_gib": 32,
+      "disk_gib": 640,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.3334760000000000",
+      "monthly_gross_eur": "208.1079000000000000"
+    },
+    {
+      "type": "ccx33",
+      "location": "sin",
+      "cores": 8,
+      "memory_gib": 32,
+      "disk_gib": 240,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.3383160000000000",
+      "monthly_gross_eur": "211.1329000000000000"
+    },
+    {
+      "type": "ccx43",
+      "location": "hel1",
+      "cores": 16,
+      "memory_gib": 64,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.4547180000000000",
+      "monthly_gross_eur": "283.7329000000000000"
+    },
+    {
+      "type": "cpx51",
+      "location": "ash",
+      "cores": 16,
+      "memory_gib": 32,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.4614940000000000",
+      "monthly_gross_eur": "287.9679000000000000"
+    },
+    {
+      "type": "cpx51",
+      "location": "hil",
+      "cores": 16,
+      "memory_gib": 32,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.4614940000000000",
+      "monthly_gross_eur": "287.9679000000000000"
+    },
+    {
+      "type": "ccx43",
+      "location": "fsn1",
+      "cores": 16,
+      "memory_gib": 64,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.5351830000000000",
+      "monthly_gross_eur": "333.9479000000000000"
+    },
+    {
+      "type": "ccx43",
+      "location": "nbg1",
+      "cores": 16,
+      "memory_gib": 64,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.5351830000000000",
+      "monthly_gross_eur": "333.9479000000000000"
+    },
+    {
+      "type": "ccx43",
+      "location": "ash",
+      "cores": 16,
+      "memory_gib": 64,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.5419590000000000",
+      "monthly_gross_eur": "338.1829000000000000"
+    },
+    {
+      "type": "ccx43",
+      "location": "hil",
+      "cores": 16,
+      "memory_gib": 64,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.5419590000000000",
+      "monthly_gross_eur": "338.1829000000000000"
+    },
+    {
+      "type": "ccx43",
+      "location": "sin",
+      "cores": 16,
+      "memory_gib": 64,
+      "disk_gib": 360,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.6612650000000000",
+      "monthly_gross_eur": "412.5979000000000000"
+    },
+    {
+      "type": "ccx53",
+      "location": "hel1",
+      "cores": 32,
+      "memory_gib": 128,
+      "disk_gib": 600,
+      "architecture": "x86",
+      "hourly_gross_eur": "0.8783390000000000",
+      "monthly_gross_eur": "548.1179000000000000"
+    },
+    {
+      "type": "ccx53",
+      "location": "fsn1",
+      "cores": 32,
+      "memory_gib": 128,
+      "disk_gib": 600,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.0345500000000000",
+      "monthly_gross_eur": "645.5229000000000000"
+    },
+    {
+      "type": "ccx53",
+      "location": "nbg1",
+      "cores": 32,
+      "memory_gib": 128,
+      "disk_gib": 600,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.0345500000000000",
+      "monthly_gross_eur": "645.5229000000000000"
+    },
+    {
+      "type": "ccx53",
+      "location": "ash",
+      "cores": 32,
+      "memory_gib": 128,
+      "disk_gib": 600,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.0442300000000000",
+      "monthly_gross_eur": "651.5729000000000000"
+    },
+    {
+      "type": "ccx53",
+      "location": "hil",
+      "cores": 32,
+      "memory_gib": 128,
+      "disk_gib": 600,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.0442300000000000",
+      "monthly_gross_eur": "651.5729000000000000"
+    },
+    {
+      "type": "ccx53",
+      "location": "sin",
+      "cores": 32,
+      "memory_gib": 128,
+      "disk_gib": 600,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.2643290000000000",
+      "monthly_gross_eur": "788.9079000000000000"
+    },
+    {
+      "type": "ccx63",
+      "location": "hel1",
+      "cores": 48,
+      "memory_gib": 192,
+      "disk_gib": 960,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.4057780000000000",
+      "monthly_gross_eur": "877.2379000000000000"
+    },
+    {
+      "type": "ccx63",
+      "location": "fsn1",
+      "cores": 48,
+      "memory_gib": 192,
+      "disk_gib": 960,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.6550380000000000",
+      "monthly_gross_eur": "1032.7229000000000000"
+    },
+    {
+      "type": "ccx63",
+      "location": "nbg1",
+      "cores": 48,
+      "memory_gib": 192,
+      "disk_gib": 960,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.6550380000000000",
+      "monthly_gross_eur": "1032.7229000000000000"
+    },
+    {
+      "type": "ccx63",
+      "location": "ash",
+      "cores": 48,
+      "memory_gib": 192,
+      "disk_gib": 960,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.6676220000000000",
+      "monthly_gross_eur": "1040.5879000000000000"
+    },
+    {
+      "type": "ccx63",
+      "location": "hil",
+      "cores": 48,
+      "memory_gib": 192,
+      "disk_gib": 960,
+      "architecture": "x86",
+      "hourly_gross_eur": "1.6676220000000000",
+      "monthly_gross_eur": "1040.5879000000000000"
+    },
+    {
+      "type": "ccx63",
+      "location": "sin",
+      "cores": 48,
+      "memory_gib": 192,
+      "disk_gib": 960,
+      "architecture": "x86",
+      "hourly_gross_eur": "2.0098100000000000",
+      "monthly_gross_eur": "1254.1529000000000000"
+    }
+  ]
+}
