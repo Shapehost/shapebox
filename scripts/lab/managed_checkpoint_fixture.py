@@ -56,7 +56,7 @@ def exited(runtime):
         return True
 
 
-def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None, cycle_strategy=None):
+def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None, cycle_strategy=None, dead_resume=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     owner = owned_id(first['operation_id'])
     workspace = Path(roots) / owner
@@ -146,8 +146,17 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     if ack_loss is not None:
         ack_loss.verify_restart_count()
     progress['stage'] = 'stop_and_checkpoint_delete'
-    check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Checkpoint-aware stop rejected')
-    wait(lambda: state('stopped'), 'Checkpoint successor did not stop', seconds=180)
+    if dead_resume is not None:
+        peer_unchanged()
+        check(request(endpoint+'/'+peer_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Peer stop before helper loss failed')
+        wait(lambda:state('stopped',peer_id),'Peer did not stop before helper loss')
+        check(request(endpoint+'/'+peer_id+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Peer delete before helper loss failed')
+        wait(lambda:state('deleted',peer_id),'Peer did not delete before helper loss')
+        from dead_resume_fixture import interrupt
+        interrupt(work=dead_resume['work'],workspace=workspace,current=current,checkpoint=status,request=request,wait=wait,state=state,endpoint=endpoint,sql=sql,progress=dead_resume['progress'])
+    else:
+        check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Checkpoint-aware stop rejected')
+        wait(lambda: state('stopped'), 'Checkpoint successor did not stop', seconds=180)
     check(exited(progress['cycles'][-1]['resume_runtime']), 'Final successor VMM remains alive')
     key = 'managed-delete-' + secrets.token_hex(8)
     deleting = cli('checkpoint-delete', key)['checkpoint']
@@ -161,10 +170,12 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         if path.name in ('memory.bin', 'state.bin', 'checkpoint-memory.bin', 'checkpoint-state.bin', 'root.ext4', 'rootfs.ext4', 'data.ext4'):
             check(not path.is_file() and not path.is_symlink(), 'Checkpoint payload or backing remains after cleanup')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id='" + mid + "' AND r.released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL) THEN RAISE EXCEPTION 'checkpoint cleanup retained holds'; END IF; END $$")
-    peer_unchanged()
-    check(request(endpoint + '/' + peer_id + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Peer stop failed')
-    wait(lambda: state('stopped', peer_id), 'Peer did not stop')
-    check(request(endpoint + '/' + peer_id + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Peer delete failed')
-    wait(lambda: state('deleted', peer_id), 'Peer did not delete')
+    if dead_resume is None:
+        peer_unchanged()
+        check(request(endpoint + '/' + peer_id + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Peer stop failed')
+        wait(lambda: state('stopped', peer_id), 'Peer did not stop')
+        check(request(endpoint + '/' + peer_id + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Peer delete failed')
+        wait(lambda: state('deleted', peer_id), 'Peer did not delete')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'managed checkpoint fixture retains reservations'; END IF; END $$")
+    if dead_resume is not None:dead_resume['progress'].update(completed=True,normal_typed_cleanup=True,cleanup_receipt=deleted['cleanup_receipt'])
     progress.update(completed=True, stage='complete', same_ram_process_two_resumes=len(progress['cycles'])>=2, same_ram_process_all_resumes=True, source_and_successor_exited=True, peer_preserved=True, artifacts_removed=True, reservations_released=True, cleanup_receipt=deleted['cleanup_receipt'], lost_ack_injected=ack_loss is not None)
