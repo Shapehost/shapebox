@@ -28,3 +28,9 @@ The preparation HTTP response may take up to 120 seconds. The existing helper se
 Portable race checks passed for runtime sessions, grant scopes and mTLS transport. The PostgreSQL test package compiled; actual PostgreSQL execution was delegated to the coordinator. The native Linux ARM64 test binary for `9486eb8` compiled with SHA256 `938cf26244f3bf16e5574524bbb36d6f582d9b17f2b89544065c36077099cbe3`; actual execution was delegated, not claimed here. Existing earlier evidence stays bound to its original revisions.
 
 Still required: coordinator actual Linux and PostgreSQL results, final review of latest source, installed capability/configuration qualification, actual prepared/commit timing and original-identity retained-root acceptance. Storage collection remains separate. No VM update, service change, reboot, witness reset or retained-root mutation is authorized by this document.
+
+## Coordinator execution at code freeze 9486eb8
+
+Actual PostgreSQL `TestRebootPreparedAuthorizationPreservesHoldsAndBindsReadySession` passed in 0.85 seconds, package 1.108 seconds. Log: `/Users/cristian/.local/share/agents-cloud-tools/prepared-recovery-pg-9486eb8.log`. This verifies the targeted prepared-authority transaction, not the entire CP suite.
+
+Native Linux selected prepared-flow tests passed, including the actual 31.01-second held-inventory delay; selected retirement and crash cases also passed. Evidence: `/Users/cristian/.local/share/agents-cloud-reboot-atomic-9486eb8-19llzoux`. The broader run was not wholly successful: three warm-inventory cases encountered `ENOSPC` in the runner's 128 MiB `/root` scratch mount. Those cases receive no passing credit from that run. The coordinator preserved the complete failed run and confirmed original containers preserved and the owned container removed. A targeted rerun with bounded 1,536 MiB `/root` and a 2 GiB container limit is pending; this is a runner change, not a source fix.
