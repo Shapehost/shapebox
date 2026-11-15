@@ -26,12 +26,12 @@ only a non-secret receipt. Remove the private input after resolving the outcome.
 The administrator chooses an initial password and handles its delivery outside
 this product. There is no forced-first-login password change in this slice.
 
-**User creation is one-shot.** Every repeated request key returns HTTP409, even
-if the password is unchanged. A new key with an existing email also returns409.
+**User creation is one-shot.** Every repeated request key returns HTTP 409, even
+if the password is unchanged. A new key with an existing email also returns 409.
 This prevents an altered password from being reported as a successful replay and
 prevents account adoption/reset. After an ambiguous transport result, inspect
 `admin-users` and test login through the intended user's private profile. Do not
-assume409 means the first call failed or manufacture another identity. Passwords
+assume 409 means the first call failed or manufacture another identity. Passwords
 and password digests are absent from audit/request metadata; only the normal
 salted account password hash is stored in `auth_users`.
 
@@ -59,7 +59,7 @@ historical receipt after checking current administrator and session authority;
 it does **not** reapply access changed/removed by a later command. Inspect current
 membership separately. A receipt proves the transaction, not continuing access.
 
-Inventory returns at most256 rows with `truncated:true` when more exist. This
+Inventory returns at most 256 rows with `truncated:true` when more exist. This
 initial bounded inventory has no pagination; do not treat a truncated response
 as a complete account/project inventory. Member inventory includes disabled
 status. All inventory and changes require current platform-admin authority.
@@ -75,14 +75,14 @@ status. All inventory and changes require current platform-admin authority.
   rejected. Mutations additionally lock and recheck the exact current admin and
   session inside the transaction, including replay and expiry after lock waits.
 - Admin mutations serialize before user/session/project locks. This prevents
-  concurrent last-owner removals; the whole service call is bounded to15seconds.
+  concurrent last-owner removals; the whole service call is bounded to 15 seconds.
 - Completed `admin.*` operation rows use reserved `admin:<actor-id>` scopes,
   bounded non-secret metadata and historical receipts. These scopes cannot be
   generated project IDs. There is no outbox dispatch or machine operation event.
   Existing project operation reads join actual projects/membership; workers use
   outbox/machine references rather than selecting these completed receipts.
-- Existing migrations1–46 allow opaque operation scopes and add no project FK to
-  operations. This slice adds no migration and does not reuse recovery's reserved47.
+- Existing migrations 1–46 allow opaque operation scopes and add no project FK to
+  operations. This slice adds no migration and does not reuse recovery's reserved 47.
 
 ## Validation and acceptance boundary
 
@@ -102,3 +102,21 @@ these local source tests. Follow the installed acceptance plan with two ordinary
 accounts in distinct projects, then test current membership revocation on active
 terminal/desktop/file/preview paths; those transport implementations retain their
 existing authorization checks and have not been weakened by this slice.
+
+### Revision-bound test evidence
+
+Implementation `2d8a3e6ff349a0f00b0c9752063e2516743ec596`,
+[PR181](https://github.com/ccycv/agents-cloud/pull/181): focused native race tests
+passed; full affected native package tests and `go vet` passed. The implementing
+agent reviewed that exact source for strict metadata, current authorization,
+secret handling, last-owner serialization and operation/outbox isolation with no
+blocking findings. Root's final source review remains pending.
+
+Root executed `go test -tags integration -count=1 ./internal/auth
+./internal/httpapi -run '^TestProvisioning'` against actual isolated PostgreSQL:
+all five top-level tests passed with no skips. Auth's four tests, including
+concurrent owner demotion and revocation while waiting on a session lock, passed
+in 2.475s; the HTTP lifecycle/guard test passed in 1.001s. The private execution
+log is `/Users/cristian/.local/share/agents-cloud-tools/provisioning-pg-2d8a3e6.log`.
+No installed service, guest, browser, separate-user transport or full M1/M3
+acceptance is credited by this database run.
