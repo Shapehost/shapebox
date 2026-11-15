@@ -1,0 +1,104 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestRebootPreparedInventoryHoldsActualLocksUntilCommit(t *testing.T) {
+	for _, mode := range []string{"commit", "cancel", "registry-replaced", "second-boot"} {
+		t.Run(mode, func(t *testing.T) {
+			fixture := rebootCrashFixture(t)
+			in, p := fixture.Execution, fixture.Policy
+			key, e := executiongrant.GenerateKey()
+			if e != nil {
+				t.Fatal(e)
+			}
+			signer, e := executiongrant.NewSigner(key)
+			if e != nil {
+				t.Fatal(e)
+			}
+			p.PublicKey = signer.PublicKey()
+			now := time.Now().UTC()
+			in.Grant, e = signer.SignRebootPreparation(in.Command.SHA256For(in.Graph), p.NodeID, fixture.Observation.SHA256, in.Command.OperationID, now, in.Command.Registration.ExpiresAt)
+			if e != nil {
+				t.Fatal(e)
+			}
+			observed := fixture.Observation
+			m := NewRebootPreparationManager(context.Background(), p, func(context.Context) (GenerationObservation, error) { return observed, nil })
+			defer m.Close()
+			prepared, e := m.Prepare(context.Background(), in)
+			if e != nil {
+				t.Fatal(e)
+			}
+			entries, e := os.ReadDir(p.StateDirectory)
+			if e != nil || len(entries) != 0 {
+				t.Fatal("preparation wrote registry", e)
+			}
+			paths := []string{in.Graph.FleetProfile.Workspace, in.Graph.FleetDirectory.Path, in.Graph.Owners[0].Directory.Path}
+			for _, path := range paths {
+				lock, e := persistentLock(path)
+				if e == nil {
+					lock.Close()
+					t.Fatal("inventory lock released before commit", path)
+				}
+			}
+			if mode == "cancel" {
+				m.Close()
+			} else {
+				if mode == "registry-replaced" {
+					if e = os.Rename(p.StateDirectory, p.StateDirectory+"-old"); e != nil {
+						t.Fatal(e)
+					}
+					if e = os.Mkdir(p.StateDirectory, 0700); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if mode == "second-boot" {
+					observed.Generation.BootID = "21234567-89ab-cdef-0123-456789abcdef"
+					observed.SHA256 = observed.Generation.hash()
+				}
+				grant, e := signer.SignCheckpoint(executiongrant.RebootPreparedRetirementScope, prepared.SHA256(), p.NodeID, prepared.CurrentGenerationSHA256, in.Command.OperationID, time.Now().UTC(), prepared.ExpiresAt)
+				if e != nil {
+					t.Fatal(e)
+				}
+				result, e := m.Commit(context.Background(), RebootPreparedCommit{prepared, grant})
+				if mode == "commit" {
+					if e != nil || !result.ValidFor(in.Command, in.Graph) {
+						t.Fatal("commit failed", e)
+					}
+				} else if e == nil {
+					t.Fatal("changed authority accepted")
+				}
+			}
+			after, e := InspectRecoveryInventory(context.Background(), recoveryInventoryFromCommand(in.Command, in.Graph))
+			if e != nil || after.SHA256() != in.Graph.SHA256() {
+				t.Fatal("retained graph changed", e)
+			}
+			if mode != "commit" {
+				for _, path := range []string{p.StateDirectory, p.StateDirectory + "-old"} {
+					entries, e := os.ReadDir(path)
+					if os.IsNotExist(e) {
+						continue
+					}
+					if e != nil || len(entries) != 0 {
+						t.Fatal("failed preparation wrote registry", path, e)
+					}
+				}
+			}
+			if mode == "commit" {
+				if recoveryAdmissionFence(WithRecoveryState(in.Graph.FleetProfile, p.StateDirectory, p.StateDirectoryIdentity)) == nil {
+					t.Fatal("ordinary admission reopened")
+				}
+			}
+			if _, e = m.Commit(context.Background(), RebootPreparedCommit{Preparation: prepared}); e == nil {
+				t.Fatal("consumed or canceled session reused")
+			}
+		})
+	}
+}

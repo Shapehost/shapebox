@@ -138,6 +138,17 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 				return e
 			}
 		}
+		// Preparation can retain this FD across requests. Recheck its configured
+		// pathname before even creating a directory in the pinned registry.
+		namedStateFD, err := openOwnershipPath(p.StateDirectory, unix.O_RDONLY|unix.O_DIRECTORY)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		namedIdentity, namedMetadata, err := ownershipObjectFD(namedStateFD)
+		unix.Close(namedStateFD)
+		if err != nil || namedIdentity != stateIdentity || namedMetadata.Uid != st.Uid || namedMetadata.Gid != st.Gid || namedMetadata.Mode != st.Mode {
+			return ErrRecoveryRequired
+		}
 		// Retained root/fleet/owner locks still exclude all ordinary writers here.
 		created := false
 		if e = unix.Mkdirat(statefd, rebootRootKey(root), 0700); e == nil {
