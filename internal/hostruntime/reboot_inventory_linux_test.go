@@ -227,7 +227,13 @@ func TestRebootInventoryRejectsChangedIdentityAndMissingClosure(t *testing.T) {
 }
 
 func inventoryWarmFixture(t *testing.T) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact) {
+	return inventoryWarmFixtureConfigured(t, nil)
+}
+func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInventoryRequest)) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact) {
 	q, add := inventoryFixture(t)
+	if configure != nil {
+		configure(&q)
+	}
 	owner := strings.Repeat("a", 32)
 	resumeID := strings.Repeat("f", 32)
 	sourcePrepared := add(owner, owner, 65536)

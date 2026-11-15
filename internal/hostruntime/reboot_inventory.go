@@ -20,12 +20,14 @@ type RecoveryOwnerClaim struct {
 	MachineID        string `json:"machine_id"`
 }
 type RecoveryInventoryRequest struct {
-	NodeID        string
-	Root          RecoveryRootDescriptor
-	FleetProfile  Profile
-	FleetLimits   FleetLimits
-	OldGeneration HostGeneration
-	Owners        []RecoveryOwnerClaim
+	Version                 int    `json:",omitempty"`
+	GenerationWorkspaceRole string `json:",omitempty"`
+	NodeID                  string
+	Root                    RecoveryRootDescriptor
+	FleetProfile            Profile
+	FleetLimits             FleetLimits
+	OldGeneration           HostGeneration
+	Owners                  []RecoveryOwnerClaim
 }
 
 // InspectRecoveryInventory never creates a manager, journal, or directory. A

@@ -26,13 +26,15 @@ func (s *recoveryInventorySnapshot) validateQualification(q RecoveryInventoryReq
 			return inventoryFailure("qualification active or unknown directory")
 		}
 	}
-	lane := q.FleetProfile
-	lane.Workspace = path.Join(lane.Workspace, "qualification")
-	lane.PersistentNetworkMode = "restricted_ipv4_egress"
+	lane := qualificationLaneProfile(q.FleetProfile)
 	expected := q.OldGeneration
-	expected.ProfileSHA256 = profileHash(lane)
-	expected.WorkspaceDevice = graph.QualificationDirectories[0].Identity.Device
-	expected.WorkspaceInode = graph.QualificationDirectories[0].Identity.Inode
+	if !q.qualifiedLane() {
+		expected.ProfileSHA256 = profileHash(lane)
+		expected.WorkspaceDevice = graph.QualificationDirectories[0].Identity.Device
+		expected.WorkspaceInode = graph.QualificationDirectories[0].Identity.Inode
+	} else if !qualifiedLaneBinding(q.FleetProfile, expected, graph.QualificationDirectories[0]) {
+		return inventoryFailure("qualified lane identity")
+	}
 	count := 0
 	ids := map[string]bool{}
 	for name, file := range s.files {

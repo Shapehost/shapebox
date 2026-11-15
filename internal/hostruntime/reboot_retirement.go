@@ -195,6 +195,9 @@ func rebootProfileValid(p Profile) bool {
 }
 
 type RecoveryGraph struct {
+	GenerationWorkspaceRole  string                  `json:"generation_workspace_role,omitempty"`
+	QualifiedGeneration      *HostGeneration         `json:"qualified_generation,omitempty"`
+	FleetProfileSHA256       string                  `json:"fleet_profile_sha256,omitempty"`
 	QualificationDirectories []RecoveryRootComponent `json:"qualification_directories,omitempty"`
 	NetworkDirectory         *RecoveryRootComponent  `json:"network_directory,omitempty"`
 	FleetDirectory           RecoveryRootComponent   `json:"fleet_directory"`
@@ -203,13 +206,13 @@ type RecoveryGraph struct {
 	Owners                   []RecoveryOwnerProfile  `json:"owners"`
 	Version                  int                     `json:"version"`
 	RootDescriptorSHA256     string                  `json:"root_descriptor_sha256"`
-	OldProfileSHA256         string                  `json:"old_profile_sha256"`
+	OldProfileSHA256         string                  `json:"old_profile_sha256,omitempty"`
 	Nodes                    []RecoveryGraphNode     `json:"nodes"`
 	Edges                    []RecoveryGraphEdge     `json:"edges"`
 }
 
 func (g RecoveryGraph) Valid() bool {
-	if !g.FleetDirectory.valid() || g.FleetDirectory.Path != path.Join(g.FleetProfile.Workspace, "fleet") || !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.OldProfileSHA256 || len(g.Owners) == 0 || len(g.Owners) > 1024 || g.Version != 1 || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.OldProfileSHA256) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
+	if !g.FleetDirectory.valid() || g.FleetDirectory.Path != path.Join(g.FleetProfile.Workspace, "fleet") || !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.baseProfileHash() || len(g.Owners) == 0 || len(g.Owners) > 1024 || !g.validGenerationRole() || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.baseProfileHash()) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
 		return false
 	}
 	owners := map[string]RecoveryOwnerProfile{}
@@ -267,7 +270,7 @@ func (g RecoveryGraph) Valid() bool {
 		if n.Kind == "fleet" {
 			route := n.Route
 			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID ||
-				n.Path != "fleet/"+route.OperationID+".json" || route.ProfileSHA256 != g.OldProfileSHA256 || !digestPattern.MatchString(route.CommandSHA256) ||
+				n.Path != "fleet/"+route.OperationID+".json" || route.ProfileSHA256 != g.baseProfileHash() || !digestPattern.MatchString(route.CommandSHA256) ||
 				route.RuntimeUID != owner.RuntimeUID || route.RuntimeGID != owner.RuntimeGID || route.NetworkMode != owner.NetworkMode ||
 				!sameRuntimeProfile(route.RuntimeProfile, owner.RuntimeProfile) || route.RuntimeProfileSHA256 != owner.RuntimeProfileSHA256 ||
 				(route.RestoreManifestSHA256 != "" && !digestPattern.MatchString(route.RestoreManifestSHA256)) {
@@ -284,6 +287,9 @@ func (g RecoveryGraph) Valid() bool {
 		}
 
 		derived, _ := owner.derived(g.FleetProfile, g.FleetLimits)
+		if n.Manifest != nil && g.Version == 2 && (n.Manifest.Source.NodeGenerationSHA256 != g.QualifiedGeneration.hash() || n.Manifest.Compatibility.HostBootID != g.QualifiedGeneration.BootID) {
+			return false
+		}
 		if n.Manifest != nil && (n.Manifest.Source.ProjectID != owner.ProjectID || n.Manifest.Source.MachineID != owner.MachineID || n.Manifest.Source.ProfileSHA256 != owner.ProfileSHA256 || n.Manifest.Source.NetworkMode != owner.NetworkMode || n.Manifest.Resources != derived.RuntimeShape()) {
 			return false
 		}
@@ -313,6 +319,7 @@ func (g RecoveryGraph) SHA256() string {
 // RecoveryRootRegistration is an unsigned envelope. Its SHA256 is the subject
 // of future dedicated authorization; ValidFor is never signature verification.
 type RecoveryRootRegistration struct {
+	GenerationWorkspaceRole string                 `json:"generation_workspace_role,omitempty"`
 	Version                 int                    `json:"version"`
 	RegistrationID          string                 `json:"registration_id"`
 	NodeID                  string                 `json:"node_id"`
@@ -328,14 +335,14 @@ type RecoveryRootRegistration struct {
 }
 
 func (r RecoveryRootRegistration) valid() bool {
-	if r.Version != 1 || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
+	if !((r.Version == 1 && r.GenerationWorkspaceRole == "") || (r.Version == 2 && r.GenerationWorkspaceRole == RecoveryQualificationLane)) || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
 		return false
 	}
 	root := r.Root.Components[len(r.Root.Components)-1]
-	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && root.Identity.Inode == r.OldGeneration.WorkspaceInode && r.Root.FilesystemType == r.OldGeneration.FilesystemType
+	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && (r.Version == 2 || root.Identity.Inode == r.OldGeneration.WorkspaceInode) && r.Root.FilesystemType == r.OldGeneration.FilesystemType
 }
 func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
-	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || g.OldProfileSHA256 != r.OldGeneration.ProfileSHA256 || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
+	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || !r.generationGraphMatches(g) || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
 		return false
 	}
 	root := r.Root.Components[len(r.Root.Components)-1]
@@ -397,7 +404,7 @@ type RebootRetirementCommand struct {
 }
 
 func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
-	if !operationPattern.MatchString(c.ProjectID) || len(c.SelectedOwnerIDs) == 0 || len(c.SelectedOwnerIDs) > len(g.Owners) || len(c.SelectedOperationIDs) == 0 || len(c.SelectedOperationIDs) > len(g.Nodes) || c.Version != 1 || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
+	if !operationPattern.MatchString(c.ProjectID) || len(c.SelectedOwnerIDs) == 0 || len(c.SelectedOwnerIDs) > len(g.Owners) || len(c.SelectedOperationIDs) == 0 || len(c.SelectedOperationIDs) > len(g.Nodes) || c.Version != c.Registration.Version || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
 		return false
 	}
 	selected := map[string]bool{}
@@ -464,7 +471,7 @@ type RebootRetirementResult struct {
 }
 
 func (r RebootRetirementResult) ValidFor(c RebootRetirementCommand, g RecoveryGraph) bool {
-	return c.ValidFor(g) && r.Version == 1 && r.CommandSHA256 == c.SHA256For(g) && digestPattern.MatchString(r.RetirementJournalSHA256) && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.hash() == c.Registration.CurrentGenerationSHA256 && r.TerminationBasis == "authenticated_same_node_boot_transition" && r.ProcessStateLost && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && r.CompletedAt.Before(c.Registration.ExpiresAt)
+	return c.ValidFor(g) && r.Version == c.Version && r.CommandSHA256 == c.SHA256For(g) && digestPattern.MatchString(r.RetirementJournalSHA256) && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.hash() == c.Registration.CurrentGenerationSHA256 && r.TerminationBasis == "authenticated_same_node_boot_transition" && r.ProcessStateLost && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && r.CompletedAt.Before(c.Registration.ExpiresAt)
 }
 
 // DecodeRecoveryGraph accepts only the canonical artifact encoding. The byte
