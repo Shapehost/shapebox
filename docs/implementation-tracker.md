@@ -560,3 +560,7 @@ Continuation: PR #41 merged `d136129`, reviewed `ebd0146`; consumer PR #42 merge
 ### Execution-retirement admission retry boundary
 
 The pending helper-retirement fence now has a specific PostgreSQL diagnostic in migration 46. Lifecycle admission exposes a typed non-admission response only after successful rollback; the CLI preserves the same durable request and emits exit 75 with the exact JSON proof. Ordinary conflicts, malformed proofs, server errors and transport loss remain failures. Actual PostgreSQL race tests cover Suspend, Stop, Delete and warm checkpoint-delete through the recovery-probe path, zero partial operation rows, acknowledgement, and same-key successful replay. Separate tests cover diagnostic specificity, failed rollback, migration 45 data preservation, strict client parsing and stable request identities. This is local protocol validation; installed network acceptance remains pending.
+
+### Current cleanup scheduling fix — in progress
+
+[Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests passed; final PostgreSQL validation and review remain pending.
