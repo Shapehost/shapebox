@@ -216,7 +216,7 @@ func (g RecoveryGraph) Valid() bool {
 	uids := map[uint32]bool{}
 	directories := map[ObjectIdentity]bool{g.FleetDirectory.Identity: true}
 	if n := g.NetworkDirectory; n != nil {
-		if !n.valid() || n.Path != path.Join(g.FleetProfile.Workspace, "persistent-network") || n.Mode != 0700 || n.GID != 0 || n.Identity.Device != g.FleetDirectory.Identity.Device || directories[n.Identity] {
+		if !n.valid() || n.Path != path.Join(g.FleetProfile.Workspace, "persistent-network") || n.Mode != 0700 || n.GID != g.FleetDirectory.GID || n.Identity.Device != g.FleetDirectory.Identity.Device || directories[n.Identity] {
 			return false
 		}
 		directories[n.Identity] = true
@@ -349,7 +349,7 @@ func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 	if rootObjects[g.FleetDirectory.Identity] {
 		return false
 	}
-	if g.NetworkDirectory != nil && rootObjects[g.NetworkDirectory.Identity] {
+	if g.NetworkDirectory != nil && (rootObjects[g.NetworkDirectory.Identity] || g.NetworkDirectory.GID != root.GID) {
 		return false
 	}
 	for _, directory := range g.QualificationDirectories {

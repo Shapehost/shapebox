@@ -13,7 +13,7 @@ import (
 // Unreleased old-boot claims remain retained uncertainty, never cleanup proof.
 func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute) error {
 	const base = "persistent-network"
-	if d, ok := s.dirs[base]; ok && (d.UID != 0 || d.GID != 0 || d.Mode != 0700) {
+	if d, ok := s.dirs[base]; ok && (d.UID != 0 || d.GID != s.rootGID || d.Mode != 0700) {
 		return inventoryFailure("network directory identity")
 	}
 	records := map[string]map[string]poolClaim{}
@@ -26,7 +26,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			return inventoryFailure("unsupported retained network phase")
 		}
 		var claim poolClaim
-		if decode(file.raw, &claim) != nil || !claim.valid() || claim.ID != parts[0] || !validPoolNamespace(claim.ID, claim.Namespace) || file.node.UID != 0 || file.node.GID != 0 || file.node.Mode != 0600 {
+		if decode(file.raw, &claim) != nil || !claim.valid() || claim.ID != parts[0] || !validPoolNamespace(claim.ID, claim.Namespace) || file.node.UID != 0 || file.node.GID != s.dirs[base].GID || file.node.Mode != 0600 {
 			return inventoryFailure("network record identity")
 		}
 		raw, err := json.Marshal(claim)

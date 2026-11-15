@@ -3,13 +3,14 @@ package checkpoint
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 )
 
 // ValidateCollectionSnapshot validates already-captured completed collection
 // history. It performs no filesystem access, synchronization, mutation or
 // authorization. The caller must independently prove absence of the exact old
 // published directory and retained runtime/capture paths under held root FDs.
-func ValidateCollectionSnapshot(intentRaw, collectedRaw, provenanceRaw []byte, expected CollectionReceipt, ownership Ownership) error {
+func ValidateCollectionSnapshot(intentRaw, collectedRaw, provenanceRaw []byte, expected CollectionReceipt, ownership Ownership, historicalGID uint32) error {
 	if !expected.Valid() || expected.Integrity != nil || !sameCollectionOwnership(expected.Ownership, ownership) {
 		return ErrRecoveryRequired
 	}
@@ -27,7 +28,7 @@ func ValidateCollectionSnapshot(intentRaw, collectedRaw, provenanceRaw []byte, e
 	}
 	var in collectionIntent
 	var result CollectionReceipt
-	if !decodeCanonical(intentRaw, &in) || !decodeCanonical(collectedRaw, &result) || !in.valid() || in.Integrity != nil || !in.Manifest.Equal(expected.Manifest) || !sameCollectionOwnership(in.Ownership, ownership) {
+	if !decodeCanonical(intentRaw, &in) || !decodeCanonical(collectedRaw, &result) || !in.validWithOwner(uint32(os.Geteuid()), historicalGID) || in.Integrity != nil || !in.Manifest.Equal(expected.Manifest) || !sameCollectionOwnership(in.Ownership, ownership) {
 		return ErrRecoveryRequired
 	}
 	got, e := json.Marshal(result)

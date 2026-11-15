@@ -80,7 +80,7 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 			return nil, e
 		}
 		intent, receipt, provenance := s.files[artifacts+".collection-intent.json"], s.files[artifacts+".collected.json"], s.files[artifacts+".provenance.json"]
-		if intent == nil || receipt == nil || provenance == nil || checkpoint.ValidateCollectionSnapshot(intent.raw, receipt.raw, provenance.raw, r.Collection, ownership) != nil {
+		if intent == nil || receipt == nil || provenance == nil || checkpoint.ValidateCollectionSnapshot(intent.raw, receipt.raw, provenance.raw, r.Collection, ownership, owner.Directory.GID) != nil {
 			return nil, inventoryFailure("store collection snapshot")
 		}
 		for _, suffix := range []string{".collection-intent.json", ".collected.json", ".provenance.json"} {

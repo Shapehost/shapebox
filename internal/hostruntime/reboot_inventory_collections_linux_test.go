@@ -125,6 +125,7 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 }
 func TestRebootInventoryCompletedCollectionRealPlans(t *testing.T) {
 	q, result := inventoryCollectedFixture(t)
+	inventoryHistoricalCollectionGroup(t, &q, 61002)
 	g, e := InspectRecoveryInventory(context.Background(), q)
 	if e != nil {
 		t.Fatal(e)
@@ -140,7 +141,7 @@ func TestRebootInventoryCompletedCollectionRealPlans(t *testing.T) {
 	owner := q.Owners[0].OwnerOperationID
 	base := "fleet/" + owner + "/"
 	id := result.Command.Target.Manifest.CheckpointID
-	for _, bad := range []string{"missing_completed", "foreign_command", "missing_plan", "plan_inode", "plan_artifact", "missing_exit", "changed_exit", "store_intent", "store_receipt", "ownership", "provenance", "current_payload", "retired_runtime_present"} {
+	for _, bad := range []string{"missing_completed", "foreign_command", "missing_plan", "plan_inode", "plan_artifact", "missing_exit", "changed_exit", "store_intent", "store_receipt", "ownership", "mixed_group", "provenance", "current_payload", "retired_runtime_present"} {
 		t.Run(bad, func(t *testing.T) {
 			name := base + "checkpoint-collections/" + id + ".completed.json"
 			var mutate func([]byte) []byte
@@ -180,6 +181,9 @@ func TestRebootInventoryCompletedCollectionRealPlans(t *testing.T) {
 						return out
 					}
 				}
+			case "mixed_group":
+				name = base + "checkpoint-artifacts/" + id + ".collection-intent.json"
+				mutate = func(raw []byte) []byte { return []byte(strings.Replace(string(raw), `"gid":61002`, `"gid":0`, 1)) }
 			case "store_intent":
 				name = base + "checkpoint-artifacts/" + id + ".collection-intent.json"
 			case "store_receipt":
@@ -225,4 +229,42 @@ func TestRebootInventoryCompletedCollectionRealPlans(t *testing.T) {
 			t.Fatal("negative fixture failed to restore exact state", bad, e)
 		}
 	}
+}
+
+// Recreate root-owned history from the installed helper's service group while
+// keeping the inspecting test process in GID0. Live Store APIs are never called
+// after this historical snapshot transform.
+func inventoryHistoricalCollectionGroup(t *testing.T, q *RecoveryInventoryRequest, gid int) {
+	t.Helper()
+	if os.Getegid() != 0 {
+		t.Skip("requires root inspector group zero")
+	}
+	root := q.FleetProfile.Workspace
+	owner := q.Owners[0].OwnerOperationID
+	for _, name := range []string{root, filepath.Join(root, "fleet"), filepath.Join(root, "fleet", owner)} {
+		if e := os.Chown(name, 0, gid); e != nil {
+			t.Fatal(e)
+		}
+	}
+	artifactRoot := filepath.Join(root, "fleet", owner, "checkpoint-artifacts")
+	if e := filepath.Walk(artifactRoot, func(name string, info os.FileInfo, e error) error {
+		if e != nil {
+			return e
+		}
+		if e = os.Chown(name, 0, gid); e != nil {
+			return e
+		}
+		if strings.HasSuffix(name, ".collection-intent.json") || strings.HasSuffix(name, ".provenance.json") {
+			raw, e := os.ReadFile(name)
+			if e != nil {
+				return e
+			}
+			raw = []byte(strings.ReplaceAll(string(raw), `"gid":0`, `"gid":61002`))
+			return os.WriteFile(name, raw, 0600)
+		}
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	q.Root.Components[len(q.Root.Components)-1] = inventoryComponent(t, root)
 }
