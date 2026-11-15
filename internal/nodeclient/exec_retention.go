@@ -14,7 +14,8 @@ type execRetention struct {
 	Floor   int64 `json:"reject_through_unix"`
 }
 
-func (c *Client) compactExecInbox(now time.Time) (int64, error) {
+func (c *Client) compactExecInbox(now time.Time) (int64, error) { return c.advanceExecFloor(now, 0) }
+func (c *Client) advanceExecFloor(now time.Time, minimum int64) (int64, error) {
 	path := filepath.Join(c.cfg.StateDirectory, "exec-retention.json")
 	var mark execRetention
 	raw, e := readExecFile(path)
@@ -26,6 +27,9 @@ func (c *Client) compactExecInbox(now time.Time) (int64, error) {
 		return 0, e
 	}
 	mark = execRetention{1, execidentity.Floor(now, mark.Floor)}
+	if minimum > mark.Floor {
+		mark.Floor = minimum
+	}
 	raw, e = json.Marshal(mark)
 	if e != nil {
 		return 0, e
@@ -62,25 +66,6 @@ func (c *Client) compactExecInbox(now time.Time) (int64, error) {
 	}
 	if e = syncQualificationDir(c.cfg.StateDirectory); e != nil {
 		return 0, e
-	}
-	records, e := c.readExecs()
-	if e != nil {
-		return 0, e
-	}
-	dir := filepath.Join(c.cfg.StateDirectory, "guest-execs")
-	changed := false
-	for id, s := range records {
-		if s.Window > 0 && s.Window <= mark.Floor && s.Retired && s.Collectible && s.Completion != nil && !now.Before(s.PrivateUntil) {
-			if e = os.Remove(filepath.Join(dir, id+".json")); e != nil {
-				return 0, e
-			}
-			changed = true
-		}
-	}
-	if changed {
-		if e = syncQualificationDir(dir); e != nil {
-			return 0, e
-		}
 	}
 	return mark.Floor, nil
 }

@@ -82,6 +82,7 @@ type Client struct {
 	fileMu                    sync.Mutex
 	runtimeFile               RuntimeFile
 	execMu                    sync.Mutex
+	runtimeExecRetirement     RuntimeExecRetirement
 	runtimeExec               RuntimeExec
 	lifecycleCursor           string
 	runtimeAuthorizedStop     RuntimeAuthorizedStop

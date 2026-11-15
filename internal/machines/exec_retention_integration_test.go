@@ -45,7 +45,7 @@ func TestExpiringExecRetainsReplayAndRejectsCollectedIdentity(t *testing.T) {
 		t.Fatal("collected identity resurrected", e)
 	}
 }
-func TestExpiringExecReclaimsCapacityWithoutDeletingLegacyOrUnknown(t *testing.T) {
+func TestExpiringExecRequiresHelperReceiptBeforeReclaimingCapacity(t *testing.T) {
 	s, db, ctx, cert, c, _ := execStoreFixture(t)
 	row, _, e := s.AdmitExec(ctx, "operator", execProject, c.MachineID, "legacy", execInput())
 	if e != nil {
@@ -67,11 +67,11 @@ func TestExpiringExecReclaimsCapacityWithoutDeletingLegacyOrUnknown(t *testing.T
 		t.Fatal(e)
 	}
 	key := fmt.Sprintf("exec-v2-%010d-%s", time.Now().Unix(), strings.Repeat("b", 64))
-	if _, _, e = s.AdmitExec(ctx, "operator", execProject, c.MachineID, key, execInput()); e != nil {
-		t.Fatal("capacity not reclaimed", e)
+	if _, _, e = s.AdmitExec(ctx, "operator", execProject, c.MachineID, key, execInput()); e == nil {
+		t.Fatal("capacity reclaimed without helper receipt")
 	}
 	var total int
-	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_execs`).Scan(&total); e != nil || total != 3 {
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_execs`).Scan(&total); e != nil || total != 1024 {
 		t.Fatal(total, e)
 	}
 	if _, e = s.GetExec(ctx, "operator", execProject, c.MachineID, row.ID); e != nil {

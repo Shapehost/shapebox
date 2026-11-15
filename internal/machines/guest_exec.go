@@ -190,9 +190,7 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 		if !execidentity.ValidAt(window, floor, time.Now(), false) {
 			return empty, false, ErrInvalid
 		}
-		if _, e = tx.ExecContext(ctx, `DELETE FROM machine_execs WHERE project_id=$1 AND request_window_unix>0 AND request_window_unix<=$2 AND private_until<=clock_timestamp() AND completion IS NOT NULL AND status IN ('completed','rejected')`, project, floor); e != nil {
-			return empty, false, e
-		}
+		// Completed identities remain until signed helper retirement is accepted.
 	}
 	var old []byte
 	var existing string
@@ -499,7 +497,7 @@ func (s *Store) CompleteExec(ctx context.Context, leaf *x509.Certificate, c gues
 	}
 	receipt := ExecCompletion{c.ExecID, hash, resultHash, time.Now().UTC().Truncate(time.Microsecond)}
 	receiptJSON, _ := json.Marshal(receipt)
-	_, e = tx.ExecContext(ctx, `UPDATE machine_execs SET status=$2,result_sha256=$3,completion=$4,result_private=CASE WHEN private_until>clock_timestamp() THEN $5::jsonb ELSE NULL END,command_private=CASE WHEN private_until>clock_timestamp() THEN command_private ELSE NULL END WHERE id=$1`, c.ExecID, r.Status, resultHash, string(receiptJSON), string(raw))
+	_, e = tx.ExecContext(ctx, `UPDATE machine_execs SET status=$2,result_sha256=$3,completion=$4,helper_retirement_eligible=$6,result_private=CASE WHEN private_until>clock_timestamp() THEN $5::jsonb ELSE NULL END,command_private=CASE WHEN private_until>clock_timestamp() THEN command_private ELSE NULL END WHERE id=$1`, c.ExecID, r.Status, resultHash, string(receiptJSON), string(raw), r.RetirementVersion == 1)
 	if e != nil {
 		return empty, e
 	}

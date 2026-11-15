@@ -27,26 +27,12 @@ is fsynced before deletion; clock rollback cannot regenerate a collected name.
 The existing aggregate 1,024-request budget still includes legacy lifecycle/file
 requests and unresolved v2 work. Reclamation does not increase that limit.
 
-The control plane holds its project exec admission lock while advancing a durable
-watermark, deleting terminal completed/rejected v2 rows after command and private
-result expiration, checking capacity and admitting a new command. Pending and
-unknown outcomes remain held. The request window is included in the command hash;
-legacy command JSON omits it and retains its prior canonical representation.
+The control plane advances its durable project rejection watermark under the exec admission lock, but elapsed time alone never deletes a server execution identity. Helper retirement is available only for original completed v2 results explicitly marked `retirement_version: 1` by the compatible helper. Unmarked pre-upgrade results, legacy requests, rejected results and unknown outcomes remain retained. The request window and eligibility marker are included in their respective command/result hashes; omitted legacy fields preserve old bytes.
 
-The node reclaims only expired v2 inbox records with an exact accepted CP completion
-receipt and a completed/rejected outcome. It persists a monotonic delivery rejection
-watermark before unlinking identities, then fsyncs the directory. The same floor also guards retained pending commands before authorization or
-helper execution; control-plane delivery and grant issuance enforce the project
-floor. Existing results may still be acknowledged. Missing receipts,
-unknown results and legacy records remain held. The cap remains 1,024.
+The node requests one immutable batch of at most 64 eligible completed entries for a stable helper owner. The control plane records its sequence, node generation, rejection floor, cumulative retired-count frontier and exact original command/result hashes. The immutable batch also carries each original CP completion receipt. Before requesting helper retirement, the node recovers a lost completion reply against its exact command/result hashes, including when expired private bytes are already gone. Missing or contradictory local proof refuses; no guest command is replayed. Fresh signed authorization uses a dedicated exec-retirement scope. The helper durably records the monotonic floor and batch before unlinking only the bound records; partial deletion resumes only that exact batch. A returned receipt acknowledges durable helper collection.
 
-This slice does not retire helper-owned exec journals: their separate 1,024-per-owner
-bound remains. A long-lived owner can still exhaust it and must fail closed. The
-100-cycle harness must measure both owner journals before admission and show that
-its per-owner command budget fits; rotating machine generations alone does not
-prove journal rotation. This does not establish unrestricted sustained exec throughput. A future helper
-retirement protocol needs exact completion authority and its own crash/replay proof.
+Only after accepting that exact receipt does the control plane transactionally persist its project rejection floor and delete the selected rows. The node then persists its local receipt and delivery floor, removes only matching completed inbox records, fsyncs the directory, and sends a separate acknowledgement. The control plane keeps the latest command and receipt until that acknowledgement, so lost replies cannot silently skip node collection. Lifecycle transitions are fenced while a batch is awaiting acknowledgement. More than 64 completed entries sharing a timestamp are processed over successive batches; unselected entries remain held. A current admissible pending command is newer than the retirement floor.
 
-Migration 44 adds request-window metadata and project rejection watermarks. Deploy
-compatible control-plane and node/CLI binaries together; old strict decoders need
-not accept v2 commands or journals. No live lab state is upgraded by these changes.
+The existing 1,024 limits remain unchanged. Unknown work can still exhaust them and must fail closed. No new request identity is manufactured to retry expired or uncertain work. CLI collection remains limited to the terminal-observed v2 contract described above; node and server collection additionally require the helper receipt. Private result expiration remains independent from permanent identity collection.
+
+Migration 44 introduced request windows and project watermarks; migration 45 adds default-false helper eligibility and bounded per-owner retirement state. Deploy compatible helper, node and control-plane binaries together. Existing old-helper results are not retroactively eligible. This implementation has focused local protocol, race and PostgreSQL tests; it does not itself establish installed sustained-network acceptance or upgrade live lab state.
