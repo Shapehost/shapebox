@@ -1,0 +1,22 @@
+{
+  "observed_at": "2026-11-15T14:30:52.186644+00:00",
+  "config_path": "/opt/agents-cloud-lab/network-acceptance-0e317a372c9a/private/network-config.json",
+  "provenance": {
+    "version": 1,
+    "endpoint": "http://204.168.188.82",
+    "run_id": "94cf35256bf5e87090b838980685c281",
+    "source_commit": "0e317a372c9ae8fcfc86850eda7f7edb5b45570a",
+    "binary_sha256": {
+      "control-plane": "93201ceeab99f68e3c2cc223b7ff3122d40702a5b5b82ac03c7e253a58f598b8",
+      "node-agent": "7a3dc8143d9514871fa536622d985dd4febddcf116cab3ac9dd22e9d8dd182a6",
+      "vmctl": "86ef56fb623dd9982df6f260ae3e3797aa0a02aa8d0f55c6800ec9960a620b7c",
+      "guest-agent": "c16f77bd82e00e22c9c9b3a98fffa37db34a5473d445127eb1f196c3560f0c8e",
+      "lab-network-io": "c8ff441d5041aa404ddeca51d33a2bf885ad71d51613a9d51877c459480e6244"
+    },
+    "closed_gate": {
+      "symbol_resolver": "/opt/agents-cloud-lab/network-acceptance-0e317a372c9a/bin/lab-network-gate-symbol",
+      "binary_sha256": "37b9635f2d7dbbf61ea47c96864f615a6eb7e51fd440ff8affcb983a39a6aac7"
+    }
+  },
+  "scope": "Private config admission only; no service install, helper attachment or guest launch"
+}
