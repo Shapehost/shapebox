@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
@@ -111,4 +112,31 @@ func TestCheckpointNetworkCapabilityAndDiscoveryBinding(t *testing.T) {
 	if err = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&released); err != nil || released {
 		t.Fatal("discovery released compute", err)
 	}
+	// Admit a resume from the exact accepted network checkpoint, then revoke only
+	// rebind capability. Fresh execution authority must not inherit admission.
+	sc := *r.SuspendCommand
+	now := sc.IssuedAt.Add(time.Microsecond)
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: sc.Compatibility, Resources: sc.Resources, Network: sc.Network, CreatedAt: now, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
+	result := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: sc.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
+	if _, _, err = s.CompleteSuspend(ctx, cert, result); err != nil {
+		t.Fatal("complete network suspend", err)
+	}
+	setQualification(false)
+	if _, _, err = s.Resume(ctx, "operator", execProject, c.MachineID, "network-resume"); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("resume admission ignored missing capability", err)
+	}
+	setQualification(true)
+	resumed, _, err := s.Resume(ctx, "operator", execProject, c.MachineID, "network-resume")
+	if err != nil || resumed.ResumeCommand == nil {
+		t.Fatal("resume admission", err)
+	}
+	setQualification(false)
+	if _, err = s.AuthorizeResume(ctx, cert, r.ID, resumed.ResumeCommand.SHA256()); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("fresh resume authority ignored revoked capability", err)
+	}
+	setQualification(true)
+	if _, err = s.AuthorizeResume(ctx, cert, r.ID, resumed.ResumeCommand.SHA256()); err != nil {
+		t.Fatal("fresh resume authority", err)
+	}
+
 }
