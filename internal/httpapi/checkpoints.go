@@ -75,7 +75,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -92,6 +92,35 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 		return true
 	}
 	leaf := r.TLS.PeerCertificates[0]
+	if r.URL.Path == "/v1/nodes/checkpoints/recovery-probe" {
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		probe, grant, e := h.machines.CheckpointRecoveryProbe(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"probe": probe, "grant": grant})
+		}
+		return true
+	}
+	if r.URL.Path == "/v1/nodes/checkpoints/recovery-observed" {
+		var in hostruntime.CheckpointRecoveryProbeResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		observed, replay, e := h.machines.ObserveCheckpointRecovery(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"observation": observed, "replay": replay})
+		}
+		return true
+	}
 	if strings.HasSuffix(r.URL.Path, "/next") {
 		var in struct{}
 		if !decodeFile(w, r, &in) {

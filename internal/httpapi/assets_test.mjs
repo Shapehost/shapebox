@@ -172,3 +172,14 @@ test('terminal is disposed on generation change, permission loss and project tea
 test('terminal reveal scrolls and focuses a control without activating a shell',async()=>{const a=app();await settle();let scrolled=0,focused='';a.get('terminal-panel').scrollIntoView=options=>{assert.equal(options.block,'start');scrolled++};a.get('terminal-new').focus=()=>{focused='new'};a.get('terminal-reconnect').focus=()=>{focused='reconnect'};a.get('terminal-reconnect').disabled=true;const before=a.calls.length;a.run('revealTerminalPanel()');assert.equal(focused,'new');a.get('terminal-reconnect').disabled=false;a.run('revealTerminalPanel()');assert.equal(focused,'reconnect');assert.equal(scrolled,2);assert.equal(a.calls.length,before)});
 
 test('terminal action stays hidden without explicit server capability',async()=>{const a=app();await settle();a.run("projectID='p';canManage=true;machines=[{id:'m',generation:1,node_id:'n',desired_state:'running',observed_state:'running',runtime_current:true}];renderMachines()");assert.equal(a.get('machine-list').children[0].children.some(x=>x.textContent==='Terminal'),false);a.run('terminalEnabled=true;renderMachines()');assert.equal(a.get('machine-list').children[0].children.some(x=>x.textContent==='Terminal'),true);a.run('terminalEnabled=false;renderMachines()');assert.equal(a.get('machine-list').children[0].children.some(x=>x.textContent==='Terminal'),false)});
+
+test('dead resumed runtime exposes only explicit checkpoint cleanup with stable retry',async()=>{
+ const a=await machineApp();a.run("machines=[{id:'m1',desired_state:'running',observed_state:'recovery_required'}];renderMachines()");
+ const text=allText(a.get('machine-list'));assert.match(text,/reservations remain held/);assert.doesNotMatch(text,/Idle and wake|pending or uncertain/);
+ for(const action of ['start','stop','delete'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);
+ const count=a.calls.length;await a.run("beginMachine('delete','m1')");assert.equal(a.calls.length,count);
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('checkpoint-delete','m1')");
+ const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/machines/m1/checkpoint-delete');
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendMachine()');assert.equal(a.calls.at(-1).options.body,first.options.body);
+ const viewer=await machineApp(false);viewer.run("machines=[{id:'m1',desired_state:'running',observed_state:'recovery_required'}];renderMachines()");const before=viewer.calls.length;await viewer.run("beginMachine('checkpoint-delete','m1')");assert.equal(viewer.calls.length,before);assert.doesNotMatch(allText(viewer.get('machine-list')),/Delete checkpoint machine/);
+});

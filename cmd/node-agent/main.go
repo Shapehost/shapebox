@@ -104,6 +104,7 @@ func run(args []string) error {
 		return localhelper.RuntimeSnapshot(ctx, path, localhelper.RuntimeSnapshotRequest{Command: command, Grant: grant})
 	})
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
+	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
 		Cleanup: func(ctx context.Context, path string, c hostruntime.CheckpointCleanupCommand, g executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error) {
 			return localhelper.RuntimeCheckpointCleanup(ctx, path, localhelper.RuntimeCheckpointCleanupRequest{Command: c, Grant: g})
