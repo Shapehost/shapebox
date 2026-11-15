@@ -37,3 +37,30 @@ func TestRetirementBindingAndBounds(t *testing.T) {
 		t.Fatal("entry above floor")
 	}
 }
+
+func TestRetirementMarkerRequiresV2TerminalResult(t *testing.T) {
+	c := commandFixture()
+	h, _ := c.SHA256()
+	zero := 0
+	r := Result{Version: 1, RetirementVersion: 1, ExecID: c.ExecID, CommandSHA256: h, Status: "completed", ExitCode: &zero, StartedAt: c.IssuedAt, CompletedAt: c.IssuedAt.Add(time.Second)}
+	if r.ValidateFor(c) == nil {
+		t.Fatal("legacy result marked collectible")
+	}
+	c.RequestWindowUnix = c.IssuedAt.Unix()
+	r.CommandSHA256, _ = c.SHA256()
+	if e := r.ValidateFor(c); e != nil {
+		t.Fatal(e)
+	}
+	r.RetirementVersion = 2
+	if r.ValidateFor(c) == nil {
+		t.Fatal("unknown retirement version accepted")
+	}
+	r.RetirementVersion = 1
+	r.Status = "unknown"
+	r.ExitCode = nil
+	r.ErrorCode = "transport_lost"
+	if r.ValidateFor(c) == nil {
+		t.Fatal("unknown result collectible")
+	}
+
+}

@@ -29,7 +29,7 @@ func TestGuestExecRetirementDurableFloorAndPartialReplay(t *testing.T) {
 	}
 	in := guestExecIntent{Version: 2, ExecID: c.ExecID, CommandSHA256: hash, StartOperationID: c.StartOperationID, StartedAt: c.IssuedAt, RetainUntil: c.ExpiresAt.Add(guestexec.ResultLifetime), RequestWindowUnix: c.RequestWindowUnix}
 	exit := 0
-	r := guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, Status: "completed", ExitCode: &exit, StartedAt: c.IssuedAt, CompletedAt: c.IssuedAt.Add(time.Second), Stdout: []byte("private")}
+	r := guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, Status: "completed", RetirementVersion: 1, ExitCode: &exit, StartedAt: c.IssuedAt, CompletedAt: c.IssuedAt.Add(time.Second), Stdout: []byte("private")}
 	if e = writeExclusive(dir, c.ExecID+".intent.json", in); e != nil {
 		t.Fatal(e)
 	}
@@ -130,7 +130,7 @@ func TestGuestExecRetirementRepeatedBatchesBoundOwnerJournal(t *testing.T) {
 			hash, _ := c.SHA256()
 			in := guestExecIntent{Version: 2, ExecID: id, CommandSHA256: hash, StartOperationID: c.StartOperationID, StartedAt: issued, RetainUntil: c.ExpiresAt.Add(guestexec.ResultLifetime), RequestWindowUnix: c.RequestWindowUnix}
 			zero := 0
-			r := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: hash, Status: "completed", ExitCode: &zero, StartedAt: issued, CompletedAt: issued.Add(time.Second)}
+			r := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: hash, Status: "completed", RetirementVersion: 1, ExitCode: &zero, StartedAt: issued, CompletedAt: issued.Add(time.Second)}
 			if e = writeExclusive(dir, id+".intent.json", in); e != nil {
 				t.Fatal(e)
 			}

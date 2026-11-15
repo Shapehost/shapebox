@@ -319,6 +319,9 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 			r = guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
 		}
 	}
+	if r.Status == "completed" && c.RequestWindowUnix != 0 {
+		r.RetirementVersion = 1
+	}
 	if e = writeExclusive(dir, c.ExecID+".result.json", r); e != nil {
 		return empty, e
 	}

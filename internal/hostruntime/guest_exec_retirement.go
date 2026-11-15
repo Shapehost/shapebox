@@ -38,7 +38,7 @@ func preserveExecTerminal(dir string, in guestExecIntent) error {
 	if err != nil {
 		return err
 	}
-	if r.Status != "completed" {
+	if r.Status != "completed" || r.RetirementVersion != 1 {
 		return nil
 	}
 	if r.Version != 1 || r.ExecID != in.ExecID || r.CommandSHA256 != in.CommandSHA256 || !r.StartedAt.Equal(in.StartedAt) || r.CompletedAt.Before(r.StartedAt) || r.ExitCode == nil || r.ErrorCode != "" || len(r.Stdout)+len(r.Stderr) > guestexec.MaxOutputBytes {
