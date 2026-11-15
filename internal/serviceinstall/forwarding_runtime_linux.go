@@ -141,6 +141,11 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				}
 			}
 			switch d.Name() {
+			case "persistent-network":
+				if e := hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path)); e != nil {
+					return e
+				}
+				return filepath.SkipDir
 			case "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files":
 				history, e := checkpointHistory(filepath.Dir(path))
 				if e != nil {
@@ -396,13 +401,7 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			}
 			return nil
 		}
-		if parent == "persistent-network" {
-			var intent, released map[string]any
-			if read(path, &intent) != nil || read(filepath.Join(filepath.Dir(path), id+".released.json"), &released) != nil || intent["id"] != id || released["id"] != id || intent["namespace"] != released["namespace"] || intent["owner"] != released["owner"] || intent["slot"] != released["slot"] {
-				return ErrRecoveryRequired
-			}
-			return nil
-		}
+
 		if parent == "operations" {
 			var r hostruntime.Receipt
 			if read(filepath.Join(filepath.Dir(path), id+".receipt.json"), &r) != nil || r.OperationID != id || !r.Evidence.CleanupVerified || r.Scope != "linux_smoke_only" || r.CompletedAt.IsZero() {
