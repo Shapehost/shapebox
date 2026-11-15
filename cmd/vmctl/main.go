@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/userclient"
 	"io"
 	"os"
 	"strings"
@@ -102,9 +104,17 @@ func run(args []string, out io.Writer) error {
 	_, err = fmt.Fprintln(out, "Bootstrap issued; retrieve the token from the protected token file.")
 	return err
 }
+func commandFailure(err error, out io.Writer) int {
+	var pending *userclient.AdmissionPendingError
+	if errors.As(err, &pending) {
+		fmt.Fprintln(out, `{"error":"exec_retirement_pending","admission_status":"not_admitted","retryable":true}`)
+		return 75
+	}
+	fmt.Fprintln(out, err)
+	return 1
+}
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(commandFailure(err, os.Stderr))
 	}
 }
