@@ -151,6 +151,17 @@ func (f *PersistentFleet) LookupSuspend(ctx context.Context, c SuspendCommand) (
 	}
 	return m.LookupSuspend(ctx, c)
 }
+
+// warmResumeRoute preserves the existing disk owner. RestoreManifestSHA256 is
+// reserved for imported restore ownership and is intentionally absent on a warm alias.
+func warmResumeRoute(source fleetEntry, c ResumeCommand) fleetEntry {
+	want := source
+	want.OperationID = c.Identity.OperationID
+	want.CommandSHA256 = c.SHA256()
+	want.RestoreManifestSHA256 = ""
+	return want
+}
+
 func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeResult, error) {
 	var z ResumeResult
 	if !c.Valid() {
@@ -180,10 +191,7 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 		f.mu.Unlock()
 		return z, e
 	}
-	want := v
-	want.OperationID = c.Identity.OperationID
-	want.CommandSHA256 = c.SHA256()
-	want.RestoreManifestSHA256 = ""
+	want := warmResumeRoute(v, c)
 	existing, exists := entries[want.OperationID]
 	if exists && !sameFleetEntry(existing, want) {
 		f.mu.Unlock()
