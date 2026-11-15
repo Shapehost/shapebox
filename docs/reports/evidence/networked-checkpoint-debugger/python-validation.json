@@ -1,0 +1,33 @@
+{
+  "revision": "2b5830c",
+  "results": [
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts/lab",
+        "-p",
+        "test_checkpoint_network*.py"
+      ],
+      "exit_code": 0,
+      "output": "........................\n----------------------------------------------------------------------\nRan 24 tests in 0.178s\n\nOK\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts/lab",
+        "-p",
+        "test_checkpoint_gate_observer.py"
+      ],
+      "exit_code": 0,
+      "output": "...........\n----------------------------------------------------------------------\nRan 11 tests in 0.007s\n\nOK\n"
+    }
+  ]
+}

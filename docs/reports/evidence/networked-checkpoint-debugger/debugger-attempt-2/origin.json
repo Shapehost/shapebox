@@ -1,0 +1,5 @@
+{
+  "remote": "/opt/agents-cloud-lab/gate-debugger-contract-ce505b342de6",
+  "scope": "disposable process only",
+  "outcome": "passed normal and injected-exception hardware breakpoint/detach"
+}

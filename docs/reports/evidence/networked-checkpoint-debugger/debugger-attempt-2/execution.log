@@ -1,0 +1,6 @@
+Exact disposable inputs verified
+GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1
+{"passed": true, "cases": [{"case": "normal", "passed": true, "target_pid": 10430, "entry": 8201664, "detached": true, "target_exit": 0}, {"case": "injected-exception", "passed": true, "target_pid": 10448, "entry": 8201664, "detached": true, "target_exit": 0}]}
+
+/usr/bin/gdb: warning: Couldn't determine a path for the index cache directory.
+

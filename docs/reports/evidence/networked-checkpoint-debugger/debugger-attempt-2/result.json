@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "scope": "disposable process only; no service attachment",
+  "cases": [
+    {
+      "case": "normal",
+      "passed": true,
+      "target_pid": 10430,
+      "entry": 8201664,
+      "detached": true,
+      "target_exit": 0
+    },
+    {
+      "case": "injected-exception",
+      "passed": true,
+      "target_pid": 10448,
+      "entry": 8201664,
+      "detached": true,
+      "target_exit": 0
+    }
+  ]
+}
