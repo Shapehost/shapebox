@@ -1,0 +1,60 @@
+{
+  "stop_receipt": {
+    "status": {
+      "scope": "persistent_linux_runtime",
+      "state": "stopped",
+      "version": 1,
+      "evidence": {
+        "vm_state": "Running",
+        "guest_ready": true,
+        "runtime_uid": 200002,
+        "seccomp_mode": 2,
+        "cgroup_limits": {
+          "cpu.max": "100000 100000",
+          "pids.max": "64",
+          "memory.max": "1610612736"
+        },
+        "guest_boot_id": "e96ac324-2d79-42e6-8ccc-94efbda4d4d0",
+        "cgroup_verified": true,
+        "chroot_verified": true,
+        "cleanup_verified": true,
+        "block_probe_verified": true,
+        "network_namespace_verified": true
+      },
+      "started_at": "2026-11-15T06:17:25.546371512Z",
+      "stopped_at": "2026-11-15T06:22:46.724896698Z",
+      "network_mode": "isolated_no_nic",
+      "operation_id": "1632cb952661d459cc7bec4e9c88d72c",
+      "guest_boot_id": "e96ac324-2d79-42e6-8ccc-94efbda4d4d0",
+      "command_sha256": "59fa6587a7f7cd054505690318243177697a39aa64ca99e952d1387161ac3a0c",
+      "profile_sha256": "5ea8af7e1ac772cfc7b85d2bb9dba79eeb2920baaef6901a7bbd1de032794506",
+      "runtime_profile": {
+        "vcpus": 1,
+        "version": 1,
+        "disk_mib": 3072,
+        "pids_max": 64,
+        "memory_mib": 1024,
+        "overhead_mib": 512,
+        "snapshot_mib": 3072
+      },
+      "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554"
+    },
+    "command_sha256": "59fa6587a7f7cd054505690318243177697a39aa64ca99e952d1387161ac3a0c",
+    "stop_operation_id": "858188f81cbec71bf656d23d0176627c"
+  },
+  "delete_receipt": {
+    "scope": "persistent_linux_delete",
+    "version": 1,
+    "deleted_at": "2026-11-15T07:45:23.655233091Z",
+    "disks_removed": true,
+    "command_sha256": "59fa6587a7f7cd054505690318243177697a39aa64ca99e952d1387161ac3a0c",
+    "profile_sha256": "5ea8af7e1ac772cfc7b85d2bb9dba79eeb2920baaef6901a7bbd1de032794506",
+    "runtime_stopped": true,
+    "delete_operation_id": "d762f6def072fe6afa8c9a91f2d4dd7d",
+    "original_operation_id": "1632cb952661d459cc7bec4e9c88d72c"
+  },
+  "typed_cleanup_completed": true,
+  "separate_maintenance": true,
+  "original_result_sha256": "a119c64665c694e9e54f7f82738122047752508a02630f6c9385449a8a79699b",
+  "original_passed": false
+}
