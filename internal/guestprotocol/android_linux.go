@@ -230,7 +230,7 @@ func androidLoopback(c androidContainer, raw []byte) bool {
 		return false
 	}
 	// ss observes listening sockets, not merely Docker's requested publication.
-	found := false
+	found, server := false, false
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 4 {
@@ -241,12 +241,15 @@ func androidLoopback(c androidContainer, raw []byte) bool {
 			if addr != "127.0.0.1:5555" && addr != "127.0.0.1:5037" {
 				return false
 			}
+			if addr == "127.0.0.1:5037" {
+				server = true
+			}
 			if addr == "127.0.0.1:5555" {
 				found = true
 			}
 		}
 	}
-	return found
+	return found && server
 }
 func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q AndroidObserveRequest) (AndroidReadiness, error) {
 	r := AndroidReadiness{Version: 1, Binding: q, ImageID: p.ImageID, Stage: "container"}

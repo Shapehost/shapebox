@@ -30,7 +30,7 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 	c := androidTestContainer(q, p)
 	var shot bytes.Buffer
 	png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 2, 3)))
-	for _, fail := range []string{"", "container", "storage", "android", "binder", "adb", "display"} {
+	for _, fail := range []string{"", "container", "storage", "android", "binder", "adb", "adb_server", "display"} {
 		t.Run(fail, func(t *testing.T) {
 			b := &linuxAndroidBackend{read: func(path string) ([]byte, error) {
 				if strings.HasPrefix(path, "/proc/42/") {
@@ -42,6 +42,9 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 				return []byte(androidTestMounts), nil
 			}, screen: func(context.Context) ([]byte, error) { return shot.Bytes(), nil }}
 			b.run = func(_ context.Context, binary string, args ...string) ([]byte, error) {
+				if fail == "adb_server" && binary == "/usr/bin/adb" {
+					t.Fatal("absent ADB server invoked")
+				}
 				cmd := strings.Join(args, " ")
 				switch {
 				case strings.HasPrefix(cmd, "inspect"):
@@ -63,7 +66,10 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 					if fail == "adb" {
 						return []byte("LISTEN 0 128 0.0.0.0:5555 0.0.0.0:*"), nil
 					}
-					return []byte("LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*"), nil
+					if fail == "adb_server" {
+						return []byte("LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*"), nil
+					}
+					return []byte("LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:5037 0.0.0.0:*"), nil
 				case strings.Contains(cmd, "wm size"):
 					if fail == "display" {
 						return []byte("bad"), nil
@@ -78,6 +84,9 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 				t.Fatal(e)
 			}
 			want := fail
+			if want == "adb_server" {
+				want = "adb"
+			}
 			if want == "" {
 				want = "ready"
 			}
