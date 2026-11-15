@@ -29,16 +29,19 @@ type rebootRetirementIntent struct {
 // readRebootJournal pins a protected regular file before reading and completes
 // both durability boundaries on replay. No private graph payload is persisted.
 func readRebootJournal(dirfd int, name string, out any) error {
-	fd, e := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	var st unix.Stat_t
+	if e := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+		return e
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0600 || st.Nlink != 1 || st.Size <= 0 || st.Size > MaxRebootContractBytes {
+		return ErrRecoveryRequired
+	}
+	fd, e := openInventoryRegularOrDirectory(dirfd, name, st)
 	if e != nil {
 		return e
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
-	_, st, e := ownershipObjectFD(fd)
-	if e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0600 || st.Nlink != 1 || st.Size <= 0 || st.Size > MaxRebootContractBytes {
-		return ErrRecoveryRequired
-	}
 	raw, e := io.ReadAll(io.LimitReader(f, MaxRebootContractBytes+1))
 	if e != nil {
 		return e
@@ -52,6 +55,10 @@ func readRebootJournal(dirfd int, name string, out any) error {
 	}
 	if e = f.Sync(); e != nil {
 		return e
+	}
+	var after, named unix.Stat_t
+	if unix.Fstat(fd, &after) != nil || unix.Fstatat(dirfd, name, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || !inventorySameStat(st, after) || !inventorySameStat(st, named) {
+		return ErrRecoveryRequired
 	}
 	return unix.Fsync(dirfd)
 }
