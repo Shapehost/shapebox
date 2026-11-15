@@ -11,3 +11,15 @@ Allowlisted fields include machine desired/observed/current-operation state, IDs
 No command, receipt JSON, request payload, raw exec content, DSN, credential or exception text is retained. Failure capture is observational: it neither alters reservations nor repairs or retries lifecycle operations. A capture error never masks the original run failure. Counts describe the owning test schema only, not global infrastructure.
 
 Local validation: `python3 -m unittest discover -s scripts/lab -p test_failure_cp_summary.py` passed six tests, covering failed peer deletion with retained disk hold, partial capture failure and secret suppression, invalid schema/success exclusion, bounds and unexpected payload rejection, deadline/truncation, and capture ordering before teardown. `test_service_split_cleanup.py` remains the existing fixture cleanup regression. Actual PostgreSQL/installed failure capture is pending root review and runtime qualification; this change claims no new disk/network reliability acceptance.
+
+Canonical PostgreSQL integration coverage is prepared as
+`go test -tags integration ./migrations -run '^TestFailureCPSummaryCanonicalSchema$' -v`.
+It creates a unique owned `node_smoke_<12 hex>` schema, applies the actual complete
+migration plan, seeds a stopped peer with pending deletion and retained typed
+holds, and executes all seven Python-generated SQL sections over a bounded JSON
+lines bridge. Python receives no database credentials. Assertions cover actual
+column compatibility, operation states, machine/checkpoint/cold-source hold
+counts, payload exclusion and unchanged reservations. Checkpoint collection
+operation/status/receipt presence is included alongside suspend/resume/abort.
+The test compiles locally but skips without the isolated test database variable;
+actual PostgreSQL execution remains pending. No runtime acceptance is claimed.

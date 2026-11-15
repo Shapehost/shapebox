@@ -34,9 +34,10 @@ SECTIONS = {
         'id': 'id', 'machine_id': 'machine_id', 'state': 'state',
         'source_operation_id': 'source_operation_id', 'suspend_operation_id': 'suspend_operation_id',
         'resume_operation_id': 'resume_operation_id', 'cleanup_operation_id': 'cleanup_operation_id',
-        'abort_operation_id': 'abort_operation_id',
+        'abort_operation_id': 'abort_operation_id', 'collect_operation_id': 'collect_operation_id',
         'suspend_received': 'suspend_receipt IS NOT NULL', 'resume_received': 'resume_receipt IS NOT NULL',
-        'cleanup_received': 'cleanup_receipt IS NOT NULL', 'abort_received': 'abort_receipt IS NOT NULL'}),
+        'cleanup_received': 'cleanup_receipt IS NOT NULL', 'abort_received': 'abort_receipt IS NOT NULL',
+        'collect_received': 'collect_receipt IS NOT NULL'}),
     'machine_holds': ('machine_reservations', 'machine_id', {
         'machine_id': 'machine_id', 'compute_held': 'compute_released_at IS NULL',
         'disk_held': 'disk_released_at IS NULL AND released_at IS NULL',
@@ -53,7 +54,7 @@ SECTIONS = {
 for _name in ('stops', 'deletions'):
     _table, _, _fields = SECTIONS[_name]
     _fields['operation_status'] = '(SELECT status FROM {schema}.operations o WHERE o.id=' + _table + '.operation_id)'
-for _phase in ('suspend', 'resume', 'cleanup', 'abort'):
+for _phase in ('suspend', 'resume', 'cleanup', 'abort', 'collect'):
     SECTIONS['checkpoints'][2][_phase + '_status'] = '(SELECT status FROM {schema}.operations o WHERE o.id=machine_checkpoints.' + _phase + '_operation_id)'
 
 
