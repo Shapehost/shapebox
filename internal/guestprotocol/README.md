@@ -17,3 +17,39 @@ After restore, a trusted host can send `{"version":1,"id":"clock","op":"clock_sy
 The guest calls Linux `clock_settime(CLOCK_REALTIME)` and echoes the timestamp accepted by that syscall in `clock`; the echo is not a measurement of response-time wall clock. A privilege/kernel rejection returns `clock_set_failed` without success payload. Canceled requests return `request_canceled` before the syscall. Only the guest wall clock changes; Go monotonic execution deadlines remain independent. The host must supply trusted current time, account for transport latency, serialize corrections with its restore/readiness workflow, and verify skew separately. This operation provides no NTP, drift estimation, or concurrent clock-update ordering guarantee.
 
 Clock tests inject a private setter and never change the machine running tests. Boundary, malformed range, mixed-operation, cancellation and syscall-error paths are covered; the real setter requires isolated-guest integration verification.
+
+### Opt-in network rebind foundation
+
+`--firecracker-network-rebind --firecracker-shutdown` enables
+`network-rebind-v1` only when explicitly selected for a qualified static `eth0`
+image. The default server does not advertise or accept rebind. Existing image
+builders and host checkpoint NIC guards remain unchanged.
+
+`network_rebind` carries a typed `network` request binding the resume operation,
+command hash, target runtime, guest boot, listener PTY epoch, staged claim hash,
+and exact source/target pool configuration. Its `generation` is a **listener RAM
+rebind sequence starting at 1**, independent of control-plane machine generation.
+Each subsequent successful rebind increments it, up to 1024. Host integration
+must retain this sequence separately; the first warm resume is not sequence 2.
+The guest binds the supplied host authority identifiers into its receipt; it does
+not independently authenticate control-plane authority or attest the host gate.
+
+Before the first mutation, the source must already have the exact pool IPv4/MAC,
+default and connected routes, one permanent gateway neighbor, IPv6 disabled, and
+a plain root-owned `/etc/resolv.conf` containing exactly `nameserver 1.1.1.1\n`.
+Current image qualification does not establish this new profile. Network managers
+must be disabled by future image qualification; no fallback configuration is
+performed on an unqualified source.
+
+The listener retains a pending request after any partial failure. Only its exact
+retry may finish; a successful replay reads back state without changing it. Agent
+restart changes the epoch and does not reconstruct the sequence from disk.
+Reconfiguration uses fixed `ip`/`sysctl` arguments for `eth0`, removes old IPv4
+routes, addresses and permanent neighbors, and verifies the resulting state.
+Failure never acknowledges success or asserts rollback. The host must keep its
+staged egress gate closed until it validates the exact successful guest receipt.
+
+Unit and wire tests use simulated kernel command responses. They do not qualify
+actual link-down route installation, permanent neighbor flushing, virtio MAC
+reset behavior, real namespace gating, or networked microVM checkpoint restore.
+Those require separate isolated Linux and microVM acceptance before integration.

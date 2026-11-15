@@ -18,15 +18,20 @@ import (
 
 func main() {
 	port := flag.Uint("port", 1024, "guest vsock control port")
+	networkRebind := flag.Bool("firecracker-network-rebind", false, "enable typed rebind only on a qualified static eth0 image")
 	shutdown := flag.Bool("firecracker-shutdown", false, "enable bounded shutdown for a qualified systemd guest")
 	desktop := flag.Bool("desktop", false, "run the fixed supervised guest desktop service")
 	fileStream := flag.Bool("file-stream", false, "run the fixed guest file streaming service")
 	preview := flag.Bool("preview", false, "run explicitly declared private preview service")
 	previewPorts := flag.String("preview-ports", "", "explicit ascending comma-separated preview ports")
 	flag.Parse()
+	if *networkRebind && !*shutdown {
+		fmt.Fprintln(os.Stderr, "network rebind requires qualified Firecracker shutdown mode")
+		os.Exit(2)
+	}
 	if *preview || *previewPorts != "" {
 		ports, err := guestpreviewbridge.ParsePorts(*previewPorts)
-		if !*preview || err != nil || *desktop || *fileStream || *shutdown || *port != 1024 || flag.NArg() != 0 {
+		if !*preview || err != nil || *desktop || *fileStream || *shutdown || *networkRebind || *port != 1024 || flag.NArg() != 0 {
 			fmt.Fprintln(os.Stderr, "incompatible preview options")
 			os.Exit(2)
 		}
@@ -40,7 +45,7 @@ func main() {
 	}
 
 	if *fileStream {
-		if *desktop || *shutdown || *port != 1024 {
+		if *desktop || *shutdown || *networkRebind || *port != 1024 {
 			fmt.Fprintln(os.Stderr, "incompatible file streaming options")
 			os.Exit(2)
 		}
@@ -53,6 +58,10 @@ func main() {
 		return
 	}
 	if *desktop {
+		if *networkRebind {
+			fmt.Fprintln(os.Stderr, "incompatible desktop options")
+			os.Exit(2)
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		if err := guestdesktopbridge.RunSupervised(ctx); err != nil {
@@ -75,6 +84,9 @@ func main() {
 	serve := guestprotocol.Serve
 	if *shutdown {
 		serve = guestprotocol.ServeWithFirecrackerShutdown
+	}
+	if *networkRebind {
+		serve = guestprotocol.ServeWithFirecrackerNetworkRebind
 	}
 	if err := serve(ctx, listener); err != nil {
 		fmt.Fprintln(os.Stderr, "guest service:", err)
