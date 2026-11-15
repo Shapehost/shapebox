@@ -50,4 +50,11 @@ Client implementation at `1e8582d` passed the following local checks, reported b
 
 Server/protocol implementation at `0c8b4e4` passed the combined `go test -race ./internal/labnetwork -count=1` in 3.614 s, plus vet and diff checks, reported by its implementing agent. Coverage includes seven interrupted-write boundaries, four recovery-sync boundaries, concurrent identical requests, missing/replaced journal ownership files, interrupted initialization and request/connection bounds. Source review found two durability/ownership issues during implementation; the final source now completes recovery file/directory sync before replay and requires a complete lock/state pair with the lock device/inode authenticated in the journal. No blocking findings remained in the final source review at `0c8b4e4`.
 
-Root delivery validation and any CLI smoke evidence are recorded separately. No public endpoint was used; there is no deployed or guest-NIC acceptance claim.
+Root's separate native CLI acceptance at unchanged source `0c8b4e4` passed in 8.260507 s on macOS arm64 loopback:
+
+- Twenty exchanges completed with the same client PID `33091` and process start time.
+- A graceful endpoint restart at sequence 3 changed server PID `32800` to `33471`. The client recorded four retries and two connections, continued in the same process, and finished at sequence 20.
+- Both fsynced compact ledgers were identical at 7,611 bytes, SHA-256 `312c40c650aa0a8483e0a42b7372bbcb2b6a2073618eef2cc836af26b87c4b25`.
+- The final server journal recorded sequence 20 with its lock inode preserved. All owned processes exited, and the private fixture directory and credential were removed.
+
+This CLI acceptance used local contract mode on one filesystem. It proves graceful endpoint restart/reconnect with the existing client process, not SIGKILL recovery, separate guest disks, guest NIC continuity or public endpoint operation. Injected persistence failures remain separate unit-test evidence. No public endpoint was used; there is no deployed or guest-NIC acceptance claim.
