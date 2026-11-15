@@ -1,4 +1,4 @@
-# Pre-warm checkpoint integrity recovery — implementation in progress
+# Pre-warm checkpoint integrity recovery — bounded local contract
 
 This increment follows merged PR #119. It must handle execution-artifact corruption present before a warm restore attempt: suspend/source exit, guarded in-place corruption, ordinary Resume refusal before ownership claim, signed integrity diagnosis, explicit durable abort, acknowledged disk-only cold boot, and typed collection of damaged execution artifacts. Separate installed memory and state cases passed with normal typed cleanup and independent preservation; see the [report](reports/m5-checkpoint-integrity-recovery-2026-11-15.md). Full M5 remains in progress.
 

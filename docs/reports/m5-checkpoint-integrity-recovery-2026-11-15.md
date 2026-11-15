@@ -2,6 +2,8 @@
 
 This increment follows merged PR #119. The full path is corruption before attempted warm restore, strict Resume refusal before claim, signed integrity diagnosis, explicit abort, acknowledged disk-only cold boot and typed damaged-artifact collection. Separate installed memory and state cases passed with normal cleanup and independent environment verification. Full M5 remains in progress. See the [contract](../checkpoint-integrity-recovery.md).
 
+The final bounded outcome below is authoritative. Earlier pending statements describe their recorded validation stage, not current status.
+
 ## Source and validation boundaries
 
 - Shared refusal DTO `e78bbf6` adds typed integrity evidence while preserving the nil legacy wire and incompatible-only branch. A concurrent test filename collision meant its initial 1.513s selector did **not** exercise the intended new DTO authority test; only the existing selected legacy test receives that credit. The missing test was restored under a distinct filename in `d079628`. Actual `go test -race ./internal/hostruntime -run '^TestCheckpointIntegrityRefusalAuthority$' -count=1` then passed in **1.449s**, covering equal compatibility, foreign manifest/host/boot/architecture, missing mismatch/evidence, claimed ownership, expiry, JSON round-trip, historical abort and evidence hash substitution.
@@ -12,7 +14,7 @@ This increment follows merged PR #119. The full path is corruption before attemp
 
 An initial shared-test compilation attempt encountered the store's in-progress undefined `collectWithIntegrity` method; that is not a test assertion failure or a pass. Subsequent source tests compiled after the dependency landed. Reported agent-native timings above are summaries; root-owned actual execution logs remain separate evidence.
 
-## Pending acceptance
+## Historical pre-runtime acceptance gates
 
 Frozen `40888a` was delivered as 1,230 verified source files. Actual Linux root checkpoint/host/helper/grant/node/service tests and binary build are running. Installed memory and state corruption cases are planned only after those gates pass. Each must preserve original inode/size/metadata and source ownership, prove ordinary warm refusal before claim, retain the damaged bytes through explicit cold recovery, and finish truthful typed collection with all holds released and independent environment checks.
 
@@ -24,7 +26,7 @@ Frozen `40888a` first full Linux run failed hostruntime after 160.853s in three 
 
 The same run passed the complete checkpoint package in **32.803s**, including actual root UID/GID drift negatives, localhelper **8.544s**, executiongrant **1.097s**, nodeclient **35.029s** and serviceinstall **1.053s**. Python groups 5/4/6/7/9 passed. Existing opt-in RAM/reset cases skipped and receive no acceptance credit. Initial source manifest/build log/command are retained separately; package passes do not convert the failed combined run into a pass. No installed run is credited.
 
-## Corrected Linux source ready — installed memory run pending
+## Corrected Linux source validation — historical pre-runtime stage
 
 Test-only `cef1bf727c62e7662fd72a4e334591aa47f2d9ec` passed exact source review. Corrected Linux hostruntime passed in **7.743s**, executing the new manager cases, shared authority and legacy coverage. All **1,230 source files**, four binary pins and the unchanged full guest candidate were verified. `test-fixture-source-equivalence.json` records that the only product-tree difference from `40888a` is `checkpoint_integrity_test.go`; no production guard changed.
 
