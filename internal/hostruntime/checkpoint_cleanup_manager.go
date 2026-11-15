@@ -37,6 +37,17 @@ func checkpointCleanupAuthorityMatches(c CheckpointCleanupCommand, profile strin
 	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
 		return false
 	}
+	if len(g.aborts) > 0 {
+		if len(g.aborts) != 1 || len(g.aborted) != 1 || c.Abort == nil {
+			return false
+		}
+		r, ok := g.aborted[c.Abort.Command.Resume.Identity.OperationID]
+		if !ok || snapshotHash(r) != snapshotHash(*c.Abort) {
+			return false
+		}
+	} else if c.Abort != nil {
+		return false
+	}
 	expected := make([]CheckpointPin, 0, len(g.suspended))
 	latest := int64(0)
 	current, hash := "", ""
@@ -240,6 +251,11 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	}
 	if e = checkpointCleanupInventory(m.p.Workspace, "checkpoint-captures", captures); e != nil {
 		return z, e
+	}
+	for id := range g.aborted {
+		if e = persistentDeletedAbsent(m.p.Workspace, id); e != nil {
+			return z, e
+		}
 	}
 	for id := range runtimes {
 		if e = persistentDeleteResourcesAbsent(id); e != nil {

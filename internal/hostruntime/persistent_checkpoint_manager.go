@@ -252,6 +252,15 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if err != nil || decode(raw, &suspended) != nil || !suspended.ValidFor(suspended.Command) || suspended.Manifest.SHA256() != c.ManifestSHA256 {
 		return zero, ErrRecoveryRequired
 	}
+	// Canceled attempts retain their generation and checkpoint. This slice
+	// deliberately permits no replacement warm attempt after a durable fence.
+	graph, err := readCheckpointProjection(ctx, m.p)
+	if err != nil {
+		return zero, err
+	}
+	if len(graph.aborts) != 0 {
+		return zero, ErrRecoveryRequired
+	}
 	current, err := CurrentCheckpointCompatibility(ctx, m.p)
 	if err != nil {
 		return zero, err
@@ -272,6 +281,11 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	}
 	if owner.SourceExit == nil || *owner.SourceExit != suspended.SourceExit {
 		return zero, ErrRecoveryRequired
+	}
+	// A durable preclaim abort fences this exact operation permanently, even
+	// when an old signed resume grant is replayed after cancellation.
+	if err = checkpointResumeFence(dir, c.Identity.OperationID); err != nil {
+		return zero, err
 	}
 	_, fresh, err := store.ClaimResume(ctx, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), current)
 	if err != nil {

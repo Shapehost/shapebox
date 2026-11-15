@@ -17,6 +17,7 @@ type CheckpointDrainedOperation struct {
 	ExitedAt      time.Time
 }
 type CheckpointDrainHistory struct {
+	Unlaunched           map[string]string
 	Operations           map[string]CheckpointDrainedOperation
 	DiskOwnerOperationID string
 	ProfileSHA256        string
@@ -75,7 +76,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	if err != nil || !checkpointCleanupMatchesProfile(intent, intent.ProfileSHA256, graph) {
 		return z, fmt.Errorf("checkpoint inactive lineage: %w", ErrRecoveryRequired)
 	}
-	z = CheckpointDrainHistory{Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
+	z = CheckpointDrainHistory{Unlaunched: map[string]string{}, Operations: map[string]CheckpointDrainedOperation{}, DiskOwnerOperationID: intent.DiskOwnerOperationID, ProfileSHA256: intent.ProfileSHA256}
 	for _, s := range graph.suspended {
 		src := s.Manifest.Source
 		var started PersistentStatus
@@ -101,6 +102,13 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 		}
 		z.Operations[id] = CheckpointDrainedOperation{r.Command.SHA256(), intent.ProfileSHA256, r.Status.StartedAt, exit.ExitedAt}
 	}
+	for id, r := range graph.aborted {
+		if err = checkpointUnlaunchedAbsent(workspace, id); err != nil {
+			return z, err
+		}
+		z.Unlaunched[id] = r.Command.Resume.SHA256()
+	}
+
 	for id := range z.Operations {
 		if err = persistentDeleteResourcesAbsent(id); err != nil {
 			return z, err

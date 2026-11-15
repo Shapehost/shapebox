@@ -1,0 +1,353 @@
+package hostruntime
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+)
+
+// checkpointPreclaimProof is deliberately stronger than absence of a receipt:
+// the complete protected graph must still own an intact, unclaimed checkpoint.
+func checkpointPreclaimProof(ctx context.Context, p Profile, c ResumeCommand, g checkpointProjection) (SuspendResult, error) {
+	var zero SuspendResult
+	if !c.Valid() || c.ProfileSHA256 != profileHash(p) {
+		return zero, ErrRecoveryRequired
+	}
+	if g.active {
+		if len(g.aborts) != 1 || g.aborts[c.Identity.OperationID].SHA256() == "" || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) {
+			return zero, ErrRecoveryRequired
+		}
+		for _, o := range g.owners {
+			if o.Resume != nil && o.ResumeExit == nil {
+				return zero, ErrRecoveryRequired
+			}
+		}
+	}
+	s, ok := g.suspended[c.Manifest.Source.SuspendOperationID]
+	if !ok || s.Manifest.SHA256() != c.ManifestSHA256 {
+		return zero, ErrRecoveryRequired
+	}
+	binding := CheckpointCleanupCommand{Version: 1, OperationID: c.Identity.OperationID, MachineID: c.Manifest.Source.MachineID, NodeID: c.Manifest.Source.NodeID, NodeGenerationSHA256: c.Identity.NodeGenerationSHA256, StartOperationID: c.Manifest.Source.StartOperationID, StartCommandSHA256: c.Manifest.Source.StartCommandSHA256, DiskOwnerOperationID: c.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: profileHash(p)}
+	for _, old := range g.suspended {
+		binding.Checkpoints = append(binding.Checkpoints, CheckpointPin{CheckpointID: old.Manifest.CheckpointID, ManifestSHA256: old.Manifest.SHA256()})
+	}
+	sort.Slice(binding.Checkpoints, func(i, j int) bool { return binding.Checkpoints[i].CheckpointID < binding.Checkpoints[j].CheckpointID })
+	// The abort itself is checked below; use the physical source graph here.
+	base := g
+	base.aborts = nil
+	base.aborted = nil
+	if !checkpointCleanupAuthorityMatches(binding, profileHash(p), base) {
+		return zero, ErrRecoveryRequired
+	}
+	owner := g.owners[c.Manifest.Source.SuspendOperationID]
+	if owner.Phase != "source_exited" || owner.Revision != 1 || owner.Resume != nil || owner.Runtime != nil || owner.ResumeExit != nil || owner.SourceExit == nil || *owner.SourceExit != s.SourceExit {
+		return zero, ErrRecoveryRequired
+	}
+	id := c.Identity.OperationID
+	if _, ok := g.resumes[id]; ok {
+		return zero, ErrRecoveryRequired
+	}
+	if err := checkpointUnlaunchedAbsent(p.Workspace, id); err != nil {
+		return zero, err
+	}
+	if _, err := os.Lstat(filepath.Join(p.Workspace, "checkpoint-deletions")); !os.IsNotExist(err) {
+		return zero, ErrRecoveryRequired
+	}
+	store, err := checkpoint.Open(filepath.Join(p.Workspace, "checkpoint-artifacts"))
+	if err != nil {
+		return zero, err
+	}
+	defer store.Close()
+	if _, err = store.Verify(ctx, c.Manifest.CheckpointID, c.ManifestSHA256); err != nil {
+		return zero, err
+	}
+	return s, ctx.Err()
+}
+
+func (m *PersistentManager) checkpointAbortLock(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if m.closed || (m.session != nil && m.active.State != "suspended") {
+		return ErrRecoveryRequired
+	}
+	if m.lock == nil {
+		l, e := persistentLock(m.p.Workspace)
+		if e != nil {
+			return e
+		}
+		m.lock = l
+	}
+	return nil
+}
+
+func (m *PersistentManager) ProbeCheckpointResumeRefusal(ctx context.Context, q CheckpointResumeRefusalProbe) (CheckpointResumeRefusalResult, error) {
+	return m.probeCheckpointResumeRefusal(ctx, q, CurrentCheckpointCompatibility)
+}
+func (m *PersistentManager) probeCheckpointResumeRefusal(ctx context.Context, q CheckpointResumeRefusalProbe, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CheckpointResumeRefusalResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z CheckpointResumeRefusalResult
+	if !q.ValidAt(time.Now().UTC()) {
+		return z, ErrInvalid
+	}
+	if err := m.checkpointAbortLock(ctx); err != nil {
+		return z, err
+	}
+	g, err := readCheckpointProjection(ctx, m.p)
+	if err != nil {
+		return z, err
+	}
+	if len(g.aborts) != 0 {
+		return z, ErrRecoveryRequired
+	}
+	if m.session != nil && m.active.OperationID != q.Resume.Manifest.Source.StartOperationID {
+		return z, ErrRecoveryRequired
+	}
+	s, err := checkpointPreclaimProof(ctx, m.p, q.Resume, g)
+	if err != nil {
+		return z, err
+	}
+	current, err := observe(ctx, m.p)
+	if err != nil {
+		return z, err
+	}
+	z = CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: current, SourceExit: s.SourceExit, OwnershipRevision: 1, ObservedAt: time.Now().UTC(), Classification: "incompatible_preclaim"}
+	if ctx.Err() != nil || !z.ValidFor(q) || !q.ValidAt(time.Now().UTC()) {
+		return CheckpointResumeRefusalResult{}, ErrRecoveryRequired
+	}
+	return z, nil
+}
+
+func (m *PersistentManager) LookupCheckpointAbort(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z CheckpointAbortResult
+	if !c.Valid() {
+		return z, false, ErrInvalid
+	}
+	g, err := readCheckpointProjection(ctx, m.p)
+	if err != nil {
+		return z, false, err
+	}
+	old, ok := g.aborted[c.Resume.Identity.OperationID]
+	if !ok {
+		return z, false, nil
+	}
+	if !old.ValidFor(c) {
+		return z, false, ErrProfileConflict
+	}
+	return old, true, nil
+}
+func (m *PersistentManager) AbortCheckpoint(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, error) {
+	return m.abortCheckpoint(ctx, c, CurrentCheckpointCompatibility)
+}
+func (m *PersistentManager) abortCheckpoint(ctx context.Context, c CheckpointAbortCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CheckpointAbortResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var z CheckpointAbortResult
+	if !c.Valid() {
+		return z, ErrInvalid
+	}
+	if err := m.checkpointAbortLock(ctx); err != nil {
+		return z, err
+	}
+	g, err := readCheckpointProjection(ctx, m.p)
+	if err != nil {
+		return z, err
+	}
+	if old, ok := g.aborted[c.Resume.Identity.OperationID]; ok {
+		if !old.ValidFor(c) {
+			return z, ErrProfileConflict
+		}
+		return old, nil
+	}
+	if old, ok := g.aborts[c.Resume.Identity.OperationID]; ok && old.SHA256() != c.SHA256() {
+		return z, ErrProfileConflict
+	}
+	if m.session != nil && m.active.OperationID != c.Resume.Manifest.Source.StartOperationID {
+		return z, ErrRecoveryRequired
+	}
+	s, err := checkpointPreclaimProof(ctx, m.p, c.Resume, g)
+	if err != nil {
+		return z, err
+	}
+	if s.SourceExit != c.Refusal.SourceExit || g.owners[c.Resume.Manifest.Source.SuspendOperationID].Revision != c.Refusal.OwnershipRevision {
+		return z, ErrRecoveryRequired
+	}
+	current, err := observe(ctx, m.p)
+	if err != nil {
+		return z, err
+	}
+	expected := c.Resume.Manifest.Compatibility
+	if current.HostBootID != expected.HostBootID || current.HostID != expected.HostID || current.Architecture != expected.Architecture {
+		return z, ErrRecoveryRequired
+	}
+	if err = ctx.Err(); err != nil {
+		return z, err
+	}
+	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
+	if _, ok := g.aborts[c.Resume.Identity.OperationID]; !ok {
+		if err = writeExclusive(dir, c.Resume.Identity.OperationID+".abort-intent.json", c); err != nil {
+			return z, err
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return z, err
+	}
+	z = CheckpointAbortResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), SourceExit: s.SourceExit, OwnershipRevision: 1, CompletedAt: time.Now().UTC()}
+	if !z.ValidFor(c) {
+		return CheckpointAbortResult{}, ErrRecoveryRequired
+	}
+	if err = writeExclusive(dir, c.Resume.Identity.OperationID+".aborted.json", z); err != nil {
+		return CheckpointAbortResult{}, err
+	}
+	return z, nil
+}
+
+func (f *PersistentFleet) checkpointPrelaunchManager(ctx context.Context, c ResumeCommand) (*PersistentManager, func(), context.Context, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	entries, err := f.entries()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	source, ok := entries[c.Manifest.Source.StartOperationID]
+	if !ok || source.CommandSHA256 != c.Manifest.Source.StartCommandSHA256 || source.Owner != c.Manifest.Source.DiskOwnerOperationID {
+		return nil, nil, nil, ErrProfileConflict
+	}
+	if alias, exists := entries[c.Identity.OperationID]; exists {
+		want := source
+		want.OperationID = c.Identity.OperationID
+		want.CommandSHA256 = c.SHA256()
+		want.RestoreManifestSHA256 = ""
+		if !sameFleetEntry(alias, want) {
+			return nil, nil, nil, ErrProfileConflict
+		}
+	}
+	m := f.managers[source.Owner]
+	if m == nil {
+		p := f.p
+		p.RuntimeProfile = cloneRuntimeProfile(source.RuntimeProfile)
+		p.RuntimeProfileSHA256 = source.RuntimeProfileSHA256
+		p.Workspace = filepath.Join(f.dir, source.Owner)
+		p.UID = source.RuntimeUID
+		p.GID = source.RuntimeGID
+		p.PersistentNetworkMode = source.NetworkMode
+		p.networkWorkspace = f.p.Workspace
+		m = &PersistentManager{ctx: f.ctx, p: p}
+	}
+	if f.checkpointActivities[source.Owner] != nil {
+		return nil, nil, nil, ErrBusy
+	}
+	graph, err := readCheckpointProjection(ctx, m.p)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, alias := range entries {
+		if alias.Owner == source.Owner && alias.OperationID != c.Identity.OperationID && checkpointRoutePending(alias, graph) {
+			return nil, nil, nil, ErrRecoveryRequired
+		}
+	}
+	call, done, err := f.beginRecoveryObservationLocked(ctx, source.Owner)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return m, done, call, nil
+}
+func (f *PersistentFleet) ProbeCheckpointResumeRefusal(ctx context.Context, q CheckpointResumeRefusalProbe) (CheckpointResumeRefusalResult, error) {
+	var z CheckpointResumeRefusalResult
+	if !q.ValidAt(time.Now().UTC()) {
+		return z, ErrInvalid
+	}
+	m, done, call, err := f.checkpointPrelaunchManager(ctx, q.Resume)
+	if err != nil {
+		return z, err
+	}
+	defer done()
+	defer m.releasePrelaunchBorrowedLock(f)
+	return m.ProbeCheckpointResumeRefusal(call, q)
+}
+func (f *PersistentFleet) AbortCheckpoint(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, error) {
+	var z CheckpointAbortResult
+	if !c.Valid() {
+		return z, ErrInvalid
+	}
+	m, done, call, err := f.checkpointPrelaunchManager(ctx, c.Resume)
+	if err != nil {
+		return z, err
+	}
+	defer done()
+	defer m.releasePrelaunchBorrowedLock(f)
+	return m.AbortCheckpoint(call, c)
+}
+func (f *PersistentFleet) LookupCheckpointAbort(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, bool, error) {
+	var z CheckpointAbortResult
+	if !c.Valid() {
+		return z, false, ErrInvalid
+	}
+	m, done, call, err := f.checkpointPrelaunchManager(ctx, c.Resume)
+	if err != nil {
+		return z, false, err
+	}
+	defer done()
+	defer m.releasePrelaunchBorrowedLock(f)
+	return m.LookupCheckpointAbort(call, c)
+}
+func (m *PersistentManager) releasePrelaunchBorrowedLock(f *PersistentFleet) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, cached := range f.managers {
+		if cached == m {
+			return
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lock != nil {
+		m.lock.Close()
+		m.lock = nil
+	}
+}
+
+// Called under the workspace lock immediately before the only resume claim.
+func checkpointResumeFence(dir, id string) error {
+	if _, err := os.Lstat(filepath.Join(dir, id+".abort-intent.json")); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// Validate parent directories before trusting absence beneath them. A symlink,
+// partial launch record or restored backing is never a no-launch proof.
+func checkpointUnlaunchedAbsent(workspace, id string) error {
+	for _, family := range []struct {
+		dir      string
+		suffixes []string
+	}{
+		{"persistent-ownership", []string{".prepared.json", ".launched.json"}},
+		{"persistent", []string{".intent.json", ".started.json", ".stop-intent.json", ".stopped.json"}},
+		{"persistent-shutdown", []string{".intent.json", ".request.json", ".complete.json", ".fallback.json"}},
+		{"persistent-disks", []string{""}},
+	} {
+		parent := filepath.Join(workspace, family.dir)
+		if _, e := os.Lstat(parent); os.IsNotExist(e) {
+			continue
+		} else if e != nil {
+			return e
+		}
+		if e := trusted(parent, true); e != nil {
+			return e
+		}
+		for _, suffix := range family.suffixes {
+			if _, e := os.Lstat(filepath.Join(parent, id+suffix)); !os.IsNotExist(e) {
+				return ErrRecoveryRequired
+			}
+		}
+	}
+	return persistentDeleteResourcesAbsent(id)
+}

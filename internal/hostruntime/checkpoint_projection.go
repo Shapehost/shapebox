@@ -14,6 +14,8 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
+	aborts    map[string]CheckpointAbortCommand
+	aborted   map[string]CheckpointAbortResult
 	recovered map[string]checkpointRecoveredExit
 	stopped   map[string]PersistentStatus
 	stops     map[string]checkpointStopIntent
@@ -32,7 +34,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
 }
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -69,6 +71,18 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, err
 		}
 		switch {
+		case strings.HasSuffix(name, ".abort-intent.json"):
+			var c CheckpointAbortCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Resume.Identity.OperationID+".abort-intent.json" || c.Resume.ProfileSHA256 != profile {
+				return g, ErrRecoveryRequired
+			}
+			g.aborts[c.Resume.Identity.OperationID] = c
+		case strings.HasSuffix(name, ".aborted.json"):
+			var r CheckpointAbortResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Resume.Identity.OperationID+".aborted.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.aborted[r.Command.Resume.Identity.OperationID] = r
 		case strings.HasSuffix(name, ".suspend-intent.json"):
 			var c SuspendCommand
 			if decode(raw, &c) != nil || !c.Valid() || name != c.Source.SuspendOperationID+".suspend-intent.json" || c.Source.ProfileSHA256 != profile || c.Resources != shape {
@@ -222,6 +236,28 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 		proof, exited := g.exited[id]
 		intent, hasIntent := g.stops[id]
 		if !ok || !exited || !hasIntent || !checkpointStoppedMatches(status, r) || intent.StopOperationID != status.Shutdown.StopOperationID || !status.StoppedAt.Equal(proof.ExitedAt) {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, c := range g.aborts {
+		s, ok := g.suspended[c.Resume.Manifest.Source.SuspendOperationID]
+		o := g.owners[c.Resume.Manifest.Source.SuspendOperationID]
+		if !ok || s.Manifest.SHA256() != c.Resume.ManifestSHA256 || o.Resume != nil || o.SourceExit == nil || *o.SourceExit != c.Refusal.SourceExit {
+			return g, ErrRecoveryRequired
+		}
+		if _, ok := g.resumes[id]; ok {
+			return g, ErrRecoveryRequired
+		}
+		if r, ok := g.aborted[id]; ok {
+			if !r.ValidFor(c) {
+				return g, ErrRecoveryRequired
+			}
+		} else {
+			g.active = true
+		}
+	}
+	for id := range g.aborted {
+		if _, ok := g.aborts[id]; !ok {
 			return g, ErrRecoveryRequired
 		}
 	}
