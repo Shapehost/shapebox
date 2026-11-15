@@ -308,6 +308,15 @@ func rebootCPSupersessionFixture(t *testing.T, expired bool) {
 	if _, e = s.AuthorizeRebootRetirement(ctx, cert, prior.OperationID); e == nil {
 		t.Fatal("superseded grant minted")
 	}
+	if _, e = s.AuthorizeRebootPreparation(ctx, cert, prior.OperationID); e == nil {
+		t.Fatal("superseded preparation grant minted")
+	}
+	nowReady := time.Now().UTC()
+	stalePrepared := hostruntime.RebootPreparation{Version: 1, Nonce: strings.Repeat("1", 32), OperationID: prior.OperationID, CommandSHA256: prior.SHA256For(input.Graph), GraphSHA256: input.Graph.SHA256(), CurrentGenerationSHA256: prior.Registration.CurrentGenerationSHA256, ReadyAt: nowReady, ExpiresAt: nowReady.Add(time.Second)}
+	if _, e = s.AuthorizePreparedReboot(ctx, cert, stalePrepared); e == nil {
+		t.Fatal("superseded prepared mutation grant minted")
+	}
+
 	oldResult := hostruntime.RebootRetirementResult{Version: prior.Version, CommandSHA256: prior.SHA256For(input.Graph), RetirementJournalSHA256: prior.RetirementJournalSHA256For(input.Graph), CurrentGeneration: prior.Registration.CurrentGeneration, TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true, CompletedAt: time.Now().UTC()}
 	if e = s.CompleteRebootRetirement(ctx, cert, prior.OperationID, oldResult); e == nil {
 		t.Fatal("superseded receipt accepted")

@@ -29,6 +29,7 @@ type recoveryInventoryFile struct {
 	used bool
 }
 type recoveryInventorySnapshot struct {
+	directoryStats          map[string]unix.Stat_t
 	special                 map[string]*recoverySpecial
 	runtimeContexts         []RecoveryRuntimeContext
 	contextDirs             map[string]bool
@@ -125,6 +126,10 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 				return ErrBusy
 			}
 			s.held = append(s.held, f)
+			if s.directoryStats == nil {
+				s.directoryStats = map[string]unix.Stat_t{}
+			}
+			s.directoryStats[path.Join(s.root, name)] = st
 			s.dirs[name] = RecoveryRootComponent{Path: path.Join(s.root, name), Identity: identity, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 07777}
 			if e = s.walk(ctx, filefd, name, device); e != nil {
 				return e
@@ -198,6 +203,14 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 // pins until the recovery-only callback completes. It never opens a fleet or
 // upgrades a lock by reopening an already-held directory.
 func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryRequest, complete func(RecoveryGraph) error) (RecoveryGraph, error) {
+	var callback func(RecoveryGraph, func() error) error
+	if complete != nil {
+		callback = func(g RecoveryGraph, _ func() error) error { return complete(g) }
+	}
+	return inspectRecoveryInventoryPinned(ctx, q, callback)
+}
+
+func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequest, complete func(RecoveryGraph, func() error) error) (RecoveryGraph, error) {
 	var empty RecoveryGraph
 	if !q.validGenerationRole() || q.NodeID == "" || len(q.NodeID) > 128 || !utf8.ValidString(q.NodeID) || strings.IndexFunc(q.NodeID, unicode.IsControl) >= 0 || ctx == nil || os.Geteuid() != 0 || !q.Root.Valid() || !rebootProfileValid(q.FleetProfile) || !q.FleetLimits.Valid() || !rebootGenerationValid(q.OldGeneration) || len(q.Owners) == 0 || len(q.Owners) > 1024 {
 		return empty, ErrInvalid
@@ -206,7 +219,7 @@ func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryReques
 	if q.FleetProfile.Workspace != root.Path || (!q.qualifiedLane() && (profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity != (ObjectIdentity{q.OldGeneration.WorkspaceDevice, q.OldGeneration.WorkspaceInode}))) || root.Identity.Device != q.OldGeneration.WorkspaceDevice || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
 		return empty, ErrInvalid
 	}
-	snapshot := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	snapshot := recoveryInventorySnapshot{directoryStats: map[string]unix.Stat_t{}, root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
 	defer snapshot.close()
 	components := append([]RecoveryRootComponent{q.Root.AllowedParent}, q.Root.Components...)
 	for _, component := range components {
@@ -220,6 +233,7 @@ func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryReques
 		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
 			return empty, inventoryFailure("registered ancestor changed")
 		}
+		snapshot.directoryStats[component.Path] = st
 		if e = unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB); e != nil {
 			return empty, ErrBusy
 		}
@@ -408,7 +422,7 @@ func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryReques
 		if e := ctx.Err(); e != nil {
 			return empty, e
 		}
-		if e := complete(graph); e != nil {
+		if e := complete(graph, func() error { return snapshot.revalidateMetadata(ctx) }); e != nil {
 			return empty, e
 		}
 	}
@@ -966,5 +980,43 @@ func (s *recoveryInventorySnapshot) pinnedArtifact(name, owner string, pin Artif
 	file.used = true
 	file.node.Kind = "artifact"
 	file.node.OwnerOperationID = owner
+	return nil
+}
+
+// Revalidation is bounded by the captured entry count and does not rehash disk
+// payloads. Held directory locks exclude ordinary writers; Linux inode identity,
+// size, link count, ctime and mtime reject writes/renames during readiness.
+func (s *recoveryInventorySnapshot) revalidateMetadata(ctx context.Context) error {
+	check := func(name string, want unix.Stat_t) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		fd, e := openOwnershipPath(name, unix.O_PATH)
+		if e != nil {
+			return ErrRecoveryRequired
+		}
+		var got unix.Stat_t
+		e = unix.Fstat(fd, &got)
+		unix.Close(fd)
+		if e != nil || !inventorySameStat(want, got) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	for name, st := range s.directoryStats {
+		if e := check(name, st); e != nil {
+			return e
+		}
+	}
+	for name, file := range s.files {
+		if e := check(path.Join(s.root, name), file.stat); e != nil {
+			return e
+		}
+	}
+	for name, object := range s.special {
+		if e := check(path.Join(s.root, name), object.stat); e != nil {
+			return e
+		}
+	}
 	return nil
 }

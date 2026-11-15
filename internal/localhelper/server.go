@@ -116,6 +116,8 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 		}
 		if runtime != nil && c.RebootRecovery != nil {
 			runtime.rebootRecovery = &hostruntime.RebootRecoveryPolicy{StateDirectory: c.RebootRecovery.StateDirectory, StateDirectoryIdentity: c.RebootRecovery.StateDirectoryIdentity, AllowedParents: append([]string(nil), c.RebootRecovery.AllowedParents...), NodeID: runtime.trust.NodeID, PublicKey: runtime.trust.PublicKey}
+			runtime.rebootPreparations = hostruntime.NewRebootPreparationManager(ctx, *runtime.rebootRecovery, runtime.generation)
+			defer runtime.rebootPreparations.Close()
 		}
 		if smoke == nil {
 			smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {

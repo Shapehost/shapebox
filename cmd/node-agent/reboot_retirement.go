@@ -33,7 +33,11 @@ func rebootRecoveryCommand(args []string, out io.Writer) error {
 		return e
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	budget := 40 * time.Second
+	if args[0] == "reboot-retire-prepared" {
+		budget = 160 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	if args[0] == "reboot-observe" {
 		if *operation != "" || *registration != "" || *hash != "" {
@@ -63,6 +67,13 @@ func rebootRecoveryCommand(args []string, out io.Writer) error {
 			return e
 		}
 		return json.NewEncoder(out).Encode(receipt)
+	}
+	if args[0] == "reboot-retire-prepared" {
+		result, e := client.ExecutePreparedRebootRetirement(ctx, *operation, localhelper.RuntimePrepareReboot, localhelper.RuntimeCommitReboot)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(result)
 	}
 	result, e := client.ExecuteRebootRetirement(ctx, *operation, localhelper.RuntimeRebootRetirement)
 	if e != nil {
