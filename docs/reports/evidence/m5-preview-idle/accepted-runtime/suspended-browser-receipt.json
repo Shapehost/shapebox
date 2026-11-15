@@ -1,0 +1,31 @@
+{
+  "project_id": "ae4bb1ea7c353c4893b8a57849036d8f",
+  "machine_id": "88455ec97ad24b9385efc323dc261d31",
+  "generation": 1,
+  "phase": "suspended",
+  "receipt_id": "789eb6bc78a63b458f97909819726692",
+  "route_id": "f6ee3caa180defd2f488aaef8f056621",
+  "preview_host": "c03c5dacb259c92dbe02353903012b77.preview.test",
+  "ws_observation": {
+    "opened_at": "2026-11-15T00:54:20.784Z",
+    "last_echo_at": "2026-11-15T00:56:10.804Z",
+    "closed_at": "2026-11-15T00:56:15.796Z",
+    "echo_count": 23,
+    "close_code": 1006,
+    "close_reason_class": "empty",
+    "client_timeout": false,
+    "client_max_ms": 480000,
+    "path": "/idle-ws"
+  },
+  "checks": {
+    "same_auth_context": true,
+    "old_ws_closed": true,
+    "old_route_ticket_denied": true,
+    "old_cookie_http_denied": true,
+    "old_cookie_ws_denied": true,
+    "old_bootstrap_denied": true,
+    "viewer_denied": true,
+    "foreign_project_denied": true,
+    "still_suspended": true
+  }
+}

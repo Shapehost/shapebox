@@ -1,0 +1,2 @@
+### Result
+{"opened_at":"2026-11-15T00:26:25.246Z","last_echo_at":"2026-11-15T00:28:15.254Z","closed_at":"2026-11-15T00:28:20.250Z","echo_count":23,"close_code":1006,"close_reason_class":"empty","client_timeout":false,"client_max_ms":480000,"path":"/idle-ws"}

@@ -1,0 +1,10 @@
+{
+  "driver_source_sha256": "97d281c67819f0670ed9feb7cc1b6b356c19c15eb08a5c065013287dbb077dec",
+  "driver_binary_sha256": "8fdf01f383dfd8627da9fcb5e56b8f3ce4866ef440ced4ab306dadf51f7d7a44",
+  "metadata_sha256": "78f07047c4db53c137cb58ba8fecea06554ef0a37027857ca203db23e9575b85",
+  "delegated_native_race_seconds": 1.497,
+  "linux_static_crossbuild": "passed",
+  "maintenance_authority": "existing signed checkpoint collection and runtime delete, through UID/GID61002 helper",
+  "raw_metadata_transport": "base64 round-trip to preserve exact hash",
+  "finalizer_source_sha256": "46e7f8f4099941ef5c0d94d50838d3d930af87746bd9ea05e60dc9821534893f"
+}

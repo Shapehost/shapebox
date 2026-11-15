@@ -1,0 +1,28 @@
+{
+  "project_id": "c8cea6540c136a164bafebabb0c18cb3",
+  "machine_id": "34124e0932c82d959eea5a11ea63151e",
+  "generation": 1,
+  "phase": "initial",
+  "receipt_id": "8693ab8baf7dd0a17273ab5fd789e283",
+  "route_id": "18b4431873aa5791579198b5275d6210",
+  "preview_host": "3ef255b9b1b6766370e1ce736d47f82d.preview.test",
+  "ws_observation": {
+    "opened_at": "2026-11-15T00:26:25.246Z",
+    "last_echo_at": "2026-11-15T00:26:25.253Z",
+    "closed_at": null,
+    "echo_count": 1,
+    "close_code": null,
+    "close_reason_class": null,
+    "client_timeout": false,
+    "client_max_ms": 480000,
+    "path": "/idle-ws"
+  },
+  "checks": {
+    "http_guest_marker": true,
+    "ws_echo": true,
+    "unused_old_ticket_retained": true,
+    "desktop": true,
+    "mobile": true,
+    "console_clean": true
+  }
+}

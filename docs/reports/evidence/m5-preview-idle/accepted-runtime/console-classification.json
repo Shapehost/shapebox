@@ -1,0 +1,18 @@
+{
+  "unexpected_javascript_failures": false,
+  "expected_dashboard": [
+    "pre-login session401",
+    "oldroute409",
+    "foreignproject403"
+  ],
+  "expected_old_preview": [
+    "favicon404 from minimal fixture",
+    "oldcookieHTTP409",
+    "oldcookieWShandshake409"
+  ],
+  "expected_new_preview": [
+    "favicon404 from minimal fixture"
+  ],
+  "verbose_dom_diagnostics": 2,
+  "zero_console_errors_claimed": false
+}

@@ -1,0 +1,10 @@
+{
+  "source": "463524965b869c06e44dd524aed1e47dc08f58c8",
+  "stage": "Linux validation before binary/image build",
+  "passed": false,
+  "go_race_passed": true,
+  "python_tests": 27,
+  "python_failed": 1,
+  "reason": "Existing source-text mode assertion expected the old literal branch; replacement behavioral parser regression pending",
+  "runtime_launched": false
+}
