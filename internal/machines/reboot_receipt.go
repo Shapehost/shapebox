@@ -24,6 +24,9 @@ func (s *Store) RebootRetirementReceipt(ctx context.Context, leaf *x509.Certific
 	defer tx.Rollback()
 	var node, registration string
 	if e = tx.QueryRowContext(ctx, `SELECT node_id,registration_id FROM machine_reboot_retirements WHERE operation_id=$1`, operation).Scan(&node, &registration); e != nil {
+		if e == sql.ErrNoRows {
+			return out, ErrUnauthorized
+		}
 		return out, e
 	}
 	if e = authenticate(ctx, tx, leaf, node); e != nil {

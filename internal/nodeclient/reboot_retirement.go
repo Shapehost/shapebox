@@ -1,8 +1,11 @@
 package nodeclient
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -88,8 +91,14 @@ func (c *Client) RebootRetirementReceipt(ctx context.Context, operation string) 
 	if node == "" {
 		return out, errors.New("recovery node identity unavailable")
 	}
-	if e := c.postBounded(ctx, "/v1/nodes/recovery/receipt", map[string]string{"operation_id": operation}, &out, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	var raw json.RawMessage
+	if e := c.postBounded(ctx, "/v1/nodes/recovery/receipt", map[string]string{"operation_id": operation}, &raw, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
 		return hostruntime.RebootRetirementReceipt{}, e
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&out) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return hostruntime.RebootRetirementReceipt{}, errors.New("invalid historical recovery receipt encoding")
 	}
 	if !out.Valid() || out.Command.OperationID != operation || out.Command.Registration.NodeID != node {
 		return hostruntime.RebootRetirementReceipt{}, errors.New("invalid historical recovery receipt")

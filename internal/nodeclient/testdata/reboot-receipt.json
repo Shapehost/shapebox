@@ -1,0 +1,216 @@
+{
+  "command": {
+    "project_id": "dddddddddddddddddddddddddddddddd",
+    "selected_owner_ids": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "selected_operation_ids": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "version": 1,
+    "operation_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "machine_id": "ffffffffffffffffffffffffffffffff",
+    "registration": {
+      "version": 1,
+      "registration_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "node_id": "0123456789abcdef0123456789abcdef",
+      "old_generation": {
+        "version": 1,
+        "boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+        "machine_id_hash": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "architecture": "amd64",
+        "kernel": "test",
+        "cpu_identity_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "helper_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "profile_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "workspace_device": 1,
+        "workspace_inode": 2,
+        "filesystem_type": 3
+      },
+      "current_generation": {
+        "version": 1,
+        "boot_id": "11234567-89ab-cdef-0123-456789abcdef",
+        "machine_id_hash": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "architecture": "amd64",
+        "kernel": "test",
+        "cpu_identity_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "helper_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "profile_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+        "workspace_device": 1,
+        "workspace_inode": 9,
+        "filesystem_type": 3
+      },
+      "old_generation_sha256": "6b9638017ec73dccff7586336191035c28a42e6026ae6c8913f0538ffcd94d7c",
+      "current_generation_sha256": "0717cbda14e198476ca133da8c54e26608b7e49cf4a61e346dc45fdc8f40a24a",
+      "root": {
+        "version": 1,
+        "allowed_parent": {
+          "path": "/retained",
+          "identity": {
+            "device": 1,
+            "inode": 1
+          },
+          "uid": 0,
+          "gid": 0,
+          "mode": 448
+        },
+        "components": [
+          {
+            "path": "/retained/root",
+            "identity": {
+              "device": 1,
+              "inode": 2
+            },
+            "uid": 0,
+            "gid": 0,
+            "mode": 448
+          }
+        ],
+        "filesystem_type": 3
+      },
+      "root_descriptor_sha256": "d6d2196e8dc9b3b2e17698ac8516724b9532bde2cf1690d6a8ad707714902786",
+      "graph_sha256": "ada6c8c96efcd1906da3c92840b4d422955d9e8a45b4862e30b01ad7d7d15fc1",
+      "issued_at": "2026-11-15T12:00:00Z",
+      "expires_at": "2026-11-15T12:01:00Z"
+    },
+    "registration_sha256": "caf8b0a79351fb70b6e26e888f7a9b3c80633faa97b0c38dcb77eb961c6b0129",
+    "fence_epoch": 1,
+    "fence_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "issued_at": "2026-11-15T12:00:00Z",
+    "process_state_loss_acknowledged": true
+  },
+  "graph": {
+    "fleet_directory": {
+      "path": "/retained/root/fleet",
+      "identity": {
+        "device": 1,
+        "inode": 40
+      },
+      "uid": 0,
+      "gid": 0,
+      "mode": 448
+    },
+    "fleet_profile": {
+      "version": 1,
+      "workspace": "/retained/root",
+      "uid": 61001,
+      "gid": 61001,
+      "firecracker": {
+        "path": "/images/image",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "jailer": {
+        "path": "/images/image",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "kernel": {
+        "path": "/images/image",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "rootfs": {
+        "path": "/images/image",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "data_disk": {
+        "path": "/images/image",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    "fleet_limits": {
+      "uid_base": 65536,
+      "gid_base": 65536,
+      "vcpus": 4,
+      "memory_mib": 4096,
+      "disk_mib": 8192
+    },
+    "owners": [
+      {
+        "directory": {
+          "path": "/retained/root/fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "identity": {
+            "device": 1,
+            "inode": 41
+          },
+          "uid": 0,
+          "gid": 0,
+          "mode": 448
+        },
+        "project_id": "dddddddddddddddddddddddddddddddd",
+        "machine_id": "ffffffffffffffffffffffffffffffff",
+        "owner_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "runtime_uid": 65536,
+        "runtime_gid": 65536,
+        "network_mode": "isolated_no_nic",
+        "profile_sha256": "4cc9d409bf888808cc0b26d273da7e81eba21c0576577ba0ff8093e8b2a62c84",
+        "route_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "version": 1,
+    "root_descriptor_sha256": "d6d2196e8dc9b3b2e17698ac8516724b9532bde2cf1690d6a8ad707714902786",
+    "old_profile_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+    "nodes": [
+      {
+        "route": {
+          "runtime_uid": 65536,
+          "runtime_gid": 65536,
+          "version": 1,
+          "owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "command_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "network_mode": "isolated_no_nic",
+          "profile_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa"
+        },
+        "kind": "fleet",
+        "owner_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json",
+        "identity": {
+          "device": 1,
+          "inode": 4
+        },
+        "uid": 0,
+        "gid": 0,
+        "mode": 384,
+        "links": 1,
+        "size": 20,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "ownership",
+        "owner_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ownership/record.json",
+        "identity": {
+          "device": 1,
+          "inode": 3
+        },
+        "uid": 0,
+        "gid": 0,
+        "mode": 384,
+        "links": 1,
+        "size": 20,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "edges": []
+  },
+  "result": {
+    "version": 1,
+    "command_sha256": "4d29f8bbeb7d8be73393f5c14b9a3e06bc3b7734f356195ac61dc6bc4e334b97",
+    "retirement_journal_sha256": "6dfc97738c42a241e25eba411dc72da9cec44636db8bd354ff86737601a138d4",
+    "current_generation": {
+      "version": 1,
+      "boot_id": "11234567-89ab-cdef-0123-456789abcdef",
+      "machine_id_hash": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+      "architecture": "amd64",
+      "kernel": "test",
+      "cpu_identity_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+      "helper_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+      "profile_sha256": "b714701c5caa6244d736f6aa33c7f4f4d5cfc32efa2ac102b3635ab8545a43aa",
+      "workspace_device": 1,
+      "workspace_inode": 9,
+      "filesystem_type": 3
+    },
+    "termination_basis": "authenticated_same_node_boot_transition",
+    "process_state_lost": true,
+    "completed_at": "2026-11-15T12:00:01Z"
+  }
+}
