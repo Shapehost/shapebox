@@ -183,7 +183,9 @@ and concurrent metadata/content changes. No credential file is read.
 
 The terminal observation schema is the exact field set in `plan()`: version1,
 `scope=failed_network_clients_terminal`, original report SHA/run/VM UUID/boot ID,
-observation time, terminal QGA65615, inactive node/helper, quarantined-or-absent
+observation time, terminal QGA65615, original report installation-plan hash and exact e604 runtime
+root, both named node/helper services explicitly unbound from that retired
+installation with its processes absent, quarantined-or-absent
 checkpoints, and both original owners' operation/PID/start-tick identities with
 explicit exact-VMM absence, empty owned cgroup and client containment. A quiet
 endpoint sequence alone is rejected as insufficient evidence. The endpoint
@@ -201,9 +203,21 @@ The output keeps the original failure, input hashes and planned ordered steps;
 must perform the live identity, locking, archival, fsync and fresh-state steps
 above. This helper does not implement that executor or credit full cleanup.
 
-Validation: five focused local unit tests pass, covering valid plan shape,
+Validation: six focused local unit tests pass, covering valid plan shape,
 missing/uncertain or substituted terminal ownership, stale/foreign endpoint
 observations, exact failed-report binding, duplicate JSON, secret-bearing extra
 fields, bounded reads, links and unsafe file modes. The report fixture is
 synthetic with its expected SHA patched only inside tests; production remains
 pinned to the original failed report.
+
+
+Revision correction: the deployed endpoint binary pin is
+`a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade`,
+from the protected original `agents-cloud-endpoint-transition-0e14601-d6ee5ac2`
+package selecting run5ad. The first planner revision accidentally used the newly
+built bundle binary1961c022; that is not deployment evidence. Live endpoint
+verification remains required. Service terminal assertions apply only to the
+e604 installation bound by the failed report plan hash and runtime root. An
+unrelated retained installation's helper can remain active; global service
+inactivity is neither assumed nor required. The runtime owner must independently
+prove it is not executing or able to resume the retired e604 lineage.
