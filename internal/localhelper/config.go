@@ -68,18 +68,28 @@ func validateConfig(c Config) error {
 			return errors.New("recovery registry identity changed")
 		}
 		seen := map[string]bool{}
-		for _, parent := range c.RebootRecovery.AllowedParents {
+		directories := []os.FileInfo{info}
+		for i, parent := range c.RebootRecovery.AllowedParents {
 			if parent == "/" || seen[parent] || parent == c.RebootRecovery.StateDirectory || strings.HasPrefix(c.RebootRecovery.StateDirectory, parent+"/") || strings.HasPrefix(parent, c.RebootRecovery.StateDirectory+"/") {
 				return errors.New("invalid recovery parent")
+			}
+			for _, other := range c.RebootRecovery.AllowedParents[:i] {
+				if strings.HasPrefix(parent, other+"/") || strings.HasPrefix(other, parent+"/") {
+					return errors.New("overlapping recovery parents")
+				}
 			}
 			seen[parent] = true
 			if e := trustedPath(parent, true); e != nil {
 				return e
 			}
 			parentInfo, e := os.Stat(parent)
-			if e != nil || os.SameFile(info, parentInfo) {
-				return errors.New("recovery registry aliases retained parent")
+			if e != nil {
+				return e
 			}
+			if !recoveryDirectoryDistinct(directories, parentInfo) {
+				return errors.New("aliased recovery directories")
+			}
+			directories = append(directories, parentInfo)
 		}
 	}
 
@@ -147,4 +157,13 @@ func trustedPath(path string, directory bool) error {
 		}
 	}
 	return nil
+}
+
+func recoveryDirectoryDistinct(existing []os.FileInfo, candidate os.FileInfo) bool {
+	for _, previous := range existing {
+		if os.SameFile(previous, candidate) {
+			return false
+		}
+	}
+	return true
 }

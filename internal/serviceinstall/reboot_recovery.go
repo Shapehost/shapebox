@@ -23,9 +23,14 @@ func recoveryPathsValid(c *RebootRecoveryConfig) bool {
 		return false
 	}
 	prior := ""
-	for _, parent := range c.AllowedParents {
-		if !safePathText(parent) || parent == "/" || parent <= prior || (prior != "" && strings.HasPrefix(parent, prior+"/")) || parent == c.StateDirectory || strings.HasPrefix(c.StateDirectory, parent+"/") || strings.HasPrefix(parent, c.StateDirectory+"/") {
+	for i, parent := range c.AllowedParents {
+		if !safePathText(parent) || parent == "/" || parent <= prior || parent == c.StateDirectory || strings.HasPrefix(c.StateDirectory, parent+"/") || strings.HasPrefix(parent, c.StateDirectory+"/") {
 			return false
+		}
+		for _, other := range c.AllowedParents[:i] {
+			if strings.HasPrefix(parent, other+"/") || strings.HasPrefix(other, parent+"/") {
+				return false
+			}
 		}
 		prior = parent
 	}

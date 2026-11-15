@@ -65,3 +65,24 @@ func TestRebootRecoveryInstallRequiresExplicitPinnedBoundaries(t *testing.T) {
 		t.Fatal("missing explicit generated policy", e)
 	}
 }
+
+func TestRebootRecoveryInstallRejectsNonadjacentParentOverlap(t *testing.T) {
+	c := &RebootRecoveryConfig{StateDirectory: "/registry", AllowedParents: []string{"/retained/a", "/retained/a-else", "/retained/a/child"}}
+	if recoveryPathsValid(c) {
+		t.Fatal("nonadjacent overlapping parent passed")
+	}
+	c.AllowedParents = []string{"/retained/a", "/retained/a-else", "/retained/b"}
+	if !recoveryPathsValid(c) {
+		t.Fatal("disjoint lexical siblings refused")
+	}
+	p := recoveryInstallFixture()
+	p.Config.RebootRecovery.AllowedParents = []string{"/var/lib/a", "/var/lib/b"}
+	parent := p.RebootRecovery.Parents[0]
+	parent.Path = "/var/lib/a"
+	alias := parent
+	alias.Path = "/var/lib/b"
+	p.RebootRecovery.Parents = []record{parent, alias}
+	if validateRebootRecoveryPlan(p) == nil {
+		t.Fatal("same-inode distinct parents accepted")
+	}
+}

@@ -37,6 +37,40 @@ func TestRebootRecoveryConfigRequiresSeparatePinnedRegistry(t *testing.T) {
 	if e = validateConfig(cfg); e != nil {
 		t.Fatal("valid protected config", e)
 	}
+	interloper := parent + "-else"
+	child := filepath.Join(parent, "child")
+	for _, path := range []string{interloper, child} {
+		if e = os.Mkdir(path, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	cfg.RebootRecovery.AllowedParents = []string{parent, interloper, child}
+	if validateConfig(cfg) == nil {
+		t.Fatal("nonadjacent lexical interloper hid overlapping parents")
+	}
+	cfg.RebootRecovery.AllowedParents = []string{child, interloper, parent}
+	if validateConfig(cfg) == nil {
+		t.Fatal("reverse-order overlapping parents accepted")
+	}
+	parentInfo, e := os.Stat(parent)
+	if e != nil {
+		t.Fatal(e)
+	}
+	aliasInfo, e := os.Stat(parent)
+	if e != nil {
+		t.Fatal(e)
+	}
+	interloperInfo, e := os.Stat(interloper)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if recoveryDirectoryDistinct([]os.FileInfo{parentInfo, interloperInfo}, aliasInfo) {
+		t.Fatal("same-inode nonadjacent directory accepted")
+	}
+	cfg.RebootRecovery.AllowedParents = []string{parent, interloper}
+	if e = validateConfig(cfg); e != nil {
+		t.Fatal("disjoint lexical siblings refused", e)
+	}
 	cfg.RebootRecovery.AllowedParents = []string{root}
 	if validateConfig(cfg) == nil {
 		t.Fatal("registry inside retained parent accepted")
