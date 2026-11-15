@@ -5,6 +5,7 @@ import hashlib
 import http.cookiejar
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import select
@@ -22,6 +23,14 @@ import urllib.request
 BASE = Path('/opt/agents-cloud-lab')
 BIN = BASE / 'service-split-bin'
 REPORTS = Path('/var/lib/agents-cloud/reports')
+
+
+def response_limit(path, body, managed_checkpoint):
+    # Match the existing userclient document cap only for authenticated checkpoint
+    # status reads, whose nested immutable receipts exceed the generic 64 KiB cap.
+    if managed_checkpoint and body is None and re.fullmatch(r'/v1/projects/[0-9a-f]{32}/checkpoints/[0-9a-f]{32}', path):
+        return 2 << 20
+    return 65536
 
 
 def require(value, message):
@@ -739,8 +748,9 @@ def main():
             except urllib.error.HTTPError as error:
                 response = error
             with response:
-                data = response.read(65537)
-                require(len(data) <= 65536, 'Response bound exceeded')
+                limit = response_limit(path, body, options.managed_checkpoint)
+                data = response.read(limit + 1)
+                require(len(data) <= limit, 'Response bound exceeded')
                 return response.status, json.loads(data) if data else {}
 
         service_log = open(report / 'service.log', 'wb')

@@ -3,9 +3,16 @@ from pathlib import Path
 import unittest
 from prelaunch_refusal_fixture import cpu_fault, microcode_rows, no_launch
 from test_checkpoint_ack_fixture import ArgumentTests
+from service_split_smoke import response_limit
 
 
 class PrelaunchFixtureTests(unittest.TestCase):
+    def test_larger_status_bound_is_limited_to_checkpoint_get(self):
+        path = '/v1/projects/' + 'a' * 32 + '/checkpoints/' + 'b' * 32
+        self.assertEqual(response_limit(path, None, True), 2 << 20)
+        for route, body, managed in ((path, {}, True), (path, None, False), (path + '/extra', None, True), (path + '?q=1', None, True), ('/v1/projects/' + 'a' * 32 + '/machines', None, True)):
+            self.assertEqual(response_limit(route, body, managed), 65536)
+
     def test_cpu_view_changes_only_recognized_microcode_rows(self):
         original = b'processor : 0\nvendor_id : GenuineIntel\nmicrocode : 0x17\nflags : vmx sse\n\nprocessor : 1\nmicrocode : 0x17\n'
         changed, count = cpu_fault(original)
