@@ -16,6 +16,8 @@ import (
 )
 
 type CheckpointRuntime struct {
+	Cold          func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdRecoveryResult, error)
+	ColdLookup    func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error)
 	Abort         func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
 	AbortLookup   func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
 	Cleanup       func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
@@ -34,25 +36,30 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
-	Abort           *hostruntime.CheckpointAbortCommand    `json:"abort,omitempty"`
-	AbortResult     *hostruntime.CheckpointAbortResult     `json:"abort_result,omitempty"`
-	Cleanup         *hostruntime.CheckpointCleanupCommand  `json:"cleanup,omitempty"`
-	CleanupResult   *hostruntime.CheckpointCleanupResult   `json:"cleanup_result,omitempty"`
-	Version         int                                    `json:"version"`
-	Phase           string                                 `json:"phase"`
-	CheckpointID    string                                 `json:"checkpoint_id"`
-	SHA256          string                                 `json:"sha256"`
-	Discovery       *hostruntime.CheckpointDiscovery       `json:"discovery,omitempty"`
-	Suspend         *hostruntime.SuspendCommand            `json:"suspend,omitempty"`
-	Resume          *machines.Command                      `json:"resume,omitempty"`
-	Intent          bool                                   `json:"intent"`
-	DiscoveryResult *hostruntime.CheckpointDiscoveryResult `json:"discovery_result,omitempty"`
-	SuspendResult   *hostruntime.SuspendResult             `json:"suspend_result,omitempty"`
-	ResumeResult    *hostruntime.ResumeResult              `json:"resume_result,omitempty"`
-	Completed       bool                                   `json:"completed"`
+	Cold            *machines.Command                         `json:"cold,omitempty"`
+	ColdResult      *hostruntime.CheckpointColdRecoveryResult `json:"cold_result,omitempty"`
+	Abort           *hostruntime.CheckpointAbortCommand       `json:"abort,omitempty"`
+	AbortResult     *hostruntime.CheckpointAbortResult        `json:"abort_result,omitempty"`
+	Cleanup         *hostruntime.CheckpointCleanupCommand     `json:"cleanup,omitempty"`
+	CleanupResult   *hostruntime.CheckpointCleanupResult      `json:"cleanup_result,omitempty"`
+	Version         int                                       `json:"version"`
+	Phase           string                                    `json:"phase"`
+	CheckpointID    string                                    `json:"checkpoint_id"`
+	SHA256          string                                    `json:"sha256"`
+	Discovery       *hostruntime.CheckpointDiscovery          `json:"discovery,omitempty"`
+	Suspend         *hostruntime.SuspendCommand               `json:"suspend,omitempty"`
+	Resume          *machines.Command                         `json:"resume,omitempty"`
+	Intent          bool                                      `json:"intent"`
+	DiscoveryResult *hostruntime.CheckpointDiscoveryResult    `json:"discovery_result,omitempty"`
+	SuspendResult   *hostruntime.SuspendResult                `json:"suspend_result,omitempty"`
+	ResumeResult    *hostruntime.ResumeResult                 `json:"resume_result,omitempty"`
+	Completed       bool                                      `json:"completed"`
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "cold" && s.ColdResult != nil {
+		return s.ColdResult
+	}
 	switch s.Phase {
 	case "abort":
 		if s.AbortResult != nil {
@@ -78,6 +85,9 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "cold" && s.Cold != nil {
+		return s.Cold.NodeID, s.Cold.NodeGeneration, s.Cold.OperationID, s.Cold.SHA256()
+	}
 	switch s.Phase {
 	case "abort":
 		if s.Abort != nil {
@@ -108,6 +118,9 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase != "cold" && (s.Cold != nil || s.ColdResult != nil) {
+		return false
+	}
 	_, _, _, hash := s.binding()
 	if s.Version != 1 || hash == "" || hash != s.SHA256 {
 		return false
@@ -119,6 +132,10 @@ func (s checkpointState) valid() bool {
 		return false
 	}
 	switch s.Phase {
+	case "cold":
+		if s.Cold == nil || s.Cold.Version != 6 || !s.Cold.Valid() || s.CheckpointID != s.Cold.CheckpointColdRecovery.Abort.Command.Resume.Manifest.CheckpointID || s.Discovery != nil || s.Suspend != nil || s.Resume != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.ColdResult != nil && !s.ColdResult.ValidFor(*s.Cold.CheckpointColdRecovery) {
+			return false
+		}
 	case "abort":
 		if s.Abort == nil || !s.Abort.Valid() || s.Resume == nil || !s.Resume.Valid() || s.Resume.Version != 5 || s.CheckpointID != s.Abort.Resume.Manifest.CheckpointID || s.Resume.CheckpointResume.SHA256() != s.Abort.Resume.SHA256() || s.Discovery != nil || s.Suspend != nil || s.DiscoveryResult != nil || s.SuspendResult != nil || s.ResumeResult != nil || s.AbortResult != nil && !s.AbortResult.ValidFor(*s.Abort) {
 			return false
@@ -321,6 +338,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "cold" {
+		return c.flushColdCheckpoint(ctx, s)
+	}
 	defer func() {
 		if resultErr != nil && s.Phase == "resume" && ctx.Err() == nil {
 			resultErr = errors.Join(resultErr, c.observeFailedCheckpointRefusal(ctx, *s.Resume))
@@ -550,6 +570,11 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	if !open {
 		return errors.New("client closed")
 	}
+	defer func() {
+		if ctx.Err() == nil {
+			resultErr = errors.Join(resultErr, c.reconcileColdCheckpoint(ctx))
+		}
+	}()
 	records, e := c.readCheckpointInventory(true)
 	if e != nil {
 		return e

@@ -9,6 +9,7 @@ import (
 // resume command. The nested command includes this hash, avoiding a hash cycle.
 func (c Command) MachineCommandPreimageSHA256() string {
 	c.CheckpointResume = nil
+	c.CheckpointColdRecovery = nil
 	return c.canonicalSHA256()
 }
 func (c Command) validCheckpointResume() bool {

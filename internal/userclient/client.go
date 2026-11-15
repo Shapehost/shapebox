@@ -277,6 +277,11 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 			path += "snapshot-recovery"
 		case "snapshots":
 			path += "snapshots"
+		case "checkpoint-cold-status":
+			if !identifier.MatchString(id) {
+				return nil, errors.New("machine ID required")
+			}
+			path += "machines/" + url.PathEscape(id) + "/checkpoint-cold-recover"
 		case "checkpoint":
 			if !identifier.MatchString(id) {
 				return nil, errors.New("checkpoint ID required")
@@ -315,13 +320,22 @@ type pendingRequest struct {
 // Mutate persists exact request bytes before transmission. Reusing a request name
 // with different scope/inputs fails, including after a completed response.
 func (c *Client) Mutate(ctx context.Context, name, project, action, target string) (json.RawMessage, error) {
+	return c.mutate(ctx, name, project, action, target, false)
+}
+func (c *Client) ColdRecoverCheckpoint(ctx context.Context, name, project, machine string, acknowledge bool) (json.RawMessage, error) {
+	if !acknowledge {
+		return nil, errors.New("cold recovery requires explicit acknowledgment of RAM and process loss")
+	}
+	return c.mutate(ctx, name, project, "checkpoint-cold-recover", machine, true)
+}
+func (c *Client) mutate(ctx context.Context, name, project, action, target string, acknowledge bool) (json.RawMessage, error) {
 	if e := c.authenticated(); e != nil {
 		return nil, e
 	}
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
+	if !(action == "checkpoint-cold-recover" && acknowledge) && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -335,7 +349,10 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 		if _, e = rand.Read(key[:]); e != nil {
 			return nil, e
 		}
-		body := map[string]string{"key": hex.EncodeToString(key[:])}
+		body := map[string]any{"key": hex.EncodeToString(key[:])}
+		if action == "checkpoint-cold-recover" {
+			body["acknowledge_process_loss"] = true
+		}
 		if action == "create" {
 			body["template_id"] = target
 		}
@@ -350,11 +367,16 @@ func (c *Client) Mutate(ctx context.Context, name, project, action, target strin
 	if p.Version != 1 || p.Origin != c.cfg.Origin || p.UserID != c.session.UserID || p.Project != project || p.Action != action || p.Target != target {
 		return nil, errors.New("request name is already bound to different inputs or identity")
 	}
-	var body map[string]string
-	if json.Unmarshal(p.Body, &body) != nil || len(body["key"]) != 64 || (action == "create" && (len(body) != 2 || body["template_id"] != target)) || (action != "create" && len(body) != 1) {
+	var body map[string]any
+	if json.Unmarshal(p.Body, &body) != nil {
 		return nil, errors.New("invalid retained request")
 	}
-	if _, e = hex.DecodeString(body["key"]); e != nil {
+	key, ok := body["key"].(string)
+	validBody := action == "create" && len(body) == 2 && body["template_id"] == target || action == "checkpoint-cold-recover" && acknowledge && len(body) == 2 && body["acknowledge_process_loss"] == true || action != "create" && action != "checkpoint-cold-recover" && len(body) == 1
+	if !ok || len(key) != 64 || !validBody {
+		return nil, errors.New("invalid retained request")
+	}
+	if _, e = hex.DecodeString(key); e != nil {
 		return nil, errors.New("invalid retained request key")
 	}
 	if p.Rejection != nil {

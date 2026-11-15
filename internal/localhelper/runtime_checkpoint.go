@@ -66,6 +66,10 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"cold" || r.URL.Path == checkpointPrefix+"cold-lookup" {
+		h.serveCheckpointCold(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"refusal-probe" || r.URL.Path == checkpointPrefix+"abort" || r.URL.Path == checkpointPrefix+"abort-lookup" {
 		h.serveCheckpointPrelaunch(w, r)
 		return

@@ -76,7 +76,7 @@ func (c *Client) RuntimeCommand(ctx context.Context, operation, action string) (
 				break
 			}
 		}
-		if command.Version == 5 {
+		if command.Version == 5 || command.Version == 6 {
 			return empty, errors.New("checkpoint resume requires dedicated authority")
 		}
 		if prepared, err := c.publicationRestorePrepared(command); err != nil || !prepared {

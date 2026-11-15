@@ -1,0 +1,8 @@
+{"verified_source_files": 1159, "changed_files": ["scripts/lab/cold_recovery_fixture.py", "scripts/lab/linux_product_fixture.py", "scripts/lab/prelaunch_refusal_fixture.py"], "verified_reused_binaries": {"control-plane": "e00909823203a07ff0ef8628c76809e0d2372153bba68f616fd5ea9c0bcea8f3", "node-agent": "714931f685b0e0274305bd92078d563eef9e17ae60d4c9fe4de6c942d130e912", "vmctl": "d2ccb17e63d8a9ed4e29254e4abd5d826c180fd5e0f75f2da85d7fcb2dadf26f", "guest-agent": "0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce"}}
+
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 0.019s
+
+OK
+

@@ -1,0 +1,6 @@
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	3.840s
+ok  	github.com/ccycv/agents-cloud/internal/userclient	1.901s
+ok  	github.com/ccycv/agents-cloud/internal/httpapi	2.859s [no tests to run]
+ok  	github.com/ccycv/agents-cloud/cmd/vmctl	2.248s [no tests to run]
+ok  	github.com/ccycv/agents-cloud/cmd/node-agent	1.388s [no tests to run]
+ok  	github.com/ccycv/agents-cloud/migrations	1.906s [no tests to run]

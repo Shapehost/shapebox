@@ -1,0 +1,4 @@
+=== RUN   TestCheckpointColdLostCompletionReplaysWithoutRelaunch
+--- PASS: TestCheckpointColdLostCompletionReplaysWithoutRelaunch (1.43s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	2.807s

@@ -1,0 +1,6 @@
+=== RUN   TestCheckpointColdLostCompletionReplaysWithoutRelaunch
+    checkpoint_cold_test.go:40: outer authority changed without rebinding
+--- FAIL: TestCheckpointColdLostCompletionReplaysWithoutRelaunch (0.17s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/nodeclient	0.534s
+FAIL

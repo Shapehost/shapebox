@@ -12,35 +12,42 @@ import (
 )
 
 type Command struct {
-	CheckpointResume       *hostruntime.ResumeCommand            `json:"checkpoint_resume,omitempty"`
-	PublicationRestore     *hostruntime.PublicationRestoreSource `json:"publication_restore,omitempty"`
-	RestoreProjectID       string                                `json:"restore_project_id,omitempty"`
-	SnapshotID             string                                `json:"snapshot_id,omitempty"`
-	SnapshotManifestSHA256 string                                `json:"snapshot_manifest_sha256,omitempty"`
-	RestoreIdentity        *guestbootstrap.RestoreIdentity       `json:"restore_identity,omitempty"`
-	PreviousOperationID    string                                `json:"previous_operation_id,omitempty"`
-	PreviousCommandSHA256  string                                `json:"previous_command_sha256,omitempty"`
-	DiskOwnerOperationID   string                                `json:"disk_owner_operation_id,omitempty"`
-	Version                int                                   `json:"version"`
-	Action                 string                                `json:"action"`
-	MachineID              string                                `json:"machine_id"`
-	OperationID            string                                `json:"operation_id"`
-	AssignmentID           string                                `json:"assignment_id"`
-	NodeID                 string                                `json:"node_id"`
-	NodeGeneration         string                                `json:"node_generation_sha256"`
-	Epoch                  int64                                 `json:"assignment_epoch"`
-	Generation             int64                                 `json:"generation"`
-	Template               TemplateSpec                          `json:"template"`
-	Artifacts              json.RawMessage                       `json:"artifacts"`
-	ReservedVCPUs          int64                                 `json:"reserved_vcpus"`
-	ReservedMemoryMiB      int64                                 `json:"reserved_memory_mib"`
-	ReservedDiskMiB        int64                                 `json:"reserved_disk_mib"`
+	CheckpointColdRecovery *hostruntime.CheckpointColdRecoveryCommand `json:"checkpoint_cold_recovery,omitempty"`
+	CheckpointResume       *hostruntime.ResumeCommand                 `json:"checkpoint_resume,omitempty"`
+	PublicationRestore     *hostruntime.PublicationRestoreSource      `json:"publication_restore,omitempty"`
+	RestoreProjectID       string                                     `json:"restore_project_id,omitempty"`
+	SnapshotID             string                                     `json:"snapshot_id,omitempty"`
+	SnapshotManifestSHA256 string                                     `json:"snapshot_manifest_sha256,omitempty"`
+	RestoreIdentity        *guestbootstrap.RestoreIdentity            `json:"restore_identity,omitempty"`
+	PreviousOperationID    string                                     `json:"previous_operation_id,omitempty"`
+	PreviousCommandSHA256  string                                     `json:"previous_command_sha256,omitempty"`
+	DiskOwnerOperationID   string                                     `json:"disk_owner_operation_id,omitempty"`
+	Version                int                                        `json:"version"`
+	Action                 string                                     `json:"action"`
+	MachineID              string                                     `json:"machine_id"`
+	OperationID            string                                     `json:"operation_id"`
+	AssignmentID           string                                     `json:"assignment_id"`
+	NodeID                 string                                     `json:"node_id"`
+	NodeGeneration         string                                     `json:"node_generation_sha256"`
+	Epoch                  int64                                      `json:"assignment_epoch"`
+	Generation             int64                                      `json:"generation"`
+	Template               TemplateSpec                               `json:"template"`
+	Artifacts              json.RawMessage                            `json:"artifacts"`
+	ReservedVCPUs          int64                                      `json:"reserved_vcpus"`
+	ReservedMemoryMiB      int64                                      `json:"reserved_memory_mib"`
+	ReservedDiskMiB        int64                                      `json:"reserved_disk_mib"`
 }
 
 var commandID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var commandHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (c Command) Valid() bool {
+	if c.Version == 6 {
+		return c.validCheckpointColdRecovery()
+	}
+	if c.CheckpointColdRecovery != nil {
+		return false
+	}
 	if c.Version == 5 {
 		return c.validCheckpointResume()
 	}
@@ -63,6 +70,12 @@ func (c Command) Valid() bool {
 
 // SHA256 canonicalizes JSON object keys, including the nested artifact manifest.
 func (c Command) SHA256() string {
+	if c.Version == 6 {
+		if !c.Valid() {
+			return ""
+		}
+		return c.CheckpointColdRecovery.SHA256()
+	}
 	if c.Version == 5 {
 		if !c.Valid() {
 			return ""

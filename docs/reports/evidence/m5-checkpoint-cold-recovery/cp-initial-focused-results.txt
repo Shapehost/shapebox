@@ -1,0 +1,5 @@
+Captured tool output summaries (not regenerated full logs):
+Run 1: TestCheckpointColdRecoveryAuthorityAndHolds FAIL 1.02s; package1.431s; invalid synthetic result: status GuestBootID changed without Evidence.GuestBootID. Corrected fixture.
+Run 2: same test FAIL 2.05s; package2.439s; stop completion machine request conflict: fixture omitted required stopped observation before CompleteStop. Corrected fixture.
+Run 3: same test PASS3.32s; package4.723s; -race -tags integration, actual isolated PostgreSQL.
+UI initial 36/37 passed; historical test expected cold recovery unimplemented text. Updated assertion plus new confirmation/retry/deletion-order test:38/38 pass70.408583ms.

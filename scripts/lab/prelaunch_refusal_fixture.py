@@ -104,7 +104,7 @@ def no_launch(workspace, operation):
             check(not path.exists() and not path.is_symlink(), 'Refused resume has launch evidence')
 
 
-def run(*, work, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress):
+def run(*, work, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, cold_recovery=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     workspace = Path(roots) / owned_id(first['operation_id'])
     progress.update(completed=False, stage='suspend', machine_id=mid, peer_id=peer_id)
@@ -119,6 +119,8 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
     def holds(compute_released):
         condition = 'IS NOT NULL' if compute_released else 'IS NULL'
         sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at " + condition + ") OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) THEN RAISE EXCEPTION 'prelaunch accounting mismatch'; END IF; END $$")
+    if cold_recovery is not None:
+        cold_recovery.prepare(execute)
     before_boot = execute(['/bin/cat', '/proc/sys/kernel/random/boot_id']).strip()
     key = 'prelaunch-suspend-' + secrets.token_hex(8)
     admitted = cli('suspend', key)
@@ -175,6 +177,11 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
         check(request(endpoint + '/' + mid + '/' + action, {'key': secrets.token_hex(16)})[0] == 409, 'Aborted attempt admitted ordinary lifecycle: ' + action)
     no_launch(workspace, operation)
     check(read_private(ownership_path) == ownership and artifact_pins(workspace, cid) == pins, 'Restored helper changed checkpoint')
+    if cold_recovery is not None:
+        cold_recovery.finish(execute=execute, request=request, wait=wait, state=state, roots=Path(roots), endpoint=endpoint, project=project, first=first, vmctl=vmctl, common=common, sql=sql, checkpoint_id=cid, abort_receipt=receipt, source_workspace=workspace, source_pins=pins, source_ownership=ownership, failed_machine=after, before_boot=before_boot)
+        progress['node_after'] = view.identities()['agents-cloud-node.service']
+        progress.update(completed=True, stage='complete', no_resume_launch=True, explicit_cold_recovery=True)
+        return
     key = 'prelaunch-delete-' + secrets.token_hex(8)
     deleting = cli('checkpoint-delete', key)
     deleted = wait(lambda: checkpoint_state('retired'), 'Aborted checkpoint cleanup did not complete', seconds=300)

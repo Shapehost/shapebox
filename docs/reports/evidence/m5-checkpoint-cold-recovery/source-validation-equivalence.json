@@ -1,0 +1,11 @@
+{
+  "tested_commit": "1ffedbe95f512871db51b884eaf520b2fa971847",
+  "installed_candidate_commit": "9a191e7b8ed7669967557e5a125f3b2283b3f374",
+  "changed_files": [
+    "internal/httpapi/assets.go",
+    "internal/httpapi/assets_test.mjs"
+  ],
+  "backend_source_unchanged": true,
+  "ui_tests": 39,
+  "root_linux_tests_repeated": false
+}
