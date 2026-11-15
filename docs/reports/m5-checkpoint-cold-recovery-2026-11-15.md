@@ -22,4 +22,6 @@ The fixture also checks that a second successor is refused, both owners remain c
 
 This is a same-host, same-boot, intact-checkpoint cold-recovery path after a completed preclaim abort. CPU/microcode differences are permitted by the cold contract; pinned artifacts and the remaining compatibility environment must match. The lab CPU input fault is synthetic, not a hardware-upgrade test.
 
+This increment supports running access, normal Stop, old-source collection and Delete. Subsequent Start and Suspend of a cold-recovered owner remain explicitly denied; repeated lifecycle parity is a remaining gate.
+
 Interrupted cold preparation is deliberately held when no completed result exists. Typed abandoned-preparation disposal, grant-expiry and uncertain-launch fault coverage, corrupt-RAM disk-only recovery, and the broader M5 gates remain open. The local object store is a same-VM fixture and is not off-host durability evidence.
