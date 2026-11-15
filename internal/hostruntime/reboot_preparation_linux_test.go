@@ -6,12 +6,13 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestRebootPreparedInventoryHoldsActualLocksUntilCommit(t *testing.T) {
-	for _, mode := range []string{"commit", "cancel", "registry-replaced", "second-boot"} {
+	for _, mode := range []string{"commit", "cancel", "registry-replaced", "second-boot", "payload-written", "owner-renamed", "new-file"} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := rebootCrashFixture(t)
 			in, p := fixture.Execution, fixture.Policy
@@ -59,6 +60,30 @@ func TestRebootPreparedInventoryHoldsActualLocksUntilCommit(t *testing.T) {
 						t.Fatal(e)
 					}
 				}
+				if mode == "payload-written" {
+					payload := filepath.Join(in.Graph.FleetProfile.Workspace, "fleet", in.Command.SelectedOwnerIDs[0], "persistent-disks", in.Command.SelectedOperationIDs[0], "jails/firecracker", in.Command.SelectedOperationIDs[0], "root/root.ext4")
+					st, e := os.Stat(payload)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if e = os.WriteFile(payload, []byte("Retained-disk"), 0600); e != nil {
+						t.Fatal(e)
+					}
+					if e = os.Chtimes(payload, st.ModTime(), st.ModTime()); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if mode == "owner-renamed" {
+					owner := in.Graph.Owners[0].Directory.Path
+					if e = os.Rename(owner, owner+"-moved"); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if mode == "new-file" {
+					if e = os.WriteFile(filepath.Join(in.Graph.FleetProfile.Workspace, "unexpected"), []byte("x"), 0600); e != nil {
+						t.Fatal(e)
+					}
+				}
 				if mode == "second-boot" {
 					observed.Generation.BootID = "21234567-89ab-cdef-0123-456789abcdef"
 					observed.SHA256 = observed.Generation.hash()
@@ -76,10 +101,13 @@ func TestRebootPreparedInventoryHoldsActualLocksUntilCommit(t *testing.T) {
 					t.Fatal("changed authority accepted")
 				}
 			}
-			after, e := InspectRecoveryInventory(context.Background(), recoveryInventoryFromCommand(in.Command, in.Graph))
-			if e != nil || after.SHA256() != in.Graph.SHA256() {
-				t.Fatal("retained graph changed", e)
+			if mode != "payload-written" && mode != "owner-renamed" && mode != "new-file" {
+				after, e := InspectRecoveryInventory(context.Background(), recoveryInventoryFromCommand(in.Command, in.Graph))
+				if e != nil || after.SHA256() != in.Graph.SHA256() {
+					t.Fatal("retained graph changed", e)
+				}
 			}
+
 			if mode != "commit" {
 				for _, path := range []string{p.StateDirectory, p.StateDirectory + "-old"} {
 					entries, e := os.ReadDir(path)

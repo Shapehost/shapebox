@@ -114,7 +114,7 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 	if dir == root || strings.HasPrefix(dir, root+"/") || strings.HasPrefix(root, p.StateDirectory+"/") {
 		return result, ErrInvalid
 	}
-	_, e = inspectRecoveryInventoryHeld(ctx, recoveryInventoryFromCommand(c, g), func(observed RecoveryGraph) error {
+	_, e = inspectRecoveryInventoryPinned(ctx, recoveryInventoryFromCommand(c, g), func(observed RecoveryGraph, revalidate func() error) error {
 		if observed.SHA256() != g.SHA256() {
 			return ErrRecoveryRequired
 		}
@@ -135,6 +135,11 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 				return e
 			}
 			if e = authorize(fresh, time.Now().UTC()); e != nil {
+				return e
+			}
+		}
+		if prepared != nil {
+			if e := revalidate(); e != nil {
 				return e
 			}
 		}
@@ -186,6 +191,11 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 			return nil
 		}
 		write := func(name string, value any) error {
+			if prepared != nil {
+				if e := revalidate(); e != nil {
+					return e
+				}
+			}
 			if e := ctx.Err(); e != nil {
 				return e
 			}
