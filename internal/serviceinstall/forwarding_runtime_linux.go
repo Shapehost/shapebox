@@ -141,6 +141,15 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				}
 			}
 			switch d.Name() {
+			case "guest-files":
+				history, e := checkpointHistory(filepath.Dir(path))
+				if e != nil {
+					return e
+				}
+				if e := forwardingGuestFilesDrained(ctx, filepath.Dir(path), history); e != nil {
+					return e
+				}
+				return filepath.SkipDir
 			case "exec-retirement":
 				if e := hostruntime.VerifyExecRetirementHistory(filepath.Dir(path)); e != nil {
 					return e
