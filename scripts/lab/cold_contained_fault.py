@@ -22,6 +22,8 @@ class ContainedOwnerFault(LaunchedOwnerFault):
         self.dropin = self.directory / '91-owned-contained-fault.conf'
         self.ready = self.work / 'contained-debugger-ready'
         self.hit = self.work / 'contained-debugger-hit'
+        self.original_subgroup = call('systemctl', 'show', 'agents-cloud-helper.service', '--property=DelegateSubgroup', '--value').strip()
+        check(self.original_subgroup == '', 'Unexpected original helper subgroup override')
 
     def pin_directory(self):
         st = self.directory.lstat()
@@ -33,13 +35,14 @@ class ContainedOwnerFault(LaunchedOwnerFault):
         self.directory.mkdir(mode=0o755)
         self.directory_pin = self.pin_directory()
         with self.dropin.open('x') as stream:
-            stream.write('[Service]\nKillMode=process\n')
+            stream.write('[Service]\nKillMode=process\nDelegateSubgroup=supervisor\n')
             stream.flush()
             os.fsync(stream.fileno())
         self.dropin.chmod(0o644)
         self.dropin_pin = file_pin(self.dropin)
         call('systemctl', 'daemon-reload')
         check(call('systemctl', 'show', 'agents-cloud-helper.service', '--property=KillMode', '--value').strip() == 'process', 'Fault KillMode did not apply')
+        check(call('systemctl', 'show', 'agents-cloud-helper.service', '--property=DelegateSubgroup', '--value').strip() == 'supervisor', 'Fault requires supported supervisor subgroup placement')
         script = self.work / 'contained-debugger.gdb'
         script.write_text(f'''set pagination off
 set confirm off
@@ -141,6 +144,14 @@ continue
         check({'device':st.st_dev,'inode':st.st_ino} == self.prepared['cgroup'], 'Contained cgroup replaced')
         self.progress.update(stage='helper_dead_runtime_live', helper_exit_verified=True, runtime_survived_helper=True)
 
+    def verify_replacement_before_worker(self, pid):
+        check(wait_pidfd(self.helper.fd, 0), 'Original helper remains live')
+        check(Path('/proc', str(pid), 'cgroup').read_text().strip() == '0::/system.slice/agents-cloud-helper.service/supervisor', 'Replacement helper is outside supervisor')
+        st = self.cgroup.stat()
+        check({'device':st.st_dev, 'inode':st.st_ino} == self.prepared['cgroup'], 'Original leaf changed before worker resume')
+        check(not wait_pidfd(self.runtime_fd, 0) and process_pair(self.launched['process']['pid']) == self.launched['process'], 'Original contained runtime lost before typed recovery')
+        self.progress.update(replacement_supervisor_verified=True, original_live_leaf_preserved_before_worker=True)
+
     def verify_restart(self):
         super().verify_restart()
         check(wait_pidfd(self.runtime_fd, 5), 'Explicit recovery did not terminate runtime')
@@ -172,4 +183,5 @@ continue
             self.directory.rmdir()
             call('systemctl', 'daemon-reload')
             check(call('systemctl', 'show', 'agents-cloud-helper.service', '--property=KillMode', '--value').strip() == 'control-group', 'Helper KillMode not restored')
-            self.progress.update(fault_override_removed=True)
+            check(call('systemctl', 'show', 'agents-cloud-helper.service', '--property=DelegateSubgroup', '--value').strip() == self.original_subgroup, 'Helper subgroup property not restored')
+            self.progress.update(fault_override_removed=True, original_subgroup_restored=True)
