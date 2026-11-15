@@ -10,7 +10,7 @@ from network_endpoint_rotation import authenticated_journal, FIELDS
 
 def completed_fixture():
     runtime=dict(operation_id='b'*32,command_sha256='c'*64,pid=123,start_ticks=456)
-    client=dict(pid=77,start_ticks=88,boot_id='guest-boot',process_started_at='started',sequence=3,receipt=dict(RunID='a'*32,Sequence=3))
+    client=dict(pid=77,start_ticks=88,boot_id='guest-boot',process_started_at='started',sequence=3,receipt=dict(run_id='a'*32,sequence=3))
     command=dict(operation_id='d'*32,start_operation_id='e'*32,start_command_sha256='f'*64,machine_id='1'*32,node_id='node',node_generation_sha256='8'*64,checkpoints=[dict(checkpoint_id='2'*32)])
     cleanup=dict(version=1,command=command,artifacts_removed=True,deleted=dict(scope='persistent_linux_delete',runtime_stopped=True,disks_removed=True,delete_operation_id='d'*32,original_operation_id='e'*32,command_sha256='f'*64))
     cycle=dict(resume_runtime=runtime,machine=dict(id='1'*32,current_operation_id='b'*32,node_id='node',node_generation_sha256='8'*64),checkpoint_id='2'*32)
@@ -25,24 +25,35 @@ def evidence(report):
 
 
 class TerminalTests(unittest.TestCase):
-    def test_legacy_complete_report_adapter(self):
+    def test_complete_report_adapter(self):
         proof=terminal_client(*evidence(completed_fixture()))
         self.assertEqual(proof['last_acknowledged_sequence'],3)
         self.assertNotIn('exit_code',proof)
         self.assertEqual(proof['termination_basis'],'exact_final_vmm_exit_and_completed_typed_checkpoint_cleanup')
 
     def test_failure_or_foreign_cleanup_never_terminal(self):
-        for fault in ('exit','holds','machine','binding','cleanup','report_hash','count'):
+        for fault in ('exit','holds','machine','binding','cleanup','report_hash','count','failed_report','failed_cleanup','unaccepted'):
             report=completed_fixture(); m=report['linux_product_candidate']['managed_checkpoint']; n=report['linux_product_candidate']['checkpoint_network']
             if fault=='exit':m['source_and_successor_exited']=False
             elif fault=='holds':m['reservations_released']=False
             elif fault=='machine':m['cleanup_receipt']['command']['machine_id']='9'*32
             elif fault=='binding':n['cycles'][-1]['network_restore']['request']['resume_command_sha256']='9'*64
             elif fault=='cleanup':m['cleanup_receipt']['deleted']['runtime_stopped']=False
+            if fault=='failed_report':report['passed']=False
+            if fault=='failed_cleanup':report['cleanup_verified']=False
             raw,accepted=evidence(report)
+            if fault=='unaccepted':accepted['completed']=False
             if fault=='report_hash':accepted['report_sha256']='9'*64
             if fault=='count':accepted['requested_cycles']=100
             with self.subTest(fault=fault),self.assertRaises(ValueError):terminal_client(raw,accepted)
+
+    def test_receipt_wire_identity_is_required(self):
+        for value in (dict(RunID='a'*32,Sequence=3),dict(run_id='b'*32,sequence=3),
+                      dict(run_id='a'*32,sequence=4),dict(run_id='a'*32,sequence=True),None):
+            report=completed_fixture()
+            report['linux_product_candidate']['checkpoint_network']['cycles'][-1]['after']['receipt']=value
+            with self.subTest(receipt=value),self.assertRaises(ValueError):
+                terminal_client(*evidence(report))
 
 
 class JournalTests(unittest.TestCase):
