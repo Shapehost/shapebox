@@ -123,35 +123,64 @@ func TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld(t *testing.T) {
 }
 
 func TestCheckpointColdDisposalResumesPinnedUnlinkPrefix(t *testing.T) {
-	f, c, p := coldAllocatedFixture(t)
-	sourceDir := filepath.Join(f.dir, c.Cold.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "persistent-checkpoints")
-	if e := writeExclusive(sourceDir, c.Cold.Identity.OperationID+".cold-disposal-intent.json", c); e != nil {
-		t.Fatal(e)
-	}
-	plan, e := validateColdAllocation(p, c.Cold)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = inspectColdDisposalFiles(p, c.Cold, plan, false); e != nil {
-		t.Fatal(e)
-	}
-	dir, e := checkpointDirectory(p.Workspace, "checkpoint-cold-disposal")
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = writeExclusive(dir, "plan.json", plan); e != nil {
-		t.Fatal(e)
-	}
-	root := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(c.Cold.Identity.OperationID)...), checkpoint.RootFileName)
-	if e = os.Remove(root); e != nil {
-		t.Fatal(e)
-	}
-	result, e := f.disposeCheckpointCold(context.Background(), c, disposalObserve(c))
-	if e != nil || !result.ValidFor(c) {
-		t.Fatal("resume after first unlink", e)
-	}
-	if _, e = VerifyDisposedCheckpointColdHistory(context.Background(), p.Workspace); e != nil {
-		t.Fatal(e)
+	for _, cut := range []string{"first_file", "root_directory", "substituted_parent"} {
+		t.Run(cut, func(t *testing.T) {
+			f, c, p := coldAllocatedFixture(t)
+			sourceDir := filepath.Join(f.dir, c.Cold.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "persistent-checkpoints")
+			if e := writeExclusive(sourceDir, c.Cold.Identity.OperationID+".cold-disposal-intent.json", c); e != nil {
+				t.Fatal(e)
+			}
+			plan, e := validateColdAllocation(p, c.Cold)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = inspectColdDisposalFiles(p, c.Cold, plan, false); e != nil {
+				t.Fatal(e)
+			}
+			dir, e := checkpointDirectory(p.Workspace, "checkpoint-cold-disposal")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = writeExclusive(dir, "plan.json", plan); e != nil {
+				t.Fatal(e)
+			}
+			root := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(c.Cold.Identity.OperationID)...))
+			if e = os.Remove(filepath.Join(root, checkpoint.RootFileName)); e != nil {
+				t.Fatal(e)
+			}
+			if cut != "first_file" {
+				if e = os.Remove(filepath.Join(root, checkpoint.DataFileName)); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.Remove(root); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if cut == "substituted_parent" {
+				parent := filepath.Dir(root)
+				if e = os.Rename(parent, parent+"-retain"); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.Mkdir(parent, 0700); e != nil {
+					t.Fatal(e)
+				}
+				before := probeTree(t, p.Workspace)
+				if _, e = f.disposeCheckpointCold(context.Background(), c, disposalObserve(c)); e == nil {
+					t.Fatal("substituted surviving parent accepted")
+				}
+				if snapshotHash(before) != snapshotHash(probeTree(t, p.Workspace)) {
+					t.Fatal("substituted parent modified")
+				}
+				return
+			}
+			result, e := f.disposeCheckpointCold(context.Background(), c, disposalObserve(c))
+			if e != nil || !result.ValidFor(c) {
+				t.Fatal("resume unlink prefix", e)
+			}
+			if _, e = VerifyDisposedCheckpointColdHistory(context.Background(), p.Workspace); e != nil {
+				t.Fatal(e)
+			}
+		})
 	}
 }
 
