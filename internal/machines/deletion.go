@@ -45,7 +45,7 @@ func scanDeletion(row scanner) (Deletion, error) {
 	d.RequestedAt = d.RequestedAt.UTC()
 	return d, e
 }
-func (s *Store) Delete(ctx context.Context, actor, project, machine, key string) (Deletion, bool, error) {
+func (s *Store) Delete(ctx context.Context, actor, project, machine, key string) (result Deletion, replay bool, admissionErr error) {
 	var empty Deletion
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
@@ -54,7 +54,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
-	defer tx.Rollback()
+	defer func() { admissionErr = rollbackAdmission(tx, admissionErr) }()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}

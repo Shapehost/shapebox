@@ -2,7 +2,10 @@
 
 package migrations
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 	db, ctx := testDatabase(t)
@@ -35,6 +38,14 @@ func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM machine_execs e`).Scan(&before); e != nil {
 		t.Fatal(e)
 	}
+
+	if e = apply(ctx, db, migrationPlan()[:45]); e != nil {
+		t.Fatal(e)
+	}
+	var version45Before, version45After string
+	if e = db.QueryRowContext(ctx, `SELECT jsonb_build_object('execs',(SELECT jsonb_agg(to_jsonb(e)) FROM machine_execs e),'machines',(SELECT jsonb_agg(to_jsonb(m)) FROM machines m),'operations',(SELECT jsonb_agg(to_jsonb(o)) FROM operations o))::text`).Scan(&version45Before); e != nil {
+		t.Fatal(e)
+	}
 	for i := 0; i < 2; i++ {
 		if e = Apply(ctx, db); e != nil {
 			t.Fatal(e)
@@ -42,6 +53,14 @@ func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 		if e = Verify(ctx, db); e != nil {
 			t.Fatal(e)
 		}
+	}
+
+	if e = db.QueryRowContext(ctx, `SELECT jsonb_build_object('execs',(SELECT jsonb_agg(to_jsonb(e)) FROM machine_execs e),'machines',(SELECT jsonb_agg(to_jsonb(m)) FROM machines m),'operations',(SELECT jsonb_agg(to_jsonb(o)) FROM operations o))::text`).Scan(&version45After); e != nil || version45After != version45Before {
+		t.Fatal("version45 data changed", e)
+	}
+	var function string
+	if e = db.QueryRowContext(ctx, `SELECT pg_get_functiondef('guard_exec_retirement_lifecycle()'::regprocedure)`).Scan(&function); e != nil || !strings.Contains(function, "machines_exec_retirement_pending") {
+		t.Fatal("missing named diagnostic", e)
 	}
 	if e = db.QueryRowContext(ctx, `SELECT (to_jsonb(e)-'helper_retirement_eligible')::text FROM machine_execs e`).Scan(&after); e != nil || after != before {
 		t.Fatal("pre-upgrade identity changed", e)

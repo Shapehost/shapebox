@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, machine, key string) (result CheckpointOperation, replay bool, admissionErr error) {
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
@@ -22,7 +22,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	if e != nil {
 		return empty, false, e
 	}
-	defer tx.Rollback()
+	defer func() { admissionErr = rollbackAdmission(tx, admissionErr) }()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
