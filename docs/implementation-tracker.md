@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Latest reliability maintenance: both failed-run machines are deleted, all 78 checkpoint records retired, and independent reads confirm zero machine/checkpoint holds. Original 77/100 failure remains unchanged; installation teardown and fresh 100-cycle acceptance remain pending. See [the maintenance report](reports/m5-checkpoint-io-reliability-2026-11-15.md#completed-typed-maintenance-installation-teardown-pending).
+
 Disk reliability source preparation: the opt-in fixture now uses explicit expiring
 exec request identities and measures permanent helper intent counts per original
 fleet owner before reserving the full requested cycle budget. Per-request checks
