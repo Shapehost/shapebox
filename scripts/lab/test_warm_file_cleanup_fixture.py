@@ -6,7 +6,7 @@ import io
 import json
 import unittest
 from unittest.mock import Mock
-from warm_file_cleanup_fixture import PARTIAL_SHA, parse_stage, WarmFileCycles, validate_closure, WRITER_SCRIPT
+from warm_file_cleanup_fixture import PARTIAL_SHA, parse_stage, WarmFileCycles, validate_closure, WRITER_SCRIPT, STAGE_SCRIPT
 from test_checkpoint_ack_fixture import ArgumentTests
 
 class WarmFixtureTests(unittest.TestCase):
@@ -52,6 +52,25 @@ class WarmFixtureTests(unittest.TestCase):
             self.assertEqual((root/'data'/'warm-io.log').read_text(),'1\n')
             self.assertFalse((root/'run'/'warm-io.ack').exists())
             self.assertFalse((root/'run'/'warm-io.next').exists())
+
+    def test_stage_failure_preserves_only_fixed_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);stage=root/'.agents-cloud-file-stream'/('a'*32)
+            stage.mkdir(parents=True);(stage/'payload').write_bytes(b'A'*65536)
+            (stage/'prepared.json').write_text('PRIVATE-CONTENT-MUST-NOT-BE-PRINTED')
+            binaries=root/'bin';binaries.mkdir()
+            fake=binaries/'stat';fake.write_text('#!/bin/sh\nprintf 65536\n');fake.chmod(0o700)
+            script=STAGE_SCRIPT.replace('/data/',str(root)+'/')
+            result=subprocess.run(['/bin/sh','-c',script,'sh','a'*32,'target'],env=dict(os.environ,PATH=str(binaries)+':/usr/bin:/bin'),capture_output=True,timeout=3)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(result.stdout,b'')
+            self.assertEqual(result.stderr,b'warm_stage:unexpected_terminal_record\n')
+
+    def test_stage_requests_scoped_diagnostic_preservation(self):
+        strategy=WarmFileCycles.__new__(WarmFileCycles)
+        strategy.execute=Mock(return_value=self.stage_output())
+        strategy.stage({'id':'a'*32,'input':{'name':'target'}})
+        self.assertTrue(strategy.execute.call_args.kwargs['package_diagnostics'])
 
     def test_changed_stage_refuses_release(self):
         strategy=WarmFileCycles.__new__(WarmFileCycles)

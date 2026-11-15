@@ -20,6 +20,28 @@ PARTIAL_SHA = hashlib.sha256(b'A' * PARTIAL_BYTES).hexdigest()
 
 WRITER_SCRIPT = 'set -eu; echo $$ >/run/warm-io.pid; n=0; while :; do n=$((n+1)); printf "%s\\n" "$n" >>/data/warm-io.log; sync -f /data/warm-io.log; printf "%s\\n" "$n" >/run/warm-io.next; mv /run/warm-io.next /run/warm-io.ack; sleep 1; done'
 
+# Diagnostics contain only fixed labels, hashes and original transfer metadata;
+# never print payload bytes, environment, session files or arbitrary paths.
+STAGE_SCRIPT = r'''set -eu
+fail() { printf 'warm_stage:%s\n' "$1" >&2; exit 1; }
+d=/data/.agents-cloud-file-stream/$1
+n=0
+while test "$(stat -c %s "$d/payload" 2>/dev/null || true)" != 65536; do
+ n=$((n+1)); test "$n" -lt 30 || fail payload_size_timeout; sleep 0.1
+done
+for record in prepared commit committed release released; do
+ test ! -e "$d/$record.json" || fail unexpected_terminal_record
+done
+test ! -e /data/workspace/"$2" || fail destination_present
+stat -c "%d %i %s %h %a %u" "$d/payload" || fail payload_stat
+sha256sum "$d/payload" || fail payload_hash
+cat "$d/allocated.json" || fail allocated_metadata
+printf '\n'
+cat "$d/intent.json" || fail intent_metadata
+printf '\n'
+'''
+
+
 def event(process, expected, seconds=45):
     raw = bytearray()
     end = time.monotonic() + seconds
@@ -90,8 +112,7 @@ class WarmFileCycles:
 
     def stage(self, transfer):
         identifier = owned_id(transfer['id'])
-        script = 'set -eu; d=/data/.agents-cloud-file-stream/$1; n=0; while test "$(stat -c %s "$d/payload" 2>/dev/null || true)" != 65536; do n=$((n+1)); test "$n" -lt 30; sleep 0.1; done; test ! -e "$d/prepared.json"; test ! -e "$d/commit.json"; test ! -e "$d/committed.json"; test ! -e "$d/release.json"; test ! -e "$d/released.json"; test ! -e /data/workspace/"$2"; stat -c "%d %i %s %h %a %u" "$d/payload"; sha256sum "$d/payload"; cat "$d/allocated.json"; printf "\\n"; cat "$d/intent.json"; printf "\\n"'
-        return parse_stage(self.execute(['/bin/sh','-c',script,'sh',identifier,transfer['input']['name']]), identifier)
+        return parse_stage(self.execute(['/bin/sh','-c',STAGE_SCRIPT,'sh',identifier,transfer['input']['name']], package_diagnostics=True), identifier)
 
     def writer(self):
         output = self.execute(['/bin/sh','-c','set -eu; p=$(cat /run/warm-io.pid); echo "$p"; awk \'{print $22}\' /proc/$p/stat; cat /proc/sys/kernel/random/boot_id; cat /run/warm-io.ack; awk \'BEGIN{n=0} {if($0!=++n)exit 1} END{print n}\' /data/warm-io.log'])
