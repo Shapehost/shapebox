@@ -91,7 +91,7 @@ class HardwareBoundary:
                 self.mi('-gdb-set ' + setting)
             self.mi('-interpreter-exec console "handle SIGURG nostop noprint pass"')
             self.mi('-target-attach ' + str(pid))
-            self.events.clear()
+            self.attached_stop()
             answer = self.mi('-break-insert -h *' + hex(self.entry))
             check('type="hw breakpoint"' in answer, 'Hardware breakpoint unavailable')
             match = re.search(r'number="([0-9]+)"', answer)
@@ -102,6 +102,24 @@ class HardwareBoundary:
         except BaseException:
             self.close()
             raise
+
+    def attached_stop(self):
+        # MI command completion and the initial asynchronous stop can arrive in
+        # either order. Consume exactly that stop before arming the breakpoint;
+        # never discard stops observed after execution is continued.
+        deadline = time.monotonic() + 4
+        while True:
+            line = self.events.pop(0) if self.events else self.line(deadline)
+            if not line.startswith('*stopped'):
+                continue
+            reason = re.search(r'(?:^|,)reason="([^"]+)"', line)
+            check(reason is None or (reason[1] == 'signal-received' and
+                  'signal-name="SIGSTOP"' in line), 'Unexpected initial attachment stop')
+            check('bkptno=' not in line and 'stopped-threads="all"' in line and
+                  not self.events, 'Ambiguous initial attachment stop')
+            self.verify()
+            self.running = False
+            return
 
     @staticmethod
     def _mapped(line, address, pinned):

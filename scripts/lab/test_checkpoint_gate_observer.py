@@ -60,6 +60,27 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.read(state='06')
 
+    def test_initial_attach_stop_consumed_before_arming(self):
+        stop = '*stopped,frame={func="futex"},thread-id="1",stopped-threads="all"'
+        for delayed in (False, True):
+            debugger = gate.HardwareBoundary.__new__(gate.HardwareBoundary)
+            debugger.events = [] if delayed else [stop]
+            debugger.line = Mock(side_effect=['=thread-selected,id="1"', stop])
+            debugger.verify = Mock()
+            debugger.attached_stop()
+            self.assertEqual(debugger.events, [])
+            debugger.verify.assert_called_once()
+            debugger.breakpoint = '1'
+            debugger.events = ['*stopped,reason="breakpoint-hit",bkptno="1"']
+            debugger.reached()
+            self.assertEqual(debugger.verify.call_count, 2)
+
+    def test_initial_foreign_signal_refused(self):
+        debugger = gate.HardwareBoundary.__new__(gate.HardwareBoundary)
+        debugger.events = ['*stopped,reason="signal-received",signal-name="SIGSEGV",stopped-threads="all"']
+        with self.assertRaises(Exception):
+            debugger.attached_stop()
+
     def test_breakpoint_identity_rejected(self):
         debugger = gate.HardwareBoundary.__new__(gate.HardwareBoundary)
         debugger.events = ['*stopped,reason="breakpoint-hit",bkptno="2"']
