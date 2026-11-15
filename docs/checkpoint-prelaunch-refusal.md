@@ -1,12 +1,12 @@
 # Checkpoint resume refusal before launch
 
-Status: **implementation in progress; no installed qualification**. Shared DTO/grant source `3b1d4a1` is implemented and tested; CP/helper/node integration and actual acceptance remain pending. This is a prerequisite to explicit cold-boot recovery, not completion of that plan requirement. The older quarantined runtime remains untouched.
+Status: **bounded installed acceptance passed**. Run `service-split-39539198c5ac` passed in 263.411920s with normal cleanup verified; see the [qualification report](reports/m5-prelaunch-refusal-2026-11-15.md). Failed generation/current operation remain immutable and deletion truthfully names the suspended physical source. This is a prerequisite to explicit cold-boot recovery, not completion of that plan requirement. M5 remains IN_PROGRESS; the older quarantine remains untouched.
 
 ## Problem and existing boundary
 
 The managed resume path checks current compatibility and authenticated ownership before claiming a checkpoint. A refusal returns an error to the node; the durable node intent and CP `resuming` state can remain unresolved. The current dead-resume probe deliberately requires a complete accepted `ResumeResult`, so it cannot classify this earlier boundary.
 
-A node timeout, missing receipt or ordinary helper error cannot prove that no executor launched. The new path would require independently checked protected ownership evidence and fresh, narrowly scoped authority. Existing no-cold-fallback and single-use ownership rules must remain unchanged.
+A node timeout, missing receipt or ordinary helper error cannot prove that no executor launched. The implemented path requires independently checked protected ownership evidence and fresh, narrowly scoped authority. Existing no-cold-fallback and single-use ownership rules must remain unchanged.
 
 ## Agreed transaction and race fence
 
