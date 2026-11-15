@@ -11,3 +11,11 @@ Three focused PostgreSQL race tests passed in 3.959 seconds on the combined sour
 The first preliminary container run failed because `/run` was read-only and transaction-lock files could not be created. The same preliminary binary passed after adding a private `/run` tmpfs. Both logs are preserved separately from the final combined-source runs.
 
 [Raw logs, source hashes, scope and exclusions](evidence/networked-checkpoint-contracts/index.json). Actual image build, complete CLI composition, installed networked warm restore, public traffic and deny probes, failure recovery, normal cleanup, source pins and parent application preservation remain required. PR #128 stays a draft. The separate 100-cycle disk run is unchanged and has its own evidence.
+
+## Historical collection and CLI composition
+
+Revision `3c95410` composes pending PR123 source `e566486` without changing the active remote build, and adds the complete explicit network CLI wiring. Exact merge review found no blocking findings: network history validation precedes authenticated collected-disk subtraction, and both journal families remain in the forwarding verifier. PR123 itself remains draft pending the live reliability result.
+
+On this composition, affected PostgreSQL race tests passed in 3.872 seconds and 28 Python fixture/configuration tests passed. The expanded actual Linux root contract suites passed without skips; exact case counts and logs are in the evidence index. The first expanded host run failed because collection fixtures create protected files under `/root`; the same binary passed with a private mode-0700 `/root` tmpfs. This container correction is separate from the earlier `/run` setup failure.
+
+Source integration is complete for this draft path. Actual immutable guest image build and installed microVM acceptance are still pending, including packet gating, public workload continuity, recovery, normal cleanup and independent preservation checks. No live lab source was replaced.

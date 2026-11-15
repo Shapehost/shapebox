@@ -47,5 +47,42 @@
     "composed CLI workload wiring",
     "real microVM warm restore and packet-gate validation",
     "typed full cleanup and preservation"
-  ]
+  ],
+  "composition": {
+    "source_commit": "3c95410",
+    "review": "no blocking findings on exact merge and wiring",
+    "postgresql_race_seconds": 3.872,
+    "python_tests": 28,
+    "container_failure": "Expanded collection tests require private writable /root; corrected same binary with tmpfs /root passed",
+    "files": [
+      {
+        "path": "composed-container-failure.log",
+        "sha256": "863213ead27b9482858c4f9c243093e7d18ddd253b473c56285b786c15233c62",
+        "bytes": 17130
+      },
+      {
+        "path": "composed-hostruntime-linux.log",
+        "sha256": "0b28606d93a2b4a49af057015f4f48a796c07a1a2caa64d4823173cabf969d9a",
+        "bytes": 16443
+      },
+      {
+        "path": "composed-forwarding-linux.log",
+        "sha256": "b987cba8bcb9a0009c6b17fbf67cc31a0f6b62bcbebdcae952797780ae707da1",
+        "bytes": 10051
+      },
+      {
+        "path": "composed-source-manifest.json",
+        "sha256": "c9d95189ca85bc8690b0da70cfe3ee6bd8c8d89531bbe980b64ec24ed50b1880",
+        "bytes": 143303
+      }
+    ],
+    "hostruntime": {
+      "passed_cases": 104,
+      "skipped_cases": 0
+    },
+    "forwarding": {
+      "passed_cases": 54,
+      "skipped_cases": 0
+    }
+  }
 }

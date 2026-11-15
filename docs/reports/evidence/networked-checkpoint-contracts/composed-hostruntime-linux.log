@@ -1,0 +1,209 @@
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership
+=== RUN   TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel
+--- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/none (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/load (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/ownership (0.00s)
+    --- PASS: TestCheckpointLoadRequiresPausedOwnershipBeforeResume/cancel (0.00s)
+=== RUN   TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges
+=== RUN   TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/none
+=== RUN   TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/after-store
+=== RUN   TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/after-capture
+=== RUN   TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/after-backing
+--- PASS: TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges (2.39s)
+    --- PASS: TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/none (0.59s)
+    --- PASS: TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/after-store (0.66s)
+    --- PASS: TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/after-capture (0.57s)
+    --- PASS: TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges/after-backing (0.58s)
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/missing-completion
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/orphan-completion
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/foreign
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/symlink
+--- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs (0.78s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/missing-completion (0.01s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/orphan-completion (0.01s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/foreign (0.01s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/symlink (0.01s)
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/valid
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/unrelated-active
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/target-missing
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/successor-missing
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/resume-missing
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/exit-missing
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/owner-exit-missing
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/changed-successor
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/changed-local-exit
+=== RUN   TestCheckpointCollectManagerRequiresProtectedExactEdge/changed-profile
+--- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge (0.01s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/valid (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/unrelated-active (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/target-missing (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/successor-missing (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/resume-missing (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/exit-missing (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/owner-exit-missing (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/changed-successor (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/changed-local-exit (0.00s)
+    --- PASS: TestCheckpointCollectManagerRequiresProtectedExactEdge/changed-profile (0.00s)
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/valid
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/missing-intent
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/changed-intent
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/missing-store-receipt
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/runtime-reintroduced
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/capture-reintroduced
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/store-reintroduced
+=== RUN   TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/incomplete
+--- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval (0.02s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/valid (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/missing-intent (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/changed-intent (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/missing-store-receipt (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/runtime-reintroduced (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/capture-reintroduced (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/store-reintroduced (0.00s)
+    --- PASS: TestCheckpointCollectCompletedMetadataRequiresEveryRemoval/incomplete (0.00s)
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/reused_operation
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/foreign_project
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/changed_artifact
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/current_checkpoint
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/foreign_consumer
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/other_owner
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/other_generation
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/missing_payload_deletion
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/missing_backing_deletion
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/early_collection
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/wrong_target
+=== RUN   TestCheckpointCollectRequiresExactConsumedLineage/early_completion
+--- PASS: TestCheckpointCollectRequiresExactConsumedLineage (0.01s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/reused_operation (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/foreign_project (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/changed_artifact (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/current_checkpoint (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/foreign_consumer (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/other_owner (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/other_generation (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/missing_payload_deletion (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/missing_backing_deletion (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/early_collection (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/wrong_target (0.00s)
+    --- PASS: TestCheckpointCollectRequiresExactConsumedLineage/early_completion (0.00s)
+=== RUN   TestCheckpointNetworkJournalPartialPhasesAndCompletion
+=== RUN   TestCheckpointNetworkJournalPartialPhasesAndCompletion/0
+=== RUN   TestCheckpointNetworkJournalPartialPhasesAndCompletion/1
+=== RUN   TestCheckpointNetworkJournalPartialPhasesAndCompletion/2
+=== RUN   TestCheckpointNetworkJournalPartialPhasesAndCompletion/3
+--- PASS: TestCheckpointNetworkJournalPartialPhasesAndCompletion (0.00s)
+    --- PASS: TestCheckpointNetworkJournalPartialPhasesAndCompletion/0 (0.00s)
+    --- PASS: TestCheckpointNetworkJournalPartialPhasesAndCompletion/1 (0.00s)
+    --- PASS: TestCheckpointNetworkJournalPartialPhasesAndCompletion/2 (0.00s)
+    --- PASS: TestCheckpointNetworkJournalPartialPhasesAndCompletion/3 (0.00s)
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/foreign
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/ack-only
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/active-without-ack
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/wrong-request
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/wrong-ack
+=== RUN   TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/symlink
+--- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase (0.00s)
+    --- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/foreign (0.00s)
+    --- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/ack-only (0.00s)
+    --- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/active-without-ack (0.00s)
+    --- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/wrong-request (0.00s)
+    --- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/wrong-ack (0.00s)
+    --- PASS: TestCheckpointNetworkJournalRejectsForeignOrSkippedPhase/symlink (0.00s)
+=== RUN   TestCheckpointNetworkProofExactBindings
+--- PASS: TestCheckpointNetworkProofExactBindings (0.00s)
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/none
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/closed
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/request
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ack
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ifindex
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/mixed-response
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/ack-fsync
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/activate
+=== RUN   TestCheckpointNetworkAckDurabilityPrecedesActivation/proof-fsync
+--- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/none (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/closed (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/request (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ack (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/wrong-ifindex (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/mixed-response (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/ack-fsync (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/activate (0.00s)
+    --- PASS: TestCheckpointNetworkAckDurabilityPrecedesActivation/proof-fsync (0.00s)
+=== RUN   TestCheckpointNetworkFreshSlotPreferencePreservesCapacity
+--- PASS: TestCheckpointNetworkFreshSlotPreferencePreservesCapacity (0.00s)
+=== RUN   TestCheckpointNetworkReadyRequiresExactGuestIncarnation
+--- PASS: TestCheckpointNetworkReadyRequiresExactGuestIncarnation (0.00s)
+=== RUN   TestRestoreNetworkClosedActivationAndCleanup
+--- PASS: TestRestoreNetworkClosedActivationAndCleanup (0.00s)
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/route
+=== RUN   TestRestoreNetworkRefusesChangedKernelOrReceipt/policy
+--- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/receipt (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-index (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-alias (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/outer-up (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/tap-index (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/namespace (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/route (0.00s)
+    --- PASS: TestRestoreNetworkRefusesChangedKernelOrReceipt/policy (0.00s)
+=== RUN   TestRestoreNetworkInterruptedActivationRequiresCleanup
+--- PASS: TestRestoreNetworkInterruptedActivationRequiresCleanup (0.00s)
+=== RUN   TestRestoreNetworkStageCleanupAndMalformedHistory
+--- PASS: TestRestoreNetworkStageCleanupAndMalformedHistory (0.00s)
+=== RUN   TestRestoreNetworkAmbiguousOpenedGateRequiresDrain
+--- PASS: TestRestoreNetworkAmbiguousOpenedGateRequiresDrain (0.00s)
+=== RUN   TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup
+--- PASS: TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup (0.00s)
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table
+=== RUN   TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route
+--- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/changed-policy (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/foreign-forwarding (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/orphan-table (0.00s)
+    --- PASS: TestPersistentNetworkRejectsChangedOrUnownedForwarding/unknown-route (0.00s)
+=== RUN   TestPersistentNetworkUncertainClaimBlocksReuse
+--- PASS: TestPersistentNetworkUncertainClaimBlocksReuse (0.00s)
+=== RUN   TestPoolFingerprintBindsPolicyNotCounters
+--- PASS: TestPoolFingerprintBindsPolicyNotCounters (0.00s)
+=== RUN   TestPoolPolicyRetainsIsolationForEverySlot
+--- PASS: TestPoolPolicyRetainsIsolationForEverySlot (0.00s)
+=== RUN   TestPoolTransactionLockWaitsAndHonorsCancellation
+--- PASS: TestPoolTransactionLockWaitsAndHonorsCancellation (0.03s)
+=== RUN   TestPoolAmbiguousCreationNeverReleasesSlot
+--- PASS: TestPoolAmbiguousCreationNeverReleasesSlot (0.00s)
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index
+=== RUN   TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index
+--- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices (0.00s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/missing-alias (0.00s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/changed-index (0.00s)
+    --- PASS: TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices/address-index (0.00s)
+=== RUN   TestPoolGatewayMACRequiresUniqueOwnedUnicastTap
+--- PASS: TestPoolGatewayMACRequiresUniqueOwnedUnicastTap (0.00s)
+=== RUN   TestPoolSpoofMACPinsGatewayAfterFinalLinkReset
+--- PASS: TestPoolSpoofMACPinsGatewayAfterFinalLinkReset (0.00s)
+=== RUN   TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput
+--- PASS: TestPoolProbeDiagnosticsAreBoundedAndEscapeGuestOutput (0.00s)
+PASS
