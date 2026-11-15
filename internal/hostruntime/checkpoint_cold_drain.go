@@ -44,6 +44,12 @@ func verifyCheckpointColdStopped(ctx context.Context, sourceWorkspace string, r 
 // VerifyDeletedCheckpointColdHistory accounts only this new disk owner. It
 // cannot substitute for collection of the separately retained source checkpoint.
 func VerifyDeletedCheckpointColdHistory(ctx context.Context, workspace string) error {
+	if _, e := os.Lstat(filepath.Join(workspace, "checkpoint-cold-disposal", "receipt.json")); e == nil {
+		_, e = VerifyDisposedCheckpointColdHistory(ctx, workspace)
+		return e
+	} else if !os.IsNotExist(e) {
+		return e
+	}
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -51,7 +57,7 @@ func VerifyDeletedCheckpointColdHistory(ctx context.Context, workspace string) e
 		return e
 	}
 	dir := filepath.Join(workspace, "checkpoint-cold-recovery")
-	if e := checkpointCleanupInventory(workspace, "checkpoint-cold-recovery", map[string]bool{"intent.json": true, "prepared.json": true, "launch.json": true, "completed.json": true}); e != nil {
+	if e := checkpointCleanupInventory(workspace, "checkpoint-cold-recovery", coldAllocationNames()); e != nil {
 		return e
 	}
 	var c CheckpointColdRecoveryCommand
@@ -108,6 +114,23 @@ func verifyColdPreparedMetadata(workspace string, c CheckpointColdRecoveryComman
 	m := c.Abort.Command.Resume.Manifest
 	if prepared.Disks.Root.SHA256 != m.Artifacts.Root.SHA256 || prepared.Disks.Root.Bytes != m.Artifacts.Root.Bytes || prepared.Disks.Data.SHA256 != m.Artifacts.Data.SHA256 || prepared.Disks.Data.Bytes != m.Artifacts.Data.Bytes || prepared.Disks.Root.Inode == 0 || prepared.Disks.Data.Inode == 0 || prepared.Disks.Root.Device == 0 || prepared.Disks.Data.Device == 0 || (prepared.Disks.Root.Device == prepared.Disks.Data.Device && prepared.Disks.Root.Inode == prepared.Disks.Data.Inode) {
 		return ErrRecoveryRequired
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "directories.json")); err == nil {
+		plan, err := readColdAllocationMetadata(workspace, c, profile)
+		if err != nil || len(plan.Files) != 2 {
+			return ErrRecoveryRequired
+		}
+		for i, f := range plan.Files {
+			seal := prepared.Disks.Root
+			if i == 1 {
+				seal = prepared.Disks.Data
+			}
+			if seal.Device != f.Object.Device || seal.Inode != f.Object.Inode || seal.SHA256 != f.Artifact.SHA256 || seal.Bytes != f.Artifact.Bytes {
+				return ErrRecoveryRequired
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }

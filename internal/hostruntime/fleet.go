@@ -227,6 +227,16 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 			deleted[v.Owner] = true
 			continue
 		}
+		if _, err := os.Lstat(filepath.Join(f.dir, v.Owner, "checkpoint-cold-disposal", "receipt.json")); err == nil {
+			r, err := VerifyDisposedCheckpointColdHistory(f.ctx, filepath.Join(f.dir, v.Owner))
+			if err != nil || r.Command.Cold.Identity.OperationID != v.OperationID || r.ColdCommandSHA256 != v.CommandSHA256 || r.TargetProfileSHA256 != profileHash(f.publicationAbortProfile(v)) {
+				return 0, 0, fleetResources{}, ErrRecoveryRequired
+			}
+			deleted[v.Owner] = true
+			continue
+		} else if !os.IsNotExist(err) {
+			return 0, 0, fleetResources{}, err
+		}
 		m, e := f.manager(v)
 		if e != nil {
 			return 0, 0, fleetResources{}, e

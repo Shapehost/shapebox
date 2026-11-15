@@ -177,6 +177,11 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 		return z, e
 	}
 	id := c.Identity.OperationID
+	// The source fence wins even if this attempt never allocated a target alias.
+	sourceFence := filepath.Join(f.dir, c.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "persistent-checkpoints", id+".cold-disposal-intent.json")
+	if _, err := os.Lstat(sourceFence); !os.IsNotExist(err) {
+		return z, ErrRecoveryRequired
+	}
 	if entry, exists := entries[id]; exists {
 		if entry.Owner != id || entry.CommandSHA256 != c.SHA256() {
 			return z, ErrProfileConflict

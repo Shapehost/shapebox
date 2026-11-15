@@ -14,9 +14,9 @@ import (
 	"time"
 )
 
-func deadResumeFixture(t *testing.T) (*PersistentManager, CheckpointCleanupCommand, checkpointProjection) {
+func deadResumeFixture(t *testing.T, requested ...string) (*PersistentManager, CheckpointCleanupCommand, checkpointProjection) {
 	t.Helper()
-	p, s, c, put := checkpointProjectionFixture(t)
+	p, s, c, put := checkpointProjectionFixture(t, requested...)
 	// Model an accepted v5 machine command before deriving the resume hash,
 	// ownership, and every durable receipt that binds that hash.
 	c.MachineCommandSHA256 = strings.Repeat("7", 64)

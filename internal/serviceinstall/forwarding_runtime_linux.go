@@ -180,6 +180,11 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					return e
 				}
 				return filepath.SkipDir
+			case "checkpoint-cold-disposal":
+				if _, e := hostruntime.VerifyDisposedCheckpointColdHistory(ctx, filepath.Dir(path)); e != nil {
+					return e
+				}
+				return filepath.SkipDir
 			case "checkpoint-cold-recovery":
 				if e := hostruntime.VerifyDeletedCheckpointColdHistory(ctx, filepath.Dir(path)); e != nil {
 					return e
@@ -226,6 +231,16 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					return ErrRecoveryRequired
 				}
 				return nil
+			}
+			ownerPath := filepath.Join(filepath.Dir(path), route.Owner)
+			if _, e := os.Lstat(filepath.Join(ownerPath, "checkpoint-cold-disposal", "receipt.json")); e == nil {
+				result, e := hostruntime.VerifyDisposedCheckpointColdHistory(ctx, ownerPath)
+				if e != nil || route.Owner != route.OperationID || route.OperationID != result.Command.Cold.Identity.OperationID || route.CommandSHA256 != result.ColdCommandSHA256 || strings.TrimSuffix(d.Name(), ".json") != route.OperationID {
+					return ErrRecoveryRequired
+				}
+				return nil
+			} else if !os.IsNotExist(e) {
+				return e
 			}
 			terminal := filepath.Join(filepath.Dir(path), route.Owner, "persistent", route.OperationID+".stopped.json")
 			if e = rootPath(terminal, false); e != nil {
