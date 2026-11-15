@@ -1,6 +1,22 @@
 # Same-boot dead resumed-runtime recovery
 
-Status: bounded same-boot signed maintenance accepted at `a5a395a`; exact-source review/delivery pending. This capability is a narrow extension of signed checkpoint cleanup. It does not authorize resume, cold start, ordinary journal adoption, cross-boot recovery or graceful guest shutdown. The existing failed ACK fixture is evidence of the missing capability, not evidence that recovery works.
+Status: the current M5-03 increment is **in progress**, with shared contract and grant tests passing at `c3f1aae`. Installed CP/node/helper recovery and normal reservation release have not yet been qualified for this increment. Earlier signed maintenance and the later clean ACK-loss qualification are historical evidence, not substitutes for this product path.
+
+## Current product contract and acceptance
+
+The CP issues a persisted, single-use challenge bound to the complete accepted current-v5 `ResumeResult`. `CheckpointRecoveryProbe` has a strict issued-at/expiry window of at most 30 seconds and a domain-separated hash. The dedicated `linux_checkpoint_recovery_probe` grant authorizes read-only observation only. `CheckpointRecoveryProbeResult` echoes that request and binds the protected prepared/launched record hashes, observation time and classification `dead_resume_recovery_required`.
+
+The helper independently validates the complete protected graph, exact current runtime and same host boot under its lifecycle lock. It must prove the original process incarnation is gone without touching a successor that reused its PID. The probe cannot drain resources, publish exit evidence, adopt a runtime or launch anything. CP acceptance must recheck the current assignment/generation/operation and accepted resume receipt, retain all holds, fence subsequent ordinary observations, and refuse ordinary Start/Stop/Suspend/Resume. Explicit checkpoint-delete uses separately signed cleanup authority and revalidates the graph; only its exact final receipt releases reservations.
+
+The installed acceptance fixture will complete two warm resumes, verify the peer, then normally stop and delete that peer before killing the exact owned helper through a pidfd. A bounded transient systemd probe established that the installed `Requires`/`After` dependency restarts the node as well as the helper. Acceptance therefore requires exact installed unit/binary identities, one helper restart, replacement-node durable journal continuity, unchanged machine incarnation, `recovery_required`, retained holds and no fabricated graceful-stop or pre-cleanup exit receipt. It does not claim a running peer or unchanged node PID survives helper loss. Normal typed deletion, physical collection, reservation release and ownership-aware fixture teardown remain required live gates.
+
+The acceptance fixture has no unresolved file transfers. This slice does not invent release authority for outstanding transfer holds. Old-boot recovery, unresolved graceful-shutdown intents, live process identities and ambiguous or corrupt ownership remain refused. The older quarantined fixture remains untouched.
+
+Focused source validation: `go test -race ./internal/hostruntime ./internal/executiongrant -run 'TestCheckpointRecoveryProbeIdentityAndWindow|TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry' -count=1` passed (1.788s and 1.456s); `go vet ./internal/executiongrant ./internal/hostruntime` passed. These are source tests, not installed recovery evidence.
+
+## Historical signed-maintenance contract
+
+The following contract and ledger describe the earlier PR110 maintenance increment and its checkpoints in time. PR109/110 and the subsequent fresh ACK acceptance have since completed; references below to draft or pending status are historical.
 
 ## Trigger and authority
 
@@ -33,7 +49,7 @@ Only after the graph is inactive may existing checkpoint cleanup retire and phys
 
 An interrupted graceful Stop with an unresolved `persistent-shutdown` intent remains unsupported and refused. This dead-resume path must not synthesize graceful shutdown evidence or treat that intent as completed.
 
-Old-boot recovery, the unexplained prior VM hang, active-I/O checkpoint crash consistency, broader failure boundaries, idle/wake orchestration and full M5/M0–M7 remain open. The local object store is a separately verified loopback prerequisite, not off-host durability.
+At that historical checkpoint these broader gates were open. Bounded idle/wake and active-I/O acceptance have since passed; old-boot recovery, the unexplained prior VM hang, broader failure boundaries and full M5/M0–M7 remain open. The local object store is a separately verified loopback prerequisite, not off-host durability.
 
 ## Validation ledger
 
