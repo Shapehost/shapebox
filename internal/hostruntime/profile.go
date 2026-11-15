@@ -69,6 +69,20 @@ func LoadProfile(path string) (Profile, error) {
 	return p, validateProfile(context.Background(), p)
 }
 func validateProfile(ctx context.Context, p Profile) error {
+	if !validAndroidBootProfile(p) {
+		return ErrInvalid
+	}
+	if p.AndroidBoot != nil {
+		for _, item := range []struct {
+			path string
+			size int64
+		}{{p.RootFS.Path, 4 << 30}, {p.DataDisk.Path, 8 << 30}} {
+			st, e := os.Stat(item.path)
+			if e != nil || st.Size() != item.size {
+				return ErrInvalid
+			}
+		}
+	}
 	if !validPreviewPorts(p.PreviewPorts) {
 		return ErrInvalid
 	}

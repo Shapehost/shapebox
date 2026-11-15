@@ -578,3 +578,12 @@ Android adapter follow-up: final `61cc98e` received clean separate source review
 six native and six isolated Linux adapter contracts passed. Final receipts are
 linked from the runbook. Actual startup/cold reopen remains unexecuted; build,
 source validation and runtime qualification are still distinct gates.
+
+2026-11-15: [Android managed boot/resource contract](architecture/android-managed-checkpoints.md)
+adds optional exact-image-bound PSI/init semantics while preserving legacy Linux
+profile serialization and boot behavior. Full native hostruntime race passed27.017s,
+runtimeprofile race1.307s, three Python admission/binding contracts passed, Linux
+vet/vmctl build passed. Resource calculations preserve subject+peer+qualification
+and two-store overlap; no quotas or lab dimensions changed. Historical checkpoint
+collection/exec-retirement merge, actual cold qualification and typed Android
+managed two/100-cycle controller wiring remain required before runtime credit.

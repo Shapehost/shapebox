@@ -12,6 +12,7 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Profile struct {
+	AndroidBoot           *AndroidBootProfile   `json:"android_boot,omitempty"`
 	PreviewPorts          []uint16              `json:"preview_ports,omitempty"`
 	Initrd                *Artifact             `json:"initrd,omitempty"`
 	RuntimeProfile        *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
