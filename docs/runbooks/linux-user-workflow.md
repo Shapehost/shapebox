@@ -2,7 +2,11 @@
 
 This is the supported API path assembled from existing installer, enrollment,
 qualification and Linux user features. The operator CLI integration is new;
-qualification of this complete fresh-install workflow is **pending**. Earlier
+qualification of this complete fresh-install workflow is **pending**. A fresh
+installation currently provisions only the initial administrator/project owner.
+General project/member provisioning is not yet a normal product API, so independent
+non-administrator and second-project acceptance remain blocked on that separate
+implementation; SQL seeding is not an acceptable substitute. Earlier
 bounded CLI, Ubuntu persistence, desktop, terminal and file acceptance remain
 credited individually. This guide does not grant two-host scheduling, independent
 storage durability, upgrade/rollback or production readiness.
@@ -145,12 +149,15 @@ server authorization, including after a previous success. No offline response
 cache grants permission. These commands do not override admission or reservation
 checks. A denied or unavailable template must be resolved before user creation.
 
-## 4. Run the normal user workflow
+## 4. Run the initial project-owner workflow
 
-Sign in through the browser and a separate CLI profile as the intended project
-member. Use the existing authentication/membership provisioning mechanism; this
-slice does not add user invitations or project-management APIs. Do not share the
-administrator's session directory. Discover the project/template, then create:
+For a fresh default installation, use the bootstrap project owner through the
+normal browser/user APIs and a separate CLI state directory. This exercises the
+owner workflow; it does not prove non-administrator authorization or independent
+project isolation. No general project/member provisioning API exists in this
+slice. Use `USER_EMAIL` for that actual owner account below; do not manufacture
+additional identities or memberships with SQL. Keep distinct session directories
+for actual distinct accounts when membership provisioning becomes available. Discover the project/template, then create:
 
 ```bash
 user_connection=(--origin "$ORIGIN" --ca-file "$SERVER_CA_FILE" --state-dir "$USER_STATE")
@@ -199,8 +206,9 @@ prerequisite accounted for, exact node identity/qualification and normal user
 API/browser operations. Include package absence/install/version, file hash,
 initial/reconnected desktop, cold-generation persistence, session termination,
 and typed final reservation/runtime/network cleanup. Separately verify
-control-plane/node restart rediscovery and a different project's inability to
-attach or reuse tickets. Preserve every failed operation and uncertain outcome;
+control-plane/node restart rediscovery. A different project's inability to attach
+or reuse tickets requires real project/member provisioning and remains pending;
+do not record that acceptance using fabricated database memberships. Preserve every failed operation and uncertain outcome;
 repeat only with its documented stable request semantics.
 
 Local CLI/client tests do not establish these outcomes. This fresh persistent
@@ -218,3 +226,11 @@ raw ticket output, no-overwrite/symlink refusal, metadata-only lost-ticket
 handling, strict input bounds and desktop shape/hash consistency. These are local
 HTTP-contract tests and compilation, not actual PostgreSQL enrollment, installed
 node qualification or browser workflow acceptance.
+
+
+The exact code revision `7e079a4c090d10ad044dddd2794287d6d564e7d3` was reviewed
+for durable replay, current authorization, bounded input and secret-file handling
+by root and the implementing agent without blocking code findings. The review
+identified the independent-member provisioning gap above as an acceptance/scope
+boundary, not permission to seed identities. The concrete root-owned next run is
+specified in [the installed API acceptance plan](../reports/m1-linux-onboarding-acceptance-plan.md).
