@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"path"
 	"regexp"
 	"sort"
@@ -31,25 +32,27 @@ var nodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 var envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
 type Command struct {
-	RequestWindowUnix    int64     `json:"request_window_unix,omitempty"`
-	Version              int       `json:"version"`
-	ExecID               string    `json:"exec_id"`
-	ProjectID            string    `json:"project_id"`
-	MachineID            string    `json:"machine_id"`
-	AssignmentID         string    `json:"assignment_id"`
-	StartOperationID     string    `json:"start_operation_id"`
-	StartCommandSHA256   string    `json:"start_command_sha256"`
-	NodeID               string    `json:"node_id"`
-	NodeGenerationSHA256 string    `json:"node_generation_sha256"`
-	MachineGeneration    int64     `json:"machine_generation"`
-	AssignmentEpoch      int64     `json:"assignment_epoch"`
-	Argv                 []string  `json:"argv"`
-	Env                  []string  `json:"env"`
-	Cwd                  string    `json:"cwd"`
-	TimeoutMS            int       `json:"timeout_ms"`
-	MaxOutputBytes       int       `json:"max_output_bytes"`
-	IssuedAt             time.Time `json:"issued_at"`
-	ExpiresAt            time.Time `json:"expires_at"`
+	Android              *androidops.Request `json:"android,omitempty"`
+	AuthSessionID        string              `json:"auth_session_id,omitempty"`
+	RequestWindowUnix    int64               `json:"request_window_unix,omitempty"`
+	Version              int                 `json:"version"`
+	ExecID               string              `json:"exec_id"`
+	ProjectID            string              `json:"project_id"`
+	MachineID            string              `json:"machine_id"`
+	AssignmentID         string              `json:"assignment_id"`
+	StartOperationID     string              `json:"start_operation_id"`
+	StartCommandSHA256   string              `json:"start_command_sha256"`
+	NodeID               string              `json:"node_id"`
+	NodeGenerationSHA256 string              `json:"node_generation_sha256"`
+	MachineGeneration    int64               `json:"machine_generation"`
+	AssignmentEpoch      int64               `json:"assignment_epoch"`
+	Argv                 []string            `json:"argv"`
+	Env                  []string            `json:"env"`
+	Cwd                  string              `json:"cwd"`
+	TimeoutMS            int                 `json:"timeout_ms"`
+	MaxOutputBytes       int                 `json:"max_output_bytes"`
+	IssuedAt             time.Time           `json:"issued_at"`
+	ExpiresAt            time.Time           `json:"expires_at"`
 }
 
 func validText(s string, max int) bool {
@@ -59,7 +62,26 @@ func (c Command) Validate() error {
 	if c.RequestWindowUnix != 0 && (c.RequestWindowUnix < 1577836800 || c.RequestWindowUnix >= 4102444800 || c.IssuedAt.Before(time.Unix(c.RequestWindowUnix, 0).Add(-30*time.Second)) || c.IssuedAt.After(time.Unix(c.RequestWindowUnix, 0).Add(5*time.Minute))) {
 		return ErrInvalid
 	}
-	if c.Version != 1 || !idPattern.MatchString(c.ExecID) || !idPattern.MatchString(c.ProjectID) || !idPattern.MatchString(c.MachineID) || !idPattern.MatchString(c.AssignmentID) || !idPattern.MatchString(c.StartOperationID) || !hashPattern.MatchString(c.StartCommandSHA256) || !nodePattern.MatchString(c.NodeID) || !hashPattern.MatchString(c.NodeGenerationSHA256) || c.MachineGeneration < 1 || c.AssignmentEpoch < 1 || c.IssuedAt.IsZero() || !c.ExpiresAt.After(c.IssuedAt) || c.ExpiresAt.Sub(c.IssuedAt) > CommandLifetime {
+	if (c.Version != 1 && c.Version != 2) || !idPattern.MatchString(c.ExecID) || !idPattern.MatchString(c.ProjectID) || !idPattern.MatchString(c.MachineID) || !idPattern.MatchString(c.AssignmentID) || !idPattern.MatchString(c.StartOperationID) || !hashPattern.MatchString(c.StartCommandSHA256) || !nodePattern.MatchString(c.NodeID) || !hashPattern.MatchString(c.NodeGenerationSHA256) || c.MachineGeneration < 1 || c.AssignmentEpoch < 1 || c.IssuedAt.IsZero() || !c.ExpiresAt.After(c.IssuedAt) || c.ExpiresAt.Sub(c.IssuedAt) > CommandLifetime {
+		return ErrInvalid
+	}
+	if c.Version == 2 {
+		if c.Android == nil || !c.Android.Valid() || c.Android.DeviceID != c.MachineID || !idPattern.MatchString(c.AuthSessionID) || len(c.Argv) != 0 || len(c.Env) != 0 || c.Cwd != "" || c.TimeoutMS != 30000 || c.MaxOutputBytes != MaxOutputBytes {
+			return ErrInvalid
+		}
+		if c.Android.Upload != nil {
+			u := c.Android.Upload.Command
+			if u.ProjectID != c.ProjectID || u.MachineID != c.MachineID || u.AssignmentID != c.AssignmentID || u.StartOperationID != c.StartOperationID || u.StartCommandSHA256 != c.StartCommandSHA256 || u.NodeID != c.NodeID || u.NodeGenerationSHA256 != c.NodeGenerationSHA256 || u.MachineGeneration != c.MachineGeneration || u.AssignmentEpoch != c.AssignmentEpoch {
+				return ErrInvalid
+			}
+		}
+		raw, e := json.Marshal(c)
+		if e != nil || len(raw) > MaxCommandBytes {
+			return ErrInvalid
+		}
+		return nil
+	}
+	if c.Android != nil || c.AuthSessionID != "" {
 		return ErrInvalid
 	}
 	if len(c.Argv) < 1 || len(c.Argv) > 64 || len(c.Env) > 64 || c.TimeoutMS < 1 || c.TimeoutMS > 30000 || c.MaxOutputBytes < 1 || c.MaxOutputBytes > MaxOutputBytes || !validText(c.Cwd, 4096) || !path.IsAbs(c.Cwd) || !path.IsAbs(c.Argv[0]) {
@@ -150,6 +172,11 @@ func (r Result) ValidateFor(c Command) error {
 	}
 	switch r.Status {
 	case "completed":
+		if c.Android != nil && r.ExitCode != nil && *r.ExitCode == 0 && !r.TimedOut && !r.Canceled && !r.Truncated {
+			if _, e := androidops.DecodeResult(r.Stdout, *c.Android, c.ExecID); e != nil {
+				return ErrInvalid
+			}
+		}
 		if r.StartedAt.IsZero() || r.ExitCode == nil || *r.ExitCode < -1 || *r.ExitCode > 255 || r.ErrorCode != "" {
 			return ErrInvalid
 		}

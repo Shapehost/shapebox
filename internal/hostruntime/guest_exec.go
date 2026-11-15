@@ -180,6 +180,9 @@ func execExpire(dir string, in guestExecIntent) (guestexec.Result, error) {
 func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g executiongrant.Grant, public string) (guestexec.Result, error) {
 	var empty guestexec.Result
 	hash, e := c.SHA256()
+	if c.Android != nil && (m.p.AndroidBoot == nil || !validAndroidBootProfile(m.p)) {
+		return empty, ErrInvalid
+	}
 	if e != nil {
 		return empty, e
 	}
@@ -303,7 +306,13 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 	m.mu.Unlock()
 	defer func() { stop(); cancel(); close(activity.done) }()
 	uid, gid := uint32(guestexec.GuestUID), uint32(guestexec.GuestGID)
-	response, runErr := backend.Exec(run, guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: append([]string{}, c.Argv...), Env: append([]string{}, c.Env...), Cwd: c.Cwd, UID: &uid, GID: &gid, TimeoutMS: c.TimeoutMS, MaxOutputBytes: c.MaxOutputBytes}})
+	request := guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: append([]string{}, c.Argv...), Env: append([]string{}, c.Env...), Cwd: c.Cwd, UID: &uid, GID: &gid, TimeoutMS: c.TimeoutMS, MaxOutputBytes: c.MaxOutputBytes}}
+	if c.Android != nil {
+		request.Op = "android_action"
+		request.Exec = nil
+		request.AndroidAction = c.Android
+	}
+	response, runErr := backend.Exec(run, request)
 	r := guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
 	if runErr == nil && response.Version == 1 && response.ID == c.ExecID && response.Error == "" && response.Exec != nil {
 		v := response.Exec
