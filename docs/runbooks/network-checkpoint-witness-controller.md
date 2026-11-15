@@ -171,3 +171,9 @@ endpoint journal's exact `max_sequence: 200000` before starting the lab command,
 and revalidates that cap in every accepted sample. A prior100,000-cap endpoint
 fails preflight; do not mutate its bound journal. Preserve it and provision the
 new reviewed endpoint run/config with matching binary and manifest evidence.
+
+Sampler rows are explicitly capped at256 bytes before writing;403,201 rows
+therefore occupy at most103,219,456 bytes, below128 MiB. The controller retains
+both the raw stream and validated prefix, so reserve256 MiB for these two sample
+artifacts in addition to report/log space. This does not increase guest process
+memory or witness journal retention.

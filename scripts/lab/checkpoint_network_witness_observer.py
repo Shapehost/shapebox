@@ -34,7 +34,10 @@ while time.monotonic()<end:
  assert (value['lock_device'],value['lock_inode'])==identity
  assert type(value['max_sequence']) is int and value['max_sequence']==200000
  assert type(value['sequence']) is int and 0<=value['sequence']<=200000
- print(json.dumps(dict(version=1,run_id=run,max_sequence=value['max_sequence'],sequence=value['sequence'],committed_at=value['committed_at'],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),monotonic_ns=time.monotonic_ns())),flush=True)
+ assert isinstance(value['committed_at'],str) and len(value['committed_at'])<=40
+ line=json.dumps(dict(version=1,run_id=run,max_sequence=value['max_sequence'],sequence=value['sequence'],committed_at=value['committed_at'],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),monotonic_ns=time.monotonic_ns()))
+ assert len(line.encode())+1<=256
+ print(line,flush=True)
  time.sleep(.1)
 '''
 

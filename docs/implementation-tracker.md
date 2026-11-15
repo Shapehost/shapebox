@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Network reliability integration source is prepared separately from the frozen disk run: receipt-bound cumulative helper accounting, actual CLI/CP/node capacity checks, typed same-key retirement non-admission coordination, and aligned two/100-cycle observation budgets. The250 ms workload is preserved with reviewed200,000-exchange/128 MiB-per-ledger bounds and a fresh-endpoint-cap preflight. Local66 Python tests and focused Go race tests passed; isolated Linux helper retirement contract tests passed separately. Real bounded two-cycle network acceptance, subsequent100 cycles, source/binary delivery and endpoint fresh-state provisioning remain pending. See [helper retirement](helper-exec-retirement.md) and [controller runbook](runbooks/network-checkpoint-witness-controller.md).
+
 Latest reliability gate: typed cleanup, zero retained reservations and installation/account teardown are verified. Fresh frozen-source disk/RAM run `service-split-2b2e8f803323` is active; 100-cycle acceptance and normal cleanup remain unproven. Original 77/100 failure is preserved. See [the run report](reports/m5-checkpoint-io-reliability-2026-11-15.md#installation-teardown-and-new-retention-run).
 
 Disk reliability source preparation: the opt-in fixture now uses explicit expiring
