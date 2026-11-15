@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +232,43 @@ func TestPartialUploadThroughProductionBoundedStream(t *testing.T) {
 				t.Fatal("bounded adapter failed to resolve")
 			}
 		})
+	}
+}
+
+func TestInheritedStdinRemoteClosureExitsWithParentWriterOpen(t *testing.T) {
+	const childFlag = "AGENTS_WARM_FILE_STDIN_TEST_CHILD"
+	if os.Getenv(childFlag) == "1" {
+		ctx, client, peer := socketPair(t)
+		input, err := pollableControlInput(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		go func() { time.Sleep(50 * time.Millisecond); peer.CloseNow() }()
+		if err = hold(ctx, client, time.Now(), input, json.NewEncoder(os.Stdout), userclient.FileTransfer{ID: strings.Repeat("1", 32)}, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInheritedStdinRemoteClosureExitsWithParentWriterOpen$")
+	command.Env = append(os.Environ(), childFlag+"=1")
+	input, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close() // Intentionally remains open until AFTER child Wait.
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err = command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err = command.Wait(); err != nil {
+		t.Fatalf("child did not exit with parent writer open: %v: %s", err, output.String())
+	}
+	if !strings.Contains(output.String(), `"event":"stream_closed"`) {
+		t.Fatal("remote closure not reached", output.String())
 	}
 }

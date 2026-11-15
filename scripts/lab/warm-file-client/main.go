@@ -25,6 +25,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"golang.org/x/sys/unix"
 )
 
 var invalid = errors.New("warm file client failed")
@@ -213,6 +214,31 @@ func retryRelease(ctx context.Context, attempt func(context.Context) (userclient
 	}
 }
 
+// Inherited stdin may not be registered with Go's poller, unlike os.Pipe.
+// Closing that original File need not interrupt a blocked read. Own a duplicate
+// nonblocking pipe descriptor so File.Close reliably cancels and joins reads.
+func pollableControlInput(input *os.File) (*os.File, error) {
+	st, err := input.Stat()
+	if err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+		return nil, invalid
+	}
+	fd, err := unix.Dup(int(input.Fd()))
+	if err != nil {
+		return nil, invalid
+	}
+	unix.CloseOnExec(fd)
+	if err = unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, invalid
+	}
+	f := os.NewFile(uintptr(fd), "warm-file-control")
+	if f == nil {
+		unix.Close(fd)
+		return nil, invalid
+	}
+	return f, nil
+}
+
 // stdin is a private parent-owned pipe. Only these bounded control words are
 // accepted; neither credentials nor payload bytes are read from it.
 func readControls(r io.Reader, out chan<- string, done chan<- struct{}) {
@@ -327,6 +353,11 @@ func run() error {
 		}
 		return out.Encode(map[string]any{"event": "released", "transfer": t})
 	}
+	input, e := pollableControlInput(os.Stdin)
+	if e != nil {
+		return invalid
+	}
+	defer input.Close()
 	sum := sha256.Sum256(bytes.Repeat([]byte{'A'}, declaredBytes))
 	t, e := c.CreateFileTransfer(ctx, *request, *project, *machine, userclient.FileTransferInput{Action: "put", Name: *name, Size: declaredBytes, ContentSHA256: hex.EncodeToString(sum[:])})
 	if e != nil {
@@ -352,7 +383,7 @@ func run() error {
 	if e = out.Encode(map[string]any{"event": "partial_sent", "opened_at": opened.UTC(), "transfer": t, "bytes": chunkBytes, "sha256": hex.EncodeToString(chunkHash[:])}); e != nil {
 		return e
 	}
-	return hold(ctx, ws, opened, os.Stdin, out, t, *replayID, release)
+	return hold(ctx, ws, opened, input, out, t, *replayID, release)
 }
 func main() {
 	if run() != nil {
