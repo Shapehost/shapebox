@@ -2,6 +2,16 @@ package hostruntime
 
 import "context"
 
+// RecoveryInventoryRefusal identifies a validated relative inventory location.
+// It conveys no authorization and contains no journal contents.
+type RecoveryInventoryRefusal struct {
+	Reason string
+	Path   string
+}
+
+func (e *RecoveryInventoryRefusal) Error() string { return "retained inventory " + e.Reason }
+func (e *RecoveryInventoryRefusal) Unwrap() error { return ErrRecoveryRequired }
+
 // RecoveryOwnerClaim must come from the original authenticated control-plane
 // records. Inspection checks consistency; it does not authenticate these inputs.
 type RecoveryOwnerClaim struct {

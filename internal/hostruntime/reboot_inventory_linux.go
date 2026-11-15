@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -47,7 +46,7 @@ func (s *recoveryInventorySnapshot) close() {
 	}
 }
 func inventoryFailure(reason string) error {
-	return fmt.Errorf("%w: retained inventory %s", ErrRecoveryRequired, reason)
+	return &RecoveryInventoryRefusal{Reason: reason}
 }
 func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative string, device uint64) error {
 	if ctx.Err() != nil {
@@ -77,7 +76,7 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		}
 		parts := strings.Split(name, "/")
 		if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && name != "runtime-base-profile.json" {
-			return inventoryFailure("unsupported root context " + parts[0])
+			return &RecoveryInventoryRefusal{Reason: "unsupported_root_context", Path: name}
 		}
 		if len(parts) > 1 && parts[0] == "fleet" {
 			ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
@@ -89,11 +88,11 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			return inventoryFailure("network nested namespace")
 		}
 		if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
-			return inventoryFailure("unsupported family " + parts[2])
+			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
 		}
 		filefd, e := unix.Openat(fd, entry.Name(), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if e != nil {
-			return inventoryFailure("unsafe object")
+			return &RecoveryInventoryRefusal{Reason: "unsafe_object", Path: name}
 		}
 		f := os.NewFile(uintptr(filefd), name)
 		identity, st, e := ownershipObjectFD(filefd)
@@ -119,7 +118,7 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size < 0 || st.Size > recoveryInventoryBytes-s.total {
 			f.Close()
-			return inventoryFailure("unsupported object or byte bound")
+			return &RecoveryInventoryRefusal{Reason: "unsupported_object_or_byte_bound", Path: name}
 		}
 		s.total += st.Size
 		hasher := sha256.New()
