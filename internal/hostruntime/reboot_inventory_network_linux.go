@@ -26,7 +26,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			return inventoryFailure("unsupported retained network phase")
 		}
 		var claim poolClaim
-		if decode(file.raw, &claim) != nil || !claim.valid() || claim.ID != parts[0] || claim.Namespace != "ac-persistent-"+claim.ID || file.node.UID != 0 || file.node.GID != 0 || file.node.Mode != 0600 {
+		if decode(file.raw, &claim) != nil || !claim.valid() || claim.ID != parts[0] || !validPoolNamespace(claim.ID, claim.Namespace) || file.node.UID != 0 || file.node.GID != 0 || file.node.Mode != 0600 {
 			return inventoryFailure("network record identity")
 		}
 		raw, err := json.Marshal(claim)
@@ -58,6 +58,22 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 				return inventoryFailure("network allocation collision")
 			}
 			slots[intent.Slot], links[link] = true, true
+		}
+		if intent.Namespace == "ac-qualification-"+id {
+			if s.qualificationPoolClaims == nil {
+				s.qualificationPoolClaims = map[string]poolClaim{}
+			}
+			s.qualificationPoolClaims[id] = active
+			if _, ok := phases["released"]; !ok {
+				return inventoryFailure("qualification network not released")
+			}
+			if _, ok := s.qualificationReceipts[id]; !ok {
+				return inventoryFailure("qualification network receipt missing")
+			}
+			if _, ok := routes[id]; ok {
+				return inventoryFailure("qualification network tenant identity collision")
+			}
+			continue
 		}
 		route, ok := routes[id]
 		if !ok || route.NetworkMode != "restricted_ipv4_egress" {

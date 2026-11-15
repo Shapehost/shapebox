@@ -49,7 +49,7 @@ func inventoryComponent(t *testing.T, name string) RecoveryRootComponent {
 	}
 	return RecoveryRootComponent{Path: name, Identity: ObjectIdentity{uint64(st.Dev), st.Ino}, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 07777}
 }
-func inventoryFixture(t *testing.T) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
+func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("requires Linux root protected filesystem")
@@ -69,6 +69,9 @@ func inventoryFixture(t *testing.T) (RecoveryInventoryRequest, func(string, stri
 	artifact := Artifact{Path: "/images/fixture", SHA256: digest}
 	shape := runtimeprofile.Legacy()
 	profile := Profile{Initrd: &artifact, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Workspace: root, UID: 61001, GID: 61001, Firecracker: artifact, Jailer: artifact, Kernel: artifact, RootFS: artifact, DataDisk: artifact}
+	if len(restricted) > 0 {
+		profile.RestrictedNetwork = restricted[0]
+	}
 	old, _ := fixedGeneration(context.Background(), profile)
 	obj := inventoryObject(t, root)
 	old.WorkspaceDevice = obj.Device

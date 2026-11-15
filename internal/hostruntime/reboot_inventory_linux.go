@@ -29,15 +29,16 @@ type recoveryInventoryFile struct {
 	used bool
 }
 type recoveryInventorySnapshot struct {
-	root                  string
-	files                 map[string]*recoveryInventoryFile
-	dirs                  map[string]RecoveryRootComponent
-	held                  []*os.File
-	total                 int64
-	metadataBytes         int64
-	entries               int
-	edges                 []RecoveryGraphEdge
-	qualificationReceipts map[string]Receipt
+	root                    string
+	files                   map[string]*recoveryInventoryFile
+	dirs                    map[string]RecoveryRootComponent
+	held                    []*os.File
+	total                   int64
+	metadataBytes           int64
+	entries                 int
+	edges                   []RecoveryGraphEdge
+	qualificationReceipts   map[string]Receipt
+	qualificationPoolClaims map[string]poolClaim
 }
 
 func (s *recoveryInventorySnapshot) close() {
@@ -271,6 +272,9 @@ func inspectRecoveryInventory(ctx context.Context, q RecoveryInventoryRequest) (
 		}
 	}
 	// No unclassified file or empty foreign directory is silently omitted.
+	if e := snapshot.validateQualificationPool(q, routes); e != nil {
+		return empty, e
+	}
 	for name, file := range snapshot.files {
 		if !file.used {
 			return empty, inventoryFailure("unsupported record " + name)

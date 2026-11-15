@@ -118,11 +118,11 @@ func (n RecoveryGraphNode) valid() bool {
 		return false
 	}
 	switch n.Kind {
-	case "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
+	case "qualification-network", "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
 	default:
 		return false
 	}
-	if (n.Kind != "base" && n.Kind != "qualification" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
+	if (n.Kind != "base" && n.Kind != "qualification" && n.Kind != "qualification-network" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || (n.Kind == "qualification-network" && (n.OwnerOperationID != "" || !qualificationPoolRecordPath(n.Path))) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
 		return false
 	}
 	if n.Kind == "manifest" {
@@ -248,13 +248,13 @@ func (g RecoveryGraph) Valid() bool {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
 			return false
 		}
-		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || n.Kind != "network") {
+		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || (n.Kind != "network" && n.Kind != "qualification-network")) {
 			return false
 		}
-		if n.Kind == "qualification" && len(g.QualificationDirectories) != 3 {
+		if (n.Kind == "qualification" || n.Kind == "qualification-network") && len(g.QualificationDirectories) != 3 {
 			return false
 		}
-		if n.Kind == "base" || n.Kind == "qualification" {
+		if n.Kind == "base" || n.Kind == "qualification" || n.Kind == "qualification-network" {
 			paths[n.Path] = true
 			objects[n.Identity] = true
 			last = n.key()
@@ -499,6 +499,19 @@ func qualificationRecordPath(name string) bool {
 	}
 	base := path.Base(name)
 	for _, suffix := range []string{".intent.json", ".receipt.json"} {
+		if strings.HasSuffix(base, suffix) && operationPattern.MatchString(strings.TrimSuffix(base, suffix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func qualificationPoolRecordPath(name string) bool {
+	if path.Dir(name) != "persistent-network" {
+		return false
+	}
+	base := path.Base(name)
+	for _, suffix := range []string{".intent.json", ".active.json", ".released.json"} {
 		if strings.HasSuffix(base, suffix) && operationPattern.MatchString(strings.TrimSuffix(base, suffix)) {
 			return true
 		}
