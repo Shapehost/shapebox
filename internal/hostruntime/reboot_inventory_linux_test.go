@@ -333,7 +333,12 @@ func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInvent
 	targetJail := filepath.Join(root, base, "persistent-disks", resumeID, "jails/firecracker", resumeID, "root")
 	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: resumeID, PreparedSHA256: preparedHash, Process: ProcessIdentity{102, 1002}, Executable: inventoryObject(t, filepath.Join(targetJail, "firecracker")), LaunchedAt: resume.IssuedAt.Add(time.Second)}
 	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".launched.json", launch)
-	route := fleetEntry{Version: 1, Owner: owner, OperationID: resumeID, CommandSHA256: resume.SHA256(), ProfileSHA256: profileHash(q.FleetProfile), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", RuntimeProfile: q.FleetProfile.RuntimeProfile, RuntimeProfileSHA256: q.FleetProfile.RuntimeProfileSHA256, RestoreManifestSHA256: manifest.SHA256()}
+	var sourceRoute fleetEntry
+	sourceRouteRaw, e := os.ReadFile(filepath.Join(root, "fleet", owner+".json"))
+	if e != nil || decode(sourceRouteRaw, &sourceRoute) != nil {
+		t.Fatal("source route fixture")
+	}
+	route := warmResumeRoute(sourceRoute, resume)
 	inventoryJSON(t, root, "fleet/"+resumeID+".json", route)
 	os.Remove(filepath.Join(root, base, "persistent", resumeID+".intent.json"))
 	os.Remove(filepath.Join(root, base, "persistent", resumeID+".started.json"))
@@ -381,7 +386,7 @@ func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInvent
 	return q, suspended, resumed, payload
 }
 func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
-	q, suspended, _, _ := inventoryWarmFixture(t)
+	q, suspended, resumed, _ := inventoryWarmFixture(t)
 	root := q.FleetProfile.Workspace
 	base := "fleet/" + q.Owners[0].OwnerOperationID + "/"
 	manifest := suspended.Manifest
@@ -392,6 +397,26 @@ func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	}
 	if !graph.Valid() {
 		t.Fatal("invalid actual warm inventory")
+	}
+	routePath := filepath.Join(root, "fleet", resumed.Command.Identity.OperationID+".json")
+	routeRaw, e := os.ReadFile(routePath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var route fleetEntry
+	if decode(routeRaw, &route) != nil || route.RestoreManifestSHA256 != "" {
+		t.Fatal("not a production warm route")
+	}
+	route.RestoreManifestSHA256 = manifest.SHA256()
+	inventoryJSON(t, root, "fleet/"+route.OperationID+".json", route)
+	if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {
+		t.Fatal("restore-import manifest accepted on warm alias")
+	}
+	if e = os.WriteFile(routePath, routeRaw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = InspectRecoveryInventory(context.Background(), q); e != nil {
+		t.Fatal("restored production route refused", e)
 	}
 	provenancePath := filepath.Join(root, base, "checkpoint-artifacts", manifest.CheckpointID+".provenance.json")
 	provenance, e := os.ReadFile(provenancePath)

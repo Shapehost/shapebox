@@ -674,7 +674,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if command, ok := resumes[id]; ok {
 			result, done := resumed[id]
 			source, exists := suspended[command.Manifest.Source.SuspendOperationID]
-			if !done || !exists || !result.ValidFor(command) || command.ManifestSHA256 != source.Manifest.SHA256() || route.CommandSHA256 != command.SHA256() || route.RestoreManifestSHA256 != command.ManifestSHA256 {
+			if !done || !exists || !result.ValidFor(command) || command.ManifestSHA256 != source.Manifest.SHA256() || route.CommandSHA256 != command.SHA256() || route.RestoreManifestSHA256 != "" {
 				return inventoryFailure("warm route closure")
 			}
 		} else {
