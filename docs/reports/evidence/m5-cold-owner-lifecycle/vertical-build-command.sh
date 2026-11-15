@@ -1,6 +1,6 @@
 set -euo pipefail
 test "$(hostname)" = agents-cloud-m0-01
-cd /opt/agents-cloud-lab/cold-lifecycle-52fd13e4b8f7
+cd /opt/agents-cloud-lab/cold-lifecycle-6148a2032aac
 tar -xzf source.tar.gz
 python3 - <<'VERIFY'
 import json,hashlib,pathlib
@@ -9,7 +9,7 @@ assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h i
 print('verified_source_files',len(m))
 VERIFY
 export PATH=/opt/agents-cloud-lab/toolchains/go1.27.3/bin:$PATH
-export GOPATH=/opt/agents-cloud-lab/cold-lifecycle-52fd13e4b8f7/go-work
+export GOPATH=/opt/agents-cloud-lab/cold-lifecycle-6148a2032aac/go-work
 export GOMODCACHE=/opt/agents-cloud-lab/checkpoint-ownership-4873b3ae6f23/go-mod-cache
 export GOCACHE=/opt/agents-cloud-lab/checkpoint-ownership-4873b3ae6f23/go-build-cache
 export GOMAXPROCS=2 GOENV=off GOWORK=off GOTOOLCHAIN=local
@@ -18,7 +18,8 @@ python3 -m unittest discover -s scripts/lab -p 'test_cold_lifecycle_fixture.py'
 python3 -m unittest discover -s scripts/lab -p 'test_cold_disposal_fixture.py'
 python3 -m unittest discover -s scripts/lab -p 'test_prelaunch_refusal_fixture.py'
 python3 -m unittest discover -s scripts/lab -p 'test_managed_checkpoint*.py'
-go test -race ./internal/hostruntime -run '^TestColdOriginRestartUsesActualGenerationAndComposesExitHistory$' -count=1 -v
+go test -race ./internal/hostruntime -run 'TestColdRestartCheckpointShutdownProvenance|TestCollectedCheckpointGracefulShutdownDrain|TestCompletedShutdownDrainBindsBothBoots' -count=1 -v
+go test -race ./internal/serviceinstall -run 'Checkpoint|Forwarding' -count=1 -v
 go vet ./internal/hostruntime ./internal/localhelper ./internal/executiongrant ./internal/nodeclient
 install -d -m 0700 bin
 for name in control-plane node-agent vmctl; do

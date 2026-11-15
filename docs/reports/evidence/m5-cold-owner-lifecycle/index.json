@@ -1,5 +1,5 @@
 {
-  "scope": "Byte-exact source/runtime evidence, selected maintenance summaries explicitly labeled; raw trailing whitespace preserved. Independent final cleanup/parent comparison and local fixture cleanup included.",
+  "scope": "Byte-exact evidence; current command/log/source/pins are final6148a20. Previous52fd lifecycle artifacts preserved separately. Selected maintenance summaries labeled; raw trailing whitespace preserved.",
   "files": [
     {
       "path": "binary-pins.json",
@@ -167,6 +167,11 @@
       "sha256": "47fd450bc54b126c46cae64a49cfcb2550365c047541491ff25ec31ccfbb6104"
     },
     {
+      "path": "guest-exec-pid.json",
+      "bytes": 76,
+      "sha256": "9a7d617346e5151946e1bf07483e03bb45eb5d51812b9326da4a952f2b16335d"
+    },
+    {
       "path": "harness-validation.json",
       "bytes": 384,
       "sha256": "36d775ecb71e3bb91442765e76932eac876a6b534f0a6836fa026bfc0774f0b4"
@@ -222,6 +227,26 @@
       "sha256": "3c8b07023a8481ff63be8fa46be46fd2a894db92c5b43a44b4a26adb983bcfaa"
     },
     {
+      "path": "previous-lifecycle-52fd13e/binary-pins.json",
+      "bytes": 338,
+      "sha256": "057148700f4f365429b191b40dd517d72636eb42dbd2421cfd2c1f5ba168b754"
+    },
+    {
+      "path": "previous-lifecycle-52fd13e/source-manifest.json",
+      "bytes": 141554,
+      "sha256": "aa7816a8b8d9c646c40a9ce2a75fd6b5dc9908a7f01633c62d6af585fcb1986e"
+    },
+    {
+      "path": "previous-lifecycle-52fd13e/vertical-build-command.sh",
+      "bytes": 2641,
+      "sha256": "6c9f8fae26788d7fce730e9d30eb8683f99e3a3c0b735b33b5b37187735a3ed1"
+    },
+    {
+      "path": "previous-lifecycle-52fd13e/vertical-build.log",
+      "bytes": 1068,
+      "sha256": "f3ddd58915b66a64d8dc021fe6e7cb5eb8569d793d33d9a4375c24b81c0dfb06"
+    },
+    {
       "path": "runtime-result-origin.json",
       "bytes": 186,
       "sha256": "8d0c83528b69389ed397f9a1bdab3d6726b1fc9995b024700ac6f8602887f761"
@@ -248,13 +273,18 @@
     },
     {
       "path": "vertical-build-command.sh",
-      "bytes": 2641,
-      "sha256": "6c9f8fae26788d7fce730e9d30eb8683f99e3a3c0b735b33b5b37187735a3ed1"
+      "bytes": 2786,
+      "sha256": "ebd5024bac11e214927f8884fc28fb3196df6aa679a7dc723ab6ad0f1c122b77"
     },
     {
       "path": "vertical-build.log",
       "bytes": 13571,
       "sha256": "72dfcaf0c550f129ff20eef7b1f591edb4487e1758fa61e4668c748432dc287c"
+    },
+    {
+      "path": "vertical-runtime-command.sh",
+      "bytes": 1675,
+      "sha256": "c68f303ebb5f1974c3fa0406f066b025254246e6efa8772823a36279c0f39cfa"
     },
     {
       "path": "vertical-runtime-validation.log",
