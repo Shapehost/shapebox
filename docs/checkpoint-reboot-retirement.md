@@ -1,0 +1,60 @@
+# Same-node reboot retirement and retained-root recovery
+
+Status: proposed implementation contract; no product implementation or installed acceptance. This extends M5-03/M5-05 and the source plan's same-host reboot/fencing requirements. Existing quarantines, original schemas, source artifacts and reservations remain held. A reboot or installation-directory move is not a cleanup receipt.
+
+Existing [dead-resume recovery](checkpoint-cold-launch-recovery.md) and [contained recovery](checkpoint-cold-contained-recovery.md) require same-boot ownership. [Integrity recovery](checkpoint-integrity-recovery.md) addresses a different failure class. This proposal must not weaken their boot, process, cgroup or provenance checks. It initially permits retirement and explicit collection on the same authenticated node; it does not authorize restoring old RAM, cross-host failover, or silently adopting a quarantine into ordinary scheduling.
+
+## Authority and retained-root registration
+
+The control plane retains the original NodeID and authenticated node identity. A replacement installation with a different node identity cannot infer authority from the machine-id file. An operator with the project's recovery permission explicitly registers an existing retained root through a dedicated recovery-only action. Registration requires the original CP ownership records and accepted host generation, a fresh signed observation from that same node, and a privileged helper inspection of the exact root. Missing original identity requires a separate reviewed infrastructure-fencing procedure; this slice refuses it.
+
+Proposed `RecoveryRootRegistration` fields: `Version`, `RegistrationID`, `NodeID`, `ProjectID`, `OldGenerationSHA256`, full `OldGeneration`, full `CurrentGeneration`, `CurrentGenerationSHA256`, `OldProfileSHA256`, full old profile, `RootIdentity`, `InventorySHA256`, `Inventory`, `IssuedAt`, `ExpiresAt`. `RootIdentity` includes the absolute configured path and device/inode, filesystem identity, UID/GID/mode, plus device/inode identities for each opened ancestor beneath an administrator-configured recovery parent. The signed registration hash binds all fields. The current helper profile explicitly lists allowed recovery parents; a request cannot enlarge that allowlist or supply an arbitrary filesystem root. Root paths are not execution or deletion authority by themselves.
+
+Open roots and descendants without following symlinks, retain directory FDs, and recheck named/held identities before mutations. Reject foreign ownership, writable ancestors, unexpected hard links, mounts, replaced files, unbounded directory inventories and unknown record names. Quarantined installation files are a separate registered resource set, never implicitly included by prefix. The original runtime root may remain at its original location while installation files are quarantined elsewhere.
+
+Require identical authenticated NodeID, identical nonempty MachineIDHash, and distinct valid old/current BootID values. Bind current generation to a fresh local observation under the helper lock. Kernel/helper/profile changes are recorded explicitly and do not waive persistent ownership checks. A matching MachineIDHash alone is not trusted fencing: cloned identities or an uncertain original node require refusal. Registration is recovery-only and cannot yield an ordinary fleet start, resume or exec grant.
+
+## Commands, grants and receipts
+
+Proposed names below are new types, not currently supported APIs. Canonical encoding uses explicit versioned DTOs, UTC timestamps, bounded collections, deterministic ordering and domain-separated SHA-256. Do not change legacy manifest or command bytes.
+
+`RebootRetirementCommand`: `Version`, `OperationID`, `NodeID`, `ProjectID`, `MachineID`, `RegistrationSHA256`, `OldGenerationSHA256`, `CurrentGenerationSHA256`, `OldBootID`, `CurrentBootID`, `GraphSHA256`, `FenceEpoch`, `FenceSHA256`, `IssuedAt`, `ProcessStateLossAcknowledged`. The immutable CP fence record binds the machine, all owner/runtime/checkpoint operations in the graph, old generation, registration, operation and assignment epoch. Authorize only after committing that fence transaction and rejecting new execution grants for every covered lineage member. Reauthorize against the current fence and current node certificate; stale valid grants from the old boot cannot authorize current-helper execution.
+
+Dedicated signed grant scope: `linux_reboot_retirement`, bound to the complete command hash, current node generation, registration and short expiration. A different scope, root, graph, epoch, node or boot must fail before mutation. The helper owns durable local exclusion as well as CP exclusion: it locks the registered root and writes its retirement intent before granting any recovery-only mutation. No ordinary writer may open a locally fenced root.
+
+`RebootRetirementResult`: `Version`, full `Command`, `CommandSHA256`, `RegistrationSHA256`, `GraphSHA256`, `FenceSHA256`, `OldGenerationSHA256`, full observed `CurrentGeneration`, `CurrentGenerationSHA256`, `RetirementJournalSHA256`, `RetiredOperations` (sorted exact IDs and ownership-record hashes), `TerminationBasis` fixed to `authenticated_same_node_boot_transition`, `ProcessStateLost` true, `CompletedAt`. It must not assert graceful shutdown, successful cgroup.kill, original-PID death inspection, or payload removal. CP validates the full receipt against its fence and original graph before accepting it.
+
+Collection is a separate action with scope `linux_reboot_collection`. `RebootCollectionCommand` binds the retirement receipt hash, registration, exact selected resource identities and original reservation IDs, graph hash, new operation ID and current generation. `RebootCollectionResult` binds the command, per-resource prior identity/hash and durable deletion receipts, remaining graph hash, and completion time. It cannot collect a retained resource referenced by a surviving descendant, export, transfer or mapped-file pin. Source/target disk dependencies remain explicit. A planned future cold recovery would need its own execution authorization and disk-retention contract; this collection action does not imply one.
+
+## Canonical retained graph
+
+Inventory all registered fleet routes, ownership prepared/contained/launched records, start/restart/resume intents and results, suspend manifests and artifact provenance, backing pins, checkpoint collection receipts, cold recovery descendants, transfer/export holds and network phase receipts. Include incomplete operations and historical collected records needed to authenticate successors. Never reduce the graph to the latest checkpoint or the currently charged rows.
+
+Each graph node has a kind, operation/owner ID, relative path, exact raw-record SHA-256, device/inode, owner/mode/link count and size; regular payload nodes additionally bind existing publication digest/provenance where available. Edges explicitly name command-parent, manifest-parent, backing, writable-disk, mapped-memory and reservation relationships. Sort nodes by kind/owner/path and edges lexically; reject duplicate IDs/paths/edges and dangling references. Derive bounds from supported lifecycle limits before parsing; do not silently truncate. Hash the canonical graph together with root registration and old profile identity.
+
+Immutable records must match exactly. Mutable retained disks need an authenticated ownership identity and a freshly measured inventory digest, distinguished from immutable publication hashes; never invent a pre-reboot digest. Registering an observed digest alone does not establish ownership. Missing provenance remains held. Old ephemeral cgroup/network identities are recorded as old-boot facts, not compared to reused current kernel inode numbers as if they were the same resources. Reject any current conflicting resource; never remove it on a name-only match.
+
+## Journal and accounting boundaries
+
+| Durable state | Action/replay rule | Reservations |
+| --- | --- | --- |
+| CP fence committed | Deny competing execution; retain pending recovery across node/helper loss. | All held. |
+| Registration and inventory accepted | Read-only inspection; bind exact root and graph. | All held. |
+| `retirement-intent` fsynced | Revalidate current boot, registration and full graph under exclusive locks. Missing result is uncertainty, not success. | All held. |
+| `retirement-complete` fsynced | Replay exact receipt; never rewrite old lifecycle journals or manufacture stop receipts. | Helper projection may release only covered compute, preserving durable accounting provenance. CP compute remains held until result transaction. |
+| CP retirement completion | Compare-and-swap exact fence and graph; mark retired operations; record original compute release receipt once. | Release covered vCPU/RAM/overhead only. Logical machine, disk, checkpoint and transfer holds remain. |
+| `collection-intent` fsynced | Pin exact selected resources and prove no surviving reference. | Relevant storage remains held. |
+| Per-resource deletion and `collection-complete` fsynced | Follow durable collection protocol: unlink only pinned owned objects, fsync parents, retain tombstones/provenance. Resume interrupted deletion from the exact intent; unexplained absence refuses. | Storage remains held until authoritative receipt is accepted. |
+| CP collection completion | Validate full receipt and original reservation mapping in one transaction; preserve prior release receipts and reject double release. | Release only collected storage; logical-machine hold ends only after complete typed final deletion. |
+
+Atomic publication requires file fsync, rename and directory fsync. Replay after rename uncertainty completes the durability boundary before returning success. A second reboot before retirement completion invalidates the current-generation authorization; require a fresh command/fence binding the new observed boot while retaining the old incomplete journal as evidence. A completed retirement proof remains historical fact, but later collection still needs current authorization and a fresh root/graph observation. Loss of result delivery is resolved through exact typed lookup, not a second operation that bypasses the first fence.
+
+## Implementation and acceptance sequence
+
+1. Shared bounded DTOs, canonical graph/registration validation, dedicated grant scopes and immutable journal parsing. Negative fixtures include unknown records, foreign roots and incomplete ancestry.
+2. Full CP admission/authorization/completion plus node delivery, helper dispatch, CLI and recovery-only root opening. Keep ordinary `inspectRecoveryResourcesMode` boot equality unchanged. Integrate typed results into `readCheckpointProjectionBound`, fleet accounting and `CompleteCheckpointCleanup` without treating retirement as collection.
+3. Real Linux filesystem/kernel tests and PostgreSQL lifecycle races: changed boot/root/graph, conflicting current resource, stale grant, concurrent cold/cleanup action, each fsync/crash boundary, replay, second reboot and exact reservation deltas.
+4. Installed fresh isolated acceptance: preserve an original CP schema and a multi-checkpoint lineage, interrupt one operation, reboot the isolated VM, register the retained root, retire compute, explicitly collect storage, and verify zero owned debt only after final receipts. Record preservation of unrelated applications and all preexisting quarantines.
+5. Assess each existing quarantine separately against the proven contract. Do not remove its original evidence, rewrite its failed result, migrate its database rows manually, or declare normal cleanup merely because the fresh test passed.
+
+The first implementation slice is the complete retirement-only vertical through CP receipt acceptance with disk holds retained. Typed storage collection and installed end-to-end cleanup remain mandatory follow-ups before claiming old-boot recovery complete or using the feature to discharge existing quarantines. This boundary reduces implementation size without weakening the unresolved safety obligations.
