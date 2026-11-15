@@ -254,3 +254,13 @@ func TestRebootRetirementSharedRootSequentialComputeRelease(t *testing.T) {
 		t.Fatal("two compute releases preserving holds", count, e)
 	}
 }
+
+func TestRebootRegistrationRefusesUnresolvedPrivateExec(t *testing.T) {
+	s, _, ctx, _, start, input := rebootCPFixture(t)
+	if _, _, e := s.AdmitExec(ctx, "operator", execProject, start.MachineID, "unresolved", execInput()); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.RegisterRebootRoot(ctx, "admin", input); !errors.Is(e, ErrConflict) {
+		t.Fatal("pending private exec registered", e)
+	}
+}
