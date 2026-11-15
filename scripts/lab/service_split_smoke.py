@@ -1838,6 +1838,8 @@ def main():
         result['error'] = str(error)
         raise
     finally:
+        from failure_cp_summary import capture_failure
+        capture_failure(result, sql, schema, created)
         terminal_cleanup_failures = []
         if network_config is not None and network_config.get('closed_gate') is not None:
             try:

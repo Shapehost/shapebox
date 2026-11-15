@@ -1,10 +1,12 @@
 # Implementation tracker
 
+Failure diagnostics: [bounded CP failure summary](failure-cp-summary.md) preserves sanitized owned-schema state before teardown. Local checks only; no new runtime acceptance.
+
 Completed-run witness rotation source is prepared and separately reviewed: terminal owned-VMM cleanup evidence, legacy a0 receipt adapter, authenticated consumed-journal archive and fresh run/key without automatic retry or rollback. Nine isolated Linux contracts passed; no live endpoint rotation or network acceptance is claimed. Existing 5ad remains reserved for the upcoming two-cycle run. See [completed rotation](runbooks/network-endpoint-completed-rotation.md).
 
 Network reliability integration source is prepared separately from the frozen disk run: receipt-bound cumulative helper accounting, actual CLI/CP/node capacity checks, typed same-key retirement non-admission coordination, and aligned two/100-cycle observation budgets. The250 ms workload is preserved with reviewed200,000-exchange/128 MiB-per-ledger bounds and a fresh-endpoint-cap preflight. Local66 Python tests and focused Go race tests passed; isolated Linux helper retirement contract tests passed separately. Real bounded two-cycle network acceptance, subsequent100 cycles, source/binary delivery and endpoint fresh-state provisioning remain pending. See [helper retirement](helper-exec-retirement.md) and [controller runbook](runbooks/network-checkpoint-witness-controller.md).
 
-Latest reliability gate: typed cleanup, zero retained reservations and installation/account teardown are verified. Fresh frozen-source disk/RAM run `service-split-2b2e8f803323` is active; 100-cycle acceptance and normal cleanup remain unproven. Original 77/100 failure is preserved. See [the run report](reports/m5-checkpoint-io-reliability-2026-11-15.md#installation-teardown-and-new-retention-run).
+Latest reliability gate: frozen disk/RAM run `service-split-2b2e8f803323` verified all 100 writer cycles, then failed with `Peer did not delete` (`passed=false`, `cleanup_verified=true`). Fixture installation teardown is verified; final CP peer state and typed hold release were not captured before schema teardown and must not be inferred from filesystem cleanup. The original 77/100 failure remains preserved. A bounded failure-only CP summary is now prepared for future runs; it does not reconstruct the lost observation or grant acceptance. See [the run report](reports/m5-checkpoint-io-reliability-2026-11-15.md#installation-teardown-and-new-retention-run).
 
 Disk reliability source preparation: the opt-in fixture now uses explicit expiring
 exec request identities and measures permanent helper intent counts per original
@@ -165,7 +167,7 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | M3: browser/persistence | 2–3 weeks | M2 | IN_PROGRESS — helper foundation | Root integrator + swarm | PR #44 helper and PR #45 authenticated execution merged; files/PTY/desktop exit gates remain open |
 | M4: durable snapshots/forks | 2–3 weeks | M3 | IN_PROGRESS — bounded local acceptance | Root integrator + swarm | Local paired snapshots/forks and local S3 contract verified; source-unavailable second-host exit remains open |
 | M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | IN_PROGRESS | Root integrator + agents | Bounded two-cycle signed vertical and normal cleanup accepted; fault/old-boot/idle-wake gates open |
-| M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | Not started | Unassigned | Pending |
+| M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | IN_PROGRESS — managed controller source prepared; cold/2/100 acceptance and product operations open | Coordinator | Pending |
 | M7: multi-tenant beta | 4–6 weeks | M1–M6 | Not started | Unassigned | Pending |
 
 Conservative dependencies above define gate order. Bounded preparation can overlap once contracts are agreed; it must not bypass an earlier gate. Source estimates with overlap: Linux MVP 6–9 weeks, internal alpha 14–20 weeks, beta 24–32 weeks. No calendar commitment is set.
@@ -201,7 +203,7 @@ Source: §§3–5, 14–16.
 |---|---|---|
 | M1-01 | Establish Go modules/component boundaries, configuration validation, PostgreSQL migrations, durable operations and transactional outbox; distinguish desired/observed state. | IN_PROGRESS |
 | M1-02 | Implement single-use bootstrap, initial authentication/recovery, OIDC integration and project authorization foundations; document role model and secret handling. | IN_PROGRESS — bounded local recovery/self-service password change accepted; bounded OIDC/local recovery accepted; organizational-provider deployment and general account-management gates open |
-| M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | IN_PROGRESS — bounded signed archive/trust-bootstrap/fresh-service installation accepted; container/Compose and remaining deployment/upgrade gates open |
+| M1-03 | Produce signed release packaging, checksums, systemd/container installation and development Compose; embed dashboard assets and document upgrades/uninstall boundaries. | IN_PROGRESS — bounded signed archive/trust-bootstrap/fresh-service installation accepted; native ARM64 development Compose accepted; native amd64 runtime and remaining deployment/upgrade gates open |
 | M1-04 | Implement preflight/plan/apply with journaled, idempotent changes; preserve unrelated firewall/SSH/network configuration; explicit device preparation only; enforce NeedsReboot. | IN_PROGRESS |
 | M1-05 | Implement pool-scoped one-use enrollment, pinned CA trust, outbound mTLS, certificate rotation/revocation and constrained agent/helper socket with peer checks. | IN_PROGRESS |
 | M1-06 | Implement node state/inventory, heartbeats, capabilities, journal rediscovery, host overview UI and isolated readiness smoke tests. | IN_PROGRESS |
