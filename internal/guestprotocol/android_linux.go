@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"io"
 	"net"
 	"os"
@@ -23,10 +25,11 @@ import (
 var errAndroid = errors.New("Android readiness unconfirmed")
 
 type linuxAndroidBackend struct {
-	paths  func(androidContainer) error
-	screen func(context.Context) ([]byte, error)
-	run    func(context.Context, string, ...string) ([]byte, error)
-	read   func(string) ([]byte, error)
+	storage func([]byte) error
+	paths   func(androidContainer) error
+	screen  func(context.Context) ([]byte, error)
+	run     func(context.Context, string, ...string) ([]byte, error)
+	read    func(string) ([]byte, error)
 }
 
 func androidRead(path string) ([]byte, error) {
@@ -81,7 +84,7 @@ func ServeWithAndroidReadiness(ctx context.Context, l net.Listener, profilePath 
 		return errAndroid
 	}
 	support := &shutdownSupport{boot: boot, sync: syncShutdownFilesystems, poweroff: requestFirecrackerShutdown}
-	a := &androidCoordinator{boot: boot, profile: p, backend: &linuxAndroidBackend{run: networkCommand, read: androidRead, screen: androidScreen, paths: androidBackingPaths}}
+	a := &androidCoordinator{boot: boot, profile: p, backend: &linuxAndroidBackend{run: networkCommand, read: androidRead, screen: androidScreen, paths: androidBackingPaths, storage: androidruntime.VerifyStorageMounts}}
 	return serveWithAndroid(ctx, l, SweepGuestFiles, func(ctx context.Context) (ownedPTY, error) { return NewPTYManager(ctx) }, support, nil, a)
 }
 
@@ -122,6 +125,26 @@ func (b *linuxAndroidBackend) container(ctx context.Context, p AndroidProfile, q
 	}
 	return c, nil
 }
+
+// These fixed guest-kernel interfaces carry no additional persistent disk.
+// A filesystem name alone does not authorize mounting it at another target.
+func androidKernelPseudoMount(fs, source, target, root string) bool {
+	want := map[string]string{
+		"securityfs": "/sys/kernel/security", "selinuxfs": "/sys/fs/selinux",
+		"hugetlbfs": "/dev/hugepages", "debugfs": "/sys/kernel/debug",
+		"fusectl": "/sys/fs/fuse/connections", "pstore": "/sys/fs/pstore",
+		"bpf": "/sys/fs/bpf", "autofs": "/proc/sys/fs/binfmt_misc",
+	}
+	path, ok := want[fs]
+	if !ok || path != target || root != "/" {
+		return false
+	}
+	if fs == "autofs" {
+		return source == "systemd-1"
+	}
+	return source == fs
+}
+
 func androidMountCoverage(raw []byte, p AndroidProfile) error {
 	root, data := false, false
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
@@ -147,7 +170,7 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 			return errAndroid
 		}
 		if target == "/" {
-			if root || fs != "ext4" || source != p.RootDevice || f[3] != "/" || !rw {
+			if root || fs != "ext4" || (source != p.RootDevice && source != "/dev/root") || f[3] != "/" || !rw {
 				return errAndroid
 			}
 			root = true
@@ -171,6 +194,10 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 		}
 		switch fs {
 		case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup2", "devpts", "mqueue", "binder":
+		case "securityfs", "selinuxfs", "hugetlbfs", "debugfs", "fusectl", "pstore", "bpf", "autofs":
+			if !androidKernelPseudoMount(fs, source, target, f[3]) {
+				return errAndroid
+			}
 		case "nsfs":
 			if !regexp.MustCompile(`^/run/docker/netns/[0-9a-f]{12,64}$`).MatchString(target) {
 				return errAndroid
@@ -205,7 +232,10 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 	}
 	return nil
 }
-func androidStorage(c androidContainer, raw []byte, p AndroidProfile) error {
+func androidStorage(c androidContainer, raw []byte, p AndroidProfile, verify func([]byte) error) error {
+	if verify == nil || verify(raw) != nil {
+		return errAndroid
+	}
 	if androidMountCoverage(raw, p) != nil || c.GraphDriver.Name != "overlay2" || len(c.Mounts) != 1 {
 		return errAndroid
 	}
@@ -262,7 +292,7 @@ func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q A
 		return r, nil
 	}
 	raw, e := b.read("/proc/self/mountinfo")
-	if e != nil || androidStorage(c, raw, p) != nil {
+	if e != nil || androidStorage(c, raw, p, b.storage) != nil {
 		return r, nil
 	}
 	containerMounts, e := b.read("/proc/" + strconv.Itoa(c.State.Pid) + "/mountinfo")
@@ -447,6 +477,10 @@ func androidContainerMounts(raw []byte, c androidContainer, p AndroidProfile) er
 		}
 		switch fs {
 		case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup2", "devpts", "mqueue", "binder":
+		case "securityfs", "selinuxfs", "hugetlbfs", "debugfs", "fusectl", "pstore", "bpf", "autofs":
+			if !androidKernelPseudoMount(fs, f[sep+2], target, f[3]) {
+				return errAndroid
+			}
 		default:
 			return errAndroid
 		}
