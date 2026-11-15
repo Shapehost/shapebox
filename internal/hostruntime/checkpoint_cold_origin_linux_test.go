@@ -154,8 +154,12 @@ func TestColdOriginResolvesCollectedReceiptsAndRejectsDebt(t *testing.T) {
 
 func coldOriginRestartRecord(t *testing.T, p Profile, a *CheckpointColdOrigin) restartRecord {
 	t.Helper()
+	var predecessor PersistentStatus
+	if err := execRead(filepath.Join(p.Workspace, "persistent", a.ColdOperationID+".stopped.json"), &predecessor); err != nil || predecessor.StoppedAt == nil {
+		t.Fatal("stopped predecessor fixture", err)
+	}
 	spec := RestartSpec{OperationID: strings.Repeat("2", 32), CommandSHA256: strings.Repeat("3", 64), PreviousOperationID: a.ColdOperationID, PreviousCommandSHA256: a.ColdCommandSHA256, DiskOwnerOperationID: a.ColdOperationID, Generation: a.ColdGeneration + 1, ColdOrigin: a}
-	r := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: spec, ProfileSHA256: profileHash(p), RuntimeProfile: p.RuntimeProfile, RuntimeProfileSHA256: p.RuntimeProfileSHA256, Root: retainedDiskSeal{SHA256: strings.Repeat("4", 64), Bytes: 1, Device: 1, Inode: 2}, Data: retainedDiskSeal{SHA256: strings.Repeat("5", 64), Bytes: 1, Device: 1, Inode: 3}, PreparedAt: time.Now().UTC()}
+	r := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: spec, ProfileSHA256: profileHash(p), RuntimeProfile: p.RuntimeProfile, RuntimeProfileSHA256: p.RuntimeProfileSHA256, Root: retainedDiskSeal{SHA256: strings.Repeat("4", 64), Bytes: 1, Device: 1, Inode: 2}, Data: retainedDiskSeal{SHA256: strings.Repeat("5", 64), Bytes: 1, Device: 1, Inode: 3}, PreparedAt: predecessor.StoppedAt.Add(time.Second)}
 	if !r.valid() {
 		t.Fatal("restart fixture")
 	}
