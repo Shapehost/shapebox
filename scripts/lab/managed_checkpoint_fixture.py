@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -112,6 +113,17 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         values = {name: int((path / name).read_text()) for name in ('memory.current', 'memory.peak')}
         return dict(pid=pid, start_ticks=runtime['start_ticks'], cgroup_device=info.st_dev, cgroup_inode=info.st_ino, **values)
 
+    def current_backing(resumed):
+        runtime = resumed['resume_receipt']['runtime']
+        manifest = resumed['resume_command']['checkpoint_resume']['manifest']
+        jail = workspace / 'persistent-disks' / owned_id(runtime['operation_id']) / 'jails' / 'firecracker' / runtime['operation_id'] / 'root'
+        observed = {}
+        for name, artifact in (('checkpoint-memory.bin', 'memory'), ('checkpoint-state.bin', 'state')):
+            info = (jail / name).lstat()
+            check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o444 and info.st_size == manifest['artifacts'][artifact]['bytes'], 'Current immutable backing missing or changed')
+            observed[name] = dict(device=info.st_dev, inode=info.st_ino, bytes=info.st_size, mode=stat.S_IMODE(info.st_mode))
+        return observed
+
     def persist_cycles():
         if not getattr(cycle_strategy, 'collect_historical', False):
             return
@@ -131,6 +143,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     for cycle in range(cycle_strategy.cycles if cycle_strategy else 2):
         cycle_started = time.monotonic()
         progress['stage'] = 'suspend_' + str(cycle + 1)
+        persist_cycles()
         key = 'managed-suspend-' + secrets.token_hex(8)
         if cycle_strategy:
             admitted = cycle_strategy.suspend(cycle, cli, current)
@@ -140,6 +153,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         cid = owned_id(admitted['id'])
         suspended = wait(lambda: checkpoint_state(cid, 'suspended'), 'Managed suspend did not complete', seconds=300)
         suspended_at = time.monotonic()
+        progress['stage'] = 'resume_' + str(cycle + 1)
+        persist_cycles()
         receipt = suspended.get('suspend_receipt') or {}
         check(receipt.get('manifest', {}).get('source', {}).get('guest_boot_id') == before['boot_id'], 'Suspend guest identity mismatch')
         check(exited(receipt['source_exit']['runtime']), 'Source VMM remains alive after suspend')
@@ -179,11 +194,16 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             row = progress['cycles'][-1]
             row['timing_seconds'] = dict(suspend=suspended_at-cycle_started, resume=resumed_at-suspended_at, ready_and_verified=time.monotonic()-cycle_started)
             row['runtime_memory'] = runtime_memory(resumed['resume_receipt']['runtime'])
+            row['current_backing'] = current_backing(resumed)
+            row['free_bytes_before_collection'] = shutil.disk_usage(roots).free
             persist_cycles()
             if cycle > 0:
                 old_cid = progress['cycles'][-2]['checkpoint_id']
                 key = 'historical-collect-' + secrets.token_hex(8)
                 route = '/v1/projects/' + project + '/checkpoints/' + old_cid + '/collect'
+                progress['stage'] = 'collect_' + str(cycle)
+                persist_cycles()
+                collection_started = time.monotonic()
                 code, admission = request(route, {'key': key})
                 check(code == 202, 'Historical checkpoint collection admission failed')
                 code, replay = request(route, {'key': key})
@@ -191,13 +211,18 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
                 collected = wait(lambda: checkpoint_state(old_cid, 'retired'), 'Historical checkpoint collection failed', seconds=300)
                 check(collected.get('collect_receipt', {}).get('artifacts_removed') is True and collected['collect_receipt']['backing_removed'] is True, 'Historical collection lacks typed removal proof')
                 row['previous_collection'] = collected['collect_receipt']
+                row['timing_seconds']['collection'] = time.monotonic() - collection_started
                 sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + old_cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NULL) THEN RAISE EXCEPTION 'historical collection accounting differs'; END IF; END $$")
                 check(state('running')['generation'] == current['generation'], 'Collection changed current runtime generation')
                 check(runtime_memory(resumed['resume_receipt']['runtime'])['pid'] == row['runtime_memory']['pid'], 'Collection changed current runtime')
+            row['free_bytes_after_collection'] = shutil.disk_usage(roots).free
+            check(current_backing(resumed) == row['current_backing'], 'Collection changed current immutable backing')
+            progress['stage'] = 'cycle_verified'
             persist_cycles()
     if ack_loss is not None:
         ack_loss.verify_restart_count()
     progress['stage'] = 'stop_and_checkpoint_delete'
+    persist_cycles()
     if dead_resume is not None:
         peer_unchanged()
         check(request(endpoint+'/'+peer_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Peer stop before helper loss failed')
@@ -231,3 +256,4 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'managed checkpoint fixture retains reservations'; END IF; END $$")
     if dead_resume is not None:dead_resume['progress'].update(completed=True,normal_typed_cleanup=True,cleanup_receipt=deleted['cleanup_receipt'])
     progress.update(completed=True, stage='complete', same_ram_process_two_resumes=len(progress['cycles'])>=2, same_ram_process_all_resumes=True, source_and_successor_exited=True, peer_preserved=True, artifacts_removed=True, reservations_released=True, cleanup_receipt=deleted['cleanup_receipt'], lost_ack_injected=ack_loss is not None)
+    persist_cycles()
