@@ -19,9 +19,9 @@ import (
 	"time"
 )
 
-func coldLaunchedFixture(t *testing.T) (*PersistentFleet, CheckpointColdLaunchRecoveryCommand, Profile, PersistentOwnership, LaunchedOwnership) {
+func coldLaunchedFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdLaunchRecoveryCommand, Profile, PersistentOwnership, LaunchedOwnership) {
 	t.Helper()
-	f, d, p := coldAllocatedFixture(t)
+	f, d, p := coldAllocatedFixture(t, runtimeIdentity...)
 	c := CheckpointColdLaunchRecoveryCommand{Version: 1, OperationID: strings.Repeat("6", 32), Cold: d.Cold, IssuedAt: time.Now().UTC(), TargetDataLossAcknowledged: true}
 	allocation, e := readColdAllocationMetadata(p.Workspace, c.Cold, profileHash(p))
 	if e != nil {

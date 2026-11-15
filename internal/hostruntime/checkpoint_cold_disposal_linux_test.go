@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-func coldAllocatedFixture(t *testing.T) (*PersistentFleet, CheckpointColdDisposalCommand, Profile) {
+func coldAllocatedFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdDisposalCommand, Profile) {
 	t.Helper()
-	f, c := coldDisposalFleetFixture(t)
+	f, c := coldDisposalFleetFixture(t, runtimeIdentity...)
 	cold := c.Cold
 	shape := cold.Abort.Command.Resume.Manifest.Resources
 	v := fleetEntry{Version: 1, OperationID: cold.Identity.OperationID, Owner: cold.Identity.OperationID, CommandSHA256: cold.SHA256(), ProfileSHA256: profileHash(f.p), RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), RuntimeUID: 61002, RuntimeGID: 61002, NetworkMode: "isolated_no_nic"}

@@ -25,7 +25,7 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 	}
 	var dir string
 	var e error
-	if len(requested) == 1 {
+	if len(requested) >= 1 {
 		dir = requested[0]
 		e = os.Mkdir(dir, 0700)
 	} else {
@@ -53,6 +53,11 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 	}
 
 	p := Profile{Workspace: dir, RuntimeProfile: &c.Resources, RuntimeProfileSHA256: c.Resources.SHA256()}
+	if len(requested) == 2 && requested[1] == "fleet-runtime-identity" {
+		p.UID = 61001
+		p.GID = 61001
+		p.PersistentNetworkMode = "isolated_no_nic"
+	}
 	c.Source.ProfileSHA256 = profileHash(p)
 	manifest.Source = c.ManifestSource()
 	resume.Manifest = manifest

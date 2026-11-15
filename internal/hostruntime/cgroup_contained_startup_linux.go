@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,15 +22,22 @@ func retainedContainedStartup(ctx context.Context, p Profile, limits FleetLimits
 	f := &PersistentFleet{p: p, limits: limits, dir: filepath.Join(p.Workspace, "fleet")}
 	return retainedContainedStartupFleet(ctx, f, id, leafFD)
 }
-func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id string, leafFD int) error {
+func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id string, leafFD int) (resultErr error) {
 	if !operationPattern.MatchString(id) {
 		return ErrRecoveryRequired
 	}
+	stage := "fleet-lock"
+	defer func() {
+		if resultErr != nil {
+			resultErr = fmt.Errorf("contained startup %s: %w", stage, resultErr)
+		}
+	}()
 	lock, e := persistentLock(f.dir)
 	if e != nil {
 		return e
 	}
 	defer lock.Close()
+	stage = "fleet-inventory"
 	entries, e := f.entries()
 	if e != nil {
 		return e
@@ -39,11 +47,13 @@ func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id s
 		return ErrRecoveryRequired
 	}
 	targetProfile := f.publicationAbortProfile(target)
+	stage = "target-lock"
 	targetLock, e := persistentLock(targetProfile.Workspace)
 	if e != nil {
 		return e
 	}
 	defer targetLock.Close()
+	stage = "cold-intent"
 	var cold CheckpointColdRecoveryCommand
 	raw, e := readCheckpointCleanupFile(filepath.Join(targetProfile.Workspace, "checkpoint-cold-recovery", "intent.json"))
 	if e != nil || decode(raw, &cold) != nil || !cold.Valid() || cold.Identity.OperationID != id || cold.SHA256() != target.CommandSHA256 {
@@ -55,18 +65,22 @@ func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id s
 		return ErrRecoveryRequired
 	}
 	sourceProfile := f.publicationAbortProfile(entry)
+	stage = "source-lock"
 	sourceLock, e := persistentLock(sourceProfile.Workspace)
 	if e != nil {
 		return e
 	}
 	defer sourceLock.Close()
+	stage = "source-projection"
 	graph, e := readCheckpointProjection(ctx, sourceProfile)
 	if e != nil {
 		return e
 	}
+	stage = "source-binding"
 	if snapshotHash(graph.aborted[cold.Abort.Command.Resume.Identity.OperationID]) != snapshotHash(cold.Abort) || graph.coldClaims[cold.Abort.Command.Resume.Identity.OperationID].SHA256() != cold.SHA256() || len(graph.coldCompleted) != 0 || len(graph.coldDisposals) != 0 || len(graph.coldLaunchRecoveries) != 0 || len(graph.coldContainedRecovered) != 0 {
 		return ErrRecoveryRequired
 	}
+	stage = "target-ownership"
 	prepared, att, e := coldContainedOwnership(targetProfile, cold)
 	if e != nil {
 		return e
@@ -74,9 +88,11 @@ func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id s
 	if !att.ValidFor(prepared) || prepared.BootID != cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID {
 		return ErrRecoveryRequired
 	}
+	stage = "helper-death"
 	if e = verifyContainedHelperDead(prepared); e != nil {
 		return e
 	}
+	stage = "leaf-identity"
 	return containedLeaf(leafFD, prepared.Cgroup)
 }
 

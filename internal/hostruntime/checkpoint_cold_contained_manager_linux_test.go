@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-func coldContainedFixture(t *testing.T) (*PersistentFleet, CheckpointColdContainedRecoveryCommand, Profile, PersistentOwnership, PersistentContainment) {
+func coldContainedFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdContainedRecoveryCommand, Profile, PersistentOwnership, PersistentContainment) {
 	t.Helper()
-	f, old, p, prepared, _ := coldLaunchedFixture(t)
+	f, old, p, prepared, _ := coldLaunchedFixture(t, runtimeIdentity...)
 	id := old.Cold.Identity.OperationID
 	if e := os.Remove(filepath.Join(p.Workspace, "persistent-ownership", id+".launched.json")); e != nil {
 		t.Fatal(e)

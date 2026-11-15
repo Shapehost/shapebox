@@ -19,7 +19,15 @@ func TestContainedStartupRetainsOnlyAuthenticatedLiveLeaf(t *testing.T) {
 	if os.Geteuid() != 0 || !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
 		t.Fatal("root and absolute parent required")
 	}
-	f, c, p, prepared, att := coldContainedFixture(t)
+	f, c, p, prepared, att := coldContainedFixture(t, true)
+	entries, err := f.entries()
+	if err != nil {
+		t.Fatal("fixture routes", err)
+	}
+	sourceProfile := f.publicationAbortProfile(entries[c.Cold.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID])
+	if profileHash(sourceProfile) != c.Cold.Abort.Command.Resume.Manifest.Source.ProfileSHA256 {
+		t.Fatal("fixture source profile does not match reconstructed fleet owner")
+	}
 	for _, m := range f.managers {
 		m.releaseLock()
 	}
