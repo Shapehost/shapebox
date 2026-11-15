@@ -6,7 +6,7 @@ Status: **implementation and validation in progress**. Draft PR114 covers a sign
 
 Shared DTO and grant scope `c3f1aae` passed focused native race tests: hostruntime 1.788s and executiongrant 1.456s. `go vet ./internal/executiongrant ./internal/hostruntime` passed. Node integration review found no blocking contract issue. These tests bind the complete resume receipt, challenge window, result record hashes and scope separation; they do not establish actual process death.
 
-The first actual PostgreSQL selector `^TestCheckpointRecovery` failed in 1.810s, without skips. `AuthorityHoldsAndCleanup` rejected an ordinary report with `ErrConflict`; `ExpiredChallengeRefresh` rejected refresh with `ErrConflict`. Investigation is pending; later passes must not erase this attempt.
+The first actual PostgreSQL selector `^TestCheckpointRecovery` failed in 1.810s, without skips. `AuthorityHoldsAndCleanup` rejected an ordinary report with `ErrConflict`; `ExpiredChallengeRefresh` rejected refresh with `ErrConflict`. The corrected four-test PostgreSQL recovery selector subsequently passed in 4.050s. Expanded checkpoint/idle/migration validation is pending; the initial failure remains part of this ledger.
 
 Pre-freeze review identified read-only side effects from shared lock creation and manager/sweeper accounting. The implementation is being tightened to use existing protected locks and observation-only activity bookkeeping. Final reviewed revision and affected test results remain pending.
 
@@ -16,6 +16,6 @@ A bounded transient systemd probe confirmed that helper SIGKILL also replaces th
 
 The node must obtain dedicated authority and the helper must prove exact same-boot death without publishing an exit or graceful-stop receipt. Ordinary lifecycle actions must refuse while CP exposes `recovery_required`. Explicit checkpoint deletion must then produce exact typed collection evidence, remove owned backing, release reservations through normal CP completion and pass normal fixture/network teardown.
 
-Completed checkpoint delivery records may be compacted after CP acknowledgment; acceptance must use durable incorporated assignment command/receipt evidence rather than requiring a compactable completed phase file to persist. Recovery selection must also prevent an obsolete failed assignment from starving the current candidate.
+Completed checkpoint delivery records may be compacted after CP acknowledgment. Harness `92b0271` instead verifies the full durable incorporated v5 command and exact `assignment_received` receipt before and after dependency restart; five focused tests passed in 0.016s and source review found no remaining harness blocker. Recovery selection is being changed to an independently rotating candidate so an obsolete failed assignment cannot monopolize the probe budget.
 
 No running-peer preservation across helper loss, old-boot recovery, outstanding file-transfer release, public deployment or full M5 completion is claimed. The older quarantined fixture remains untouched.
