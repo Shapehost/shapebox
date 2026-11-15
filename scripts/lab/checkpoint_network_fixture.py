@@ -94,7 +94,13 @@ def validate_network_restore(source, receipt):
           request.get('generation') == source['network']['rebind_sequence'] + 1 and
           request.get('guest_boot_id') == source['source']['guest_boot_id'] and
           request.get('agent_epoch') == source['network']['agent_epoch'] and
-          config.get('slot') != request['source_config']['slot'], 'Restore did not bind a fresh network slot')
+          type(config.get('slot')) is int and 1 <= config['slot'] <= 32 and
+          config['slot'] != request['source_config']['slot'] and
+          config.get('guest_cidr') == f"10.252.0.{config['slot'] * 4 + 2}/30" and
+          config.get('gateway') == f"10.252.0.{config['slot'] * 4 + 1}" and
+          config.get('mac') == f"06:00:fc:00:{config['slot']:02x}:02" and
+          config.get('gateway_mac') != request['source_config']['gateway_mac'],
+          'Restore did not bind a changed network slot and gateway MAC')
     check(request.get('claim_sha256') == stage.get('claim_sha256') and
           all((stage.get('config') or {}).get(k) == config.get(k) for k in ('guest_cidr', 'gateway', 'mac')) and
           stage.get('gateway_mac') == config.get('gateway_mac') and

@@ -64,6 +64,7 @@ class NetworkFixtureTests(unittest.TestCase):
         self.assertEqual(validate_network_restore(source, receipt), proof)
         for change in (lambda p: p['request'].update(generation=2),
                        lambda p: p['request']['target_config'].update(slot=1),
+                       lambda p: p['request']['target_config'].update(gateway_mac=old['gateway_mac']),
                        lambda p: p['stage'].update(gateway_mac='02:ff:ff:ff:ff:ff'),
                        lambda p: p['activation'].update(stage={}),
                        lambda p: p['acknowledgement']['observed'].update(ifindex=3),
