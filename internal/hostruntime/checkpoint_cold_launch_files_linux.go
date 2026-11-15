@@ -100,7 +100,7 @@ func coldLaunchInventory(fd int, prefix, id string, out *[]coldLaunchRemovalEntr
 	}
 	return nil
 }
-func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecoveryCommand, p PersistentOwnership, l LaunchedOwnership) bool {
+func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecoveryCommand, p PersistentOwnership, l LaunchedOwnership, creatorGID uint32) bool {
 	hash, e := p.SHA256()
 	if e != nil || l.Validate(p) != nil || plan.Version != 1 || plan.CommandSHA256 != c.SHA256() || plan.PreparedSHA256 != hash || len(plan.Entries) < 1 || len(plan.Entries) > 128 {
 		return false
@@ -114,7 +114,7 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 		}
 		seen[x.Path] = true
 		if i == 0 {
-			if x.SHA256 != "" || x.Path != "" || x.Object != p.Work || kind != unix.S_IFDIR || x.UID != 0 || x.GID != uint32(os.Getegid()) || x.Mode&0777 != 0700 {
+			if x.SHA256 != "" || x.Path != "" || x.Object != p.Work || kind != unix.S_IFDIR || x.UID != 0 || x.GID != creatorGID || x.Mode&0777 != 0700 {
 				return false
 			}
 			continue
@@ -137,7 +137,7 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 		} else if x.SHA256 != "" {
 			return false
 		}
-		if !fixedBinary && !((x.UID == 0 && x.GID == uint32(os.Getegid())) || (x.UID == p.RuntimeUID && x.GID == p.RuntimeGID)) {
+		if !fixedBinary && !((x.UID == 0 && x.GID == creatorGID) || (x.UID == p.RuntimeUID && x.GID == p.RuntimeGID)) {
 			return false
 		}
 		if x.Mode&07000 != 0 || (kind == unix.S_IFDIR || kind == unix.S_IFREG) && x.Mode&0022 != 0 {
@@ -162,6 +162,10 @@ func coldLaunchPlanValid(plan coldLaunchRemovalPlan, c CheckpointColdLaunchRecov
 // A durable, fully validated plan permits only disappearance on replay. Every
 // surviving inode and every directory prefix is checked again before unlink.
 func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunchRecoveryCommand, prepared PersistentOwnership) error {
+	creatorGID, groupErr := coldLaunchCreatorGID(p.Workspace, c.Cold, prepared.ProfileSHA256)
+	if groupErr != nil {
+		return groupErr
+	}
 	launched, err := readPersistentLaunched(p.Workspace, c.Cold.Identity.OperationID)
 	if err != nil {
 		return err
@@ -173,7 +177,7 @@ func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunc
 	if e != nil && !os.IsNotExist(e) {
 		return e
 	}
-	if replay && (decode(raw, &plan) != nil || !coldLaunchPlanValid(plan, c, prepared, launched)) {
+	if replay && (decode(raw, &plan) != nil || !coldLaunchPlanValid(plan, c, prepared, launched, creatorGID)) {
 		return ErrRecoveryRequired
 	}
 	parent, e := openOwnershipPath(filepath.Join(p.Workspace, "persistent-disks"), unix.O_RDONLY|unix.O_DIRECTORY)
@@ -197,7 +201,7 @@ func removeColdLaunchFiles(ctx context.Context, p Profile, c CheckpointColdLaunc
 	if !replay {
 		hash, _ := prepared.SHA256()
 		plan = coldLaunchRemovalPlan{1, c.SHA256(), hash, actual}
-		if !coldLaunchPlanValid(plan, c, prepared, launched) {
+		if !coldLaunchPlanValid(plan, c, prepared, launched, creatorGID) {
 			return ErrRecoveryRequired
 		}
 		if e = ctx.Err(); e != nil {
@@ -290,19 +294,27 @@ func verifyColdLaunchDead(p PersistentOwnership, l LaunchedOwnership) error {
 }
 
 func verifyColdLaunchRemovalMetadata(workspace string, c CheckpointColdLaunchRecoveryCommand, p PersistentOwnership) error {
+	creatorGID, groupErr := coldLaunchCreatorGID(workspace, c.Cold, p.ProfileSHA256)
+	if groupErr != nil {
+		return groupErr
+	}
 	launched, err := readPersistentLaunched(workspace, c.Cold.Identity.OperationID)
 	if err != nil {
 		return err
 	}
 	raw, e := readCheckpointCleanupFile(filepath.Join(workspace, "checkpoint-cold-launch-recovery", "plan.json"))
 	var plan coldLaunchRemovalPlan
-	if e != nil || decode(raw, &plan) != nil || !coldLaunchPlanValid(plan, c, p, launched) {
+	if e != nil || decode(raw, &plan) != nil || !coldLaunchPlanValid(plan, c, p, launched, creatorGID) {
 		return ErrRecoveryRequired
 	}
 	return nil
 }
 
 func inspectColdLaunchFiles(p Profile, c CheckpointColdLaunchRecoveryCommand, prepared PersistentOwnership) error {
+	creatorGID, groupErr := coldLaunchCreatorGID(p.Workspace, c.Cold, prepared.ProfileSHA256)
+	if groupErr != nil {
+		return groupErr
+	}
 	launched, err := readPersistentLaunched(p.Workspace, c.Cold.Identity.OperationID)
 	if err != nil {
 		return err
@@ -317,7 +329,7 @@ func inspectColdLaunchFiles(p Profile, c CheckpointColdLaunchRecoveryCommand, pr
 		return e
 	}
 	hash, _ := prepared.SHA256()
-	if !coldLaunchPlanValid(coldLaunchRemovalPlan{1, c.SHA256(), hash, entries}, c, prepared, launched) {
+	if !coldLaunchPlanValid(coldLaunchRemovalPlan{1, c.SHA256(), hash, entries}, c, prepared, launched, creatorGID) {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -348,4 +360,17 @@ func coldLaunchBinaryDigest(parent int, name string, expected coldLaunchRemovalE
 		return "", ErrRecoveryRequired
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Allocation records describe the creating helper, not the caller performing
+// later verification. Both disk receipts must agree on the exact root group.
+func coldLaunchCreatorGID(workspace string, c CheckpointColdRecoveryCommand, profile string) (uint32, error) {
+	allocation, e := readColdAllocationMetadata(workspace, c, profile)
+	if e != nil {
+		return 0, e
+	}
+	if len(allocation.Files) != 2 || allocation.Files[0].UID != 0 || allocation.Files[1].UID != 0 || allocation.Files[0].GID != allocation.Files[1].GID {
+		return 0, ErrRecoveryRequired
+	}
+	return allocation.Files[0].GID, nil
 }

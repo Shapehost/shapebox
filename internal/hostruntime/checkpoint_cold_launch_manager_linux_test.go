@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"golang.org/x/sys/unix"
 	"io"
@@ -415,6 +416,36 @@ func TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup(t *testing.T)
 			if kind == "valid" {
 				if e != nil {
 					t.Fatal(e)
+				}
+				if e = syscall.Setgid(0); e != nil {
+					t.Fatal(e)
+				}
+				defer syscall.Setgid(61002)
+				if _, e = VerifyRecoveredCheckpointColdLaunchHistory(context.Background(), p.Workspace); e != nil {
+					t.Fatal("root CLI group verifier", e)
+				}
+				dir := filepath.Join(p.Workspace, "checkpoint-cold-recovery")
+				for _, name := range []string{"root.ext4.create.json", "root.ext4.created.json", "data.ext4.create.json", "data.ext4.created.json"} {
+					path := filepath.Join(dir, name)
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var record checkpointColdFileAllocation
+					if json.Unmarshal(raw, &record) != nil {
+						t.Fatal("allocation fixture")
+					}
+					record.GID = 65000
+					raw, err = json.Marshal(record)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = os.WriteFile(path, raw, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, e = VerifyRecoveredCheckpointColdLaunchHistory(context.Background(), p.Workspace); e == nil {
+					t.Fatal("changed creator group accepted")
 				}
 			} else {
 				if e == nil || snapshotHash(before) != snapshotHash(probeTree(t, p.Workspace)) {
