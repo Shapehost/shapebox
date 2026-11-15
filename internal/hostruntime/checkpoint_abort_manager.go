@@ -12,7 +12,7 @@ import (
 
 // checkpointPreclaimProof is deliberately stronger than absence of a receipt:
 // the complete protected graph must still own an intact, unclaimed checkpoint.
-func checkpointPreclaimProof(ctx context.Context, p Profile, c ResumeCommand, g checkpointProjection) (SuspendResult, error) {
+func checkpointPreclaimProof(ctx context.Context, p Profile, c ResumeCommand, g checkpointProjection, integrity *checkpoint.DiskRecoveryEvidence) (SuspendResult, error) {
 	var zero SuspendResult
 	if !c.Valid() || c.ProfileSHA256 != profileHash(p) {
 		return zero, ErrRecoveryRequired
@@ -62,7 +62,16 @@ func checkpointPreclaimProof(ctx context.Context, p Profile, c ResumeCommand, g 
 		return zero, err
 	}
 	defer store.Close()
-	if _, err = store.Verify(ctx, c.Manifest.CheckpointID, c.ManifestSHA256); err != nil {
+	if integrity == nil {
+		_, err = store.Verify(ctx, c.Manifest.CheckpointID, c.ManifestSHA256)
+	} else {
+		var verified checkpoint.Ownership
+		verified, err = store.OwnershipDiskRecovery(ctx, c.Manifest.CheckpointID, c.ManifestSHA256, *integrity)
+		if err == nil && (verified.Phase != "source_exited" || verified.Revision != 1 || verified.Resume != nil || verified.SourceExit == nil || *verified.SourceExit != s.SourceExit) {
+			err = ErrRecoveryRequired
+		}
+	}
+	if err != nil {
 		return zero, err
 	}
 	return s, ctx.Err()
@@ -108,7 +117,19 @@ func (m *PersistentManager) probeCheckpointResumeRefusal(ctx context.Context, q 
 	if m.session != nil && m.active.OperationID != q.Resume.Manifest.Source.StartOperationID {
 		return z, ErrRecoveryRequired
 	}
-	s, err := checkpointPreclaimProof(ctx, m.p, q.Resume, g)
+	// Inspection cannot authorize a claim. If strict disk recovery inspection
+	// fails, the ordinary full verification below must still succeed.
+	var integrity *checkpoint.DiskRecoveryEvidence
+	store, inspectErr := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if inspectErr != nil {
+		return z, inspectErr
+	}
+	_, evidence, inspectErr := store.InspectDiskRecovery(ctx, q.Resume.Manifest.CheckpointID, q.Resume.ManifestSHA256)
+	store.Close()
+	if inspectErr == nil {
+		integrity = &evidence
+	}
+	s, err := checkpointPreclaimProof(ctx, m.p, q.Resume, g, integrity)
 	if err != nil {
 		return z, err
 	}
@@ -116,7 +137,10 @@ func (m *PersistentManager) probeCheckpointResumeRefusal(ctx context.Context, q 
 	if err != nil {
 		return z, err
 	}
-	z = CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: current, SourceExit: s.SourceExit, OwnershipRevision: 1, ObservedAt: time.Now().UTC(), Classification: "incompatible_preclaim"}
+	z = CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: current, SourceExit: s.SourceExit, OwnershipRevision: 1, ObservedAt: time.Now().UTC(), Classification: "incompatible_preclaim", Integrity: integrity}
+	if integrity != nil {
+		z.Classification = CheckpointIntegrityRefusalClassification
+	}
 	if ctx.Err() != nil || !z.ValidFor(q) || !q.ValidAt(time.Now().UTC()) {
 		return CheckpointResumeRefusalResult{}, ErrRecoveryRequired
 	}
@@ -172,7 +196,7 @@ func (m *PersistentManager) abortCheckpoint(ctx context.Context, c CheckpointAbo
 	if m.session != nil && m.active.OperationID != c.Resume.Manifest.Source.StartOperationID {
 		return z, ErrRecoveryRequired
 	}
-	s, err := checkpointPreclaimProof(ctx, m.p, c.Resume, g)
+	s, err := checkpointPreclaimProof(ctx, m.p, c.Resume, g, c.Refusal.Integrity)
 	if err != nil {
 		return z, err
 	}

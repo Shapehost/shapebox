@@ -316,13 +316,24 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	// debt remains until this final receipt, irrespective of collector progress.
 	for _, pin := range c.Checkpoints {
 		s := byID[pin.CheckpointID]
-		if _, e = store.Retire(ctx, pin.CheckpointID, pin.ManifestSHA256); e != nil {
+		integrity := checkpointCleanupIntegrity(c, pin)
+		if integrity != nil {
+			_, e = store.RetireDamaged(ctx, pin.CheckpointID, pin.ManifestSHA256, *integrity)
+		} else {
+			_, e = store.Retire(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		}
+		if e != nil {
 			_, owner, readErr := store.ReadOwnershipMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
 			if readErr != nil || owner.Phase != "retired" {
 				return z, errors.Join(e, readErr)
 			}
 		}
-		if _, e = store.Collect(ctx, pin.CheckpointID, pin.ManifestSHA256); e != nil {
+		if integrity != nil {
+			_, e = store.CollectDamaged(ctx, pin.CheckpointID, pin.ManifestSHA256, *integrity)
+		} else {
+			_, e = store.Collect(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		}
+		if e != nil {
 			return z, e
 		}
 		if e = checkpointRemoveCapture(ctx, m.p, s.Manifest); e != nil {
@@ -341,7 +352,7 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	}
 	for _, pin := range c.Checkpoints {
 		receipt, done, err := store.ReadCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
-		if err != nil || !done || !receipt.Valid() {
+		if err != nil || !done || !receipt.Valid() || !checkpointCollectionIntegrityMatches(c, pin, receipt) {
 			return z, ErrRecoveryRequired
 		}
 	}

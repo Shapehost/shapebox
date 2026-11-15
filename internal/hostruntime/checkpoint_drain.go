@@ -67,7 +67,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	var first checkpoint.Manifest
 	for _, pin := range intent.Checkpoints {
 		receipt, done, e := store.ReadCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
-		if e != nil || !done || !receipt.Valid() {
+		if e != nil || !done || !receipt.Valid() || !checkpointCollectionIntegrityMatches(intent, pin, receipt) {
 			return z, fmt.Errorf("checkpoint collection proof: %w", ErrRecoveryRequired)
 		}
 		if first.CheckpointID == "" {
@@ -147,6 +147,13 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	}
 	storeNames := map[string]bool{}
 	for _, pin := range intent.Checkpoints {
+		published, e := store.ReadPublicationMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		if e != nil {
+			return z, e
+		}
+		if published {
+			storeNames[pin.CheckpointID+".provenance.json"] = true
+		}
 		for _, suffix := range []string{".ownership.json", ".collection-intent.json", ".collected.json"} {
 			storeNames[pin.CheckpointID+suffix] = true
 		}

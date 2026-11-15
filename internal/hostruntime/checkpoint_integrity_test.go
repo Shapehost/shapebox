@@ -103,3 +103,31 @@ func TestCheckpointIntegrityRefusalAbortAndFreshRevalidation(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointIntegrityRefusesDiskDamageAndLegacyAdoption(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "disk-damage", true: "legacy-no-provenance"}[legacy], func(t *testing.T) {
+			var m *PersistentManager
+			var c CheckpointAbortCommand
+			if legacy {
+				m, c = prelaunchManagerFixture(t)
+			} else {
+				m, c = integrityManagerFixture(t)
+			}
+			root := filepath.Join(m.p.Workspace, "checkpoint-artifacts", c.Resume.Manifest.CheckpointID)
+			changeIntegrityByte(t, filepath.Join(root, checkpoint.MemoryFileName))
+			if !legacy {
+				changeIntegrityByte(t, filepath.Join(root, checkpoint.RootFileName))
+			}
+			observe := func(context.Context, Profile) (checkpoint.Compatibility, error) {
+				return c.Resume.CurrentCompatibility, nil
+			}
+			if _, e := m.probeCheckpointResumeRefusal(context.Background(), c.Refusal.Probe, observe); e == nil {
+				t.Fatal("unverified disk or legacy provenance accepted")
+			}
+			if _, e := os.Lstat(filepath.Join(m.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".abort-intent.json")); !os.IsNotExist(e) {
+				t.Fatal("probe mutated authority", e)
+			}
+		})
+	}
+}

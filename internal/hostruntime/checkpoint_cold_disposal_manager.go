@@ -214,7 +214,7 @@ func (f *PersistentFleet) disposeCheckpointCold(ctx context.Context, c Checkpoin
 	base.coldCompleted = nil
 	base.coldDisposals = nil
 	base.coldDisposed = nil
-	if _, e = checkpointPreclaimProof(ctx, old.p, a.Command.Resume, base); e != nil {
+	if _, e = checkpointPreclaimProof(ctx, old.p, a.Command.Resume, base, a.Command.Refusal.Integrity); e != nil {
 		return z, e
 	}
 	current, e := observe(ctx, old.p)
