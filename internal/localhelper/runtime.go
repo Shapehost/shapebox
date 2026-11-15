@@ -198,7 +198,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status, e = manager.RestoreSnapshot(startCtx, hostruntime.SnapshotRestoreSpec{SnapshotID: c.SnapshotID, ManifestSHA256: c.SnapshotManifestSHA256, ProjectID: c.RestoreProjectID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), NetworkMode: c.Template.EffectiveNetworkMode(), RuntimeProfile: c.Template.RuntimeProfile, Identity: *c.RestoreIdentity})
 		} else if fleet, ok := h.manager.(profiledRuntime); ok {
 			if c.Version == 2 {
-				status, e = fleet.RestartProfile(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation}, c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
+				status, e = fleet.RestartProfile(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation, ColdOrigin: c.ColdOrigin}, c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
 			} else {
 				status, e = fleet.StartProfile(startCtx, c.OperationID, c.SHA256(), c.Template.EffectiveNetworkMode(), c.Template.RuntimeProfile)
 			}
@@ -216,7 +216,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "cold restart unavailable", 409)
 				return
 			}
-			status, e = manager.Restart(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation})
+			status, e = manager.Restart(startCtx, hostruntime.RestartSpec{OperationID: c.OperationID, CommandSHA256: c.SHA256(), PreviousOperationID: c.PreviousOperationID, PreviousCommandSHA256: c.PreviousCommandSHA256, DiskOwnerOperationID: c.DiskOwnerOperationID, Generation: c.Generation, ColdOrigin: c.ColdOrigin})
 		} else {
 			status, e = h.manager.Start(startCtx, c.OperationID, c.SHA256())
 		}

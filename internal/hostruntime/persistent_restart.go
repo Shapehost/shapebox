@@ -158,13 +158,16 @@ func readRestartLineage(workspace string) (restartLineage, error) {
 	}
 	for _, p := range out.Records {
 		s := p.Record.Spec
-		if s.Generation == 2 {
+		if s.Generation == 2 || coldRestartRoot(context.Background(), workspace, p.Record) {
 			if _, ok := out.Records[s.PreviousOperationID]; ok {
 				return out, ErrRecoveryRequired
 			}
 			continue
 		}
 		previous, ok := out.Records[s.PreviousOperationID]
+		if snapshotHash(previous.Record.Spec.ColdOrigin) != snapshotHash(s.ColdOrigin) {
+			return out, ErrRecoveryRequired
+		}
 		if !ok || !previous.Launch || previous.Record.Spec.Generation+1 != s.Generation || previous.Record.Spec.DiskOwnerOperationID != s.DiskOwnerOperationID || previous.Record.Spec.CommandSHA256 != s.PreviousCommandSHA256 || previous.Record.ProfileSHA256 != p.Record.ProfileSHA256 || !sameRuntimeProfile(previous.Record.RuntimeProfile, p.Record.RuntimeProfile) {
 			return out, ErrRecoveryRequired
 		}
@@ -249,6 +252,9 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if m.closed || m.ctx.Err() != nil {
 		return empty, errors.New("runtime manager closed")
 	}
+	if err := checkColdOrigin(ctx, m.p.Workspace, profileHash(m.p), spec.ColdOrigin); err != nil {
+		return empty, err
+	}
 	if m.session != nil {
 		if m.active.OperationID != spec.OperationID {
 			return empty, ErrBusy
@@ -261,7 +267,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 			return empty, e
 		}
 		p, ok := lineage.Records[spec.OperationID]
-		if !ok || p.Record.Spec != spec || !p.Launch {
+		if !ok || snapshotHash(p.Record.Spec) != snapshotHash(spec) || !p.Launch {
 			return empty, ErrProfileConflict
 		}
 		return m.inspectLocked(ctx)
@@ -285,7 +291,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		return empty, e
 	}
 	phase, exists := lineage.Records[spec.OperationID]
-	if exists && (phase.Record.Spec != spec || phase.Record.ProfileSHA256 != profileHash(m.p) || !sameRuntimeProfile(phase.Record.RuntimeProfile, m.p.RuntimeProfile)) {
+	if exists && (snapshotHash(phase.Record.Spec) != snapshotHash(spec) || phase.Record.ProfileSHA256 != profileHash(m.p) || !sameRuntimeProfile(phase.Record.RuntimeProfile, m.p.RuntimeProfile)) {
 		return empty, ErrProfileConflict
 	}
 	if old, ok := history[spec.OperationID]; ok {
@@ -307,12 +313,15 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if successor, ok := lineage.Successors[spec.PreviousOperationID]; ok && successor != spec.OperationID {
 		return empty, ErrProfileConflict
 	}
-	if spec.Generation == 2 {
+	if spec.Generation == 2 || coldRestartRoot(ctx, m.p.Workspace, restartRecord{Spec: spec, ProfileSHA256: profileHash(m.p)}) {
 		if _, ok := lineage.Records[spec.PreviousOperationID]; ok {
 			return empty, ErrProfileConflict
 		}
 	} else {
 		prior, ok := lineage.Records[spec.PreviousOperationID]
+		if snapshotHash(prior.Record.Spec.ColdOrigin) != snapshotHash(spec.ColdOrigin) {
+			return empty, ErrProfileConflict
+		}
 		if !ok || !prior.Launch || prior.Record.Spec.Generation+1 != spec.Generation || prior.Record.Spec.DiskOwnerOperationID != spec.DiskOwnerOperationID {
 			return empty, ErrProfileConflict
 		}
@@ -446,5 +455,5 @@ func sameRestartRecord(a, b restartRecord) bool {
 	}
 	a.RuntimeProfile = nil
 	b.RuntimeProfile = nil
-	return a == b
+	return snapshotHash(a) == snapshotHash(b)
 }

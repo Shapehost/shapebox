@@ -124,6 +124,9 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 		z.Unlaunched[id] = r.Command.Resume.SHA256()
 	}
 
+	if err = addCollectedPredecessors(ctx, workspace, graph, result, &z); err != nil {
+		return z, err
+	}
 	for id := range z.Operations {
 		if err = persistentDeleteResourcesAbsent(id); err != nil {
 			return z, err

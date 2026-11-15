@@ -111,7 +111,13 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 	if err != nil {
 		return zero, err
 	}
+	if err = checkColdOrigin(ctx, m.p.Workspace, profileHash(m.p), c.ColdOrigin); err != nil {
+		return zero, err
+	}
 	generation, diskOwner := int64(1), s.StartOperationID
+	if c.ColdOrigin != nil {
+		generation, diskOwner = c.ColdOrigin.ColdGeneration, c.ColdOrigin.ColdOperationID
+	}
 	if phase, exists := lineage.Records[s.StartOperationID]; exists {
 		if !phase.Launch || phase.Record.Spec.CommandSHA256 != s.StartCommandSHA256 {
 			return zero, ErrRecoveryRequired
