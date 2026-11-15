@@ -17,3 +17,14 @@ func (*PersistentNetwork) Slot() int                            { return 0 }
 func (*PersistentNetwork) Probe(context.Context, string) (*NetworkEvidence, error) {
 	return nil, ErrRecoveryRequired
 }
+
+func (*PersistentNetwork) SetupForRestore(context.Context, uint32) (PersistentNetworkStage, error) {
+	return PersistentNetworkStage{}, ErrRecoveryRequired
+}
+func (*PersistentNetwork) VerifyClosedForRestore(context.Context, PersistentNetworkStage) error {
+	return ErrRecoveryRequired
+}
+func (*PersistentNetwork) ActivateForRestore(context.Context, PersistentNetworkStage) (PersistentNetworkActivation, error) {
+	return PersistentNetworkActivation{}, ErrRecoveryRequired
+}
+func VerifyReleasedPersistentNetworkHistory(string) error { return ErrRecoveryRequired }
