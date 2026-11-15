@@ -119,6 +119,68 @@ def validate_network_restore(source, receipt):
     return proof
 
 
+# Exact source-defined CLI errors only. Unknown text, paths, credentials and
+# arbitrary server error strings never enter the public diagnostic record.
+UPLOAD_ERRORS = {
+    b'API request rejected: file_stream_unavailable': 'file_stream_unavailable',
+    b'API request rejected: file_stream_capacity': 'file_stream_capacity',
+    b'API request rejected: conflict': 'api_conflict',
+    b'API request rejected: unauthorized': 'api_unauthorized',
+    b'login required': 'login_required',
+    b'invalid streaming file flags': 'invalid_streaming_flags',
+    b'upload stage is not writable or prepared; inspect transfer': 'upload_stage_not_prepared',
+    b'upload commit not confirmed': 'upload_commit_unconfirmed',
+    b'transfer stream connection failed': 'stream_connection_failed',
+    b'upload not prepared': 'upload_not_prepared',
+    b'upload must be regular and at most 64 MiB': 'upload_source_invalid',
+    b'cannot open regular upload': 'upload_source_unavailable',
+    b'context deadline exceeded': 'cli_deadline',
+}
+UPLOAD_PHASES = frozenset(('pending_discovery','ready','allocated','prepared','committed','releasing','released','canceled'))
+UPLOAD_STATUSES = frozenset(('pending','completed','unknown','rejected'))
+
+
+def upload_diagnostic(action, exit_code, stdout, stderr):
+    stdout = stdout if isinstance(stdout, bytes) else b''
+    stderr = stderr if isinstance(stderr, bytes) else b''
+    diagnostic = dict(action=action if action in ('file-put','file-upload') else 'invalid_action', exit_code=exit_code if type(exit_code) is int and -255 <= exit_code <= 255 else None,
+                      stdout_bytes=len(stdout), stderr_bytes=len(stderr), records=[], response_format='empty',
+                      error_category='none' if exit_code == 0 else 'unclassified_cli_failure')
+    if exit_code != 0 and len(stderr) <= 4096:
+        diagnostic['error_category'] = UPLOAD_ERRORS.get(stderr.strip(), 'unclassified_cli_failure')
+    if len(stdout) > 262144:
+        diagnostic['response_format'] = 'oversized'
+        if exit_code == 0: diagnostic['error_category'] = 'response_oversized'
+        return diagnostic
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if len(lines) > 4:
+        diagnostic['response_format'] = 'too_many_records'
+        return diagnostic
+    try:
+        rows = [json.loads(line) for line in lines]
+    except (ValueError, UnicodeError, RecursionError):
+        diagnostic['response_format'] = 'invalid_json'
+        return diagnostic
+    if any(type(row) is not dict for row in rows):
+        diagnostic['response_format'] = 'invalid_records'
+        return diagnostic
+    diagnostic['response_format'] = 'ndjson' if rows else 'empty'
+    for row in rows:
+        record = {}
+        identifier = row.get('id')
+        if isinstance(identifier, str) and re.fullmatch('[0-9a-f]{32}', identifier):
+            record['id'] = identifier
+        for field, allowed in (('phase', UPLOAD_PHASES), ('status', UPLOAD_STATUSES)):
+            value = row.get(field)
+            if isinstance(value, str) and value in allowed:
+                record[field] = value
+        receipt = row.get('receipt')
+        if type(receipt) is dict and receipt.get('state') in ('committed','released'):
+            record['receipt_state'] = receipt['state']
+        diagnostic['records'].append(record)
+    return diagnostic
+
+
 def uploaded_record(action, raw):
     # Streaming upload prints admission metadata followed by its terminal record.
     # Never treat admission alone as a committed file or print returned contents.
@@ -168,9 +230,26 @@ class NetworkCheckpointCycles:
     def upload(self, action, path, name):
         args = [self.vmctl, 'user', action, *self.common, '--project', self.project, '--machine', self.machine,
                 '--input', str(path), '--name', name, '--request', secrets.token_hex(16), '--timeout', '240s']
-        done = subprocess.run(args, capture_output=True, timeout=245)
+        attempts = self.progress.setdefault('uploads', [])
+        check(len(attempts) < 4, 'Network upload attempt bound exceeded')
+        try:
+            done = subprocess.run(args, capture_output=True, timeout=245)
+        except subprocess.TimeoutExpired as error:
+            diagnostic = upload_diagnostic(action, None, error.stdout, error.stderr)
+            diagnostic['error_category'] = 'cli_timeout'
+            attempts.append(diagnostic)
+            raise RuntimeError('Network fixture authenticated upload timed out') from None
+        except OSError:
+            attempts.append(dict(action=action, exit_code=None, records=[], error_category='cli_launch_failed'))
+            raise RuntimeError('Network fixture upload CLI unavailable') from None
+        diagnostic = upload_diagnostic(action, done.returncode, done.stdout, done.stderr)
+        attempts.append(diagnostic)
         check(done.returncode == 0 and len(done.stdout) <= 262144, 'Network fixture authenticated upload failed')
-        uploaded_record(action, done.stdout)
+        try:
+            uploaded_record(action, done.stdout)
+        except (ValueError, TypeError, RuntimeError, RecursionError):
+            diagnostic['error_category'] = 'invalid_terminal_metadata'
+            raise RuntimeError('Network upload terminal metadata invalid') from None
         return '/data/workspace/' + name
 
     def start(self):
