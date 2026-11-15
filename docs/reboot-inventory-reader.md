@@ -28,7 +28,7 @@ The pure `checkpoint.Ownership.ValidFor` method checks an already-read record ag
 
 Focused tests use actual protected temporary directories, real inode identities and file bytes, multiple owners/projects, completed restart records, and warm checkpoint payload/backing files. They do not start a VMM, touch a quarantine, infer executor death, or release CP reservations. Linux-root execution evidence and final source-review status must be recorded separately from compilation and native structural tests.
 
-The `d004b33` Linux-root fixture run passed after the nested-lock correction, but review found that its synthetic layout omitted real runtime staging binaries/kernel/initrd and publication provenance. The follow-up fixture creates those exact pinned files and uses the actual checkpoint publisher to generate provenance, with missing/corrupted artifact and substituted-provenance rejection cases. Final execution and review of that follow-up remain required; the earlier pass does not qualify the corrected layout.
+The `d004b33` Linux-root fixture run passed after the nested-lock correction, but review found that its synthetic layout omitted real runtime staging binaries/kernel/initrd and publication provenance. The follow-up fixture creates those exact pinned files and uses the actual checkpoint publisher to generate provenance, with missing/corrupted artifact and substituted-provenance rejection cases. Execution and review of that follow-up are recorded below; the earlier pass alone does not qualify the corrected layout.
 
 ## Exact-revision verification
 
