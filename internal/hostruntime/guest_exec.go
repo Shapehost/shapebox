@@ -25,12 +25,13 @@ type guestExecBackend interface {
 	Exec(context.Context, guestprotocol.Request) (guestprotocol.Response, error)
 }
 type guestExecIntent struct {
-	Version          int       `json:"version"`
-	ExecID           string    `json:"exec_id"`
-	CommandSHA256    string    `json:"command_sha256"`
-	StartOperationID string    `json:"start_operation_id"`
-	StartedAt        time.Time `json:"started_at"`
-	RetainUntil      time.Time `json:"retain_until"`
+	Version           int       `json:"version"`
+	ExecID            string    `json:"exec_id"`
+	CommandSHA256     string    `json:"command_sha256"`
+	StartOperationID  string    `json:"start_operation_id"`
+	StartedAt         time.Time `json:"started_at"`
+	RetainUntil       time.Time `json:"retain_until"`
+	RequestWindowUnix int64     `json:"request_window_unix,omitempty"`
 }
 
 func execRead(path string, out any) error {
@@ -86,17 +87,17 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 		return nil, e
 	}
 	defer file.Close()
-	entries, e := file.ReadDir(guestExecLimit*3 + 1)
+	entries, e := file.ReadDir(guestExecLimit*4 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
-	if len(entries) > guestExecLimit*3 {
+	if len(entries) > guestExecLimit*4 {
 		return nil, ErrRecoveryRequired
 	}
 	intents := map[string]guestExecIntent{}
 	for _, entry := range entries {
 		parts := strings.Split(entry.Name(), ".")
-		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "result" && parts[1] != "expired") {
+		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "result" && parts[1] != "expired" && parts[1] != "terminal") {
 			return nil, ErrRecoveryRequired
 		}
 		if parts[1] == "intent" {
@@ -104,7 +105,7 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 			if e = execRead(filepath.Join(dir, entry.Name()), &in); e != nil {
 				return nil, e
 			}
-			if in.Version != 1 || in.ExecID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !operationPattern.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
+			if (in.Version != 1 && in.Version != 2) || (in.Version == 1 && in.RequestWindowUnix != 0) || (in.Version == 2 && in.RequestWindowUnix < 1577836800) || in.ExecID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !operationPattern.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
 				return nil, ErrRecoveryRequired
 			}
 			intents[in.ExecID] = in
@@ -119,6 +120,13 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 		if !ok {
 			return nil, ErrRecoveryRequired
 		}
+		if parts[1] == "terminal" {
+			var terminal guestexec.RetirementEntry
+			if e = execRead(filepath.Join(dir, entry.Name()), &terminal); e != nil || !execTerminalMatches(in, terminal) {
+				return nil, ErrRecoveryRequired
+			}
+			continue
+		}
 		if parts[1] != "intent" {
 			var r guestexec.Result
 			if e = execRead(filepath.Join(dir, entry.Name()), &r); e != nil {
@@ -130,6 +138,9 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 		}
 	}
 	for _, in := range intents {
+		if e = preserveExecTerminal(dir, in); e != nil {
+			return nil, e
+		}
 		if !now.Before(in.RetainUntil) {
 			if _, e = execExpire(dir, in); e != nil {
 				return nil, e
@@ -205,6 +216,11 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		m.mu.Unlock()
 		return empty, e
 	}
+	retirement, e := readExecRetirement(m.p.Workspace)
+	if e != nil || (retirement != nil && retirement.Receipt == nil) {
+		m.mu.Unlock()
+		return empty, ErrRecoveryRequired
+	}
 	records, e := execInventory(dir, time.Now().UTC())
 	if e != nil {
 		m.mu.Unlock()
@@ -235,6 +251,10 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		m.mu.Unlock()
 		return r, e
 	}
+	if retirement != nil && c.RequestWindowUnix != 0 && c.RequestWindowUnix <= retirement.Command.RejectThroughUnix {
+		m.mu.Unlock()
+		return empty, ErrProfileConflict
+	}
 	if e = c.ValidateAt(time.Now().UTC()); e != nil {
 		m.mu.Unlock()
 		return empty, e
@@ -261,7 +281,10 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		return empty, e
 	}
 	started := time.Now().UTC()
-	in := guestExecIntent{1, c.ExecID, hash, c.StartOperationID, started, c.ExpiresAt.Add(guestexec.ResultLifetime)}
+	in := guestExecIntent{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartOperationID: c.StartOperationID, StartedAt: started, RetainUntil: c.ExpiresAt.Add(guestexec.ResultLifetime), RequestWindowUnix: c.RequestWindowUnix}
+	if c.RequestWindowUnix != 0 {
+		in.Version = 2
+	}
 	if e = writeExclusive(dir, c.ExecID+".intent.json", in); e != nil {
 		m.mu.Unlock()
 		return empty, e
@@ -297,6 +320,9 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		}
 	}
 	if e = writeExclusive(dir, c.ExecID+".result.json", r); e != nil {
+		return empty, e
+	}
+	if e = preserveExecTerminal(dir, in); e != nil {
 		return empty, e
 	}
 	return r, nil
@@ -378,7 +404,10 @@ func (m *PersistentManager) guestExecSweep() {
 						}
 						if e == nil {
 							if journal == "guest-exec" {
-								_, _ = execInventory(dir, time.Now().UTC())
+								retirement, stateErr := readExecRetirement(m.p.Workspace)
+								if stateErr == nil && (retirement == nil || retirement.Receipt != nil) {
+									_, _ = execInventory(dir, time.Now().UTC())
+								}
 							} else {
 								sweep, cancel := context.WithTimeout(m.ctx, 2*time.Second)
 								_, _ = fileInventory(sweep, dir, time.Now().UTC())
