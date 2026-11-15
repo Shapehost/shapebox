@@ -179,8 +179,10 @@ def observe(runtime, ready, deadline, evidence):
     while time.monotonic() < deadline:
         runtime.alive()
         container = runtime.command('/usr/bin/docker', 'inspect', '--format', '{{.Id}}',
-                                    'agents-cloud-android', allow_failure=True)
-        if container['exit_code'] == 0:
+                                    'agents-cloud-android', allow_failure=True, allow_timeout=True)
+        # The guest control service can be ready before Docker's socket-activated
+        # daemon. A bounded inspect timeout is startup evidence, not readiness.
+        if not container.get('timed_out') and container['exit_code'] == 0:
             binding = readiness_binding(ready, container['stdout'].strip())
             reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
                                      'android': binding})

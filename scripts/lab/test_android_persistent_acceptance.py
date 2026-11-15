@@ -84,6 +84,32 @@ class AcceptanceContracts(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'transport deadline'):
                 runtime.request(request)
 
+    def test_startup_inspect_timeout_retries_without_readiness_credit(self):
+        ready, binding = self.binding()
+        class Runtime:
+            attempts = 0
+            observations = 0
+            def alive(self): pass
+            def command(self, *argv, **options):
+                if argv[0] == '/usr/bin/docker':
+                    self.attempts += 1
+                    assert options == {'allow_failure': True, 'allow_timeout': True}
+                    # Even apparently valid partial output must not become authority.
+                    return dict(exit_code=0, timed_out=self.attempts == 1, stdout='c'*64)
+                return dict(stdout='ActiveState=active\nResult=success\n')
+            def request(self, query):
+                self.observations += 1
+                return {'android': dict(version=1, binding=binding, image_id=a.IMAGE_ID,
+                                        stage='ready', ready=True, width=720, height=1280)}
+        runtime = Runtime(); evidence = []
+        with patch.object(a.time, 'monotonic', return_value=0), patch.object(a.time, 'sleep'):
+            self.assertEqual(a.observe(runtime, ready, 10, evidence), binding)
+        self.assertEqual((runtime.attempts, runtime.observations, len(evidence)), (2, 1, 1))
+        runtime = Runtime(); evidence = []
+        with patch.object(a.time, 'monotonic', side_effect=[0, 11]), patch.object(a.time, 'sleep'):
+            with self.assertRaises(TimeoutError): a.observe(runtime, ready, 10, evidence)
+        self.assertEqual((runtime.observations, evidence), (0, []))
+
     def test_shutdown_ack_is_not_vmm_exit(self):
         _, binding = self.binding()
         class Process:
