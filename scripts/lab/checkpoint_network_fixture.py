@@ -68,20 +68,22 @@ def validate_progress(p, *, run_id, endpoint, secret):
     request_sha = hashlib.sha256(payload(run_id, seq, 'request', size)).hexdigest()
     response = payload(run_id, seq, 'response', size)
     response_sha = hashlib.sha256(response).hexdigest()
-    check(r.get('Version') == 1 and r.get('RunID') == run_id and r.get('Sequence') == seq and
-          r.get('PayloadSHA256') == request_sha and r.get('ResponseSHA256') == response_sha and
-          base64.b64decode(r.get('Response', ''), validate=True) == response and
-          isinstance(r.get('CommittedAt'), str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z', r['CommittedAt']),
+    # ExchangeResponse's JSON tags are snake_case; the separate HMAC identity
+    # below intentionally retains the Go signing struct's capitalized fields.
+    check(r.get('version') == 1 and r.get('run_id') == run_id and r.get('sequence') == seq and
+          r.get('payload_sha256') == request_sha and r.get('response_sha256') == response_sha and
+          base64.b64decode(r.get('response', ''), validate=True) == response and
+          isinstance(r.get('committed_at'), str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z', r['committed_at']),
           'Invalid deterministic witness receipt')
     identity = dict(Domain='agents-cloud-lab-network-request-v1', Method='POST', Path='/v1/exchange',
                     Version=1, RunID=run_id, Sequence=seq, Bytes=size, PayloadSHA256=request_sha)
     message = dict(Domain='agents-cloud-lab-network-response-v1', RequestSHA256=hashlib.sha256(canonical(identity)).hexdigest(),
                    Version=1, RunID=run_id, Sequence=seq, Bytes=size, PayloadSHA256=request_sha,
-                   ResponseSHA256=response_sha, CommittedAt=r['CommittedAt'])
-    check(hmac.compare_digest(hmac.new(secret, canonical(message), hashlib.sha256).hexdigest(), r.get('MAC', '')),
+                   ResponseSHA256=response_sha, CommittedAt=r['committed_at'])
+    check(hmac.compare_digest(hmac.new(secret, canonical(message), hashlib.sha256).hexdigest(), r.get('mac', '')),
           'Witness receipt authentication failed')
     return dict(version=1, run_id=run_id, sequence=seq, payload_bytes=size, payload_sha256=request_sha,
-                response_sha256=response_sha, committed_at=r['CommittedAt'], mac=r['MAC'])
+                response_sha256=response_sha, committed_at=r['committed_at'], mac=r['mac'])
 
 
 def validate_network_restore(source, receipt):
