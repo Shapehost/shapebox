@@ -22,7 +22,7 @@ The control plane separately tracks target disk release, retaining the logical m
 
 A temporary bounded unit verified a distinct mount namespace. The first preflight stopped before mounting because `PrivateMounts=yes` alone left a shared covering mount. Its failure log is retained. The corrected preflight made only the exact covering mount private inside a namespace held by a file descriptor, verified non-shared propagation, and bound an owned test file. The helper view changed while the host view remained unchanged. An `openat2` check using the product's resolution flags returned `EXDEV`; exact unmount restored the original view. The owned unit and test directory were removed.
 
-The installed fixture will inject this mount-boundary fault only after an exact source claim is observed and before launch. It must observe an authenticated complete root clone, absent data clone/launch evidence, and a joined incomplete helper call before removing the fault and requesting disposal. Inotify close-write observation is not by itself a power-loss durability claim. No product fault hook or filesystem guard relaxation is used.
+The accepted installed fixture injected this mount-boundary fault after an exact source claim was observed and before launch. It observed an authenticated complete root clone, absent data clone/launch evidence, and a joined incomplete helper call before removing the fault and requesting disposal. Inotify close-write observation is not by itself a power-loss durability claim. No product fault hook or filesystem guard relaxation is used.
 
 ## Installed attempt 1 and separate maintenance
 

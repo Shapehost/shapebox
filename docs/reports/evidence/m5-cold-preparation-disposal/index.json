@@ -79,8 +79,8 @@
       "bytes": 48160
     },
     "failed-attempt-1/maintenance-product.log": {
-      "sha256": "128ce4580c46e92186c6877a41ac0bf31d6562133afdef9bb48ae2d4af6b2f57",
-      "bytes": 122
+      "sha256": "0a34f0b6ecada1b438e8d8e4c257af72ff34972e4a57779c6a0ab9e4883e80c5",
+      "bytes": 121
     },
     "failed-attempt-1/maintenance-qualification-recovery.json": {
       "sha256": "e3dc080c50ae298c78b88fcd82e3d425405cc731cab35e3b3112de17fcba40fb",
@@ -95,12 +95,12 @@
       "bytes": 388
     },
     "failed-attempt-1/maintenance-teardown.log": {
-      "sha256": "c55fd5c9262474b34f9b347630ae0551df64a8606477b05eea85981c9a8d29a7",
-      "bytes": 371
+      "sha256": "afe9129122a4404e171b6202345f0e867f4f7773f36513ddf8f198006985e17c",
+      "bytes": 370
     },
     "failed-attempt-1/parent-after-failed.json": {
-      "sha256": "8c7d76f22081ca8f2aa9665acc7e8fe43ce2e528c3d79e8dd8211b7a24a40f51",
-      "bytes": 2349
+      "sha256": "6364aac67c95c86c0b6e51a665859b8b7ca0a01f3a6fbe8250c34c47cfe3488c",
+      "bytes": 2348
     },
     "failed-attempt-1/runtime-result-origin.json": {
       "sha256": "bcc4e4796c4a0df5e3bd481b1cfc0ad7f27a67665046f695270dcfd6db4c49b0",
@@ -115,8 +115,8 @@
       "bytes": 1662
     },
     "failed-attempt-1/vertical-runtime-validation.log": {
-      "sha256": "35f77cb864860c44c93e01ecb7988efa7194b4b67e68baceb9dcf4fd16ebce1f",
-      "bytes": 15915
+      "sha256": "c13b778742225382132846ecd91d4d02037b6216224770cfd53bdd664037df2d",
+      "bytes": 15914
     },
     "guest-before-state.json": {
       "sha256": "9e83424d0d8941f64072a50878d05a012e695dabf51b0a4c160d12c55574b781",
@@ -135,8 +135,8 @@
       "bytes": 1599
     },
     "harness-reuse.log": {
-      "sha256": "77a0d200a1356e1d3b6c9178ec33973755ad5be580b930d7d57fec964a709dfc",
-      "bytes": 597
+      "sha256": "85d98f1e8380a09068ccfeae244ac3a047bc89e5e06ed944508d968193069d70",
+      "bytes": 596
     },
     "harness-validation.json": {
       "sha256": "7a179f4db62b71c5b6d6d93c7686232ade8663a111d24d5a57a3cd49dfbcd609",
@@ -159,32 +159,32 @@
       "bytes": 4368
     },
     "namespace-crossfs-preflight.log": {
-      "sha256": "d5bc8ce2bd90d14cc34c4158d4968897e6b7f7b41f1503cf0b2b1460dede1e31",
-      "bytes": 437
+      "sha256": "ff7dab09f3a4223254adf3577c8734b69ba8e9b0e55667b831e2febbc8ded591",
+      "bytes": 436
     },
     "namespace-preflight-attempt1.log": {
-      "sha256": "9b2d4cccfba6b70bbd9aa8cddd04727ac84073a49d4e07be60f0625c74be36a6",
-      "bytes": 90
+      "sha256": "a29d5661403667d90963ba1bdcc2cc64ecf9ccd2ab1dee8b777327e37b98e14f",
+      "bytes": 89
     },
     "namespace-preflight-basic.log": {
-      "sha256": "e511519734aad605672b3f619c5283b994041c0b0cf3ea07006e57aa522b0846",
-      "bytes": 311
+      "sha256": "31fa31d1b6390f65ae1e7849bfb8a47c02aec3f1a848a86b93f971adafdeba8c",
+      "bytes": 310
     },
     "namespace-preflight-command.sh": {
       "sha256": "3c3a95d5200de96deadbad0eabdb7afa43f6482ed18dcebb46b27f5d12965505",
       "bytes": 3634
     },
     "namespace-preflight.log": {
-      "sha256": "dc78860d2b040f46492cf915c592d3005c176af24f18595a5266b103b47c0e9f",
-      "bytes": 351
+      "sha256": "0f6968b40170bceb3200b71bd0a8093956f75e979dbf41b8826d3e39f205216c",
+      "bytes": 350
     },
     "parent-after.json": {
-      "sha256": "2b67286e7ee8831bd72a9c1a42eaa39e6798059b30d86d01c31224a7e06ec32e",
-      "bytes": 2349
+      "sha256": "f5b5fa0e75fc70aff3054f031e109c6f8429d48b92903d6ca4672209312a5bd0",
+      "bytes": 2348
     },
     "parent-before.json": {
-      "sha256": "571b3d2c1041913fc0b215cf9e0f2658bd037c883bebe49c5e82a17f5c244b5c",
-      "bytes": 2349
+      "sha256": "cfce578ba53713f5d0e9fbf0709e8e6af1ced19061533ed3d74bf4587f51ea5e",
+      "bytes": 2348
     },
     "runtime-result-origin.json": {
       "sha256": "9279cb2acad712155750457aed042de78163d750afc9006753bc0c8c8e2af77d",
@@ -203,16 +203,17 @@
       "bytes": 2720
     },
     "vertical-build.log": {
-      "sha256": "95580607687d3e60694c533159f0b0777742d5607f63a1318416c40e2d56fe63",
-      "bytes": 65293
+      "sha256": "1f5cbd0c1302f74adc43ca92cf9de8c1d0197275b57d77d5bf5cb827a9e5a1cf",
+      "bytes": 65292
     },
     "vertical-runtime-command.sh": {
       "sha256": "d89f1caad8890cb367ece8162cbc8d1351cdaff2a8d8ff8380df02830d0221e0",
       "bytes": 1662
     },
     "vertical-runtime-validation.log": {
-      "sha256": "0cd53ebb6f391ddcbd16df16665289e71820ec5f1079c4a25af278159242614f",
-      "bytes": 200
+      "sha256": "e5262c5fe2683a89751965e16fadc2b0302bfbaefa61de931b059cce3cc76e6e",
+      "bytes": 199
     }
-  }
+  },
+  "non_result_text_normalization": "Trailing blank EOF lines removed from tool output logs and parent observation JSON; original result bytes unchanged."
 }

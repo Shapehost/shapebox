@@ -123,4 +123,3 @@ Traceback (most recent call last):
   File "/opt/agents-cloud-lab/cold-disposal-0aa3335b6ddd/scripts/lab/managed_forwarding_reboot.py", line 32, in require
     raise RuntimeError(message)
 RuntimeError: Scoped reboot fixture command failed: vmctl
-
