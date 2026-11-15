@@ -61,3 +61,21 @@ root tests use a fake VM backend and protected files under `/run`; they cover
 partial removal/replay, temporal refusal, legacy/unknown retention and 17 batches
 of 64 executions under one owner. Cross-compilation is not execution evidence,
 and these tests do not establish real microVM or sustained network acceptance.
+
+## Recorded Linux contract execution
+
+On 2026-11-15, root executed the static Linux ARM64 hostruntime test binary built
+from `98bc16fcbf71a4f49c22275e7a8a72a41a2e2261` in an isolated root test container.
+All five selected tests passed: partial-removal replay, legacy/unknown retention,
+17 bounded batches totaling 1,088 executions, premature-floor rejection, and
+monotonic transitions. The repeated-batch test took 0.16 seconds. Existing
+containers were preserved and the owned test container was removed.
+
+Binary SHA-256:
+`092aa6d917f330c3d99c57e5fddd809a191b1b601ab0733797aaca6554568320`.
+Local evidence is under
+`~/.local/share/agents-cloud-helper-retirement-98bc16f-ydflosxm/`:
+`result.json` records the source, binary digest, zero exit status and container
+cleanup; `linux-root.log` records the five passing tests. This proves the isolated
+Linux filesystem contract only, not live helper rollout, CP/node integration or
+microVM/network acceptance.
