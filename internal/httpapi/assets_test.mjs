@@ -199,3 +199,8 @@ test('cold recovery requires confirmation, preserves exact acknowledgment on ret
  a.run('machines[0].cold_source_held=false');assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-delete')"),false);assert.equal(a.run("machineActionAllowed(machines[0],'delete')"),true);
  const viewer=await machineApp(false);viewer.run("machines=[{id:'m1',desired_state:'suspended',observed_state:'resume_refused'}];renderMachines()");assert.doesNotMatch(allText(viewer.get('machine-list')),/Cold recover —/);
 });
+
+test('cold source collection confirmation preserves the current owner explicitly',async()=>{
+ const a=await machineApp();a.run("machines=[{id:'m1',cold_recovered:true,cold_source_held:true,desired_state:'stopped',observed_state:'stopped',runtime_stopped_at:'2026-01-01T00:00:00Z'}];globalThis.confirmation='';window.confirm=message=>{confirmation=message;return false;}");const before=a.calls.length;await a.run("beginMachine('checkpoint-delete','m1')");assert.equal(a.calls.length,before);assert.match(a.run('confirmation'),/Collect the old checkpoint and its source disks/);assert.match(a.run('confirmation'),/current stopped machine and its disks will be preserved/);assert.doesNotMatch(a.run('confirmation'),/Delete this machine/);
+ a.run('machines[0].cold_source_held=false');await a.run("beginMachine('delete','m1')");assert.match(a.run('confirmation'),/Delete this machine and its retained disks/);assert.doesNotMatch(a.run('confirmation'),/will be preserved/);assert.equal(a.calls.length,before);
+});
