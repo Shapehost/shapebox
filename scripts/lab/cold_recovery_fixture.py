@@ -45,7 +45,10 @@ class ColdRecovery:
             return row if not retired or row['state'] == 'retired' else None
         for body in ({'key': secrets.token_hex(16)}, {'key': secrets.token_hex(16), 'acknowledge_process_loss': False}):
             check(request(route, body)[0] == 400, 'Cold boot accepted missing process-loss acknowledgement')
-        self.progress.update(stage='admission', missing_acknowledgement_denied=True)
+        sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id='" + mid + "') THEN RAISE EXCEPTION 'missing acknowledgement allocated cold owner'; END IF; END $$")
+        unchanged = state('resume_refused')
+        check(unchanged and unchanged['current_operation_id'] == failed_machine['current_operation_id'] and unchanged['generation'] == failed_machine['generation'], 'Missing acknowledgement changed incarnation')
+        self.progress.update(stage='admission', missing_acknowledgement_denied=True, negative_admission_allocated_nothing=True)
         key = 'cold-recover-' + secrets.token_hex(8)
         admitted = cli('checkpoint-cold-recover', key, True)['cold_recovery']
         command = admitted['command']
@@ -58,6 +61,7 @@ class ColdRecovery:
         check(receipt['process_state_lost'] is True and receipt['command']['abort'] == abort_receipt and receipt['command']['disk_consistency'] == 'crash_consistent', 'Cold receipt source or process-loss contract differs')
         running = wait(lambda: state('running'), 'Cold machine did not run', seconds=120)
         check(running['current_operation_id'] == op and running['generation'] == failed_machine['generation'] + 1, 'Cold incarnation differs')
+        check(request(route, {'key': secrets.token_hex(16), 'acknowledge_process_loss': True})[0] == 409, 'Cold source admitted a second successor')
         target_workspace = roots / op
         check(target_workspace != source_workspace and target_workspace.is_dir(), 'Cold owner does not have a distinct workspace')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker']) == self.markers, 'Cold boot lost paired disk markers')
@@ -73,7 +77,7 @@ class ColdRecovery:
         for name in ('restore.json', 'restart.json'):
             check(not (target_workspace / name).exists(), 'Cold owner fabricated another lifecycle provenance')
         sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE operation_id='" + op + "' AND source_disk_mib>0 AND source_disk_released_at IS NULL) THEN RAISE EXCEPTION 'cold dual-owner reservation missing'; END IF; END $$")
-        self.progress.update(stage='stop', cold_command=command, cold_receipt=receipt, running_machine=running, disk_markers_retained=True, fresh_pair_independently_writable=True, fresh_boot_identity=True, volatile_state_lost=True, source_artifacts_unchanged=True, both_owner_holds_retained=True)
+        self.progress.update(stage='stop', cold_command=command, cold_receipt=receipt, running_machine=running, disk_markers_retained=True, fresh_pair_independently_writable=True, fresh_boot_identity=True, volatile_state_lost=True, source_artifacts_unchanged=True, both_owner_holds_retained=True, second_successor_denied=True)
         check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Cold owner stop refused')
         wait(lambda: state('stopped'), 'Cold owner did not stop', seconds=180)
         key = 'cold-source-delete-' + secrets.token_hex(8)
