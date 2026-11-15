@@ -1,14 +1,35 @@
 import hashlib
 import json
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from android_managed_fixture import AndroidCycles, runtime_contract, load
+from android_managed_fixture import AndroidCycles, runtime_contract, load, installed_apk, UPLOAD_CREATE_SCRIPT
 from android_managed_contract import resources
 from runtime_install_fixture import validate_installed_runtime
 
 class ManagedAndroidTests(unittest.TestCase):
+    def test_exclusive_upload_preserves_existing_file_and_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/'fixture.apk';p.write_bytes(b'preserve')
+            link=Path(directory)/'alias.apk';link.symlink_to(p)
+            for target in (p,link):
+                r=subprocess.run(['/bin/sh','-c',UPLOAD_CREATE_SCRIPT,'sh',str(target)],capture_output=True)
+                self.assertNotEqual(r.returncode,0)
+                self.assertEqual(p.read_bytes(),b'preserve')
+            fresh=Path(directory)/'fresh.apk'
+            subprocess.run(['/bin/sh','-c',UPLOAD_CREATE_SCRIPT,'sh',str(fresh)],check=True)
+            self.assertEqual(fresh.stat().st_mode & 0o777,0o600)
+
+    def test_installed_package_provenance_rejects_ambiguous_or_foreign_bytes(self):
+        path='/data/app/~~token/com.agentscloud.counter-token/base.apk';sha='a'*64
+        def execute(argv):return 'package:'+path if 'pm' in argv else sha+'  '+path
+        self.assertEqual(installed_apk(execute,['adb'],sha),path)
+        for reply in ('', 'package:'+path+'\npackage:'+path, 'package:/data/app/../base.apk'):
+            with self.assertRaises(ValueError):installed_apk(lambda argv:reply,['adb'],sha)
+        with self.assertRaises(ValueError):installed_apk(execute,['adb'],'b'*64)
+
     def test_config_pins_and_exact_cycle_gate(self):
         blob=b'input';pin=hashlib.sha256(blob).hexdigest()
         value=dict(candidate='/candidate',apk='/fixture.apk',apk_sha256=pin,kernel='/kernel',snapshot_initrd='/initrd',initrd_sha256=pin,cycles=2,source_commit='a'*40,binary_sha256={n:pin for n in ('control-plane','node-agent','guest-agent','vmctl')})
@@ -45,7 +66,9 @@ class ManagedAndroidTests(unittest.TestCase):
                 self.assertLessEqual(max(map(len,argv)),4096)
                 self.assertLessEqual(kwargs.get('timeout',30000),30000)
                 if argv[0].endswith('sha256sum'):return sha+'  file'
-                if 'install' in argv:return 'Success\n'
+                if 'install' in argv:return 'Performing Push Install\nSuccess\n'
+                if 'pm' in argv:return 'package:/data/app/~~token/com.agentscloud.counter-token/base.apk\n'
+                if 'sha256sum' in argv:return sha+'  '+argv[-1]+'\n'
                 return ''
             with patch('android_managed_fixture.private_read',lambda path,maximum:path.read_bytes()):
                 strategy=AndroidCycles(disk=Disk(),execute=execute,config={'apk':str(p),'apk_sha256':sha},sample=sample,progress={})

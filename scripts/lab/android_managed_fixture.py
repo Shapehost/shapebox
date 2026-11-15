@@ -12,6 +12,22 @@ from android_managed_contract import resources, bind_profile, admit
 from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA
 
 
+UPLOAD_CREATE_SCRIPT='set -C; umask 077; : > "$1"'
+
+
+def installed_apk(execute, adb, expected):
+    # Package-manager lookup binds the inspected bytes to the fixed application.
+    # ADB's install progress text varies; a successful command alone is not proof.
+    raw=execute(adb+['shell','pm','path','com.agentscloud.counter']).strip()
+    if not re.fullmatch(r'package:/data/app/(?:~~[A-Za-z0-9_+=-]+/)?com\.agentscloud\.counter-[A-Za-z0-9_+=-]+/base\.apk',raw):
+        raise ValueError('Ambiguous installed counter package')
+    path=raw[len('package:'):]
+    observed=execute(adb+['shell','sha256sum',path]).strip()
+    if observed != expected+'  '+path:
+        raise ValueError('Installed counter APK differs')
+    return path
+
+
 def load(path,binary_directory):
     value=json.loads(private_read(Path(path),16384),object_pairs_hook=unique_object)
     if not isinstance(value,dict) or set(value)!={'candidate','apk','apk_sha256','kernel','snapshot_initrd','initrd_sha256','cycles','source_commit','binary_sha256'}:
@@ -74,17 +90,19 @@ class AndroidCycles:
         raw=private_read(Path(self.config['apk']),1024**2)
         if hashlib.sha256(raw).hexdigest()!=self.config['apk_sha256']:raise ValueError('APK changed before install')
         path='/run/agents-cloud-counter-'+self.run_id+'.apk'
-        self.execute(['/bin/sh','-c','umask 077; test ! -e "$1"; : > "$1"','sh',path])
+        self.execute(['/bin/sh','-c',UPLOAD_CREATE_SCRIPT,'sh',path])
         for offset in range(0,len(raw),2048):
             self.execute(['/bin/sh','-c','printf %s "$2" | base64 -d >> "$1"','sh',path,base64.b64encode(raw[offset:offset+2048]).decode()])
         observed=self.execute(['/usr/bin/sha256sum',path]).split()[0]
         if observed!=self.config['apk_sha256']:raise ValueError('Uploaded APK differs')
         adb=['/usr/bin/adb','-s','127.0.0.1:5555']
-        if self.execute(adb+['install','--no-streaming',path],timeout=30000).strip()!='Success':raise ValueError('APK install failed')
+        self.execute(adb+['install','--no-streaming',path],timeout=30000)
+        installed=installed_apk(self.execute,adb,observed)
         # One launch only; no clear, force-stop or fallback restart.
         self.execute(adb+['shell','am','start','-W','-n','com.agentscloud.counter/.MainActivity','--es','run_id',self.run_id])
         self.execute(['/bin/sleep','2'])
         self.progress['installed_apk_sha256']=observed
+        self.progress['installed_apk_path']=installed
         self.progress['initial']=self.counter.sample()
 
     def suspend(self,cycle,cli,current):
