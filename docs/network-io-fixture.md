@@ -1,12 +1,12 @@
 # Controlled network I/O fixture
 
-Status: implementation and bounded local validation complete; public endpoint and guest NIC qualification remain pending. This fixture prepares a controlled workload for a future networked checkpoint qualification. It is not deployed, does not change tenant egress policy, and does not establish guest NIC or M5 acceptance.
+Status: implementation and bounded local validation complete. The authorized Hetzner endpoint is deployed, and the outer lab VM passed 20 authenticated exchanges; see the [deployment evidence and cleanup runbook](hetzner-network-endpoint.md). Restricted microVM NIC continuity across checkpoints remains pending. Endpoint readiness does not establish networked warm restore or M5 acceptance.
 
 The existing restricted policy permits public IPv4 TCP ports 80 and 443, with DNS only to `1.1.1.1`. Private, loopback, shared/CGNAT, metadata, documentation and reserved destinations remain denied. A local loopback fixture is useful for protocol tests but is not reachable through the tenant policy and is not evidence that tenant networking works. See [the restricted network contract](../scripts/lab/NETWORK.md).
 
 ## Endpoint prerequisite
 
-An actual run requires an explicitly authorized, isolated public endpoint with a known owner and bounded lifetime. No such endpoint has been selected or deployed. Existing application servers are not candidates for implicit repurposing. Endpoint setup must keep credentials outside Git, command-line arguments, reports and logs. HTTPS on port 443 with normal certificate verification is preferred. An explicitly supplied CA may be used; disabling certificate verification is not supported. HTTP on public port 80 may carry only this authenticated deterministic, non-secret fixture workload. HTTP provides no confidentiality; request and response HMACs authenticate content without transmitting the shared secret.
+An actual run requires an explicitly authorized, isolated public endpoint with a known owner and bounded lifetime. The current endpoint is the dedicated Hetzner CPX02 documented in the [deployment runbook](hetzner-network-endpoint.md). Existing application servers are not candidates for implicit repurposing. Endpoint setup must keep credentials outside Git, command-line arguments, reports and logs. HTTPS on port 443 with normal certificate verification is preferred. An explicitly supplied CA may be used; disabling certificate verification is not supported. HTTP on public port 80 may carry only this authenticated deterministic, non-secret fixture workload. HTTP provides no confidentiality; request and response HMACs authenticate content without transmitting the shared secret.
 
 The client must resolve and validate the endpoint once and pin the accepted public IPv4 destination for the run. DNS rebinding, redirects, environment proxy settings and URL credentials must not bypass endpoint validation. Loopback access is an explicit local-test mode, never the public qualification mode.
 
@@ -41,6 +41,8 @@ The standalone `lab-network-io` client takes an explicit `--endpoint` origin, `-
 Work is bounded by `--requests` (default 100,000), `--payload-bytes` (default 32 KiB), `--interval` (default 250 ms), `--request-timeout` (default 10 s), `--retry-window` (default 2 min) and `--timeout` (default 12 h). `--local-contract-only` accepts only loopback destinations, marks the progress accordingly, and never earns public-network acceptance. The public mode accepts HTTP port 80 or HTTPS port 443 and pins one validated IPv4 address for all reconnects.
 
 ## Validation ledger
+
+The following local results predate public deployment. The later outer-lab public result is recorded separately in the deployment runbook; neither validates networked microVM restore.
 
 Client implementation at `1e8582d` passed the following local checks, reported by its implementing agent:
 
