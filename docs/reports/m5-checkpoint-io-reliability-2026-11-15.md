@@ -43,3 +43,5 @@ Fresh continuous 100-cycle run **`service-split-442922f5ee3c`** has started at e
 The workload uses the isolated lab's no-NIC profile. Its fsynced root/data prefixes and process continuity are disk regression evidence; it does not qualify sustained tenant-network traffic, arbitrary application consistency, physical power loss, independent-host/off-host durability, Android cycles or the complete M0–M7 plan. Existing quarantine evidence and unrelated applications remain outside this operation's cleanup authority.
 
 Normal node certificate rotation and qualification renewal exist in the reviewed source. Their presence is not a claim that this short diagnostic crossed or qualified either renewal interval. A longer run must preserve the actual renewal evidence, bounded resource observations, per-cycle timings and every failed attempt.
+
+Byte-exact diagnostic, validation and separate maintenance evidence is indexed in [the evidence manifest](evidence/m5-checkpoint-io-reliability/index.json). Continuous-run evidence will be added only after observation.

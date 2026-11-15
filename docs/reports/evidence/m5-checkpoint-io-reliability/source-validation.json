@@ -1,0 +1,19 @@
+{
+  "cp_source": "dd6385c",
+  "actual_postgres_race_seconds": 5.149,
+  "actual_postgres_http_seconds": 1.0,
+  "migration_upgrade_seconds": 3.132,
+  "native_nodeclient_checkpoint_seconds": 12.15,
+  "native_userclient_checkpoint_seconds": 1.528,
+  "native_collect_ack_seconds": 0.421,
+  "actual_cli_dispatch_seconds": 0.533,
+  "python_workload_tests": 5,
+  "python_managed_tests": 9,
+  "vet": "affected six CP/client packages and root hostruntime passed",
+  "failures": [
+    "test reservation query used nonexistent machine_id; corrected join",
+    "nonexistent internal/migrate selector corrected migrations",
+    "node fixture ManifestSource hash corrected",
+    "lost ACK exposed missing transport collect allowlist; product fixed"
+  ]
+}

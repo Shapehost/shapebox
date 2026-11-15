@@ -1,0 +1,57 @@
+{
+  "scope": "Failed diagnostic and separate maintenance; continuous100 pending",
+  "files": {
+    "diagnostic-result.json": {
+      "sha256": "68257ab568bf1da756b9a7df419ce260b65f6f9058c7bd5685b40465d9a52724",
+      "bytes": 118573
+    },
+    "diagnostic-origin.json": {
+      "sha256": "a5e36cd4de44f9141cf5587f06b55f9529231c8f9d48bd00bc5b3886493de3b1",
+      "bytes": 186
+    },
+    "diagnostic-source.json": {
+      "sha256": "5c6075d531efedf75c424bac1ffc1c23181107aa1f57de59c48de3dfed9dc502",
+      "bytes": 149602
+    },
+    "diagnostic-binaries.json": {
+      "sha256": "059f40ecac9d8400a43de7e8c8261c0166d811a57831f382121712abd294b357",
+      "bytes": 337
+    },
+    "diagnostic-linux-tests.log": {
+      "sha256": "cd455b8dee9ed204eeecb726f0ac52d0e3a8f4a9c2c61e8669c4969023328876",
+      "bytes": 6961
+    },
+    "diagnostic-runtime.log": {
+      "sha256": "7efa7dd536f4d01f1aab77ff2659a93a58897cb6a797691e8f61a2fd6190f821",
+      "bytes": 3686
+    },
+    "source-validation.json": {
+      "sha256": "b91d67ffcad336d06c388e24ac5274be331a9679438aebd5ffd9d18e2f2bcdd0",
+      "bytes": 740
+    },
+    "corrected-linux-tests.log": {
+      "sha256": "e67bb9a46cb3c07bb00d5fbdf0b23c79ab619c63f4bd1af688afcb0fdd0f9118",
+      "bytes": 8038
+    },
+    "maintenance-teardown.json": {
+      "sha256": "b34969bc2cd3239b3e4701b45ee4b57f86194364756008abe9c5136ab25583dd",
+      "bytes": 388
+    },
+    "guest-before.json": {
+      "sha256": "c621c253b7f15f17555138cdef674b87a996ec50c9055c5479ce21258b80097d",
+      "bytes": 854
+    },
+    "guest-after-diagnostic.json": {
+      "sha256": "e9dd3a90e31403eea5f72ce08ad172d6de2b4eebf952634396d6963c6e308fc4",
+      "bytes": 854
+    },
+    "parent-before.json": {
+      "sha256": "ed6104d55700c66211fb3454855185b57fb8c39e1849fdf4af540189af9a01e5",
+      "bytes": 2753
+    },
+    "parent-after-diagnostic.json": {
+      "sha256": "dd8d07087c9b6fef9e5d59377678a205f2afd16ea04ed7899c19bbc1d569c886",
+      "bytes": 2753
+    }
+  }
+}

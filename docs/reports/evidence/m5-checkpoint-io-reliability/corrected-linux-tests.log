@@ -1,0 +1,84 @@
+verified_source_files 1271
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/missing-completion
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/orphan-completion
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/foreign
+=== RUN   TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/symlink
+--- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs (2.41s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/missing-completion (0.12s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/orphan-completion (0.14s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/foreign (0.16s)
+    --- PASS: TestCheckpointCollectFinalCleanupDrainRequiresCompletedCollectionPairs/symlink (0.11s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	3.432s
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/foreign_completion
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/foreign_completion
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/foreign_completion
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/foreign_completion
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/foreign_completion
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/empty
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/partial
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/symlink
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/payload
+=== RUN   TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/foreign_completion
+--- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName (0.01s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/persistent-checkpoints/foreign_completion (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-artifacts/foreign_completion (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-captures/foreign_completion (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-deletions/foreign_completion (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-cleanup-files/foreign_completion (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/empty (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/partial (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/symlink (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/payload (0.00s)
+    --- PASS: TestForwardingDrainCheckpointHistoryCannotBeSkippedByName/checkpoint-collections/foreign_completion (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.033s
+current_full_guest_roles_verified
+ee2c5d34d06878d7616a092f86f97086ccb6b7a948e2ca14a06bba8bf519bac3  bin/control-plane
+86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988  bin/node-agent
+87038ed0853d0ab22189d29162fdd2de88e55f3970f54cfc614ddab98969f262  bin/vmctl
+0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce  bin/guest-agent
+verified_unchanged_full_guest_candidate
+
