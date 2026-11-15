@@ -24,4 +24,6 @@ At `7dc11b0`, all 1,138 delivered source files were verified, four binaries were
 
 The broad Go selector also selected existing opt-in RAM, VM-reset and publication-crash tests that skipped; this run does not qualify those scenarios. The executor retained the full log at `vertical-build.log` in its private qualification state directory.
 
-Installed run `service-split-ecdea2471286` has started once and remains active. No terminal runtime result, normal cleanup result or final parent-preservation result is available yet.
+Installed run `service-split-ecdea2471286` failed after actual compatibility refusal and successful abort. The harness expected `abort_receipt` in an exact-key CLI replay, but the CLI correctly returned its cached admission response; this caused a harness `KeyError`. The original failed result is retained under `runtime-attempt-1`. This is not installed acceptance or a production refusal/abort failure.
+
+Harness correction `c4b842f` passed five focused tests. It checks replayed admission commands and obtains completed receipts through a fresh GET; it does not describe the local CLI cache as server receipt replay. Separate maintenance restarted the owned CP and installed workers and admitted typed deletion once. An initial maintenance poll expected a wrapper around a direct checkpoint object and stopped; polling resumed the existing deletion operation without another delete admission. Maintenance completion and final preservation remain pending.
