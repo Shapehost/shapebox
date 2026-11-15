@@ -24,6 +24,7 @@ type RetirementEntry struct {
 // RetirementCommand is immutable across authorization renewal and response loss.
 // Sequence and rejection floor belong to the stable helper owner, not a VM generation.
 type RetirementCommand struct {
+	RetiredBefore        uint64            `json:"retired_before"`
 	Version              int               `json:"version"`
 	RetirementID         string            `json:"retirement_id"`
 	OwnerOperationID     string            `json:"owner_operation_id"`
@@ -34,6 +35,7 @@ type RetirementCommand struct {
 	Entries              []RetirementEntry `json:"entries"`
 }
 type RetirementReceipt struct {
+	RetiredCount      uint64    `json:"retired_count"`
 	Version           int       `json:"version"`
 	RetirementID      string    `json:"retirement_id"`
 	CommandSHA256     string    `json:"command_sha256"`
@@ -44,7 +46,7 @@ type RetirementReceipt struct {
 }
 
 func (c RetirementCommand) Validate() error {
-	if c.Version != 1 || !idPattern.MatchString(c.RetirementID) || !idPattern.MatchString(c.OwnerOperationID) || !nodePattern.MatchString(c.NodeID) || !hashPattern.MatchString(c.NodeGenerationSHA256) || c.Sequence == 0 || c.Sequence > 1<<53 || c.RejectThroughUnix < 1577836800 || c.RejectThroughUnix >= 4102444800 || len(c.Entries) == 0 || len(c.Entries) > MaxRetirementEntries {
+	if c.RetiredBefore > 1<<53 || uint64(len(c.Entries)) > (1<<53)-c.RetiredBefore || (c.Sequence == 1 && c.RetiredBefore != 0) || (c.Sequence > 1 && c.RetiredBefore < c.Sequence-1) || c.Version != 1 || !idPattern.MatchString(c.RetirementID) || !idPattern.MatchString(c.OwnerOperationID) || !nodePattern.MatchString(c.NodeID) || !hashPattern.MatchString(c.NodeGenerationSHA256) || c.Sequence == 0 || c.Sequence > 1<<53 || c.RejectThroughUnix < 1577836800 || c.RejectThroughUnix >= 4102444800 || len(c.Entries) == 0 || len(c.Entries) > MaxRetirementEntries {
 		return ErrInvalid
 	}
 	previous := ""
@@ -80,7 +82,7 @@ func (r RetirementReceipt) ValidateFor(c RetirementCommand) error {
 	if e != nil {
 		return e
 	}
-	if r.Version != 1 || r.RetirementID != c.RetirementID || r.CommandSHA256 != h || r.OwnerOperationID != c.OwnerOperationID || r.Sequence != c.Sequence || r.RejectThroughUnix != c.RejectThroughUnix || r.CompletedAt.IsZero() {
+	if r.RetiredCount != c.RetiredBefore+uint64(len(c.Entries)) || r.Version != 1 || r.RetirementID != c.RetirementID || r.CommandSHA256 != h || r.OwnerOperationID != c.OwnerOperationID || r.Sequence != c.Sequence || r.RejectThroughUnix != c.RejectThroughUnix || r.CompletedAt.IsZero() {
 		return ErrInvalid
 	}
 	return nil

@@ -144,14 +144,15 @@ func TestGuestExecRetirementRepeatedBatchesBoundOwnerJournal(t *testing.T) {
 			rh, _ := guestexec.ResultSHA256(r)
 			entries = append(entries, guestexec.RetirementEntry{ExecID: id, CommandSHA256: hash, StartOperationID: c.StartOperationID, RequestWindowUnix: c.RequestWindowUnix, ExpiresAt: c.ExpiresAt, ResultSHA256: rh, Status: "completed"})
 		}
-		command := guestexec.RetirementCommand{Version: 1, RetirementID: fmt.Sprintf("%032x", batch+1), OwnerOperationID: base.StartOperationID, NodeID: base.NodeID, NodeGenerationSHA256: base.NodeGenerationSHA256, Sequence: uint64(batch + 1), RejectThroughUnix: now.Add(-30 * time.Minute).Unix(), Entries: entries}
+		command := guestexec.RetirementCommand{Version: 1, RetirementID: fmt.Sprintf("%032x", batch+1), OwnerOperationID: base.StartOperationID, NodeID: base.NodeID, NodeGenerationSHA256: base.NodeGenerationSHA256, Sequence: uint64(batch + 1), RetiredBefore: uint64(batch * 64), RejectThroughUnix: now.Add(-30 * time.Minute).Unix(), Entries: entries}
 		hash, _ := command.SHA256()
 		grant, e := signer.SignExecRetirement(hash, command.NodeID, command.NodeGenerationSHA256, command.OwnerOperationID, command.RetirementID, time.Now().UTC())
 		if e != nil {
 			t.Fatal(e)
 		}
-		if _, e = m.RetireExec(context.Background(), command, grant, signer.PublicKey()); e != nil {
-			t.Fatal(batch, e)
+		receipt, e := m.RetireExec(context.Background(), command, grant, signer.PublicKey())
+		if e != nil || receipt.RetiredCount != uint64(total) {
+			t.Fatal(batch, receipt.RetiredCount, total, e)
 		}
 		files, e := os.ReadDir(dir)
 		if e != nil || len(files) != 0 {
@@ -218,7 +219,7 @@ func TestGuestExecRetirementReplayCompletesRenameDurability(t *testing.T) {
 	}
 	done := *pending
 	hash, _ := pending.Command.SHA256()
-	done.Receipt = &guestexec.RetirementReceipt{Version: 1, RetirementID: pending.Command.RetirementID, CommandSHA256: hash, OwnerOperationID: pending.Command.OwnerOperationID, Sequence: pending.Command.Sequence, RejectThroughUnix: pending.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
+	done.Receipt = &guestexec.RetirementReceipt{RetiredCount: 1, Version: 1, RetirementID: pending.Command.RetirementID, CommandSHA256: hash, OwnerOperationID: pending.Command.OwnerOperationID, Sequence: pending.Command.Sequence, RejectThroughUnix: pending.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
 	dir := filepath.Join(m.p.Workspace, "exec-retirement")
 	injected := errors.New("injected directory fsync failure")
 	if e := writeExecRetirementWithSync(m.p.Workspace, pending, &done, func(path string) error {

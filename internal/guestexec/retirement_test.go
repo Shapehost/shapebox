@@ -13,7 +13,7 @@ func TestRetirementBindingAndBounds(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := RetirementReceipt{1, c.RetirementID, h, c.OwnerOperationID, 1, c.RejectThroughUnix, now}
+	r := RetirementReceipt{1, 1, c.RetirementID, h, c.OwnerOperationID, 1, c.RejectThroughUnix, now}
 	if r.ValidateFor(c) != nil {
 		t.Fatal("receipt")
 	}
@@ -63,4 +63,38 @@ func TestRetirementMarkerRequiresV2TerminalResult(t *testing.T) {
 		t.Fatal("unknown result collectible")
 	}
 
+}
+
+func TestRetirementCumulativeCounterCannotOverflowOrForgeReceipt(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	c := RetirementCommand{Version: 1, RetirementID: strings.Repeat("a", 32), OwnerOperationID: strings.Repeat("b", 32), NodeID: "node", NodeGenerationSHA256: strings.Repeat("c", 64), Sequence: 2, RetiredBefore: 64, RejectThroughUnix: now.Unix(), Entries: []RetirementEntry{{ExecID: strings.Repeat("d", 32), CommandSHA256: strings.Repeat("e", 64), StartOperationID: strings.Repeat("f", 32), RequestWindowUnix: now.Unix(), ExpiresAt: now.Add(time.Minute), ResultSHA256: strings.Repeat("a", 64), Status: "completed"}}}
+	h, e := c.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := RetirementReceipt{RetiredCount: 65, Version: 1, RetirementID: c.RetirementID, CommandSHA256: h, OwnerOperationID: c.OwnerOperationID, Sequence: c.Sequence, RejectThroughUnix: c.RejectThroughUnix, CompletedAt: now}
+	if r.ValidateFor(c) != nil {
+		t.Fatal("valid frontier")
+	}
+	r.RetiredCount--
+	if r.ValidateFor(c) == nil {
+		t.Fatal("forged count")
+	}
+	c.RetiredBefore = 65
+	changed, _ := c.SHA256()
+	if changed == h {
+		t.Fatal("counter not hashed")
+	}
+	c.RetiredBefore = 1 << 53
+	if c.Validate() == nil {
+		t.Fatal("overflow")
+	}
+	c.RetiredBefore = (1 << 53) - 1
+	if c.Validate() != nil {
+		t.Fatal("exact safe-integer limit")
+	}
+	c.Sequence = 1
+	if c.Validate() == nil {
+		t.Fatal("initial frontier nonzero")
+	}
 }

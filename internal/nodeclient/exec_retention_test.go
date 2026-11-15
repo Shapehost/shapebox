@@ -38,8 +38,8 @@ func TestExecRetentionReceiptGateAndMonotonicFloor(t *testing.T) {
 		t.Fatal(e)
 	}
 	records, e := c.readExecs()
-	if e != nil || len(records) != 1 {
-		t.Fatal("unresolved receipt must remain", len(records), e)
+	if e != nil || len(records) != 1024 {
+		t.Fatal("helper retirement receipt required for deletion", len(records), e)
 	}
 	again, e := c.compactExecInbox(now.Add(-2 * time.Hour))
 	if e != nil || again != floor {
