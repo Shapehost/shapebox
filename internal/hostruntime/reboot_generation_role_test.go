@@ -130,6 +130,9 @@ func TestRebootQualifiedLaneRefusesCrossBindings(t *testing.T) {
 }
 func TestRebootLegacyRoleBytesRemainUnchanged(t *testing.T) {
 	g, c, r := rebootFixture()
+	// Preserve the historical serialization vector independently of the newer
+	// intent-hash validation rule. This old receipt is not execution authority.
+	r.RetirementJournalSHA256 = strings.Repeat("c", 64)
 	if g.SHA256() != "ada6c8c96efcd1906da3c92840b4d422955d9e8a45b4862e30b01ad7d7d15fc1" || c.Registration.SHA256() != "b34f96df29f2c833a634a0a9cb74d841ad9087d3ed220d6f8aa44033b47bc86a" || c.SHA256For(g) != "71f94a7a0efef6fc62285abb1c31bccccf3fb1f89109cdb202706058ae06f84a" || rebootHash("result", r) != "0df865a493437b1d9d2fecdd10c4fecd00170c93368c4b8f241f37baddf2d552" {
 		t.Fatal("legacy canonical bytes changed from pre-role revision")
 	}

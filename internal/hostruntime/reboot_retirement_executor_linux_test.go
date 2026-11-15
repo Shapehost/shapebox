@@ -52,7 +52,11 @@ func rebootExecutorSupersessionFixture(t *testing.T, intentOnly bool) {
 	if e = os.Mkdir(state, 0700); e != nil {
 		t.Fatal(e)
 	}
-	policy := RebootRecoveryPolicy{StateDirectory: state, NodeID: q.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{q.Root.AllowedParent.Path}}
+	identity, e := RecoveryRegistryIdentity(state)
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := RebootRecoveryPolicy{StateDirectory: state, StateDirectoryIdentity: identity, NodeID: q.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{q.Root.AllowedParent.Path}}
 	input := RebootRetirementExecution{Command: c, Graph: g, Grant: grant}
 	observe := func(context.Context) (GenerationObservation, error) { return observation, nil }
 	result, e := RetireRegisteredRoot(context.Background(), policy, input, observe)
@@ -72,7 +76,7 @@ func rebootExecutorSupersessionFixture(t *testing.T, intentOnly bool) {
 	if e != nil || after.SHA256() != g.SHA256() {
 		t.Fatal("retained graph mutated", e)
 	}
-	profile := WithRecoveryState(q.FleetProfile, state)
+	profile := WithRecoveryState(q.FleetProfile, state, policy.StateDirectoryIdentity)
 	if e = recoveryAdmissionFence(profile); e == nil {
 		t.Fatal("ordinary admission ignored fence")
 	}

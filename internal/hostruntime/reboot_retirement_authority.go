@@ -22,18 +22,43 @@ type RebootRetirementExecution struct {
 // RebootRecoveryPolicy comes only from protected administrator configuration.
 // AllowedParents cannot be enlarged by a request or a signed project command.
 type RebootRecoveryPolicy struct {
-	StateDirectory string   `json:"state_directory"`
-	NodeID         string   `json:"node_id"`
-	PublicKey      string   `json:"public_key"`
-	AllowedParents []string `json:"allowed_parents"`
+	StateDirectoryIdentity ObjectIdentity `json:"state_directory_identity"`
+	StateDirectory         string         `json:"state_directory"`
+	NodeID                 string         `json:"node_id"`
+	PublicKey              string         `json:"public_key"`
+	AllowedParents         []string       `json:"allowed_parents"`
 }
 
 func (p RebootRecoveryPolicy) authorize(c RebootRetirementCommand, g RecoveryGraph, grant executiongrant.Grant, current GenerationObservation, now time.Time) error {
-	if !filepath.IsAbs(p.StateDirectory) || filepath.Clean(p.StateDirectory) != p.StateDirectory || p.StateDirectory == "/" {
+	if !p.StateDirectoryIdentity.Valid() || !filepath.IsAbs(p.StateDirectory) || filepath.Clean(p.StateDirectory) != p.StateDirectory || p.StateDirectory == "/" {
 		return ErrInvalid
 	}
 	if len(p.AllowedParents) == 0 || len(p.AllowedParents) > 16 || p.NodeID == "" || p.PublicKey == "" || !c.ValidFor(g) || c.Registration.NodeID != p.NodeID || !current.Valid() || current.SHA256 != c.Registration.CurrentGenerationSHA256 {
 		return ErrInvalid
+	}
+	// A bind alias must not turn the external registry into retained storage.
+	identities := []ObjectIdentity{c.Registration.Root.AllowedParent.Identity, g.FleetDirectory.Identity}
+	for _, component := range c.Registration.Root.Components {
+		identities = append(identities, component.Identity)
+	}
+	for _, owner := range g.Owners {
+		identities = append(identities, owner.Directory.Identity)
+	}
+	if g.NetworkDirectory != nil {
+		identities = append(identities, g.NetworkDirectory.Identity)
+	}
+	for _, directory := range g.QualificationDirectories {
+		identities = append(identities, directory.Identity)
+	}
+	for _, runtime := range g.RuntimeContexts {
+		for _, directory := range runtime.Directories {
+			identities = append(identities, directory.Identity)
+		}
+	}
+	for _, identity := range identities {
+		if p.StateDirectoryIdentity == identity {
+			return ErrInvalid
+		}
 	}
 	allowed := false
 	seen := map[string]bool{}
@@ -68,7 +93,8 @@ func RetireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 
 // WithRecoveryState binds administrator configuration without changing legacy
 // serialized profile bytes or artifact/qualification hashes.
-func WithRecoveryState(p Profile, directory string) Profile {
+func WithRecoveryState(p Profile, directory string, identity ObjectIdentity) Profile {
+	p.recoveryStateIdentity = identity
 	p.recoveryStateDirectory = directory
 	p.recoveryFleetRoot = p.Workspace
 	return p
@@ -78,18 +104,17 @@ func recoveryAdmissionFence(p Profile) error {
 	if p.recoveryStateDirectory == "" {
 		return nil
 	}
-	state, e := os.Lstat(p.recoveryStateDirectory)
-	if e != nil || !state.IsDir() || state.Mode().Perm() != 0700 || !ownedByCurrentUser(state) {
-		return ErrRecoveryRequired
-	}
-	root := p.recoveryFleetRoot
-	if root == "" {
+	if p.recoveryFleetRoot == "" || !p.recoveryStateIdentity.Valid() {
 		return ErrInvalid
 	}
-	_, e = os.Lstat(filepath.Join(p.recoveryStateDirectory, rebootRootKey(root)))
-	if os.IsNotExist(e) {
+	fenced, e := recoveryRegistryHasFence(p.recoveryStateDirectory, p.recoveryStateIdentity, rebootRootKey(p.recoveryFleetRoot))
+	if e != nil {
+		return ErrRecoveryRequired
+	}
+	if !fenced {
 		return nil
 	}
+
 	// Any retained registry entry, including an interrupted empty directory or a
 	// malformed entry, blocks ordinary admission. Only recovery dispatch reads it.
 	return ErrRecoveryRequired

@@ -64,6 +64,12 @@ func readRebootJournal(dirfd int, name string, out any) error {
 }
 
 func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error)) (RebootRetirementResult, error) {
+	return retireRegisteredRootWithJournalHook(ctx, p, in, observe, nil)
+}
+
+// The per-call hook is used only by subprocess crash tests; production callers
+// always use the wrapper above with no hook or mutable global fault state.
+func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error), hook func(string, string)) (RebootRetirementResult, error) {
 	var result RebootRetirementResult
 	if ctx == nil || observe == nil || os.Geteuid() != 0 {
 		return result, ErrInvalid
@@ -83,7 +89,7 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 	state := os.NewFile(uintptr(statefd), p.StateDirectory)
 	defer state.Close()
 	stateIdentity, st, e := ownershipObjectFD(statefd)
-	if e != nil || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
+	if e != nil || stateIdentity != p.StateDirectoryIdentity || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
 		return result, ErrRecoveryRequired
 	}
 	if unix.Flock(statefd, unix.LOCK_EX|unix.LOCK_NB) != nil {
@@ -146,7 +152,7 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 			if e := checkNamed(); e != nil {
 				return e
 			}
-			if e := writeRebootJournal(dirfd, name, value); e != nil {
+			if e := writeRebootJournalWithHook(dirfd, name, value, hook); e != nil {
 				return e
 			}
 			return checkNamed()
@@ -158,7 +164,24 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 			}
 		} else {
 			var previous rebootRootFence
-			if e = readRebootJournal(dirfd, "root.json", &previous); e != nil {
+			if e = readRebootJournal(dirfd, "root.json", &previous); os.IsNotExist(e) {
+				// A crash after durable directory creation may precede root publication.
+				// Recover only an empty pinned directory, never unidentified contents.
+				duplicate, openErr := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+				if openErr != nil {
+					return openErr
+				}
+				directory := os.NewFile(uintptr(duplicate), "empty recovery registry")
+				names, readErr := directory.Readdirnames(1)
+				directory.Close()
+				if (readErr != nil && readErr != io.EOF) || len(names) != 0 {
+					return ErrRecoveryRequired
+				}
+				if e = write("root.json", fence); e != nil {
+					return e
+				}
+				previous = fence
+			} else if e != nil {
 				return e
 			}
 			a, _ := json.Marshal(previous)
@@ -315,6 +338,14 @@ func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboot
 }
 
 func writeRebootJournal(dirfd int, name string, value any) error {
+	return writeRebootJournalWithHook(dirfd, name, value, nil)
+}
+func writeRebootJournalWithHook(dirfd int, name string, value any, hook func(string, string)) error {
+	reached := func(stage string) {
+		if hook != nil {
+			hook(name, stage)
+		}
+	}
 	raw, e := json.Marshal(value)
 	if e != nil {
 		return e
@@ -327,22 +358,68 @@ func writeRebootJournal(dirfd int, name string, value any) error {
 		return e
 	}
 	f := os.NewFile(uintptr(fd), name)
+	reached("opened")
 	if _, e = f.Write(raw); e != nil {
 		f.Close()
 		return e
 	}
+	reached("written")
 	if e = f.Sync(); e != nil {
 		f.Close()
 		return e
 	}
+	reached("file_synced")
 	// Publish only complete, fsynced bytes. A crash before exclusive linking
 	// leaves no named partial intent that could permanently poison replay.
 	if e = unix.Linkat(fd, "", dirfd, name, unix.AT_EMPTY_PATH); e != nil {
 		f.Close()
 		return e
 	}
+	reached("linked")
 	if e = f.Close(); e != nil {
 		return e
 	}
-	return unix.Fsync(dirfd)
+	if e = unix.Fsync(dirfd); e != nil {
+		return e
+	}
+	reached("directory_synced")
+	return nil
+}
+
+// RecoveryRegistryIdentity pins the root-private directory configured by the
+// administrator. Persist this identity in config to refuse path replacement
+// across helper restarts as well as between requests.
+func RecoveryRegistryIdentity(path string) (ObjectIdentity, error) {
+	fd, e := openOwnershipPath(path, unix.O_RDONLY|unix.O_DIRECTORY)
+	if e != nil {
+		return ObjectIdentity{}, e
+	}
+	defer unix.Close(fd)
+	identity, st, e := ownershipObjectFD(fd)
+	if e != nil || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
+		return ObjectIdentity{}, ErrRecoveryRequired
+	}
+	return identity, nil
+}
+
+func recoveryRegistryHasFence(path string, expected ObjectIdentity, key string) (bool, error) {
+	fd, e := openOwnershipPath(path, unix.O_RDONLY|unix.O_DIRECTORY)
+	if e != nil {
+		return false, e
+	}
+	defer unix.Close(fd)
+	identity, st, e := ownershipObjectFD(fd)
+	if e != nil || identity != expected || st.Uid != 0 || st.Gid != uint32(os.Getegid()) || st.Mode&07777 != 0700 {
+		return false, ErrRecoveryRequired
+	}
+	var entry unix.Stat_t
+	e = unix.Fstatat(fd, key, &entry, unix.AT_SYMLINK_NOFOLLOW)
+	if e != nil && !os.IsNotExist(e) {
+		return false, e
+	}
+	named, namedErr := RecoveryRegistryIdentity(path)
+	if namedErr != nil || named != expected {
+		return false, ErrRecoveryRequired
+	}
+	return e == nil, nil
 }
