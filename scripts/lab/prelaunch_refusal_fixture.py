@@ -161,7 +161,8 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
         aborted = wait(lambda: checkpoint_state('aborted'), 'Exact preclaim abort did not complete', seconds=180)
         receipt = aborted['abort_receipt']
         check(receipt['command'] == aborting['abort_command'] and receipt['command']['resume'] == command['checkpoint_resume'], 'Abort receipt identity differs')
-        check(cli('checkpoint-abort', key)['abort_receipt'] == receipt, 'Completed abort replay differs')
+        check(cli('checkpoint-abort', key)['abort_command'] == aborting['abort_command'], 'Cached abort admission replay differs')
+        check(checkpoint_state('aborted')['abort_receipt'] == receipt, 'Fresh abort completion read differs')
         after = state('resume_refused')
         check(after and after['desired_state'] == 'suspended' and after['current_operation_id'] == operation and after['generation'] == refused['generation'], 'Abort rolled back identity or exposed normal resume')
         holds(True)
@@ -178,10 +179,11 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
     deleting = cli('checkpoint-delete', key)
     deleted = wait(lambda: checkpoint_state('retired'), 'Aborted checkpoint cleanup did not complete', seconds=300)
     check(deleted['cleanup_receipt']['artifacts_removed'] is True and deleted['cleanup_receipt']['command']['abort'] == receipt, 'Cleanup lacks exact abort proof')
-    check(cli('checkpoint-delete', key)['cleanup_receipt'] == deleted['cleanup_receipt'], 'Cleanup replay differs')
+    check(cli('checkpoint-delete', key)['cleanup_command'] == deleting['cleanup_command'], 'Cached cleanup admission replay differs')
+    check(checkpoint_state('retired')['cleanup_receipt'] == deleted['cleanup_receipt'], 'Fresh cleanup completion read differs')
     wait(lambda: state('deleted'), 'Aborted machine did not become deleted')
     for path in workspace.rglob('*'):
         if path.name in ('memory.bin', 'state.bin', 'checkpoint-memory.bin', 'checkpoint-state.bin', 'root.ext4', 'rootfs.ext4', 'data.ext4'):
             check(not path.is_file() and not path.is_symlink(), 'Prelaunch cleanup retained payload')
     sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'prelaunch cleanup retained holds'; END IF; END $$")
-    progress.update(completed=True, stage='complete', stale_valid_grant_injected=False, normal_typed_cleanup=True, cleanup_receipt=deleted['cleanup_receipt'], reservations_released=True, no_resume_launch=True)
+    progress.update(completed=True, stage='complete', stale_valid_grant_injected=False, cli_replay_scope='local admission cache plus fresh CP terminal reads', normal_typed_cleanup=True, cleanup_receipt=deleted['cleanup_receipt'], reservations_released=True, no_resume_launch=True)
