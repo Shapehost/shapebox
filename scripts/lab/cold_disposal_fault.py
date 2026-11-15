@@ -37,6 +37,14 @@ def mount_rows(raw):
     return result
 
 
+def claim_command_digest(raw, command):
+    # writeExclusive stores Go json.Marshal bytes without a trailing newline.
+    # Do not reserialize a Python dictionary: JSON field order is hash input.
+    check(0 < len(raw) <= 65536 and json.loads(raw) == command,
+          'Protected claim bytes differ from admitted command')
+    return hashlib.sha256(b'agents-cloud/checkpoint-cold-recovery-command/v1\0' + raw).hexdigest()
+
+
 class PinnedProcess:
     def __init__(self, unit):
         self.identity = process_identity(int(call('systemctl', 'show', unit, '--property=MainPID', '--value').strip()))
@@ -81,6 +89,7 @@ class PrivatePreparationFault:
         self.fault = self.work / 'cold-disposal-fault-data'
         self.original = file_pin(self.source)
         self.created = self.mounted = self.joined = False
+        self.mount_id = None
         self.dropin_pin = self.fault_pin = None
         self.helper = None
         self.nsfd = None
@@ -168,16 +177,16 @@ class PrivatePreparationFault:
                     self.helper.pause()
                     try:
                         check(read_private(claim) == cold_command, 'Closed claim does not match admitted cold command')
+                        claim_pin = file_pin(claim)
+                        self.claim_sha256 = claim_command_digest(claim.read_bytes(), cold_command)
+                        check(file_pin(claim) == claim_pin, 'Protected claim changed during digest read')
                         operation = cold_command['identity']['operation_id']
                         for p in [target / 'checkpoint-cold-recovery/launch.json', target / 'persistent' / (operation + '.intent.json'), target / 'persistent-ownership' / (operation + '.prepared.json'), target / 'persistent-ownership' / (operation + '.launched.json')]:
                             check(not p.exists() and not p.is_symlink(), 'Fault missed prelaunch boundary')
                         check(file_pin(self.source) == self.original and file_pin(self.fault) == self.fault_pin, 'Fault inputs changed')
                         self.ns_command('mount', '--bind', self.fault, self.source)
                         self.mounted = True
-                        rows = [r for r in self.inventory() if r['path'] == str(self.source)]
-                        check(len(rows) == 1 and not rows[0]['shared'], 'Private fault mount identity differs')
-                        self.mount_id = rows[0]['id']
-                        check(self.helper_source_pin() == self.fault_pin and file_pin(self.source) == self.original, 'Fault escaped helper namespace')
+                        self.pin_private_fault_mount()
                         self.progress.update(closed_claim_verified=True, fault_mount_id=self.mount_id, host_source_unchanged_during_fault=True)
                     finally:
                         self.helper.resume()
@@ -185,6 +194,22 @@ class PrivatePreparationFault:
             raise RuntimeError('Cold claim fault boundary did not arrive')
         finally:
             os.close(fd)
+
+    def pin_private_fault_mount(self):
+        rows = [r for r in self.inventory() if r['path'] == str(self.source)]
+        check(len(rows) == 1, 'Fault mount inventory is ambiguous')
+        self.mount_id = rows[0]['id']
+        self.progress['fault_mount_id'] = self.mount_id
+        check(self.helper_source_pin() == self.fault_pin and file_pin(self.source) == self.original,
+              'Fault escaped helper namespace')
+        # A bind of a shared source can remain shared even beneath a private
+        # destination mount. Change only the exact newly pinned leaf mount.
+        self.ns_command('mount', '--make-private', self.source)
+        rows = [r for r in self.inventory() if r['path'] == str(self.source)]
+        check(len(rows) == 1 and rows[0]['id'] == self.mount_id and not rows[0]['shared'],
+              'Private fault mount identity differs')
+        check(self.helper_source_pin() == self.fault_pin and file_pin(self.source) == self.original,
+              'Fault views changed while setting private propagation')
 
     def join_call(self, cold_command):
         self.future.result(timeout=50)
@@ -204,7 +229,7 @@ print(b.decode())
         done = subprocess.run([sys.executable, '-c', code], input=json.dumps(cold_command), capture_output=True, text=True, timeout=65)
         check(done.returncode == 0, 'Read-only cold-call join failed')
         result = json.loads(done.stdout)
-        digest = hashlib.sha256(b'agents-cloud/checkpoint-cold-recovery-command/v1\0' + json.dumps(cold_command, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+        digest = self.claim_sha256
         check(result.get('version') == 1 and result.get('command_sha256') == digest and result.get('found') is False and not result.get('result'), 'Cold lookup did not prove a joined incomplete call')
         self.helper.verify()
         self.joined = True
