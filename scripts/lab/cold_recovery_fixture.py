@@ -2,15 +2,20 @@
 import json
 import secrets
 import subprocess
+import stat
+from pathlib import Path
 
 from checkpoint_ack_fixture import read_private
 from managed_checkpoint_fixture import check, owned_id
 from prelaunch_refusal_fixture import artifact_pins, no_launch
+from helper_crash_fixture import ready_node, requalify
 
 
 class ColdRecovery:
-    def __init__(self, progress):
+    def __init__(self, progress, command, work):
         self.progress = progress
+        self.command = command
+        self.work = Path(work)
         self.token = secrets.token_hex(16)
         self.unit = 'ac-cold-volatile-' + self.token
         self.markers = None
@@ -32,6 +37,8 @@ class ColdRecovery:
             if acknowledge:
                 argv.append('--acknowledge-process-loss')
             result = subprocess.run(argv, capture_output=True, timeout=65)
+            if result.returncode != 0:
+                self.progress['cli_failure'] = {'action': action, 'exit_code': result.returncode, 'stdout_bytes': len(result.stdout), 'stderr_bytes': len(result.stderr)}
             check(result.returncode == 0 and len(result.stdout) <= 2 << 20, 'Cold CLI failed: ' + action)
             return json.loads(result.stdout)
         def cold_status(completed=False):
@@ -43,6 +50,35 @@ class ColdRecovery:
             code, row = request(checkpoint_route)
             check(code == 200, 'Cold source checkpoint read failed')
             return row if not retired or row['state'] == 'retired' else None
+        # The compatibility fault can interrupt auto-qualification. Retire that
+        # exact journal through the existing typed path before asking for Ready.
+        unit = Path('/etc/systemd/system/agents-cloud-node.service')
+        metadata = unit.lstat()
+        check(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and metadata.st_nlink == 1, 'Unsafe owned node unit')
+        original_unit = unit.read_text()
+        check(original_unit == read_private(self.work / 'apply-plan.json')['node_unit'], 'Node unit differs from the installed plan')
+        unit_identity = (metadata.st_dev, metadata.st_ino)
+        recovery_progress = {'original_candidate_generation': abort_receipt['command']['resume']['manifest']['source']['node_generation_sha256']}
+        self.progress['qualification_recovery'] = recovery_progress
+        identity_path = Path('/var/lib/agents-cloud/service-agent/identity.json')
+        read_private(identity_path, uid=61002)
+        requalify(command=self.command, identity_path=identity_path, wait=wait, request=request, progress=recovery_progress)
+        after_unit = unit.lstat()
+        check(stat.S_ISREG(after_unit.st_mode) and after_unit.st_uid == 0 and after_unit.st_nlink == 1 and (after_unit.st_dev, after_unit.st_ino) == unit_identity and unit.read_text() == original_unit, 'Qualification recovery did not restore exact node unit')
+        # Restarting the helper/node may trigger a fresh qualification smoke.
+        # Service liveness and restored CPU input are not current admission proof.
+        def restored_ready():
+            identity = read_private('/var/lib/agents-cloud/service-agent/identity.json', uid=61002)
+            node = abort_receipt['command']['resume']['manifest']['source']['node_id']
+            check(identity['node_id'] == node, 'Restored node identity changed')
+            qualification = identity.get('qualification') or {}
+            if not qualification.get('accepted'):
+                return None
+            code, listing = request('/v1/nodes')
+            return qualification if code == 200 and ready_node(listing, node, qualification) else None
+        self.progress.update(stage='restored_qualification')
+        qualification = wait(restored_ready, 'Restored node did not regain current qualification', seconds=180)
+        self.progress.update(restored_qualification=qualification, restored_node_ready=True)
         for body in ({'key': secrets.token_hex(16)}, {'key': secrets.token_hex(16), 'acknowledge_process_loss': False}):
             check(request(route, body)[0] == 400, 'Cold boot accepted missing process-loss acknowledgement')
         sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id='" + mid + "') THEN RAISE EXCEPTION 'missing acknowledgement allocated cold owner'; END IF; END $$")

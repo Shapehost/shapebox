@@ -10,7 +10,23 @@ This increment follows the accepted preclaim refusal and abort in PR #115. It ad
 - Seven Python refusal/cold-mode tests passed in 0.018 seconds; nine existing managed-checkpoint fixture tests passed in 0.057 seconds. Python compilation of the changed fixtures passed.
 - Shared cold-recovery DTO and grant native race tests passed (`hostruntime` 2.435 seconds, `executiongrant` 1.270 seconds), as did vet for those packages. These are source checks, not installed runtime acceptance.
 
-The installed cold-recovery run, final integrated test results, exact final review, and pull request are pending. No cold boot acceptance is claimed here.
+## Frozen-source validation
+
+The integrated backend was frozen and reviewed at `1ffedbe95f512871db51b884eaf520b2fa971847`. Actual PostgreSQL regression tests passed: 22 machine tests in 16.928 seconds and three migration upgrades in 2.403 seconds. The upgrade test preserves version 37 machine, incarnation, checkpoint and reservation history.
+
+Actual root Linux race checks passed: hostruntime 21.444 seconds, localhelper 1.822 seconds, executiongrant 1.074 seconds, nodeclient 21.974 seconds and serviceinstall 1.034 seconds. These include authenticated root/data clones, changed source rejection, retained partial-owner reservations, exact prepared metadata, both-owner deleted history and helper current authority. Vet passed. Existing opt-in actual-RAM-continuity and VM-reset tests skipped; they are not claimed by this run.
+
+The final source `9a191e7b8ed7669967557e5a125f3b2283b3f374` differs only in dashboard confirmation text and its regression test. All 39 UI tests passed. The new confirmation distinguishes old-source collection from deletion of the recovered machine. All 1,159 delivered files were hashed; backend source equivalence was verified. Four binaries were rebuilt, with only the control-plane binary changing. The existing full-role guest candidate and its root/data hashes were verified unchanged.
+
+The exact final source review found no blocking findings. Installed run `service-split-8b699d1d22ab` failed before cold admission; the original result remains failed. Installed acceptance and pull request remain pending. No cold boot acceptance is claimed here.
+
+## Failed first installed attempt and separate maintenance
+
+The first run completed source suspension, preclaim refusal and explicit abort. The cold CLI then received a retained `409 no_capacity`: the restored node was `Validating`, with a started qualification and no receipt/acceptance. Capacity was sufficient (24,768 MiB required against 45,056 MiB available quota/capacity). No cold row or new owner was created. The original result hash is `dc248113fdfc386543ad297143dec6c5c90d8cfa5244666332c3175a1ae75825`; it records `passed=false` and `cleanup_verified=false`.
+
+The harness had treated restored service/CPU liveness as enough to attempt admission. It now retires any interrupted qualification through the existing typed `qualification-recover` workflow, restores the exact owned node unit, and waits for accepted current qualification plus control-plane Ready evidence before creating the cold request. A cached rejection is never reset or retried as a new operation.
+
+A separate first maintenance attempt timed out because node startup refused an unresolved previous-generation qualification. Typed qualification recovery then allowed the same cleanup operation `2489eadbb852000fdb81a829b6f293d4` to complete. All product holds were released before schema disposal and fixture teardown at `2026-11-15T03:49:34.371708Z`. Independent checks at `03:49:57.755577Z` confirmed owned paths/account absent, forwarding zero, no network namespaces, local store active and old quarantine preserved. Parent application containers, services and normalized firewall matched the current pre-run baseline. Maintenance does not relabel the failed acceptance run.
 
 ## Intended installed acceptance
 

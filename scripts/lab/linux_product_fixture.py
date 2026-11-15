@@ -313,7 +313,7 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
                 cold = None
                 if checkpoint_cold_recovery:
                     from cold_recovery_fixture import ColdRecovery
-                    cold = ColdRecovery(progress.setdefault('cold_recovery', {}))
+                    cold = ColdRecovery(progress.setdefault('cold_recovery', {}), command, work)
                 from prelaunch_refusal_fixture import run as run_prelaunch
                 run_prelaunch(work=work,execute=execute,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress.setdefault('prelaunch_refusal',{}),cold_recovery=cold)
             else:

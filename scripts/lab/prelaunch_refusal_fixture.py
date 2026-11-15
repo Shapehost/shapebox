@@ -179,6 +179,7 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
     check(read_private(ownership_path) == ownership and artifact_pins(workspace, cid) == pins, 'Restored helper changed checkpoint')
     if cold_recovery is not None:
         cold_recovery.finish(execute=execute, request=request, wait=wait, state=state, roots=Path(roots), endpoint=endpoint, project=project, first=first, vmctl=vmctl, common=common, sql=sql, checkpoint_id=cid, abort_receipt=receipt, source_workspace=workspace, source_pins=pins, source_ownership=ownership, failed_machine=after, before_boot=before_boot)
+        progress['node_after'] = view.identities()['agents-cloud-node.service']
         progress.update(completed=True, stage='complete', no_resume_launch=True, explicit_cold_recovery=True)
         return
     key = 'prelaunch-delete-' + secrets.token_hex(8)
