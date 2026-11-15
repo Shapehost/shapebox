@@ -191,6 +191,9 @@ RequiresMountsFor=/data
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/guest-agent --android-desktop
+MemoryMax=256M
+TasksMax=32
+CPUQuota=100%
 Restart=on-failure
 RestartSec=3
 KillMode=control-group

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androiddisplay"
 	"github.com/ccycv/agents-cloud/internal/androidruntime"
@@ -67,7 +68,8 @@ func (d *AndroidDisplay) inspect(ctx context.Context) (androidDisplayIdentity, e
 		return empty, errAndroid
 	}
 	c := list[0]
-	if !androidDigest.MatchString(c.ID) || c.Image != d.profile.ImageID || !c.State.Running || c.State.Pid <= 1 || c.State.StartedAt == "" || len(c.State.StartedAt) > 64 {
+	started, parseErr := time.Parse(time.RFC3339Nano, c.State.StartedAt)
+	if parseErr != nil || started.IsZero() || !androidDigest.MatchString(c.ID) || c.Image != d.profile.ImageID || !c.State.Running || c.State.Pid <= 1 || c.State.StartedAt == "" || len(c.State.StartedAt) > 64 {
 		return empty, errAndroid
 	}
 	return c, nil

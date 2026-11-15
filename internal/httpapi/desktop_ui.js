@@ -21,7 +21,7 @@ export class DesktopUI {
   if(this.dead||this.busy||this.socket)return;
   this.busy=true;const serial=++this.serial;this.state('Connecting securely…');
   try {
-   if(!this.id){const created=await this.api(this.base,'POST',{key:this.key,mode:this.mode});if(this.dead||serial!==this.serial)return;this.id=created.desktop.id;}
+   if(!this.id){const created=await this.api(this.base,'POST',{key:this.key,mode:this.mode});if(this.dead||serial!==this.serial)return;this.id=created.desktop.id;this.android=created.desktop.discovery?.policy_id==='android-rfb3.8-raw-v1';}
    const issued=await this.api(this.base+'/'+encodeURIComponent(this.id)+'/tickets','POST',{});
    if(this.dead||serial!==this.serial)return;
    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+this.base+'/'+encodeURIComponent(this.id)+'/attach';
@@ -33,7 +33,7 @@ export class DesktopUI {
     try {
      const rfb=new RFB(this.el('desktop-screen'),socket,{shared:true});this.rfb=rfb;
      rfb.viewOnly=this.mode==='view';rfb.scaleViewport=true;rfb.resizeSession=false;rfb.clipViewport=false;
-     rfb.addEventListener('connect',()=>{if(this.dead||this.socket!==socket)return;clearTimeout(this.timer);this.state(this.mode==='view'?'Connected in view-only mode.':'Connected. Keyboard and pointer control this machine.');});
+     rfb.addEventListener('connect',()=>{if(this.dead||this.socket!==socket)return;clearTimeout(this.timer);this.state(this.mode==='view'?'Connected in view-only mode.':(this.android?'Android control: tap, drag/swipe, Home, Escape, arrows, Enter and Backspace. Text entry is unavailable.':'Connected. Keyboard and pointer control this machine.'));});
      rfb.addEventListener('completeframe',event=>{if(this.dead||this.socket!==socket||event.detail.width!==720||event.detail.height!==1280)return;const canvas=this.el('desktop-screen').querySelector('canvas');if(!canvas||canvas.width!==720||canvas.height!==1280)return;const copy=document.createElement('canvas');copy.width=720;copy.height=1280;copy.getContext('2d').drawImage(canvas,0,0);this.frame={canvas:copy,session:this.id,serial:this.serial,socket,captured:Date.now()};this.state(this.el('desktop-status').textContent);});
      rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.disconnect();this.state('Disconnected. Reconnect checks this session again.');});
      rfb.addEventListener('credentialsrequired',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Unexpected guest authentication. Connection refused.');});
