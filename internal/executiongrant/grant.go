@@ -117,7 +117,7 @@ func validPayload(p Payload) bool {
 	case PreviewOpenScope, PreviewRenewScope:
 		scoped = hex32.MatchString(p.PreviewRouteID) && hex32.MatchString(p.PreviewAttachmentID) && previewOnly(p)
 
-	case FileStreamDiscoveryScope, FileStreamPrepareScope, FileStreamWriteScope, FileStreamCommitScope, FileStreamReadScope, FileStreamLookupScope, FileStreamReleaseScope:
+	case FileStreamWarmReleaseScope, FileStreamWarmLookupScope, FileStreamDiscoveryScope, FileStreamPrepareScope, FileStreamWriteScope, FileStreamCommitScope, FileStreamReadScope, FileStreamLookupScope, FileStreamReleaseScope:
 		scoped = hex32.MatchString(p.FileTransferID) && desktopOnly(p) && p.DesktopSessionID == "" && p.DesktopAttachmentID == ""
 	case DesktopDiscoveryScope:
 		scoped = hex32.MatchString(p.DesktopSessionID) && p.DesktopAttachmentID == "" && desktopOnly(p)
@@ -145,10 +145,10 @@ func validPayload(p Payload) bool {
 	if (p.Scope == DesktopDiscoveryScope || p.Scope == DesktopOpenScope || p.Scope == DesktopRenewScope) && p.ExpiresAt.Sub(p.IssuedAt) > DesktopMaxLifetime {
 		scoped = false
 	}
-	if !fileStreamScope(p.Scope) && p.Scope != FileStreamDiscoveryScope && p.FileTransferID != "" {
+	if !fileStreamScope(p.Scope) && !warmFileStreamScope(p.Scope) && p.Scope != FileStreamDiscoveryScope && p.FileTransferID != "" {
 		scoped = false
 	}
-	if (fileStreamScope(p.Scope) || p.Scope == FileStreamDiscoveryScope) && p.ExpiresAt.Sub(p.IssuedAt) > FileStreamMaxLifetime {
+	if (fileStreamScope(p.Scope) || warmFileStreamScope(p.Scope) || p.Scope == FileStreamDiscoveryScope) && p.ExpiresAt.Sub(p.IssuedAt) > FileStreamMaxLifetime {
 		scoped = false
 	}
 	if p.Scope != PreviewDiscoveryScope && p.Scope != PreviewOpenScope && p.Scope != PreviewRenewScope {

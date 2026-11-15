@@ -1,0 +1,7 @@
+{
+  "control-plane": "977905a1a82ad306f4b6e7df530f37ee3c9625b026a48fc4be9e23d1e9d1a69d",
+  "node-agent": "8fefc2bf4defe3cd678c9de6081329ec09618d9ac5a09aaa6e8de91ae7c48559",
+  "vmctl": "7528711d39a423b6fdb7cf12ecf73707f0ce9fb6c8066bb95aaf3147dad7b1b6",
+  "guest-agent": "0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce",
+  "warm-file-client": "6688ac0582dccfc8152561dadb04fb01eed963c75342e61149cc2eb790a5be4d"
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -156,7 +157,7 @@ func (h *Handler) fileStreamControl(ctx context.Context, p auth.Principal, proje
 		d = r.Descriptor
 	}
 	o := filestreamrelay.Operation{Action: action, Command: *r.Command, Descriptor: d}
-	reply, leaf, e := h.fileStreamBroker.Call(ctx, r.Command.NodeID, filestreamrelay.Request{Operation: &o, Grant: g})
+	reply, leaf, e := h.fileStreamBroker.Call(ctx, r.Command.NodeID, fileStreamControlRequest(r, o, g))
 	if e != nil || reply.Status == nil {
 		return r, machines.ErrConflict
 	}
@@ -456,7 +457,7 @@ func (h *Handler) fileStreamCleanup(ctx context.Context) {
 			r, g, e := h.machines.FileTransferCleanup(run)
 			if e == nil && r.Command != nil {
 				o := filestreamrelay.Operation{Action: "release", Command: *r.Command}
-				reply, leaf, e := h.fileStreamBroker.Call(run, r.Command.NodeID, filestreamrelay.Request{Operation: &o, Grant: g})
+				reply, leaf, e := h.fileStreamBroker.Call(run, r.Command.NodeID, fileStreamControlRequest(r, o, g))
 				if e == nil && reply.Status != nil {
 					h.machines.CompleteFileTransferStatus(run, leaf, filestreamrelay.Scope("release"), *reply.Status)
 				}
@@ -464,4 +465,11 @@ func (h *Handler) fileStreamCleanup(ctx context.Context) {
 			end()
 		}
 	}
+}
+
+func fileStreamControlRequest(r machines.FileTransfer, o filestreamrelay.Operation, g executiongrant.Grant) filestreamrelay.Request {
+	if r.WarmCleanup != nil {
+		return filestreamrelay.Request{WarmCleanup: &filestreamrelay.WarmOperation{Action: o.Action, Cleanup: *r.WarmCleanup}, Grant: g}
+	}
+	return filestreamrelay.Request{Operation: &o, Grant: g}
 }

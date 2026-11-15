@@ -182,7 +182,7 @@ func run(args []string) error {
 	client.SetRuntimeFile(func(ctx context.Context, path string, command guestfile.Command, grant executiongrant.Grant) (guestfile.Result, error) {
 		return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
 	})
-	client.SetFileStreamHelpers(nodeclient.FileStreamHelpers{Discover: localhelper.FileStreamDiscover, Control: localhelper.FileStreamControl, Open: localhelper.FileStreamOpen, Renew: localhelper.FileStreamRenew})
+	client.SetFileStreamHelpers(nodeclient.FileStreamHelpers{WarmCleanup: localhelper.FileStreamWarmCleanup, Discover: localhelper.FileStreamDiscover, Control: localhelper.FileStreamControl, Open: localhelper.FileStreamOpen, Renew: localhelper.FileStreamRenew})
 	client.SetPreviewHelpers(nodeclient.PreviewHelpers{Discover: localhelper.PreviewDiscover, Open: localhelper.PreviewOpen, Renew: localhelper.PreviewRenew})
 	client.SetDesktopHelpers(nodeclient.DesktopHelpers{Discover: localhelper.DesktopDiscover, Open: localhelper.DesktopOpen, Renew: localhelper.DesktopRenew})
 	client.SetRuntimePTY(func(ctx context.Context, path string, q guestpty.Request, g executiongrant.Grant) (guestpty.Result, error) {

@@ -40,8 +40,13 @@ func (s *Store) FileTransferCleanup(ctx context.Context) (FileTransfer, executio
 		if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 			return empty, g, e
 		}
-		g, e = s.signer.SignFileStream(executiongrant.FileStreamReleaseScope, *r.Command, nil, now, now.Add(30*time.Second))
+		g, e = s.signHistoricalFileTransfer(ctx, tx, &r, executiongrant.FileStreamReleaseScope, now, now.Add(30*time.Second))
 		if e != nil {
+			// Keep the hold and rotate this unavailable historical target so it
+			// cannot monopolize cleanup of other transfers.
+			if commitErr := tx.Commit(); commitErr != nil {
+				return empty, g, commitErr
+			}
 			return empty, g, e
 		}
 	}

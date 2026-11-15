@@ -1,0 +1,162 @@
+verified_source_files_before 1100
+=== RUN   TestEnginePutNeedsExplicitCommitAndPreservesCreateOnly
+--- PASS: TestEnginePutNeedsExplicitCommitAndPreservesCreateOnly (0.21s)
+=== RUN   TestEngineGetRetainsImmutableSpoolAndAggregateHold
+--- PASS: TestEngineGetRetainsImmutableSpoolAndAggregateHold (0.26s)
+=== RUN   TestEngineRejectsTruncatedExcessAndWrongHash
+=== RUN   TestEngineRejectsTruncatedExcessAndWrongHash/a
+=== RUN   TestEngineRejectsTruncatedExcessAndWrongHash/abcd
+=== RUN   TestEngineRejectsTruncatedExcessAndWrongHash/xyz
+--- PASS: TestEngineRejectsTruncatedExcessAndWrongHash (0.21s)
+    --- PASS: TestEngineRejectsTruncatedExcessAndWrongHash/a (0.07s)
+    --- PASS: TestEngineRejectsTruncatedExcessAndWrongHash/abcd (0.07s)
+    --- PASS: TestEngineRejectsTruncatedExcessAndWrongHash/xyz (0.07s)
+=== RUN   TestEngineDeadlineClosesBlockedOwnedReadAndJoins
+--- PASS: TestEngineDeadlineClosesBlockedOwnedReadAndJoins (0.11s)
+=== RUN   TestEngineLostCommitReceiptAndInodeReplacementFailClosed
+=== RUN   TestEngineLostCommitReceiptAndInodeReplacementFailClosed/lost_receipt
+=== RUN   TestEngineLostCommitReceiptAndInodeReplacementFailClosed/replace
+=== RUN   TestEngineLostCommitReceiptAndInodeReplacementFailClosed/orphan_terminal
+--- PASS: TestEngineLostCommitReceiptAndInodeReplacementFailClosed (0.27s)
+    --- PASS: TestEngineLostCommitReceiptAndInodeReplacementFailClosed/lost_receipt (0.10s)
+    --- PASS: TestEngineLostCommitReceiptAndInodeReplacementFailClosed/replace (0.07s)
+    --- PASS: TestEngineLostCommitReceiptAndInodeReplacementFailClosed/orphan_terminal (0.10s)
+=== RUN   TestEngineEpochDriftRejectsFreshButAllowsRelease
+--- PASS: TestEngineEpochDriftRejectsFreshButAllowsRelease (0.09s)
+=== RUN   TestEngineDeadlineClosesBlockedOwnedWriterAndJoins
+--- PASS: TestEngineDeadlineClosesBlockedOwnedWriterAndJoins (0.23s)
+=== RUN   TestEngineGuestPathsRejectSymlinkSpecialAndHardlink
+=== RUN   TestEngineGuestPathsRejectSymlinkSpecialAndHardlink/symlink
+=== RUN   TestEngineGuestPathsRejectSymlinkSpecialAndHardlink/fifo
+=== RUN   TestEngineGuestPathsRejectSymlinkSpecialAndHardlink/hardlink
+--- PASS: TestEngineGuestPathsRejectSymlinkSpecialAndHardlink (0.06s)
+    --- PASS: TestEngineGuestPathsRejectSymlinkSpecialAndHardlink/symlink (0.02s)
+    --- PASS: TestEngineGuestPathsRejectSymlinkSpecialAndHardlink/fifo (0.02s)
+    --- PASS: TestEngineGuestPathsRejectSymlinkSpecialAndHardlink/hardlink (0.02s)
+=== RUN   TestEngineSweepRejectsSwappedJournalAndRetainsUnexpiredSpool
+--- PASS: TestEngineSweepRejectsSwappedJournalAndRetainsUnexpiredSpool (0.07s)
+=== RUN   TestEngineCommitRechecksEpochAfterFullStageVerification
+--- PASS: TestEngineCommitRechecksEpochAfterFullStageVerification (0.09s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/guestfilestream	2.606s
+=== RUN   TestFileStreamDiscoveryDomainAndChallenge
+--- PASS: TestFileStreamDiscoveryDomainAndChallenge (0.01s)
+=== RUN   TestFileStreamScopesAndDescriptorBinding
+=== RUN   TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_prepare
+=== RUN   TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_write
+=== RUN   TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_commit
+=== RUN   TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_read
+=== RUN   TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_lookup
+=== RUN   TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_release
+--- PASS: TestFileStreamScopesAndDescriptorBinding (0.04s)
+    --- PASS: TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_prepare (0.01s)
+    --- PASS: TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_write (0.01s)
+    --- PASS: TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_commit (0.01s)
+    --- PASS: TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_read (0.01s)
+    --- PASS: TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_lookup (0.01s)
+    --- PASS: TestFileStreamScopesAndDescriptorBinding/linux_guest_file_stream_release (0.01s)
+=== RUN   TestFileStreamLifetimeAndHistoricalCleanup
+--- PASS: TestFileStreamLifetimeAndHistoricalCleanup (0.00s)
+=== RUN   TestFileStreamRejectsAllLegacyPurposeFields
+--- PASS: TestFileStreamRejectsAllLegacyPurposeFields (0.01s)
+=== RUN   TestWarmCleanupAuthorityIsHistoricalAndPurposeBound
+--- PASS: TestWarmCleanupAuthorityIsHistoricalAndPurposeBound (0.01s)
+=== RUN   TestWarmCleanupRejectsBrokenLineage
+=== RUN   TestWarmCleanupRejectsBrokenLineage/disconnected
+=== RUN   TestWarmCleanupRejectsBrokenLineage/boot
+=== RUN   TestWarmCleanupRejectsBrokenLineage/machine
+=== RUN   TestWarmCleanupRejectsBrokenLineage/skip
+=== RUN   TestWarmCleanupRejectsBrokenLineage/epoch
+=== RUN   TestWarmCleanupRejectsBrokenLineage/cycle
+=== RUN   TestWarmCleanupRejectsBrokenLineage/too_many
+=== RUN   TestWarmCleanupRejectsBrokenLineage/empty
+--- PASS: TestWarmCleanupRejectsBrokenLineage (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/disconnected (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/boot (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/machine (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/skip (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/epoch (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/cycle (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/too_many (0.00s)
+    --- PASS: TestWarmCleanupRejectsBrokenLineage/empty (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.088s
+=== RUN   TestFileStreamLifecycleCancelsControlAndJoinsBlockedBytes
+--- PASS: TestFileStreamLifecycleCancelsControlAndJoinsBlockedBytes (0.00s)
+=== RUN   TestFileStreamExchangeCancellationClosesBlockedHandshake
+--- PASS: TestFileStreamExchangeCancellationClosesBlockedHandshake (0.00s)
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/missing_completion
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/wrong_pin
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/wrong_owner
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/exited_target
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/missing_source_exit
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/fork
+=== RUN   TestWarmCleanupRequiresCompleteExactLineage/cold_ancestry
+--- PASS: TestWarmCleanupRequiresCompleteExactLineage (0.04s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/missing_completion (0.00s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/wrong_pin (0.01s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/wrong_owner (0.00s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/exited_target (0.01s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/missing_source_exit (0.00s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/fork (0.00s)
+    --- PASS: TestWarmCleanupRequiresCompleteExactLineage/cold_ancestry (0.00s)
+=== RUN   TestWarmCleanupDoesNotCancelCurrentTransfer
+--- PASS: TestWarmCleanupDoesNotCancelCurrentTransfer (0.00s)
+=== RUN   TestWarmCleanupTwoCyclesAndExactIntermediateExit
+--- PASS: TestWarmCleanupTwoCyclesAndExactIntermediateExit (0.01s)
+=== RUN   TestWarmCleanupGuestEpochBeforeUnchangedHistoricalRelease
+=== RUN   TestWarmCleanupGuestEpochBeforeUnchangedHistoricalRelease/false
+=== RUN   TestWarmCleanupGuestEpochBeforeUnchangedHistoricalRelease/true
+--- PASS: TestWarmCleanupGuestEpochBeforeUnchangedHistoricalRelease (0.02s)
+    --- PASS: TestWarmCleanupGuestEpochBeforeUnchangedHistoricalRelease/false (0.01s)
+    --- PASS: TestWarmCleanupGuestEpochBeforeUnchangedHistoricalRelease/true (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	1.104s
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/valid
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-node
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-generation
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-scope
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/unknown-field
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/mixed-discovery
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/query
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-method
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/invalid-result
+=== RUN   TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/expired-after-generation
+--- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses (0.07s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/valid (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-node (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-generation (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-scope (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/unknown-field (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/mixed-discovery (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/query (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/wrong-method (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/invalid-result (0.00s)
+    --- PASS: TestFileStreamHelperAuthorityBeforeGuestAndStrictResponses/expired-after-generation (0.06s)
+=== RUN   TestFileStreamHelperDiscoveryAndUpgradePreconditions
+--- PASS: TestFileStreamHelperDiscoveryAndUpgradePreconditions (0.00s)
+=== RUN   TestFileStreamHistoricalReleaseUsesExactGrantWithoutFreshGeneration
+--- PASS: TestFileStreamHistoricalReleaseUsesExactGrantWithoutFreshGeneration (0.00s)
+=== RUN   TestWarmCleanupDedicatedScopeAndExactOriginalReceipt
+=== RUN   TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/release
+=== RUN   TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/lookup
+=== RUN   TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/data_forbidden
+=== RUN   TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/changed_target
+--- PASS: TestWarmCleanupDedicatedScopeAndExactOriginalReceipt (0.01s)
+    --- PASS: TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/release (0.00s)
+    --- PASS: TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/lookup (0.00s)
+    --- PASS: TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/data_forbidden (0.00s)
+    --- PASS: TestWarmCleanupDedicatedScopeAndExactOriginalReceipt/changed_target (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.114s
+=== RUN   TestWarmCleanupBindingAndSeparateControlBounds
+--- PASS: TestWarmCleanupBindingAndSeparateControlBounds (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/filestreamrelay	1.032s
+testing: warning: no tests to run
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	1.024s [no tests to run]
+verified_source_files_after 1100
+

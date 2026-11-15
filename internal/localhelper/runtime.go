@@ -72,6 +72,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveCheckpoint(w, r)
 		return
 	}
+	if r.URL.Path == fileStreamWarmPath {
+		h.serveFileStreamWarm(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, fileStreamPrefix) {
 		h.serveFileStream(w, r)
 		return

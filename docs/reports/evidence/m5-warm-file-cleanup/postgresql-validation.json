@@ -1,0 +1,24 @@
+{
+  "actual_postgresql": true,
+  "go": "1.26.9",
+  "race": true,
+  "checks": [
+    {
+      "selector": "^TestFileTransferWarmCleanupReceiptChainAndHolds$",
+      "seconds": 2.365,
+      "scope": "initial two-cycle regression"
+    },
+    {
+      "selector": "^TestFileTransfer",
+      "seconds": 5.343,
+      "scope": "all six top-level file-transfer integration tests and subcases"
+    },
+    {
+      "selector": "^TestFileTransferWarmCleanupReceiptChainAndHolds$",
+      "seconds": 2.441,
+      "scope": "final added system-reconciliation assertions"
+    }
+  ],
+  "results": "PASS",
+  "note": "Recorded from actual root tool output, not raw subprocess logs."
+}
