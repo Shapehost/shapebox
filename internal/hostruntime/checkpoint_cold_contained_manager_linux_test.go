@@ -241,14 +241,19 @@ func TestColdContainedRemovalReplaysMissingExecutable(t *testing.T) {
 }
 
 func TestColdContainedExecutableMetadataAndContent(t *testing.T) {
-	for _, kind := range []string{"runtime-owner", "foreign-group", "writable", "changed-content"} {
+	for _, kind := range []string{"runtime-owner", "runtime-owner-0555", "foreign-group", "writable", "changed-content"} {
 		t.Run(kind, func(t *testing.T) {
 			_, c, p, prepared, _ := coldContainedFixture(t)
 			path := filepath.Join(p.Workspace, "persistent-disks", prepared.OperationID, "jails", "firecracker", prepared.OperationID, "root", "firecracker")
 			switch kind {
-			case "runtime-owner":
+			case "runtime-owner", "runtime-owner-0555":
 				if e := os.Chown(path, int(prepared.RuntimeUID), int(prepared.RuntimeGID)); e != nil {
 					t.Fatal(e)
+				}
+				if kind == "runtime-owner-0555" {
+					if e := os.Chmod(path, 0555); e != nil {
+						t.Fatal(e)
+					}
 				}
 			case "foreign-group":
 				if e := os.Chown(path, 0, int(prepared.RuntimeGID)+1); e != nil {
@@ -264,7 +269,7 @@ func TestColdContainedExecutableMetadataAndContent(t *testing.T) {
 				}
 			}
 			e := inspectColdContainedFiles(p, c, prepared)
-			if (e == nil) != (kind == "runtime-owner") {
+			if (e == nil) != (kind == "runtime-owner" || kind == "runtime-owner-0555") {
 				t.Fatal("executable admission", kind, e)
 			}
 		})
