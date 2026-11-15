@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.view.MotionEvent;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -30,11 +31,11 @@ public final class MainActivity extends Activity {
         hint.setText("Normal launcher. No permissions or launch extras.\nTap the button, then swipe the blue area horizontally.");
         hint.setTextSize(18); hint.setTextColor(Color.DKGRAY); column.addView(hint);
         tap = new Button(this); tap.setTextSize(22); tap.setAllCaps(false);
-        tap.setOnClickListener(v -> { state.tap(); render(); });
+        tap.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { state.tap(); render(); } });
         column.addView(tap, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120));
         swipe = new TextView(this); swipe.setTextSize(24); swipe.setGravity(Gravity.CENTER);
         swipe.setTextColor(Color.BLACK);
-        swipe.setOnTouchListener((v, event) -> {
+        swipe.setOnTouchListener(new View.OnTouchListener() { public boolean onTouch(View v, MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     touching = true; startX = event.getX(); startY = event.getY(); return true;
@@ -46,7 +47,7 @@ public final class MainActivity extends Activity {
                     touching = false; return true;
                 default: return true;
             }
-        });
+        }});
         column.addView(swipe, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(column); render();
     }
