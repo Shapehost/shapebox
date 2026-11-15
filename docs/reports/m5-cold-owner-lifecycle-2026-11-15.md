@@ -51,4 +51,10 @@ Built binary SHA-256 pins:
 - Node/helper: `0654ee39356277550972d0860e271f0f3358e244db512a2f4c5540023d44f172`.
 - vmctl: `fd6360c1ab8dab311ff9ae751788ed016decc926356dc7bfe45df7da1e6d1a2d`.
 
-The full guest candidate remained unchanged. A second maintenance execution is now attempting explicit offline certificate recovery followed by normal typed Stop/Delete. Its terminal outcome is pending; the original failed lifecycle result and earlier unsuccessful maintenance remain distinct.
+The full guest candidate remained unchanged. Maintenance executions are attempting explicit offline certificate recovery followed by normal typed Stop/Delete. Their final cleanup outcome is pending; the original failed lifecycle result and earlier unsuccessful maintenance remain distinct.
+
+### Installed certificate recovery — cleanup still pending
+
+Maintenance v2/v3/v4 refused configuration before identity mutation because the credential allowlist and protected host paths differed from the service bind layout. No identity recovery is credited to those attempts. V5 used a bounded transient process as UID 61002 with the same BindPaths; preparation, administrator ticket issuance and redemption succeeded, with returned redemption bindings exactly equal to preparation. Its input cleanup then stopped at a retained `.lock` file.
+
+V6 independently checked the installed certificate against the pending replacement, key and CSR with the same NodeID, and checked current certificate validity through OpenSSL with a 300-second margin. It removed exact private inputs and resumed normal typed Stop/Delete. Final receipt and teardown results remain pending. Product source remains `b83dfe2`; these maintenance observations do not establish fresh cold-owner lifecycle acceptance or change the original failed result.
