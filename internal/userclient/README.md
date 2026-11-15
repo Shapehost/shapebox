@@ -86,3 +86,15 @@ is available on its assigned node; it is not off-host durability. This mode does
 not capture RAM or running sessions and does not promise application transaction
 consistency. Interrupted incomplete copies retain their reservation and require
 recovery rather than silently releasing capacity.
+
+
+Operator onboarding commands (`nodes`, `artifact-policies`, `enrollment-ticket`,
+`artifact-policy-register`, `node-capacity-set`, `project-quota-set`, and
+`template-register`) use existing authenticated administrator endpoints. See
+[the persistent Linux runbook](../../docs/runbooks/linux-user-workflow.md).
+Their private request records retain exact normalized specifications and stable
+registration keys; every retry reaches current server authorization rather than
+returning cached success. Capacity/quota retries explicitly reapply desired
+values. Enrollment tokens are written only to a new protected raw ticket file;
+metadata-only issuance replay cannot reconstruct a lost token. These operator
+semantics are separate from the project mutation response cache described above.

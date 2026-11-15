@@ -20,6 +20,8 @@ The command creates `ca.pem` and `ca-key.pem` with protected permissions and ref
 
 Add `node_ca_cert_file` and `node_ca_key_file` absolute paths to the existing control-plane JSON. Enrollment requires TLS and both issuer paths; explicit development HTTP mode cannot enable it. The browser/server TLS trust chain and node client-certificate issuer are distinct trust inputs. Preserve the existing protected database/TLS-key handling described in [local setup](control-plane-local-setup.md).
 
+The protected-output operator command `vmctl user enrollment-ticket --pool POOL --request NAME --output /ABSOLUTE/PRIVATE-TICKETS/node.ticket` now exposes issuance through the normal authenticated API; include the connection and state flags described in the [persistent Linux workflow](runbooks/linux-user-workflow.md). It writes the raw ticket only to an exclusive mode-0600 file and prints safe metadata.
+
 An authenticated platform administrator issues a ticket with `POST /v1/node-enrollments`, exact configured Origin and session CSRF header. The JSON body is `{"pool":"lab","key":"unique-operation-key","ttl_seconds":600}`. Only the first successful response contains the raw ticket; store it directly in an owner-only agent ticket file without logging it. Replay returns metadata only. If the first response is lost, a new issuance key is needed; the previous ticket remains live until expiry because cancellation is not implemented. TTL is one minute to one hour.
 
 Agent configuration uses absolute protected paths:

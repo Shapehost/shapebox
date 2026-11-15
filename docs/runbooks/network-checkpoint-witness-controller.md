@@ -179,3 +179,29 @@ therefore occupy at most103,219,456 bytes, below128 MiB. The controller retains
 both the raw stream and validated prefix, so reserve256 MiB for these two sample
 artifacts in addition to report/log space. This does not increase guest process
 memory or witness journal retention.
+
+## Retained empty-source preflight failure
+
+The `8cff6bd5c010ee1e81365f1989f9a2f3fddf4b18` two-cycle launch terminated in
+preflight with `AssertionError`, exit 1, and neither stdout nor stderr truncation.
+Private terminal evidence is retained at
+`/Users/cristian/.local/share/agents-cloud-network-two-cycle-8cff6bd-5ad656aafa6c8b5a0960ae1d41f24a7a-launcher/terminal.json`.
+This is a failed launch, not network acceptance or permission for an automatic
+retry. The source inventory includes the legitimate zero-byte tracked file
+`docs/reports/evidence/m5-cold-launch-recovery/cold-uncertain-native-vet.log`, while
+the launcher's digest previously required every inventoried file to be nonempty.
+
+The source-inventory digest now opts into empty regular files in both the initial
+and final inventory passes. The default remains nonempty: source manifests,
+configuration and binaries retain their strict checks. Ownership, regular-file,
+no-symlink, permission, size limit and stable-open-file identity checks are
+unchanged. The six focused launcher tests pass, including execution of the actual
+extracted guest digest against real empty/nonempty temporary files, explicit
+opt-in/default refusal, unchanged size bounds and AST checks limiting opt-in to
+the two source inventory passes. Developer-local tests model root ownership only;
+actual root launcher execution remains a separate gate.
+
+The launcher is imported on the operator side and embeds guest code. A reviewed
+retry must use the corrected launcher, a fresh exact-source inventory/configuration
+pin and verified delivery; do not edit or relabel the previous immutable bundle.
+No retry or remote changes were performed by this source correction.

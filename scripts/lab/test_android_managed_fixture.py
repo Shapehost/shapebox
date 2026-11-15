@@ -21,7 +21,10 @@ class ManagedAndroidTests(unittest.TestCase):
         popen=next(n for n in ast.walk(launch) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name) and n.func.value.id=='subprocess' and n.func.attr=='Popen')
         keys={'desktop_relay','file_stream_relay'}
         statements=[]
+        helpers=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('file_stream_enabled','file_transfer_control_plane_flags','file_transfer_node_flags')]
         for n in ast.walk(tree):
+            if isinstance(n,ast.Expr) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Attribute) and isinstance(n.value.func.value,ast.Name) and n.value.func.value.id=='node_cfg' and n.value.func.attr=='update' and n.value.args and isinstance(n.value.args[0],ast.Call) and isinstance(n.value.args[0].func,ast.Name) and n.value.args[0].func.id=='file_transfer_node_flags':
+                statements.append(n)
             if not isinstance(n,ast.If):continue
             if any(isinstance(a,ast.Assign) and any(isinstance(target,ast.Subscript) and isinstance(target.value,ast.Name) and target.value.id=='node_cfg' and isinstance(target.slice,ast.Constant) and target.slice.value in keys for target in a.targets) for a in n.body):
                 statements.append(n)
@@ -31,6 +34,7 @@ class ManagedAndroidTests(unittest.TestCase):
         for android,desktop,files,expected in [(True,False,False,keys),(False,False,False,set()),(False,True,False,{'desktop_relay'}),(False,False,True,{'file_stream_relay'})]:
             with self.subTest(android=android,desktop=desktop,files=files):
                 env=dict(android_config={'cycles':2} if android else None,options=Options(desktop_candidate=desktop,file_stream=files),BIN=Path('/fixture/bin'),work=Path('/fixture/work'),preview_mode=False,node_cfg={})
+                exec(compile(ast.Module(body=helpers,type_ignores=[]),str(source),'exec'),env)
                 argv=eval(compile(ast.Expression(popen.args[0]),str(source),'eval'),env)
                 exec(compile(ast.Module(body=statements,type_ignores=[]),str(source),'exec'),env)
                 flags={key for key in keys if '--'+key.replace('_','-') in argv}

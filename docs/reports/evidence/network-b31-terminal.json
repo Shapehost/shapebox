@@ -1,0 +1,57 @@
+{
+  "id": "service-split-e604b665fb5a",
+  "passed": false,
+  "cleanup_verified": false,
+  "retained_for_recovery": true,
+  "error": "Invalid deterministic witness receipt",
+  "cleanup_error": "Scoped reboot fixture command failed: vmctl",
+  "checkpoint_gate_released_artifact": {
+    "state": "not_reached",
+    "reason": "gate_resume_not_attempted"
+  },
+  "source_commit": "b31c215c224fe2a5676b5e7bc57ac4010cd7fdd3",
+  "report_sha256": "a8f0a4adb5462b062096cc59b7f13b3ae1c254287370d931dbbe1fcfddc19bc0",
+  "controller_exit_code": 1,
+  "scope": "Terminal failed run; no checkpoint acceptance or typed resource release. Retained state must not be deleted.",
+  "parent_preserved": {
+    "containers": true,
+    "services": true,
+    "firewall_sha256": true,
+    "vm_uuid": true
+  },
+  "uploads": [
+    {
+      "action": "file-upload",
+      "exit_code": 0,
+      "stdout_bytes": 2104,
+      "stderr_bytes": 0,
+      "records": [
+        {
+          "id": "a629d37c3e0920bb963d9d2677923922",
+          "phase": "pending_discovery"
+        },
+        {
+          "id": "a629d37c3e0920bb963d9d2677923922",
+          "phase": "committed",
+          "receipt_state": "committed"
+        }
+      ],
+      "response_format": "ndjson",
+      "error_category": "none"
+    },
+    {
+      "action": "file-put",
+      "exit_code": 0,
+      "stdout_bytes": 791,
+      "stderr_bytes": 0,
+      "records": [
+        {
+          "id": "6ef97f642506da29d210ce4a86b4ace6",
+          "status": "completed"
+        }
+      ],
+      "response_format": "ndjson",
+      "error_category": "none"
+    }
+  ]
+}
