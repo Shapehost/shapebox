@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func warmCleanupCycle(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, current Command, key string) Command {
+func warmCleanupResumeAttempt(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, current Command, key string) (Command, hostruntime.ResumeResult) {
 	t.Helper()
 	r, _, e := s.Suspend(ctx, "operator", execProject, current.MachineID, key)
 	if e != nil {
@@ -58,7 +58,12 @@ func warmCleanupCycle(t *testing.T, s *Store, ctx context.Context, cert *x509.Ce
 	if !resumed.ValidFor(rc) {
 		t.Fatal("resume fixture")
 	}
-	if _, _, e = s.CompleteResume(ctx, cert, resumed); e != nil {
+	return current, resumed
+}
+func warmCleanupCycle(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, current Command, key string) Command {
+	t.Helper()
+	current, result := warmCleanupResumeAttempt(t, s, ctx, cert, current, key)
+	if _, _, e := s.CompleteResume(ctx, cert, result); e != nil {
 		t.Fatal(e)
 	}
 	return current
