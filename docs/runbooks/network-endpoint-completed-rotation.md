@@ -76,3 +76,22 @@ Those tests require a separate isolated run; no live rotation claim follows from
 a local test. The oracle uses a public test-only key of 64 `d` characters and was
 produced by `tools/rotation-journal-fixture`, which performs only a disposable
 in-process HTTP request.
+
+## Exact-source verification
+
+Source `c3d0da173a8bc72b19051a95755e63c4b6ff0c9e` received separate source
+review with no remaining blockers. The focused local regression command
+`PYTHONPATH=scripts/lab python3 -m unittest scripts/lab/test_network_endpoint_transition.py scripts/lab/test_network_endpoint_rotation.py scripts/lab/test_checkpoint_network_witness_controller.py scripts/lab/test_checkpoint_network_cycle_count.py`
+passed21 executed tests;10 Linux-root tests were explicitly skipped locally.
+Root then ran all9 new rotation tests under isolated Linux root, including all4
+filesystem cases: PASS in0.020 seconds. Existing containers were preserved and
+the owned test container removed. [Evidence index](../reports/evidence/network-completed-rotation/index.json)
+binds the exact source-file hashes, result and log. Python compilation and
+`git diff --check` passed.
+
+The first isolated runner omitted the preparer module: its4 filesystem tests
+passed but the full run failed on that packaging omission. That initial failure
+is retained privately as `agents-cloud-endpoint-rotation-c3d0da1-4ubp5yb2`; it is
+not relabeled a passing run. The corrected runner used unchanged source, with
+final evidence `agents-cloud-endpoint-rotation-c3d0da1-px1xmqqq`. No live witness
+rotation, private production package generation or network acceptance occurred.

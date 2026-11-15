@@ -1,0 +1,14 @@
+{
+  "commit": "c3d0da173a8bc72b19051a95755e63c4b6ff0c9e",
+  "source_sha256": {
+    "prepare_network_endpoint_rotation.py": "18fb35eccd9e02994f2e1fa09bd8a813c78e10829ec6d5f723a82827d832109c",
+    "network_endpoint_rotation.py": "b09470239bc4907ebad74ce9f5873ed0f8719b96443279ef8b521ab2dfcce601",
+    "network_endpoint_transition.py": "4d2cf47551bad51b51055df8b6ae200f2173413977919ab48e347f026dc07040",
+    "checkpoint_network_terminal.py": "231a4d3f2f392a82dfb0aee61739020069298a8cb2fa5cbf002a4dc4c95c805b",
+    "test_network_endpoint_rotation.py": "c272c2ee01e1bee29694d7d90d8a43e4d61ff12c33c6c1fecc07e4267087a5f1",
+    "testdata/network-rotation-go-journal.json": "071bf170a4229fb8edbe78a94c51220ac858aa544dbfcd54e55b4712885aa7ff"
+  },
+  "exit_code": 0,
+  "original_containers_preserved": true,
+  "container_removed": true
+}
