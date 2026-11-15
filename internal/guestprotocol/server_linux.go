@@ -59,7 +59,7 @@ func handleWithPTY(ctx context.Context, req Request, setter func(ClockRequest) e
 		out.ID = ""
 		return out
 	}
-	if req.Shutdown != nil {
+	if req.Shutdown != nil || req.Network != nil {
 		out.Error = "invalid_request"
 		return out
 	}

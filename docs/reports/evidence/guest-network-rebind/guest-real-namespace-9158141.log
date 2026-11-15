@@ -1,0 +1,10 @@
+/opt/agents-cloud-lab/guest-network-rebind-9158141.test: OK
+=== RUN   TestNetworkRebindRealNamespace
+    network_namespace_linux_test.go:43: isolated namespace child: exit status 1
+        === RUN   TestNetworkRebindRealNamespace
+            network_namespace_linux_test.go:105: real kernel rebind failed: network_rebind_unconfirmed receipt=<nil>
+        --- FAIL: TestNetworkRebindRealNamespace (0.04s)
+        FAIL
+--- FAIL: TestNetworkRebindRealNamespace (0.04s)
+FAIL
+

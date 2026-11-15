@@ -105,7 +105,7 @@ func (s *shutdownCoordinator) admit(ctx context.Context) (context.Context, func(
 func (s *shutdownCoordinator) handle(ctx context.Context, q Request, next func(context.Context, Request) Response) Response {
 	out := Response{Version: Version, ID: q.ID}
 	if q.Op == "shutdown" {
-		if q.Version != Version || q.Shutdown == nil || !q.Shutdown.Valid() || q.ID != q.Shutdown.StopOperationID || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil {
+		if q.Version != Version || q.Shutdown == nil || !q.Shutdown.Valid() || q.ID != q.Shutdown.StopOperationID || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil || q.Network != nil {
 			out.Error = "invalid_request"
 			return out
 		}

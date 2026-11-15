@@ -1,0 +1,18 @@
+/opt/agents-cloud-lab/guest-network-rebind-33bc7da.test: OK
+=== RUN   TestNetworkRebindRealNamespace
+    network_namespace_linux_test.go:43: isolated namespace child: exit status 1
+        === RUN   TestNetworkRebindRealNamespace
+            network_namespace_linux_test.go:105: kernel command failure binary=/usr/sbin/ip args=["route" "add" "default" "via" "10.252.0.9" "dev" "eth0"] error=exit status 2 stdout= stderr=Error: Nexthop has invalid gateway.
+            network_namespace_linux_test.go:123: post-failure observation args=["-j" "address" "show" "dev" "eth0"] result=[{"ifindex":2,"ifname":"eth0","flags":["BROADCAST","NOARP"],"mtu":1500,"qdisc":"noqueue","operstate":"DOWN","group":"default","txqlen":1000,"link_type":"ether","address":"06:00:fc:00:02:02","broadcast":"ff:ff:ff:ff:ff:ff","addr_info":[{"family":"inet","local":"10.252.0.10","prefixlen":30,"scope":"global","label":"eth0","valid_life_time":4294967295,"preferred_life_time":4294967295}]}]
+                 error=<nil>
+            network_namespace_linux_test.go:123: post-failure observation args=["-j" "-4" "route" "show" "table" "all" "dev" "eth0"] result=[{"type":"local","dst":"10.252.0.10","table":"local","protocol":"kernel","scope":"host","prefsrc":"10.252.0.10","flags":[]}]
+                 error=<nil>
+            network_namespace_linux_test.go:123: post-failure observation args=["-j" "-4" "neigh" "show" "dev" "eth0"] result=[]
+                 error=<nil>
+            network_namespace_linux_test.go:126: post-failure injected DNS writes=0 IPv6-disabled=true error=<nil>
+            network_namespace_linux_test.go:127: real kernel rebind failed: network_rebind_unconfirmed receipt=<nil>
+        --- FAIL: TestNetworkRebindRealNamespace (0.03s)
+        FAIL
+--- FAIL: TestNetworkRebindRealNamespace (0.03s)
+FAIL
+

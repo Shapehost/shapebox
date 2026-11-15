@@ -19,15 +19,16 @@ const MaxFrame = 64 * 1024
 const MaxOutput = 16 * 1024
 
 type Request struct {
-	Shutdown *ShutdownRequest    `json:"shutdown,omitempty"`
-	PTY      *guestpty.Request   `json:"pty,omitempty"`
-	Discover *guestpty.Discovery `json:"discover,omitempty"`
-	Version  int                 `json:"version"`
-	ID       string              `json:"id"`
-	Op       string              `json:"op"`
-	Exec     *ExecRequest        `json:"exec,omitempty"`
-	Clock    *ClockRequest       `json:"clock,omitempty"`
-	File     *guestfile.Command  `json:"file,omitempty"`
+	Network  *NetworkRebindRequest `json:"network,omitempty"`
+	Shutdown *ShutdownRequest      `json:"shutdown,omitempty"`
+	PTY      *guestpty.Request     `json:"pty,omitempty"`
+	Discover *guestpty.Discovery   `json:"discover,omitempty"`
+	Version  int                   `json:"version"`
+	ID       string                `json:"id"`
+	Op       string                `json:"op"`
+	Exec     *ExecRequest          `json:"exec,omitempty"`
+	Clock    *ClockRequest         `json:"clock,omitempty"`
+	File     *guestfile.Command    `json:"file,omitempty"`
 }
 type ClockRequest struct {
 	UnixSeconds int64 `json:"unix_seconds"`
@@ -44,6 +45,8 @@ type ExecRequest struct {
 	MaxOutputBytes int      `json:"max_output_bytes"`
 }
 type Response struct {
+	Network        *NetworkRebindResult      `json:"network,omitempty"`
+	NetworkBootID  string                    `json:"network_boot_id,omitempty"`
 	Shutdown       *ShutdownResult           `json:"shutdown,omitempty"`
 	ShutdownBootID string                    `json:"shutdown_boot_id,omitempty"`
 	PTY            *guestpty.Result          `json:"pty,omitempty"`

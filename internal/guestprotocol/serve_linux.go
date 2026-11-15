@@ -29,6 +29,13 @@ func serveWithPTY(parent context.Context, listener net.Listener, sweep func(cont
 }
 
 func serveWithShutdown(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error), support *shutdownSupport) error {
+	return serveWithNetwork(parent, listener, sweep, newManager, support, nil)
+}
+func serveWithNetwork(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error), support *shutdownSupport, backend networkBackend) error {
+	if backend != nil && (support == nil || !shutdownBoot.MatchString(support.boot)) {
+		listener.Close()
+		return errors.New("network boot identity unavailable")
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	workCtx, cancelWork := context.WithCancel(ctx)
@@ -40,6 +47,11 @@ func serveWithShutdown(parent context.Context, listener net.Listener, sweep func
 	}
 	handler := func(requestCtx context.Context, req Request) Response {
 		return handleWithPTY(requestCtx, req, setRealtime, HandleFile, manager)
+	}
+	if backend != nil {
+		network := newNetworkCoordinator(support.boot, manager.Epoch(), backend)
+		normal := handler
+		handler = func(ctx context.Context, req Request) Response { return network.handle(ctx, req, normal) }
 	}
 	var afterReply func(Request, Response)
 	var shutdown *shutdownCoordinator

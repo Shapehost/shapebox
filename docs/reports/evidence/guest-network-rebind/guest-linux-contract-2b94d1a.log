@@ -1,0 +1,76 @@
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/valid
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/filtered-dev
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/old-arp
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/old-default
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/extra-route
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/extra-address
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/old-mac
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/ipv6
+=== RUN   TestNetworkLinuxExactReadbackRejectsStaleState/dns
+--- PASS: TestNetworkLinuxExactReadbackRejectsStaleState (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/valid (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/filtered-dev (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/old-arp (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/old-default (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/extra-route (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/extra-address (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/old-mac (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/ipv6 (0.00s)
+    --- PASS: TestNetworkLinuxExactReadbackRejectsStaleState/dns (0.00s)
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/1
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/2
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/3
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/4
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/5
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/6
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/7
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/8
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/9
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/10
+=== RUN   TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/11
+--- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/1 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/2 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/3 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/4 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/5 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/6 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/7 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/8 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/9 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/10 (0.00s)
+    --- PASS: TestNetworkLinuxEachPartialMutationCanRetryOnlyExactRequest/11 (0.00s)
+=== RUN   TestNetworkLinuxInterfaceReplacementRefusesMutation
+--- PASS: TestNetworkLinuxInterfaceReplacementRefusesMutation (0.00s)
+=== RUN   TestNetworkWireOptInAndMixedPayloadRefusal
+--- PASS: TestNetworkWireOptInAndMixedPayloadRefusal (0.00s)
+=== RUN   TestNetworkListenerRetainsAuthorityAcrossConnections
+--- PASS: TestNetworkListenerRetainsAuthorityAcrossConnections (0.00s)
+=== RUN   TestNetworkRebindExactReplayAndGeneration
+--- PASS: TestNetworkRebindExactReplayAndGeneration (0.00s)
+=== RUN   TestNetworkRebindPartialPinsRequestAndNeverAcknowledges
+--- PASS: TestNetworkRebindPartialPinsRequestAndNeverAcknowledges (0.00s)
+=== RUN   TestNetworkRebindRejectsBeforeMutation
+=== RUN   TestNetworkRebindRejectsBeforeMutation/boot
+=== RUN   TestNetworkRebindRejectsBeforeMutation/epoch
+=== RUN   TestNetworkRebindRejectsBeforeMutation/generation
+=== RUN   TestNetworkRebindRejectsBeforeMutation/source
+=== RUN   TestNetworkRebindRejectsBeforeMutation/index
+=== RUN   TestNetworkRebindRejectsBeforeMutation/dns
+=== RUN   TestNetworkRebindRejectsBeforeMutation/ipv6
+=== RUN   TestNetworkRebindRejectsBeforeMutation/down
+--- PASS: TestNetworkRebindRejectsBeforeMutation (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/boot (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/epoch (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/generation (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/source (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/index (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/dns (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/ipv6 (0.00s)
+    --- PASS: TestNetworkRebindRejectsBeforeMutation/down (0.00s)
+=== RUN   TestNetworkRebindCanonicalBoundedContract
+--- PASS: TestNetworkRebindCanonicalBoundedContract (0.00s)
+PASS
+

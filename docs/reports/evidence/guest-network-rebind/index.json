@@ -1,0 +1,24 @@
+{
+  "files": {
+    "guest-real-namespace-9158141.log": {
+      "bytes": 472,
+      "sha256": "41c2bde0f92fbdec4acdba05ffc74186e20bb7f9fb9caec90e0c8af3474939cd"
+    },
+    "guest-linux-contract-2b94d1a.log": {
+      "bytes": 5122,
+      "sha256": "887506d83648ae27b9e78afe1e57589e7a3c5bf7d9726cc4885762fb406d9de1"
+    },
+    "guest-real-namespace-33bc7da.log": {
+      "bytes": 1804,
+      "sha256": "c4bbc7da856d7e32f921288aae3811a5783316a7197352508b89f6f5b629e820"
+    },
+    "guest-real-namespace-2b94d1a.log": {
+      "bytes": 540,
+      "sha256": "3d581c758ff705fc0157ef35c9b4ab3de2d799196e2c166eb68ea955d10ea698"
+    },
+    "validation.json": {
+      "bytes": 2346,
+      "sha256": "625834fefaf30c6770c31faab121560c22745538afca697409e2d97592e61136"
+    }
+  }
+}
