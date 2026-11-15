@@ -17,13 +17,16 @@ func integrityManagerFixture(t *testing.T) (*PersistentManager, CheckpointAbortC
 	root := filepath.Join(m.p.Workspace, "checkpoint-artifacts")
 	id := c.Resume.Manifest.CheckpointID
 	old := filepath.Join(m.p.Workspace, "fixture-original-artifacts")
-	if e := os.Rename(filepath.Join(root, id), old); e != nil {
+	if e := os.Rename(root, old); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(root, 0700); e != nil {
 		t.Fatal(e)
 	}
 	names := []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName}
 	files := make([]*os.File, 4)
 	for i, n := range names {
-		f, e := os.Open(filepath.Join(old, n))
+		f, e := os.Open(filepath.Join(old, id, n))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -36,6 +39,11 @@ func integrityManagerFixture(t *testing.T) (*PersistentManager, CheckpointAbortC
 	}
 	defer store.Close()
 	if _, e = store.Publish(context.Background(), c.Resume.Manifest, checkpoint.Sources{Root: files[0], Data: files[1], Memory: files[2], State: files[3]}); e != nil {
+		t.Fatal(e)
+	}
+	// Establish the source-exited phase through the real Store transition.
+	// The prior synthetic ownership journal is never adopted by publication.
+	if _, e = store.RecordSourceExit(context.Background(), id, c.Resume.ManifestSHA256, c.Refusal.SourceExit); e != nil {
 		t.Fatal(e)
 	}
 	if e = os.RemoveAll(old); e != nil {
