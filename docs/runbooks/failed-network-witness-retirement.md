@@ -289,6 +289,7 @@ activation must retain this protected parent and create only its service-owned
 0700 child. Local tests cover wrong mode, symlink and replaced directory refusal,
 plus preserved inode/original metadata and post-hardening failure retention.
 
+Actual archive acceptance: reviewed source `716216a` archived consumed failed run `5ad656aafa6c8b5a0960ae1d41f24a7a` at sequence141, followed by independent endpoint verification. Service stopped, whole state and ownership-lock identity preserved, protected credential copy matches, fixed parent hardened without replacing its inode, and no new identity/key generated. [Receipt, paths and terminal-client scope](../hetzner-network-endpoint.md#failed-witness-archive-verified) preserve the original failed report and distinguish archival from e604 CP storage cleanup or fresh activation.
 ## Fresh identity preparation and reviewed activation
 
 `scripts/lab/activate_fresh_failed_witness.py` supplies two distinct commands,
@@ -351,3 +352,5 @@ parent-hardening check in an isolated local container verified UID999/GID988
 The container used no network, a read-only root and a temporary proof filesystem.
 An earlier diagnostic image lacked Python and executed no check. This validates
 the hardening dependency only, not archival or fresh activation on the endpoint.
+
+Actual fresh activation followed the verified archive under reviewed source `f6c5556`: new run `741cc689bc222f651edf76e8d7c9d2c7` active at sequence0, exact reviewed unit/executable independently checked and old failed-run archive preserved. [Installed receipt and remaining workload gates](../hetzner-network-endpoint.md#fresh-witness-active-and-unused) distinguish this fresh unused endpoint from network reliability acceptance.
