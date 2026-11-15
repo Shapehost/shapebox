@@ -265,6 +265,9 @@ def run(*, work, fixture, provenance, request, command, vmctl, origin, password,
         progress['exec_attempts'].append(attempt)
         done=subprocess.run([str(vmctl),'user','exec',*common,'--project',project,'--machine',machine_id,'--command-stdin','--request',request_key,'--wait=true','--interval','1s','--timeout','120s'],input=json.dumps(payload).encode(),capture_output=True,timeout=125)
         attempt['cli_exit_code']=done.returncode
+        if done.returncode != 0:
+            from cli_failure_evidence import record
+            attempt['cli_failure'] = record(work, attempt['sequence'], done)
         check(done.returncode==0,'Candidate CLI exec failed; no automatic retry')
         row=json.loads(done.stdout);r=row.get('result') or {}
         attempt.update(exec_id=row.get('id'),status=row.get('status'),exit_code=r.get('exit_code'),timed_out=r.get('timed_out'),truncated=r.get('truncated'))
