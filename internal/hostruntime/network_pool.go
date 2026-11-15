@@ -38,3 +38,16 @@ func persistentSpoofIP(slot int) string {
 func validPoolNamespace(id, namespace string) bool {
 	return namespace == "ac-persistent-"+id || namespace == "ac-qualification-"+id
 }
+
+// PersistentNetworkStage is a host-only closed-egress receipt. It does not attest
+// guest reconfiguration or packet enforcement probes.
+type PersistentNetworkStage struct {
+	Version     int                     `json:"version"`
+	OperationID string                  `json:"operation_id"`
+	ClaimSHA256 string                  `json:"claim_sha256"`
+	Config      PersistentNetworkConfig `json:"config"`
+}
+type PersistentNetworkActivation struct {
+	Version int                    `json:"version"`
+	Stage   PersistentNetworkStage `json:"stage"`
+}

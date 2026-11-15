@@ -1,0 +1,37 @@
+=== RUN   TestForwardingDrainNetworkPhaseHistory
+=== RUN   TestForwardingDrainNetworkPhaseHistory/empty
+=== RUN   TestForwardingDrainNetworkPhaseHistory/ordinary-released
+=== RUN   TestForwardingDrainNetworkPhaseHistory/staged-released
+=== RUN   TestForwardingDrainNetworkPhaseHistory/uncertain-activation-drained
+=== RUN   TestForwardingDrainNetworkPhaseHistory/activated-released
+=== RUN   TestForwardingDrainNetworkPhaseHistory/intent-held
+=== RUN   TestForwardingDrainNetworkPhaseHistory/staged-held
+=== RUN   TestForwardingDrainNetworkPhaseHistory/activation-uncertain
+=== RUN   TestForwardingDrainNetworkPhaseHistory/active-held
+=== RUN   TestForwardingDrainNetworkPhaseHistory/missing-stage
+=== RUN   TestForwardingDrainNetworkPhaseHistory/missing-activation-intent
+=== RUN   TestForwardingDrainNetworkPhaseHistory/orphan-stage
+=== RUN   TestForwardingDrainNetworkPhaseHistory/foreign-stage
+=== RUN   TestForwardingDrainNetworkPhaseHistory/malformed-stage
+=== RUN   TestForwardingDrainNetworkPhaseHistory/symlink-stage
+=== RUN   TestForwardingDrainNetworkPhaseHistory/extra-payload
+=== RUN   TestForwardingDrainNetworkPhaseHistory/unknown-phase
+--- PASS: TestForwardingDrainNetworkPhaseHistory (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/empty (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/ordinary-released (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/staged-released (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/uncertain-activation-drained (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/activated-released (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/intent-held (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/staged-held (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/activation-uncertain (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/active-held (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/missing-stage (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/missing-activation-intent (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/orphan-stage (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/foreign-stage (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/malformed-stage (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/symlink-stage (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/extra-payload (0.00s)
+    --- PASS: TestForwardingDrainNetworkPhaseHistory/unknown-phase (0.00s)
+PASS

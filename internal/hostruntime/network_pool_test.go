@@ -20,15 +20,16 @@ import (
 // This executor models only owned resources, allowing allocator/replay/cleanup
 // tests without changing host networking. Actual packet enforcement is live-tested.
 type poolKernel struct {
-	tables map[string]map[string]string
-	links  map[string]map[string]poolLink
-	routes []poolRoute
-	peers  map[string]string
-	index  int
+	tables   map[string]map[string]string
+	links    map[string]map[string]poolLink
+	routes   []poolRoute
+	nsRoutes map[string][]poolRoute
+	peers    map[string]string
+	index    int
 }
 
 func newPoolKernel() *poolKernel {
-	return &poolKernel{tables: map[string]map[string]string{"": {}}, links: map[string]map[string]poolLink{"": {"eth0": {Name: "eth0", Index: 1}}}, peers: map[string]string{}, index: 10}
+	return &poolKernel{tables: map[string]map[string]string{"": {}}, links: map[string]map[string]poolLink{"": {"eth0": {Name: "eth0", Index: 1}}}, peers: map[string]string{}, nsRoutes: map[string][]poolRoute{}, index: 10}
 }
 func (k *poolKernel) addNamespace(name string) {
 	k.links[name] = map[string]poolLink{"lo": {Name: "lo", Index: 1}}
@@ -94,6 +95,9 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 		return marshal(out)
 	}
 	if joined == "-j -4 route show default" {
+		if namespace != "" {
+			return marshal(k.nsRoutes[namespace])
+		}
 		return marshal([]poolRoute{{Destination: "default", Dev: "eth0"}})
 	}
 	if joined == "-j -4 route show table all" {
@@ -149,6 +153,12 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 		name := args[2]
 		link := k.links[namespace][name]
 		switch args[3] {
+		case "up":
+			link.Flags = []string{"UP"}
+			k.links[namespace][name] = link
+		case "down":
+			link.Flags = nil
+			k.links[namespace][name] = link
 		case "alias":
 			link.Alias = args[4]
 			k.links[namespace][name] = link
@@ -183,6 +193,8 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 	if len(args) > 2 && args[0] == "route" && args[1] == "add" {
 		if namespace == "" {
 			k.routes = append(k.routes, poolRoute{Destination: args[2], Gateway: args[4], Dev: args[6]})
+		} else {
+			k.nsRoutes[namespace] = append(k.nsRoutes[namespace], poolRoute{Destination: args[2], Gateway: args[4], Dev: args[6]})
 		}
 		return nil, nil
 	}

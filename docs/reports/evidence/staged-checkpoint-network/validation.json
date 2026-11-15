@@ -1,0 +1,31 @@
+{
+  "source_commit": "bd3e32f0fdaa2478a18f46caedb148db19b231a0",
+  "observed_at": "2026-11-15T12:10:44.941031+00:00",
+  "results": {
+    "hostruntime": {
+      "selector": "TestRestoreNetwork",
+      "exit_code": 0,
+      "container_command_seconds": 0.136964,
+      "binary_sha256": "f7ece4667deca9a80d167d88b9cda86580b60aa3658a1df2293ff05a1c0e2d14"
+    },
+    "serviceinstall": {
+      "selector": "TestForwardingDrainNetworkPhaseHistory",
+      "exit_code": 0,
+      "container_command_seconds": 0.110245,
+      "binary_sha256": "1c5e9992f994a6fabf1713a67409ba0ef8a2b641917b58cc671d19574fc8296b"
+    }
+  },
+  "source_files": {
+    "internal/hostruntime/network_pool.go": "b29b8ec4af30dd24f1b9261fa366d2d616c60c4a0d64b15027bd4d63a85e3408",
+    "internal/hostruntime/network_pool_linux.go": "a0ba21c460fd44e83a5021ef916b4321ba319dd4eae130c8ae650169837fe613",
+    "internal/hostruntime/network_pool_other.go": "f88a283838314a7ced78e9cc993468855e8fc94e2291b281474578f09940f443",
+    "internal/hostruntime/network_pool_restore_linux.go": "8c0f321b110d51d0e5ac5cfcc729972d25c3dbb68e307bc1e4dcdc5db25a01d7",
+    "internal/hostruntime/network_pool_restore_test.go": "70a02236a9843688f775c4e4c6c511e307b9c76c2de0e1f3e88d104c3a05ba8b",
+    "internal/hostruntime/network_pool_test.go": "7bbd0d124d8a9442c19848c39d5d54c002724fad48da1818de235c7c7a1f8093",
+    "internal/serviceinstall/forwarding_network_linux_test.go": "1f09cf2247f1968d6402962053fe7a10267b4c40b427456e7d97581a41e9efd8",
+    "internal/serviceinstall/forwarding_runtime_linux.go": "c9350b5f18100fe7852699cd7a50dacdcdf436c479d0eb74188c4660029525f5"
+  },
+  "existing_running_containers": 9,
+  "existing_containers_preserved": true,
+  "scope": "Actual Linux arm64 root execution of fake-kernel/journal contracts in isolated network-none container; no real link packet or microVM proof"
+}

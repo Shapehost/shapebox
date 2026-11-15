@@ -36,10 +36,15 @@ type poolClaim struct {
 	HostPolicySHA256      string    `json:"host_policy_sha256,omitempty"`
 	NamespacePolicySHA256 string    `json:"namespace_policy_sha256,omitempty"`
 	HostIfIndex           int       `json:"host_ifindex,omitempty"`
+	InnerIfIndex          int       `json:"inner_ifindex,omitempty"`
+	TapIfIndex            int       `json:"tap_ifindex,omitempty"`
+	NamespaceDevice       uint64    `json:"namespace_device,omitempty"`
+	NamespaceInode        uint64    `json:"namespace_inode,omitempty"`
 }
 type poolEntry struct {
-	Claim            poolClaim
-	Active, Released bool
+	Claim                    poolClaim
+	Active, Released         bool
+	Staged, ActivationIntent bool
 }
 type PersistentNetwork struct {
 	mu                                                              sync.Mutex
@@ -47,6 +52,8 @@ type PersistentNetwork struct {
 	net                                                             *smokeNetwork
 	claim                                                           poolClaim
 	allocated, active, released                                     bool
+	staged                                                          bool
+	namespaceIdentity                                               func() (ObjectIdentity, error)
 	namespaceTableOwned, tapOwned, namespaceUncertain, tapUncertain bool
 }
 
@@ -144,6 +151,10 @@ func poolBase(c poolClaim) poolClaim {
 	c.HostPolicySHA256 = ""
 	c.NamespacePolicySHA256 = ""
 	c.HostIfIndex = 0
+	c.InnerIfIndex = 0
+	c.TapIfIndex = 0
+	c.NamespaceDevice = 0
+	c.NamespaceInode = 0
 	return c
 }
 func (c poolClaim) valid() bool {
@@ -162,19 +173,19 @@ func readPool(workspace string) (map[string]poolEntry, error) {
 	if e != nil {
 		return nil, e
 	}
-	entries, e := f.ReadDir(persistentNetworkRecords*3 + 1)
+	entries, e := f.ReadDir(persistentNetworkRecords*5 + 1)
 	f.Close()
 	if e != nil && e != io.EOF {
 		return nil, e
 	}
-	if len(entries) > persistentNetworkRecords*3 {
+	if len(entries) > persistentNetworkRecords*5 {
 		return nil, ErrRecoveryRequired
 	}
 	records := map[string]map[string]poolClaim{}
 	for _, entry := range entries {
 		name := entry.Name()
 		kind := ""
-		for _, suffix := range []string{".intent.json", ".active.json", ".released.json"} {
+		for _, suffix := range []string{".intent.json", ".staged.json", ".activation-intent.json", ".active.json", ".released.json"} {
 			if strings.HasSuffix(name, suffix) {
 				kind = suffix
 				break
@@ -213,7 +224,28 @@ func readPool(workspace string) (map[string]poolEntry, error) {
 				return nil, ErrRecoveryRequired
 			}
 		}
+		if staged, ok := parts[".staged.json"]; ok {
+			if !staged.stageValid() {
+				return nil, ErrRecoveryRequired
+			}
+			r.Claim = staged
+			r.Staged = true
+		}
+		if activation, ok := parts[".activation-intent.json"]; ok {
+			if !r.Staged || activation != r.Claim {
+				return nil, ErrRecoveryRequired
+			}
+			r.ActivationIntent = true
+		}
 		if active, ok := parts[".active.json"]; ok {
+			if r.Staged {
+				if !r.ActivationIntent || active != r.Claim {
+					return nil, ErrRecoveryRequired
+				}
+			} else if active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 {
+				return nil, ErrRecoveryRequired
+			}
+
 			if !digestPattern.MatchString(active.HostPolicySHA256) || !digestPattern.MatchString(active.NamespacePolicySHA256) || active.HostIfIndex < 1 {
 				return nil, ErrRecoveryRequired
 			}
@@ -352,10 +384,11 @@ func (n *PersistentNetwork) policyDigest(ctx context.Context, namespace bool) (s
 }
 
 type poolLink struct {
-	Name      string `json:"ifname"`
-	Index     int    `json:"ifindex"`
-	Alias     string `json:"ifalias,omitempty"`
-	MAC       string `json:"address,omitempty"`
+	Flags     []string `json:"flags,omitempty"`
+	Name      string   `json:"ifname"`
+	Index     int      `json:"ifindex"`
+	Alias     string   `json:"ifalias,omitempty"`
+	MAC       string   `json:"address,omitempty"`
 	Addresses []struct {
 		Family, Local string
 		Prefix        int `json:"prefixlen"`
@@ -389,7 +422,7 @@ func (n *PersistentNetwork) preflight(ctx context.Context, entries map[string]po
 }
 
 // preflightInventory validates shared kernel ownership without mutating it.
-// checkCandidate is false only for idle qualification inspection, which has no
+// checkCandidate is false for existing owned inventory inspection, which has no
 // newly created namespace. Setup always uses preflight and checks its candidate.
 func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[string]poolEntry, owner string, checkCandidate bool) (uplink string, err error) {
 	stage := "forwarding"
@@ -428,7 +461,7 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 			continue
 		}
 		stage = "owned-allocation-binding"
-		if !entry.Active || entry.Claim.Owner != owner || entry.Claim.Uplink != uplink {
+		if (!entry.Active && !entry.Staged) || (entry.ActivationIntent && !entry.Active) || entry.Claim.Owner != owner || entry.Claim.Uplink != uplink {
 			return "", ErrRecoveryRequired
 		}
 		other, _ := NewPersistentNetwork(n.workspace, id, entry.Claim.Namespace)
@@ -460,7 +493,7 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 			if json.Unmarshal(raw, &v) != nil {
 				return "", ErrRecoveryRequired
 			}
-			if v.Name == n.net.table {
+			if checkCandidate && v.Name == n.net.table {
 				return "", ErrRecoveryRequired
 			}
 			if strings.HasPrefix(v.Name, "acpn_") {
@@ -515,13 +548,16 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 				return "", ErrRecoveryRequired
 			}
 		}
-		if link.Name == n.net.outer || link.Name == n.net.inner {
+		if checkCandidate && (link.Name == n.net.outer || link.Name == n.net.inner) {
 			return "", ErrRecoveryRequired
 		}
 	}
 	stage = "owned-interface-identity"
 	for name, claim := range ownedLinks {
 		link, exists := identityByName[name]
+		if entry := entries[claim.ID]; entry.Staged && linkUp(link) != entry.Active {
+			return "", ErrRecoveryRequired
+		}
 		if !exists || link.Index != claim.HostIfIndex || link.Alias != "agents-cloud:"+claim.ID {
 			return "", ErrRecoveryRequired
 		}
@@ -537,7 +573,7 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 	}
 	seen := map[string]bool{}
 	for _, link := range links {
-		if link.Name == n.net.outer || link.Name == n.net.inner {
+		if checkCandidate && (link.Name == n.net.outer || link.Name == n.net.inner) {
 			return "", ErrRecoveryRequired
 		}
 		claim, owned := ownedLinks[link.Name]
@@ -640,7 +676,10 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 	return uplink, nil
 }
 
-func (n *PersistentNetwork) Setup(ctx context.Context, uid uint32) (err error) {
+func (n *PersistentNetwork) Setup(ctx context.Context, uid uint32) error {
+	return n.setup(ctx, uid, false)
+}
+func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool) (err error) {
 	stage := "request"
 	defer func() {
 		if err != nil {
@@ -773,14 +812,38 @@ func (n *PersistentNetwork) Setup(ctx context.Context, uid uint32) (err error) {
 	if _, e = n.net.ns(ctx, "", "/usr/sbin/sysctl", "-q", "-w", "net.ipv4.ip_forward=1"); e != nil {
 		return e
 	}
-	if e = ip("link", "set", n.net.outer, "up"); e != nil {
-		return e
+	if !restore {
+		if e = ip("link", "set", n.net.outer, "up"); e != nil {
+			return e
+		}
 	}
 	if e = nsip("route", "add", "default", "via", a.HostIP, "dev", n.net.inner); e != nil {
 		return e
 	}
 	if e = ip("route", "add", a.GuestSubnet, "via", a.PeerIP, "dev", n.net.outer); e != nil {
 		return e
+	}
+	if restore {
+		obj, e := n.restoreNamespaceIdentity()
+		if e != nil {
+			return e
+		}
+		n.claim.NamespaceDevice = obj.Device
+		n.claim.NamespaceInode = obj.Inode
+		links, e := n.restoreLinks(ctx)
+		if e != nil {
+			return e
+		}
+		n.claim.InnerIfIndex = links[n.net.inner].Index
+		n.claim.TapIfIndex = links["tap0"].Index
+		if e = n.verifyRestoreKernel(ctx, false); e != nil {
+			return e
+		}
+		if e = writePool(n.workspace, ".staged.json", n.claim); e != nil {
+			return e
+		}
+		n.staged = true
+		return nil
 	}
 	stage = "active-publication"
 	if e = writePool(n.workspace, ".active.json", n.claim); e != nil {
@@ -942,6 +1005,25 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	if namespace && n.claim.NamespaceInode != 0 {
+		obj, e := n.restoreNamespaceIdentity()
+		if e != nil {
+			return e
+		}
+		if obj.Device != n.claim.NamespaceDevice || obj.Inode != n.claim.NamespaceInode {
+			return ErrRecoveryRequired
+		}
+		links, e := n.restoreLinks(ctx)
+		if e != nil {
+			return e
+		}
+		if tap, ok := links["tap0"]; ok && tap.Index != n.claim.TapIfIndex {
+			return ErrRecoveryRequired
+		}
+		if inner, ok := links[n.net.inner]; ok && inner.Index != n.claim.InnerIfIndex {
+			return ErrRecoveryRequired
+		}
+	}
 	if namespace && (n.namespaceUncertain || n.tapUncertain) {
 		if e = n.verifyGoneLocked(ctx); e != nil {
 			return e
@@ -953,7 +1035,7 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 			return e
 		}
 		if link != nil {
-			if n.claim.HostIfIndex < 1 || link.Index != n.claim.HostIfIndex {
+			if n.claim.HostIfIndex < 1 || link.Index != n.claim.HostIfIndex || (n.claim.NamespaceInode != 0 && link.Alias != "agents-cloud:"+n.claim.ID) {
 				return ErrRecoveryRequired
 			}
 			if _, e = n.net.run(ctx, "", "/usr/sbin/ip", "link", "del", n.net.outer); e != nil {
