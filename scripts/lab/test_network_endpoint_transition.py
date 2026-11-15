@@ -1,7 +1,7 @@
-import json,os,tempfile,unittest
+import json,os,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from network_endpoint_transition import Host,OLD_RUN,EXPECTED_SOURCE,UNIT,STATE,OLD_BINARY,OLD_CREDENTIAL,TRANSITIONS,read_file,read_credential,digest,json_bytes,make_unit,validate_package,write_new
+from network_endpoint_transition import Host,OLD_RUN,EXPECTED_SOURCE,UNIT,STATE,OLD_BINARY,OLD_CREDENTIAL,TRANSITIONS,read_file,read_credential,digest,json_bytes,make_unit,validate_package,write_new,protected_package_path,pinned_input,executing_driver_matches,process_executable
 from prepare_network_endpoint_transition import prepare
 
 OLD_UNIT=('''[Service]
@@ -26,7 +26,7 @@ class PreparationTests(unittest.TestCase):
         return build,prior,driver
     def test_local_package_preserves_old_key_and_pins_new_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);build,prior,driver=self.setup(root);output=root/'prepared'
+            root=Path(tmp).resolve();build,prior,driver=self.setup(root);output=root/'prepared'
             before={p.name:p.read_bytes() for p in prior.iterdir()}
             result=prepare(build=build,prior=prior,output=output,driver=driver,driver_commit='c'*40)
             plan=validate_package(output)
@@ -39,7 +39,7 @@ class PreparationTests(unittest.TestCase):
             os.chmod(output,0o700) # temporary test cleanup only
     def test_wrong_pin_symlink_and_public_secret_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);build,prior,driver=self.setup(root)
+            root=Path(tmp).resolve();build,prior,driver=self.setup(root)
             (build/'bin'/'node-agent').write_bytes(b'changed')
             with self.assertRaises(RuntimeError):prepare(build=build,prior=prior,output=root/'bad',driver=driver,driver_commit='c'*40)
             self.assertFalse((root/'bad').exists())
@@ -47,6 +47,21 @@ class PreparationTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):read_credential(secret,os.getuid())
             link=root/'link';link.symlink_to(driver)
             with self.assertRaises(OSError):read_file(link,65536,os.getuid())
+
+    def test_executing_code_and_changed_input_do_not_self_certify(self):
+        original=b'value=1\n';code=compile(original,'driver.py','exec')
+        self.assertTrue(executing_driver_matches(original,code))
+        self.assertFalse(executing_driver_matches(b'value=2\n',code))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();package=root/'package';package.mkdir(mode=0o700);path=package/'new.service';write_new(path,b'pinned')
+            p={'new_unit_sha256':digest(b'pinned')};self.assertEqual(pinned_input(package,p,'new.service','new_unit_sha256',16384),b'pinned')
+            path.write_bytes(b'replaced')
+            with self.assertRaises(RuntimeError):pinned_input(package,p,'new.service','new_unit_sha256',16384)
+            alias=root/'alias';alias.symlink_to(package)
+            with self.assertRaises(RuntimeError):protected_package_path(alias,os.getuid())
+            root.chmod(0o777)
+            with self.assertRaises(RuntimeError):protected_package_path(package,os.getuid())
+            root.chmod(0o700)
 
 class StateTests(unittest.TestCase):
     def test_unknown_or_consumed_run_cannot_be_rolled_back_as_fresh(self):
@@ -56,7 +71,7 @@ class StateTests(unittest.TestCase):
             write_new(state/'state.json',json_bytes(value))
             with self.assertRaises(RuntimeError):host.state()
 
-@unittest.skipUnless(os.geteuid()==0,'isolated Linux root contract test only')
+@unittest.skipUnless(os.geteuid()==0 and sys.platform=='linux','isolated Linux root contract test only')
 class RootTransitionTests(unittest.TestCase):
     def test_apply_rollback_preserves_old_state_inode_binary_and_key(self):
         with tempfile.TemporaryDirectory(dir='/run') as tmp:
@@ -97,6 +112,19 @@ class RootTransitionTests(unittest.TestCase):
             transition=host.path(TRANSITIONS)/host.plan['new_run_id']
             self.assertEqual(json.loads((transition/'phase.json').read_text())['phase'],'configured')
             self.assertTrue(host.active);self.assertEqual(host.state()['run_id'],host.plan['new_run_id'])
+    def test_altered_unit_and_wrong_executable_inode_refused(self):
+        with tempfile.TemporaryDirectory(dir='/run') as tmp:
+            host=self.fixture(Path(tmp));baseline=host.inspect(host.plan)
+            unit=(host.package/'new.service').read_bytes().replace(b'MemoryMax=128M',b'MemoryMax=infinity')
+            (host.package/'new.service').write_bytes(unit);host.plan['new_unit_sha256']=digest(unit)
+            # Baseline is refreshed to the altered plan, so only reconstruction
+            # from the pinned old unit can catch this self-consistent package.
+            baseline=host.inspect(host.plan)
+            with self.assertRaises(RuntimeError):host.apply(host.package,host.plan,baseline,'a'*32)
+            self.assertEqual(host.calls,[])
+            actual=Path(os.readlink('/proc/'+str(os.getpid())+'/exe'))
+            self.assertEqual(process_executable(os.getpid(),actual),digest(read_file(actual,64<<20,0)))
+            with self.assertRaises(RuntimeError):process_executable(os.getpid(),host.path(OLD_BINARY))
     def fixture(self,root):
         class FakeHost(Host):
             active=True
@@ -117,7 +145,7 @@ class RootTransitionTests(unittest.TestCase):
         for path,data in [(UNIT,OLD_UNIT),(OLD_BINARY,b'old-binary'),(OLD_CREDENTIAL,b'a'*64+b'\n'),('/etc/machine-id',b'a'*32+b'\n')]:
             file=host.path(path);file.parent.mkdir(parents=True,exist_ok=True);write_new(file,data,0o600 if path==OLD_CREDENTIAL else 0o755 if path==OLD_BINARY else 0o644)
         host.initialize(OLD_RUN,100000);package=root/'package';package.mkdir(mode=0o700);binary=b'new-binary';run='b'*32;binary_path='/usr/local/lib/ac-net-fixture/releases/'+digest(binary)+'/lab-network-endpoint';credential_path='/etc/ac-net-fixture/runs/'+run+'/credential';unit=make_unit(OLD_UNIT,run,binary_path,credential_path)
-        p=dict(new_run_id=run,old_run_id=OLD_RUN,binary_path=binary_path,credential_path=credential_path,binary_sha256=digest(binary),old_binary_sha256=digest(b'old-binary'),old_credential_sha256=digest(b'a'*64+b'\n'),old_unit_sha256=digest(OLD_UNIT),new_unit_sha256=digest(unit))
+        p=dict(new_run_id=run,old_run_id=OLD_RUN,binary_path=binary_path,credential_path=credential_path,binary_sha256=digest(binary),old_binary_sha256=digest(b'old-binary'),old_credential_sha256=digest(b'a'*64+b'\n'),old_unit_sha256=digest(OLD_UNIT),new_unit_sha256=digest(unit),new_credential_sha256=digest(b'b'*64+b'\n'))
         for name,data in [('lab-network-endpoint',binary),('credential',b'b'*64+b'\n'),('new.service',unit)]:write_new(package/name,data)
         host.package=package;host.plan=p;return host
 

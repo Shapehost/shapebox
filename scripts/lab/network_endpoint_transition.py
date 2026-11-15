@@ -75,8 +75,35 @@ def make_unit(old,run,binary,credential):
     command=f'ExecStart={binary} --listen 0.0.0.0:80 --state-dir {STATE} --credential-file {credential} --run-id {run} --max-sequence 200000 --payload-bytes 32768 --concurrency 8'
     return ('\n'.join(command if line.startswith('ExecStart=') else line for line in lines)+'\n').encode()
 
+def protected_package_path(path,uid):
+    path=Path(path);check(path.is_absolute() and path==path.resolve())
+    for directory in (path,*path.parents):
+        st=directory.lstat();check(stat.S_ISDIR(st.st_mode) and st.st_uid in (0,uid) and not st.st_mode&0o022)
+    check(path.lstat().st_uid==uid and not path.lstat().st_mode&0o077)
+
+def pinned_input(directory,p,name,key,limit):
+    protected_package_path(directory,os.geteuid())
+    data=read_credential(directory/name,os.geteuid()) if name=='credential' else read_file(directory/name,limit,os.geteuid())
+    check(digest(data)==p[key]);return data
+
+def executing_driver_matches(source,code):
+    return compile(source,code.co_filename,'exec',dont_inherit=True,optimize=sys.flags.optimize)==code
+
+def process_executable(pid,path):
+    fd=os.open('/proc/'+str(pid)+'/exe',os.O_RDONLY|os.O_CLOEXEC)
+    try:
+        before=os.fstat(fd);target=Path(path).lstat()
+        check(stat.S_ISREG(before.st_mode) and before.st_uid==0 and before.st_nlink==1 and stat.S_IMODE(before.st_mode)==0o755 and 0<before.st_size<=64<<20 and (before.st_dev,before.st_ino)==(target.st_dev,target.st_ino))
+        h=hashlib.sha256();remaining=before.st_size
+        while remaining:
+            part=os.read(fd,min(1<<20,remaining));check(bool(part));h.update(part);remaining-=len(part)
+        after=os.fstat(fd);again=Path(path).lstat()
+        check((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) and (again.st_dev,again.st_ino)==(before.st_dev,before.st_ino))
+        return h.hexdigest()
+    finally:os.close(fd)
+
 def validate_package(directory):
-    directory=Path(directory);st=directory.lstat();check(stat.S_ISDIR(st.st_mode) and st.st_uid==os.geteuid() and not st.st_mode&0o077)
+    directory=Path(directory);protected_package_path(directory,os.geteuid())
     p=document(directory/'plan.json',os.geteuid())
     check(p['version']==1 and p['source_commit']==EXPECTED_SOURCE and p['old_run_id']==OLD_RUN and re.fullmatch('[0-9a-f]{32}',p['new_run_id']) and p['new_run_id']!=OLD_RUN and p['max_sequence']==200000 and p['payload_bytes']==32768)
     for name,key,limit in [('network_endpoint_transition.py','driver_sha256',65536),('lab-network-endpoint','binary_sha256',64<<20),('new.service','new_unit_sha256',16384),('credential','new_credential_sha256',65)]:check(digest(read_file(directory/name,limit,os.geteuid()))==p[key])
@@ -106,8 +133,10 @@ class Host:
             start=Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
             uid_line=next(line for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if line.startswith('Uid:'))
             check(all(int(value)==self.uid for value in uid_line.split()[1:]))
+            gid_line=next(line for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if line.startswith('Gid:'))
+            check(all(int(value)==self.gid for value in gid_line.split()[1:]))
             binary=os.readlink('/proc/'+str(pid)+'/exe');check(binary in (OLD_BINARY,) or re.fullmatch('/usr/local/lib/ac-net-fixture/releases/[0-9a-f]{64}/lab-network-endpoint',binary))
-            result.update(binary_path=binary,binary_sha256=digest(read_file(self.path(binary),64<<20,0)),start_ticks=start)
+            result.update(binary_path=binary,binary_sha256=process_executable(pid,self.path(binary)),start_ticks=start)
             check(Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]==start)
         return result
     def state(self,path=None,allow_empty=False):
@@ -123,6 +152,7 @@ class Host:
         check(value['version']==1 and value['payload_bytes']==32768 and value['sequence']==0)
         return dict(run_id=value['run_id'],sequence=value['sequence'],max_sequence=value['max_sequence'],journal_sha256=digest(raw),lock_device=lock.st_dev,lock_inode=lock.st_ino,state_device=st.st_dev,state_inode=st.st_ino)
     def inspect(self,p):
+        check(not self.path(UNIT+'.pending').exists())
         check(stat.S_IMODE(self.path(OLD_BINARY).lstat().st_mode)==0o755 and stat.S_IMODE(self.path(UNIT).lstat().st_mode)==0o644 and stat.S_IMODE(self.path(OLD_CREDENTIAL).lstat().st_mode)==0o600)
         check(digest(read_file(self.path(OLD_BINARY),64<<20,0))==p['old_binary_sha256'])
         check(digest(read_credential(self.path(OLD_CREDENTIAL),self.uid))==p['old_credential_sha256'])
@@ -145,6 +175,9 @@ class Host:
     def phase(self,transition,value):atomic(transition/'phase.json',json_bytes(value))
     def apply(self,directory,p,baseline,expected_machine):
         check(baseline['machine_id']==expected_machine and self.inspect(p)==baseline)
+        old_unit=read_file(self.path(UNIT),16384,0);check(digest(old_unit)==p['old_unit_sha256'])
+        new_unit=make_unit(old_unit,p['new_run_id'],p['binary_path'],p['credential_path'])
+        check(digest(new_unit)==p['new_unit_sha256'] and pinned_input(directory,p,'new.service','new_unit_sha256',16384)==new_unit)
         transition=self.path(TRANSITIONS)/p['new_run_id'];ensure_root_directory(transition.parent,0o700);check(transition.parent.lstat().st_uid==0 and stat.S_IMODE(transition.parent.lstat().st_mode)==0o700)
         transition.mkdir(mode=0o700);sync_directory(transition.parent)
         check(transition.stat().st_dev==self.path(STATE).stat().st_dev)
@@ -156,12 +189,12 @@ class Host:
         self.phase(transition,dict(phase='archived'))
         binary=self.path(p['binary_path']);ensure_root_directory(binary.parent,0o755)
         if binary.exists():check(digest(read_file(binary,64<<20,0))==p['binary_sha256'] and stat.S_IMODE(binary.lstat().st_mode)==0o755)
-        else:write_new(binary,read_file(directory/'lab-network-endpoint',64<<20,0),0o755)
-        credential=self.path(p['credential_path']);ensure_root_directory(credential.parent,0o750);os.chown(credential.parent,0,self.gid);write_new(credential,read_credential(directory/'credential',0));os.chown(credential,self.uid,self.gid)
+        else:write_new(binary,pinned_input(directory,p,'lab-network-endpoint','binary_sha256',64<<20),0o755)
+        credential=self.path(p['credential_path']);ensure_root_directory(credential.parent,0o750);os.chown(credential.parent,0,self.gid);write_new(credential,pinned_input(directory,p,'credential','new_credential_sha256',65));os.chown(credential,self.uid,self.gid)
         fd=os.open(credential,os.O_RDONLY|os.O_NOFOLLOW);os.fsync(fd);os.close(fd);sync_directory(credential.parent)
         temporary_state=self.path(STATE+'.new-'+p['new_run_id']);temporary_state.mkdir(mode=0o700);os.chown(temporary_state,self.uid,self.gid);sync_directory(temporary_state)
         os.rename(temporary_state,self.path(STATE));sync_directory(self.path(STATE).parent)
-        atomic(self.path(UNIT),read_file(directory/'new.service',16384,0),0o644);self.phase(transition,dict(phase='configured'))
+        check(pinned_input(directory,p,'new.service','new_unit_sha256',16384)==new_unit);atomic(self.path(UNIT),new_unit,0o644);self.phase(transition,dict(phase='configured'))
         self.control('daemon-reload');self.control('start');proof=self.ready(p,True)
         check(self.state(transition/'old-state')==baseline['state']);check(digest(read_credential(self.path(OLD_CREDENTIAL),self.uid))==p['old_credential_sha256'])
         self.phase(transition,dict(phase='active',**proof));return transition
@@ -192,7 +225,8 @@ def main():
     check(os.geteuid()==0 and sys.platform=='linux')
     lock=os.open('/run/lock/ac-net-fixture-transition.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
     st=os.fstat(lock);check(stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600);fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    directory=Path(args.package);check(directory.is_absolute() and (args.baseline is None or Path(args.baseline).is_absolute()));p=validate_package(directory);check(Path(__file__).resolve()==(directory/'network_endpoint_transition.py').resolve());host=Host()
+    directory=Path(args.package);check(directory.is_absolute() and (args.baseline is None or Path(args.baseline).is_absolute()));p=validate_package(directory);check(Path(__file__).resolve()==(directory/'network_endpoint_transition.py').resolve())
+    driver=pinned_input(directory,p,'network_endpoint_transition.py','driver_sha256',65536);check(executing_driver_matches(driver,sys._getframe().f_back.f_code));host=Host()
     if args.action=='inspect':
         check(args.baseline is not None);write_new(Path(args.baseline),json_bytes(host.inspect(p)));print(json.dumps(dict(inspected=True,baseline=args.baseline,new_run_id=p['new_run_id'])));return
     check(args.confirm_no_active_client and args.expected_machine_id and re.fullmatch('[0-9a-f]{32}',args.expected_machine_id))
