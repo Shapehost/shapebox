@@ -93,7 +93,7 @@ func TestAndroidMountAndADBEscapesRefused(t *testing.T) {
 	if androidStorage(c, []byte(androidTestMounts), p) != nil {
 		t.Fatal("valid storage")
 	}
-	for _, extra := range []string{"4 1 8:32 / /extra rw - ext4 /dev/vdc rw\n", "4 1 0:5 / /data/android rw - tmpfs tmpfs rw\n", "4 1 8:0 /else /data/android ro - ext4 /dev/vda ro\n", "4 1 0:5 / /data/runtime/containerd/x rw - tmpfs tmpfs rw\n"} {
+	for _, extra := range []string{"4 1 8:32 / /extra rw - ext4 /dev/vdc rw\n", "4 1 8:32 / /data/runtime/docker/overlay2/a/diff ro - ext4 /dev/vdc ro\n", "4 1 0:5 / /data/runtime/docker/overlay2/x/merged rw - overlay overlay rw\n", "4 1 0:5 / /data/android rw - tmpfs tmpfs rw\n", "4 1 8:0 /else /data/android ro - ext4 /dev/vda ro\n", "4 1 0:5 / /data/runtime/containerd/x rw - tmpfs tmpfs rw\n"} {
 		if androidStorage(c, []byte(androidTestMounts+extra), p) == nil {
 			t.Fatal("accepted extra mount", extra)
 		}

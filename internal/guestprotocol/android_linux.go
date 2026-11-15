@@ -162,6 +162,9 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 		if target == "/data/android" || target == "/data/runtime" || target == "/data/runtime/docker" || target == "/data/runtime/containerd" || strings.HasPrefix(target, "/data/android/") || strings.HasPrefix(target, "/data/runtime/containerd/") {
 			return errAndroid
 		}
+		if strings.HasPrefix(target, "/data/runtime/docker/") && (fs != "overlay" || !rw || !strings.HasSuffix(target, "/merged")) {
+			return errAndroid
+		}
 		if !rw {
 			continue
 		}
@@ -171,13 +174,22 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 			if !strings.HasPrefix(target, "/data/runtime/docker/overlay2/") || !strings.HasSuffix(target, "/merged") {
 				return errAndroid
 			}
+			seen := map[string]bool{}
 			for _, opt := range strings.Split(f[sep+3], ",") {
 				if strings.HasPrefix(opt, "upperdir=") || strings.HasPrefix(opt, "workdir=") {
-					v := strings.SplitN(opt, "=", 2)[1]
+					parts := strings.SplitN(opt, "=", 2)
+					if seen[parts[0]] {
+						return errAndroid
+					}
+					seen[parts[0]] = true
+					v := parts[1]
 					if !strings.HasPrefix(v, "/data/runtime/docker/overlay2/") || filepath.Clean(v) != v {
 						return errAndroid
 					}
 				}
+			}
+			if !seen["upperdir"] || !seen["workdir"] {
+				return errAndroid
 			}
 		default:
 			return errAndroid
