@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/guestdesktopbridge"
 	"github.com/ccycv/agents-cloud/internal/guestfilestreambridge"
 	"github.com/ccycv/agents-cloud/internal/guestpreviewbridge"
@@ -19,6 +20,7 @@ import (
 
 func main() {
 	port := flag.Uint("port", 1024, "guest vsock control port")
+	androidStartup := flag.Bool("android-startup", false, "start or validate the fixed pinned Android guest container")
 	androidProfile := flag.String("android-profile", "", "enable typed Android observation using a trusted image profile")
 	networkRebind := flag.Bool("firecracker-network-rebind", false, "enable typed rebind only on a qualified static eth0 image")
 	shutdown := flag.Bool("firecracker-shutdown", false, "enable bounded shutdown for a qualified systemd guest")
@@ -27,6 +29,20 @@ func main() {
 	preview := flag.Bool("preview", false, "run explicitly declared private preview service")
 	previewPorts := flag.String("preview-ports", "", "explicit ascending comma-separated preview ports")
 	flag.Parse()
+	if *androidStartup {
+		if *androidProfile != "" || *shutdown || *networkRebind || *desktop || *fileStream || *preview || *previewPorts != "" || *port != 1024 || flag.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "incompatible Android startup options")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if androidruntime.Run(ctx) != nil {
+			fmt.Fprintln(os.Stderr, "Android startup unconfirmed")
+			os.Exit(1)
+		}
+		return
+	}
+
 	if *androidProfile != "" && (!*shutdown || *networkRebind || *desktop || *preview || *fileStream) {
 		fmt.Fprintln(os.Stderr, "incompatible Android observation options")
 		os.Exit(2)

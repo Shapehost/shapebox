@@ -1,0 +1,7 @@
+{
+  "scope": "Fake-command startup contracts only",
+  "files": {
+    "linux-result.json": "f73ffbf5488801936d8a6c3c9f728ca3d310c26f8a965400d3187f51bd578304",
+    "linux-tests.log": "09b044b5a9ae1dc52ae350ddba21d8b261aa049a065e7058d87a0a87750d6820"
+  }
+}

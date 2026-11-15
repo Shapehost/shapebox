@@ -553,3 +553,12 @@ absent/wildcard ADB listeners. This is measurement infrastructure only: no image
 promotion, actual Android startup or restore qualification. Persistent isolated
 Android startup/profile integration and managed two/100-cycle acceptance remain
 required; M0-10 and M6 stay open.
+
+2026-11-15: [Persistent Android startup candidate](architecture/android-persistent-startup.md)
+adds an opt-in image builder path and actual guest startup service with pinned
+archive/image, exact container reuse, isolated bridge/loopback ADB and persistent
+root/data coverage. Source `2ece016` passed separate review and four isolated Linux
+fake-command contract suites; no actual Docker/Android startup claim. The dedicated
+guest reserves forwarded TCP5555, including direct container-IP denial. Actual
+candidate startup/cold reuse and managed Android two/100 cycles remain pending;
+M0-10/M6 remain open and active Linux/network bundles are unchanged.
