@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import subprocess
 import time
 
 from checkpoint_ack_fixture import read_private, process_identity
@@ -23,6 +24,14 @@ def wait_pidfd(fd, seconds):
     poll = select.poll()
     poll.register(fd, select.POLLIN)
     return bool(poll.poll(int(seconds * 1000)))
+
+
+def worker_pid(deadline):
+    remaining = deadline - time.monotonic()
+    check(remaining > 0, 'Worker observation deadline expired')
+    result = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value'], capture_output=True, text=True, timeout=remaining, check=True)
+    check(len(result.stdout) <= 128, 'Worker PID response exceeds bound')
+    return int(result.stdout.strip())
 
 
 class LaunchedOwnerFault:
@@ -152,7 +161,7 @@ class LaunchedOwnerFault:
             check(all(file_pin(p)==pin for p,pin in self.unit_pins.items()), 'Service changed while waiting for worker')
             observed = {'attempt': attempts, 'matched': False}
             try:
-                pid = int(call('systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value').strip())
+                pid = worker_pid(deadline)
                 observed['pid'] = pid
                 if pid > 1:
                     current = process_identity(pid)
@@ -160,9 +169,10 @@ class LaunchedOwnerFault:
                     executable_matches = all(current[k] == self.node.identity[k] for k in ('executable','executable_device','executable_inode'))
                     uid_matches = fields.get('Uid', '').split() == ['61002'] * 4
                     # Re-read both incarnation and service ownership after UID inspection.
-                    stable = process_identity(pid) == current and int(call('systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value').strip()) == pid
+                    stable = process_identity(pid) == current and worker_pid(deadline) == pid
                     observed.update(start_ticks=current['start_ticks'], executable_matches=executable_matches, uid_matches=uid_matches, incarnation_stable=stable)
-                    observed['matched'] = executable_matches and uid_matches and stable
+                    observed['within_deadline'] = time.monotonic() < deadline
+                    observed['matched'] = executable_matches and uid_matches and stable and observed['within_deadline']
                     if observed['matched']:
                         observations.append(observed)
                         del observations[:-16]
