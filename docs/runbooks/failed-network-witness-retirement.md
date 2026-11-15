@@ -154,3 +154,56 @@ Source review for this procedure covered network_endpoint_rotation.py,
 network_endpoint_transition.py, checkpoint_network_terminal.py and the actual Go
 journal schema/MAC/ownership guards. No endpoint action, credential generation,
 new run allocation, SSH command or provider request occurred in preparing it.
+
+
+## Local plan-only helper
+
+`scripts/lab/plan_failed_network_witness_retirement.py` validates protected,
+operator-supplied observations for this exact failed run. It has no endpoint
+connection or apply mode. It does not establish that the supplied observations
+were actually taken, replace live root preflight, or authorize execution. No
+actual terminal receipt or retirement plan is claimed by its synthetic tests.
+
+Run locally after the runtime owner has collected fresh observations:
+
+```sh
+python3 scripts/lab/plan_failed_network_witness_retirement.py \
+  --report /absolute/private/result-e604b665fb5a.json \
+  --terminal-evidence /absolute/private/terminal.json \
+  --endpoint-observation /absolute/private/endpoint.json \
+  --output /absolute/private/retirement-plan.json
+```
+
+These are input path examples, not an executed command. Inputs must be absolute,
+owner-only single-link regular files, bounded to 32 MiB for the original report
+and 64 KiB per observation. The existing output directory must be owner-only,
+with protected ancestors; output is an exclusive mode0400 file. Reads validate
+permissions and stable identity through the opened descriptor, rejecting links
+and concurrent metadata/content changes. No credential file is read.
+
+The terminal observation schema is the exact field set in `plan()`: version1,
+`scope=failed_network_clients_terminal`, original report SHA/run/VM UUID/boot ID,
+observation time, terminal QGA65615, inactive node/helper, quarantined-or-absent
+checkpoints, and both original owners' operation/PID/start-tick identities with
+explicit exact-VMM absence, empty owned cgroup and client containment. A quiet
+endpoint sequence alone is rejected as insufficient evidence. The endpoint
+schema is `scope=failed_endpoint_readonly_observation`, version1, observation
+time, run/machine/binary/unit/journal identities, sequence141..200000,
+payload32768/max200000, journal authentication and lock-binding assertions,
+exact state entries, active service PID/start ticks and original credential
+**path only**. Unknown fields are rejected. Both observations expire after
+300 seconds, allowing at most30 seconds of future clock skew. Do not include
+keys, raw authenticated journals, environment or unit contents.
+
+The output keeps the original failure, input hashes and planned ordered steps;
+`execution_allowed=false`, `new_run_id=null`, and
+`credential_generated=false` are unconditional. A separate reviewed executor
+must perform the live identity, locking, archival, fsync and fresh-state steps
+above. This helper does not implement that executor or credit full cleanup.
+
+Validation: five focused local unit tests pass, covering valid plan shape,
+missing/uncertain or substituted terminal ownership, stale/foreign endpoint
+observations, exact failed-report binding, duplicate JSON, secret-bearing extra
+fields, bounded reads, links and unsafe file modes. The report fixture is
+synthetic with its expected SHA patched only inside tests; production remains
+pinned to the original failed report.
