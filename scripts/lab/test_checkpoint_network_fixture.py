@@ -2,11 +2,12 @@ import base64
 import copy
 import hashlib
 import hmac
+import json
 import tempfile
 from pathlib import Path
 import unittest
 
-from checkpoint_network_fixture import canonical, payload, private_secret, validate_progress, validate_network_restore
+from checkpoint_network_fixture import canonical, payload, private_secret, validate_progress, validate_network_restore, uploaded_record
 
 
 class NetworkFixtureTests(unittest.TestCase):
@@ -71,6 +72,17 @@ class NetworkFixtureTests(unittest.TestCase):
                        lambda p: p['acknowledgement']['observed'].update(up=False)):
             bad = copy.deepcopy(receipt); change(bad['status']['evidence']['checkpoint_network'])
             with self.assertRaises(RuntimeError): validate_network_restore(source, bad)
+
+    def test_stream_upload_ndjson_requires_same_committed_identity(self):
+        admission = dict(id='a'*32, phase='allocated')
+        committed = dict(id='a'*32, phase='committed', receipt=dict(state='committed'))
+        encode = lambda rows: b'\n'.join(json.dumps(row).encode() for row in rows) + b'\n'
+        self.assertEqual(uploaded_record('file-upload', encode([admission, committed])), committed)
+        self.assertEqual(uploaded_record('file-upload', encode([committed])), committed)
+        for rows in ([admission], [admission, dict(committed, id='b'*32)],
+                     [admission, dict(committed, receipt={})], [committed]*5):
+            with self.assertRaises(RuntimeError): uploaded_record('file-upload', encode(rows))
+        self.assertEqual(uploaded_record('file-put', encode([dict(id='a'*32,status='completed')]))['status'], 'completed')
 
     def test_private_credential_refuses_public_file_or_symlink(self):
         with tempfile.TemporaryDirectory() as d:

@@ -118,6 +118,23 @@ def validate_network_restore(source, receipt):
     return proof
 
 
+def uploaded_record(action, raw):
+    # Streaming upload prints admission metadata followed by its terminal record.
+    # Never treat admission alone as a committed file or print returned contents.
+    check(action in ('file-put', 'file-upload') and isinstance(raw, bytes) and len(raw) <= 262144,
+          'Invalid network upload response bounds')
+    rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    check(1 <= len(rows) <= 4 and all(type(row) is dict for row in rows), 'Invalid network upload records')
+    result = rows[-1]
+    identifier = result.get('id')
+    check(isinstance(identifier, str) and re.fullmatch('[0-9a-f]{32}', identifier) and
+          all(row.get('id') == identifier for row in rows), 'Network upload response identity changed')
+    check((action == 'file-put' and len(rows) == 1 and result.get('status') == 'completed') or
+          (action == 'file-upload' and result.get('phase') == 'committed' and
+           (result.get('receipt') or {}).get('state') == 'committed'), 'Network upload did not commit')
+    return result
+
+
 class NetworkCheckpointCycles:
     """Wrap the disk strategy; the caller retains normal managed collection/cleanup.
 
@@ -150,9 +167,7 @@ class NetworkCheckpointCycles:
                 '--input', str(path), '--name', name, '--request', secrets.token_hex(16), '--timeout', '240s']
         done = subprocess.run(args, capture_output=True, timeout=245)
         check(done.returncode == 0 and len(done.stdout) <= 262144, 'Network fixture authenticated upload failed')
-        result = json.loads(done.stdout)
-        check((action == 'file-put' and result.get('status') == 'completed') or
-              (action == 'file-upload' and result.get('phase') == 'committed'), 'Network upload did not commit')
+        uploaded_record(action, done.stdout)
         return '/data/workspace/' + name
 
     def start(self):
