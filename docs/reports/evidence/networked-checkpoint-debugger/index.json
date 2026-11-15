@@ -20,6 +20,7 @@
     "debugger-attempt-1/gdb-mi.log": "aa978aa50b09192ef371ceb09ea4c1be48e03992c511fbc9146469cc0b47ebe2",
     "debugger-attempt-1/pins.json": "74a505987a213142d6a586569e301d717ea878f21d5e054bf30a60af90328e25",
     "debugger-attempt-1/normal/target.log": "9959f0205d76bf9c79d07065582a5a6a8120f3c2606586e97579381777df5fa1",
-    "local-build.json": "4087fa0059e89655955ef72c2afa75cceb90b4b55afa1c8a466029c45e7de82b"
+    "local-build.json": "4087fa0059e89655955ef72c2afa75cceb90b4b55afa1c8a466029c45e7de82b",
+    "controller-readonly-preflight.json": "7e4a66113f1795101c1c0c333ba1bc6f4d96c0a3b7523b526219ed0b3356e21f"
   }
 }

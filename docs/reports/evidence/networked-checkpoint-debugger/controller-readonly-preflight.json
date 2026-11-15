@@ -1,0 +1,40 @@
+{
+  "source_commit": "4b6bbbc",
+  "scope": "Read-only clocks and existing historical report; no acceptance run",
+  "before": {
+    "witness": [
+      0.029298782348632812,
+      0.19147276878356934
+    ],
+    "lab": [
+      0.06236910820007324,
+      0.11791419982910156
+    ]
+  },
+  "after": {
+    "witness": [
+      0.027451038360595703,
+      0.19487500190734863
+    ],
+    "lab": [
+      0.0616908073425293,
+      0.11819005012512207
+    ]
+  },
+  "stable": {
+    "witness": [
+      0.027451038360595703,
+      0.19487500190734863
+    ],
+    "lab": [
+      0.0616908073425293,
+      0.11819005012512207
+    ]
+  },
+  "historical_report": {
+    "id": "service-split-1d01fd261afa",
+    "bytes": 133838,
+    "sha256": "d3b224d12263ae244f2a56e16dcdedd9ef032b977e1101f9393efa9ed192c82b"
+  },
+  "owned_ssh_masters_closed": true
+}
