@@ -66,6 +66,10 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"recovery-probe" {
+		h.serveCheckpointRecovery(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"cleanup" || r.URL.Path == checkpointPrefix+"cleanup-lookup" {
 		h.serveCheckpointCleanup(w, r)
 		return

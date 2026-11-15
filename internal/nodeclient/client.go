@@ -100,6 +100,9 @@ type Client struct {
 	state                     state
 	rootPEM, nodeCA           []byte
 	lock                      *os.File
+
+	checkpointRecoveryObserver CheckpointRecoveryObserver
+	checkpointRecoveryCursor   string
 }
 
 func LoadConfig(path string) (Config, error) {

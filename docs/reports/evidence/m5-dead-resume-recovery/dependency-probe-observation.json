@@ -1,0 +1,15 @@
+{
+  "scope": "actual isolated Ubuntu systemd transient service dependency probe; not product runtime acceptance",
+  "before": {
+    "helper": 34391,
+    "node": 34393
+  },
+  "after": {
+    "helper": 34399,
+    "node": 34400
+  },
+  "node_active": "active",
+  "requires_after_dependency": true,
+  "owned_transient_services_stopped": true,
+  "record_type": "recorded tool result, not raw subprocess transcript"
+}

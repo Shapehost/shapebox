@@ -1,0 +1,189 @@
+verified_source_files 1122
+=== RUN   TestCheckpointCleanupAdmissionRequiresEntireExactInactiveLineage
+--- PASS: TestCheckpointCleanupAdmissionRequiresEntireExactInactiveLineage (0.02s)
+=== RUN   TestCheckpointCleanupBindsEveryManifestAndExecution
+--- PASS: TestCheckpointCleanupBindsEveryManifestAndExecution (0.00s)
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/valid
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/changed
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/symlink
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/writable
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/hardlink
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/size
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/jail
+=== RUN   TestCheckpointRecoveryPinsImmutableBacking/foreign-group
+--- PASS: TestCheckpointRecoveryPinsImmutableBacking (0.08s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/valid (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/changed (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/symlink (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/writable (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/hardlink (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/size (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/jail (0.01s)
+    --- PASS: TestCheckpointRecoveryPinsImmutableBacking/foreign-group (0.01s)
+=== RUN   TestCheckpointRecoveryBackingServiceGroup
+--- PASS: TestCheckpointRecoveryBackingServiceGroup (1.11s)
+=== RUN   TestDeadResumeRecoveryPublishesExactExitAndRepairsLostJournal
+--- PASS: TestDeadResumeRecoveryPublishesExactExitAndRepairsLostJournal (0.92s)
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/pins
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/current
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/live
+=== RUN   TestDeadResumeRecoveryRejectsBeforeMutation/drain
+--- PASS: TestDeadResumeRecoveryRejectsBeforeMutation (1.33s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/pins (0.32s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/current (0.32s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/live (0.34s)
+    --- PASS: TestDeadResumeRecoveryRejectsBeforeMutation/drain (0.34s)
+=== RUN   TestDeadResumeCanceledValidationDoesNotWrite
+--- PASS: TestDeadResumeCanceledValidationDoesNotWrite (0.33s)
+=== RUN   TestDeadResumeDrainFailureRetainsIntentAndReplays
+--- PASS: TestDeadResumeDrainFailureRetainsIntentAndReplays (0.62s)
+=== RUN   TestDeadResumeCanceledAfterDrainRetainsIntentWithoutExit
+--- PASS: TestDeadResumeCanceledAfterDrainRetainsIntentWithoutExit (0.61s)
+=== RUN   TestDeadResumePendingShutdownRefusesBeforeResourceProof
+--- PASS: TestDeadResumePendingShutdownRefusesBeforeResourceProof (0.34s)
+=== RUN   TestCheckpointLifecycleFence
+=== RUN   TestCheckpointLifecycleFence/absent
+=== RUN   TestCheckpointLifecycleFence/empty
+=== RUN   TestCheckpointLifecycleFence/intent
+=== RUN   TestCheckpointLifecycleFence/unknown
+=== RUN   TestCheckpointLifecycleFence/symlink
+=== RUN   TestCheckpointLifecycleFence/file
+=== RUN   TestCheckpointLifecycleFence/unsafe
+--- PASS: TestCheckpointLifecycleFence (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/absent (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/empty (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/intent (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/unknown (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/symlink (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/file (0.00s)
+    --- PASS: TestCheckpointLifecycleFence/unsafe (0.00s)
+=== RUN   TestCheckpointLifecycleEntryPointsFenceBeforeMutation
+--- PASS: TestCheckpointLifecycleEntryPointsFenceBeforeMutation (0.01s)
+=== RUN   TestCheckpointRecoveryProbeLockNeverCreatesOrAdopts
+--- PASS: TestCheckpointRecoveryProbeLockNeverCreatesOrAdopts (0.00s)
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact
+    checkpoint_recovery_probe_manager_test.go:43: probe fixture invalid
+--- FAIL: TestCheckpointRecoveryProbeReadOnlyAndExact (0.33s)
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/missing_machine_command
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/foreign_runtime
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/future_completion
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/oversized
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/challenge
+--- PASS: TestCheckpointRecoveryProbeIdentityAndWindow (0.07s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/missing_machine_command (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/foreign_runtime (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/future_completion (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/oversized (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/challenge (0.00s)
+=== RUN   TestDesktopLifecycleCancellationIndependentOfExec
+--- PASS: TestDesktopLifecycleCancellationIndependentOfExec (0.00s)
+=== RUN   TestFileStreamLifecycleCancelsControlAndJoinsBlockedBytes
+--- PASS: TestFileStreamLifecycleCancelsControlAndJoinsBlockedBytes (0.00s)
+=== RUN   TestGuestExecStopCancelsWithoutLifecycleMutexDeadlock
+--- PASS: TestGuestExecStopCancelsWithoutLifecycleMutexDeadlock (0.01s)
+=== RUN   TestGuestFileCancellationSharesLifecycleFence
+--- PASS: TestGuestFileCancellationSharesLifecycleFence (0.00s)
+=== RUN   TestRecoveryNeverConfusesReusedProcessIdentity
+--- PASS: TestRecoveryNeverConfusesReusedProcessIdentity (0.00s)
+=== RUN   TestPreviewLifecycleJoinsAllStreamsIndependentOfExec
+--- PASS: TestPreviewLifecycleJoinsAllStreamsIndependentOfExec (0.00s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	5.838s
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/valid
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/scope
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/node
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/generation
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/pin
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/expired
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/unknown
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/query
+=== RUN   TestCheckpointCleanupRequiresExactDedicatedAuthority/lookup
+--- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority (0.02s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/valid (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/scope (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/node (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/generation (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/pin (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/expired (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/unknown (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/query (0.00s)
+    --- PASS: TestCheckpointCleanupRequiresExactDedicatedAuthority/lookup (0.00s)
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority/valid
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority/scope
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority/expiry
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority/changed_receipt
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority/invalid_result
+=== RUN   TestCheckpointRecoveryHelperDedicatedAuthority/unknown
+--- PASS: TestCheckpointRecoveryHelperDedicatedAuthority (0.08s)
+    --- PASS: TestCheckpointRecoveryHelperDedicatedAuthority/valid (0.02s)
+    --- PASS: TestCheckpointRecoveryHelperDedicatedAuthority/scope (0.01s)
+    --- PASS: TestCheckpointRecoveryHelperDedicatedAuthority/expiry (0.01s)
+    --- PASS: TestCheckpointRecoveryHelperDedicatedAuthority/changed_receipt (0.01s)
+    --- PASS: TestCheckpointRecoveryHelperDedicatedAuthority/invalid_result (0.02s)
+    --- PASS: TestCheckpointRecoveryHelperDedicatedAuthority/unknown (0.01s)
+=== RUN   TestRuntimeExecHTTPBoundDoesNotStarveLifecycleAndShutdown
+--- PASS: TestRuntimeExecHTTPBoundDoesNotStarveLifecycleAndShutdown (0.01s)
+=== RUN   TestRuntimeFileAndExecShareBoundWithoutStarvingLifecycle
+--- PASS: TestRuntimeFileAndExecShareBoundWithoutStarvingLifecycle (0.01s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/localhelper	1.145s
+=== RUN   TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry
+--- PASS: TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry (0.03s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/executiongrant	1.047s
+=== RUN   TestCheckpointLifecycleIncorporationLostAckAndHistoricalReplay
+--- PASS: TestCheckpointLifecycleIncorporationLostAckAndHistoricalReplay (0.14s)
+=== RUN   TestCheckpointLifecycleRejectsWrongResultBeforePersistence
+--- PASS: TestCheckpointLifecycleRejectsWrongResultBeforePersistence (0.03s)
+=== RUN   TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe
+=== RUN   TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/healthy
+=== RUN   TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/valid
+=== RUN   TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/changed_probe
+=== RUN   TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/helper_refused
+=== RUN   TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/changed_ack
+--- PASS: TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe (0.23s)
+    --- PASS: TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/healthy (0.03s)
+    --- PASS: TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/valid (0.07s)
+    --- PASS: TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/changed_probe (0.03s)
+    --- PASS: TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/helper_refused (0.04s)
+    --- PASS: TestCheckpointRecoveryRequiresFailedInspectAndExactCPProbe/changed_ack (0.07s)
+=== RUN   TestCheckpointRecoveryRotationDoesNotStarveCurrentAfterObsoleteFailure
+--- PASS: TestCheckpointRecoveryRotationDoesNotStarveCurrentAfterObsoleteFailure (0.06s)
+=== RUN   TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant
+--- PASS: TestCheckpointCleanupHistoricalReceiptNeedsNoFreshGrant (0.59s)
+=== RUN   TestExecHelperDoesNotHoldLifecycleMutexAndWorkerCancels
+--- PASS: TestExecHelperDoesNotHoldLifecycleMutexAndWorkerCancels (0.07s)
+=== RUN   TestFileHelperDoesNotHoldLifecycleMutexAndWorkerCancels
+--- PASS: TestFileHelperDoesNotHoldLifecycleMutexAndWorkerCancels (0.07s)
+=== RUN   TestLifecycleReceivesStartsAndNeverResurrectsTerminal
+--- PASS: TestLifecycleReceivesStartsAndNeverResurrectsTerminal (0.16s)
+=== RUN   TestLifecycleAssignmentFailureDoesNotStarveStop
+--- PASS: TestLifecycleAssignmentFailureDoesNotStarveStop (0.18s)
+=== RUN   TestLifecycleConfigRequiresHelper
+--- PASS: TestLifecycleConfigRequiresHelper (0.00s)
+=== RUN   TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired
+=== RUN   TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired/stopped
+=== RUN   TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired/deleted
+--- PASS: TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired (0.36s)
+    --- PASS: TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired/stopped (0.15s)
+    --- PASS: TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired/deleted (0.21s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/nodeclient	2.923s
+FAIL
+
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.016s
+
+OK
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.075s
+
+OK
+

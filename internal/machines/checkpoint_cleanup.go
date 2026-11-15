@@ -61,7 +61,8 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	if e != nil {
 		return empty, false, e
 	}
-	if (m.ObservedState != "stopped" && m.ObservedState != "suspended") || (m.DesiredState != "stopped" && m.DesiredState != "suspended") {
+	recovery := m.ObservedState == "recovery_required" && m.DesiredState == "running"
+	if !recovery && ((m.ObservedState != "stopped" && m.ObservedState != "suspended") || (m.DesiredState != "stopped" && m.DesiredState != "suspended")) {
 		return empty, false, ErrConflict
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id FOR UPDATE`, machine)
@@ -70,6 +71,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	}
 	var pins []hostruntime.CheckpointPin
 	var anchor CheckpointOperation
+	var recoveryAnchor *CheckpointOperation
 	for rows.Next() {
 		r, err := scanCheckpoint(rows)
 		if err != nil {
@@ -83,6 +85,10 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 			rows.Close()
 			return empty, false, ErrConflict
 		}
+		if r.ResumeCommand != nil && r.ResumeCommand.OperationID == m.CurrentOperationID {
+			copy := r
+			recoveryAnchor = &copy
+		}
 		pins = append(pins, hostruntime.CheckpointPin{CheckpointID: r.ID, ManifestSHA256: r.SuspendReceipt.Manifest.SHA256()})
 		if anchor.ID == "" || r.CreatedAt.After(anchor.CreatedAt) {
 			anchor = r
@@ -95,6 +101,24 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	}
 	if len(pins) == 0 {
 		return empty, false, ErrConflict
+	}
+	if recovery {
+		if recoveryAnchor == nil || recoveryAnchor.RecoveryObservation == nil || recoveryAnchor.RecoveryProbe == nil || !recoveryAnchor.RecoveryObservation.ValidFor(*recoveryAnchor.RecoveryProbe) || !sameCheckpointJSON(recoveryAnchor.RecoveryProbe.Resume, recoveryAnchor.ResumeReceipt) {
+			return empty, false, ErrConflict
+		}
+		if _, e = checkpointRecoveryCurrent(ctx, tx, *recoveryAnchor); e != nil {
+			return empty, false, e
+		}
+		// Guest file-release receipts cannot be fabricated from executor death.
+		// This bounded recovery path does not resolve outstanding transfer holds.
+		var files bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))`, machine).Scan(&files); e != nil {
+			return empty, false, e
+		}
+		if files {
+			return empty, false, ErrConflict
+		}
+		anchor = *recoveryAnchor
 	}
 	c, e := loadCommand(ctx, tx, node, m.CurrentOperationID)
 	if e != nil {

@@ -23,11 +23,19 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 		return errors.New("lifecycle reconciliation unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	probeBudget := &recoveryProbeBudget{}
+	ctx = context.WithValue(ctx, recoveryProbeBudgetKey{}, probeBudget)
 	defer cancel()
+	// Keep a bounded recovery slot even when ordinary helper lookups consume
+	// their full per-assignment timeouts. Parent cancellation still stops both.
+	deadline, _ := ctx.Deadline()
+	reserve := min(30*time.Second, time.Until(deadline)/4)
+	ordinary, ordinaryCancel := context.WithDeadline(ctx, deadline.Add(-reserve))
+	defer ordinaryCancel()
 	var failures []error
 	// One durable delivery per iteration prevents an unbounded command flood from
 	// delaying cleanup of existing assignments. Failed ACKs replay next iteration.
-	receiveCtx, receiveCancel := context.WithTimeout(ctx, 10*time.Second)
+	receiveCtx, receiveCancel := context.WithTimeout(ordinary, 10*time.Second)
 	if _, e := c.ReceiveCommand(receiveCtx); e != nil {
 		failures = append(failures, fmt.Errorf("receive assignment: %w", e))
 	}
@@ -59,7 +67,7 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 		limit = lifecycleBatchLimit
 	}
 	for i := 0; i < limit; i++ {
-		if e = ctx.Err(); e != nil {
+		if e = ordinary.Err(); e != nil {
 			failures = append(failures, e)
 			break
 		}
@@ -67,8 +75,19 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 		c.mu.Lock()
 		c.lifecycleCursor = id
 		c.mu.Unlock()
-		if e = c.reconcileLifecycleAssignment(ctx, commands[id]); e != nil {
+		if e = c.reconcileLifecycleAssignment(ordinary, commands[id]); e != nil {
 			failures = append(failures, fmt.Errorf("assignment %s: %w", id, e))
+		}
+	}
+	// One independently rotating v5 inspection runs after ordinary lifecycle
+	// work. Only its failed Inspect can request read-only recovery authority.
+	c.mu.Lock()
+	probeBudget.target = nextRecoveryProbe(ids, commands, c.checkpointRecoveryCursor)
+	c.checkpointRecoveryCursor = probeBudget.target
+	c.mu.Unlock()
+	if probeBudget.target != "" && ctx.Err() == nil {
+		if err := c.observeFailedCheckpoint(ctx, commands[probeBudget.target]); err != nil {
+			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
