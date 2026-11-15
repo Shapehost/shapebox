@@ -79,4 +79,10 @@ The third phase validates real Linux namespaces and link gating on an isolated t
 
 The final sustained-network qualification uses an explicitly authorized isolated public endpoint and the [controlled network I/O fixture](network-io-fixture.md). Verify acknowledged payload continuity, expected reconnection, repeated checkpoint cycles, normal cleanup and unrelated application preservation. The endpoint prerequisite remains separate: a small isolated public Ubuntu VPS suffices and does not require KVM. No provisioning or public deployment has been performed by this increment.
 
-No staged-network acceptance results are recorded yet. The existing disk-only run, local endpoint/client contract tests and future networked VM evidence remain distinct. Full M5 and independent-host/storage qualification remain open.
+Initial validation, reported by the root coordinator on 15 November 2026:
+
+- The Linux arm64 forwarding integration matrix passed all 17 cases; its isolated container command took 0.109 s.
+- The focused hostruntime network tests passed; their isolated container command took 0.173 s.
+- All nine pre-existing running containers were preserved.
+
+These tests exercised temporary journals and fake kernel commands inside Linux, not real namespace creation, packet enforcement or guest NIC restore. Final source pins, the remaining ambiguous-activation regression and final review are pending. The existing disk-only run, local endpoint/client contract tests and future networked VM evidence remain distinct. Full M5 and independent-host/storage qualification remain open.
