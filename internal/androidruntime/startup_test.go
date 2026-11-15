@@ -2,11 +2,15 @@ package androidruntime
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 )
+
+//go:embed testdata/captured-hostconfig.json
+var capturedHostConfig []byte
 
 type fakeRunner struct {
 	c                      container
@@ -145,5 +149,75 @@ func TestUntrustedInputsRefuseBeforeImport(t *testing.T) {
 	f = &fakeRunner{archiveErr: true}
 	if Start(context.Background(), f) == nil || count(f, "load") != 0 || count(f, "create") != 0 {
 		t.Fatal("archive bypass")
+	}
+}
+
+func TestCapturedPrivilegedDockerDefault(t *testing.T) {
+	f := &fakeRunner{exists: true, image: true, c: fixedContainer()}
+	if e := json.Unmarshal(capturedHostConfig, &f.c.HostConfig); e != nil {
+		t.Fatal(e)
+	}
+	if len(f.c.HostConfig.SecurityOpt) != 1 || f.c.HostConfig.SecurityOpt[0] != "label=disable" {
+		t.Fatal("captured profile changed")
+	}
+	if !validContainer(f.c) {
+		t.Fatal("captured fixed privileged host profile refused")
+	}
+	if e := Start(context.Background(), f); e != nil {
+		t.Fatal(e)
+	}
+	if count(f, "create") != 0 || count(f, "load") != 0 || count(f, "start") != 1 {
+		t.Fatal("existing captured container was replaced")
+	}
+	for _, options := range [][]string{{"label=disable", "label=disable"}, {"label=disable", "seccomp=unconfined"}, {"apparmor=unconfined"}, {"label=type:foreign"}, {"label=disable "}, {"unconfined"}} {
+		c := fixedContainer()
+		c.HostConfig.SecurityOpt = options
+		if validContainer(c) {
+			t.Fatal("foreign security override accepted", options)
+		}
+	}
+	if ValidSecurityOptions(false, []string{"label=disable"}) || ValidSecurityOptions(false, nil) {
+		t.Fatal("unprivileged profile accepted")
+	}
+}
+
+type failingStageRunner struct {
+	*fakeRunner
+	command string
+}
+
+func (r failingStageRunner) Run(ctx context.Context, bin string, args ...string) ([]byte, error) {
+	if strings.Join(args, " ") == r.command {
+		return []byte("private command output"), errors.New("postgres://secret user payload")
+	}
+	return r.fakeRunner.Run(ctx, bin, args...)
+}
+func TestStartupStagesDoNotLeakCommandFailures(t *testing.T) {
+	for _, tc := range []struct{ command, stage string }{
+		{"image ls --no-trunc --format {{.ID}}", "image_list"},
+		{"load --input /data/import/redroid.tar", "image_load"},
+		{"image inspect " + ImageID, "image_inspect"},
+		{"ps --all --no-trunc --filter name=^/agents-cloud-android$ --format {{.ID}}", "container_list"},
+		{"inspect --type container agents-cloud-android", "container_inspect_before"},
+		{"start " + strings.Repeat("a", 64), "container_start"},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			r := failingStageRunner{fakeRunner: &fakeRunner{}, command: tc.command}
+			err := Start(context.Background(), r)
+			if !errors.Is(err, ErrUnconfirmed) || err.Error() != "Android startup unconfirmed (stage="+tc.stage+")" {
+				t.Fatal("unexpected sanitized failure", err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		runner *fakeRunner
+		stage  string
+	}{
+		{&fakeRunner{storageErr: true}, "storage"}, {&fakeRunner{archiveErr: true}, "image_archive"}, {&fakeRunner{fail: "create"}, "container_create"},
+	} {
+		err := Start(context.Background(), tc.runner)
+		if !errors.Is(err, ErrUnconfirmed) || err.Error() != "Android startup unconfirmed (stage="+tc.stage+")" {
+			t.Fatal("failure stage lost", err)
+		}
 	}
 }

@@ -67,7 +67,7 @@ type container struct {
 
 func validContainer(c container) bool {
 	h := c.HostConfig
-	if len(h.Binds)+len(h.CapAdd)+len(h.CapDrop)+len(h.SecurityOpt)+len(h.ExtraHosts)+len(h.Dns)+len(h.DnsSearch)+len(h.GroupAdd)+len(h.Devices)+len(h.DeviceRequests)+len(h.Tmpfs)+len(h.Sysctls) > 0 || h.PublishAllPorts || h.PidMode != "" || h.UTSMode != "" || (h.IpcMode != "" && h.IpcMode != "private") {
+	if len(h.Binds)+len(h.CapAdd)+len(h.CapDrop)+len(h.ExtraHosts)+len(h.Dns)+len(h.DnsSearch)+len(h.GroupAdd)+len(h.Devices)+len(h.DeviceRequests)+len(h.Tmpfs)+len(h.Sysctls) > 0 || !ValidSecurityOptions(h.Privileged, h.SecurityOpt) || h.PublishAllPorts || h.PidMode != "" || h.UTSMode != "" || (h.IpcMode != "" && h.IpcMode != "private") {
 		return false
 	}
 	if len(c.NetworkSettings.Networks) != 1 {
@@ -103,10 +103,18 @@ func inspect(ctx context.Context, r Runner) (container, error) {
 
 // Start is restart-safe only for the exact fixed profile. Failed or ambiguous
 // commands leave their effects for exact inspection on the next service start.
-func Start(ctx context.Context, r Runner) error {
+func Start(ctx context.Context, r Runner) (err error) {
+	stage := startupStage("storage")
+	defer func() {
+		if err != nil {
+			err = startupStageError{stage}
+		}
+	}()
+
 	if r.VerifyStorage() != nil {
 		return ErrUnconfirmed
 	}
+	stage = "firewall_input"
 	// Defense in depth for both proxy listeners and Docker's forwarded DNAT path.
 	for _, binary := range []string{"/usr/sbin/iptables", "/usr/sbin/ip6tables"} {
 		for _, port := range []string{"5037", "5555"} {
@@ -120,12 +128,14 @@ func Start(ctx context.Context, r Runner) error {
 	}
 	// Default bridge has no IPv6 publication; IPv4 Docker forwarding must still
 	// reject non-loopback ingress even where local publication uses DNAT.
+	stage = "firewall_forward"
 	args := []string{"DOCKER-USER", "!", "-i", "lo", "-p", "tcp", "--dport", "5555", "-j", "DROP"}
 	if _, e := r.Run(ctx, "/usr/sbin/iptables", append([]string{"-w", "5", "-C"}, args...)...); e != nil {
 		if _, e = r.Run(ctx, "/usr/sbin/iptables", append([]string{"-w", "5", "-I"}, args...)...); e != nil {
 			return ErrUnconfirmed
 		}
 	}
+	stage = "image_list"
 	images, e := r.Run(ctx, "/usr/bin/docker", "image", "ls", "--no-trunc", "--format", "{{.ID}}")
 	if e != nil {
 		return ErrUnconfirmed
@@ -137,13 +147,16 @@ func Start(ctx context.Context, r Runner) error {
 		}
 	}
 	if !found {
+		stage = "image_archive"
 		if r.VerifyArchive() != nil {
 			return ErrUnconfirmed
 		}
+		stage = "image_load"
 		if _, e = r.Run(ctx, "/usr/bin/docker", "load", "--input", "/data/import/redroid.tar"); e != nil {
 			return ErrUnconfirmed
 		}
 	}
+	stage = "image_inspect"
 	image, e := r.Run(ctx, "/usr/bin/docker", "image", "inspect", ImageID)
 	var imagesConfig []struct {
 		ID     string `json:"Id"`
@@ -155,17 +168,20 @@ func Start(ctx context.Context, r Runner) error {
 	if e != nil || json.Unmarshal(image, &imagesConfig) != nil || len(imagesConfig) != 1 || imagesConfig[0].ID != ImageID {
 		return ErrUnconfirmed
 	}
+	stage = "container_list"
 	ids, e := r.Run(ctx, "/usr/bin/docker", "ps", "--all", "--no-trunc", "--filter", "name=^/"+Container+"$", "--format", "{{.ID}}")
 	if e != nil || len(strings.Fields(string(ids))) > 1 {
 		return ErrUnconfirmed
 	}
 	if strings.TrimSpace(string(ids)) == "" {
+		stage = "container_create"
 		argv := []string{"create", "--name", Container, "--pull", "never", "--privileged", "--network", "bridge", "--publish", "127.0.0.1:5555:5555/tcp", "--restart", "no", "--log-driver", "local", "--log-opt", "max-size=8m", "--log-opt", "max-file=2", "--mount", "type=bind,src=/data/android,dst=/data", ImageID}
 		argv = append(argv, bootArgs...)
 		if _, e = r.Run(ctx, "/usr/bin/docker", argv...); e != nil {
 			return ErrUnconfirmed
 		}
 	}
+	stage = "container_inspect_before"
 	c, e := inspect(ctx, r)
 	if e != nil {
 		return e
@@ -174,14 +190,17 @@ func Start(ctx context.Context, r Runner) error {
 	matchesImage := func(c container) bool {
 		return reflect.DeepEqual(c.Config.Env, imageConfig.Env) && reflect.DeepEqual(c.Config.Entrypoint, imageConfig.Entrypoint) && c.Config.User == imageConfig.User && c.Config.WorkingDir == imageConfig.WorkingDir
 	}
+	stage = "container_image_profile"
 	if !matchesImage(c) {
 		return ErrUnconfirmed
 	}
 	if !c.State.Running {
+		stage = "container_start"
 		if _, e = r.Run(ctx, "/usr/bin/docker", "start", c.ID); e != nil {
 			return ErrUnconfirmed
 		}
 	}
+	stage = "container_inspect_after"
 	after, e := inspect(ctx, r)
 	if e != nil || after.ID != c.ID || !matchesImage(after) || !after.State.Running || after.State.Pid <= 1 {
 		return ErrUnconfirmed

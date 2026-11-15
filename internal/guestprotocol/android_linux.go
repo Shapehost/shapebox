@@ -97,6 +97,8 @@ type androidContainer struct {
 	}
 	HostConfig struct {
 		NetworkMode  string
+		Privileged   bool
+		SecurityOpt  []string
 		PortBindings map[string][]struct {
 			HostIP   string `json:"HostIp"`
 			HostPort string
@@ -233,7 +235,7 @@ func androidMountCoverage(raw []byte, p AndroidProfile) error {
 	return nil
 }
 func androidStorage(c androidContainer, raw []byte, p AndroidProfile, verify func([]byte) error) error {
-	if verify == nil || verify(raw) != nil {
+	if !androidruntime.ValidSecurityOptions(c.HostConfig.Privileged, c.HostConfig.SecurityOpt) || verify == nil || verify(raw) != nil {
 		return errAndroid
 	}
 	if androidMountCoverage(raw, p) != nil || c.GraphDriver.Name != "overlay2" || len(c.Mounts) != 1 {

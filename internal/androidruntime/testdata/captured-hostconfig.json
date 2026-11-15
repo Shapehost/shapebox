@@ -1,0 +1,42 @@
+{
+  "Binds": null,
+  "CapAdd": null,
+  "CapDrop": null,
+  "SecurityOpt": [
+    "label=disable"
+  ],
+  "ExtraHosts": null,
+  "Dns": null,
+  "DnsSearch": [],
+  "GroupAdd": null,
+  "Devices": [],
+  "DeviceRequests": null,
+  "Tmpfs": null,
+  "Sysctls": null,
+  "PidMode": "",
+  "IpcMode": "private",
+  "UTSMode": "",
+  "PublishAllPorts": false,
+  "Privileged": true,
+  "NetworkMode": "bridge",
+  "ReadonlyRootfs": false,
+  "RestartPolicy": {
+    "Name": "no",
+    "MaximumRetryCount": 0
+  },
+  "PortBindings": {
+    "5555/tcp": [
+      {
+        "HostIp": "127.0.0.1",
+        "HostPort": "5555"
+      }
+    ]
+  },
+  "LogConfig": {
+    "Type": "local",
+    "Config": {
+      "max-file": "2",
+      "max-size": "8m"
+    }
+  }
+}
