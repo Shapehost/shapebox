@@ -703,7 +703,7 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 
 - Added an exclusive one-machine API/browser fixture retaining the full Android shape and separate qualification reserve. It requires 4 CPUs, 14848 MiB available RAM and 77824 MiB free disk; it does not lower the managed two/100-cycle requirements.
 - Installer/helper/node resource envelope, policy-bound CP capacity, one-machine project quota, real qualification and public admission are checked. Both product relays are enabled. A bounded private browser handoff requires ordinary APK and native viewer proof before successful cleanup.
-- Authentication remains explicitly labeled as isolated harness-seeded setup until normal bootstrap/admin API integration is separately composed. Local 30 Android and eight installer checks pass; no runtime/browser acceptance is claimed. See [single API lab](android-single-api-lab.md).
+- The isolated administrator/project use the existing bootstrap API; ordinary operator, viewer and foreign owner/project now use composed administrator provisioning APIs. Browser login uses the ordinary operator. Local 31 Android, 56 network and eight installer checks plus full HTTP race tests pass; no runtime/browser acceptance is claimed. See [single API lab](android-single-api-lab.md).
 
 ### Current cleanup scheduling fix — in progress
 

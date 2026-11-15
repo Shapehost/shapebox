@@ -92,15 +92,16 @@ class SingleAndroidAPIContracts(unittest.TestCase):
         self.assertIn('resource_policy_sha256',next(body for path,body in calls if path.startswith('/v1/node-capacities/')))
 
     def test_extra_identities_use_normal_admin_provisioning(self):
-        calls=[];users=['a'*32,'b'*32]
+        calls=[];users=['e'*32,'a'*32,'b'*32]
         def request(path,body):
             calls.append((path,body))
             if path=='/v1/admin/users':return 200,{'user_id':users.pop(0)}
             if path.endswith('/members/'+'a'*32):return 200,{'project_id':'c'*32,'user_id':'a'*32,'role':'viewer'}
+            if path.endswith('/members/'+'e'*32):return 200,{'project_id':'c'*32,'user_id':'e'*32,'role':'operator'}
             if path=='/v1/admin/projects':return 200,{'project_id':'d'*32,'user_id':'b'*32}
             self.fail(path)
         result=a.provision_test_identities(request,'c'*32)
-        self.assertEqual(len(calls),4);self.assertEqual(result['foreign_owner']['project_id'],'d'*32)
+        self.assertEqual(len(calls),6);self.assertEqual(result['foreign_owner']['project_id'],'d'*32)
         self.assertNotEqual(result['viewer']['password'],result['foreign_owner']['password'])
         self.assertTrue(all(path.startswith('/v1/admin/') for path,body in calls))
         for code in (403,409,503):

@@ -91,15 +91,16 @@ def validate_browser_receipt(value,*,token,project,machine,apk_sha256):
 def provision_test_identities(request,project):
     """Real admin APIs provision extra identities; never seed authorization rows."""
     result={}
-    for role in ('viewer','foreign_owner'):
+    for role in ('operator','viewer','foreign_owner'):
         email='android-'+role.replace('_','-')+'-'+secrets.token_hex(6)+'@example.test'
         password=secrets.token_urlsafe(32)
         code,receipt=request('/v1/admin/users',{'key':secrets.token_hex(16),'spec':{'email':email},'password':password})
         user=receipt.get('user_id','')
         if code!=200 or not isinstance(user,str) or not re.fullmatch('[0-9a-f]{32}',user):raise ValueError('Android test user provisioning unconfirmed; do not retry with another key')
         result[role]={'email':email,'password':password,'user_id':user}
-    code,membership=request('/v1/admin/projects/'+project+'/members/'+result['viewer']['user_id'],{'key':secrets.token_hex(16),'spec':{'role':'viewer'}})
-    if code!=200 or membership.get('project_id')!=project or membership.get('user_id')!=result['viewer']['user_id'] or membership.get('role')!='viewer':raise ValueError('Android viewer membership unconfirmed')
+    for role in ('operator','viewer'):
+        code,membership=request('/v1/admin/projects/'+project+'/members/'+result[role]['user_id'],{'key':secrets.token_hex(16),'spec':{'role':role}})
+        if code!=200 or membership.get('project_id')!=project or membership.get('user_id')!=result[role]['user_id'] or membership.get('role')!=role:raise ValueError('Android membership unconfirmed')
     code,foreign=request('/v1/admin/projects',{'key':secrets.token_hex(16),'spec':{'name':'Android isolated foreign project','owner_id':result['foreign_owner']['user_id']}})
     foreign_project=foreign.get('project_id','')
     if code!=200 or not isinstance(foreign_project,str) or not re.fullmatch('[0-9a-f]{32}',foreign_project) or foreign_project==project or foreign.get('user_id')!=result['foreign_owner']['user_id']:raise ValueError('Android foreign project unconfirmed')
@@ -111,7 +112,7 @@ def browser_hold(work,origin,password,project,machine,config,progress,deadline,r
     from browser_machine_fixture import _read_private,_write_private
     token=secrets.token_hex(16);connection=work/'android-api-browser-connection.json';done=work/'android-api-browser-done.json'
     if connection.exists() or done.exists():raise ValueError('Existing Android browser handoff')
-    _write_private(connection,dict(origin=origin,email='node-lab@example.test',password=password,project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,test_identities=test_identities,**relay))
+    _write_private(connection,dict(origin=origin,email=test_identities['operator']['email'],password=test_identities['operator']['password'],project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,test_identities=test_identities,**relay))
     progress.update(stage='awaiting_android_browser',browser_receipt_pending=True)
     try:
         while time.monotonic()<min(deadline,progress['browser_deadline']):
@@ -136,7 +137,7 @@ def run(*,android_config,android_api_policy,work,fixture,provenance,request,orig
     from linux_product_fixture import check,digest
     from desktop_fixture import browser_relay
     deadline=time.monotonic()+3600;identity_path=Path('/var/lib/agents-cloud/service-agent/identity.json');r=resources()
-    progress.update(completed=False,stage='qualification',scope='one real API-provisioned Android machine; no snapshots or managed cycles',authentication_scope='isolated harness-seeded identity; not fresh normal onboarding')
+    progress.update(completed=False,stage='qualification',scope='one real API-provisioned Android machine; no snapshots or managed cycles',authentication_scope='isolated bootstrap API administrator; ordinary operator/viewer/foreign owner through admin APIs; browser acceptance pending')
     def wait(fn,message,seconds=1000):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
