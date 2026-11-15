@@ -25,6 +25,14 @@ def fixture():
                 checkpoint_gate_released_artifact=dict(file='checkpoint-gate-released.json',bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest()),
                 linux_product_candidate=dict(managed_checkpoint=dict(completed=True,cycles=[dict(resume_runtime=operation),{}]),
                   checkpoint_network=dict(completed=True,run_id='a'*32,cycles=[dict(network_restore=dict(request=request)),{}])))
+    from test_network_endpoint_rotation import completed_fixture
+    terminal_fixture = completed_fixture()['linux_product_candidate']
+    managed = report['linux_product_candidate']['managed_checkpoint']
+    network = report['linux_product_candidate']['checkpoint_network']
+    managed.update({k:v for k,v in terminal_fixture['managed_checkpoint'].items() if k != 'cycles'})
+    managed['cycles'][-1] = terminal_fixture['managed_checkpoint']['cycles'][-1]
+    network['same_ram_network_process'] = True
+    network['cycles'][-1] = terminal_fixture['checkpoint_network']['cycles'][-1]
     return dict(report_raw=json.dumps(report).encode(),gate_raw=raw,samples_raw=b''.join(json.dumps(row).encode()+b'\n' for row in rows),
                 summary=dict(id=report_id,passed=True,cleanup_verified=True,checkpoint_network_cycles=2),run_id='a'*32,
                 clocks=dict(before=dict(witness=(0,0),lab=(0,0)),after=dict(witness=(0,0),lab=(0,0))))
