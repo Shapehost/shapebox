@@ -121,3 +121,37 @@ the guest command. A lost launch acknowledgement is explicitly uncertain even if
 there is no PID file: reconcile the exact VM and lab state before any new attempt.
 An observation timeout retains the handle for manual `guest-exec-status` polling.
 Never treat the initial QGA PID receipt as managed-run completion.
+
+### Separate 100-cycle acceptance
+
+The follow-up source supports `--cycles 2` (default) or `--cycles 100` on both the
+controller and its launcher. Pass the same explicit value to both. The launcher
+checks the full terminal report's managed and network cycle arrays before emitting
+its summary; the controller independently requires those exact counts and the
+matching launcher summary. Its proof records `requested_cycles` and `observed_cycles`.
+Two cycles, 99 cycles, or mismatched managed/network counts cannot satisfy 100.
+
+The script retains its historical `checkpoint_network_two_cycle_launcher.py` name
+for compatibility. Neither this option nor a longer timeout resets the RAM client
+between cycles. A 100-cycle run needs a new run/config and newly pinned source bundle
+including this follow-up; do not substitute it into the already staged two-cycle
+bundle. Set reviewed launcher/controller timeouts for the longer run, preserving
+clock/evidence-fetch margin and existing maximum bounds. No timeout alone changes
+the number of cycles. The selected two-cycle bundle remains independently pinned.
+
+For 100 cycles the defaults are launcher `--timeout 14000` and controller
+`--timeout 14370` seconds; two-cycle defaults remain 1500/1800. Explicit overrides
+remain bounded by those maxima. The 370-second difference budgets terminal clock
+and report retrieval, not additional workload time. Measured duration is not a
+guarantee: budget exhaustion fails closed and retains the exact live handle; do
+not restart the workload to obtain another observation window.
+
+Compatibility boundary: the count-aware guest launcher imports
+`scripts/lab/checkpoint_network_cycle_count.py` from its selected remote source
+bundle. The already staged `0e317a372c9a` two-cycle bundle lacks that module.
+Keep using its matching original controller and launcher for that qualification;
+do not run this follow-up launcher against it, even with `--cycles 2`. The later
+100-cycle run requires a freshly verified source bundle including the shared
+module and matching local controller/launcher, even if Go binaries and candidate
+image are unchanged. This change belongs in a separately reviewed PR stacked on
+PR #128; it does not replace the selected two-cycle evidence.

@@ -26,7 +26,7 @@ def fixture():
                 linux_product_candidate=dict(managed_checkpoint=dict(completed=True,cycles=[dict(resume_runtime=operation),{}]),
                   checkpoint_network=dict(completed=True,run_id='a'*32,cycles=[dict(network_restore=dict(request=request)),{}])))
     return dict(report_raw=json.dumps(report).encode(),gate_raw=raw,samples_raw=b''.join(json.dumps(row).encode()+b'\n' for row in rows),
-                summary=dict(id=report_id,passed=True,cleanup_verified=True),run_id='a'*32,
+                summary=dict(id=report_id,passed=True,cleanup_verified=True,checkpoint_network_cycles=2),run_id='a'*32,
                 clocks=dict(before=dict(witness=(0,0),lab=(0,0)),after=dict(witness=(0,0),lab=(0,0))))
 
 

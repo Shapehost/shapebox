@@ -10,13 +10,13 @@ class LauncherTests(unittest.TestCase):
     def test_exact_two_cycles_and_explicit_paths(self):
         value=guest_command('/opt/new-bundle','/var/new-candidate','/opt/private/config.json','/opt/initrd','a'*64,'b'*40)
         self.assertEqual(value['execute'],'guest-exec')
-        self.assertIn("'2'",value['arguments']['arg'][1])
+        self.assertTrue(value['arguments']['arg'][1].endswith(' 2'))
         self.assertNotIn('agents-cloud-io-reliability-state',value['arguments']['arg'][1])
         ast.parse(GUEST);ast.parse(PARENT)
         with self.assertRaises(ValueError):guest_command('/opt/../old','/var/new','/opt/config','/opt/initrd','a'*64,'b'*40)
 
     def test_terminal_summary_only_after_actual_exit(self):
-        summary=dict(id='service-split-'+'a'*12,passed=True,cleanup_verified=True)
+        summary=dict(id='service-split-'+'a'*12,passed=True,cleanup_verified=True,checkpoint_network_cycles=2)
         rows=iter([{'exited':False},{'exited':True,'exitcode':0,'out-data':base64.b64encode(json.dumps(summary).encode()).decode()}])
         with tempfile.TemporaryDirectory() as d:
             result=observe(lambda value:next(rows),{'pid':42},Path(d),10,sleep=lambda n:None)
