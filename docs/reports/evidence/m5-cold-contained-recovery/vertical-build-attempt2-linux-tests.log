@@ -1,0 +1,294 @@
+verified_source_files 1251
+=== RUN   TestCheckpointColdContainedRecoveryBindings
+=== RUN   TestCheckpointColdContainedRecoveryBindings/no_termination_acknowledgment
+=== RUN   TestCheckpointColdContainedRecoveryBindings/no_acknowledgment
+=== RUN   TestCheckpointColdContainedRecoveryBindings/reuse_cold_operation
+=== RUN   TestCheckpointColdContainedRecoveryBindings/early
+=== RUN   TestCheckpointColdContainedRecoveryBindings/unknown_launched
+=== RUN   TestCheckpointColdContainedRecoveryBindings/unknown_profile
+=== RUN   TestCheckpointColdContainedRecoveryBindings/old_boot
+=== RUN   TestCheckpointColdContainedRecoveryBindings/missing_cgroup
+=== RUN   TestCheckpointColdContainedRecoveryBindings/early_drain
+=== RUN   TestCheckpointColdContainedRecoveryBindings/early_completion
+=== RUN   TestCheckpointColdContainedRecoveryBindings/resources_retained
+=== RUN   TestCheckpointColdContainedRecoveryBindings/foreign_cold
+=== RUN   TestCheckpointColdContainedRecoveryBindings/unknown_prepared
+=== RUN   TestCheckpointColdContainedRecoveryBindings/executor_live
+=== RUN   TestCheckpointColdContainedRecoveryBindings/foreign_command
+=== RUN   TestCheckpointColdContainedRecoveryBindings/missing_helper
+=== RUN   TestCheckpointColdContainedRecoveryBindings/kill_not_issued
+=== RUN   TestCheckpointColdContainedRecoveryBindings/payload_retained
+=== RUN   TestCheckpointColdContainedRecoveryBindings/foreign_fence
+--- PASS: TestCheckpointColdContainedRecoveryBindings (1.45s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/no_termination_acknowledgment (0.00s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/no_acknowledgment (0.00s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/reuse_cold_operation (0.03s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/early (0.03s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/unknown_launched (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/unknown_profile (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/old_boot (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/missing_cgroup (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/early_drain (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/early_completion (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/resources_retained (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/foreign_cold (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/unknown_prepared (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/executor_live (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/foreign_command (0.04s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/missing_helper (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/kill_not_issued (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/payload_retained (0.07s)
+    --- PASS: TestCheckpointColdContainedRecoveryBindings/foreign_fence (0.06s)
+=== RUN   TestColdContainedKernelLeafKillAndReplay
+--- PASS: TestColdContainedKernelLeafKillAndReplay (0.01s)
+=== RUN   TestColdContainedRecoveryJournalAndPublicationReplay
+    checkpoint_cold_contained_manager_linux_test.go:65: contained recovery smoke recovery required
+--- FAIL: TestColdContainedRecoveryJournalAndPublicationReplay (1.65s)
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/legacy
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/wrong-cgroup
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/wrong-policy
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/launched
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/live-helper
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/old-boot
+=== RUN   TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/cancel-after-validation
+--- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence (10.52s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/legacy (1.45s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/wrong-cgroup (1.34s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/wrong-policy (1.34s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/launched (1.57s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/live-helper (1.60s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/old-boot (1.60s)
+    --- PASS: TestColdContainedRecoveryRefusesUnprovenAuthorityBeforeFence/cancel-after-validation (1.62s)
+=== RUN   TestColdContainedRecoveryInterruptedDrainRetainsExactFence
+    checkpoint_cold_contained_manager_linux_test.go:151: smoke recovery required
+--- FAIL: TestColdContainedRecoveryInterruptedDrainRetainsExactFence (1.55s)
+=== RUN   TestColdContainedRecoveryKillJournalPrefixes
+=== RUN   TestColdContainedRecoveryKillJournalPrefixes/kill-request.json
+    checkpoint_cold_contained_manager_linux_test.go:195: smoke recovery required
+=== RUN   TestColdContainedRecoveryKillJournalPrefixes/kill-issued.json
+    checkpoint_cold_contained_manager_linux_test.go:195: smoke recovery required
+--- FAIL: TestColdContainedRecoveryKillJournalPrefixes (3.13s)
+    --- FAIL: TestColdContainedRecoveryKillJournalPrefixes/kill-request.json (1.55s)
+    --- FAIL: TestColdContainedRecoveryKillJournalPrefixes/kill-issued.json (1.59s)
+=== RUN   TestColdContainedRemovalReplaysMissingExecutable
+    checkpoint_cold_contained_manager_linux_test.go:224: smoke recovery required
+--- FAIL: TestColdContainedRemovalReplaysMissingExecutable (1.17s)
+=== RUN   TestCheckpointColdDisposalRemovesAllocatedDisksAndReplays
+--- PASS: TestCheckpointColdDisposalRemovesAllocatedDisksAndReplays (5.89s)
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/launch
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/ordinary_intent
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/inode
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/unrecorded
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/foreign
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/mode
+=== RUN   TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/gid
+--- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld (10.11s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/launch (1.16s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/ordinary_intent (1.14s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/inode (1.58s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/unrecorded (1.54s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/foreign (1.55s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/mode (1.56s)
+    --- PASS: TestCheckpointColdDisposalUnknownLaunchAndSubstitutionHeld/gid (1.58s)
+=== RUN   TestCheckpointColdDisposalResumesPinnedUnlinkPrefix
+=== RUN   TestCheckpointColdDisposalResumesPinnedUnlinkPrefix/first_file
+=== RUN   TestCheckpointColdDisposalResumesPinnedUnlinkPrefix/root_directory
+=== RUN   TestCheckpointColdDisposalResumesPinnedUnlinkPrefix/substituted_parent
+--- PASS: TestCheckpointColdDisposalResumesPinnedUnlinkPrefix (8.46s)
+    --- PASS: TestCheckpointColdDisposalResumesPinnedUnlinkPrefix/first_file (3.32s)
+    --- PASS: TestCheckpointColdDisposalResumesPinnedUnlinkPrefix/root_directory (3.35s)
+    --- PASS: TestCheckpointColdDisposalResumesPinnedUnlinkPrefix/substituted_parent (1.80s)
+=== RUN   TestCheckpointColdDisposalRepairsCompletedWinnerWithoutLaunching
+--- PASS: TestCheckpointColdDisposalRepairsCompletedWinnerWithoutLaunching (2.54s)
+=== RUN   TestCheckpointColdDisposalBeforeClaimFencesLiveCommand
+--- PASS: TestCheckpointColdDisposalBeforeClaimFencesLiveCommand (2.66s)
+=== RUN   TestCheckpointColdDisposalRejectsOldBootAndCanceledWithoutFence
+=== RUN   TestCheckpointColdDisposalRejectsOldBootAndCanceledWithoutFence/oldboot
+=== RUN   TestCheckpointColdDisposalRejectsOldBootAndCanceledWithoutFence/cancel
+--- PASS: TestCheckpointColdDisposalRejectsOldBootAndCanceledWithoutFence (2.06s)
+    --- PASS: TestCheckpointColdDisposalRejectsOldBootAndCanceledWithoutFence/oldboot (1.02s)
+    --- PASS: TestCheckpointColdDisposalRejectsOldBootAndCanceledWithoutFence/cancel (1.04s)
+=== RUN   TestCheckpointColdDisposalBindings
+=== RUN   TestCheckpointColdDisposalBindings/foreign_command
+=== RUN   TestCheckpointColdDisposalBindings/foreign_fence
+=== RUN   TestCheckpointColdDisposalBindings/foreign_cold
+=== RUN   TestCheckpointColdDisposalBindings/unknown_launch
+=== RUN   TestCheckpointColdDisposalBindings/payload_retained
+=== RUN   TestCheckpointColdDisposalBindings/unallocated_profile
+=== RUN   TestCheckpointColdDisposalBindings/allocated_missing_profile
+=== RUN   TestCheckpointColdDisposalBindings/early
+--- PASS: TestCheckpointColdDisposalBindings (0.98s)
+    --- PASS: TestCheckpointColdDisposalBindings/foreign_command (0.04s)
+    --- PASS: TestCheckpointColdDisposalBindings/foreign_fence (0.06s)
+    --- PASS: TestCheckpointColdDisposalBindings/foreign_cold (0.07s)
+    --- PASS: TestCheckpointColdDisposalBindings/unknown_launch (0.07s)
+    --- PASS: TestCheckpointColdDisposalBindings/payload_retained (0.07s)
+    --- PASS: TestCheckpointColdDisposalBindings/unallocated_profile (0.07s)
+    --- PASS: TestCheckpointColdDisposalBindings/allocated_missing_profile (0.07s)
+    --- PASS: TestCheckpointColdDisposalBindings/early (0.07s)
+=== RUN   TestCheckpointColdLaunchRecoveryCollectsAndRepairsPublication
+--- PASS: TestCheckpointColdLaunchRecoveryCollectsAndRepairsPublication (5.28s)
+=== RUN   TestCheckpointColdLaunchRecoveryDrainFailureRetainsFence
+--- PASS: TestCheckpointColdLaunchRecoveryDrainFailureRetainsFence (3.36s)
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/missing_launched
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/live_helper
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/old_boot
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/changed_file
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/unknown_file
+=== RUN   TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/canceled
+--- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence (9.15s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/missing_launched (1.39s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/live_helper (1.51s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/old_boot (1.60s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/changed_file (1.55s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/unknown_file (1.54s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRejectsMissingOrChangedEvidence/canceled (1.56s)
+=== RUN   TestCheckpointColdLaunchRecoveryStartedGapBindings
+=== RUN   TestCheckpointColdLaunchRecoveryStartedGapBindings/valid
+=== RUN   TestCheckpointColdLaunchRecoveryStartedGapBindings/boot
+=== RUN   TestCheckpointColdLaunchRecoveryStartedGapBindings/command
+=== RUN   TestCheckpointColdLaunchRecoveryStartedGapBindings/profile
+=== RUN   TestCheckpointColdLaunchRecoveryStartedGapBindings/evidence
+--- PASS: TestCheckpointColdLaunchRecoveryStartedGapBindings (9.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryStartedGapBindings/valid (2.85s)
+    --- PASS: TestCheckpointColdLaunchRecoveryStartedGapBindings/boot (1.54s)
+    --- PASS: TestCheckpointColdLaunchRecoveryStartedGapBindings/command (1.54s)
+    --- PASS: TestCheckpointColdLaunchRecoveryStartedGapBindings/profile (1.52s)
+    --- PASS: TestCheckpointColdLaunchRecoveryStartedGapBindings/evidence (1.56s)
+=== RUN   TestCheckpointColdLaunchRecoveryLiveCompletedWinnerRepairsSource
+--- PASS: TestCheckpointColdLaunchRecoveryLiveCompletedWinnerRepairsSource (2.28s)
+=== RUN   TestCheckpointColdLaunchRecoveryRemovalPrefixes
+=== RUN   TestCheckpointColdLaunchRecoveryRemovalPrefixes/file
+=== RUN   TestCheckpointColdLaunchRecoveryRemovalPrefixes/directory
+=== RUN   TestCheckpointColdLaunchRecoveryRemovalPrefixes/substituted_parent
+--- PASS: TestCheckpointColdLaunchRecoveryRemovalPrefixes (7.44s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRemovalPrefixes/file (2.81s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRemovalPrefixes/directory (2.86s)
+    --- PASS: TestCheckpointColdLaunchRecoveryRemovalPrefixes/substituted_parent (1.76s)
+=== RUN   TestCheckpointColdLaunchRecoveryMutatedTargetPreservesSource
+--- PASS: TestCheckpointColdLaunchRecoveryMutatedTargetPreservesSource (2.92s)
+=== RUN   TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup
+--- PASS: TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup (13.18s)
+=== RUN   TestCheckpointColdLaunchRecoveryBindings
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/no_acknowledgment
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/reuse_cold_operation
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/early
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/old_boot
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/missing_process
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/same_pid
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/resources_retained
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/payload_retained
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/foreign_command
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/foreign_cold
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/unknown_prepared
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/missing_helper
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/executor_live
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/early_completion
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/foreign_fence
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/unknown_launched
+=== RUN   TestCheckpointColdLaunchRecoveryBindings/unknown_profile
+--- PASS: TestCheckpointColdLaunchRecoveryBindings (1.44s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/no_acknowledgment (0.00s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/reuse_cold_operation (0.03s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/early (0.03s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/old_boot (0.07s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/missing_process (0.07s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/same_pid (0.07s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/resources_retained (0.07s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/payload_retained (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/foreign_command (0.05s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/foreign_cold (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/unknown_prepared (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/missing_helper (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/executor_live (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/early_completion (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/foreign_fence (0.06s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/unknown_launched (0.08s)
+    --- PASS: TestCheckpointColdLaunchRecoveryBindings/unknown_profile (0.08s)
+=== RUN   TestCheckpointColdClonesOnlyAuthenticatedDisks
+--- PASS: TestCheckpointColdClonesOnlyAuthenticatedDisks (0.09s)
+=== RUN   TestCheckpointColdRejectsChangedSourceWithoutLaunch
+=== RUN   TestCheckpointColdRejectsChangedSourceWithoutLaunch/hash
+=== RUN   TestCheckpointColdRejectsChangedSourceWithoutLaunch/symlink
+=== RUN   TestCheckpointColdRejectsChangedSourceWithoutLaunch/hardlink
+=== RUN   TestCheckpointColdRejectsChangedSourceWithoutLaunch/mode
+=== RUN   TestCheckpointColdRejectsChangedSourceWithoutLaunch/cancel
+--- PASS: TestCheckpointColdRejectsChangedSourceWithoutLaunch (0.25s)
+    --- PASS: TestCheckpointColdRejectsChangedSourceWithoutLaunch/hash (0.06s)
+    --- PASS: TestCheckpointColdRejectsChangedSourceWithoutLaunch/symlink (0.05s)
+    --- PASS: TestCheckpointColdRejectsChangedSourceWithoutLaunch/hardlink (0.05s)
+    --- PASS: TestCheckpointColdRejectsChangedSourceWithoutLaunch/mode (0.05s)
+    --- PASS: TestCheckpointColdRejectsChangedSourceWithoutLaunch/cancel (0.03s)
+=== RUN   TestCheckpointColdClaimKeepsPartialOwnerHeld
+--- PASS: TestCheckpointColdClaimKeepsPartialOwnerHeld (0.89s)
+=== RUN   TestCheckpointColdPreparedMetadataRequiresExactPair
+=== RUN   TestCheckpointColdPreparedMetadataRequiresExactPair/hash
+=== RUN   TestCheckpointColdPreparedMetadataRequiresExactPair/sameinode
+=== RUN   TestCheckpointColdPreparedMetadataRequiresExactPair/profile
+=== RUN   TestCheckpointColdPreparedMetadataRequiresExactPair/missing
+--- PASS: TestCheckpointColdPreparedMetadataRequiresExactPair (0.18s)
+    --- PASS: TestCheckpointColdPreparedMetadataRequiresExactPair/hash (0.03s)
+    --- PASS: TestCheckpointColdPreparedMetadataRequiresExactPair/sameinode (0.03s)
+    --- PASS: TestCheckpointColdPreparedMetadataRequiresExactPair/profile (0.03s)
+    --- PASS: TestCheckpointColdPreparedMetadataRequiresExactPair/missing (0.01s)
+=== RUN   TestCheckpointColdDeletedHistoryRequiresBothOwners
+--- PASS: TestCheckpointColdDeletedHistoryRequiresBothOwners (2.01s)
+=== RUN   TestCheckpointColdOriginExactReceiptBinding
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/coldhash
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/outerhash
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/result
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/collection
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/generation
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/owner
+=== RUN   TestCheckpointColdOriginExactReceiptBinding/profile
+--- PASS: TestCheckpointColdOriginExactReceiptBinding (1.82s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/coldhash (0.18s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/outerhash (0.18s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/result (0.18s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/collection (0.18s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/generation (0.18s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/owner (0.16s)
+    --- PASS: TestCheckpointColdOriginExactReceiptBinding/profile (0.18s)
+=== RUN   TestCheckpointColdOriginRestartBindingAndLegacyEncoding
+--- PASS: TestCheckpointColdOriginRestartBindingAndLegacyEncoding (0.08s)
+=== RUN   TestCheckpointColdOriginSuspendJSONRoundTrip
+--- PASS: TestCheckpointColdOriginSuspendJSONRoundTrip (0.08s)
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/reuse_generation
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/reuse_owner
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/reuse_assignment
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/before_fence
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/unbound_source
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/no_acknowledgement
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/wrong_consistency
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/wrong_runtime
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/early_result
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/same_boot
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/memory_continuity
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/other_hostboot
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/changed_kernel
+=== RUN   TestCheckpointColdRecoveryAuthorityAndFreshBoot/changed_devices
+--- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot (0.57s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/reuse_generation (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/reuse_owner (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/reuse_assignment (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/before_fence (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/unbound_source (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/no_acknowledgement (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/wrong_consistency (0.01s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/wrong_runtime (0.07s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/early_result (0.06s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/same_boot (0.04s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/memory_continuity (0.04s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/other_hostboot (0.04s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/changed_kernel (0.04s)
+    --- PASS: TestCheckpointColdRecoveryAuthorityAndFreshBoot/changed_devices (0.04s)
+=== RUN   TestCheckpointColdRecoveryCleanupBinding
+--- PASS: TestCheckpointColdRecoveryCleanupBinding (0.22s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	112.472s
+FAIL
+

@@ -1,0 +1,11 @@
+{
+  "time": "2026-11-15T09:50:44.993998+00:00",
+  "original_result_sha256": "f27d8ef4eb8a9dd9032b07344b353a124f065ac21f95cafa205405f2d3adfe3e",
+  "old_boot": "ff6f16db-9c08-4d09-91c8-1eb9109166c0",
+  "runtime_pid_absent": true,
+  "original_cgroup_absent": true,
+  "typed_recovery_verified": false,
+  "run_work_schema_artifacts_preserved": true,
+  "owned_services_stopped_disabled": true,
+  "local_store_cleanly_stopped": true
+}

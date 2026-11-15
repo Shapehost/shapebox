@@ -1,0 +1,7 @@
+verified_source_files 1251
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime [build failed]
+FAIL
+
+# github.com/ccycv/agents-cloud/internal/hostruntime.test
+/opt/agents-cloud-lab/toolchains/go1.27.3/pkg/tool/linux_amd64/link: mapping output file failed: no space left on device
+

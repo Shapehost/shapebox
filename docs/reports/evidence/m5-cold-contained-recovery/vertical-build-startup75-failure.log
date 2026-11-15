@@ -1,0 +1,10 @@
+verified_source_files 1254
+=== RUN   TestContainedStartupRetainsOnlyAuthenticatedLiveLeaf
+    cgroup_contained_startup_linux_test.go:81: authenticated startup smoke recovery required
+--- FAIL: TestContainedStartupRetainsOnlyAuthenticatedLiveLeaf (1.22s)
+=== RUN   TestDelegationRequiresExactSystemdOwnerAndControllers
+--- PASS: TestDelegationRequiresExactSystemdOwnerAndControllers (0.00s)
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/hostruntime	1.260s
+FAIL
+

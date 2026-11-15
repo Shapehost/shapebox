@@ -1,0 +1,5 @@
+probe directory: /var/tmp/agents-cloud-contained-restart-probe-ZwyF8Gju
+{"cgroup_device": 28, "cgroup_inode": 4449, "child": 1381, "cleanup_verified": true, "exactly_one_restart": true, "old_child_preserved_until_explicit_kill": true, "original_helper": 1375, "passed": true, "replacement_helper": 1396, "unit": "agents-cloud-contained-restart-probe-ZwyF8Gju.service"}
+
+Running as unit: agents-cloud-contained-restart-probe-ZwyF8Gju.service; invocation ID: 228cae0c2f3d4048a2e3ebfa0969f306
+
