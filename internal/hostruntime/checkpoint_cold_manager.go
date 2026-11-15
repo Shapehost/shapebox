@@ -182,6 +182,10 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 	if _, err := os.Lstat(sourceFence); !os.IsNotExist(err) {
 		return z, ErrRecoveryRequired
 	}
+	recoveryFence := filepath.Join(f.dir, c.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "persistent-checkpoints", id+".cold-launch-recovery-intent.json")
+	if _, err := os.Lstat(recoveryFence); !os.IsNotExist(err) {
+		return z, ErrRecoveryRequired
+	}
 	if entry, exists := entries[id]; exists {
 		if entry.Owner != id || entry.CommandSHA256 != c.SHA256() {
 			return z, ErrProfileConflict

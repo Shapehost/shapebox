@@ -1,0 +1,76 @@
+verified_source_files 1199
+=== RUN   TestCollectedAbortDrainNeverInventsRuntimeInterval
+=== RUN   TestCollectedAbortDrainNeverInventsRuntimeInterval/valid
+=== RUN   TestCollectedAbortDrainNeverInventsRuntimeInterval/missing_fence
+=== RUN   TestCollectedAbortDrainNeverInventsRuntimeInterval/reintroduced_launch
+--- PASS: TestCollectedAbortDrainNeverInventsRuntimeInterval (0.59s)
+    --- PASS: TestCollectedAbortDrainNeverInventsRuntimeInterval/valid (0.22s)
+    --- PASS: TestCollectedAbortDrainNeverInventsRuntimeInterval/missing_fence (0.17s)
+    --- PASS: TestCollectedAbortDrainNeverInventsRuntimeInterval/reintroduced_launch (0.20s)
+=== RUN   TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup
+--- PASS: TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup (12.93s)
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/valid
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/partial
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/live
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-store
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-plan
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-runtime
+=== RUN   TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-capture
+--- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph (0.52s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/valid (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/partial (0.06s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/live (0.06s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-store (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/foreign-plan (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-runtime (0.08s)
+    --- PASS: TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph/reintroduced-capture (0.08s)
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/valid
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/missing-stopped
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/changed-request
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/missing-request
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/changed-terminal
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/uncollected
+=== RUN   TestCollectedCheckpointGracefulShutdownDrain/reintroduced-disk
+--- PASS: TestCollectedCheckpointGracefulShutdownDrain (0.69s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/valid (0.11s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/missing-stopped (0.10s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/changed-request (0.11s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/missing-request (0.10s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/changed-terminal (0.09s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/uncollected (0.08s)
+    --- PASS: TestCollectedCheckpointGracefulShutdownDrain/reintroduced-disk (0.10s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/hostruntime	15.770s
+testing: warning: no tests to run
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/serviceinstall	1.030s [no tests to run]
+current_full_guest_roles_verified
+11c14997728cc86d03a3271c64fd68cc7ee341fabeb514dc60c06f56ea50f941  bin/control-plane
+6640c37d3e4c81ee96b5f12627eabf4fb411446357701136f1071b852c43ec1e  bin/node-agent
+a208171c0c419008fbed8fbc541aaa79c4b892ca151f3d30de597d4ce4b7bd4f  bin/vmctl
+0b4f16b0aa7f83f89d6ff130e5d70b2b6a7886f2ff1ca260c043fbc11d3d53ce  bin/guest-agent
+verified_unchanged_full_guest_candidate
+
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.018s
+
+OK
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.019s
+
+OK
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 0.019s
+
+OK
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.076s
+
+OK
+

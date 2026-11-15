@@ -1,0 +1,10 @@
+{
+  "harness_commit": "6bbf1a4",
+  "cold_launch_fixture_tests": 5,
+  "cold_launch_fixture_seconds": 0.016,
+  "existing_disposal_tests": 6,
+  "existing_refusal_tests": 7,
+  "py_compile": "passed",
+  "review": "worker_coordinator clear at6bbf1a4",
+  "installed_acceptance": "pending"
+}

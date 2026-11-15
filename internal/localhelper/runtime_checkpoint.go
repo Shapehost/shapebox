@@ -66,6 +66,10 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"cold-launch-recovery" || r.URL.Path == checkpointPrefix+"cold-launch-recovery-lookup" {
+		h.serveCheckpointColdLaunchRecovery(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"cold-disposal" || r.URL.Path == checkpointPrefix+"cold-disposal-lookup" {
 		h.serveCheckpointColdDisposal(w, r)
 		return

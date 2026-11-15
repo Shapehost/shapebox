@@ -160,7 +160,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
-	applied := m.ObservedState != "cold_disposed" && m.ObservedState != "resume_refused" && m.ObservedState != "recovery_required" && m.ObservedState != "suspended" && m.ObservedState != "resuming" && m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
+	applied := m.ObservedState != "cold_disposed" && m.ObservedState != "cold_target_recovered" && m.ObservedState != "resume_refused" && m.ObservedState != "recovery_required" && m.ObservedState != "suspended" && m.ObservedState != "resuming" && m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
 	if applied {
 		if m.ObservedRevision == math.MaxInt64 {
 			return empty, false, ErrConflict

@@ -328,6 +328,12 @@ func (c *Client) ColdRecoverCheckpoint(ctx context.Context, name, project, machi
 	}
 	return c.mutate(ctx, name, project, "checkpoint-cold-recover", machine, true)
 }
+func (c *Client) RecoverUncertainColdCheckpoint(ctx context.Context, name, project, machine string, acknowledge bool) (json.RawMessage, error) {
+	if !acknowledge {
+		return nil, errors.New("uncertain cold recovery requires explicit target data loss acknowledgment")
+	}
+	return c.mutate(ctx, name, project, "checkpoint-cold-recover-uncertain", machine, true)
+}
 func (c *Client) mutate(ctx context.Context, name, project, action, target string, acknowledge bool) (json.RawMessage, error) {
 	if e := c.authenticated(); e != nil {
 		return nil, e
@@ -335,7 +341,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if !(action == "checkpoint-cold-recover" && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
+	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -352,6 +358,9 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		body := map[string]any{"key": hex.EncodeToString(key[:])}
 		if action == "checkpoint-cold-recover" {
 			body["acknowledge_process_loss"] = true
+		}
+		if action == "checkpoint-cold-recover-uncertain" {
+			body["acknowledge_target_data_loss"] = true
 		}
 		if action == "create" {
 			body["template_id"] = target
@@ -372,7 +381,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return nil, errors.New("invalid retained request")
 	}
 	key, ok := body["key"].(string)
-	validBody := action == "create" && len(body) == 2 && body["template_id"] == target || action == "checkpoint-cold-recover" && acknowledge && len(body) == 2 && body["acknowledge_process_loss"] == true || action != "create" && action != "checkpoint-cold-recover" && len(body) == 1
+	validBody := action == "create" && len(body) == 2 && body["template_id"] == target || action == "checkpoint-cold-recover" && acknowledge && len(body) == 2 && body["acknowledge_process_loss"] == true || action == "checkpoint-cold-recover-uncertain" && acknowledge && len(body) == 2 && body["acknowledge_target_data_loss"] == true || action != "create" && action != "checkpoint-cold-recover" && action != "checkpoint-cold-recover-uncertain" && len(body) == 1
 	if !ok || len(key) != 64 || !validBody {
 		return nil, errors.New("invalid retained request")
 	}

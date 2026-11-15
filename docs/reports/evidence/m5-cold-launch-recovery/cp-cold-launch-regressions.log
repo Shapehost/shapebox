@@ -1,0 +1,76 @@
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/disposal_wins
+=== RUN   TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins
+--- PASS: TestCheckpointColdDisposalHoldsAndRaces (6.28s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/disposal_wins (4.01s)
+    --- PASS: TestCheckpointColdDisposalHoldsAndRaces/completed_cold_wins (2.28s)
+=== RUN   TestCheckpointColdRecoveryAuthorityAndHolds
+--- PASS: TestCheckpointColdRecoveryAuthorityAndHolds (3.38s)
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/recovery_wins
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/completed_cold_wins
+=== RUN   TestCheckpointColdLaunchRecoveryHoldsAndRaces/prior_disposal_wins
+--- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces (9.74s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/recovery_wins (4.30s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/completed_cold_wins (2.78s)
+    --- PASS: TestCheckpointColdLaunchRecoveryHoldsAndRaces/prior_disposal_wins (2.66s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	20.850s
+=== RUN   TestCheckpointColdDisposalUpgradePreservesVersion38
+--- PASS: TestCheckpointColdDisposalUpgradePreservesVersion38 (0.50s)
+=== RUN   TestCheckpointColdUpgradePreservesVersion37
+--- PASS: TestCheckpointColdUpgradePreservesVersion37 (0.43s)
+=== RUN   TestCheckpointColdLaunchRecoveryUpgradePreservesVersion39
+--- PASS: TestCheckpointColdLaunchRecoveryUpgradePreservesVersion39 (0.39s)
+=== RUN   TestCheckpointPrelaunchUpgrade
+--- PASS: TestCheckpointPrelaunchUpgrade (0.31s)
+=== RUN   TestCheckpointRecoveryUpgradePreservesHistory
+--- PASS: TestCheckpointRecoveryUpgradePreservesHistory (0.32s)
+=== RUN   TestCommandDeliveryUpgradePreservesPendingAdmissions
+--- PASS: TestCommandDeliveryUpgradePreservesPendingAdmissions (0.32s)
+=== RUN   TestDeletionUpgradePreservesPendingAdmissions
+--- PASS: TestDeletionUpgradePreservesPendingAdmissions (0.32s)
+=== RUN   TestDesktopAuthorityUpgradeAndReplay
+--- PASS: TestDesktopAuthorityUpgradeAndReplay (0.29s)
+=== RUN   TestUpgradeVersionOnePreservesRowsAndLeases
+--- PASS: TestUpgradeVersionOnePreservesRowsAndLeases (0.29s)
+=== RUN   TestFailedUpgradeRollsBackOnlyNewChanges
+--- PASS: TestFailedUpgradeRollsBackOnlyNewChanges (0.30s)
+=== RUN   TestUpgradeVersionTwoAddsAuthWithoutChangingOperations
+--- PASS: TestUpgradeVersionTwoAddsAuthWithoutChangingOperations (0.36s)
+=== RUN   TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes
+--- PASS: TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes (0.52s)
+=== RUN   TestOIDCUpgradePreservesLocalAccountAndSession
+--- PASS: TestOIDCUpgradePreservesLocalAccountAndSession (0.29s)
+=== RUN   TestPreviewAuthorityUpgradePreservesVersion30
+--- PASS: TestPreviewAuthorityUpgradePreservesVersion30 (0.28s)
+=== RUN   TestPublicationCancellationUpgradePreservesDispatchHistory
+--- PASS: TestPublicationCancellationUpgradePreservesDispatchHistory (0.29s)
+=== RUN   TestPublicationDispatchUpgradePreservesAdmissionHistory
+--- PASS: TestPublicationDispatchUpgradePreservesAdmissionHistory (0.28s)
+=== RUN   TestPublicationFormatUpgradePreservesVersion25
+--- PASS: TestPublicationFormatUpgradePreservesVersion25 (0.28s)
+=== RUN   TestPublicationRestoreAbortUpgradePreservesRestoreHistory
+--- PASS: TestPublicationRestoreAbortUpgradePreservesRestoreHistory (0.42s)
+=== RUN   TestPublicationRestoreUpgradePreservesPublicationHistory
+--- PASS: TestPublicationRestoreUpgradePreservesPublicationHistory (0.44s)
+=== RUN   TestPublicationUpgradePreservesVersion20AndDefaultsDisabled
+--- PASS: TestPublicationUpgradePreservesVersion20AndDefaultsDisabled (0.31s)
+=== RUN   TestQualificationUpgradePreservesVersionFiveInventory
+--- PASS: TestQualificationUpgradePreservesVersionFiveInventory (0.28s)
+=== RUN   TestReservedNodeIdentityUpgradePreservesLegacyTickets
+--- PASS: TestReservedNodeIdentityUpgradePreservesLegacyTickets (0.30s)
+=== RUN   TestResourceCapacityUpgradePreservesLegacy
+--- PASS: TestResourceCapacityUpgradePreservesLegacy (0.29s)
+=== RUN   TestRetirementUpgradePreservesQualificationHistory
+--- PASS: TestRetirementUpgradePreservesQualificationHistory (0.29s)
+=== RUN   TestRotationUpgradeBackfillsAndPreservesNodes
+--- PASS: TestRotationUpgradeBackfillsAndPreservesNodes (0.30s)
+=== RUN   TestRotationUpgradeMissingCertificateRollsBack
+--- PASS: TestRotationUpgradeMissingCertificateRollsBack (0.06s)
+=== RUN   TestRuntimeObservationUpgradePreservesPendingAdmissions
+--- PASS: TestRuntimeObservationUpgradePreservesPendingAdmissions (0.31s)
+=== RUN   TestStopUpgradeFromDeletionSchema
+--- PASS: TestStopUpgradeFromDeletionSchema (0.29s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	10.660s

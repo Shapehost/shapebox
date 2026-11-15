@@ -105,6 +105,6 @@ func (c *Client) flushColdDisposalCheckpoint(ctx context.Context, s checkpointSt
 		return e
 	}
 	return c.compactCheckpointRecords(records, func(old checkpointState) bool {
-		return old.Phase == "cold" && old.Cold != nil && old.Cold.OperationID == s.Cold.OperationID && old.ColdResult == nil
+		return (old.Phase == "cold" || old.Phase == "cold-launch-recovery") && old.Cold != nil && old.Cold.OperationID == s.Cold.OperationID && old.ColdResult == nil && old.ColdLaunchRecoveryResult == nil
 	})
 }

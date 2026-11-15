@@ -2,6 +2,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
@@ -34,6 +36,22 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	c, manifest, resume := checkpointCommandFixture()
+	binaryHash := sha256.Sum256([]byte("cold launch immutable binary fixture"))
+	c.Source.FirecrackerSHA256 = hex.EncodeToString(binaryHash[:])
+	c.Source.JailerSHA256 = c.Source.FirecrackerSHA256
+
+	// Filesystem ownership/recovery fixtures bind the actual host incarnation
+	// when available, allowing Linux root replay to use the real death verifier.
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		boot := strings.TrimSpace(string(raw))
+		if !ownershipBoot.MatchString(boot) {
+			t.Fatal("invalid test host boot")
+		}
+		c.Compatibility.HostBootID = boot
+		manifest.Compatibility = c.Compatibility
+		resume.CurrentCompatibility = c.Compatibility
+	}
+
 	p := Profile{Workspace: dir, RuntimeProfile: &c.Resources, RuntimeProfileSHA256: c.Resources.SHA256()}
 	c.Source.ProfileSHA256 = profileHash(p)
 	manifest.Source = c.ManifestSource()

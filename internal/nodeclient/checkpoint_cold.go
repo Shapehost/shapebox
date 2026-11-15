@@ -38,6 +38,16 @@ func (c *Client) reconcileColdCheckpoint(ctx context.Context) error {
 			return errors.New("invalid cold disposal delivery")
 		}
 	}
+	if r.LaunchRecoveryCommand != nil {
+		s.Phase = "cold-launch-recovery"
+		s.ColdDisposal = nil
+		s.ColdLaunchRecovery = r.LaunchRecoveryCommand
+		s.PriorDisposal = r.DisposalCommand
+		s.SHA256 = r.LaunchRecoveryCommand.SHA256()
+		if !s.valid() {
+			return errors.New("invalid cold launch recovery delivery")
+		}
+	}
 	records, e := c.readCheckpoints()
 	if e != nil {
 		return e
@@ -132,6 +142,6 @@ func (c *Client) flushColdCheckpoint(ctx context.Context, s checkpointState) err
 		return e
 	}
 	return c.compactCheckpointRecords(records, func(old checkpointState) bool {
-		return old.Phase == "cold-disposal" && old.Cold != nil && old.Cold.OperationID == s.Cold.OperationID && old.ColdDisposalResult == nil
+		return (old.Phase == "cold-disposal" || old.Phase == "cold-launch-recovery") && old.Cold != nil && old.Cold.OperationID == s.Cold.OperationID && old.ColdDisposalResult == nil && old.ColdLaunchRecoveryResult == nil
 	})
 }

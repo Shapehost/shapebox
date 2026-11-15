@@ -121,6 +121,18 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 		}
 		if d.IsDir() {
 			switch d.Name() {
+			case "checkpoint-cold-launch-recovery", "checkpoint-cold-recovery", "persistent", "persistent-ownership", "persistent-disks":
+				owner := filepath.Dir(path)
+				if _, err := os.Lstat(filepath.Join(owner, "checkpoint-cold-launch-recovery", "receipt.json")); err == nil {
+					if _, err = hostruntime.VerifyRecoveredCheckpointColdLaunchHistory(ctx, owner); err != nil {
+						return err
+					}
+					return filepath.SkipDir
+				} else if !os.IsNotExist(err) {
+					return err
+				}
+			}
+			switch d.Name() {
 			case "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files":
 				history, e := checkpointHistory(filepath.Dir(path))
 				if e != nil {
@@ -233,6 +245,15 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				return nil
 			}
 			ownerPath := filepath.Join(filepath.Dir(path), route.Owner)
+			if _, e := os.Lstat(filepath.Join(ownerPath, "checkpoint-cold-launch-recovery", "receipt.json")); e == nil {
+				result, e := hostruntime.VerifyRecoveredCheckpointColdLaunchHistory(ctx, ownerPath)
+				if e != nil || route.Owner != route.OperationID || route.OperationID != result.Command.Cold.Identity.OperationID || route.CommandSHA256 != result.ColdCommandSHA256 || strings.TrimSuffix(d.Name(), ".json") != route.OperationID {
+					return ErrRecoveryRequired
+				}
+				return nil
+			} else if !os.IsNotExist(e) {
+				return e
+			}
 			if _, e := os.Lstat(filepath.Join(ownerPath, "checkpoint-cold-disposal", "receipt.json")); e == nil {
 				result, e := hostruntime.VerifyDisposedCheckpointColdHistory(ctx, ownerPath)
 				if e != nil || route.Owner != route.OperationID || route.OperationID != result.Command.Cold.Identity.OperationID || route.CommandSHA256 != result.ColdCommandSHA256 || strings.TrimSuffix(d.Name(), ".json") != route.OperationID {
