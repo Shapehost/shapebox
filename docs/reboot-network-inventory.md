@@ -15,4 +15,15 @@ The following remain required work and currently refuse the entire inventory, in
 
 Consequently this increment does not make the real retained quarantine eligible for retirement. Collection, qualification, interrupted lifecycle, warm-network and other unsupported families must all be represented and validated before complete inventory can be claimed. Existing process-loss fencing and typed retirement/execution/accounting remain separate work.
 
-Validation includes pure captured-journal positive and negative tests, portable directory identity/alias tests, and a Linux-root protected filesystem fixture using the actual `poolClaim` serialization with exact prepared and launch bindings. The coordinator ran an earlier draft binary successfully; final revision validation and review must be recorded separately before publication. No live quarantine inventory has been attempted by this increment.
+Validation includes pure captured-journal positive and negative tests, portable directory identity/alias tests, and a Linux-root protected filesystem fixture using the actual `poolClaim` serialization with exact prepared and launch bindings. No live quarantine inventory has been attempted by this increment.
+
+The coordinator reviewed exact source commit `2c129590083820c78cba97996b03e2aebcb3f456` with no blocking findings within this bounded slice. Native `TestRecoveryNetworkDirectoryBinding` passed in 0.510 s. The Linux ARM64 test binary compiled successfully, and the coordinator ran these four suites as root in an isolated disposable container:
+
+```text
+TestRetainedNetworkSnapshotBindings
+TestRebootInventoryRetainedOrdinaryNetwork
+TestRecoveryNetworkDirectoryBinding
+TestRebootInventoryReadsRealProtectedOldBootFiles
+```
+
+All four suites and their selected subtests passed with exit code zero. The exact binary SHA-256 was `3199103924f64516461e3b5b6a1c17cd511f64ca42bbefed650bdc7a47461008`. The private evidence directory `agents-cloud-reboot-network-2c12959-kc9909zb` contains `result.json` and `linux-root.log`; the result binds the source commit and binary hash and confirms preservation of all preexisting containers and removal of the owned test container. This verifies protected-filesystem and captured-journal behavior, not current kernel networking, actual retained-quarantine coverage, registration, or release.
