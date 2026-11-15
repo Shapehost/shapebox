@@ -1,5 +1,7 @@
 # Implementation tracker
 
+Android startup correction prepared: retained never-started container has Docker's exact privileged default `SecurityOpt=["label=disable"]`, which frozen startup rejected. The focused fix shares a strict allowance with readiness and emits sanitized phase-only startup failures; native tests pass, actual Linux and fresh cold acceptance remain pending. [Evidence and boundaries](android-startup-diagnostics.md).
+
 Android readiness correction: exact source `2180259` reviewed without blockers; actual Linux/arm64 `^TestAndroid` passed all nine top-level tests without skips, including captured guest mounts and required independent device identity. Owned test container removed and originals preserved. Fresh cold startup and managed two/100-cycle gates remain open; see [storage identity evidence](android-storage-identity.md).
 
 Frozen Android cold run `android-persistent-17d7caae612c` (`6bf8778`) failed the readiness deadline after 1034.960953 seconds, exit 1, with harness cleanup verified and parent baseline preserved. The startup service had separately failed after approximately 333 seconds with an unspecific error; its stage remains unknown. The reviewed readiness identity fix is not evidence of that startup failure's cause. See [retained terminal evidence](android-storage-identity.md#frozen-cold-run-remains-failed).
