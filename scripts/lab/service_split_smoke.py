@@ -361,6 +361,7 @@ def main():
     parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
     parser.add_argument('--android-managed-config', help='Private pinned Android candidate/APK/initrd and exact 2/100 cycles')
+    parser.add_argument('--android-api-config', help='Exclusive pinned single Android API/browser fixture; no checkpoint cycles')
     options=parser.parse_args()
     android_config=None
     if options.android_managed_config:
@@ -374,6 +375,14 @@ def main():
         options.managed_checkpoint=True
         options.checkpoint_io_reliability=True
         options.checkpoint_io_cycles=android_config['cycles']
+    if options.android_api_config:
+        if any(value for key,value in vars(options).items() if key!='android_api_config'):
+            parser.error('--android-api-config is an exclusive complete fixture mode')
+        from android_api_fixture import load as load_android_api
+        android_config=load_android_api(options.android_api_config,BIN)
+        options.linux_product_candidate=android_config['candidate']
+        options.runtime_install_policy=True
+    del options.android_api_config
     del options.android_managed_config
     if options.checkpoint_network != bool(options.checkpoint_network_config):parser.error('--checkpoint-network requires --checkpoint-network-config and vice versa')
     if options.checkpoint_network and not (options.checkpoint_io_reliability and options.managed_checkpoint):parser.error('--checkpoint-network requires --managed-checkpoint --checkpoint-io-reliability')
@@ -847,7 +856,10 @@ def main():
             if options.linux_product_candidate:
                 from linux_product_fixture import prepare as prepare_linux_product
                 if android_config is not None:
-                    from android_managed_fixture import prepare as prepare_android
+                    if android_config.get('api_only'):
+                        from android_api_fixture import prepare as prepare_android
+                    else:
+                        from android_managed_fixture import prepare as prepare_android
                     candidate_provenance=prepare_android(runtime_fixture,android_config)
                 else:candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
                 if options.checkpoint_network:
@@ -876,9 +888,14 @@ def main():
                 split_config['runtime']=desktop_runtime_contract(str(work/'runtime-trust.json'))
             split_config['resource_policy']['host']['runtime_budget_bytes']=6<<30
             if android_config is not None:
-                from android_managed_fixture import runtime_contract as android_contract
-                split_config['runtime']=android_contract(str(work/'runtime-trust.json'),android_config['cycles'])
-                split_config['resource_policy']['host']['runtime_budget_bytes']=20<<30
+                if android_config.get('api_only'):
+                    from android_api_fixture import runtime_contract as android_contract
+                    split_config['runtime']=android_contract(str(work/'runtime-trust.json'))
+                    split_config['resource_policy']['host']['runtime_budget_bytes']=12<<30
+                else:
+                    from android_managed_fixture import runtime_contract as android_contract
+                    split_config['runtime']=android_contract(str(work/'runtime-trust.json'),android_config['cycles'])
+                    split_config['resource_policy']['host']['runtime_budget_bytes']=20<<30
             if options.resource_envelope:
                 from resource_envelope_fixture import configure_installer
                 configure_installer(split_config)
@@ -991,7 +1008,9 @@ def main():
                 installed_credential_identity=publication_credential_identity()
             require(json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())['node_id']==reserved,'Enrolled identity differs from reservation')
         if options.linux_product_candidate or options.desktop_candidate:
-            if options.desktop_candidate:
+            if android_config and android_config.get('api_only'):
+                from android_api_fixture import run as run_linux_product
+            elif options.desktop_candidate:
                 from desktop_fixture import run as run_linux_product
             else:
                 from linux_product_fixture import run as run_linux_product
@@ -1014,7 +1033,7 @@ def main():
                 if options.snapshot_publication:
                     require(publication_credential_identity()==installed_credential_identity,'Installed publication credential identity changed')
                     result['publication_service_credentials']={'completed':True,'credential_identity':installed_credential_identity,'installed_before_service_start':True,'generated_backend_unchanged':True,'secret_content_immutability_claimed':False}
-                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.checkpoint_prelaunch_refusal or options.checkpoint_dead_resume or options.checkpoint_resume_ack or options.node_memory_pressure or options.paired_snapshots or options.resource_envelope,'intentional_resource_envelope_restart':options.resource_envelope,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':12288 if android_config else 2560 if options.desktop_candidate else 3072,'qualification_reserve_mib':6144 if android_config else 2560 if options.desktop_candidate else 1536,'compressed_v2_qualified':False}
+                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.checkpoint_prelaunch_refusal or options.checkpoint_dead_resume or options.checkpoint_resume_ack or options.node_memory_pressure or options.paired_snapshots or options.resource_envelope,'intentional_resource_envelope_restart':options.resource_envelope,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':6144 if android_config and android_config.get('api_only') else 12288 if android_config else 2560 if options.desktop_candidate else 3072,'qualification_reserve_mib':6144 if android_config else 2560 if options.desktop_candidate else 1536,'compressed_v2_qualified':False}
             if options.generation_metrics:
                 generation_capture.finish()
             result['passed']=True
