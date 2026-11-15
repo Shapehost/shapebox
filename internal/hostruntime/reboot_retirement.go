@@ -195,20 +195,21 @@ func rebootProfileValid(p Profile) bool {
 }
 
 type RecoveryGraph struct {
-	GenerationWorkspaceRole  string                  `json:"generation_workspace_role,omitempty"`
-	QualifiedGeneration      *HostGeneration         `json:"qualified_generation,omitempty"`
-	FleetProfileSHA256       string                  `json:"fleet_profile_sha256,omitempty"`
-	QualificationDirectories []RecoveryRootComponent `json:"qualification_directories,omitempty"`
-	NetworkDirectory         *RecoveryRootComponent  `json:"network_directory,omitempty"`
-	FleetDirectory           RecoveryRootComponent   `json:"fleet_directory"`
-	FleetProfile             Profile                 `json:"fleet_profile"`
-	FleetLimits              FleetLimits             `json:"fleet_limits"`
-	Owners                   []RecoveryOwnerProfile  `json:"owners"`
-	Version                  int                     `json:"version"`
-	RootDescriptorSHA256     string                  `json:"root_descriptor_sha256"`
-	OldProfileSHA256         string                  `json:"old_profile_sha256,omitempty"`
-	Nodes                    []RecoveryGraphNode     `json:"nodes"`
-	Edges                    []RecoveryGraphEdge     `json:"edges"`
+	RuntimeContexts          []RecoveryRuntimeContext `json:"runtime_contexts,omitempty"`
+	GenerationWorkspaceRole  string                   `json:"generation_workspace_role,omitempty"`
+	QualifiedGeneration      *HostGeneration          `json:"qualified_generation,omitempty"`
+	FleetProfileSHA256       string                   `json:"fleet_profile_sha256,omitempty"`
+	QualificationDirectories []RecoveryRootComponent  `json:"qualification_directories,omitempty"`
+	NetworkDirectory         *RecoveryRootComponent   `json:"network_directory,omitempty"`
+	FleetDirectory           RecoveryRootComponent    `json:"fleet_directory"`
+	FleetProfile             Profile                  `json:"fleet_profile"`
+	FleetLimits              FleetLimits              `json:"fleet_limits"`
+	Owners                   []RecoveryOwnerProfile   `json:"owners"`
+	Version                  int                      `json:"version"`
+	RootDescriptorSHA256     string                   `json:"root_descriptor_sha256"`
+	OldProfileSHA256         string                   `json:"old_profile_sha256,omitempty"`
+	Nodes                    []RecoveryGraphNode      `json:"nodes"`
+	Edges                    []RecoveryGraphEdge      `json:"edges"`
 }
 
 func (g RecoveryGraph) Valid() bool {
@@ -307,7 +308,7 @@ func (g RecoveryGraph) Valid() bool {
 		}
 		last = e.key()
 	}
-	return rebootHash("graph", g) != ""
+	return g.validRuntimeContexts() && rebootHash("graph", g) != ""
 }
 func (g RecoveryGraph) SHA256() string {
 	if !g.Valid() {
@@ -367,6 +368,18 @@ func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 	for _, owner := range g.Owners {
 		if rootObjects[owner.Directory.Identity] {
 			return false
+		}
+	}
+	for _, context := range g.RuntimeContexts {
+		for _, d := range context.Directories {
+			if rootObjects[d.Identity] {
+				return false
+			}
+		}
+		for _, o := range context.Objects {
+			if rootObjects[o.Identity] {
+				return false
+			}
 		}
 	}
 	for _, node := range g.Nodes {
