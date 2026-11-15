@@ -2,7 +2,7 @@
   "scope": "Disposable process only, no service helper attachment or microVM acceptance",
   "source_revision": "2b5830c",
   "review": "Exact source reviewed with no blocking findings",
-  "cleanup": "Pinned executables removed or independently observed absent; no live owned executable. Metadata and archives retained; see cleanup.json.",
+  "cleanup": "Pinned executables removed or observed absent; exact input archives subsequently content-verified and removed. Logs, source scripts and markers retained. See cleanup.json and archive-cleanup.json.",
   "files_sha256": {
     "python-validation.json": "e6d51fb2fdbd4b6490b05c34d721e224d918419bdbadc7739aa3aae51bf02e81",
     "cleanup.json": "733b1c379b1c004870916fb291891c6da09f7cae3e9ce45d83ec0fee002fc785",
@@ -21,6 +21,7 @@
     "debugger-attempt-1/pins.json": "74a505987a213142d6a586569e301d717ea878f21d5e054bf30a60af90328e25",
     "debugger-attempt-1/normal/target.log": "9959f0205d76bf9c79d07065582a5a6a8120f3c2606586e97579381777df5fa1",
     "local-build.json": "4087fa0059e89655955ef72c2afa75cceb90b4b55afa1c8a466029c45e7de82b",
-    "controller-readonly-preflight.json": "7e4a66113f1795101c1c0c333ba1bc6f4d96c0a3b7523b526219ed0b3356e21f"
+    "controller-readonly-preflight.json": "7e4a66113f1795101c1c0c333ba1bc6f4d96c0a3b7523b526219ed0b3356e21f",
+    "archive-cleanup.json": "17a2aaf15f60f93570756b75d1901381f505d7f8b3115f8f81e0477689daf47d"
   }
 }
