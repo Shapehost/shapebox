@@ -18,6 +18,7 @@ REPORT_SHA='a8f0a4adb5462b062096cc59b7f13b3ae1c254287370d931dbbe1fcfddc19bc0'
 VM='7d884427-4524-4109-a73b-fc847229a72d'
 ENDPOINT_BINARY='a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade'
 
+ENDPOINT_UNIT='5affb636218d082b0ebf08bbe680af6053028e44599a5ea16dcfdfab399c9c44'
 
 def require(value):
     if not value: raise ValueError('Failed-witness planning evidence rejected')
@@ -43,7 +44,7 @@ def plan(report_raw,terminal_raw,endpoint_raw,now=None):
     require(type(terminal) is dict and set(terminal)=={'version','scope','report_sha256','run_id','vm_uuid','vm_boot_id','observed_at','controller_qga_pid','controller_exited','installation_plan_sha256','retired_runtime_root','services','checkpoints_quarantined_or_absent','owners'})
     require(type(terminal['version']) is int and terminal['version']==1 and terminal['scope']=='failed_network_clients_terminal')
     require(terminal['report_sha256']==REPORT_SHA and terminal['run_id']==RUN and terminal['vm_uuid']==VM)
-    require(type(terminal['controller_qga_pid']) is int and terminal['controller_qga_pid']==65615 and terminal['controller_exited'] is True and terminal['installation_plan_sha256','retired_runtime_root','services'] is True and terminal['checkpoints_quarantined_or_absent'] is True)
+    require(type(terminal['controller_qga_pid']) is int and terminal['controller_qga_pid']==65615 and terminal['controller_exited'] is True and terminal['checkpoints_quarantined_or_absent'] is True)
     require(hexvalue(terminal['installation_plan_sha256'],64) and terminal['installation_plan_sha256']==report['plan_sha256'])
     require(terminal['retired_runtime_root']=='/var/lib/agents-cloud/runs/managed-'+REPORT+'/runtime')
     require(type(terminal['services']) is list and len(terminal['services'])==2)
@@ -71,7 +72,7 @@ def plan(report_raw,terminal_raw,endpoint_raw,now=None):
     require(type(endpoint['version']) is int and endpoint['version']==1 and endpoint['scope']=='failed_endpoint_readonly_observation')
     fresh(endpoint['observed_at'],now)
     require(endpoint['run_id']==RUN and hexvalue(endpoint['machine_id'],32) and endpoint['binary_sha256']==ENDPOINT_BINARY)
-    require(hexvalue(endpoint['unit_sha256'],64) and hexvalue(endpoint['journal_sha256'],64))
+    require(endpoint['unit_sha256']==ENDPOINT_UNIT and hexvalue(endpoint['journal_sha256'],64))
     require(type(endpoint['sequence']) is int and 141<=endpoint['sequence']<=200000 and type(endpoint['payload_bytes']) is int and endpoint['payload_bytes']==32768 and type(endpoint['max_sequence']) is int and endpoint['max_sequence']==200000)
     require(endpoint['journal_authenticated'] is True and endpoint['lock_binding_verified'] is True and endpoint['state_entries']==['owner.lock','state.json'])
     require(endpoint['service_active'] is True and type(endpoint['service_pid']) is int and endpoint['service_pid']>0 and type(endpoint['service_start_ticks']) is int and endpoint['service_start_ticks']>0)

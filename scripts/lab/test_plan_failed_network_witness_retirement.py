@@ -17,7 +17,7 @@ class FailedRetirementPlanTests(unittest.TestCase):
         report=dict(id=planner.REPORT,passed=False,plan_sha256="9"*64,linux_product_candidate=dict(checkpoint_network=dict(run_id=planner.RUN),runtime_ownership=owners))
         raw=json.dumps(report).encode();digest=planner.digest(raw)
         terminal=dict(version=1,scope='failed_network_clients_terminal',report_sha256=digest,run_id=planner.RUN,vm_uuid=planner.VM,vm_boot_id='original-boot',observed_at=now.isoformat(),controller_qga_pid=65615,controller_exited=True,installation_plan_sha256="9"*64,retired_runtime_root="/var/lib/agents-cloud/runs/managed-"+planner.REPORT+"/runtime",services=[dict(name=n,retired_installation_unbound=True,retired_processes_absent=True) for n in ("agents-cloud-node.service","agents-cloud-helper.service")],checkpoints_quarantined_or_absent=True,owners=[dict(operation_id=o['operation_id'],**o['launched']['process'],exact_vmm_absent=True,owned_cgroup_empty=True,client_contained_in_vmm=True) for o in owners])
-        endpoint=dict(version=1,scope='failed_endpoint_readonly_observation',observed_at=now.isoformat(),run_id=planner.RUN,machine_id='c'*32,binary_sha256=planner.ENDPOINT_BINARY,unit_sha256='d'*64,journal_sha256='e'*64,sequence=141,payload_bytes=32768,max_sequence=200000,journal_authenticated=True,lock_binding_verified=True,state_entries=['owner.lock','state.json'],service_active=True,service_pid=5166,service_start_ticks=789,credential_path='/etc/agents-cloud-network-witness/runs/'+planner.RUN+'/credential')
+        endpoint=dict(version=1,scope='failed_endpoint_readonly_observation',observed_at=now.isoformat(),run_id=planner.RUN,machine_id='c'*32,binary_sha256=planner.ENDPOINT_BINARY,unit_sha256=planner.ENDPOINT_UNIT,journal_sha256='e'*64,sequence=141,payload_bytes=32768,max_sequence=200000,journal_authenticated=True,lock_binding_verified=True,state_entries=['owner.lock','state.json'],service_active=True,service_pid=5166,service_start_ticks=789,credential_path='/etc/agents-cloud-network-witness/runs/'+planner.RUN+'/credential')
         return raw,terminal,endpoint,now
 
     def execute(self,raw,t,e,now):
@@ -59,7 +59,7 @@ class FailedRetirementPlanTests(unittest.TestCase):
             with self.subTest(fault=fault),self.assertRaises(ValueError):self.execute(raw,t,e,now)
 
     def test_stale_journal_identity_and_secret_fields_refused(self):
-        for key,value in [('sequence',0),('sequence',True),('sequence',200001),('run_id','f'*32),('binary_sha256','f'*64),('journal_authenticated',False),('lock_binding_verified',False),('state_entries',['owner.lock','state.json','state.next']),('credential_path','/other/credential'),('service_pid',0),('service_active',False),('payload_bytes',1),('max_sequence',100000),('credential','never-copy-a-secret')]:
+        for key,value in [('sequence',0),('sequence',True),('sequence',200001),('run_id','f'*32),('binary_sha256','f'*64),('unit_sha256','f'*64),('journal_authenticated',False),('lock_binding_verified',False),('state_entries',['owner.lock','state.json','state.next']),('credential_path','/other/credential'),('service_pid',0),('service_active',False),('payload_bytes',1),('max_sequence',100000),('credential','never-copy-a-secret')]:
             raw,t,e,now=self.fixture();e[key]=value
             with self.subTest(key=key,value=value),self.assertRaises(ValueError):self.execute(raw,t,e,now)
         for where in ('terminal','endpoint'):

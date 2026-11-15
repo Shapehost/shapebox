@@ -215,8 +215,10 @@ Revision correction: the deployed endpoint binary pin is
 `a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade`,
 from the protected original `agents-cloud-endpoint-transition-0e14601-d6ee5ac2`
 package selecting run5ad. The first planner revision accidentally used the newly
-built bundle binary1961c022; that is not deployment evidence. Live endpoint
-verification remains required. Service terminal assertions apply only to the
+built bundle binary1961c022; that is not deployment evidence. Root subsequently verified the same binary and unit
+`5affb636218d082b0ebf08bbe680af6053028e44599a5ea16dcfdfab399c9c44`
+through strict SSH; the planner now pins both. Fresh live endpoint
+verification remains required at execution. Service terminal assertions apply only to the
 e604 installation bound by the failed report plan hash and runtime root. An
 unrelated retained installation's helper can remain active; global service
 inactivity is neither assumed nor required. The runtime owner must independently
