@@ -1,0 +1,148 @@
+package androidruntime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+type fakeRunner struct {
+	c                      container
+	exists, image          bool
+	archiveErr, storageErr bool
+	fail                   string
+	calls                  []string
+}
+
+func fixedContainer() container {
+	var c container
+	c.ID = strings.Repeat("a", 64)
+	c.Image = ImageID
+	c.Config.Image = ImageID
+	c.Config.Cmd = append([]string(nil), bootArgs...)
+	c.HostConfig.Privileged = true
+	c.HostConfig.NetworkMode = "bridge"
+	c.HostConfig.RestartPolicy.Name = "no"
+	c.HostConfig.LogConfig.Type = "local"
+	c.HostConfig.LogConfig.Config = map[string]string{"max-size": "8m", "max-file": "2"}
+	json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.HostConfig.PortBindings)
+	json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","RW":true}]`), &c.Mounts)
+	return c
+}
+func (f *fakeRunner) VerifyStorage() error {
+	if f.storageErr {
+		return errors.New("storage")
+	}
+	return nil
+}
+func (f *fakeRunner) VerifyArchive() error {
+	if f.archiveErr {
+		return errors.New("archive")
+	}
+	return nil
+}
+func (f *fakeRunner) Run(_ context.Context, bin string, args ...string) ([]byte, error) {
+	cmd := strings.Join(args, " ")
+	f.calls = append(f.calls, bin+" "+cmd)
+	if bin != "/usr/bin/docker" {
+		return nil, nil
+	}
+	switch args[0] {
+	case "image":
+		if args[1] == "ls" {
+			if f.image {
+				return []byte(ImageID), nil
+			}
+			return nil, nil
+		}
+		return []byte(ImageID), nil
+	case "load":
+		f.image = true
+	case "ps":
+		if f.exists {
+			return []byte(f.c.ID), nil
+		}
+	case "create":
+		f.exists = true
+		f.c = fixedContainer()
+		if f.fail == "create" {
+			return nil, errors.New("lost reply")
+		}
+	case "inspect":
+		return json.Marshal([]container{f.c})
+	case "start":
+		f.c.State.Running = true
+		f.c.State.Pid = 42
+		if f.fail == "start" {
+			return nil, errors.New("lost reply")
+		}
+	default:
+		return nil, errors.New("unexpected")
+	}
+	return nil, nil
+}
+func count(f *fakeRunner, word string) int {
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "/usr/bin/docker "+word+" ") {
+			n++
+		}
+	}
+	return n
+}
+func TestFreshStartupAndExactReuse(t *testing.T) {
+	f := &fakeRunner{}
+	if Start(context.Background(), f) != nil {
+		t.Fatal("fresh")
+	}
+	if count(f, "load") != 1 || count(f, "create") != 1 || count(f, "start") != 1 {
+		t.Fatal(f.calls)
+	}
+	f.calls = nil
+	if Start(context.Background(), f) != nil || count(f, "load")+count(f, "create")+count(f, "start") != 0 {
+		t.Fatal("reuse mutated", f.calls)
+	}
+}
+func TestUncertainCreateAndStartReplayExactContainer(t *testing.T) {
+	for _, phase := range []string{"create", "start"} {
+		t.Run(phase, func(t *testing.T) {
+			f := &fakeRunner{fail: phase}
+			if Start(context.Background(), f) == nil {
+				t.Fatal("lost response accepted")
+			}
+			id := f.c.ID
+			f.fail = ""
+			f.calls = nil
+			if Start(context.Background(), f) != nil || f.c.ID != id || count(f, "create") != 0 || count(f, "load") != 0 {
+				t.Fatal("recreated after uncertainty", f.calls)
+			}
+		})
+	}
+}
+func TestForeignContainerNeverRepaired(t *testing.T) {
+	for name, mutate := range map[string]func(*container){"image": func(c *container) { c.Image = "foreign" }, "host-network": func(c *container) { c.HostConfig.NetworkMode = "host" }, "public-adb": func(c *container) {
+		p := c.HostConfig.PortBindings["5555/tcp"]
+		p[0].HostIP = "0.0.0.0"
+		c.HostConfig.PortBindings["5555/tcp"] = p
+	}, "extra-mount": func(c *container) { c.Mounts = append(c.Mounts, c.Mounts[0]) }, "command": func(c *container) { c.Config.Cmd = []string{"foreign"} }, "autostart": func(c *container) { c.HostConfig.RestartPolicy.Name = "always" }} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeRunner{exists: true, image: true, c: fixedContainer()}
+			mutate(&f.c)
+			if Start(context.Background(), f) == nil || count(f, "start")+count(f, "create")+count(f, "load") != 0 {
+				t.Fatal("foreign profile changed", f.calls)
+			}
+		})
+	}
+}
+func TestUntrustedInputsRefuseBeforeImport(t *testing.T) {
+	f := &fakeRunner{storageErr: true}
+	if Start(context.Background(), f) == nil || len(f.calls) != 0 {
+		t.Fatal("storage bypass")
+	}
+	f = &fakeRunner{archiveErr: true}
+	if Start(context.Background(), f) == nil || count(f, "load") != 0 || count(f, "create") != 0 {
+		t.Fatal("archive bypass")
+	}
+}

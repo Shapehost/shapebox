@@ -9,7 +9,9 @@ docker_version='5:29.9.3-1~ubuntu.24.04~noble'
 containerd_version='2.4.2-3~ubuntu.24.04~noble'
 [[ $(hostname -s) == agents-cloud-m0-01 && $(uname -m) == x86_64 && $EUID == 0 ]] || { echo 'Requires root inside agents-cloud-m0-01 x86_64' >&2; exit 1; }
 if [[ ${1:-} != --worker ]]; then
-  [[ $# == 1 || $# == 3 ]] || { echo 'Usage: build-android-rootfs.sh GUEST_AGENT [DOCKER_ARCHIVE SHA256]' >&2; exit 1; }
+  persistent_android=0
+  if [[ ${1:-} == --persistent-android ]]; then persistent_android=1; shift; fi
+  [[ $# == 1 || $# == 3 ]] || { echo 'Usage: build-android-rootfs.sh [--persistent-android] GUEST_AGENT [DOCKER_ARCHIVE SHA256]' >&2; exit 1; }
   for tool in systemd-run curl sha256sum tar mount umount chroot mkfs.ext4 python3 readelf gpgv; do command -v "$tool" >/dev/null; done
   [[ -f $1 ]] && readelf -h "$1" | grep -q 'Advanced Micro Devices X86-64'
   [[ $(findmnt -n -o TARGET -T /var/lib/agents-cloud) == /var/lib/agents-cloud ]]
@@ -27,6 +29,7 @@ if [[ ${1:-} != --worker ]]; then
     cp --reflink=auto -- "$2" "$run/redroid.tar"
     printf '%s  redroid.tar\n' "$3" > "$run/archive.sha256"
   fi
+  if [[ $persistent_android == 1 ]]; then [[ $# == 3 ]] || { echo "Persistent Android requires the pinned offline archive" >&2; exit 1; }; [[ $3 == caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8 ]]; touch "$run/persistent-android"; fi
   echo "Build directory: $run"
   exec systemd-run --unit="agents-cloud-rootfs-${run##*-}" --wait --pipe --collect \
     -p PrivateMounts=yes -p MemoryMax=4G -p MemorySwapMax=0 -p CPUQuota=200% \
@@ -137,6 +140,59 @@ if [[ -f redroid.tar ]]; then
   cp --reflink=auto redroid.tar "$data/import/redroid.tar"
   cp archive.sha256 "$data/import/SHA256SUMS"
 fi
+# Explicit product-startup candidate; historical smoke mode remains unchanged.
+if [[ -f persistent-android ]]; then
+  cat > "$root/etc/docker/daemon.json" <<'JSON'
+{"data-root":"/data/runtime/docker","storage-driver":"overlay2","features":{"containerd-snapshotter":false},"log-driver":"local","log-opts":{"max-size":"10m","max-file":"2"},"userland-proxy":true}
+JSON
+  mkdir -p "$root/etc/containerd" "$root/etc/agents-cloud"
+  printf 'version = 2\nroot = "/data/runtime/containerd"\nstate = "/run/containerd"\n' > "$root/etc/containerd/config.toml"
+  cat > "$root/etc/agents-cloud/android-profile.json" <<'JSON'
+{"version":1,"image_id":"sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392","container":"agents-cloud-android","root_device":"/dev/vda","data_device":"/dev/vdb"}
+JSON
+  chmod 0644 "$root/etc/agents-cloud/android-profile.json"
+  sed -i 's|ExecStart=/usr/local/bin/guest-agent --port=1024|ExecStart=/usr/local/bin/guest-agent --port=1024 --firecracker-shutdown --android-profile=/etc/agents-cloud/android-profile.json|' "$root/etc/systemd/system/guest-agent.service"
+  cat > "$root/etc/systemd/system/agents-cloud-adb.service" <<'UNIT'
+[Unit]
+Description=Agents Cloud guest loopback ADB server
+After=local-fs.target
+RequiresMountsFor=/data
+[Service]
+Type=simple
+Environment=HOME=/data/runtime/adb
+ExecStart=/usr/bin/adb -L tcp:5037 nodaemon server
+Restart=on-failure
+RestartSec=2
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+  mkdir -p "$data/runtime/adb"
+  cat > "$root/etc/systemd/system/agents-cloud-android.service" <<'UNIT'
+[Unit]
+Description=Agents Cloud pinned persistent Android startup
+Requires=docker.service containerd.service agents-cloud-adb.service
+After=docker.service containerd.service agents-cloud-adb.service
+RequiresMountsFor=/data
+[Service]
+Type=oneshot
+Environment=HOME=/data/runtime/adb
+ExecStart=/usr/local/bin/guest-agent --android-startup
+RemainAfterExit=yes
+TimeoutStartSec=780
+KillMode=control-group
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+  for service in agents-cloud-adb agents-cloud-android; do
+    ln -s "../$service.service" "$root/etc/systemd/system/multi-user.target.wants/$service.service"
+  done
+  cp "$root/etc/agents-cloud/android-profile.json" android-profile.json
+  cp "$root/etc/systemd/system/agents-cloud-android.service" android-startup.service
+  cp "$root/etc/systemd/system/agents-cloud-adb.service" android-adb.service
+  sha256sum android-profile.json android-startup.service android-adb.service > android-profile.sha256
+fi
 # Bounded volatile journal; no full disk through persistent logging.
 mkdir -p "$root/etc/systemd/journald.conf.d"
 printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=32M\n' > "$root/etc/systemd/journald.conf.d/m0.conf"
@@ -149,5 +205,6 @@ truncate -s 8G data.ext4
 mkfs.ext4 -q -F -d "$root" root.ext4
 mkfs.ext4 -q -F -d "$data" data.ext4
 sha256sum base.tar.gz docker.asc guest-agent packages.tsv build-script.sh root.ext4 data.ext4 > SHA256SUMS
+if [[ -f persistent-android ]]; then cat android-profile.sha256 >> SHA256SUMS; fi
 printf 'UNQUALIFIED: first boot, Docker, offline import, Android and checkpoints remain untested.\n' > QUALIFICATION.txt
 echo "Candidate images prepared at $run; no containers started or images promoted."
