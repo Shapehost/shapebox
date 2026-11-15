@@ -9,11 +9,11 @@ import (
 	"github.com/ccycv/agents-cloud/internal/execidentity"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"sort"
 	"time"
 )
 
 type ExecRetirement struct {
+	Completions  []ExecCompletion             `json:"completions"`
 	Command      guestexec.RetirementCommand  `json:"command"`
 	Receipt      *guestexec.RetirementReceipt `json:"receipt,omitempty"`
 	Acknowledged bool                         `json:"acknowledged"`
@@ -21,8 +21,8 @@ type ExecRetirement struct {
 
 func readExecRetirement(row scanner) (ExecRetirement, error) {
 	var r ExecRetirement
-	var command, receipt []byte
-	if e := row.Scan(&command, &receipt, &r.Acknowledged); e != nil {
+	var command, receipt, completions []byte
+	if e := row.Scan(&command, &receipt, &r.Acknowledged, &completions); e != nil {
 		return r, e
 	}
 	if json.Unmarshal(command, &r.Command) != nil || r.Command.Validate() != nil {
@@ -35,7 +35,28 @@ func readExecRetirement(row scanner) (ExecRetirement, error) {
 		}
 		r.Receipt = &v
 	}
+	if json.Unmarshal(completions, &r.Completions) != nil || r.Validate() != nil {
+		return r, ErrConflict
+	}
 	return r, nil
+}
+func (r ExecRetirement) Validate() error {
+	if r.Command.Validate() != nil || len(r.Completions) != len(r.Command.Entries) {
+		return ErrConflict
+	}
+	for i, e := range r.Command.Entries {
+		v := r.Completions[i]
+		if v.ExecID != e.ExecID || v.CommandSHA256 != e.CommandSHA256 || v.ResultSHA256 != e.ResultSHA256 || v.ReceivedAt.IsZero() {
+			return ErrConflict
+		}
+	}
+	if r.Receipt != nil && r.Receipt.ValidateFor(r.Command) != nil {
+		return ErrConflict
+	}
+	if r.Acknowledged && r.Receipt == nil {
+		return ErrConflict
+	}
+	return nil
 }
 func retirementOwner(c Command) string {
 	if c.DiskOwnerOperationID != "" {
@@ -60,7 +81,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return nil, e
 	}
-	prior, e := readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged FROM exec_helper_retirements WHERE node_id=$1 AND NOT acknowledged ORDER BY owner_operation_id LIMIT 1 FOR UPDATE`, node))
+	prior, e := readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged,completions FROM exec_helper_retirements WHERE node_id=$1 AND NOT acknowledged ORDER BY owner_operation_id LIMIT 1 FOR UPDATE`, node))
 	if e == nil {
 		return &prior, tx.Commit()
 	}
@@ -72,20 +93,26 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 		return nil, e
 	}
 	floor := execidentity.Floor(time.Now(), 0)
-	rows, e := tx.QueryContext(ctx, `SELECT id,command_sha256,start_operation_id,request_window_unix,expires_at,result_sha256,status,project_id,machine_id FROM machine_execs WHERE node_id=$1 AND request_window_unix>0 AND request_window_unix<=$2 AND private_until<=clock_timestamp() AND completion IS NOT NULL AND status='completed' AND helper_retirement_eligible AND EXISTS(SELECT 1 FROM machines m WHERE m.id=machine_execs.machine_id AND m.node_id=machine_execs.node_id AND m.desired_state='running' AND m.observed_state='running') ORDER BY id LIMIT 1024`, node, floor)
+	rows, e := tx.QueryContext(ctx, `SELECT id,command_sha256,start_operation_id,request_window_unix,expires_at,result_sha256,status,project_id,machine_id,completion FROM machine_execs WHERE node_id=$1 AND request_window_unix>0 AND request_window_unix<=$2 AND private_until<=clock_timestamp() AND completion IS NOT NULL AND status='completed' AND helper_retirement_eligible AND EXISTS(SELECT 1 FROM machines m WHERE m.id=machine_execs.machine_id AND m.node_id=machine_execs.node_id AND m.desired_state='running' AND m.observed_state='running') ORDER BY id LIMIT 1024`, node, floor)
 	if e != nil {
 		return nil, e
 	}
 	type candidate struct {
 		entry            guestexec.RetirementEntry
 		project, machine string
+		completion       ExecCompletion
 	}
 	var candidates []candidate
 	for rows.Next() {
 		var v candidate
-		if e = rows.Scan(&v.entry.ExecID, &v.entry.CommandSHA256, &v.entry.StartOperationID, &v.entry.RequestWindowUnix, &v.entry.ExpiresAt, &v.entry.ResultSHA256, &v.entry.Status, &v.project, &v.machine); e != nil {
+		var completion []byte
+		if e = rows.Scan(&v.entry.ExecID, &v.entry.CommandSHA256, &v.entry.StartOperationID, &v.entry.RequestWindowUnix, &v.entry.ExpiresAt, &v.entry.ResultSHA256, &v.entry.Status, &v.project, &v.machine, &completion); e != nil {
 			rows.Close()
 			return nil, e
+		}
+		if json.Unmarshal(completion, &v.completion) != nil {
+			rows.Close()
+			return nil, ErrConflict
 		}
 		v.entry.ExpiresAt = v.entry.ExpiresAt.UTC()
 		candidates = append(candidates, v)
@@ -96,6 +123,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 		return nil, e
 	}
 	var command guestexec.RetirementCommand
+	var completions []ExecCompletion
 	var project, machine string
 	for _, v := range candidates {
 		source, err := loadCommand(ctx, tx, node, v.entry.StartOperationID)
@@ -118,6 +146,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 			return nil, ErrConflict
 		}
 		command.Entries = append(command.Entries, v.entry)
+		completions = append(completions, v.completion)
 		if len(command.Entries) == guestexec.MaxRetirementEntries {
 			break
 		}
@@ -133,7 +162,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 	if desired != "running" || observed != "running" || currentNode != node {
 		return nil, tx.Commit()
 	}
-	old, e := readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged FROM exec_helper_retirements WHERE owner_operation_id=$1 FOR UPDATE`, command.OwnerOperationID))
+	old, e := readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged,completions FROM exec_helper_retirements WHERE owner_operation_id=$1 FOR UPDATE`, command.OwnerOperationID))
 	if e == nil {
 		if !old.Acknowledged || old.Receipt == nil {
 			return nil, ErrConflict
@@ -150,16 +179,21 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 	if e != nil {
 		return nil, e
 	}
-	sort.Slice(command.Entries, func(i, j int) bool { return command.Entries[i].ExecID < command.Entries[j].ExecID })
+	// The query orders entries and their completion receipts together by ID.
 	if command.Validate() != nil {
 		return nil, ErrConflict
 	}
+	out := ExecRetirement{Command: command, Completions: completions}
+	if out.Validate() != nil {
+		return nil, ErrConflict
+	}
 	raw, _ := json.Marshal(command)
-	_, e = tx.ExecContext(ctx, `INSERT INTO exec_helper_retirements(owner_operation_id,node_id,project_id,machine_id,sequence,command) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(owner_operation_id) DO UPDATE SET sequence=EXCLUDED.sequence,command=EXCLUDED.command,receipt=NULL,acknowledged=false`, command.OwnerOperationID, node, project, machine, command.Sequence, string(raw))
+	completionJSON, _ := json.Marshal(completions)
+	_, e = tx.ExecContext(ctx, `INSERT INTO exec_helper_retirements(owner_operation_id,node_id,project_id,machine_id,sequence,command,completions) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner_operation_id) DO UPDATE SET sequence=EXCLUDED.sequence,command=EXCLUDED.command,completions=EXCLUDED.completions,receipt=NULL,acknowledged=false`, command.OwnerOperationID, node, project, machine, command.Sequence, string(raw), string(completionJSON))
 	if e != nil {
 		return nil, e
 	}
-	return &ExecRetirement{Command: command}, tx.Commit()
+	return &out, tx.Commit()
 }
 func (s *Store) execRetirementTx(ctx context.Context, leaf *x509.Certificate, c guestexec.RetirementCommand) (*sql.Tx, ExecRetirement, error) {
 	var r ExecRetirement
@@ -185,7 +219,7 @@ func (s *Store) execRetirementTx(ctx context.Context, leaf *x509.Certificate, c 
 	if e = authenticate(ctx, tx, leaf, c.NodeID); e != nil {
 		return fail(e)
 	}
-	r, e = readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged FROM exec_helper_retirements WHERE owner_operation_id=$1 AND node_id=$2 FOR UPDATE`, c.OwnerOperationID, c.NodeID))
+	r, e = readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged,completions FROM exec_helper_retirements WHERE owner_operation_id=$1 AND node_id=$2 FOR UPDATE`, c.OwnerOperationID, c.NodeID))
 	if e != nil {
 		return fail(e)
 	}

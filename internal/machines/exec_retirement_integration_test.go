@@ -25,7 +25,7 @@ func TestExecRetirementBatchesReceiptAndAck(t *testing.T) {
 		t.Fatal(e)
 	}
 	window := time.Now().Add(-time.Hour).Unix()
-	_, e = db.ExecContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,status,result_sha256,completion,request_window_unix,helper_retirement_eligible) SELECT lpad(to_hex(g),32,'0'),project_id,machine_id,requester_user_id,'exec-v2-'||($2::bigint)::text||'-'||lpad(to_hex(g),64,'0'),request_sha256,node_id,start_operation_id,assignment_id,command_sha256,to_timestamp($2::double precision),to_timestamp($2::double precision)+interval '5 minutes',to_timestamp($2::double precision)+interval '20 minutes','completed',result_sha256,completion,$2::bigint,true FROM machine_execs CROSS JOIN generate_series(1,67)g WHERE id=$1`, row.ID, window)
+	_, e = db.ExecContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,status,result_sha256,completion,request_window_unix,helper_retirement_eligible) SELECT lpad(to_hex(g),32,'0'),project_id,machine_id,requester_user_id,'exec-v2-'||($2::bigint)::text||'-'||lpad(to_hex(g),64,'0'),request_sha256,node_id,start_operation_id,assignment_id,command_sha256,to_timestamp($2::double precision),to_timestamp($2::double precision)+interval '5 minutes',to_timestamp($2::double precision)+interval '20 minutes','completed',result_sha256,jsonb_set(completion,'{exec_id}',to_jsonb(lpad(to_hex(g),32,'0'))),$2::bigint,true FROM machine_execs CROSS JOIN generate_series(1,67)g WHERE id=$1`, row.ID, window)
 	if e != nil {
 		t.Fatal(e)
 	}

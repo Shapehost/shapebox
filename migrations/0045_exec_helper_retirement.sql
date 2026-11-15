@@ -6,6 +6,7 @@ CREATE TABLE exec_helper_retirements (
  machine_id text NOT NULL REFERENCES machines(id),
  sequence bigint NOT NULL CHECK(sequence>0),
  command jsonb NOT NULL,
+ completions jsonb NOT NULL,
  receipt jsonb,
  acknowledged boolean NOT NULL DEFAULT false,
  CHECK(NOT acknowledged OR receipt IS NOT NULL)

@@ -9,6 +9,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 )
 
@@ -20,7 +21,7 @@ func (c *Client) SetRuntimeExecRetirement(f RuntimeExecRetirement) {
 	c.runtimeExecRetirement = f
 }
 func (c *Client) saveExecRetirement(r machines.ExecRetirement) error {
-	if r.Command.Validate() != nil || (r.Receipt != nil && r.Receipt.ValidateFor(r.Command) != nil) {
+	if r.Validate() != nil {
 		return errors.New("invalid exec retirement journal")
 	}
 	path := filepath.Join(c.cfg.StateDirectory, "exec-retirement.json")
@@ -66,6 +67,7 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	path := filepath.Join(c.cfg.StateDirectory, "exec-retirement.json")
 	var state machines.ExecRetirement
 	raw, e := readExecFile(path)
+	hadJournal := e == nil
 	if os.IsNotExist(e) {
 		var next struct {
 			Retirement *machines.ExecRetirement `json:"retirement"`
@@ -89,8 +91,37 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 		return errors.New("invalid exec retirement journal")
 	}
 	command := state.Command
-	if command.Validate() != nil || command.NodeID != node {
+	if state.Validate() != nil || command.NodeID != node {
 		return errors.New("invalid exec retirement command")
+	}
+	// Recover lost original completion replies from immutable CP metadata before
+	// granting deletion authority. This never replays a guest command or needs
+	// expired private input/output.
+	for i, entry := range command.Entries {
+		file := filepath.Join(c.cfg.StateDirectory, "guest-execs", entry.ExecID+".json")
+		raw, err := readExecFile(file)
+		if os.IsNotExist(err) && hadJournal && state.Receipt != nil {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var local execState
+		completion := state.Completions[i]
+		if decodeCommandFile(raw, &local) != nil || !validExecState(local) || local.ID != entry.ExecID || local.Hash != entry.CommandSHA256 || local.Window != entry.RequestWindowUnix || !local.ExpiresAt.Equal(entry.ExpiresAt) || local.ResultHash != entry.ResultSHA256 || !validExecCompletion(completion, local) {
+			return errors.New("exec retirement completion recovery binding mismatch")
+		}
+		if local.Completion != nil && *local.Completion != completion {
+			return errors.New("exec retirement original completion changed")
+		}
+		local.Completion = &completion
+		local.Retired = true
+		local.Collectible = true
+		local.Command = nil
+		local.Result = nil
+		if err = c.saveExec(local); err != nil {
+			return err
+		}
 	}
 	if state.Receipt == nil {
 		var grant executiongrant.Grant
@@ -115,7 +146,7 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	}
 	h, _ := command.SHA256()
 	other, _ := accepted.Command.SHA256()
-	if h != other || accepted.Receipt == nil || accepted.Receipt.ValidateFor(command) != nil || *accepted.Receipt != *state.Receipt {
+	if !sameRetirementCompletions(accepted.Completions, state.Completions) || accepted.Validate() != nil || h != other || accepted.Receipt == nil || accepted.Receipt.ValidateFor(command) != nil || *accepted.Receipt != *state.Receipt {
 		return errors.New("invalid CP retirement acceptance")
 	}
 	// Receipt is durable before any local unlink. The monotonic rejection floor
@@ -149,11 +180,26 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 		return e
 	}
 	other, _ = ack.Command.SHA256()
-	if other != h || !ack.Acknowledged || ack.Receipt == nil || *ack.Receipt != *state.Receipt {
+	if !sameRetirementCompletions(ack.Completions, state.Completions) || ack.Validate() != nil || other != h || !ack.Acknowledged || ack.Receipt == nil || *ack.Receipt != *state.Receipt {
 		return errors.New("invalid exec retirement ACK")
 	}
 	if e = os.Remove(path); e != nil {
 		return e
 	}
 	return syncQualificationDir(c.cfg.StateDirectory)
+}
+
+func sameRetirementCompletions(a, b []machines.ExecCompletion) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		x.ReceivedAt = x.ReceivedAt.UTC()
+		y.ReceivedAt = y.ReceivedAt.UTC()
+		if !reflect.DeepEqual(x, y) {
+			return false
+		}
+	}
+	return true
 }
