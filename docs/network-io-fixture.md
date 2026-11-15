@@ -42,4 +42,10 @@ Work is bounded by `--requests` (default 100,000), `--payload-bytes` (default 32
 
 ## Validation ledger
 
-No local test results or deployed acceptance are claimed yet. Exact commands, revisions and results will be recorded after implementation is reviewed and tested.
+Client implementation at `1e8582d` passed the following local checks, reported by its implementing agent:
+
+- `go test -race ./internal/labnetwork -run TestClient -count=1`: passed in 2.754 s.
+- `go vet ./internal/labnetwork ./cmd/lab-network-io`: passed.
+- `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/agents-cloud-lab-network-io ./cmd/lab-network-io`: passed.
+
+Server and combined final-revision validation remain pending. No public endpoint was used; there is no deployed or guest-NIC acceptance claim.
