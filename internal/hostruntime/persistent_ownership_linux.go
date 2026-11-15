@@ -269,6 +269,9 @@ func (s *persistentSession) recordLaunchedOwnership() error {
 }
 
 func (s *persistentSession) ownershipNetworkClaim() (string, error) {
+	if s.restoreNetworkStage != nil {
+		return s.stagedOwnershipNetworkClaim()
+	}
 	if persistentNetworkMode(s.p) == "isolated_no_nic" {
 		if s.network != nil {
 			return "", ErrRecoveryRequired

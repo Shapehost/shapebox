@@ -117,7 +117,7 @@ func (r ResumeResult) ValidFor(c ResumeCommand) bool {
 	if !c.Valid() || r.Version != 1 || !r.Command.Valid() || r.Command.SHA256() != c.SHA256() || !s.ValidObservation() || s.State != "running" || !s.StartedSuccessfully() || s.OperationID != c.Identity.OperationID || s.CommandSHA256 != c.SHA256() || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID != m.Source.GuestBootID || s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Source.RuntimeProfileSHA256 || s.ProfileSHA256 != c.ProfileSHA256 || !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
 		return false
 	}
-	return checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
+	return checkpointNetworkResumeValid(c, s.Evidence) && checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
 }
 func (r ResumeResult) ValidateFor(c ResumeCommand) error {
 	if !r.ValidFor(c) {

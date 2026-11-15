@@ -406,6 +406,9 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, ErrRecoveryRequired
 		}
 	}
+	if e := verifyCheckpointNetworkHistory(ctx, workspace, g); e != nil {
+		return g, e
+	}
 	return g, nil
 }
 

@@ -42,6 +42,7 @@ func validPoolNamespace(id, namespace string) bool {
 // PersistentNetworkStage is a host-only closed-egress receipt. It does not attest
 // guest reconfiguration or packet enforcement probes.
 type PersistentNetworkStage struct {
+	GatewayMAC  string                  `json:"gateway_mac,omitempty"`
 	Version     int                     `json:"version"`
 	OperationID string                  `json:"operation_id"`
 	ClaimSHA256 string                  `json:"claim_sha256"`
@@ -50,4 +51,16 @@ type PersistentNetworkStage struct {
 type PersistentNetworkActivation struct {
 	Version int                    `json:"version"`
 	Stage   PersistentNetworkStage `json:"stage"`
+}
+
+func persistentPreferredSlot(used map[int]bool, previous int) int {
+	for i := 1; i <= persistentNetworkSlots; i++ {
+		if i != previous && !used[i] {
+			return i
+		}
+	}
+	if previous > 0 && previous <= persistentNetworkSlots && !used[previous] {
+		return previous
+	}
+	return 0
 }

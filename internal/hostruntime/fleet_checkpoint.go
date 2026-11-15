@@ -78,7 +78,11 @@ func (f *PersistentFleet) DiscoverCheckpoint(ctx context.Context, d CheckpointDi
 	if e != nil {
 		return z, e
 	}
-	z = CheckpointDiscoveryResult{Version: 1, Discovery: d, RequestSHA256: d.SHA256(), Compatibility: compatibility, ProfileSHA256: profileHash(m.p), GuestBootID: m.active.GuestBootID, ObservedAt: time.Now().UTC()}
+	network, e := checkpointBackendNetwork(work, m.session, m.p)
+	if e != nil {
+		return z, e
+	}
+	z = CheckpointDiscoveryResult{Network: network, Version: 1, Discovery: d, RequestSHA256: d.SHA256(), Compatibility: compatibility, ProfileSHA256: profileHash(m.p), GuestBootID: m.active.GuestBootID, ObservedAt: time.Now().UTC()}
 	if !z.ValidFor(d) {
 		return CheckpointDiscoveryResult{}, ErrInvalid
 	}

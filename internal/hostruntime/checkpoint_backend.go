@@ -17,6 +17,7 @@ type persistentCheckpointBackend interface {
 // Close releases descriptors; retained capture files are intentionally not silently
 // adopted or erased after an uncertain publication. The manager owns retirement.
 type checkpointCapture struct {
+	Network   *checkpoint.NetworkSnapshot
 	Artifacts checkpoint.Artifacts
 	files     [4]*os.File
 }

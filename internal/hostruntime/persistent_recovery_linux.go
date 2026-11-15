@@ -349,11 +349,18 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 		return e
 	}
 	entry, ok := entries[prepared.OperationID]
-	if !ok || !entry.Active || !entry.Claim.valid() {
+	if !ok || (!entry.Active && !entry.Staged) || !entry.Claim.valid() {
 		return ErrRecoveryRequired
 	}
 	claim := entry.Claim
-	raw, e := readJournalMode(filepath.Join(p.networkWorkspace, "persistent-network", prepared.OperationID+".active.json"), true)
+	if entry.Staged && (claim.NamespaceDevice != prepared.Namespace.Device || claim.NamespaceInode != prepared.Namespace.Inode) {
+		return ErrRecoveryRequired
+	}
+	suffix := ".active.json"
+	if entry.Staged {
+		suffix = ".staged.json"
+	}
+	raw, e := readJournalMode(filepath.Join(p.networkWorkspace, "persistent-network", prepared.OperationID+suffix), true)
 	if e != nil {
 		return e
 	}
@@ -367,7 +374,8 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 	}
 	n.claim = claim
 	n.allocated = true
-	n.active = true
+	n.active = entry.Active
+	n.staged = entry.Staged
 	r.network = n
 	r.claim = claim
 	link, e := n.hostLink(ctx, n.net.outer)
@@ -454,12 +462,12 @@ func recoveryNamespaceTopology(raw []byte, claim poolClaim, hostPresent bool) er
 		switch link.Name {
 		case "lo":
 		case "tap0":
-			if link.Info.Kind != "tun" {
+			if link.Info.Kind != "tun" || (claim.TapIfIndex > 0 && link.Index != claim.TapIfIndex) || (claim.TapMAC != "" && link.MAC != claim.TapMAC) {
 				return ErrRecoveryRequired
 			}
 			expected = a.Gateway
 		case "acpi" + claim.ID[:10]:
-			if !hostPresent || link.Info.Kind != "veth" || link.LinkIndex != claim.HostIfIndex {
+			if !hostPresent || link.Info.Kind != "veth" || link.LinkIndex != claim.HostIfIndex || (claim.InnerIfIndex > 0 && link.Index != claim.InnerIfIndex) {
 				return ErrRecoveryRequired
 			}
 			expected = a.PeerIP

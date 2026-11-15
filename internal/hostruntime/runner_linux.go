@@ -298,9 +298,11 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	}
 	readyCtx, readyStop := context.WithTimeout(ctx, 45*time.Second)
 	defer readyStop()
+	var networkReady guestprotocol.Response
 	for {
 		response, e := guestRequest(readyCtx, vsock, guestprotocol.Request{Version: 1, ID: "ready", Op: "ready"})
 		if e == nil && containsWord(strings.Join(response.Capabilities, " "), "exec-v1") {
+			networkReady = response
 			break
 		}
 		if serial.over() {
@@ -316,6 +318,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, err
 	}
 	evidence.GuestBootID = strings.TrimSpace(string(boot))
+	evidence.NetworkRebind = checkpointNetworkReady(networkReady, "ready", evidence.GuestBootID)
 	out, err := guestExec(ctx, vsock, "block-probe", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {found=1} END {exit !found}' /proc/mounts; printf '%s\n' "$1" > /data/helper-probe; /bin/busybox sync; /bin/busybox cat /data/helper-probe`, "probe", id})
 	if err != nil || string(out) != id+"\n" {
 		return evidence, errors.New("guest block probe failed")

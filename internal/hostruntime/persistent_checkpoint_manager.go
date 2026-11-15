@@ -140,6 +140,13 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 	if actual != c.Compatibility {
 		return zero, ErrProfileConflict
 	}
+	network, err := checkpointBackendNetwork(ctx, m.session, m.p)
+	if err != nil {
+		return zero, err
+	}
+	if !network.Equal(c.Network) {
+		return zero, ErrProfileConflict
+	}
 	artifactRoot, err := checkpointDirectory(m.p.Workspace, "checkpoint-artifacts")
 	if err != nil {
 		return zero, err
@@ -165,7 +172,10 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 		return zero, err
 	}
 	defer capture.Close()
-	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Compatibility: c.Compatibility, Resources: c.Resources, Artifacts: capture.Artifacts, CreatedAt: time.Now().UTC()}
+	if !capture.Network.Equal(c.Network) {
+		return zero, ErrRecoveryRequired
+	}
+	manifest := checkpoint.Manifest{Network: c.Network, Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Compatibility: c.Compatibility, Resources: c.Resources, Artifacts: capture.Artifacts, CreatedAt: time.Now().UTC()}
 	manifest, err = store.Publish(work, manifest, capture.Sources())
 	if err != nil {
 		return zero, err

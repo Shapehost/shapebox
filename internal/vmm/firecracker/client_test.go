@@ -226,3 +226,34 @@ func TestNetworkRejectsUnsafeInterfaceInput(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotNetworkOverrideKeepsGuestPaused(t *testing.T) {
+	calls := 0
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != "PUT" || r.URL.Path != "/snapshot/load" {
+			t.Fatal("unexpected request")
+		}
+		var body struct {
+			Resume  bool              `json:"resume_vm"`
+			Network []NetworkOverride `json:"network_overrides"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Resume || len(body.Network) != 1 || body.Network[0] != (NetworkOverride{IfaceID: "eth0", HostDevName: "tap0"}) {
+			t.Fatalf("unsafe load %+v", body)
+		}
+		w.WriteHeader(204)
+	}, time.Second)
+	valid := LoadSnapshot{MemoryPath: "/memory", StatePath: "/state", NetworkOverrides: []NetworkOverride{{IfaceID: "eth0", HostDevName: "tap0"}}}
+	if e := client.LoadSnapshot(context.Background(), valid); e != nil {
+		t.Fatal(e)
+	}
+	for _, bad := range [][]NetworkOverride{{{IfaceID: "eth1", HostDevName: "tap0"}}, {{IfaceID: "eth0", HostDevName: "foreign"}}, {{IfaceID: "eth0", HostDevName: "tap0"}, {IfaceID: "eth0", HostDevName: "tap0"}}} {
+		valid.NetworkOverrides = bad
+		if e := client.LoadSnapshot(context.Background(), valid); e == nil {
+			t.Fatal("unsafe override accepted")
+		}
+	}
+	if calls != 1 {
+		t.Fatal("rejected input reached API")
+	}
+}

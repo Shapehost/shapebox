@@ -28,3 +28,7 @@ func (*PersistentNetwork) ActivateForRestore(context.Context, PersistentNetworkS
 	return PersistentNetworkActivation{}, ErrRecoveryRequired
 }
 func VerifyReleasedPersistentNetworkHistory(string) error { return ErrRecoveryRequired }
+
+func (*PersistentNetwork) SetupForRestorePreferringFreshSlot(context.Context, uint32, int) (PersistentNetworkStage, error) {
+	return PersistentNetworkStage{}, ErrRecoveryRequired
+}

@@ -142,11 +142,16 @@ type SnapshotPaths struct {
 
 // LoadSnapshot deliberately excludes resume_vm, diff snapshots and UFFD. Loading
 // returns a paused VM; the controller must validate ownership before Resume.
+type NetworkOverride struct {
+	IfaceID     string `json:"iface_id"`
+	HostDevName string `json:"host_dev_name"`
+}
 type LoadSnapshot struct {
-	MemoryPath    string
-	StatePath     string
-	ClockRealtime bool
-	VsockPath     string
+	NetworkOverrides []NetworkOverride
+	MemoryPath       string
+	StatePath        string
+	ClockRealtime    bool
+	VsockPath        string
 }
 
 func (c *Client) ConfigureMachine(ctx context.Context, cfg MachineConfig) error {
@@ -221,6 +226,9 @@ func (c *Client) CreateFullSnapshot(ctx context.Context, cfg SnapshotPaths) erro
 	return c.do(ctx, http.MethodPut, "/snapshot/create", request, nil, http.StatusNoContent)
 }
 func (c *Client) LoadSnapshot(ctx context.Context, cfg LoadSnapshot) error {
+	if len(cfg.NetworkOverrides) > 1 || (len(cfg.NetworkOverrides) == 1 && (cfg.NetworkOverrides[0].IfaceID != "eth0" || cfg.NetworkOverrides[0].HostDevName != "tap0")) {
+		return errors.New("invalid checkpoint network override")
+	}
 	if !jailPath(cfg.MemoryPath) || !jailPath(cfg.StatePath) || cfg.MemoryPath == cfg.StatePath || (cfg.VsockPath != "" && !jailPath(cfg.VsockPath)) {
 		return errors.New("invalid snapshot load paths")
 	}
@@ -232,12 +240,13 @@ func (c *Client) LoadSnapshot(ctx context.Context, cfg LoadSnapshot) error {
 		Path string `json:"uds_path"`
 	}
 	request := struct {
-		Backend backend `json:"mem_backend"`
-		State   string  `json:"snapshot_path"`
-		Resume  bool    `json:"resume_vm"`
-		Clock   bool    `json:"clock_realtime"`
-		Vsock   *vsock  `json:"vsock_override,omitempty"`
-	}{Backend: backend{"File", cfg.MemoryPath}, State: cfg.StatePath, Clock: cfg.ClockRealtime}
+		Network []NetworkOverride `json:"network_overrides,omitempty"`
+		Backend backend           `json:"mem_backend"`
+		State   string            `json:"snapshot_path"`
+		Resume  bool              `json:"resume_vm"`
+		Clock   bool              `json:"clock_realtime"`
+		Vsock   *vsock            `json:"vsock_override,omitempty"`
+	}{Network: cfg.NetworkOverrides, Backend: backend{"File", cfg.MemoryPath}, State: cfg.StatePath, Clock: cfg.ClockRealtime}
 	if cfg.VsockPath != "" {
 		request.Vsock = &vsock{cfg.VsockPath}
 	}

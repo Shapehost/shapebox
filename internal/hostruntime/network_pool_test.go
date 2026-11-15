@@ -170,7 +170,7 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 	}
 	if len(args) > 2 && args[0] == "tuntap" {
 		k.index++
-		k.links[namespace][args[2]] = poolLink{Name: args[2], Index: k.index}
+		k.links[namespace][args[2]] = poolLink{Name: args[2], Index: k.index, MAC: "06:11:22:33:44:55"}
 		return nil, nil
 	}
 	if len(args) > 4 && args[0] == "address" && args[1] == "add" {
