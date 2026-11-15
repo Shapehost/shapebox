@@ -31,6 +31,7 @@ var nodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 var envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
 type Command struct {
+	RequestWindowUnix    int64     `json:"request_window_unix,omitempty"`
 	Version              int       `json:"version"`
 	ExecID               string    `json:"exec_id"`
 	ProjectID            string    `json:"project_id"`
@@ -55,6 +56,9 @@ func validText(s string, max int) bool {
 	return len(s) <= max && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 func (c Command) Validate() error {
+	if c.RequestWindowUnix != 0 && (c.RequestWindowUnix < 1577836800 || c.RequestWindowUnix >= 4102444800 || c.IssuedAt.Before(time.Unix(c.RequestWindowUnix, 0).Add(-30*time.Second)) || c.IssuedAt.After(time.Unix(c.RequestWindowUnix, 0).Add(5*time.Minute))) {
+		return ErrInvalid
+	}
 	if c.Version != 1 || !idPattern.MatchString(c.ExecID) || !idPattern.MatchString(c.ProjectID) || !idPattern.MatchString(c.MachineID) || !idPattern.MatchString(c.AssignmentID) || !idPattern.MatchString(c.StartOperationID) || !hashPattern.MatchString(c.StartCommandSHA256) || !nodePattern.MatchString(c.NodeID) || !hashPattern.MatchString(c.NodeGenerationSHA256) || c.MachineGeneration < 1 || c.AssignmentEpoch < 1 || c.IssuedAt.IsZero() || !c.ExpiresAt.After(c.IssuedAt) || c.ExpiresAt.Sub(c.IssuedAt) > CommandLifetime {
 		return ErrInvalid
 	}
@@ -116,16 +120,17 @@ func (c Command) ValidateAt(now time.Time) error {
 }
 
 type Result struct {
-	Version       int    `json:"version"`
-	ExecID        string `json:"exec_id"`
-	CommandSHA256 string `json:"command_sha256"`
-	Status        string `json:"status"`
-	ExitCode      *int   `json:"exit_code,omitempty"`
-	TimedOut      bool   `json:"timed_out"`
-	Canceled      bool   `json:"canceled"`
-	Stdout        []byte `json:"stdout,omitempty"`
-	Stderr        []byte `json:"stderr,omitempty"`
-	Truncated     bool   `json:"truncated"`
+	RetirementVersion int    `json:"retirement_version,omitempty"`
+	Version           int    `json:"version"`
+	ExecID            string `json:"exec_id"`
+	CommandSHA256     string `json:"command_sha256"`
+	Status            string `json:"status"`
+	ExitCode          *int   `json:"exit_code,omitempty"`
+	TimedOut          bool   `json:"timed_out"`
+	Canceled          bool   `json:"canceled"`
+	Stdout            []byte `json:"stdout,omitempty"`
+	Stderr            []byte `json:"stderr,omitempty"`
+	Truncated         bool   `json:"truncated"`
 	// StartedAt records the durable attempt, not proof that a process ran.
 	StartedAt   time.Time `json:"started_at"`
 	CompletedAt time.Time `json:"completed_at"`
@@ -133,6 +138,9 @@ type Result struct {
 }
 
 func (r Result) ValidateFor(c Command) error {
+	if r.RetirementVersion != 0 && (r.RetirementVersion != 1 || c.RequestWindowUnix == 0 || r.Status != "completed") {
+		return ErrInvalid
+	}
 	hash, e := c.SHA256()
 	if e != nil {
 		return e

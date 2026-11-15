@@ -10,6 +10,9 @@ import (
 // bypassing checkpoint ownership. Close/stopLocked deliberately remain unfenced
 // so service shutdown can still terminate an owned child.
 func checkpointLifecycleFence(workspace string) error {
+	if err := execRetirementLifecycleFence(workspace); err != nil {
+		return err
+	}
 	path := filepath.Join(workspace, "persistent-checkpoints")
 	st, err := os.Lstat(path)
 	if os.IsNotExist(err) {

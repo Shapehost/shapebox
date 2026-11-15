@@ -39,7 +39,7 @@ func (s *recoveryInventorySnapshot) inspectGuestExec(owner RecoveryOwnerProfile,
 			}
 			route, ok := routes[in.StartOperationID]
 			p, has := prepared[in.StartOperationID]
-			if in.Version != 1 || in.ExecID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !checkpointTime(in.StartedAt) || !checkpointTime(in.RetainUntil) || !in.RetainUntil.After(in.StartedAt) || !ok || route.Owner != owner.OwnerOperationID || !has || p.OperationID != in.StartOperationID {
+			if in.Version != 1 || in.RequestWindowUnix != 0 || in.ExecID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !checkpointTime(in.StartedAt) || !checkpointTime(in.RetainUntil) || !in.RetainUntil.After(in.StartedAt) || !ok || route.Owner != owner.OwnerOperationID || !has || p.OperationID != in.StartOperationID {
 				return inventoryFailure("guest exec intent binding")
 			}
 			intents[in.ExecID] = in
@@ -59,7 +59,7 @@ func (s *recoveryInventorySnapshot) inspectGuestExec(owner RecoveryOwnerProfile,
 			if e := s.consume(name, "result", owner.OwnerOperationID, &r); e != nil {
 				return e
 			}
-			if r.Version != 1 || r.ExecID != id || r.CommandSHA256 != in.CommandSHA256 || !r.StartedAt.Equal(in.StartedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(in.StartedAt) || len(r.Stdout)+len(r.Stderr) > guestexec.MaxOutputBytes {
+			if r.Version != 1 || r.RetirementVersion != 0 || r.ExecID != id || r.CommandSHA256 != in.CommandSHA256 || !r.StartedAt.Equal(in.StartedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(in.StartedAt) || len(r.Stdout)+len(r.Stderr) > guestexec.MaxOutputBytes {
 				return inventoryFailure("guest exec result binding")
 			}
 			if phase == "expired" {

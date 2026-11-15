@@ -25,7 +25,7 @@ func TestRebootInventoryGuestExecRetainedOutcomes(t *testing.T) {
 			base := "fleet/" + owner + "/guest-exec/"
 			id := strings.Repeat("8", 32)
 			now := time.Now().UTC().Add(-24 * time.Hour)
-			in := guestExecIntent{1, id, strings.Repeat("9", 64), owner, now, now.Add(time.Hour)}
+			in := guestExecIntent{Version: 1, ExecID: id, CommandSHA256: strings.Repeat("9", 64), StartOperationID: owner, StartedAt: now, RetainUntil: now.Add(time.Hour)}
 			inventoryJSON(t, root, base+id+".intent.json", in)
 			zero := 0
 			r := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: in.CommandSHA256, Status: "completed", ExitCode: &zero, Stdout: []byte("PRIVATE-OUTPUT-MUST-NOT-ENTER-GRAPH"), StartedAt: now, CompletedAt: now.Add(time.Second)}
@@ -74,7 +74,7 @@ func TestRebootInventoryGuestExecRetainedOutcomes(t *testing.T) {
 }
 
 func TestRebootInventoryGuestExecRejectsCorruption(t *testing.T) {
-	for _, bad := range []string{"orphan", "foreign_operation", "hash", "expiry_time", "unknown_payload", "result_status", "mode", "directory_owner", "oversize", "nested", "foreign_field"} {
+	for _, bad := range []string{"orphan", "foreign_operation", "hash", "expiry_time", "unknown_payload", "result_status", "mode", "directory_owner", "oversize", "nested", "foreign_field", "request_window", "retirement_version", "expired_retirement_version"} {
 		t.Run(bad, func(t *testing.T) {
 			q, add := inventoryFixture(t)
 			owner := strings.Repeat("a", 32)
@@ -84,8 +84,14 @@ func TestRebootInventoryGuestExecRejectsCorruption(t *testing.T) {
 			base := "fleet/" + owner + "/guest-exec/"
 			id := strings.Repeat("8", 32)
 			now := time.Now().UTC()
-			in := guestExecIntent{1, id, strings.Repeat("9", 64), owner, now, now.Add(time.Hour)}
+			in := guestExecIntent{Version: 1, ExecID: id, CommandSHA256: strings.Repeat("9", 64), StartOperationID: owner, StartedAt: now, RetainUntil: now.Add(time.Hour)}
 			r := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: in.CommandSHA256, Status: "unknown", ErrorCode: "transport_lost", StartedAt: now, CompletedAt: now.Add(time.Second)}
+			if bad == "request_window" {
+				in.RequestWindowUnix = now.Unix()
+			}
+			if bad == "retirement_version" {
+				r.RetirementVersion = 1
+			}
 			if bad == "foreign_operation" {
 				in.StartOperationID = strings.Repeat("7", 32)
 			}
@@ -102,6 +108,10 @@ func TestRebootInventoryGuestExecRejectsCorruption(t *testing.T) {
 				inventoryJSON(t, root, base+id+".intent.json", in)
 			}
 			inventoryJSON(t, root, base+id+".result.json", r)
+			if bad == "expired_retirement_version" {
+				expired := guestexec.Result{Version: 1, RetirementVersion: 1, ExecID: id, CommandSHA256: in.CommandSHA256, Status: "rejected", ErrorCode: "result_expired", StartedAt: now, CompletedAt: in.RetainUntil}
+				inventoryJSON(t, root, base+id+".expired.json", expired)
+			}
 			if bad == "expiry_time" {
 				r.Status = "rejected"
 				r.ErrorCode = "result_expired"

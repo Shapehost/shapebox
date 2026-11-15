@@ -100,6 +100,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveFile(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/exec-retirement" {
+		h.serveExecRetirement(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/linux-runtime/exec" {
 		h.serveExec(w, r)
 		return
