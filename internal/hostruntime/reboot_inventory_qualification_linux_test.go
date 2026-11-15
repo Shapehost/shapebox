@@ -11,9 +11,9 @@ import (
 	"testing"
 )
 
-func qualificationInventoryFixture(t *testing.T, failed bool) (RecoveryInventoryRequest, Receipt) {
+func qualificationInventoryFixture(t *testing.T, failed bool, restricted ...bool) (RecoveryInventoryRequest, Receipt) {
 	t.Helper()
-	q, add := inventoryFixture(t)
+	q, add := inventoryFixture(t, restricted...)
 	owner := strings.Repeat("a", 32)
 	add(owner, owner, 65536)
 	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
@@ -30,6 +30,9 @@ func qualificationInventoryFixture(t *testing.T, failed bool) (RecoveryInventory
 	identity := inventoryObject(t, lane.Workspace)
 	generation.WorkspaceDevice, generation.WorkspaceInode = identity.Device, identity.Inode
 	_, runner := fixture(t)
+	if q.FleetProfile.RestrictedNetwork {
+		runner.e.Network = networkPassedFixture()
+	}
 	if failed {
 		runner.e.GuestReady = false
 	}
