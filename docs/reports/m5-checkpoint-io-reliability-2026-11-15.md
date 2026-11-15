@@ -1,6 +1,6 @@
 # Checkpoint I/O reliability — pending validation ledger
 
-[PR #123](https://github.com/ccycv/agents-cloud/pull/123) is a draft. Historical checkpoint collection and the continuous workload harness are implemented, but installed acceptance is pending. The first three-cycle diagnostic passed its workload and typed artifact cleanup assertions, then failed forwarding teardown. **The continuous 100-cycle run has not started.** Full M5 remains IN_PROGRESS. See the [authority and qualification contract](../checkpoint-io-reliability.md).
+[PR #123](https://github.com/ccycv/agents-cloud/pull/123) is a draft. Historical checkpoint collection and the continuous workload harness are implemented, but installed acceptance is pending. The first three-cycle diagnostic passed its workload and typed artifact cleanup assertions, then failed forwarding teardown. Separate patched maintenance subsequently completed; the original diagnostic remains failed. **Continuous 100-cycle run `service-split-442922f5ee3c` is IN_PROGRESS and remains unqualified.** Full M5 remains IN_PROGRESS. See the [authority and qualification contract](../checkpoint-io-reliability.md).
 
 ## Source validation
 
@@ -30,7 +30,13 @@ Correction `256d361` adds `checkpoint-collections` to the forwarding walker's au
 
 Correction `96d523e` requires complete historical collection intent/result pairs during final network drain. This is stricter than runtime capacity accounting, where an incomplete collection intentionally remains charged while reconciliation is pending. Unknown or incomplete collection history must not authorize forwarding rollback.
 
-Actual Linux regression checks and rebuilds for these corrections are running. Separate maintenance teardown of the retained diagnostic run is pending. Neither is recorded as successful until its own evidence is available. A fresh installed diagnostic must then establish normal teardown before the continuous 100-cycle attempt.
+At source `96d523e`, actual Linux final-drain regression passed in **3.432s**, and the service-install forwarding matrix passed all **30 cases** in **1.033s**. Four binaries were rebuilt; 1,271 source hashes and the guest candidate remained unchanged during validation.
+
+Separate maintenance used the patched `vmctl` to complete teardown at **11:09:54.495282 UTC**. Before removing the owned installation, it verified zero fresh-run holds and all fixture machines deleted. The original failed result SHA256 remained unchanged. This is maintenance recovery of teardown, not a retroactive diagnostic pass.
+
+Independent guest verification at **11:10:13.635454 UTC** confirmed clean owned installation state, forwarding zero, the local object store active and both older quarantines preserved. The parent containers, services and firewall matched the current baseline exactly. These checks qualify this maintenance window; they do not alter previous failure evidence.
+
+Fresh continuous 100-cycle run **`service-split-442922f5ee3c`** has started at exact source **`96d523e6ef130e1476aca2097cf8544c651d2581`**. The initial installed helper PID is 8940 and node PID is 8960; both were observed active. This is startup evidence only. The run remains **IN_PROGRESS** and requires all 100 cycle assertions, final normal cleanup, source/binary verification and independent preservation checks before acceptance. The earlier diagnostic is not converted to a pass.
 
 ## Remaining evidence boundaries
 
