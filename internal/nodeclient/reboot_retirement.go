@@ -77,3 +77,22 @@ func (c *Client) ExecuteRebootRetirement(ctx context.Context, operation string, 
 	}
 	return result, nil
 }
+
+// RebootRetirementReceipt retrieves committed CP evidence without consulting
+// local runtime state or requesting any execution grant.
+func (c *Client) RebootRetirementReceipt(ctx context.Context, operation string) (hostruntime.RebootRetirementReceipt, error) {
+	var out hostruntime.RebootRetirementReceipt
+	c.mu.Lock()
+	node := c.state.NodeID
+	c.mu.Unlock()
+	if node == "" {
+		return out, errors.New("recovery node identity unavailable")
+	}
+	if e := c.postBounded(ctx, "/v1/nodes/recovery/receipt", map[string]string{"operation_id": operation}, &out, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+		return hostruntime.RebootRetirementReceipt{}, e
+	}
+	if !out.Valid() || out.Command.OperationID != operation || out.Command.Registration.NodeID != node {
+		return hostruntime.RebootRetirementReceipt{}, errors.New("invalid historical recovery receipt")
+	}
+	return out, nil
+}

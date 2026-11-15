@@ -65,7 +65,7 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 	return true
 }
 func isNodeRebootRoute(path string) bool {
-	return path == "/v1/nodes/recovery/confirm" || path == "/v1/nodes/recovery/authorize" || path == "/v1/nodes/recovery/complete"
+	return path == "/v1/nodes/recovery/receipt" || path == "/v1/nodes/recovery/confirm" || path == "/v1/nodes/recovery/authorize" || path == "/v1/nodes/recovery/complete"
 }
 func (h *Handler) nodeRebootRequest(w http.ResponseWriter, r *http.Request) bool {
 	if !isNodeRebootRoute(r.URL.Path) {
@@ -90,6 +90,20 @@ func (h *Handler) nodeRebootRequest(w http.ResponseWriter, r *http.Request) bool
 			machineError(w, e)
 		} else {
 			writeJSON(w, 200, map[string]string{"state": "node_confirmed"})
+		}
+	case "/v1/nodes/recovery/receipt":
+		w.Header().Set("Cache-Control", "no-store")
+		var in struct {
+			OperationID string `json:"operation_id"`
+		}
+		if !decodeReboot(w, r, &in) {
+			return true
+		}
+		out, e := h.machines.RebootRetirementReceipt(r.Context(), leaf, in.OperationID)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, out)
 		}
 	case "/v1/nodes/recovery/authorize":
 		var in struct {

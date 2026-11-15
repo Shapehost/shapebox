@@ -57,6 +57,13 @@ func rebootRecoveryCommand(args []string, out io.Writer) error {
 	if *operation == "" || *registration != "" || *hash != "" {
 		return errors.New("retirement requires exact operation")
 	}
+	if args[0] == "reboot-receipt" {
+		receipt, e := client.RebootRetirementReceipt(ctx, *operation)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(receipt)
+	}
 	result, e := client.ExecuteRebootRetirement(ctx, *operation, localhelper.RuntimeRebootRetirement)
 	if e != nil {
 		return e
