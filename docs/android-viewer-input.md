@@ -27,3 +27,13 @@ Disconnect, revoked access, stale runtime, session closure or a replacement atta
 ## Validation boundary
 
 Native race tests cover policy/hash and exact-geometry isolation, complete native frames, hostile viewer input, fixed control actions, canceled gestures, PNG/input bounds and bridge policy substitution. Browser controller tests cover session-bound export, initial/foreign-size frame rejection and late encoding after disconnect. Linux compilation covers the fixed guest service and container-restart fences. PostgreSQL, actual Linux execution and real browser/device acceptance are recorded separately by the coordinator. This implementation does not close M6 until the managed runtime gates pass.
+
+### Reviewed source and executed checks
+
+Coordinator final source review covered `32fe8b52eac362b2b9a7e73a5173839fb0acec4b`, including the candidate manifest correction, and found no remaining source blockers. The coordinator reran seven manifest checks and nine UI checks successfully. The Go source did not change after the earlier frozen test revision `4e696c35ebc0f9beee4ecc95b8f91644f0d538bd`.
+
+Actual Linux execution on that earlier revision passed all 18 selected top-level tests without skips: androiddisplay (3), guestprotocol (1), guestdesktopbridge (11), and hostruntime (3). Binary hashes matched the supplied artifacts; existing containers were preserved and only owned test containers were removed. Coordinator evidence directories under `/Users/cristian/.local/share/` are `agents-cloud-reboot-atomic-4e696c3-androiddisplay-j2m8y_5q`, `agents-cloud-reboot-atomic-4e696c3-guestprotocol-o2dzm3t2`, `agents-cloud-reboot-atomic-4e696c3-guestdesktopbridge-dfg1gjim`, and `agents-cloud-reboot-atomic-4e696c3-hostruntime-dsrlgutr`.
+
+Actual PostgreSQL execution on `4e696c3` passed eight top-level tests in 6.317 seconds using `go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidQueue|TestDesktop'`. The log is `/Users/cristian/.local/share/agents-cloud-tools/android-viewer-pg-integration-4e696c3.log`. The earlier invocation without the integration tag executed zero tests and is not credited.
+
+Managed Android device/browser acceptance remains open. The separate APK file-stream service and cross-service epoch integration fix must be reviewed and composed before a new combined runtime candidate is launched; neither these source tests nor the historical cold candidate establish that acceptance.
