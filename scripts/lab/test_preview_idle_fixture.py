@@ -18,6 +18,21 @@ class PreviewIdleTests(unittest.TestCase):
             self.assertTrue(progress['relays_closed'])
             self.assertTrue(all(relay.listener.fileno()==-1 for relay in fixture.relays))
 
+    def test_inactive_bridge_fails_before_app_or_browser_handoff(self):
+        for observations in (['failed\n'],['active\n','inactive\n']):
+            fixture=PreviewIdleCycle.__new__(PreviewIdleCycle)
+            fixture.first={'id':'a'*32};fixture.peer={'id':'b'*32};fixture.progress={}
+            fixture.execute=Mock(side_effect=observations)
+            fixture.start_app=Mock();fixture.hold=Mock()
+            with self.subTest(observations=observations),self.assertRaisesRegex(RuntimeError,'preview service'):
+                fixture.suspend(0,None,{})
+            fixture.start_app.assert_not_called();fixture.hold.assert_not_called()
+            self.assertNotIn('both_guest_preview_services_active',fixture.progress)
+        fixture.execute=Mock(side_effect=['active\n','active\n'])
+        fixture.verify_preview_bridges()
+        self.assertTrue(fixture.progress['both_guest_preview_services_active'])
+        self.assertEqual([call.kwargs['machine_id'] for call in fixture.execute.call_args_list],['a'*32,'b'*32])
+
     def test_process_proof_requires_pid_ticks_and_canonical_boot(self):
         raw='123\n456\n01234567-89ab-cdef-0123-456789abcdef\n'
         self.assertEqual(app_identity(raw)['start_ticks'],456)

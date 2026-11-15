@@ -92,6 +92,14 @@ class PreviewIdleCycle(IdleCycles):
             self.cleanup()
             raise
 
+    def verify_preview_bridges(self):
+        # Inspect each installed guest through the signed exec path; image
+        # metadata alone does not establish an operational preview listener.
+        for machine in (self.first,self.peer):
+            observed=self.execute(['/bin/systemctl','is-active','guest-preview.service'],machine_id=machine['id'])
+            _require(observed.strip()=='active','Installed guest preview service is not active')
+        self.progress['both_guest_preview_services_active']=True
+
     def start_app(self,machine):
         unit='ac-preview-idle-'+secrets.token_hex(8)
         marker='warm-preview-'+secrets.token_hex(12)
@@ -133,6 +141,7 @@ class PreviewIdleCycle(IdleCycles):
             self.progress['credentials_removed']=not connection.exists() and not done.exists()
 
     def suspend(self,cycle,cli,current):
+        self.verify_preview_bridges()
         self.unit,self.marker=self.start_app(self.first)
         self.peer_unit,self.peer_marker=self.start_app(self.peer)
         self.hold('initial',current)
