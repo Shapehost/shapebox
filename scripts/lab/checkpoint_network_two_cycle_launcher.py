@@ -36,11 +36,11 @@ def parents(path):
  for directory in pathlib.Path(path).parents:
   s=directory.lstat();assert stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022
 for value in (bundle+'/source-sha256.json',candidate+'/manifest.json',config,initrd):parents(value)
-def digest(path,bound=128*1024*1024):
+def digest(path,bound=128*1024*1024,allow_empty=False):
  parents(path)
  fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
  with os.fdopen(fd,'rb') as f:
-  s=os.fstat(f.fileno());assert stat.S_ISREG(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022 and 0<s.st_size<=bound
+  s=os.fstat(f.fileno());assert stat.S_ISREG(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022 and (0 if allow_empty else 1)<=s.st_size<=bound
   identity=(s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns);total=0
   h=hashlib.sha256()
   while True:
@@ -56,7 +56,7 @@ total_inventory=0
 for name,sha in inventory.items():
  p=pathlib.PurePosixPath(name);assert not p.is_absolute() and '..' not in p.parts and len(sha)==64
  total_inventory+=(root/name).stat().st_size;assert total_inventory<=512*1024*1024
- assert digest(root/name)==sha
+ assert digest(root/name,allow_empty=True)==sha
 sys.path.insert(0,str(root/'scripts/lab'))
 import service_split_smoke as lab
 from checkpoint_network_config import load as load_network_config
@@ -73,7 +73,7 @@ with tempfile.TemporaryFile(mode='w+',encoding='utf-8') as capture:
  capture.seek(0,2);assert capture.tell()<=32*1024*1024
  capture.seek(0);lines=[line for line in capture if line.strip()]
  summary=json.loads(lines[-1]);assert summary['passed'] and summary['cleanup_verified']
-for name,sha in inventory.items():assert digest(root/name)==sha
+for name,sha in inventory.items():assert digest(root/name,allow_empty=True)==sha
 assert digest(manifest,1048576)==manifest_sha and digest(config,16384)==config_sha
 assert load_network_config(config,root/'bin')==initial_config
 for name,sha in initial_config['binary_sha256'].items():assert digest(root/'bin'/name)==sha

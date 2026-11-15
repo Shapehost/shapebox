@@ -25,6 +25,23 @@ BIN = BASE / 'service-split-bin'
 REPORTS = Path('/var/lib/agents-cloud/reports')
 
 
+def file_stream_enabled(options, *, android=False):
+    return android or any(getattr(options, name, False) for name in ('file_stream','browser_file_stream','checkpoint_file_io','checkpoint_network'))
+
+
+def file_transfer_control_plane_flags(options, *, android=False):
+    return ['--file-stream-relay'] if file_stream_enabled(options, android=android) else []
+
+
+def file_transfer_node_flags(options, *, android=False):
+    flags = {}
+    if file_stream_enabled(options, android=android):
+        flags['file_stream_relay'] = True
+    if getattr(options, 'checkpoint_network', False):
+        flags['file_reconciliation'] = True
+    return flags
+
+
 def response_limit(path, body, managed_checkpoint):
     # Match the existing userclient document cap only for authenticated checkpoint
     # status reads, whose nested immutable receipts exceed the generic 64 KiB cap.
@@ -590,7 +607,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if android_config or options.desktop_candidate else [])+(['--file-stream-relay'] if android_config or options.file_stream or options.browser_file_stream or options.checkpoint_file_io else []),
+        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if android_config or options.desktop_candidate else [])+file_transfer_control_plane_flags(options, android=android_config is not None),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -836,7 +853,7 @@ def main():
         if options.idle_wake:node_cfg['terminal_relay']=True
         if preview_mode:node_cfg['preview_relay']=True
         if android_config or options.desktop_candidate:node_cfg['desktop_relay']=True
-        if android_config or options.file_stream or options.browser_file_stream or options.checkpoint_file_io:node_cfg['file_stream_relay']=True
+        node_cfg.update(file_transfer_node_flags(options, android=android_config is not None))
         if options.runtime_install_policy and options.snapshot_publication:
             from linux_product_fixture import prepare_publication_backend
             node_cfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,None,work))
@@ -1882,11 +1899,15 @@ def main():
         result['error'] = str(error)
         raise
     finally:
+        from failure_cp_summary import capture_failure
+        capture_failure(result, sql, schema, created)
         terminal_cleanup_failures = []
         if network_config is not None and network_config.get('closed_gate') is not None:
             try:
-                from checkpoint_network_gate_artifacts import archive_released_marker
-                result['checkpoint_gate_released_artifact']=archive_released_marker(work,report)
+                from checkpoint_network_gate_artifacts import archive_gate_outcome
+                gate_progress=(result.get('linux_product_candidate') or {}).get('checkpoint_closed_gate') or {}
+                result['checkpoint_gate_released_artifact']=archive_gate_outcome(work,report,
+                    gate_attempted=gate_progress.get('attempted',False),passed=result.get('passed') is True)
             except BaseException:
                 terminal_cleanup_failures.append('released gate marker archive failed')
 

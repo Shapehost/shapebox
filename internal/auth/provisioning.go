@@ -1,0 +1,308 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+var ErrProvisionConflict = errors.New("provisioning request conflicts with current state")
+
+// ProvisionSpec contains only non-secret metadata. Passwords are separate,
+// one-shot inputs and must never enter durable request or audit records.
+type ProvisionSpec struct {
+	Email     string `json:"email,omitempty"`
+	Name      string `json:"name,omitempty"`
+	OwnerID   string `json:"owner_id,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
+	UserID    string `json:"user_id,omitempty"`
+	Role      string `json:"role,omitempty"`
+}
+type ProvisionReceipt struct {
+	ID        string    `json:"id"`
+	Action    string    `json:"action"`
+	UserID    string    `json:"user_id,omitempty"`
+	ProjectID string    `json:"project_id,omitempty"`
+	Role      string    `json:"role,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func provisionID(s string) bool {
+	b, e := hex.DecodeString(s)
+	return e == nil && len(b) == 16 && hex.EncodeToString(b) == s
+}
+func provisionRole(s string) bool {
+	return s == "owner" || s == "admin" || s == "operator" || s == "viewer"
+}
+func validProvision(action string, p ProvisionSpec) bool {
+	switch action {
+	case "user.create":
+		email, ok := emailAddress(p.Email)
+		return ok && email == p.Email && p.Name == "" && p.OwnerID == "" && p.ProjectID == "" && p.UserID == "" && p.Role == ""
+	case "project.create":
+		return len(p.Name) > 0 && len(p.Name) <= 256 && utf8.ValidString(p.Name) && strings.TrimSpace(p.Name) == p.Name && strings.IndexFunc(p.Name, unicode.IsControl) < 0 && provisionID(p.OwnerID) && p.Email == "" && p.ProjectID == "" && p.UserID == "" && p.Role == ""
+	case "member.set", "member.remove":
+		return provisionID(p.ProjectID) && provisionID(p.UserID) && p.Email == "" && p.Name == "" && p.OwnerID == "" && (action == "member.set" && provisionRole(p.Role) || action == "member.remove" && p.Role == "")
+	}
+	return false
+}
+
+// lockProvisionAdmin serializes admin mutations before locking the current user
+// and exact session, matching the user-before-session password/logout ordering.
+// Session validity is checked after waiting; authentication before the transaction
+// is not sufficient authority for a mutation or replay.
+func (s *Service) lockProvisionAdmin(ctx context.Context, tx *sql.Tx, token string) (string, error) {
+	hash, e := tokenHash("session", token)
+	if e != nil {
+		return "", ErrUnauthorized
+	}
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(4703805602101185880)`); e != nil {
+		return "", e
+	}
+	var user string
+	e = tx.QueryRowContext(ctx, `SELECT u.id FROM auth_users u JOIN auth_sessions s ON s.user_id=u.id WHERE s.token_hash=$1 AND u.platform_admin AND u.disabled_at IS NULL FOR UPDATE OF u`, hash).Scan(&user)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", ErrUnauthorized
+	}
+	if e != nil {
+		return "", e
+	}
+	var session string
+	e = tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE token_hash=$1 AND user_id=$2 FOR UPDATE`, hash, user).Scan(&session)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", ErrUnauthorized
+	}
+	if e != nil {
+		return "", e
+	}
+	var live bool
+	if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() FROM auth_sessions WHERE id=$1`, session).Scan(&live); e != nil {
+		return "", e
+	}
+	if !live {
+		return "", ErrUnauthorized
+	}
+	return user, nil
+}
+
+// Provision synchronously commits the change and its completed operation receipt.
+// Admin scopes cannot be project IDs, and no outbox event is created. User-create
+// is deliberately one-shot: any repeated key conflicts, even with the same secret.
+// Resolve ambiguous user-create replies through inventory; never reset/adopt users.
+func (s *Service) Provision(ctx context.Context, token, key, action string, p ProvisionSpec, password string) (ProvisionReceipt, error) {
+	var zero ProvisionReceipt
+	if !provisionID(key) || !validProvision(action, p) || (action == "user.create" && !validPassword(password)) || (action != "user.create" && password != "") {
+		return zero, ErrInvalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	principal, e := s.Authenticate(ctx, token)
+	if e != nil {
+		return zero, e
+	}
+	if !principal.User.PlatformAdmin {
+		return zero, ErrUnauthorized
+	}
+	var encoded string
+	if action == "user.create" {
+		encoded, e = s.hashPassword(ctx, password)
+		if e != nil {
+			return zero, e
+		}
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return zero, e
+	}
+	defer tx.Rollback()
+	actor, e := s.lockProvisionAdmin(ctx, tx, token)
+	if e != nil {
+		return zero, e
+	}
+	raw, _ := json.Marshal(p)
+	digest := sha256.Sum256(raw)
+	var prior, priorDigest []byte
+	e = tx.QueryRowContext(ctx, `SELECT observed_state,request_sha256 FROM operations WHERE project_id=$1 AND action=$2 AND idempotency_key=$3`, "admin:"+actor, "admin."+action, key).Scan(&prior, &priorDigest)
+	if e == nil {
+		if action == "user.create" || !bytes.Equal(priorDigest, digest[:]) {
+			return zero, ErrProvisionConflict
+		}
+		var receipt ProvisionReceipt
+		if e = json.Unmarshal(prior, &receipt); e != nil {
+			return zero, e
+		}
+		return receipt, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return zero, e
+	}
+	id, e := identifier()
+	if e != nil {
+		return zero, e
+	}
+	result := ProvisionReceipt{ID: id, Action: action, UserID: p.UserID, ProjectID: p.ProjectID, Role: p.Role}
+	switch action {
+	case "user.create":
+		result.UserID, e = identifier()
+		if e != nil {
+			return zero, e
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES($1,$2,$3,false) ON CONFLICT(email) DO NOTHING`, result.UserID, p.Email, encoded)
+		if err != nil {
+			return zero, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return zero, err
+		}
+		if n != 1 {
+			return zero, ErrProvisionConflict
+		}
+	case "project.create":
+		if e = enabledProvisionUser(ctx, tx, p.OwnerID); e != nil {
+			return zero, e
+		}
+		result.ProjectID, e = identifier()
+		if e != nil {
+			return zero, e
+		}
+		result.UserID = p.OwnerID
+		result.Role = "owner"
+		if _, e = tx.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES($1,$2)`, result.ProjectID, p.Name); e != nil {
+			return zero, e
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,'owner')`, result.ProjectID, p.OwnerID); e != nil {
+			return zero, e
+		}
+	default:
+		var project string
+		e = tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id=$1 FOR UPDATE`, p.ProjectID).Scan(&project)
+		if errors.Is(e, sql.ErrNoRows) {
+			return zero, ErrNotFound
+		}
+		if e != nil {
+			return zero, e
+		}
+		if action == "member.set" {
+			e = enabledProvisionUser(ctx, tx, p.UserID)
+		} else {
+			var existing string
+			e = tx.QueryRowContext(ctx, `SELECT id FROM auth_users WHERE id=$1 FOR SHARE`, p.UserID).Scan(&existing)
+			if errors.Is(e, sql.ErrNoRows) {
+				e = ErrNotFound
+			}
+		}
+		if e != nil {
+			return zero, e
+		}
+		// Refuse any mutation that leaves no enabled owner, including legacy-invalid
+		// projects. Adding an enabled owner repairs that state through this API.
+		if p.Role != "owner" {
+			var other bool
+			e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_memberships m JOIN auth_users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.role='owner' AND m.user_id<>$2 AND u.disabled_at IS NULL)`, p.ProjectID, p.UserID).Scan(&other)
+			if e != nil {
+				return zero, e
+			}
+			if !other {
+				return zero, ErrProvisionConflict
+			}
+		}
+		if action == "member.set" {
+			_, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, p.ProjectID, p.UserID, p.Role)
+		} else {
+			_, e = tx.ExecContext(ctx, `DELETE FROM project_memberships WHERE project_id=$1 AND user_id=$2`, p.ProjectID, p.UserID)
+		}
+		if e != nil {
+			return zero, e
+		}
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&result.CreatedAt); e != nil {
+		return zero, e
+	}
+	observed, _ := json.Marshal(result)
+	_, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,observed_state,status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'succeeded',$8)`, id, "admin:"+actor, "admin."+action, key, digest[:], string(raw), string(observed), result.CreatedAt)
+	if e != nil {
+		return zero, e
+	}
+	return result, tx.Commit()
+}
+func enabledProvisionUser(ctx context.Context, tx *sql.Tx, id string) error {
+	var found string
+	e := tx.QueryRowContext(ctx, `SELECT id FROM auth_users WHERE id=$1 AND disabled_at IS NULL FOR SHARE`, id).Scan(&found)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return e
+}
+
+type ProvisionEntry struct {
+	ID            string `json:"id"`
+	Email         string `json:"email,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Role          string `json:"role,omitempty"`
+	PlatformAdmin bool   `json:"platform_admin,omitempty"`
+	Disabled      bool   `json:"disabled,omitempty"`
+}
+type ProvisionInventory struct {
+	Entries   []ProvisionEntry `json:"entries"`
+	Truncated bool             `json:"truncated"`
+}
+
+// AdminInventory bounds results to 256 rows, reports truncation, and never reads
+// password hashes or session data. IDs allow independent normal-user login tests.
+func (s *Service) AdminInventory(ctx context.Context, token, kind, project string) (ProvisionInventory, error) {
+	result := ProvisionInventory{Entries: []ProvisionEntry{}}
+	if kind != "users" && kind != "projects" && kind != "members" || kind == "members" && !provisionID(project) || kind != "members" && project != "" {
+		return result, ErrInvalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return result, e
+	}
+	defer tx.Rollback()
+	if _, e = s.lockProvisionAdmin(ctx, tx, token); e != nil {
+		return result, e
+	}
+	query := `SELECT id,email,'','',platform_admin,disabled_at IS NOT NULL FROM auth_users ORDER BY id LIMIT 257`
+	var args []any
+	if kind == "projects" {
+		query = `SELECT id,'',name,'',false,false FROM projects ORDER BY id LIMIT 257`
+	}
+	if kind == "members" {
+		query = `SELECT u.id,u.email,'',m.role,u.platform_admin,u.disabled_at IS NOT NULL FROM project_memberships m JOIN auth_users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.id LIMIT 257`
+		args = []any{project}
+	}
+	rows, e := tx.QueryContext(ctx, query, args...)
+	if e != nil {
+		return result, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var entry ProvisionEntry
+		if e = rows.Scan(&entry.ID, &entry.Email, &entry.Name, &entry.Role, &entry.PlatformAdmin, &entry.Disabled); e != nil {
+			return result, e
+		}
+		if len(result.Entries) == 256 {
+			result.Truncated = true
+			break
+		}
+		result.Entries = append(result.Entries, entry)
+	}
+	if e = rows.Err(); e != nil {
+		return result, e
+	}
+	if e = rows.Close(); e != nil {
+		return result, e
+	}
+	return result, tx.Commit()
+}

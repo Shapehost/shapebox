@@ -1,0 +1,16 @@
+{
+  "source_commit": "b31c215c224fe2a5676b5e7bc57ac4010cd7fdd3",
+  "delivery_sha256": "83a1bd85cb70286d5efde81f25c5a5e9ac31365d4fbdecde5bf97a71f2640646",
+  "requested_cycles": 2,
+  "started_at": "2026-11-15T21:11:57.297217+00:00",
+  "first_nonzero_witness_sample": {
+    "version": 1,
+    "run_id": "5ad656aafa6c8b5a0960ae1d41f24a7a",
+    "max_sequence": 200000,
+    "sequence": 1,
+    "committed_at": "2026-11-15T21:15:26.775955444Z",
+    "observed_utc": "2026-11-15T21:15:26.856100+00:00",
+    "monotonic_ns": 33595630815103
+  },
+  "scope": "External witness committed traffic observed. Checkpoint continuity, closed-gate proof and final typed cleanup are not established by this intermediate observation."
+}

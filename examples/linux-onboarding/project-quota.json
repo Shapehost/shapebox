@@ -1,0 +1,7 @@
+{
+  "pool": "lab",
+  "machines": 1,
+  "vcpus": 2,
+  "memory_mib": 2560,
+  "disk_mib": 12288
+}

@@ -1,0 +1,102 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"bytes"
+	"crypto/tls"
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestProvisioningHTTPNormalLifecycleAndGuards(t *testing.T) {
+	db, ctx := httpDatabase(t)
+	s := auth.NewService(db)
+	token, _ := auth.GenerateToken()
+	if e := s.IssueBootstrap(ctx, token, time.Minute); e != nil {
+		t.Fatal(e)
+	}
+	admin, e := s.RedeemBootstrap(ctx, token, "admin@example.test", "administrator test password", "Initial")
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e := New(s, config.Config{Listen: "127.0.0.1:443", ExternalOrigin: "https://console.example.test", DatabaseURLFile: "/unused", TLSCertFile: "/unused", TLSKeyFile: "/unused"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := raw.(*Handler)
+	call := func(method, path string, body any, login auth.LoginResult, csrf, origin string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, "https://console.example.test"+path, bytes.NewReader(b))
+		r.TLS = &tls.ConnectionState{}
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.AddCookie(&http.Cookie{Name: h.cookie, Value: login.SessionToken})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	origin := "https://console.example.test"
+	body := map[string]any{"key": strings.Repeat("1", 32), "spec": map[string]string{"email": "ordinary@example.test"}, "password": "ordinary test password"}
+	for _, v := range []struct{ csrf, origin string }{{"", origin}, {admin.CSRFToken, "https://foreign.test"}} {
+		if w := call("POST", "/v1/admin/users", body, admin, v.csrf, v.origin); w.Code != 403 {
+			t.Fatal("guard", w.Code)
+		}
+	}
+	bad := map[string]any{"key": strings.Repeat("1", 32), "spec": map[string]any{"email": "ordinary@example.test", "platform_admin": true}, "password": "ordinary test password"}
+	if w := call("POST", "/v1/admin/users", bad, admin, admin.CSRFToken, origin); w.Code != 400 {
+		t.Fatal("admin injection", w.Code)
+	}
+	w := call("POST", "/v1/admin/users", body, admin, admin.CSRFToken, origin)
+	if w.Code != 200 {
+		t.Fatal("create", w.Code, w.Body.String())
+	}
+	var user auth.ProvisionReceipt
+	if e = json.Unmarshal(w.Body.Bytes(), &user); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(w.Body.String(), "password") {
+		t.Fatal("password response")
+	}
+	if w = call("POST", "/v1/admin/users", body, admin, admin.CSRFToken, origin); w.Code != 409 {
+		t.Fatal("one shot", w.Code)
+	}
+	ordinary, e := s.Login(ctx, "ordinary@example.test", "ordinary test password")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if w = call("GET", "/v1/admin/users", nil, ordinary, "", origin); w.Code != 401 {
+		t.Fatal("nonadmin inventory", w.Code)
+	}
+	pbody := map[string]any{"key": strings.Repeat("2", 32), "spec": map[string]string{"name": "Ordinary project", "owner_id": user.UserID}}
+	w = call("POST", "/v1/admin/projects", pbody, admin, admin.CSRFToken, origin)
+	if w.Code != 200 {
+		t.Fatal("project", w.Code, w.Body.String())
+	}
+	var project auth.ProvisionReceipt
+	json.Unmarshal(w.Body.Bytes(), &project)
+	w = call("GET", "/v1/projects", nil, ordinary, "", origin)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), project.ProjectID) || strings.Contains(w.Body.String(), "Initial") {
+		t.Fatal("project isolation", w.Code, w.Body.String())
+	}
+	path := "/v1/admin/projects/" + project.ProjectID + "/members/" + user.UserID
+	if w = call("POST", path, map[string]any{"key": strings.Repeat("3", 32), "spec": map[string]string{"role": "viewer"}}, admin, admin.CSRFToken, origin); w.Code != 409 {
+		t.Fatal("last owner", w.Code)
+	}
+	if w = call("GET", "/v1/admin/projects/"+project.ProjectID+"/members", nil, admin, "", origin); w.Code != 200 || !strings.Contains(w.Body.String(), user.UserID) {
+		t.Fatal("members inventory", w.Code)
+	}
+	if e = s.Logout(ctx, admin.SessionToken); e != nil {
+		t.Fatal(e)
+	}
+	if w = call("POST", "/v1/admin/projects", pbody, admin, admin.CSRFToken, origin); w.Code != 401 {
+		t.Fatal("revoked replay", w.Code)
+	}
+}
