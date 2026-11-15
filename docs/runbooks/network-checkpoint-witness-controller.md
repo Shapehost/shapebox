@@ -97,6 +97,7 @@ python3 scripts/lab/checkpoint_network_two_cycle_launcher.py \
   --lab-vm-uuid 7d884427-4524-4109-a73b-fc847229a72d \
   --bundle /opt/agents-cloud-lab/NEW_NETWORK_SOURCE_BUNDLE \
   --source-manifest-sha256 VERIFIED_MANIFEST_SHA256 \
+  --source-commit VERIFIED_SOURCE_COMMIT \
   --candidate /var/lib/agents-cloud/linux-images/NEW_NETWORK_CANDIDATE \
   --network-config /opt/agents-cloud-lab/PRIVATE_NETWORK_CONFIG.json \
   --snapshot-initrd /opt/agents-cloud-lab/snapshot-bin/guest-initramfs-v2.cpio \
