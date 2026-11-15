@@ -5,9 +5,10 @@ import hmac
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock, patch
 import unittest
 
-from checkpoint_network_fixture import canonical, payload, private_secret, validate_progress, validate_network_restore, uploaded_record
+from checkpoint_network_fixture import canonical, payload, private_secret, validate_progress, validate_network_restore, uploaded_record, NetworkCheckpointCycles
 
 
 class NetworkFixtureTests(unittest.TestCase):
@@ -83,6 +84,21 @@ class NetworkFixtureTests(unittest.TestCase):
                      [admission, dict(committed, receipt={})], [committed]*5):
             with self.assertRaises(RuntimeError): uploaded_record('file-upload', encode(rows))
         self.assertEqual(uploaded_record('file-put', encode([dict(id='a'*32,status='completed')]))['status'], 'completed')
+
+    def test_initial_sequence_zero_waits_for_same_client_ack(self):
+        cycle = NetworkCheckpointCycles.__new__(NetworkCheckpointCycles)
+        cycle.control, cycle.run_id, cycle.endpoint = '/run/network-fixture', 'a'*32, 'http://8.8.8.8'
+        cycle.previous = None
+        initial = dict(version=1, run_id=cycle.run_id, endpoint=cycle.endpoint+'/v1/exchange', sequence=0,
+                       local_contract_only=False, different_filesystems=True)
+        raw = json.dumps(initial)
+        cycle.execute = Mock(side_effect=['ready', '', str(len(raw)), raw])
+        self.assertIsNone(cycle.observe())
+        self.assertEqual(cycle.execute.call_count, 4)
+        cycle.observe = Mock(side_effect=[None, dict(sequence=1)])
+        cycle.execute = Mock()
+        self.assertEqual(cycle.advancing(), dict(sequence=1))
+        cycle.execute.assert_called_once_with(['/bin/sleep', '1'])
 
     def test_private_credential_refuses_public_file_or_symlink(self):
         with tempfile.TemporaryDirectory() as d:

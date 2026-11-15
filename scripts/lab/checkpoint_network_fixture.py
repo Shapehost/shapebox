@@ -193,6 +193,11 @@ class NetworkCheckpointCycles:
     def observe(self):
         # Atomic client publication is copied once so chunked authenticated exec
         # cannot combine two generations of a >16KiB progress JSON document.
+        if self.previous is None:
+            status = self.execute(['/bin/sh', '-c', 'if test -s ' + shlex.quote(self.control + '/progress.json') + '; then printf ready; else printf waiting; fi'])
+            check(status in ('ready', 'waiting'), 'Invalid initial network progress probe')
+            if status == 'waiting':
+                return None
         snap = self.control + '/observation.json'
         self.execute(['/bin/cp', '--', self.control + '/progress.json', snap])
         size = int(self.execute(['/usr/bin/stat', '-c', '%s', snap]).strip())
@@ -200,6 +205,14 @@ class NetworkCheckpointCycles:
         raw = ''.join(self.execute(['/usr/bin/dd', 'if=' + snap, 'bs=14000', 'skip=' + str(i),
                                    'count=1', 'status=none']) for i in range((size + 13999) // 14000))
         p = json.loads(raw)
+        # The client publishes a bound sequence-zero state before its first HTTP
+        # attempt. Let that same process reconnect within the startup budget.
+        if self.previous is None and p.get('sequence') == 0:
+            check(p.get('version') == 1 and p.get('run_id') == self.run_id and
+                  p.get('endpoint') == self.endpoint + '/v1/exchange' and p.get('receipt') is None and
+                  p.get('local_contract_only') is False and p.get('different_filesystems') is True,
+                  'Invalid initial network client scope')
+            return None
         receipt = validate_progress(p, run_id=self.run_id, endpoint=self.endpoint, secret=self.secret)
         pid = p.get('pid')
         check(type(pid) is int and pid > 1, 'Invalid network process identity')
@@ -236,7 +249,7 @@ class NetworkCheckpointCycles:
         deadline = time.monotonic() + 60
         while True:
             observed = self.observe()
-            if baseline is None or observed['sequence'] > baseline['sequence']:
+            if observed is not None and (baseline is None or observed['sequence'] > baseline['sequence']):
                 return observed
             check(time.monotonic() < deadline, 'Network workload stopped advancing')
             self.execute(['/bin/sleep', '1'])
