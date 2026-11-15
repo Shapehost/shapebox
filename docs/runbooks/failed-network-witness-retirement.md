@@ -1,0 +1,156 @@
+# Retire a consumed failed witness run without resetting it
+
+Status: **local procedure prepared; not executed**. Root owns endpoint/lab actions.
+This procedure is specific to failed run `5ad656aafa6c8b5a0960ae1d41f24a7a`, consumed
+by `service-split-e604b665fb5a`, with at least141 exchanges reported. The original
+report SHA256 is `a8f0a4adb5462b062096cc59b7f13b3ae1c254287370d931dbbe1fcfddc19bc0`.
+It remains a failed run regardless of later forwarding recovery or archival.
+
+The completed-run rotation driver deliberately requires successful2/100 cycles
+and typed completed cleanup. Do **not** invoke it with fabricated `passed`,
+`completed`, terminal-client or cleanup fields. Do not use the zero-sequence
+transition on a consumed journal. This failure-retirement procedure is a separate
+operator sequence; it does not relax either existing driver's evidence checks.
+
+## 1. Bind terminal-client proof before touching the endpoint
+
+Root assembles a new sanitized failure-retirement receipt bound to the original
+report hash/run ID, actual lab VM UUID/boot, source/binary pins, machine/start
+operation IDs, owned process identities and observation timestamps. Retain the
+original unmodified report alongside this separate receipt.
+
+Require controller/QGA terminal exit evidence and fresh read-only absence of the
+exact old VMM/client owner: process PID plus start identity, associated runtime
+cgroup membership, helper/node service PIDs and owned namespace/runtime state.
+A quiet witness counter, elapsed timeout, PID absence without owner binding, or
+`passed=false` alone is insufficient. A guest client is terminal only when its
+exact containing VMM/process lineage is proven terminated, not merely disconnected.
+Any retained checkpoint that could revive that lineage must remain quarantined
+and unavailable for restart; mark the old witness identity permanently retired.
+Do not resume the old client or snapshot against either old or fresh endpoint.
+
+The successful b25 forwarding rollback and read-only drained-workspace proof are
+supporting evidence, not a substitute for this terminal-client proof or a claim
+that full fixture cleanup/CP hold release succeeded. Wait for root's separately
+owned lab archive/cleanup to release fixed installation paths and resources before
+admitting the next workload. Endpoint archival can be prepared while lab cleanup
+is pending, but new client launch cannot.
+
+## 2. Verify the exact endpoint and preserve a private intent
+
+Resolve the existing `agents-cloud-network-test` alias/config and verify host
+identity without changing SSH trust. Check the exact provider server/project and
+`/etc/machine-id` against the existing protected deployment receipt. Preserve
+unrelated provider resources and firewall rules; no provider changes are required.
+
+Acquire the existing exclusive root transition lock
+`/run/lock/ac-net-fixture-transition.lock`; refuse a concurrent transition or
+unfinished previous intent. Verify the exact unit
+`agents-cloud-network-endpoint.service`, service UID/GID `ac-net-fixture`, unit
+file/drop-ins, current PID/executable identity/hash and full expected bounded
+configuration. Read the unit privately with a16KiB bound; do not print arbitrary
+unit environment or process environment. Retain a private copy and its hash.
+
+Bind current run `5ad656aafa6c8b5a0960ae1d41f24a7a`, payload32768 and cap200000.
+Resolve the deployed pinned binary path from the protected prior package; do not
+substitute a new executable during retirement. The current transition code uses
+`/var/lib/ac-net-fixture/state` and run-scoped credentials below
+`/etc/agents-cloud-network-witness/runs/`; verify the actual unit matches before
+using those paths. Historical `/etc/ac-net-fixture/credential` is not sufficient
+proof of the currently selected credential.
+
+Require canonical no-symlink state/credential paths, expected owners/modes,
+single-link regular files and no unexpected state-directory entries. The fixed
+state directory must contain only `owner.lock` and `state.json`; a `state.next`,
+unknown entry or partial transaction blocks this procedure for explicit review.
+Use bounded journal reads (at most4096bytes for the existing rotation reader),
+strict unique JSON fields and the existing authenticated_journal contract with
+the original private credential. Verify deterministic payload/response hashes
+for the recorded sequence independently, plus run/config/lock device/inode binding.
+Reject a malformed or oversized journal; do not silently raise limits or repair it.
+
+Record a fresh exact committed sequence, which must be at least141 and at most
+200000. Sample privately at most three times over at most10seconds and64KiB total
+output. Stability supports quiescence but never replaces step1. No HTTP exchange,
+health request that consumes sequence, test client, or nonce request is allowed.
+
+Create an exclusive root-owned0700 intent directory on the same filesystem as
+state, for example:
+`/var/lib/agents-cloud-endpoint-transitions/failed-5ad656aafa6c8b5a0960ae1d41f24a7a`.
+Refuse an existing path; it represents an interrupted or prior operation that must
+be reconciled, never overwritten. Write/fsync private0600 intent metadata binding
+terminal evidence, endpoint identity, old unit/binary/state hashes and exact file
+identities. Keep credential bytes and any credential digest exclusively private.
+No new run ID or credential is created yet.
+
+## 3. Stop once, archive atomically, verify preservation
+
+Stop only the verified owned endpoint service once. Require inactive status,
+MainPID0, no remaining process in its service cgroup and no expected listener.
+Re-read the original credential and bounded state after stop, revalidate HMAC,
+lock identity, sequence and unit/binary pins. If state changed since the final
+terminal baseline, retain it and investigate; do not archive a guessed snapshot.
+Record/fsync the stopped phase before any rename.
+
+Rename the **entire** verified state directory to `intent/old-state` on the same
+filesystem, preserving `owner.lock` inode/device and authenticated journal bytes.
+A copy-and-delete would break the journal's lock identity and is not equivalent.
+Fsync both parent directories. Do not truncate, rewrite, unlink or reseed the old
+journal. Keep its original internal service ownership/modes inside the root-private
+archive, preventing normal service traversal.
+
+Copy the exact original credential into an exclusive private archive file with
+root-only access, using protected descriptors and bounded65byte read. Compare its
+bytes privately, fsync file/directory, and retain the original run-scoped credential
+at its protected path as well. Do not print it, send it in a command argument or
+environment variable, commit it, or put its digest in the sanitized receipt.
+Retain old unit/config, source/binary pins and transition records privately.
+
+Verify archived directory/lock identities and journal hash/sequence/HMAC against
+the stopped baseline, using the retained original credential without starting the
+old server. Publish/fsync the private `archived` phase only after every check.
+Any mismatch/interruption leaves the endpoint stopped and all artifacts retained;
+there is no automatic rollback, restart, deletion or retry with another identity.
+
+## 4. Create a fresh identity only after archive confirmation
+
+Only after the durable archived phase is verified, generate a new random128-bit
+run ID and independent256-bit HMAC credential through the protected local secret
+mechanism. Both must differ from the old identity; refuse preexisting destination
+paths. Deliver the credential via protected files, never logs/arguments/chat.
+Retain a private operator copy and preserve the old one separately.
+
+Prepare a new service-owned0700 empty state directory at the verified active
+state path and a new exclusive0600 run-scoped credential. Fsync inputs. Produce a
+new unit from the pinned old unit changing only the run ID/credential path; keep
+the same executable, listener, payload32768, cap200000, resource bounds and service
+identity. Pin/review the exact unit diff before applying it. Persist configured
+phase, atomically replace only the owned unit, daemon-reload and start once.
+
+Observe startup for at most20seconds without issuing a client exchange. Verify
+current service executable/hash/UID, exact new unit identity, new run ID and
+sequence0 with the new credential, plus expected empty initial payload hashes and
+zero commit timestamp. Reverify the old private archive is unchanged. Failures
+remain private and retained, with no automatic old-run restart or new identity.
+
+## 5. Safe receipts and next acceptance
+
+The sanitized receipt contains only old/new run IDs, source/binary/unit/journal
+hashes, bounded sequence/counts, terminal-evidence hashes, service-state booleans,
+archive identity-preserved booleans and timestamps. Exclude original/new keys,
+credential hashes/contents, DSNs, environment, raw unit bodies, request headers,
+MAC-bearing raw journals and access-bearing URLs. `archived=true` means preserved
+failure evidence, not accepted workload or completed cleanup.
+
+The fresh two-cycle launch uses a newly reviewed source bundle including the
+receipt wire fix and required Python dependencies, exact binary/candidate pins,
+freshly released lab resources, and this new run/credential. Preserve2cycle
+success evidence independently. Only after actual2cycle acceptance and terminal
+proof may the separately reviewed completed-run rotation prepare a **different**
+fresh run/credential for100cycles. Never reuse a consumed witness identity for a
+new client, including after failed or successful tests.
+
+Source review for this procedure covered network_endpoint_rotation.py,
+network_endpoint_transition.py, checkpoint_network_terminal.py and the actual Go
+journal schema/MAC/ownership guards. No endpoint action, credential generation,
+new run allocation, SSH command or provider request occurred in preparing it.

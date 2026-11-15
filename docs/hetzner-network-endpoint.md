@@ -46,6 +46,8 @@ ssh agents-cloud-network-test 'systemctl is-active agents-cloud-network-endpoint
 ssh agents-cloud-network-test 'systemctl show agents-cloud-network-endpoint.service -p User -p MemoryMax -p CPUQuotaPerSecUSec -p TasksMax'
 ```
 
+For a consumed **failed** run, use the separate [failed-witness retirement procedure](runbooks/failed-network-witness-retirement.md). It requires exact terminal-client proof and private archive preservation before any fresh identity; do not fabricate successful acceptance for the completed-run driver. The procedure is prepared locally, not executed.
+
 The server supports one configured run at a time. Before another fresh client starts, stop the service, archive the exact owned completed journal beneath `/var/lib/ac-net-fixture/archive/`, create a new owner-only state directory, rotate the credential through protected files, set a new run ID in the unit and restart. Never reset a journal under an active or uncertain client, and do not silently reuse an old run after a client process restart.
 
 At the end of lab use, first retain sanitized results. Verify the exact server ID, name, labels and project against the protected creation receipt; then delete only server `176202380` through the project-scoped API or console. Confirm it is absent, and confirm Primary IPv4 `162814919` was automatically deleted. Delete the exact owned unattached firewall `12065988`; never bulk-delete project resources. Remove the dedicated SSH alias/public host-key file and protected local fixture credential after final verification. Record provider deletion receipts; a successful request alone is not proof that billing resources are gone.
