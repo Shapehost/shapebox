@@ -587,3 +587,12 @@ vet/vmctl build passed. Resource calculations preserve subject+peer+qualificatio
 and two-store overlap; no quotas or lab dimensions changed. Historical checkpoint
 collection/exec-retirement merge, actual cold qualification and typed Android
 managed two/100-cycle controller wiring remain required before runtime credit.
+
+Android managed prerequisites follow-up: final `08e7d06` resolves the actual owned
+qualification-lane boot seam without enabling tenant NICs, and pins the existing
+static BusyBox required by production probes. A new immutable11-file candidate is
+required; the original10-file cold candidate is preserved. Separate review was
+clean; all three selected Linux root Android boot tests passed without skips,
+including production lane derivation. Nine Python contracts passed. Actual cold
+acceptance, retention dependency integration and managed Android two/100 cycles
+remain open; no VM/quota resize has occurred.

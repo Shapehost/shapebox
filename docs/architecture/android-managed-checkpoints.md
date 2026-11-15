@@ -94,3 +94,17 @@ of all lineage/resource obligations. Run exactly two cycles first, then a separa
 exact100-cycle gate. Product scheduling/UI readiness, APK/native compatibility,
 scrcpy viewing and forked Android identifiers remain M6 work; this increment closes
 none of those acceptance gates.
+
+## Validation
+
+Final source `08e7d062cb55151970fde77332912414656aa40f` received separate review
+with no blockers after resolving the production qualification-lane and BusyBox
+prerequisites. All three selected Android Go tests passed in isolated Linux root,
+including the real `laneWorkspace` derivation and forged/serialized-lane refusals;
+there were no skips. Existing containers were preserved and the owned test removed.
+Earlier complete native hostruntime/runtimeprofile race suites passed27.017/1.307s;
+affected native Android tests passed1.496s. Nine Python resource/binding/candidate
+contracts passed, along with shell syntax, Python compilation and Linux build/vet.
+[Receipts and read-only observations](../reports/evidence/android-managed-contract/index.json)
+retain exact source/binary identities. These tests create no Android VM, perform
+no qualification network probes and grant no actual managed-restore credit.
