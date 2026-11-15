@@ -598,3 +598,5 @@ acceptance, retention dependency integration and managed Android two/100 cycles
 remain open; no VM/quota resize has occurred.
 
 2026-11-15: Added the [offline Android RAM/durable counter APK fixture](architecture/android-counter-fixture.md): process-owned RAM/canary, exclusive restart refusal, bounded fsynced state and independent `AC_RAM_V1` observation contract. Offline JVM/signature/permission checks and three Python contract tests passed; no app installation or Android runtime acceptance. The new immutable BusyBox-equipped candidate `candidate-ZPpoAmkl` has eleven manifest files verified and remains unqualified. M0-10 and managed Android two/100 cycles remain open; frozen Linux/network runs are unchanged.
+
+2026-11-15: Added the product-runtime Android counter collector and ordered warm-cycle strategy. Exactly one target Activity RAM marker is bracketed around private durable state, with independent PID/start ticks/boot checks and typed readiness before/after. Eight focused collector/contract tests pass. No app/container launch or reset is performed; actual Android output compatibility, managed admission and two/100-cycle evidence remain pending.
