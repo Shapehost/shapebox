@@ -73,3 +73,14 @@ to fit the Linux budget. The adapter reports the projection but changes no quota
 Android app RAM counters, Binder activity, ADB reconnect, clocks, settled display,
 fork identity, representative APKs and scrcpy remain subsequent gates. M0-10/M6
 remain open until their actual acceptance is complete.
+
+## Adapter validation
+
+Final source `61cc98e` received separate review with no blockers. Native Python
+six-test suite passed in0.003 seconds; the same six contracts passed in an isolated
+Linux container in0.002 seconds. Existing containers were preserved and the owned
+test container removed. Tests cover exact manifests, foreign readiness bindings,
+cold-incarnation/container requirements, inode-preserving movement, typed transient
+errors, whole-frame deadline exhaustion and acknowledgement versus actual VMM exit.
+Python compilation and diff checks passed. [Result and log](../reports/evidence/android-cold-adapter/index.json)
+are adapter contracts only; no guest or container was started by these tests.

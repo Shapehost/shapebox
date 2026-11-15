@@ -573,3 +573,8 @@ without launching the historical second container. Source tests are separate fro
 actual execution. Managed Android two/100 cycles require an explicitly reviewed
 48.1875GiB minimum checkpoint projection plus other obligations; no quota was
 changed and full M0-10/M6 remain open.
+
+Android adapter follow-up: final `61cc98e` received clean separate source review;
+six native and six isolated Linux adapter contracts passed. Final receipts are
+linked from the runbook. Actual startup/cold reopen remains unexecuted; build,
+source validation and runtime qualification are still distinct gates.
