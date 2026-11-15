@@ -104,7 +104,7 @@ func (r Result) ValidFor(q Request, operation string) bool {
 	case "list":
 		return r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "install":
-		return len(r.Packages) == 0 && r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256 && r.Package == "" && r.Activity == ""
+		return len(r.Packages) == 0 && r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256 && ValidPackage(r.Package) && r.Activity == ""
 	case "launch":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && ValidActivity(r.Activity, q.Package)
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,7 +79,15 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			return result, e
 		}
 		defer engine.Close(context.Background())
+		installedPackage := ""
 		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
+			packageName, e := androidops.APKPackage(apk, q.Upload.Descriptor.Size)
+			if e != nil {
+				return e
+			}
+			if _, e = apk.Seek(0, 0); e != nil {
+				return e
+			}
 			// Recheck the fixed container immediately before consuming the sealed file.
 			if _, e := b.container(ctx, p, observation); e != nil {
 				return e
@@ -94,12 +103,17 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			if strings.TrimSpace(out.String()) != "Success" {
 				return errAndroid
 			}
+			if e := verifyInstalledAndroidAPK(ctx, b.run, binding.ContainerID, packageName, q.Upload.Descriptor.ContentSHA256); e != nil {
+				return e
+			}
+			installedPackage = packageName
 			return nil
 		})
 		if err != nil {
 			return result, err
 		}
 		result.InstalledSHA256 = q.Upload.Descriptor.ContentSHA256
+		result.Package = installedPackage
 	default:
 		return result, errAndroid
 	}
@@ -139,4 +153,40 @@ func (o *androidActionOutput) Write(p []byte) (int, error) {
 		return 0, errAndroid
 	}
 	return o.Buffer.Write(p)
+}
+
+// verifyInstalledAndroidAPK checks the installed base APK and repeats package
+// resolution after hashing. Paths originate in package manager, never the user,
+// and must describe exactly this package's base APK (no splits or traversal).
+func verifyInstalledAndroidAPK(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), container, packageName, expected string) error {
+	if !androidDigest.MatchString(container) || !androidops.ValidPackage(packageName) || !androidDigest.MatchString(expected) {
+		return errAndroid
+	}
+	resolve := func() (string, error) {
+		raw, e := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/pm", "path", "--user", "0", packageName)
+		if e != nil || len(raw) > 4096 {
+			return "", errAndroid
+		}
+		path := strings.TrimSpace(string(raw))
+		expression := regexp.MustCompile(`^package:(/data/app/(?:~~[A-Za-z0-9_=-]+/)?` + regexp.QuoteMeta(packageName) + `-[A-Za-z0-9_=-]+/base\.apk)$`)
+		match := expression.FindStringSubmatch(path)
+		if len(match) != 2 {
+			return "", errAndroid
+		}
+		return match[1], nil
+	}
+	path, e := resolve()
+	if e != nil {
+		return e
+	}
+	raw, e := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/toybox", "sha256sum", path)
+	fields := strings.Fields(string(raw))
+	if e != nil || len(raw) > 8192 || len(fields) != 2 || fields[0] != expected || fields[1] != path {
+		return errAndroid
+	}
+	after, e := resolve()
+	if e != nil || after != path {
+		return errAndroid
+	}
+	return nil
 }
