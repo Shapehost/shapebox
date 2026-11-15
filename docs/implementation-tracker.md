@@ -581,3 +581,6 @@ The `a0c6b50` source bundle and seven binaries are staged, and its network-rebin
 candidate built with verified hashes but remains unqualified. Two-cycle closed-gate
 acceptance, separate 100-cycle network reliability and broader milestone gates
 remain open; the frozen disk-only run is independent.
+### Current cleanup scheduling fix — in progress
+
+[Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests passed; final PostgreSQL validation and review remain pending.

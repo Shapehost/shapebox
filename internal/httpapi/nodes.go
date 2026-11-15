@@ -68,6 +68,25 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Path == "/v1/nodes/commands/lifecycle-priority" {
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		var input struct {
+			After string `json:"after"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		ids, e := h.machines.LifecyclePriority(r.Context(), r.TLS.PeerCertificates[0], input.After)
+		if e != nil {
+			machineError(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"operation_ids": ids})
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")
