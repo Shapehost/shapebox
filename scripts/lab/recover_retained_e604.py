@@ -67,8 +67,8 @@ def inventory(path):
                 p=Path(root)/name;out[str(p.relative_to(path))]=record(p)
     return out
 
-def private_json(path):
-    r=record(path);require(r['kind']=='file' and r['uid']==0 and r['mode']==0o600 and r['size']<=1<<20,'Unprotected recovery input')
+def private_json(path,owner_uid=0):
+    r=record(path);require(r['kind']=='file' and r['uid']==owner_uid and r['mode']==0o600 and r['size']<=1<<20,'Unprotected recovery input')
     return json.loads(path.read_bytes())
 
 def write_new(path,value):
@@ -146,7 +146,7 @@ def verified_source(boot_id,plan_file_sha):
 
 def link_record(path):
     no_symlink_parents(path.parent);s=path.lstat();require(stat.S_ISLNK(s.st_mode) and s.st_uid==0,'Unexpected enablement link')
-    target=os.readlink(path);require(target=='/etc/systemd/system/'+path.name,'Foreign enablement target')
+    target=os.readlink(path);require(target=='/etc/systemd/system/'+path.name.removesuffix('.enable-link'),'Foreign enablement target')
     return {'.':dict(kind='symlink',device=s.st_dev,inode=s.st_ino,uid=s.st_uid,gid=s.st_gid,mode=stat.S_IMODE(s.st_mode),target=target)}
 
 def allowed_links():return tuple(('/etc/systemd/system/multi-user.target.wants/'+u,ANCHORS[0]+'/'+u+'.enable-link') for u in UNITS[:2])
@@ -184,25 +184,25 @@ def validate_manifest(value):
     require(set(value)=={'version','run_id','boot_id','plan_file_sha256','plan_sha256','forwarding_baseline','entries','preserved','account','scope'} and value['version']==1 and value['run_id']==RUN,'Invalid recovery manifest')
     pairs=[(e['source'],e['target']) for e in value['entries']];required=set(FIXED);allowed=required|set(allowed_links())
     require(required<=set(pairs)<=allowed and len(pairs)==len(set(pairs)),'Recovery path allowlist differs')
-    require({e['source'] for e in value['entries'] if e['link']}<={s for s,t in allowed_links()},'Unexpected link entry')
+    require(all(type(e['link']) is bool and e['link']==(e['source'] in {s for s,t in allowed_links()}) for e in value['entries']),'Unexpected link entry')
     require(set(value['preserved'])=={WORK+'/apply-plan.json',WORK+'/forwarding-fixture-original.json',REPORT+'/result.json',RUNTIME+'/profile.json'},'Preservation inventory differs')
     require(all(re.fullmatch('[0-9a-f]{64}',value[k]) for k in ('plan_file_sha256','plan_sha256')),'Invalid manifest pin')
 
-def apply_archives(value,manifest_sha,*,rename=rename_no_replace,guard=None):
+def apply_archives(value,manifest_sha,*,rename=rename_no_replace,guard=None,owner_uid=0):
     """Resumes only entries with a prior manifest-bound intent and identical inode tree."""
     validate_manifest(value)
     if guard:guard()
     for anchor in ANCHORS:
         path=Path(anchor);no_symlink_parents(path)
         if not path.exists():path.mkdir(mode=0o700);write_new(path/'owner.json',{'run_id':RUN,'manifest_sha256':manifest_sha})
-        info=path.lstat();require(stat.S_ISDIR(info.st_mode) and info.st_uid==0 and stat.S_IMODE(info.st_mode)==0o700,'Unsafe archive anchor')
-        require(private_json(path/'owner.json')=={'run_id':RUN,'manifest_sha256':manifest_sha},'Foreign archive anchor')
+        info=path.lstat();require(stat.S_ISDIR(info.st_mode) and info.st_uid==owner_uid and stat.S_IMODE(info.st_mode)==0o700,'Unsafe archive anchor')
+        require(private_json(path/'owner.json',owner_uid)=={'run_id':RUN,'manifest_sha256':manifest_sha},'Foreign archive anchor')
     journal=Path(ANCHORS[3])
     for index,entry in enumerate(value['entries']):
         if guard:guard()
         source,target=Path(entry['source']),Path(entry['target']);intent=journal/('move-%02d-intent.json'%index);done=journal/('move-%02d-done.json'%index)
         binding=dict(manifest_sha256=manifest_sha,source=str(source),target=str(target),inventory_sha256=sha(canonical(entry['inventory'])))
-        if intent.exists():require(private_json(intent)==binding,'Archive intent differs')
+        if intent.exists():require(private_json(intent,owner_uid)==binding,'Archive intent differs')
         else:
             require(source.exists() or source.is_symlink(),'Unrecorded missing source')
             require(not target.exists() and not target.is_symlink(),'Unrecorded archive target')
@@ -214,7 +214,7 @@ def apply_archives(value,manifest_sha,*,rename=rename_no_replace,guard=None):
             require(source.lstat().st_dev==target.parent.stat().st_dev,'Cross-device archive refused')
             rename(source,target)
         require(snapshot(target,entry['link'])==entry['inventory'],'Archived inode tree differs')
-        if done.exists():require(private_json(done)==binding,'Archive completion differs')
+        if done.exists():require(private_json(done,owner_uid)==binding,'Archive completion differs')
         else:write_new(done,binding)
     return journal
 
@@ -247,7 +247,7 @@ def apply(value,manifest_sha):
         except KeyError:continue
         raise RuntimeError('Lab account remains')
     guard()
-    result={'version':1,'run_id':RUN,'manifest_sha256':manifest_sha,'installation_archived':True,'account_removed':True,'schema_preserved':True,'work_report_runtime_preserved':True,'original_run_passed':False,'runtime_acceptance':False}
+    result={'version':1,'run_id':RUN,'manifest_sha256':manifest_sha,'installation_archived':True,'account_removed':True,'schema_actions':'none','work_report_runtime_preserved':True,'original_run_passed':False,'runtime_acceptance':False}
     target=journal/'complete.json'
     if target.exists():require(private_json(target)==result,'Recovery receipt differs')
     else:write_new(target,result)
