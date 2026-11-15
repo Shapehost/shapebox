@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"golang.org/x/sys/unix"
 	"io"
 	"os"
 	"os/exec"
@@ -98,39 +100,42 @@ func (localRunner) VerifyStorage() error {
 	if e != nil || len(raw) > 65536 {
 		return ErrUnconfirmed
 	}
-	data, root := false, false
-	for _, line := range strings.Split(string(raw), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 10 {
-			continue
-		}
-		sep := -1
-		for i, v := range f {
-			if v == "-" {
-				sep = i
-				break
-			}
-		}
-		if sep < 6 || len(f) < sep+4 {
-			return ErrUnconfirmed
-		}
-		if f[4] == "/data" {
-			if data || f[3] != "/" || f[sep+1] != "ext4" || f[sep+2] != "/dev/vdb" {
-				return ErrUnconfirmed
-			}
-			data = true
-		}
-		if f[4] == "/" {
-			if root || f[3] != "/" || f[sep+1] != "ext4" || f[sep+2] != "/dev/vda" {
-				return ErrUnconfirmed
-			}
-			root = true
-		}
-	}
-	if !data || !root {
+	root, e := os.Stat("/")
+	if e != nil {
 		return ErrUnconfirmed
 	}
-	return nil
+	rootDevice := uint64(root.Sys().(*syscall.Stat_t).Dev)
+	if rootDevice == device {
+		return ErrUnconfirmed
+	}
+	rootID, e := blockDeviceIdentity("/dev/vda", rootDevice)
+	if e != nil {
+		return e
+	}
+	dataID, e := blockDeviceIdentity("/dev/vdb", device)
+	if e != nil {
+		return e
+	}
+	return verifyMountIdentity(raw, rootID, dataID)
+}
+
+// O_PATH inspects the node without opening the block device for I/O. A source
+// name such as /dev/root is never itself proof of the mounted device identity.
+func blockDeviceIdentity(path string, mountedDevice uint64) (string, error) {
+	resolved, e := filepath.EvalSymlinks(path)
+	if e != nil || resolved != path {
+		return "", ErrUnconfirmed
+	}
+	fd, e := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return "", ErrUnconfirmed
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFBLK || st.Uid != 0 || st.Rdev != mountedDevice {
+		return "", ErrUnconfirmed
+	}
+	return fmt.Sprintf("%d:%d", unix.Major(st.Rdev), unix.Minor(st.Rdev)), nil
 }
 
 // Run is a bounded guest-only startup. It refuses to run outside the fixed
