@@ -58,3 +58,92 @@ def prepare(fixture,config):
     fixture.profile=bind_profile(fixture.profile,kernel_path=config['kernel'],kernel_sha256=KERNEL_SHA,root_path=str(candidate/'root.ext4'),root_sha256=rows['root.ext4'],data_path=str(candidate/'data.ext4'),data_sha256=rows['data.ext4'],guest_profile_sha256=rows['android-profile.json'])
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return dict(directory=str(candidate),manifest_sha256=hashlib.sha256((candidate/'SHA256SUMS').read_bytes()).hexdigest(),root_sha256=rows['root.ext4'],data_sha256=rows['data.ext4'],shape=r['shape'],shape_sha256=r['shape_sha256'],android_api_resources=r,resource_observation=observed)
+
+BROWSER_CHECKS=frozenset(('ordinary_session','describe_v2','upload_committed','installed_package_hash','package_list','package_launch','native_frame','native_png','tap_swipe_home_back','viewer_control_denied','cross_project_denied','foreign_session_denied','revocation_invalidates_export','console_clean'))
+
+
+def validate_browser_receipt(value,*,token,project,machine,apk_sha256):
+    expected={'receipt_id','project_id','machine_id','checks','operation_ids','transfer_id','package','installed_sha256','binding','screenshot'}
+    if not isinstance(value,dict) or set(value)!=expected:raise ValueError('Unexpected Android browser receipt')
+    if value['receipt_id']!=token or value['project_id']!=project or value['machine_id']!=machine:raise ValueError('Foreign Android browser receipt')
+    checks=value['checks']
+    if not isinstance(checks,dict) or set(checks)!=BROWSER_CHECKS or not all(v is True for v in checks.values()):raise ValueError('Incomplete Android browser checks')
+    ids=value['operation_ids']
+    if not isinstance(ids,dict) or set(ids)!={'describe','install','list','launch'} or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{32}',v) for v in ids.values()) or len(set(ids.values()))!=4:raise ValueError('Invalid Android operation identities')
+    if not isinstance(value['transfer_id'],str) or not re.fullmatch('[0-9a-f]{32}',value['transfer_id']):raise ValueError('Invalid upload identity')
+    if value['installed_sha256']!=apk_sha256 or not isinstance(value['package'],str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+',value['package']) or len(value['package'])>255:raise ValueError('Installed package proof missing')
+    b=value['binding']
+    if not isinstance(b,dict) or set(b)!={'version','guest_boot_id','agent_epoch','profile_sha256','container_id','container_epoch'} or b['version']!=2:raise ValueError('Missing v2 binding')
+    patterns={'guest_boot_id':r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}','agent_epoch':'[0-9a-f]{32}','profile_sha256':'[0-9a-f]{64}','container_id':'[0-9a-f]{64}','container_epoch':'[0-9a-f]{64}'}
+    if any(not isinstance(b[k],str) or not re.fullmatch(pattern,b[k]) for k,pattern in patterns.items()):raise ValueError('Invalid v2 binding')
+    from android_persistent_acceptance import PROFILE,canonical
+    if b['profile_sha256']!=hashlib.sha256(canonical(PROFILE)).hexdigest():raise ValueError('Foreign Android profile')
+    shot=value['screenshot']
+    if not isinstance(shot,dict) or set(shot)!={'width','height','sha256'} or shot['width']!=720 or shot['height']!=1280 or not isinstance(shot['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',shot['sha256']):raise ValueError('Native screenshot proof missing')
+    return value
+
+
+def browser_hold(work,origin,password,project,machine,config,progress,deadline,relay):
+    from browser_machine_fixture import _read_private,_write_private
+    token=secrets.token_hex(16);connection=work/'android-api-browser-connection.json';done=work/'android-api-browser-done.json'
+    if connection.exists() or done.exists():raise ValueError('Existing Android browser handoff')
+    _write_private(connection,dict(origin=origin,email='node-lab@example.test',password=password,project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,**relay))
+    progress.update(stage='awaiting_android_browser',browser_receipt_pending=True)
+    try:
+        while time.monotonic()<min(deadline,progress['browser_deadline']):
+            receipt=_read_private(done)
+            if receipt is not None:
+                progress['browser']=validate_browser_receipt(receipt,token=token,project=project,machine=machine,apk_sha256=config['apk_sha256']);progress['browser_receipt_pending']=False;return
+            time.sleep(.25)
+        raise RuntimeError('Android ordinary API/browser receipt timed out')
+    finally:
+        connection.unlink(missing_ok=True);done.unlink(missing_ok=True)
+
+
+def validate_installed(node,helper,trust,node_id,policy):
+    expected=runtime_contract('/etc/agents-cloud-services/runtime-trust.json')
+    if any(helper.get(k)!=v for k,v in {'runtime_trust_file':expected['trust_file'],'runtime_capacity':expected['capacity'],'qualification_reserve':expected['qualification_reserve'],'resource_policy':policy}.items()):raise ValueError('Installed single Android helper contract differs')
+    if node.get('expected_node_id')!=node_id or trust.get('node_id')!=node_id or node.get('helper_socket')!='/run/agents-cloud-helper/helper.sock':raise ValueError('Installed single Android identity differs')
+    if not all(node.get(k) is True for k in ('auto_qualification','runtime_reconciliation','lifecycle_reconciliation','exec_reconciliation','desktop_relay','file_stream_relay')):raise ValueError('Installed single Android modes differ')
+    if policy.get('host',{}).get('runtime_budget_bytes')!=12<<30:raise ValueError('Single Android host budget differs')
+
+
+def run(*,android_config,android_api_policy,work,fixture,provenance,request,origin,password,sql,progress,**unused):
+    from linux_product_fixture import check,digest
+    from desktop_fixture import browser_relay
+    deadline=time.monotonic()+3600;identity_path=Path('/var/lib/agents-cloud/service-agent/identity.json');r=resources()
+    progress.update(completed=False,stage='qualification',scope='one real API-provisioned Android machine; no snapshots or managed cycles',authentication_scope='isolated harness-seeded identity; not fresh normal onboarding')
+    def wait(fn,message,seconds=1000):
+        end=min(deadline,time.monotonic()+seconds)
+        while time.monotonic()<end:
+            value=fn()
+            if value:return value
+            time.sleep(.5)
+        raise RuntimeError(message)
+    identity=json.loads(identity_path.read_text());node=identity['node_id'];base=Path('/etc/agents-cloud-services')
+    validate_installed(*(json.loads((base/n).read_text()) for n in ('node.json','helper.json','runtime-trust.json')),node,android_api_policy)
+    def qualified():
+        q=json.loads(identity_path.read_text()).get('qualification',{});return q if q.get('accepted') else None
+    qualification=wait(qualified,'Single Android qualification failed');generation=qualification['receipt']['host_generation']
+    check(generation['runtime_profile']==SHAPE and generation['runtime_profile_sha256']==SHAPE_SHA,'Android qualified shape differs')
+    check(generation['artifacts']['rootfs']==provenance['root_sha256'] and generation['artifacts']['data_disk']==provenance['data_sha256'],'Android qualified artifacts differ')
+    code,projects=request('/v1/projects');check(code==200 and len(projects['projects'])==1,'Android test project unavailable');project=projects['projects'][0]['id']
+    code,policy=request('/v1/node-artifact-policies',{'pool':'lab','key':secrets.token_hex(16),'artifacts':generation['artifacts']});check(code==200,'Android artifact approval failed')
+    check(request('/v1/node-capacities/'+node,dict(r['runtime_capacity'],maintenance=False))[0]==204,'Android capacity rejected')
+    check(request('/v1/project-quotas/'+project,dict(r['project_quota'],pool='lab'))[0]==204,'Android quota rejected')
+    spec=dict(name='android-api-candidate',pool='lab',artifact_policy_id=policy['id'],network_mode='',runtime_profile=SHAPE,runtime_profile_sha256=SHAPE_SHA,**{k:SHAPE[k] for k in ('vcpus','memory_mib','overhead_mib','disk_mib','snapshot_mib')})
+    code,template=request('/v1/machine-templates',{'key':secrets.token_hex(16),'spec':spec});check(code==200,'Android template rejected');endpoint='/v1/projects/'+project+'/machines'
+    code,created=request(endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']});check(code==202,'Android machine admission failed');mid=created['machine']['id']
+    progress.update(machine_id=mid,machine_ids=[mid],qualification=qualification,stage='await_running')
+    check(request(endpoint,{'key':secrets.token_hex(16),'template_id':template['template']['id']})[0]==409,'Second Android machine exceeded one-slot budget')
+    def state(expected):
+        code,listing=request(endpoint);m=next((v for v in listing.get('machines',[]) if v['id']==mid),None);return m if code==200 and m and m.get('observed_state')==expected else None
+    first=wait(lambda:state('running'),'Android API machine did not run');progress['first_generation']=first['generation']
+    with browser_relay(origin,progress) as relay:
+        progress['browser_deadline']=time.monotonic()+1200
+        browser_hold(work,origin,password,project,mid,android_config,progress,deadline,relay)
+    check(request(endpoint+'/'+mid+'/delete',{'key':secrets.token_hex(16)})[0]==202,'Android API deletion rejected');wait(lambda:state('deleted'),'Android API machine not deleted')
+    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL) THEN RAISE EXCEPTION 'Android API reservation retained'; END IF; END $$")
+    check(digest(fixture.profile['rootfs']['path'])==provenance['root_sha256'] and digest(fixture.profile['data_disk']['path'])==provenance['data_sha256'],'Android source image mutated')
+    progress.update(completed=True,stage='complete',reservations_released=True,source_images_unchanged=True,second_admission_denied=True)
+    return progress
