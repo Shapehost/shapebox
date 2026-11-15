@@ -119,7 +119,7 @@ func (s *Store) IssueCertificateRecovery(ctx context.Context, actor, node, key, 
 		return out, e
 	}
 	out.NodeID = node
-	e = tx.QueryRowContext(ctx, `INSERT INTO node_certificate_recoveries(id,node_id,issuer_user_id,request_key,prior_fingerprint,csr_sha256,token_hash,ttl_seconds,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+$8*interval '1 second') RETURNING expires_at`, out.ID, node, actor, key, p, c, hash, int64(ttl/time.Second)).Scan(&out.ExpiresAt)
+	e = tx.QueryRowContext(ctx, `INSERT INTO node_certificate_recoveries(id,node_id,issuer_user_id,request_key,prior_fingerprint,csr_sha256,token_hash,ttl_seconds,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8::bigint,clock_timestamp()+($8::bigint*interval '1 second')) RETURNING expires_at`, out.ID, node, actor, key, p, c, hash, int64(ttl/time.Second)).Scan(&out.ExpiresAt)
 	if e != nil {
 		return RecoveryTicket{}, e
 	}
