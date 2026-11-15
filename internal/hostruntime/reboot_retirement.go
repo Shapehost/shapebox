@@ -118,11 +118,11 @@ func (n RecoveryGraphNode) valid() bool {
 		return false
 	}
 	switch n.Kind {
-	case "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
+	case "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
 	default:
 		return false
 	}
-	if (n.Kind != "base" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
+	if (n.Kind != "base" && n.Kind != "qualification" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
 		return false
 	}
 	if n.Kind == "manifest" {
@@ -195,16 +195,17 @@ func rebootProfileValid(p Profile) bool {
 }
 
 type RecoveryGraph struct {
-	NetworkDirectory     *RecoveryRootComponent `json:"network_directory,omitempty"`
-	FleetDirectory       RecoveryRootComponent  `json:"fleet_directory"`
-	FleetProfile         Profile                `json:"fleet_profile"`
-	FleetLimits          FleetLimits            `json:"fleet_limits"`
-	Owners               []RecoveryOwnerProfile `json:"owners"`
-	Version              int                    `json:"version"`
-	RootDescriptorSHA256 string                 `json:"root_descriptor_sha256"`
-	OldProfileSHA256     string                 `json:"old_profile_sha256"`
-	Nodes                []RecoveryGraphNode    `json:"nodes"`
-	Edges                []RecoveryGraphEdge    `json:"edges"`
+	QualificationDirectories []RecoveryRootComponent `json:"qualification_directories,omitempty"`
+	NetworkDirectory         *RecoveryRootComponent  `json:"network_directory,omitempty"`
+	FleetDirectory           RecoveryRootComponent   `json:"fleet_directory"`
+	FleetProfile             Profile                 `json:"fleet_profile"`
+	FleetLimits              FleetLimits             `json:"fleet_limits"`
+	Owners                   []RecoveryOwnerProfile  `json:"owners"`
+	Version                  int                     `json:"version"`
+	RootDescriptorSHA256     string                  `json:"root_descriptor_sha256"`
+	OldProfileSHA256         string                  `json:"old_profile_sha256"`
+	Nodes                    []RecoveryGraphNode     `json:"nodes"`
+	Edges                    []RecoveryGraphEdge     `json:"edges"`
 }
 
 func (g RecoveryGraph) Valid() bool {
@@ -219,6 +220,15 @@ func (g RecoveryGraph) Valid() bool {
 			return false
 		}
 		directories[n.Identity] = true
+	}
+	if len(g.QualificationDirectories) != 0 && len(g.QualificationDirectories) != 3 {
+		return false
+	}
+	for i, directory := range g.QualificationDirectories {
+		if !directory.valid() || directory.Mode != 0700 || directory.Path != path.Join(g.FleetProfile.Workspace, qualificationDirectoryNames[i]) || directory.Identity.Device != g.FleetDirectory.Identity.Device || directories[directory.Identity] {
+			return false
+		}
+		directories[directory.Identity] = true
 	}
 	lastOwner := ""
 	for _, owner := range g.Owners {
@@ -241,7 +251,10 @@ func (g RecoveryGraph) Valid() bool {
 		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || n.Kind != "network") {
 			return false
 		}
-		if n.Kind == "base" {
+		if n.Kind == "qualification" && len(g.QualificationDirectories) != 3 {
+			return false
+		}
+		if n.Kind == "base" || n.Kind == "qualification" {
 			paths[n.Path] = true
 			objects[n.Identity] = true
 			last = n.key()
@@ -338,6 +351,11 @@ func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 	}
 	if g.NetworkDirectory != nil && rootObjects[g.NetworkDirectory.Identity] {
 		return false
+	}
+	for _, directory := range g.QualificationDirectories {
+		if rootObjects[directory.Identity] {
+			return false
+		}
 	}
 	for _, owner := range g.Owners {
 		if rootObjects[owner.Directory.Identity] {
@@ -471,4 +489,19 @@ func DecodeRecoveryGraph(reader io.Reader) (RecoveryGraph, error) {
 		return RecoveryGraph{}, errors.New("invalid canonical reboot graph")
 	}
 	return graph, nil
+}
+
+var qualificationDirectoryNames = []string{"qualification", "qualification/operations", "qualification/runs"}
+
+func qualificationRecordPath(name string) bool {
+	if path.Dir(name) != "qualification/operations" {
+		return false
+	}
+	base := path.Base(name)
+	for _, suffix := range []string{".intent.json", ".receipt.json"} {
+		if strings.HasSuffix(base, suffix) && operationPattern.MatchString(strings.TrimSuffix(base, suffix)) {
+			return true
+		}
+	}
+	return false
 }
