@@ -59,7 +59,7 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 		defer f.Close()
 	}
 	if _, e = store.Publish(ctx, manifest, sources); e != nil {
-		t.Fatal(e)
+		t.Fatal("publish successor", e)
 	}
 	for _, reader := range []io.Reader{sources.Root, sources.Data, sources.Memory, sources.State} {
 		if e := reader.(*os.File).Close(); e != nil {
@@ -67,10 +67,10 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 		}
 	}
 	if _, e = store.RecordSourceExit(ctx, manifest.CheckpointID, manifest.SHA256(), exit); e != nil {
-		t.Fatal(e)
+		t.Fatal("record successor source exit", e)
 	}
 	if _, e = store.RecordResumeExit(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256(), resumed.Command.ResumeIdentity(), exit); e != nil {
-		t.Fatal(e)
+		t.Fatal("record consumed resume exit", e)
 	}
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+next.Source.SuspendOperationID+".suspend-intent.json", next)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+next.Source.SuspendOperationID+".suspended.json", successor)
@@ -81,11 +81,11 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 	}
 	inventoryJSON(t, root, base+"checkpoint-collections/"+target.Manifest.CheckpointID+".intent.json", command)
 	if _, e = store.Retire(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256()); e != nil {
-		t.Fatal(e)
+		t.Fatal("retire consumed checkpoint", e)
 	}
 	collection, e := store.Collect(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256())
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("collect consumed checkpoint", e)
 	}
 	derived := q.FleetProfile
 	derived.Workspace = filepath.Join(root, "fleet", owner)

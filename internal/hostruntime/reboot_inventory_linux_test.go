@@ -349,8 +349,23 @@ func inventoryWarmFixture(t *testing.T) (RecoveryInventoryRequest, SuspendResult
 		t.Fatal("invalid resumed fixture")
 	}
 	resumeIdentity := resume.ResumeIdentity()
-	ownership := checkpoint.Ownership{Version: 1, CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 3, Phase: "resume_running", SourceExit: &exit, Resume: &resumeIdentity, Runtime: &runtime}
-	inventoryJSON(t, root, base+"checkpoint-artifacts/"+manifest.CheckpointID+".ownership.json", ownership)
+	ownershipStore, e := checkpoint.Open(artifactRoot)
+	if e != nil {
+		t.Fatal("open warm ownership", e)
+	}
+	if _, e = ownershipStore.RecordSourceExit(context.Background(), manifest.CheckpointID, manifest.SHA256(), exit); e != nil {
+		ownershipStore.Close()
+		t.Fatal("record warm source exit", e)
+	}
+	if _, fresh, e := ownershipStore.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resumeIdentity, manifest.Compatibility); e != nil || !fresh {
+		ownershipStore.Close()
+		t.Fatal("claim warm resume", e)
+	}
+	if _, e = ownershipStore.RecordResumeRunning(context.Background(), manifest.CheckpointID, manifest.SHA256(), resumeIdentity, runtime); e != nil {
+		ownershipStore.Close()
+		t.Fatal("record warm running", e)
+	}
+	ownershipStore.Close()
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
