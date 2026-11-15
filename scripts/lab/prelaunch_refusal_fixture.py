@@ -139,7 +139,7 @@ def run(*, work, execute, request, wait, state, roots, endpoint, project, first,
     wait(lambda: state('stopped', peer_id), 'Peer did not stop')
     check(request(endpoint + '/' + peer_id + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Peer deletion refused')
     wait(lambda: state('deleted', peer_id), 'Peer did not delete')
-    progress.update(stage='compatibility_fault', peer_policy='normally stopped and deleted before helper restart', original_artifact_pins=pins, source_ownership=ownership)
+    progress.update(stage='compatibility_fault' if fault_factory is None else 'execution_integrity_fault', peer_policy='normally stopped and deleted before fault injection', original_artifact_pins=pins, source_ownership=ownership)
     view = HelperCPUView(work, progress) if fault_factory is None else fault_factory(work=work, progress=progress, workspace=workspace, checkpoint_id=cid, manifest=source_receipt['manifest'], pins=pins)
     try:
         view.install()
