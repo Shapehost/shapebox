@@ -1,6 +1,6 @@
 # Private-preview warm idle/wake acceptance
 
-Status: source implementation and focused validation passed; the first installed run is **in progress**, with no runtime or browser acceptance claimed yet. Draft [PR #112](https://github.com/ccycv/agents-cloud/pull/112) targets the remaining private-preview access path in M5-04. The frozen runtime source is `afaf35200eada9145a36bf9dbd312901159b002b`. M5 and the full M0–M7 goal remain open.
+Status: source implementation and focused validation passed; the first installed run **failed the initial browser deadline**, with normal cleanup verified. No runtime or browser acceptance is claimed yet. Draft [PR #112](https://github.com/ccycv/agents-cloud/pull/112) targets the remaining private-preview access path in M5-04. The frozen runtime source is `afaf35200eada9145a36bf9dbd312901159b002b`. M5 and the full M0–M7 goal remain open.
 
 The preceding [idle policy and terminal-triggered wake report](m5-idle-wake-2026-11-15.md) establishes the separate accepted terminal, keepalive, capacity, user-suspend and maximum-runtime scope. This run must independently establish warm preview behavior; that earlier result is not substituted for it.
 
@@ -42,9 +42,15 @@ The planned browser environment uses separate local HTTPS origins and explicit d
 - Lab HTTP fixture and browser-driver tests cover explicit lifetime/default-off behavior, real WebSocket bounds and rejected expiry observations. Exact commands and logs will be indexed with the final sanitized evidence.
 - Delivery verified **1,089 source files** and captured **five binary pins**. The fresh `candidate-Qk3sPVUj` image built in **35.061 seconds**. Image build and hash delivery are not runtime acceptance.
 
-## Installed run pending
+## First installed attempt and pending correction
 
-The first run was launched once against frozen source `afaf352`. At this checkpoint, no final result, accepted browser receipt, normal-cleanup result, post-run hash comparison or parent-preservation comparison has been established in this report.
+Run `service-split-4501f4abba2f`, launched once against frozen source `afaf352`, failed the initial browser deadline. Its original result records normal cleanup as verified; no browser receipt was accepted.
+
+Read-only authenticated guest execution confirmed `guest-preview.service` exited with `ExecMainStatus=2` and `flag provided but not defined: -preview`. The image had reused the pinned minimal clock-test guest binary (`d6f4b…`), whose supported flags did not include preview, instead of the full current `cmd/guest-agent`. Candidate metadata and successful formatting therefore did not establish a working guest preview listener. This was not bypassed by restarting an unsupported binary or weakening runtime checks.
+
+The source correction adds authenticated `systemctl is-active guest-preview.service` checks for **both guests before any application startup or browser handoff**. A regression verifies that either inactive bridge prevents both actions. The full current guest agent and a fresh image must be built and independently delivered before another acceptance attempt. That build and subsequent runtime result remain pending. The original frozen source and failed result are preserved unchanged.
+
+Post-run source hashes and parent preservation will be linked when the sanitized evidence is collected; this report does not infer those checks from normal cleanup alone.
 
 Final evidence must retain the original result and service log, exact source inventory and binary pins, initial/suspended/wake browser receipts, inspected images and classified console output, process/RAM/clock/disk observations, typed artifact deletion and released reservations, relay/credential cleanup, exact hosts restoration, forwarding/namespaces, and before/after parent containers, services and firewall comparison. Failed attempts, if any, remain separate from later recovery or acceptance.
 
