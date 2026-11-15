@@ -1,0 +1,17 @@
+{
+  "run": "service-split-0a3ae6fb2122",
+  "scope": "separate same-boot maintenance of failed fixture; not warm I/O acceptance",
+  "original_result_sha256": "d96f7b82eb662dabf3c3594a8b5c451f31e23be7efd2fa1564e8a0d8062324ce",
+  "typed_collected_history_verified": true,
+  "peer_delete_verified": true,
+  "completed": true,
+  "network_recovered": true,
+  "fixture_schema_disposed": true,
+  "cp_lifecycle_release_claimed": false,
+  "account_creation_proven": true,
+  "owned_account_removed": true,
+  "owned_installation_removed": true,
+  "old_quarantine_preserved": true,
+  "local_store_active": true,
+  "observed_at": "2026-11-15T01:38:38.495093+00:00"
+}

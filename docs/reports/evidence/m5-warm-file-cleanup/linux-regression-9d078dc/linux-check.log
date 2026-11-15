@@ -1,0 +1,11 @@
+verified_source_files_before 1101
+=== RUN   TestInterruptedStageReleaseReplayPreservesSuccessorFile
+--- PASS: TestInterruptedStageReleaseReplayPreservesSuccessorFile (0.19s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/guestfilestream	1.200s
+=== RUN   TestFileStreamControlDisconnectCancelsAndJoins
+--- PASS: TestFileStreamControlDisconnectCancelsAndJoins (0.00s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/guestfilestreambridge	1.014s
+verified_source_files_after 1101
+

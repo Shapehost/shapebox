@@ -1,0 +1,86 @@
+verified_source_files_before_runtime 1105
+
+Traceback (most recent call last):
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/service_split_smoke.py", line 942, in main
+    run_linux_product(checkpoint_file_io=options.checkpoint_file_io,preview_idle=options.preview_idle,idle_wake=options.idle_wake,checkpoint_ack_loss=checkpoint_ack_loss,managed_checkpoint=options.managed_checkpoint,work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/linux_product_fixture.py", line 312, in run
+    run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_checkpoint_fixture.py", line 122, in run
+    resumed_admission = cycle_strategy.resume(cycle, cli, suspended)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/warm_file_cleanup_fixture.py", line 153, in resume
+    check(self.process.wait(timeout=10)==0, 'Partial client failed')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 1264, in wait
+    return self._wait(timeout=timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 2045, in _wait
+    raise TimeoutExpired(self.args, timeout)
+subprocess.TimeoutExpired: Command '['/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/bin/warm-file-client', '--origin', 'https://127.0.0.1:54629', '--ca-file', '/opt/agents-cloud-lab/service-split-0a3ae6fb2122/tls.pem', '--state-dir', '/opt/agents-cloud-lab/service-split-0a3ae6fb2122/warm-file-private/issuer', '--project', '5ffddf7963fb63ffd87c04478d210647', '--machine', 'ab14421ac7c5e6bd4446c41313005ad7', '--request', 'e2f1ae6c90d94cf5dbf7a62d42449c57', '--name', 'warm-owned-0ee7332388761cb4.bin']' timed out after 10 seconds
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<stdin>", line 19, in <module>
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/service_split_smoke.py", line 1831, in main
+    try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/service_split_smoke.py", line 236, in forwarding_cleanup_with_runtime_proof
+    cleanup(context)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/desktop_fixture.py", line 49, in cleanup_forwarding
+    before_cleanup(context)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_forwarding_reboot.py", line 210, in before_cleanup
+    run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_forwarding_reboot.py", line 45, in run
+    require(not check or result.returncode == 0, 'Scoped reboot fixture command failed: ' + Path(args[0]).name)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_forwarding_reboot.py", line 32, in require
+    raise RuntimeError(message)
+RuntimeError: Scoped reboot fixture command failed: vmctl
+Error in sys.excepthook:
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/apport_python_hook.py", line 228, in partial_apport_excepthook
+    return apport_excepthook(binary, exc_type, exc_obj, exc_tb)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/apport_python_hook.py", line 114, in apport_excepthook
+    report["ExecutableTimestamp"] = str(int(os.stat(binary).st_mtime))
+                                            ^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/-'
+
+Original exception was:
+Traceback (most recent call last):
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/service_split_smoke.py", line 942, in main
+    run_linux_product(checkpoint_file_io=options.checkpoint_file_io,preview_idle=options.preview_idle,idle_wake=options.idle_wake,checkpoint_ack_loss=checkpoint_ack_loss,managed_checkpoint=options.managed_checkpoint,work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/linux_product_fixture.py", line 312, in run
+    run_managed_checkpoint(execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_checkpoint_fixture.py", line 122, in run
+    resumed_admission = cycle_strategy.resume(cycle, cli, suspended)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/warm_file_cleanup_fixture.py", line 153, in resume
+    check(self.process.wait(timeout=10)==0, 'Partial client failed')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 1264, in wait
+    return self._wait(timeout=timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 2045, in _wait
+    raise TimeoutExpired(self.args, timeout)
+subprocess.TimeoutExpired: Command '['/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/bin/warm-file-client', '--origin', 'https://127.0.0.1:54629', '--ca-file', '/opt/agents-cloud-lab/service-split-0a3ae6fb2122/tls.pem', '--state-dir', '/opt/agents-cloud-lab/service-split-0a3ae6fb2122/warm-file-private/issuer', '--project', '5ffddf7963fb63ffd87c04478d210647', '--machine', 'ab14421ac7c5e6bd4446c41313005ad7', '--request', 'e2f1ae6c90d94cf5dbf7a62d42449c57', '--name', 'warm-owned-0ee7332388761cb4.bin']' timed out after 10 seconds
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<stdin>", line 19, in <module>
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/service_split_smoke.py", line 1831, in main
+    try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/service_split_smoke.py", line 236, in forwarding_cleanup_with_runtime_proof
+    cleanup(context)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/desktop_fixture.py", line 49, in cleanup_forwarding
+    before_cleanup(context)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_forwarding_reboot.py", line 210, in before_cleanup
+    run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_forwarding_reboot.py", line 45, in run
+    require(not check or result.returncode == 0, 'Scoped reboot fixture command failed: ' + Path(args[0]).name)
+  File "/opt/agents-cloud-lab/warm-file-cleanup-cd174e4ea701/scripts/lab/managed_forwarding_reboot.py", line 32, in require
+    raise RuntimeError(message)
+RuntimeError: Scoped reboot fixture command failed: vmctl
+
