@@ -4,18 +4,30 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 )
 
 func rebootFixture() (RecoveryGraph, RebootRetirementCommand, RebootRetirementResult) {
-	old, _ := fixedGeneration(context.Background(), Profile{})
+	artifact := Artifact{Path: "/images/image", SHA256: strings.Repeat("b", 64)}
+	base := Profile{Version: 1, Workspace: "/retained/root", UID: 61001, GID: 61001, Firecracker: artifact, Jailer: artifact, Kernel: artifact, RootFS: artifact, DataDisk: artifact}
+	old, _ := fixedGeneration(context.Background(), base)
 	current := old
 	current.BootID = "11234567-89ab-cdef-0123-456789abcdef"
 	current.WorkspaceInode = 9
 	root := RecoveryRootDescriptor{Version: 1, AllowedParent: RecoveryRootComponent{Path: "/retained", Identity: ObjectIdentity{1, 1}, Mode: 0700}, Components: []RecoveryRootComponent{{Path: "/retained/root", Identity: ObjectIdentity{1, 2}, Mode: 0700}}, FilesystemType: 3}
-	graph := RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: old.ProfileSHA256, Nodes: []RecoveryGraphNode{{Kind: "ownership", OwnerOperationID: strings.Repeat("a", 32), Path: "ownership/record.json", Identity: ObjectIdentity{1, 3}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, Edges: []RecoveryGraphEdge{}}
+	graph := RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: old.ProfileSHA256, Nodes: []RecoveryGraphNode{{Kind: "ownership", OwnerOperationID: strings.Repeat("a", 32), Path: "fleet/" + strings.Repeat("a", 32) + "/ownership/record.json", Identity: ObjectIdentity{1, 3}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, Edges: []RecoveryGraphEdge{}}
+	graph.FleetProfile = base
+	graph.FleetLimits = FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}
+	derived := base
+	derived.Workspace = base.Workspace + "/fleet/" + strings.Repeat("a", 32)
+	derived.UID = 65536
+	derived.GID = 65536
+	derived.PersistentNetworkMode = "isolated_no_nic"
+	graph.Owners = []RecoveryOwnerProfile{{OwnerOperationID: strings.Repeat("a", 32), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(derived), RouteSHA256: strings.Repeat("a", 64)}}
+	graph.Nodes = append([]RecoveryGraphNode{{Kind: "fleet", OwnerOperationID: strings.Repeat("a", 32), Path: "fleet/" + strings.Repeat("a", 32) + ".json", Identity: ObjectIdentity{1, 4}, Mode: 0600, Links: 1, Size: 20, ContentSHA256: strings.Repeat("a", 64)}}, graph.Nodes...)
 	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: strings.Repeat("c", 32), ProjectID: strings.Repeat("d", 32), OldGeneration: old, CurrentGeneration: current, OldGenerationSHA256: old.hash(), CurrentGenerationSHA256: current.hash(), Root: root, RootDescriptorSHA256: root.SHA256(), GraphSHA256: graph.SHA256(), IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
 	command := RebootRetirementCommand{Version: 1, OperationID: strings.Repeat("e", 32), MachineID: strings.Repeat("f", 32), Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: at, ProcessStateLossAcknowledged: true}
@@ -131,13 +143,13 @@ func TestRebootGraphDecoderBoundsAndCanonicalBytes(t *testing.T) {
 func TestRebootManifestUsesExistingCheckpointValidation(t *testing.T) {
 	g, c, _ := rebootFixture()
 	_, m, _ := checkpointCommandFixture()
-	m.Source.ProfileSHA256 = g.OldProfileSHA256
+	m.Source.ProfileSHA256 = g.Owners[0].ProfileSHA256
 	m.Source.NodeID = "lab-node"
 	m.Source.ProjectID = c.Registration.ProjectID
 	m.Source.MachineID = c.MachineID
 	m.Compatibility.HostBootID = c.Registration.OldGeneration.BootID
-	g.Nodes[0].Kind = "manifest"
-	g.Nodes[0].Manifest = &m
+	g.Nodes[1].Kind = "manifest"
+	g.Nodes[1].Manifest = &m
 	c.Registration.NodeID = m.Source.NodeID
 	c.Registration.GraphSHA256 = g.SHA256()
 	c.RegistrationSHA256 = c.Registration.SHA256()
@@ -183,5 +195,56 @@ func TestRebootPathRejectsUTF8HashAliases(t *testing.T) {
 	g.Nodes[0].Path = invalid
 	if g.SHA256() != "" {
 		t.Fatal("hashed invalid UTF8")
+	}
+}
+
+func TestRebootGraphBindsMultipleDerivedFleetOwners(t *testing.T) {
+	g, c, _ := rebootFixture()
+	second := g.Owners[0]
+	second.OwnerOperationID = strings.Repeat("b", 32)
+	second.RuntimeUID++
+	second.RuntimeGID++
+	second.RouteSHA256 = strings.Repeat("d", 64)
+	p := g.FleetProfile
+	p.Workspace += "/fleet/" + second.OwnerOperationID
+	p.UID = second.RuntimeUID
+	p.GID = second.RuntimeGID
+	p.PersistentNetworkMode = second.NetworkMode
+	second.ProfileSHA256 = profileHash(p)
+	g.Owners = append(g.Owners, second)
+	route := g.Nodes[0]
+	route.OwnerOperationID = second.OwnerOperationID
+	route.Path = "fleet/" + second.OwnerOperationID + ".json"
+	route.Identity.Inode = 5
+	route.ContentSHA256 = second.RouteSHA256
+	g.Nodes = append(g.Nodes, route)
+	for i, owner := range g.Owners {
+		_, m, _ := checkpointCommandFixture()
+		m.Source.ProfileSHA256 = owner.ProfileSHA256
+		m.Source.DiskOwnerOperationID = owner.OwnerOperationID
+		m.Source.NodeID = c.Registration.NodeID
+		m.Source.ProjectID = c.Registration.ProjectID
+		m.Source.MachineID = c.MachineID
+		m.Compatibility.HostBootID = c.Registration.OldGeneration.BootID
+		g.Nodes = append(g.Nodes, RecoveryGraphNode{Kind: "manifest", OwnerOperationID: owner.OwnerOperationID, Path: "fleet/" + owner.OwnerOperationID + "/checkpoint-artifacts/manifest.json", Identity: ObjectIdentity{1, uint64(10 + i)}, Mode: 0600, Links: 1, Size: 4096, ContentSHA256: strings.Repeat("f", 64), Manifest: &m})
+	}
+	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].key() < g.Nodes[j].key() })
+	c.Registration.GraphSHA256 = g.SHA256()
+	c.RegistrationSHA256 = c.Registration.SHA256()
+	if g.Owners[0].ProfileSHA256 == g.Owners[1].ProfileSHA256 || !c.ValidFor(g) {
+		t.Fatal("actual derived owner profiles refused")
+	}
+	raw, _ := json.Marshal(g)
+	round, e := DecodeRecoveryGraph(bytes.NewReader(raw))
+	if e != nil || round.SHA256() != g.SHA256() {
+		t.Fatal(e)
+	}
+	for i := range g.Nodes {
+		if g.Nodes[i].Manifest != nil && g.Nodes[i].OwnerOperationID == second.OwnerOperationID {
+			g.Nodes[i].Manifest.Source.ProfileSHA256 = g.Owners[0].ProfileSHA256
+		}
+	}
+	if g.Valid() {
+		t.Fatal("cross-owner profile accepted")
 	}
 }

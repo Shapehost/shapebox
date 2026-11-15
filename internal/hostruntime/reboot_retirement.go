@@ -16,10 +16,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 )
 
 const (
-	MaxRebootGraphNodes    = 4096
+	MaxRebootGraphNodes    = 16384
 	MaxRebootGraphEdges    = 16384
 	MaxRebootContractBytes = 8 << 20
 )
@@ -140,18 +141,77 @@ func (e RecoveryGraphEdge) valid() bool {
 	return rebootPath(e.From, false) && rebootPath(e.To, false) && e.From != e.To
 }
 
+// RecoveryOwnerProfile reproduces fleet.manager's exact derivation; it does
+// not grant permission to instantiate that manager or create its workspace.
+type RecoveryOwnerProfile struct {
+	OwnerOperationID     string                `json:"owner_operation_id"`
+	RuntimeUID           uint32                `json:"runtime_uid"`
+	RuntimeGID           uint32                `json:"runtime_gid"`
+	NetworkMode          string                `json:"network_mode"`
+	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
+	ProfileSHA256        string                `json:"profile_sha256"`
+	RouteSHA256          string                `json:"route_sha256"`
+}
+
+func (o RecoveryOwnerProfile) derived(base Profile, limits FleetLimits) (Profile, bool) {
+	if !operationPattern.MatchString(o.OwnerOperationID) || !validRuntimeProfile(o.RuntimeProfile, o.RuntimeProfileSHA256) ||
+		o.RuntimeUID < limits.UIDBase || o.RuntimeUID >= limits.UIDBase+1024 || o.RuntimeGID != limits.GIDBase+(o.RuntimeUID-limits.UIDBase) ||
+		(o.NetworkMode != "isolated_no_nic" && o.NetworkMode != "restricted_ipv4_egress") || !digestPattern.MatchString(o.RouteSHA256) {
+		return Profile{}, false
+	}
+	p := base
+	p.Workspace = path.Join(base.Workspace, "fleet", o.OwnerOperationID)
+	p.UID = o.RuntimeUID
+	p.GID = o.RuntimeGID
+	p.RuntimeProfile = cloneRuntimeProfile(o.RuntimeProfile)
+	p.RuntimeProfileSHA256 = o.RuntimeProfileSHA256
+	p.PersistentNetworkMode = o.NetworkMode
+	return p, profileHash(p) == o.ProfileSHA256
+}
+func rebootProfileValid(p Profile) bool {
+	if p.Version != 1 || !rebootPath(p.Workspace, true) || p.UID == 0 || p.GID == 0 || !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || len(p.PreviewPorts) > 64 ||
+		(p.CgroupRoot != "" && !rebootPath(p.CgroupRoot, true)) || (p.PersistentNetworkMode != "" && p.PersistentNetworkMode != "isolated_no_nic" && p.PersistentNetworkMode != "restricted_ipv4_egress") {
+		return false
+	}
+	for _, a := range []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+		if !rebootPath(a.Path, true) || !digestPattern.MatchString(a.SHA256) {
+			return false
+		}
+	}
+	if p.Initrd != nil && (!rebootPath(p.Initrd.Path, true) || !digestPattern.MatchString(p.Initrd.SHA256)) {
+		return false
+	}
+	return true
+}
+
 type RecoveryGraph struct {
-	Version              int                 `json:"version"`
-	RootDescriptorSHA256 string              `json:"root_descriptor_sha256"`
-	OldProfileSHA256     string              `json:"old_profile_sha256"`
-	Nodes                []RecoveryGraphNode `json:"nodes"`
-	Edges                []RecoveryGraphEdge `json:"edges"`
+	FleetProfile         Profile                `json:"fleet_profile"`
+	FleetLimits          FleetLimits            `json:"fleet_limits"`
+	Owners               []RecoveryOwnerProfile `json:"owners"`
+	Version              int                    `json:"version"`
+	RootDescriptorSHA256 string                 `json:"root_descriptor_sha256"`
+	OldProfileSHA256     string                 `json:"old_profile_sha256"`
+	Nodes                []RecoveryGraphNode    `json:"nodes"`
+	Edges                []RecoveryGraphEdge    `json:"edges"`
 }
 
 func (g RecoveryGraph) Valid() bool {
-	if g.Version != 1 || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.OldProfileSHA256) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
+	if !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.OldProfileSHA256 || len(g.Owners) == 0 || len(g.Owners) > 1024 || g.Version != 1 || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.OldProfileSHA256) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
 		return false
 	}
+	owners := map[string]RecoveryOwnerProfile{}
+	uids := map[uint32]bool{}
+	lastOwner := ""
+	for _, owner := range g.Owners {
+		if _, ok := owner.derived(g.FleetProfile, g.FleetLimits); !ok || owner.OwnerOperationID <= lastOwner || uids[owner.RuntimeUID] {
+			return false
+		}
+		owners[owner.OwnerOperationID] = owner
+		uids[owner.RuntimeUID] = true
+		lastOwner = owner.OwnerOperationID
+	}
+	routes := map[string]bool{}
 	paths := map[string]bool{}
 	objects := map[ObjectIdentity]bool{}
 	last := ""
@@ -159,12 +219,28 @@ func (g RecoveryGraph) Valid() bool {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] {
 			return false
 		}
-		if n.Manifest != nil && n.Manifest.Source.ProfileSHA256 != g.OldProfileSHA256 {
+		owner, ok := owners[n.OwnerOperationID]
+		if !ok {
+			return false
+		}
+		if n.Kind == "fleet" && n.Path == "fleet/"+n.OwnerOperationID+".json" {
+			if n.ContentSHA256 != owner.RouteSHA256 {
+				return false
+			}
+			routes[n.OwnerOperationID] = true
+		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
+			return false
+		}
+		derived, _ := owner.derived(g.FleetProfile, g.FleetLimits)
+		if n.Manifest != nil && (n.Manifest.Source.ProfileSHA256 != owner.ProfileSHA256 || n.Manifest.Source.NetworkMode != owner.NetworkMode || n.Manifest.Resources != derived.RuntimeShape()) {
 			return false
 		}
 		paths[n.Path] = true
 		objects[n.Identity] = true
 		last = n.key()
+	}
+	if len(routes) != len(owners) {
+		return false
 	}
 	last = ""
 	for _, e := range g.Edges {
@@ -208,7 +284,7 @@ func (r RecoveryRootRegistration) valid() bool {
 	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && root.Identity.Inode == r.OldGeneration.WorkspaceInode && r.Root.FilesystemType == r.OldGeneration.FilesystemType
 }
 func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
-	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || g.OldProfileSHA256 != r.OldGeneration.ProfileSHA256 {
+	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || g.OldProfileSHA256 != r.OldGeneration.ProfileSHA256 || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
 		return false
 	}
 	for _, n := range g.Nodes {
