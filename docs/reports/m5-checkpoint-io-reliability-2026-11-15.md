@@ -1,6 +1,6 @@
 # Checkpoint I/O reliability — pending validation ledger
 
-[PR #123](https://github.com/ccycv/agents-cloud/pull/123) is a draft. Historical checkpoint collection and the continuous workload harness are implemented, but installed acceptance is pending. The first three-cycle diagnostic passed its workload and typed artifact cleanup assertions, then failed forwarding teardown. Separate patched maintenance subsequently completed; the original diagnostic remains failed. **Continuous 100-cycle run `service-split-442922f5ee3c` is IN_PROGRESS and remains unqualified.** Full M5 remains IN_PROGRESS. See the [authority and qualification contract](../checkpoint-io-reliability.md).
+[PR #123](https://github.com/ccycv/agents-cloud/pull/123) is a draft. Historical checkpoint collection and the continuous workload harness are implemented, but installed acceptance is pending. The first three-cycle diagnostic passed its workload and typed artifact cleanup assertions, then failed forwarding teardown. Separate patched maintenance subsequently completed; the original diagnostic remains failed. **Continuous 100-cycle run `service-split-442922f5ee3c` remains IN_PROGRESS but was observed stalled during cycle 30 after 29 verified cycles. No terminal result or cleanup acceptance exists.** Full M5 remains IN_PROGRESS. See the [authority and qualification contract](../checkpoint-io-reliability.md).
 
 ## Source validation
 
@@ -36,12 +36,22 @@ Separate maintenance used the patched `vmctl` to complete teardown at **11:09:54
 
 Independent guest verification at **11:10:13.635454 UTC** confirmed clean owned installation state, forwarding zero, the local object store active and both older quarantines preserved. The parent containers, services and firewall matched the current baseline exactly. These checks qualify this maintenance window; they do not alter previous failure evidence.
 
-Fresh continuous 100-cycle run **`service-split-442922f5ee3c`** has started at exact source **`96d523e6ef130e1476aca2097cf8544c651d2581`**. The initial installed helper PID is 8940 and node PID is 8960; both were observed active. This is startup evidence only. The run remains **IN_PROGRESS** and requires all 100 cycle assertions, final normal cleanup, source/binary verification and independent preservation checks before acceptance. The earlier diagnostic is not converted to a pass.
+## Continuous run: observed stall, no terminal result
+
+Fresh run **`service-split-442922f5ee3c`** uses exact source **`96d523e6ef130e1476aca2097cf8544c651d2581`** and requested 100 consecutive cycles. Initial helper PID 8940 and node PID 8960 were observed active. The run reached **29 verified cycles** and was observed stalled during cycle 30. It remains unqualified; neither cycle 30 completion nor a terminal result or normal cleanup is claimed.
+
+Managed-loop monitor snapshots at **11:57:55.940003 UTC** and **12:04:01.374090 UTC** reported `stage: resume_30`, `cycles: 29`, `completed: false`. The separate workload progress inspected at **12:09:48.844689 UTC** reported `progress_stage: suspend_30`, also with 29 verified cycles. These are different progress layers: neither label alone establishes the exact control-plane transition or an additional completed cycle.
+
+The latter read-only kernel observation found harness PID **8777** waiting in `do_wait`. CLI process leader **14542** was a zombie, while its remaining thread **14544** was still in state **D**, waiting in `kvm_async_pf_task_wait_schedule`; its stack included `__kvm_handle_async_pf` and `exc_page_fault`. A zombie leader does not establish that the whole process has exited. The observation records `terminal_result_exists: false`. This establishes the observed kernel wait, not its root cause. No restart, signal, cleanup or recovery was performed by this observation.
+
+The monitor also captured one acknowledged node certificate rotation: creation at **11:56:21.329693 UTC**, acknowledgment at **11:56:21.343346 UTC**, with the old certificate retired and the replacement active. Four qualifications had been accepted; the fourth was accepted at **11:55:18.660419 UTC** and valid until **12:10:18.660419 UTC**. These are renewal observations within the unfinished run, not evidence of successful 100-cycle completion or a guarantee of later certificate/qualification state. The last monitor recorded 68,040,704,000 free bytes.
+
+Acceptance still requires all 100 cycle assertions, final normal cleanup, source/binary verification and independent preservation checks. The earlier failed three-cycle diagnostic remains unchanged and is not converted to a pass.
 
 ## Remaining evidence boundaries
 
 The workload uses the isolated lab's no-NIC profile. Its fsynced root/data prefixes and process continuity are disk regression evidence; it does not qualify sustained tenant-network traffic, arbitrary application consistency, physical power loss, independent-host/off-host durability, Android cycles or the complete M0–M7 plan. Existing quarantine evidence and unrelated applications remain outside this operation's cleanup authority.
 
-Normal node certificate rotation and qualification renewal exist in the reviewed source. Their presence is not a claim that this short diagnostic crossed or qualified either renewal interval. A longer run must preserve the actual renewal evidence, bounded resource observations, per-cycle timings and every failed attempt.
+The three-cycle diagnostic itself did not qualify renewal intervals. The unfinished continuous run separately records the certificate rotation and four accepted qualifications above. Those observations do not close the reliability gate.
 
-Byte-exact diagnostic, validation and separate maintenance evidence is indexed in [the evidence manifest](evidence/m5-checkpoint-io-reliability/index.json). Continuous-run evidence will be added only after observation.
+Byte-exact diagnostic, validation and separate maintenance evidence is indexed in [the evidence manifest](evidence/m5-checkpoint-io-reliability/index.json). The index now also includes a byte-preserved kernel-stall observation and the last three monitor records available when this update was prepared. They are observations, not a terminal acceptance receipt.
