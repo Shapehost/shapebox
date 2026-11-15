@@ -64,6 +64,8 @@ class ColdRecovery:
         check(request(route, {'key': secrets.token_hex(16), 'acknowledge_process_loss': True})[0] == 409, 'Cold source admitted a second successor')
         target_workspace = roots / op
         check(target_workspace != source_workspace and target_workspace.is_dir(), 'Cold owner does not have a distinct workspace')
+        original = read_private(source_workspace / 'persistent' / (owned_id(first['current_operation_id']) + '.started.json'))
+        check(receipt['status']['evidence']['runtime_uid'] != original['evidence']['runtime_uid'], 'Cold owner reused source runtime UID')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker']) == self.markers, 'Cold boot lost paired disk markers')
         boot = execute(['/bin/cat', '/proc/sys/kernel/random/boot_id']).strip()
         check(boot != before_boot and boot == receipt['status']['guest_boot_id'], 'Cold boot did not establish a new identity')
@@ -77,7 +79,7 @@ class ColdRecovery:
         for name in ('restore.json', 'restart.json'):
             check(not (target_workspace / name).exists(), 'Cold owner fabricated another lifecycle provenance')
         sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE operation_id='" + op + "' AND source_disk_mib>0 AND source_disk_released_at IS NULL) THEN RAISE EXCEPTION 'cold dual-owner reservation missing'; END IF; END $$")
-        self.progress.update(stage='stop', cold_command=command, cold_receipt=receipt, running_machine=running, disk_markers_retained=True, fresh_pair_independently_writable=True, fresh_boot_identity=True, volatile_state_lost=True, source_artifacts_unchanged=True, both_owner_holds_retained=True, second_successor_denied=True)
+        self.progress.update(stage='stop', cold_command=command, cold_receipt=receipt, running_machine=running, disk_markers_retained=True, fresh_pair_independently_writable=True, fresh_boot_identity=True, distinct_runtime_uid=True, volatile_state_lost=True, source_artifacts_unchanged=True, both_owner_holds_retained=True, second_successor_denied=True)
         check(request(endpoint + '/' + mid + '/stop', {'key': secrets.token_hex(16)})[0] == 202, 'Cold owner stop refused')
         wait(lambda: state('stopped'), 'Cold owner did not stop', seconds=180)
         key = 'cold-source-delete-' + secrets.token_hex(8)
