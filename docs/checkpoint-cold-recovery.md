@@ -1,6 +1,6 @@
 # Explicit cold recovery from an aborted checkpoint resume
 
-Status: **source integration in progress; no installed acceptance**. PR115 established refusal and durable abort before a resume claim. This increment adds the explicit cold-boot recovery required by the plan; it must not be credited as accepted until the complete installed path and normal cleanup pass.
+Status: **bounded installed acceptance passed**. Run `service-split-988026252acf` at source `83cf08d` passed in 363.040771s with normal cleanup verified. See the [qualification report](reports/m5-checkpoint-cold-recovery-2026-11-15.md) for the first failed harness attempt, separate maintenance and final evidence. The accepted path requires an intact checkpoint and exact completed preclaim abort; full M5 remains IN_PROGRESS.
 
 ## User contract
 
@@ -20,7 +20,7 @@ Admission reserves the entire additional new-owner disk/snapshot budget and comp
 
 Deletion is a sequence of independently verified facts: ordinary Stop of the actual new runtime, typed collection of the old source/checkpoint, then ordinary Delete of the new owner. The old cleanup command carries the exact cold result and abort receipt, but its physical source operation/hash remains the original suspended source. The helper independently verifies the stopped new owner before collecting the old source. Global machine deletion and all-holds release require both cleanup receipts; a failure midway remains recoverable and held, not silently complete.
 
-## Required acceptance
+## Acceptance contract
 
 - Explicit acknowledgment is required; wrong roles, mixed source/abort/identity, stale authority, generation reuse and incompatible non-CPU environment changes fail closed.
 - Actual installed recovery boots a new guest, preserves authenticated root/data markers and proves the prior RAM-only process did not survive. No snapshot-load path is used.
@@ -37,3 +37,11 @@ The initial recovered-owner lifecycle is bounded to running access, ordinary Sto
 A durable source cold claim followed by interrupted target allocation, clone preparation or launch is deliberately fail-held in this slice. Without a completed cold result, the successful Stop/collect/Delete sequence is unavailable. This does not establish automatic or typed disposal of abandoned preparation. Source tests must prove the full reserved capacity remains charged and a second cold successor is refused, including a claim persisted before a target fleet entry exists.
 
 The next required gates are typed disposal of abandoned cold preparation; a grant-expiry and launch-uncertainty crash matrix with exact replay and no duplicate executor; and recovery from corrupt RAM using separately authenticated disk-only verification. Unknown launch state must never be treated as no launch, and expiry alone must never release disk or compute holds. These are explicit remaining M5 obligations, separate from successful fresh-boot and normal-cleanup acceptance.
+
+## Observed installed acceptance
+
+The accepted run required explicit process-loss acknowledgment, denied missing acknowledgment without allocation, and booted a distinct owner/runtime UID. The new guest boot ID was `bd67ba5b-65fa-4569-a0dc-d5958aaf0722`, differing from source `2da700d5-1654-47fd-b767-4b55ba44382d`. Root/data markers survived, new writes and sync/readback succeeded on both disks, and source checkpoint hashes remained unchanged. The volatile marker and transient source process did not survive. A second successor was denied while both owners’ holds remained charged.
+
+Ordinary Stop preceded old-source typed collection, which released source debt while retaining the current disk reservation. Final ordinary Delete removed both owners’ payloads and released remaining holds. All 1,159 source hashes and four binary pins matched before and after; independent inspection at 03:58:17 UTC found owned resources absent, forwarding 0 and no namespaces, while local storage and the older quarantine remained preserved. Parent containers, services and firewall matched the baseline. CLI replay evidence is local admission-cache equality plus fresh CP terminal reads, not live lost-response injection.
+
+This establishes the successful bounded path only. Typed abandoned-preparation disposal, uncertain-launch/grant-expiry fault coverage, corrupted-RAM disk-only recovery and subsequent Start/Suspend lifecycle parity remain open as described above.
