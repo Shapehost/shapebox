@@ -1,6 +1,6 @@
 # Checkpoint resume refusal before launch
 
-Status: **proposal only; not implemented or qualified**. This is a possible next M5-03 increment after the current installed dead-resume recovery run. It does not authorize changes to that running fixture or the older quarantined runtime.
+Status: **proposal only; not implemented or qualified**. This is a possible next M5-03 increment after the accepted installed dead-resume recovery run. It does not authorize changes to that completed fixture or the older quarantined runtime.
 
 ## Problem and existing boundary
 
