@@ -240,7 +240,16 @@ func (s *Store) completeTransitionResume(ctx context.Context, leaf *x509.Certifi
 		}
 		return r, true, tx.Commit()
 	}
-	if cp.State != "transitioning" || cp.ResumeCommand == nil || cp.ResumeCommand.SHA256() != r.Command.SHA256() {
+	if (cp.State != "transitioning" && cp.State != "transition_terminal") || cp.ResumeCommand == nil || cp.ResumeCommand.SHA256() != r.Command.SHA256() {
+		return zero, false, ErrConflict
+	}
+	// A late authentic launch acknowledgement may invalidate a pending claimed-
+	// owner terminal request, but cannot undo a completed terminal observation.
+	var terminalComplete bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_transition_lifecycle WHERE resume_operation_id=$1 AND kind IN ('dead_exit','never_launched','ambiguous') AND result IS NOT NULL)`, r.Command.OperationID).Scan(&terminalComplete); e != nil {
+		return zero, false, e
+	}
+	if terminalComplete {
 		return zero, false, ErrConflict
 	}
 	var current string

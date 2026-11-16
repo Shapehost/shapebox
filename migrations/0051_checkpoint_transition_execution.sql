@@ -14,7 +14,7 @@ CREATE TABLE checkpoint_transition_attempts (
 CREATE TABLE checkpoint_transition_lifecycle (
  operation_id text PRIMARY KEY REFERENCES operations(id),
  resume_operation_id text NOT NULL REFERENCES checkpoint_transition_attempts(operation_id),
- kind text NOT NULL CHECK(kind IN ('terminal','disposal','collection','cleanup')),
+ kind text NOT NULL CHECK(kind IN ('dead_exit','never_launched','ambiguous','disposal','ambiguous_disposal','collection','cleanup')),
  issuer_id text NOT NULL REFERENCES auth_users(id),
  command jsonb NOT NULL CHECK(jsonb_typeof(command)='object' AND octet_length(command::text)<=1048576),
  preparation_request jsonb CHECK(jsonb_typeof(preparation_request)='object' AND octet_length(preparation_request::text)<=1048576),
