@@ -1,0 +1,24 @@
+=== RUN   TestCheckpointTransitionPreparationAuthorityAndNoAdmission
+--- PASS: TestCheckpointTransitionPreparationAuthorityAndNoAdmission (0.74s)
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/issuer-demoted
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/policy-issuer-disabled
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/node-generation
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/qualification-expired
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/artifact-revoked
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/maintenance
+=== RUN   TestCheckpointTransitionPreparationRechecksAuthority/wrong-node
+--- PASS: TestCheckpointTransitionPreparationRechecksAuthority (4.54s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/issuer-demoted (0.59s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/policy-issuer-disabled (0.67s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/node-generation (0.64s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/qualification-expired (0.68s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/artifact-revoked (0.65s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/maintenance (0.66s)
+    --- PASS: TestCheckpointTransitionPreparationRechecksAuthority/wrong-node (0.65s)
+PASS
+ok  	github.com/ccycv/agents-cloud/internal/machines	5.587s
+=== RUN   TestCheckpointTransitionPreparationUpgradePreservesHistory
+--- PASS: TestCheckpointTransitionPreparationUpgradePreservesHistory (0.76s)
+PASS
+ok  	github.com/ccycv/agents-cloud/migrations	1.048s
