@@ -72,6 +72,9 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 	for iteration, kind := range []string{"checkpoint_initial", "attempt_additional"} {
 		key := kind
 		cp := disposalRetireAttempt(t, s, db, ctx, cert, current, "retire-"+key)
+		if _, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "incomplete-"+key); !errors.Is(e, ErrConflict) {
+			t.Fatal("cleanup accepted missing terminal disposal", e)
+		}
 		retirementID := cp.ResumeRetirementCommand.OperationID
 		if _, _, e := s.DisposeCheckpointResume(ctx, "operator", execProject, current.MachineID, key, retirementID); !errors.Is(e, ErrUnauthorized) {
 			t.Fatal("ordinary user admitted disposal", e)
@@ -152,6 +155,41 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 			}
 			current = *retry.ResumeCommand
 		}
+	}
+	beforeCleanup := usageDisk()
+	cleanup, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "all-disposals-cleanup")
+	if e != nil || cleanup.CleanupCommand == nil {
+		t.Fatal("fully disposed cleanup admission", e)
+	}
+	cc := *cleanup.CleanupCommand
+	if cc.Version != 2 || len(cc.ResumeDisposals) != 2 || cc.StartOperationID != start.OperationID || cc.StartCommandSHA256 != start.SHA256() || cc.StartOperationID == current.OperationID {
+		t.Fatal("cleanup lost disposal chain or used never-launched runtime")
+	}
+	if usageDisk() != beforeCleanup {
+		t.Fatal("cleanup admission released storage")
+	}
+	if _, e = s.AuthorizeCheckpointCleanup(ctx, cert, cleanup.ID, cc.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now().UTC()
+	terminal := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, ArtifactsRemoved: true, CompletedAt: now, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}}
+	badCleanup := terminal
+	badCleanup.Command.ResumeDisposals = append([]checkpoint.ResumeRetirementDisposalReference(nil), cc.ResumeDisposals...)
+	badCleanup.Command.ResumeDisposals = badCleanup.Command.ResumeDisposals[:1]
+	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, badCleanup); !errors.Is(e, ErrConflict) {
+		t.Fatal("partial cleanup chain accepted", e)
+	}
+	if usageDisk() != beforeCleanup {
+		t.Fatal("invalid cleanup released storage")
+	}
+	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil {
+		t.Fatal(e)
+	}
+	if _, replay, e := s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil || !replay {
+		t.Fatal("terminal cleanup replay", e)
+	}
+	if usageDisk() != 0 {
+		t.Fatal("terminal cleanup left storage charged")
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=false WHERE id='admin'`); e != nil {
 		t.Fatal(e)
