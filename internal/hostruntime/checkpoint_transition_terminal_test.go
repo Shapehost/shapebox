@@ -1,0 +1,112 @@
+package hostruntime
+
+import (
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"strings"
+	"testing"
+	"time"
+)
+
+func transitionTerminalFixture(t *testing.T, kind string) (TransitionTerminalCommand, TransitionTerminalResult) {
+	t.Helper()
+	resume := transitionExecutionFixture(t)
+	owner := checkpoint.TransitionOwnership{Version: 3, CheckpointID: resume.Manifest.CheckpointID, ManifestSHA256: resume.ManifestSHA256, Revision: resume.PriorOwnership.Revision + 1, Phase: "transition_claimed", PriorOwnership: resume.PriorOwnership, Transition: resume.Proof, Resume: resume.ResumeIdentity()}
+	if kind == "dead_exit" {
+		runtime := checkpointRuntimeFixture(resume.Identity.OperationID, resume.SHA256(), resume.CurrentCompatibility.HostBootID)
+		owner.Runtime = &runtime
+		owner.Phase = "transition_running"
+		owner.Revision++
+	}
+	at := resume.IssuedAt.Add(time.Second)
+	c := TransitionTerminalCommand{Version: 1, OperationID: strings.Repeat("e", 32), Resume: resume, ExpectedOwnership: owner, Kind: kind, IssuedAt: at}
+	p := TransitionTerminalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("a", 64), SessionID: strings.Repeat("d", 32), InventorySHA256: strings.Repeat("b", 64), PreparedAt: at, ExpiresAt: at.Add(time.Minute)}
+	r := TransitionTerminalResult{Version: 1, Command: c, Preparation: p, CompletedAt: at.Add(time.Second)}
+	if kind == "dead_exit" {
+		r.PreparedSHA256 = strings.Repeat("b", 64)
+		r.LaunchedSHA256 = strings.Repeat("c", 64)
+		r.Exit = &checkpoint.ExitProof{Runtime: *owner.Runtime, ExitedAt: r.CompletedAt}
+		r.Exit.ReceiptSHA256 = r.exitReceiptSHA256()
+	} else {
+		r.QuarantineSHA256 = strings.Repeat("c", 64)
+		r.RetainedDiskMiB = 64
+	}
+	if !c.Valid() || !r.ValidFor(c) {
+		t.Fatal("invalid terminal fixture", kind)
+	}
+	return c, r
+}
+func TestTransitionTerminalContractsPreserveDistinctAuthority(t *testing.T) {
+	for _, kind := range []string{"dead_exit", "never_launched"} {
+		t.Run(kind, func(t *testing.T) {
+			c, r := transitionTerminalFixture(t, kind)
+			before := c.Resume.Manifest.SHA256()
+			for _, change := range []string{"kind", "generation", "operation", "owner", "command", "expired", "inventory", "proof"} {
+				t.Run(change, func(t *testing.T) {
+					altered := r
+					if r.Exit != nil {
+						cp := *r.Exit
+						altered.Exit = &cp
+					}
+					switch change {
+					case "kind":
+						altered.Command.Kind = "unknown"
+					case "generation":
+						altered.Command.Resume.Identity.NodeGenerationSHA256 = strings.Repeat("f", 64)
+					case "operation":
+						altered.Command.OperationID = c.Resume.Identity.OperationID
+					case "owner":
+						altered.Command.ExpectedOwnership.Revision++
+					case "command":
+						altered.Preparation.CommandSHA256 = strings.Repeat("f", 64)
+					case "expired":
+						altered.CompletedAt = altered.Preparation.ExpiresAt
+					case "inventory":
+						altered.Preparation.InventorySHA256 = ""
+					case "proof":
+						if altered.Exit != nil {
+							altered.Exit.ReceiptSHA256 = strings.Repeat("f", 64)
+						} else {
+							altered.QuarantineSHA256 = ""
+						}
+					}
+					if altered.ValidFor(c) {
+						t.Fatal("altered terminal accepted")
+					}
+				})
+			}
+			if before != c.Resume.Manifest.SHA256() {
+				t.Fatal("source changed")
+			}
+			if kind == "never_launched" {
+				proof := r.StoreRetirement()
+				if proof.ClaimSHA256 != c.ExpectedOwnership.ClaimSHA256() || proof.ReceiptSHA256 != r.SHA256() {
+					t.Fatal("wrong store reference")
+				}
+			} else if r.StoreRetirement().Version != 0 {
+				t.Fatal("exit fabricated retirement")
+			}
+		})
+	}
+}
+func TestTransitionDisposalRejectsExitAndBindsExactQuarantine(t *testing.T) {
+	_, r := transitionTerminalFixture(t, "never_launched")
+	c := TransitionDisposalCommand{Version: 1, OperationID: strings.Repeat("1", 32), Retirement: r, IssuedAt: r.CompletedAt.Add(time.Second)}
+	if !c.Valid() {
+		t.Fatal("valid disposal rejected")
+	}
+	_, dead := transitionTerminalFixture(t, "dead_exit")
+	bad := c
+	bad.Retirement = dead
+	if bad.Valid() {
+		t.Fatal("dead runtime treated as never launched")
+	}
+	p := TransitionDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("a", 64), SessionID: strings.Repeat("d", 32), InventorySHA256: strings.Repeat("b", 64), PreparedAt: c.IssuedAt, ExpiresAt: c.IssuedAt.Add(time.Minute)}
+	result := TransitionDisposalResult{Version: 1, Command: c, Preparation: p, QuarantineSHA256: r.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: c.CopyBudgetMiB(), CompletedAt: c.IssuedAt.Add(time.Second)}
+	if !result.ValidFor(c) || !result.StoreDisposal().Valid() {
+		t.Fatal("valid disposal result refused")
+	}
+	result.ReleasedCopyDiskMiB++
+	if result.ValidFor(c) {
+		t.Fatal("overcredit accepted")
+	}
+}
