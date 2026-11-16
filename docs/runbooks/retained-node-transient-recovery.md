@@ -87,10 +87,35 @@ The preparation executable argv is exactly:
 /path/to/pinned/recovery/node-agent certificate-recovery-prepare --config /run/credentials/agents-cloud-node.service/node.json
 ```
 
+For a binary reachable only through the unit's private bind mount, use
+`/usr/bin/env` as the executable passed to `systemd-run`, followed by the absolute
+private path and the exact arguments above. Otherwise `systemd-run` can reject
+the private path before entering the service namespace. For example, with an
+exclusive read-only bind of the verified staged `bin` directory to
+`/run/EXACT-UNIT.service.bin`, the executable argv is:
+
+```text
+/usr/bin/env /run/EXACT-UNIT.service.bin/node-agent certificate-recovery-prepare --config /run/credentials/agents-cloud-node.service/node.json
+```
+
+This is direct argv execution, not a shell command. Verify traversal permissions
+on the new staging source and private target; do not change original installation
+parents. The coordinator's [actual preparation report](../reports/retained-13345-certificate-preparation-2026-11-16.md)
+records the earlier permission and path-resolution failures separately from the
+successful execution. That success establishes preparation only, not redemption.
+
 Preparation writes its durable recovery journal in the original state directory;
 it is not a read-only probe. Redeem with a new exclusive unit using the same
-mapping, adding `LoadCredential=recovery-ticket:/path/to/protected/ticket.json`
-and `--ticket-file /run/credentials/agents-cloud-node.service/recovery-ticket`.
+mapping and an explicit owner-private ticket file in the original state directory,
+such as `--ticket-file /var/lib/agents-cloud-node/recovery-ticket-EXACT-ID.json`.
+Create only that new file, exclusively, with effective node UID ownership and
+mode 0600; do not change ownership of existing state or use a recursive chmod.
+The ticket reader requires an absolute, regular, non-symlink file owned by the
+effective user with no group/other access and rechecks identity after opening.
+Credential readability alone is insufficient. The earlier `LoadCredential`
+ticket attempt failed this protected-read boundary; do not assume a credential
+mount satisfies this separate owner check. Keep the original issued ticket
+protected and preserve exact ticket/CSR identity on retry.
 Only the ticket file path, never its token, belongs in argv or unit properties.
 For `checkpoint-recovery-deliver`, retain the same mapping and bind the explicit
 phase, admitted operation and command hash. Certificate recovery and delivery are
