@@ -89,3 +89,38 @@ func TestTransitionCollectionPreservesSourceAndTargetGenerations(t *testing.T) {
 		})
 	}
 }
+
+func TestTransitionFullCleanupRequiresEveryTypedTerminalEdge(t *testing.T) {
+	collect, _ := transitionCollectFixture(t)
+	resume := collect.Resume.Command
+	c := TransitionCleanupCommand{Version: 1, OperationID: strings.Repeat("e", 32), NodeGenerationSHA256: resume.Identity.NodeGenerationSHA256, MachineID: resume.Manifest.Source.MachineID, NodeID: resume.Manifest.Source.NodeID, StartOperationID: resume.Identity.OperationID, StartCommandSHA256: resume.SHA256(), DiskOwnerOperationID: resume.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: resume.ProfileSHA256, Checkpoints: []CheckpointPin{{resume.Manifest.CheckpointID, resume.ManifestSHA256}}, Transitions: []TransitionCleanupEdge{{Resume: resume, Ownership: collect.ExpectedOwnership}}, ResumeDisposals: collect.PriorDisposals, IssuedAt: collect.IssuedAt}
+	if !c.Valid() {
+		t.Fatal("valid full cleanup command rejected")
+	}
+	for _, kind := range []string{"missing-edge", "running-edge", "wrong-pin", "wrong-project-machine", "wrong-profile", "early"} {
+		t.Run(kind, func(t *testing.T) {
+			bad := c
+			bad.Transitions = append([]TransitionCleanupEdge(nil), c.Transitions...)
+			bad.Checkpoints = append([]CheckpointPin(nil), c.Checkpoints...)
+			switch kind {
+			case "missing-edge":
+				bad.Transitions = nil
+			case "running-edge":
+				bad.Transitions[0].Ownership.Phase = "transition_running"
+				bad.Transitions[0].Ownership.ResumeExit = nil
+				bad.Transitions[0].Ownership.Revision--
+			case "wrong-pin":
+				bad.Checkpoints[0].ManifestSHA256 = strings.Repeat("f", 64)
+			case "wrong-project-machine":
+				bad.MachineID = strings.Repeat("f", 32)
+			case "wrong-profile":
+				bad.ProfileSHA256 = strings.Repeat("f", 64)
+			case "early":
+				bad.IssuedAt = resume.IssuedAt
+			}
+			if bad.Valid() {
+				t.Fatal("unsafe cleanup accepted")
+			}
+		})
+	}
+}
