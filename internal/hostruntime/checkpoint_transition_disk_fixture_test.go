@@ -20,6 +20,10 @@ import (
 // typed history. Process/cgroup inode identities remain injected test evidence;
 // this fixture does not claim real jailed execution or provenance qualification.
 func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool) (*PersistentManager, TransitionResumeResult, checkpoint.TransitionOwnership) {
+	return transitionExecutionOnDiskDecoratedFixture(t, nil, disposedPredecessor...)
+}
+
+func transitionExecutionOnDiskDecoratedFixture(t *testing.T, decorate func(Profile, *CheckpointTransitionEvidence, time.Time, string), disposedPredecessor ...bool) (*PersistentManager, TransitionResumeResult, checkpoint.TransitionOwnership) {
 	t.Helper()
 	_, prepared := ownershipFixture(t)
 	p, s, old, _ := checkpointProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
@@ -60,6 +64,9 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 			g.Artifacts.Initrd = s.Manifest.Source.InitrdSHA256
 		}
 		env.Qualification.ProfileSHA256 = profileHash(p)
+	}
+	if decorate != nil {
+		decorate(p, &evidence, s.Manifest.CreatedAt, s.Manifest.Source.NodeID)
 	}
 	transitionPins(&evidence)
 	s.Command.Source.NodeGenerationSHA256 = evidence.SourceNodeGenerationSHA256
@@ -123,6 +130,9 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	}
 	policy.NotBefore = retired.CompletedAt
 	policy.ExpiresAt = retired.CompletedAt.Add(time.Hour)
+	if decorate != nil {
+		policy.ExpiresAt = time.Now().UTC().Add(time.Hour)
+	}
 	evidence.PolicySHA256 = policy.SHA256()
 	evidence.NodeID = s.Manifest.Source.NodeID
 	evidence.CheckpointID = s.Manifest.CheckpointID
