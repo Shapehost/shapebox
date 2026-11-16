@@ -8,7 +8,7 @@ import (
 // transitionCleanupMatches proves the whole protected lineage, independently of
 // the intentionally conservative accounting active bit for v3 ownership.
 func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g checkpointProjection) bool {
-	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(c.Checkpoints) != len(g.suspended) || len(c.Transitions) != len(g.transitionOwners) || len(g.resumes) != len(g.resumed)+len(g.resumeRetired) || len(g.resumeRetirements) != len(g.resumeRetired) || len(g.resumeDisposed) != len(g.resumeRetired) || len(g.aborts)+len(g.coldClaims)+len(g.coldDisposals)+len(g.coldLaunchRecoveries)+len(g.coldContainedRecoveries) != 0 {
+	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(c.Checkpoints) != len(g.suspended) || len(c.Transitions) != len(g.transitionOwners) || len(g.resumes) != len(g.resumed)+len(g.resumeRetired) || len(g.resumeRetirements) != len(g.resumeRetired) || len(g.resumeDisposed)+len(g.transitionPredecessorDisposed) != len(g.resumeRetired) || len(g.aborts)+len(g.coldClaims)+len(g.coldDisposals)+len(g.coldLaunchRecoveries)+len(g.coldContainedRecoveries) != 0 {
 		return false
 	}
 	pins := map[string]string{}

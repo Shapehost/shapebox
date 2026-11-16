@@ -39,31 +39,32 @@ type fleetEntry struct {
 	ProfileSHA256         string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
-	transitionResumeSessions            map[string]*checkpointTransitionResumeSession
-	transitionAmbiguousDisposalSessions map[string]*checkpointTransitionAmbiguousDisposalSession
-	transitionDisposalSessions          map[string]*checkpointTransitionDisposalSession
-	transitionAmbiguousSessions         map[string]*checkpointTransitionAmbiguousSession
-	transitionNeverSessions             map[string]*checkpointTransitionNeverSession
-	transitionTerminalSessions          map[string]*checkpointTransitionTerminalSession
-	resumeDisposalSessions              map[string]*checkpointResumeDisposalSession
-	resumeRetirementPolicy              *CheckpointResumeRetirementPolicy
-	resumeRetirementSessions            map[string]*checkpointResumeRetirementSession
-	checkpointActivities                map[string]*fleetCheckpointActivity
-	qualification                       *qualificationLane
-	mu                                  sync.Mutex
-	ctx                                 context.Context
-	cancel                              context.CancelFunc
-	p                                   Profile
-	limits                              FleetLimits
-	dir                                 string
-	lock, runtimeLock, identityLock     *os.File
-	managers                            map[string]*PersistentManager
-	exportLease                         chan struct{}
-	publicationImportLease              chan struct{}
-	publicationImportOwner              string
-	publicationImportCommand            string
-	publicationImportCancel             context.CancelFunc
-	closed                              bool
+	transitionPredecessorDisposalSessions map[string]*checkpointTransitionPredecessorDisposalSession
+	transitionResumeSessions              map[string]*checkpointTransitionResumeSession
+	transitionAmbiguousDisposalSessions   map[string]*checkpointTransitionAmbiguousDisposalSession
+	transitionDisposalSessions            map[string]*checkpointTransitionDisposalSession
+	transitionAmbiguousSessions           map[string]*checkpointTransitionAmbiguousSession
+	transitionNeverSessions               map[string]*checkpointTransitionNeverSession
+	transitionTerminalSessions            map[string]*checkpointTransitionTerminalSession
+	resumeDisposalSessions                map[string]*checkpointResumeDisposalSession
+	resumeRetirementPolicy                *CheckpointResumeRetirementPolicy
+	resumeRetirementSessions              map[string]*checkpointResumeRetirementSession
+	checkpointActivities                  map[string]*fleetCheckpointActivity
+	qualification                         *qualificationLane
+	mu                                    sync.Mutex
+	ctx                                   context.Context
+	cancel                                context.CancelFunc
+	p                                     Profile
+	limits                                FleetLimits
+	dir                                   string
+	lock, runtimeLock, identityLock       *os.File
+	managers                              map[string]*PersistentManager
+	exportLease                           chan struct{}
+	publicationImportLease                chan struct{}
+	publicationImportOwner                string
+	publicationImportCommand              string
+	publicationImportCancel               context.CancelFunc
+	closed                                bool
 }
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
