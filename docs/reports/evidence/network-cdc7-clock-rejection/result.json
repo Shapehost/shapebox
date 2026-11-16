@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "run_id": "cdc7ad8a8cb103a578760c6c00bf1eb1",
+  "report_id": "service-split-29de5b6cc6e2",
+  "guest_launcher_qga_pid": 10164,
+  "guest_launcher_exit_code": 0,
+  "guest_report_passed": true,
+  "guest_cleanup_verified": true,
+  "guest_report_sha256": "f50f4c11e164a10ea0e985ab18741342d17131c7fc793f7f1fa9fa77eaa5ee60",
+  "gate_sha256": "e1e27de8c92f6aaedb7760ca9c6deeb27bc5bc471f950d34b7313405a5c572e3",
+  "guest_cycles": 2,
+  "runtime_seconds": 938.051891,
+  "external_controller_accepted": false,
+  "controller_error": "Clock bounds do not overlap",
+  "clocks_before": {
+    "witness": [
+      -0.0280911922454834,
+      0.13947081565856934
+    ],
+    "lab": [
+      -0.05542278289794922,
+      -0.006193876266479492
+    ]
+  },
+  "clocks_after": {
+    "witness": [
+      -0.027446508407592773,
+      0.12290549278259277
+    ],
+    "lab": [
+      -0.0038640499114990234,
+      0.04416370391845703
+    ]
+  },
+  "lab_interval_gap_ms": 2.3298263549804688,
+  "last_observed_witness_sequence": 1265,
+  "postrun_qga_pid": 13374,
+  "no_vmm_processes": true,
+  "owned_installation_removed": true,
+  "account61002_absent": true,
+  "parent_containers_services_firewall_match": true,
+  "retrospective_acceptance": false
+}
