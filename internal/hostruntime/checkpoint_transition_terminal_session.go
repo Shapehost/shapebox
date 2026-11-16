@@ -40,6 +40,9 @@ func (s *checkpointTransitionTerminalSession) closeLocked() {
 // signed grant over TransitionTerminalExecution before ExecuteTransitionTerminal.
 func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q TransitionTerminalPreparationRequest) (TransitionTerminalPreparation, error) {
 	var zero TransitionTerminalPreparation
+	if q.Command.Kind == "never_launched" {
+		return f.prepareTransitionNeverTerminal(ctx, q, transitionNeverExecutor, CurrentCheckpointCompatibility)
+	}
 	if !q.ValidAt(time.Now().UTC()) || q.Command.Kind != "dead_exit" {
 		return zero, ErrInvalid
 	}
@@ -160,6 +163,9 @@ func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q Trans
 }
 func (f *PersistentFleet) ExecuteTransitionTerminal(ctx context.Context, e TransitionTerminalExecution) (TransitionTerminalResult, error) {
 	var zero TransitionTerminalResult
+	if e.Command.Kind == "never_launched" {
+		return f.executeTransitionNeverTerminal(ctx, e, nil)
+	}
 	if !e.Valid() {
 		return zero, ErrInvalid
 	}
@@ -180,4 +186,48 @@ func (f *PersistentFleet) ExecuteTransitionTerminal(ctx context.Context, e Trans
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
 	return session.manager.executeTransitionDeadLocked(call, e, checkpointTransitionTerminalResources(false, e.Command.Resume.Manifest), checkpointTransitionTerminalResources(true, e.Command.Resume.Manifest))
+}
+
+func (f *PersistentFleet) LookupTransitionTerminal(ctx context.Context, c TransitionTerminalCommand) (TransitionTerminalResult, bool, error) {
+	var zero TransitionTerminalResult
+	if !c.Valid() {
+		return zero, false, ErrInvalid
+	}
+	m, done, call, err := f.transitionTerminalManager(ctx, c.Resume)
+	if err != nil {
+		return zero, false, err
+	}
+	defer done()
+	defer m.releasePrelaunchBorrowedLock(f)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lock == nil {
+		m.lock, err = persistentLock(m.p.Workspace)
+		if err != nil {
+			return zero, false, err
+		}
+	}
+	graph, err := readCheckpointAccountingProjection(call, m.p)
+	if err != nil {
+		return zero, false, err
+	}
+	result, found := graph.transitionTerminated[c.Resume.Identity.OperationID]
+	if !found {
+		return zero, false, nil
+	}
+	if !result.ValidFor(c) {
+		return zero, false, ErrProfileConflict
+	}
+	owner := graph.transitionOwners[c.Resume.Manifest.Source.SuspendOperationID]
+	if result.Exit != nil {
+		if owner.ResumeExit == nil || *owner.ResumeExit != *result.Exit {
+			return zero, false, nil
+		}
+	} else if owner.UnlaunchedRetirement == nil || *owner.UnlaunchedRetirement != result.StoreRetirement() {
+		return zero, false, nil
+	}
+	if err = persistentDeleteResourcesAbsent(c.Resume.Identity.OperationID); err != nil {
+		return zero, false, err
+	}
+	return result, true, nil
 }

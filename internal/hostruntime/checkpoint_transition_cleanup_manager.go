@@ -126,10 +126,19 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 		s := byID[pin.CheckpointID]
 		if owner, typed := g.transitionOwners[s.Command.Source.SuspendOperationID]; typed {
 			refs, complete := checkpointOwnerDisposalRefs(g, owner.PriorOwnership)
-			if !complete || owner.UnlaunchedRetirement != nil {
+			if !complete {
 				return z, ErrRecoveryRequired
 			}
-			retired, err := store.RetireTransition(ctx, pin.CheckpointID, pin.ManifestSHA256, owner.Resume, refs, nil)
+			var current *checkpoint.ResumeRetirementDisposalReference
+			if owner.UnlaunchedRetirement != nil {
+				result, found := g.transitionDisposed[owner.Resume.OperationID]
+				if !found {
+					return z, ErrRecoveryRequired
+				}
+				ref := result.StoreDisposal()
+				current = &ref
+			}
+			retired, err := store.RetireTransition(ctx, pin.CheckpointID, pin.ManifestSHA256, owner.Resume, refs, current)
 			if err != nil {
 				return z, err
 			}
