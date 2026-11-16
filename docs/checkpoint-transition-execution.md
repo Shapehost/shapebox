@@ -118,3 +118,26 @@ generation change likewise refused without persisting a grant (1.073s focused ru
 An initial test attempt to assign an invented assignment ID was rejected by the
 database foreign key before reaching authorization; it was replaced with the
 valid generation-change mutation, without weakening schema constraints.
+
+### Target policy and successor collection source validation
+
+The admitted transition now explicitly names the approved target artifact policy,
+while the original template and source manifest remain immutable. Runtime consumers
+follow exact accepted command lineage; ordinary successor resumes clear the
+transition payload and retain the approved target policy. Admission also records
+the actual target node generation on the current machine row.
+
+Private collection transactions bind the accepted transition runtime, its exact
+successor suspend receipt and all predecessor disposal references. Fresh delivery
+grants retain immutable intervals. Completion requires physical artifact and backing
+removal receipts, releases only the old capture/copy allocation, and preserves the
+current successor and original disk allocations. Exact completion replay is accepted.
+
+Actual isolated PostgreSQL validation passed (12.694s):
+`go test -tags integration ./internal/machines -run '^Test(TransitionCollectionPreserves|TransitionAdmission|ExecAdmissionRequiresCurrentRunningProof|ExecGrantRechecksRequesterAndRuntime|CheckpointCollectAuthorityLineageAndAccounting)' -count=1`.
+This includes suspended and ordinarily resumed successors, target-policy revocation
+and substitution refusals, missing physical-removal refusal, and unchanged original
+template policy. Host successor/target-policy/collection checks passed (0.602s).
+These are source and database proofs, not a launched transitioned guest. Graceful
+terminal ownership observation, final cleanup accounting and complete helper/node
+transport remain open; dispatch remains disabled.

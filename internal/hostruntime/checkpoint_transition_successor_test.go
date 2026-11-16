@@ -17,7 +17,7 @@ func TestTransitionSuccessorRequiresActualTargetRuntime(t *testing.T) {
 	if _, e := transitionSuspendParent(g, next); e != nil {
 		t.Fatal("target successor refused", e)
 	}
-	for _, kind := range []string{"historical-generation", "assignment", "machine", "disk-owner", "runtime", "exited", "missing-receipt"} {
+	for _, kind := range []string{"historical-generation", "artifact-policy", "assignment", "machine", "disk-owner", "runtime", "exited", "missing-receipt"} {
 		t.Run(kind, func(t *testing.T) {
 			altered := next
 			graph := g
@@ -26,6 +26,8 @@ func TestTransitionSuccessorRequiresActualTargetRuntime(t *testing.T) {
 			switch kind {
 			case "historical-generation":
 				altered.Source.NodeGenerationSHA256 = c.Manifest.Source.NodeGenerationSHA256
+			case "artifact-policy":
+				altered.Source.ArtifactPolicyID = c.Manifest.Source.ArtifactPolicyID
 			case "assignment":
 				altered.Source.AssignmentID = c.Manifest.Source.AssignmentID
 			case "machine":

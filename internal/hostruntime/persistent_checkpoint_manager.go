@@ -394,7 +394,7 @@ func transitionSuspendParent(g checkpointProjection, c SuspendCommand) (Transiti
 	p := prior.Command
 	s := c.Source
 	owner, ok := g.transitionOwners[p.Manifest.Source.SuspendOperationID]
-	if !ok || owner.Phase != "transition_running" || owner.Runtime == nil || *owner.Runtime != prior.Runtime || owner.Resume != p.ResumeIdentity() || owner.Transition.SHA256() != p.Proof.SHA256() || p.SHA256() != s.StartCommandSHA256 || p.Identity.MachineGeneration != s.Generation || p.Identity.AssignmentID != s.AssignmentID || p.Identity.AssignmentEpoch != s.AssignmentEpoch || p.Identity.NodeGenerationSHA256 != s.NodeGenerationSHA256 || p.Manifest.Source.MachineID != s.MachineID || p.Manifest.Source.ProjectID != s.ProjectID || p.Manifest.Source.NodeID != s.NodeID || p.Manifest.Source.DiskOwnerOperationID != s.DiskOwnerOperationID || p.CurrentCompatibility != c.Compatibility || p.Manifest.Resources != c.Resources {
+	if !ok || owner.Phase != "transition_running" || owner.Runtime == nil || *owner.Runtime != prior.Runtime || owner.Resume != p.ResumeIdentity() || owner.Transition.SHA256() != p.Proof.SHA256() || p.SHA256() != s.StartCommandSHA256 || p.Identity.MachineGeneration != s.Generation || p.Identity.AssignmentID != s.AssignmentID || p.Identity.AssignmentEpoch != s.AssignmentEpoch || p.Identity.NodeGenerationSHA256 != s.NodeGenerationSHA256 || p.Manifest.Source.MachineID != s.MachineID || p.Manifest.Source.ProjectID != s.ProjectID || p.Manifest.Source.NodeID != s.NodeID || p.Manifest.Source.DiskOwnerOperationID != s.DiskOwnerOperationID || p.TargetArtifactPolicyID != s.ArtifactPolicyID || p.CurrentCompatibility != c.Compatibility || p.Manifest.Resources != c.Resources {
 		return TransitionResumeCommand{}, ErrRecoveryRequired
 	}
 	return p, nil

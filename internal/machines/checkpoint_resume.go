@@ -194,6 +194,7 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	now = now.UTC()
 	c := old
 	c.CheckpointColdRecovery = nil
+	c.CheckpointTransition = nil
 	c.ColdOrigin = r.Discovery.ColdOrigin
 	c.Version = 5
 	c.Action = "machine.resume"

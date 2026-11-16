@@ -165,7 +165,7 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256,previous_operation_id) VALUES($1,$2,$3,$4,$5,1,$6,$7)`, operation, machine, node, assignment, c.Generation, c.NodeGeneration, old.OperationID); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE machines SET current_operation_id=$2,assignment_id=$3,generation=$4,desired_state='running',desired_revision=desired_revision+1,observed_state='resuming',observed_at=NULL,runtime_started_at=NULL,runtime_stopped_at=NULL WHERE id=$1`, machine, operation, assignment, c.Generation); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE machines SET current_operation_id=$2,assignment_id=$3,generation=$4,node_generation_sha256=$5,desired_state='running',desired_revision=desired_revision+1,observed_state='resuming',observed_at=NULL,runtime_started_at=NULL,runtime_stopped_at=NULL WHERE id=$1`, machine, operation, assignment, c.Generation, c.NodeGeneration); e != nil {
 		return empty, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1 AND released_at IS NULL`, machine); e != nil {

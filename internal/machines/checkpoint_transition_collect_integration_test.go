@@ -1,0 +1,188 @@
+//go:build integration
+
+package machines
+
+import (
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTransitionCollectionPreservesSuccessorAllocations(t *testing.T) {
+	t.Run("suspended", func(t *testing.T) { testTransitionCollection(t, false) })
+	t.Run("running", func(t *testing.T) { testTransitionCollection(t, true) })
+}
+func testTransitionCollection(t *testing.T, running bool) {
+	s, db, ctx, cert, r := terminalTransitionFixture(t, false, true, true)
+	c := r.Command
+	var retirementID string
+	if err := db.QueryRowContext(ctx, `SELECT operation_id FROM checkpoint_resume_retirements WHERE checkpoint_id=$1`, r.CheckpointID).Scan(&retirementID); err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := s.requestTransitionPredecessorDisposal(ctx, "admin", execProject, c.MachineID, "old-copy", retirementID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dq, _, err := s.prepareTransitionPredecessorDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := hostruntime.TransitionPredecessorDisposalPreparation{Version: 1, CommandSHA256: d.Command.SHA256(), RequestSHA256: dq.SHA256(), SessionID: strings.Repeat("7", 32), InventorySHA256: strings.Repeat("8", 64), PreparedAt: dq.IssuedAt, ExpiresAt: dq.ExpiresAt}
+	if _, err = s.authorizeTransitionPredecessorDisposal(ctx, cert, hostruntime.TransitionPredecessorDisposalExecution{Command: d.Command, Preparation: dp}); err != nil {
+		t.Fatal(err)
+	}
+	dr := hostruntime.TransitionPredecessorDisposalResult{Version: 1, Command: d.Command, Preparation: dp, QuarantineSHA256: d.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: d.Command.CopyBudgetMiB(), CompletedAt: time.Now().UTC()}
+	if _, _, err = s.completeTransitionPredecessorDisposal(ctx, cert, dr); err != nil {
+		t.Fatal(err)
+	}
+	q, _, err := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
+	if err != nil {
+		t.Fatal("launch prepare", err)
+	}
+	ev := c.CheckpointTransition.Evidence
+	p := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+	e := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: p}
+	g, err := s.authorizeTransitionResume(ctx, cert, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := runtimeReport(c, "running", true).Status
+	status.StartedAt = g.Payload.IssuedAt
+	status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
+	shape := c.Template.EffectiveRuntimeProfile()
+	status.RuntimeProfile = &shape
+	status.RuntimeProfileSHA256 = shape.SHA256()
+	status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
+	status.Evidence.GuestBootID = status.GuestBootID
+	launched := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: e.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: time.Now().UTC()}
+	if _, _, err = s.completeTransitionResume(ctx, cert, launched); err != nil {
+		t.Fatal("launch completion", err)
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp() WHERE id=$1`, c.Template.ArtifactPolicyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = execRuntime(ctx, tx, execProject, c.MachineID, ""); err == nil {
+		t.Fatal("revoked target policy still eligible")
+	}
+	tx.Rollback()
+	for _, policy := range []string{c.CheckpointTransition.Manifest.Source.ArtifactPolicyID, strings.Repeat("0", 32)} {
+		raw, _ := json.Marshal(c)
+		var changed Command
+		json.Unmarshal(raw, &changed)
+		changed.Template.ArtifactPolicyID = policy
+		changed.CheckpointTransition.TargetArtifactPolicyID = policy
+		changed.CheckpointTransition.MachineCommandSHA256 = changed.MachineCommandPreimageSHA256()
+		if !changed.Valid() {
+			t.Fatal("self-consistent substitution fixture")
+		}
+		check, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = runtimeArtifactPolicy(ctx, check, changed)
+		check.Rollback()
+		if err == nil {
+			t.Fatal("unaccepted target policy substituted")
+		}
+	}
+	successor, _, err := s.Suspend(ctx, "admin", execProject, c.MachineID, "successor")
+	if err != nil {
+		t.Fatal("successor suspend", err)
+	}
+	discovery := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: successor.Discovery, RequestSHA256: successor.Discovery.SHA256(), Compatibility: ev.Target.Compatibility, ProfileSHA256: status.ProfileSHA256, GuestBootID: status.GuestBootID, ObservedAt: successor.Discovery.IssuedAt}
+	successor, _, err = s.CompleteCheckpointDiscovery(ctx, cert, discovery)
+	if err != nil {
+		t.Fatal("successor discovery", err)
+	}
+	sc := *successor.SuspendCommand
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: successor.ID, Source: sc.ManifestSource(), Compatibility: ev.Target.Compatibility, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: c.CheckpointTransition.Manifest.Artifacts}
+	if _, err = s.AuthorizeSuspend(ctx, cert, successor.ID, sc.SHA256()); err != nil {
+		t.Fatal("successor authorization", err)
+	}
+	sr := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: launched.Runtime, ReceiptSHA256: strings.Repeat("f", 64), ExitedAt: time.Now().UTC()}, CompletedAt: time.Now().UTC()}
+	if _, _, err = s.CompleteSuspend(ctx, cert, sr); err != nil {
+		t.Fatal("successor receipt", err)
+	}
+
+	currentOperation := c.OperationID
+	if running {
+		next, _, err := s.Resume(ctx, "admin", execProject, c.MachineID, "ordinary-successor")
+		if err != nil {
+			t.Fatal("ordinary successor resume", err)
+		}
+		current := *next.ResumeCommand
+		if current.Version != 5 || current.CheckpointTransition != nil || current.Template.ArtifactPolicyID != c.Template.ArtifactPolicyID {
+			t.Fatal("successor command did not preserve current policy")
+		}
+		if _, err = s.AuthorizeResume(ctx, cert, next.ID, current.SHA256()); err != nil {
+			t.Fatal("ordinary successor authority", err)
+		}
+		rc := *current.CheckpointResume
+		report := runtimeReport(current, "running", true)
+		report.Status.StartedAt = rc.IssuedAt
+		report.Status.ProfileSHA256 = rc.ProfileSHA256
+		report.Status.RuntimeProfile = &shape
+		report.Status.RuntimeProfileSHA256 = shape.SHA256()
+		report.Status.GuestBootID = rc.Manifest.Source.GuestBootID
+		report.Status.Evidence.GuestBootID = report.Status.GuestBootID
+		rr := hostruntime.ResumeResult{Version: 1, Command: rc, Status: report.Status, Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: rc.CurrentCompatibility.HostBootID, PID: 200, StartTicks: 2, CgroupDevice: 1, CgroupInode: 4}, CompletedAt: time.Now().UTC()}
+		if _, _, err = s.CompleteResume(ctx, cert, rr); err != nil {
+			t.Fatal("ordinary successor completion", err)
+		}
+		check, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = execRuntime(ctx, check, execProject, c.MachineID, "")
+		check.Rollback()
+		if err != nil {
+			t.Fatal("successor current runtime consumer", err)
+		}
+		currentOperation = current.OperationID
+	}
+	collect, _, err := s.requestTransitionCollect(ctx, "admin", execProject, r.CheckpointID, "collect")
+	if err != nil {
+		t.Fatal("collection admission", err)
+	}
+	execution, _, err := s.authorizeTransitionCollect(ctx, cert, collect.Command.OperationID, collect.Command.SHA256())
+	if err != nil {
+		t.Fatal("collection authorization", err)
+	}
+	owner := collect.Command.ExpectedOwnership
+	owner.Phase = "transition_retired"
+	owner.Revision++
+	owner.PriorDisposals = collect.Command.PriorDisposals
+	at := time.Now().UTC()
+	result := hostruntime.TransitionCollectResult{Version: 1, Command: collect.Command, Collection: checkpoint.TransitionCollectionReceipt{Version: 3, Manifest: collect.Command.Resume.Command.Manifest, Ownership: owner, CollectedAt: at}, ArtifactsRemoved: true, BackingRemoved: true, CompletedAt: at}
+	if !execution.AcceptsResult(result) {
+		t.Fatal("collection receipt fixture")
+	}
+	badCollection := result
+	badCollection.BackingRemoved = false
+	if _, _, err = s.completeTransitionCollect(ctx, cert, badCollection); err == nil {
+		t.Fatal("collection credited missing physical backing removal")
+	}
+	if _, _, err = s.completeTransitionCollect(ctx, cert, result); err != nil {
+		t.Fatal("collection completion", err)
+	}
+	if _, replay, err := s.completeTransitionCollect(ctx, cert, result); err != nil || !replay {
+		t.Fatal("collection replay", err)
+	}
+	var kept bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$1 AND released_at IS NOT NULL) AND EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$2 AND released_at IS NULL) AND EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$3 AND released_at IS NULL AND disk_released_at IS NULL)`, r.CheckpointID, successor.ID, c.MachineID).Scan(&kept); err != nil || !kept {
+		t.Fatal("successor allocation released", err)
+	}
+	var unchanged bool
+	if err = db.QueryRowContext(ctx, `SELECT m.current_operation_id=$2 AND t.artifact_policy_id=$3 FROM machines m JOIN machine_templates t ON t.id=m.template_id WHERE m.id=$1`, c.MachineID, currentOperation, c.CheckpointTransition.Manifest.Source.ArtifactPolicyID).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatal("collection changed current operation or historical template", err)
+	}
+
+}
