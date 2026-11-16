@@ -167,3 +167,34 @@ checksum update. The expanded accounting/cleanup and historical collection
 integration tests compile locally and explicitly skip without disposable
 PostgreSQL; root must execute those updated selections. Host executor/projection,
 transport, composed review and actual installed acceptance remain separate gates.
+
+
+## Composed validation updates
+
+- Actual PostgreSQL cleanup/accounting and historical collection passed at
+  composed `79a7489` (package2.063s). The expanded historical collection and
+  full-cleanup subcases from `749e655` passed9.35s (package10.146s); collection
+  preserves successor holds and terminal cleanup releases the successful retry
+  allocation exactly once.
+- Nonempty canonical48-to49 upgrade preservation passed at test `19a550b`
+  (2.86s/package3.417s), including immutable first/retry/retirement rows, unchanged
+  reservations and no invented disposal or successful-copy release rows.
+- Actual Linux executor checkpoint `61d78f4` passed13 cases: eight exact-copy and
+  error-boundary repair cases32.23s, four absent/foreign/hardlink/symlink refusals
+  10.54s, and empty original inventory2.71s. The isolated root container used no
+  network, read-only root and dedicated protected1GiB tmpfs. Source checkpoint,
+  sibling preservation and exact projection charge reduction were checked. These
+  are error-injection boundaries; real subprocess-crash and complete terminal
+  cleanup tests remain pending.
+- The HTTP denial test also passed again after removal of temporary fixture
+  diagnostics (0.56s/package0.819s). Its initial fixture failure is retained.
+- CLI PR215 was reviewed at exact `63f574f` and merged into this integration branch
+  as `948e903`. Focused root userclient/vmctl race tests passed1.305s/1.355s.
+
+Logs are retained under `/Users/cristian/.local/share/agents-cloud-tools/`:
+`checkpoint-disposal-cleanup-79a7489-pg.log`,
+`checkpoint-disposal-historical-749e655-pg.log`,
+`checkpoint-disposal-upgrade-19a550b-pg.log`,
+`quarantine-disposal-61d78f4/linux.log`, and
+`checkpoint-disposal-http-pg-confirmed.log`.
+No installed disposal, released lab hold or runtime cleanup is credited.
