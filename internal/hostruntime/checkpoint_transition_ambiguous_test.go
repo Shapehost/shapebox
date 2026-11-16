@@ -29,6 +29,22 @@ func TestTransitionAmbiguousContractDoesNotInventRuntime(t *testing.T) {
 	if !result.ValidFor(c) || !executionRecovery.AcceptsResult(result) || result.StoreRetirement().PreparedSHA256 != pin || result.StoreRetirement().ReceiptSHA256 != result.SHA256() {
 		t.Fatal("invalid exact ambiguous receipt")
 	}
+
+	disposal := TransitionAmbiguousDisposalCommand{Version: 1, OperationID: strings.Repeat("8", 32), Retirement: result, IssuedAt: result.CompletedAt.Add(time.Second)}
+	if !disposal.Valid() {
+		t.Fatal("ambiguous disposal command")
+	}
+	disposalPrep := TransitionAmbiguousDisposalPreparation{Version: 1, CommandSHA256: disposal.SHA256(), RequestSHA256: strings.Repeat("b", 64), SessionID: strings.Repeat("c", 32), InventorySHA256: strings.Repeat("d", 64), PreparedAt: disposal.IssuedAt, ExpiresAt: disposal.IssuedAt.Add(time.Minute)}
+	drain := TransitionAmbiguousDrain{Version: 1, CommandSHA256: disposal.SHA256(), PreparedSHA256: pin, RetirementSHA256: result.SHA256(), DrainedAt: disposal.IssuedAt}
+	disposed := TransitionAmbiguousDisposalResult{Version: 1, Command: disposal, Preparation: disposalPrep, Drain: drain, QuarantineSHA256: result.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: disposal.CopyBudgetMiB(), CompletedAt: disposal.IssuedAt.Add(time.Second)}
+	if !disposed.ValidFor(disposal) || disposed.StoreDisposal().RetirementSHA256 != result.StoreRetirement().SHA256() {
+		t.Fatal("ambiguous physical disposal receipt")
+	}
+	missingDrain := disposed
+	missingDrain.Drain.PreparedSHA256 = ""
+	if missingDrain.ValidFor(disposal) {
+		t.Fatal("missing drain accepted")
+	}
 	altered := result
 	altered.Absence.OwnedProcessesAbsent = false
 	if executionRecovery.AcceptsResult(altered) {
