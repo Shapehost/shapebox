@@ -78,15 +78,7 @@ def plan(report_raw,terminal_raw,endpoint_raw,now=None,*,profile=None):
         require(type(owner['pid']) is int and type(owner['start_ticks']) is int and owner['pid']>0 and owner['start_ticks']>0)
         require(expected[op]==dict(pid=owner['pid'],start_ticks=owner['start_ticks']))
         require(all(owner[k] is True for k in ('exact_vmm_absent','owned_cgroup_empty','client_contained_in_vmm')))
-    require(type(endpoint) is dict and set(endpoint)=={'version','scope','observed_at','run_id','machine_id','binary_sha256','unit_sha256','journal_sha256','sequence','payload_bytes','max_sequence','journal_authenticated','lock_binding_verified','state_entries','service_active','service_pid','service_start_ticks','credential_path'})
-    require(type(endpoint['version']) is int and endpoint['version']==1 and endpoint['scope']=='failed_endpoint_readonly_observation')
-    fresh(endpoint['observed_at'],now)
-    require(endpoint['run_id']==RUN and hexvalue(endpoint['machine_id'],32) and endpoint['binary_sha256']==ENDPOINT_BINARY)
-    require(endpoint['unit_sha256']==ENDPOINT_UNIT and hexvalue(endpoint['journal_sha256'],64))
-    require(type(endpoint['sequence']) is int and profile.MIN_SEQUENCE<=endpoint['sequence']<=200000 and type(endpoint['payload_bytes']) is int and endpoint['payload_bytes']==32768 and type(endpoint['max_sequence']) is int and endpoint['max_sequence']==200000)
-    require(endpoint['journal_authenticated'] is True and endpoint['lock_binding_verified'] is True and endpoint['state_entries']==['owner.lock','state.json'])
-    require(endpoint['service_active'] is True and type(endpoint['service_pid']) is int and endpoint['service_pid']>0 and type(endpoint['service_start_ticks']) is int and endpoint['service_start_ticks']>0)
-    require(endpoint['credential_path']=='/etc/agents-cloud-network-witness/runs/'+RUN+'/credential')
+    validate_endpoint(endpoint,profile,now)
     return dict(version=1,scope='failed_witness_retirement_plan_only',execution_allowed=False,
                 original_run_passed=False,old_run_id=RUN,new_run_id=None,credential_generated=False,
                 report_sha256=REPORT_SHA,terminal_evidence_sha256=digest(terminal_raw),endpoint_evidence_sha256=digest(endpoint_raw),
@@ -96,6 +88,18 @@ def plan(report_raw,terminal_raw,endpoint_raw,now=None,*,profile=None):
                 steps=['root_reverify_live_identity_and_exact_terminal_proof','acquire_existing_transition_lock_and_exclusive_private_intent','stop_exact_owned_service_once_and_reverify_unchanged_journal','same_filesystem_rename_entire_state_preserving_lock_identity','privately_preserve_original_credential_and_verify_archive','fsync_archived_phase_before_generating_any_fresh_id_or_key','review_new_unit_then_start_once_and_verify_sequence_zero'],
                 requires_separate_execution_review=True,scope_limit='validates supplied protected observations; does not independently observe a host or authorize mutation')
 
+
+def validate_endpoint(endpoint,profile,now):
+    RUN,ENDPOINT_BINARY,ENDPOINT_UNIT=(getattr(profile,k) for k in ("RUN","ENDPOINT_BINARY","ENDPOINT_UNIT"))
+    require(type(endpoint) is dict and set(endpoint)=={'version','scope','observed_at','run_id','machine_id','binary_sha256','unit_sha256','journal_sha256','sequence','payload_bytes','max_sequence','journal_authenticated','lock_binding_verified','state_entries','service_active','service_pid','service_start_ticks','credential_path'})
+    require(type(endpoint['version']) is int and endpoint['version']==1 and endpoint['scope']==getattr(profile,'ENDPOINT_OBSERVATION_SCOPE','failed_endpoint_readonly_observation'))
+    fresh(endpoint['observed_at'],now)
+    require(endpoint['run_id']==RUN and hexvalue(endpoint['machine_id'],32) and endpoint['binary_sha256']==ENDPOINT_BINARY)
+    require(endpoint['unit_sha256']==ENDPOINT_UNIT and hexvalue(endpoint['journal_sha256'],64))
+    require(type(endpoint['sequence']) is int and profile.MIN_SEQUENCE<=endpoint['sequence']<=200000 and type(endpoint['payload_bytes']) is int and endpoint['payload_bytes']==32768 and type(endpoint['max_sequence']) is int and endpoint['max_sequence']==200000)
+    require(endpoint['journal_authenticated'] is True and endpoint['lock_binding_verified'] is True and endpoint['state_entries']==['owner.lock','state.json'])
+    require(endpoint['service_active'] is True and type(endpoint['service_pid']) is int and endpoint['service_pid']>0 and type(endpoint['service_start_ticks']) is int and endpoint['service_start_ticks']>0)
+    require(endpoint['credential_path']=='/etc/agents-cloud-network-witness/runs/'+RUN+'/credential')
 
 def private_input(path,bound):
     require(path.is_absolute())
