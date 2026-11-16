@@ -58,3 +58,22 @@ These receipts establish the selected code paths with fixtures. They do not esta
 ## UI review correction
 
 A failed pre-rotation session close now remains distinguishable from a submitted/pending rotation. An explicit successful Close access clears only the former block and allows reconnection with the original geometry; it does not imply a rotation occurred. Closing access does not clear a genuine uncertain rotation fence. Concurrent orientation selection is disabled/rejected while closure is pending, and manual selection cannot clear pending rotation. Two additional browser regressions cover failed DELETE → explicit successful close → reconnect, and concurrent selection/pending rotation recovery. Native Go source and its revision-specific Linux/PG receipts are unchanged.
+
+
+## Final source review
+
+The coordinating implementer reviewed final source
+`93848c76fed7cf7f4f6e5fbaaa046c2a1c73f242`: signed geometry/epoch bindings, current
+session authority, fixed guest commands, lease serialization, stale pointer/text
+refusal, reconnect/session handoff and screenshot invalidation. The review finding
+on failed pre-rotation closure was corrected: successful explicit closure restores
+reconnect only when there is no pending rotation, and concurrent orientation
+selection cannot clear that fence. Root reran both browser controller suites:
+27/27 passed with zero skips (243ms), log
+`/Users/cristian/.local/share/agents-cloud-orientation-tests/ui-93848c7.log`.
+No blocking source finding remains. This is the default implementation review;
+no external independent review is claimed. GitHub reported mergeable with no
+hosted checks or required review decision. The previously recorded 12 Linux tests
+and two PostgreSQL tests remain revision-bound; the final change affects UI only.
+Real WM/IME/device/browser acceptance and checkpointed Android execution remain
+open. Frames already in transport are not retractable; stale input remains fenced.
