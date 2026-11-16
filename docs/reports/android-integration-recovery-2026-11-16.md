@@ -37,3 +37,25 @@ The full managed Android contract remains6vCPU,20.5GiB available RAM and
 full microVM checkpoint cycles remain required, with app/RAM/data continuity,
 Binder/ADB/display/input and clock evidence. No resources were resized and no
 candidate was rebuilt or promoted by this integration task.
+
+## Per-resume input response
+
+A separate follow-up commit adds one F8 input after each managed Android resume.
+The fixture app records its response only in process RAM; it never reconstructs
+this counter from disk. The collector brackets the response with current PID,
+start ticks and guest boot checks, and requires the original run ID and RAM
+canary. It sends the input once and polls at most ten times; absent, duplicate,
+stale, foreign or restarted responses refuse acceptance without retransmission.
+The managed report records this response before crediting the cycle. Existing
+Binder/ADB/display, durable app data, clock and real microVM lifecycle gates remain.
+
+The final Android Python suite passed 34 tests, including response refusal cases
+and both successful managed cycle hooks. The offline APK builder compiled the
+actual Activity and executed CounterState JVM tests, then aligned, signed with a
+disposable test key and verified the APK. Result: 16,785 bytes, SHA256
+`9cac1ae8cc642adea652cd5460184ab188359d620fc6ecd6b821d189aa04cb5a`.
+Local receipt: `/Users/cristian/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j/input-probe-apk/build-receipt.json`.
+Command: `python3 scripts/lab/build_android_counter_apk.py --sdk /Users/cristian/Library/Android/sdk --jdk /Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10 --output /Users/cristian/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j/input-probe-apk`.
+No APK was installed and no live input or Android microVM acceptance is claimed.
+Hardware admission still requires 6 vCPU, 20.5 GiB available RAM and 196.375 GiB
+free data space; current lab02 does not meet that contract.

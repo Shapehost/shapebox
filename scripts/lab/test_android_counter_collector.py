@@ -1,6 +1,6 @@
 import json
 import unittest
-from android_counter_collector import collect, memory_marker, WarmCounter, PACKAGE
+from android_counter_collector import collect, memory_marker, WarmCounter, PACKAGE, input_probe
 from android_persistent_acceptance import counter_observation, IMAGE_ID
 
 BOOT='11111111-2222-3333-4444-555555555555'
@@ -53,5 +53,37 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(seen),2)
         g.request=lambda q:{'error':'android_observation_unconfirmed'}
         with self.assertRaises(RuntimeError):counter_observation(g,binding,'a'*32)
+
+
+    def test_input_response_once_and_refusal_boundaries(self):
+        identity=dict(run_id='a'*32,boot_id=BOOT,pid=42,start_ticks=100,canary='b'*64)
+        class InputGuest(Guest):
+            def __init__(self,mode):super().__init__();self.mode=mode;self.inputs=0
+            def command(self,*args):
+                a=args[4:]
+                if a[0]=='input':
+                    self.inputs+=1
+                    return dict(exit_code=0,stdout='',timed_out=False,truncated=False)
+                if a[0]=='dumpsys':
+                    n=self.inputs
+                    if self.mode=='missing':n=0
+                    if self.mode=='prior':n=1
+                    if self.mode=='extra' and n:n=2
+                    v=dict(version=1,**identity,input_sequence=n)
+                    if self.mode=='canary' and n:v['canary']='c'*64
+                    if self.mode=='restart' and n:v['pid']=43
+                    component='foreign/.MainActivity' if self.mode=='foreign' else PACKAGE+'/.MainActivity'
+                    return dict(exit_code=0,stdout='ACTIVITY '+component+' h pid=42\n AC_INPUT_V1 '+json.dumps(v),timed_out=False,truncated=False)
+                return super().command(*args)
+        good=InputGuest('good')
+        self.assertEqual(input_probe(good.command,identity=identity,expected_sequence=1,sleep=lambda _:None)['input_sequence'],1)
+        self.assertEqual(good.inputs,1)
+        for mode in ('missing','prior','extra','canary','restart','foreign'):
+            with self.subTest(mode=mode):
+                guest=InputGuest(mode)
+                with self.assertRaises(ValueError):input_probe(guest.command,identity=identity,expected_sequence=1,sleep=lambda _:None)
+                self.assertEqual(guest.inputs,0 if mode in ('prior','foreign') else 1)
+        for count in (0,101,True):
+            with self.assertRaises(ValueError):input_probe(good.command,identity=identity,expected_sequence=count)
 
 if __name__=='__main__':unittest.main()

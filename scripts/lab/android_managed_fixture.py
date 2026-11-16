@@ -83,6 +83,7 @@ class AndroidCycles:
         self.progress=progress;self.run_id=secrets.token_hex(16)
         self.counter=WarmCounter(lambda:sample(self.run_id))
         self.sample_ready=sample.ready
+        self.input_probe=sample.input_probe
         progress.update(completed=False,requested_cycles=self.cycles,cycles=[],run_id=self.run_id,disk=disk.progress)
 
     def start(self):
@@ -115,7 +116,8 @@ class AndroidCycles:
     def after_resume(self,cycle,current):
         self.disk.after_resume(cycle,current)
         after=self.counter.after_resume()
-        self.progress['cycles'].append(dict(cycle=cycle+1,app=after,machine_generation=current['generation']))
+        interaction=self.input_probe(after,cycle+1)
+        self.progress['cycles'].append(dict(cycle=cycle+1,app=after,input_response=interaction,machine_generation=current['generation']))
         self.progress.update(verified_cycles=self.counter.completed_cycles,completed=self.counter.completed_cycles==self.cycles)
 
 
@@ -164,5 +166,18 @@ def sampler(*,workspace,state,execute,progress):
         runtime=current_runtime()
         if runtime is None:raise RuntimeError('Android container lost after initial readiness')
         return counter_observation(runtime,binding,run_id)
+    def interact(identity,sequence):
+        from android_counter_collector import input_probe
+        runtime=current_runtime()
+        if runtime is None:raise RuntimeError('Android container lost before input')
+        before=counter_observation(runtime,binding,identity['run_id'])
+        if any(before[k]!=identity[k] for k in ('run_id','boot_id','pid','start_ticks','canary')):
+            raise RuntimeError('Android input target differs from resumed app')
+        proof=input_probe(runtime.command,identity=identity,expected_sequence=sequence)
+        after=counter_observation(runtime,binding,identity['run_id'])
+        if any(after[k]!=identity[k] for k in ('run_id','boot_id','pid','start_ticks','canary')):
+            raise RuntimeError('Android input replaced resumed app')
+        return proof
+    sample.input_probe=interact
     sample.ready=ready
     return sample

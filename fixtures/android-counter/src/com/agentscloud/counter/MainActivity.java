@@ -2,6 +2,7 @@ package com.agentscloud.counter;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.system.Os;
 import android.system.OsConstants;
 import android.widget.TextView;
@@ -32,15 +33,30 @@ public final class MainActivity extends Activity {
             status.post(new Runnable(){public void run(){
                 if (isDestroyed()) return;
                 Engine current=engine;
-                status.setText("Agents Cloud Android RAM Counter\nRun: "+current.state.runID+"\nPID: "+current.state.pid+"\nRAM: "+current.state.ramSequence()+"\nSynced: "+current.state.durableSequence()+"\nState: "+current.outcome);
+                status.setText("Agents Cloud Android RAM Counter\nRun: "+current.state.runID+"\nPID: "+current.state.pid+"\nRAM: "+current.state.ramSequence()+"\nSynced: "+current.state.durableSequence()+"\nInputs: "+current.state.inputSequence()+"\nState: "+current.outcome);
                 status.postDelayed(this,250);
             }});
         } catch(Exception refused) {status.setText("REFUSED: startup identity or existing state");}
     }
+    @Override public boolean onKeyDown(int code, KeyEvent event) {
+        if (code == KeyEvent.KEYCODE_F8 && event.getRepeatCount() == 0) {
+            Engine current=engine;
+            if (current == null) return false;
+            current.state.input();
+            return true;
+        }
+        return super.onKeyDown(code,event);
+    }
+    @Override public boolean onKeyUp(int code, KeyEvent event) {
+        return code == KeyEvent.KEYCODE_F8 || super.onKeyUp(code,event);
+    }
     @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args) {
         super.dump(prefix,fd,writer,args);
         Engine current=engine;
-        if(current!=null)writer.println(prefix+"AC_RAM_V1 "+current.state.memoryReceipt());
+        if(current!=null) {
+            writer.println(prefix+"AC_RAM_V1 "+current.state.memoryReceipt());
+            writer.println(prefix+"AC_INPUT_V1 "+current.state.inputReceipt());
+        }
     }
     static final class Engine {
         final CounterState state;

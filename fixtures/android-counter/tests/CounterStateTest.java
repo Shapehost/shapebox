@@ -15,6 +15,7 @@ public final class CounterStateTest {
   Process restarted=new ProcessBuilder(javaCommand,"-cp",System.getProperty("java.class.path"),"CounterStateTest",directory.toString()).inheritIO().start();check(restarted.waitFor()==23);check(java.util.Arrays.equals(sentinel,Files.readAllBytes(persisted)));
   Files.delete(persisted);Files.delete(directory.resolve("counter"));Files.delete(directory);
 
+  CounterState input=fresh();check(input.inputSequence()==0);for(int i=1;i<=100;i++){input.input();check(input.inputSequence()==i);check(input.inputReceipt().contains("\"input_sequence\":"+i));}rejected(()->input.input());check(fresh().inputSequence()==0);
   CounterState c=fresh();check(c.advance()==1);check(c.memoryReceipt().contains("\"ram_sequence\":1"));check(c.memoryReceipt().contains("\"durable_sequence\":0"));rejected(()->c.advance());rejected(()->c.committed(2));check(c.receipt(1).contains("\"sequence\":1"));c.committed(1);check(c.ramSequence()==1&&c.durableSequence()==1);rejected(()->c.committed(1));
   for(long i=2;i<=CounterState.MAX_SEQUENCE;i++){check(c.advance()==i);c.committed(i);}rejected(()->c.advance());check(fresh().ramSequence()==0);
   System.out.println("CounterState: commit fence, monotonicity, fresh RAM and exact cap passed");

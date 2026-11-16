@@ -1,6 +1,8 @@
 """Fixed loopback-ADB app collector; no installation, launch, reset or shell script."""
 import re
-from android_counter_contract import observe, warm_progress
+import json
+import time
+from android_counter_contract import observe, warm_progress, IDENTITY, unique
 
 PACKAGE = 'com.agentscloud.counter'
 COMPONENTS = (PACKAGE+'/.MainActivity', PACKAGE+'/'+PACKAGE+'.MainActivity')
@@ -19,7 +21,7 @@ def output(command, *argv):
     return value
 
 
-def memory_marker(raw, pid):
+def memory_marker(raw, pid, marker="AC_RAM_V1"):
     """Only the sole marker inside the exact target Activity/PID is accepted."""
     if len(raw.encode()) > MAX_OUTPUT: raise ValueError('Activity dump bound')
     current = None
@@ -31,10 +33,10 @@ def memory_marker(raw, pid):
             matches = re.findall(r'\bpid=([0-9]+)\b', stripped)
             current = (len(fields) >= 3 and fields[1] in COMPONENTS and
                        len(matches) == 1 and int(matches[0]) == pid)
-        if 'AC_RAM_V1' in line:
-            if not current or not stripped.startswith('AC_RAM_V1 '):
+        if marker in line:
+            if not current or not stripped.startswith(marker+' '):
                 raise ValueError('foreign or malformed RAM marker')
-            markers.append(stripped[len('AC_RAM_V1 '):])
+            markers.append(stripped[len(marker+' '):])
     if len(markers) != 1: raise ValueError('expected exactly one current RAM marker')
     return markers[0]
 
@@ -90,3 +92,32 @@ class WarmCounter:
         self.pending = None
         self.completed_cycles += 1
         return value
+
+
+def input_probe(command, *, identity, expected_sequence, sleep=time.sleep):
+    """One F8 input per warm resume; observe its RAM response without app restart."""
+    if type(expected_sequence) is not int or not 1 <= expected_sequence <= 100:
+        raise ValueError('input cycle bound')
+    def sample():
+        process=process_identity(command,identity['boot_id'])
+        if any(process[k]!=identity[k] for k in ('boot_id','pid','start_ticks')):
+            raise ValueError('input target process changed')
+        raw=memory_marker(output(command,*ADB,'dumpsys','activity',PACKAGE),process['pid'],'AC_INPUT_V1')
+        if len(raw.encode())>1024:raise ValueError('input receipt bound')
+        value=json.loads(raw,object_pairs_hook=unique)
+        if not isinstance(value,dict) or set(value)!={'version',*IDENTITY,'input_sequence'} or type(value['version']) is not int or value['version']!=1:
+            raise ValueError('input receipt schema')
+        if any(value[k]!=identity[k] for k in IDENTITY) or type(value['input_sequence']) is not int:
+            raise ValueError('input receipt identity differs')
+        if process_identity(command,identity['boot_id'])!=process:raise ValueError('input process changed during sample')
+        return value
+    before=sample()
+    if before['input_sequence']!=expected_sequence-1:raise ValueError('stale or extra input before injection')
+    output(command,*ADB,'input','keyevent','KEYCODE_F8')
+    # Poll only the receipt; never retransmit an ambiguous input or recreate the app.
+    for attempt in range(10):
+        after=sample()
+        if after['input_sequence']==expected_sequence:return after
+        if after['input_sequence']!=expected_sequence-1:raise ValueError('unexpected input response')
+        if attempt<9:sleep(.1)
+    raise ValueError('input response not observed; retained without retry')

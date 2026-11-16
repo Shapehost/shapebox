@@ -5,7 +5,7 @@ public final class CounterState {
     public static final long MAX_SEQUENCE = 200000;
     public final String runID, bootID, canary;
     public final long pid, startTicks;
-    private long ram, durable;
+    private long ram, durable, inputs;
     public CounterState(String runID, String bootID, String canary, long pid, long startTicks) {
         if (!runID.matches("[0-9a-f]{32}") || !bootID.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}") || !canary.matches("[0-9a-f]{64}") || pid <= 1 || startTicks <= 0) throw new IllegalArgumentException("identity");
         this.runID=runID; this.bootID=bootID; this.canary=canary; this.pid=pid; this.startTicks=startTicks;
@@ -24,6 +24,14 @@ public final class CounterState {
     }
     public synchronized String memoryReceipt() {
         return "{\"version\":1,\"run_id\":\""+runID+"\",\"boot_id\":\""+bootID+"\",\"pid\":"+pid+",\"start_ticks\":"+startTicks+",\"canary\":\""+canary+"\",\"ram_sequence\":"+ram+",\"durable_sequence\":"+durable+"}";
+    }
+    public synchronized void input() {
+        if (inputs >= 100) throw new IllegalStateException("input cap");
+        inputs++;
+    }
+    public synchronized long inputSequence() {return inputs;}
+    public synchronized String inputReceipt() {
+        return "{\"version\":1,\"run_id\":\""+runID+"\",\"boot_id\":\""+bootID+"\",\"pid\":"+pid+",\"start_ticks\":"+startTicks+",\"canary\":\""+canary+"\",\"input_sequence\":"+inputs+"}";
     }
     public synchronized long ramSequence() {return ram;}
     public synchronized long durableSequence() {return durable;}

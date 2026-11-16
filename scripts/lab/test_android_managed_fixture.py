@@ -91,6 +91,10 @@ class ManagedAndroidTests(unittest.TestCase):
         n=[1];calls=[];ready=[]
         def sample(run):return dict(run_id=run,boot_id='boot',pid=42,start_ticks=1,canary='canary',ram_sequence=n[0],durable_sequence=n[0],observed_disk_sequence=n[0])
         sample.ready=lambda:ready.append(True)
+        interactions=[]
+        def interact(identity,sequence):
+            interactions.append(sequence);return {"input_sequence":sequence}
+        sample.input_probe=interact
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)/'counter.apk';p.write_bytes(b'apk'*4000);sha=hashlib.sha256(p.read_bytes()).hexdigest()
             def execute(argv,**kwargs):
@@ -112,6 +116,8 @@ class ManagedAndroidTests(unittest.TestCase):
                 n[0]=4;strategy.after_resume(1,{'generation':3})
                 self.assertTrue(strategy.progress['completed'])
                 self.assertEqual(len(ready),1)
+                self.assertEqual(interactions,[1,2])
+                self.assertEqual(strategy.progress["cycles"][-1]["input_response"],{"input_sequence":2})
                 self.assertEqual(sum('install' in a for a in calls),1)
                 self.assertEqual(sum('start' in a for a in calls),1)
                 self.assertFalse(any('clear' in a or 'force-stop' in a for a in calls))
