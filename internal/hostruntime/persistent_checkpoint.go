@@ -47,6 +47,7 @@ func (c SuspendCommand) ManifestSource() checkpoint.Source {
 }
 
 type ResumeCommand struct {
+	RetryOwnership       *checkpoint.Ownership     `json:"retry_ownership,omitempty"`
 	MachineCommandSHA256 string                    `json:"machine_command_sha256,omitempty"`
 	ProfileSHA256        string                    `json:"profile_sha256"`
 	Version              int                       `json:"version"`
@@ -58,6 +59,26 @@ type ResumeCommand struct {
 }
 
 func (c ResumeCommand) Valid() bool {
+	if c.Version == 2 {
+		o := c.RetryOwnership
+		if o == nil || !o.ValidFor(c.Manifest) || o.Phase != "resume_retryable" || o.SourceExit == nil || len(o.RetiredAttempts) == 0 || c.Identity.CommandSHA256 != "" {
+			return false
+		}
+		identity := c.Identity
+		identity.CommandSHA256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		if !checkpoint.ResumeIdentityValidFor(identity, c.Manifest, o.RetiredAttempts, *o.SourceExit) {
+			return false
+		}
+		legacy := c
+		legacy.Version = 1
+		legacy.RetryOwnership = nil
+		legacy.Identity.MachineGeneration = c.Manifest.Source.Generation + 1
+		legacy.Identity.PreviousRetirementSHA256 = ""
+		return legacy.Valid() && !c.IssuedAt.Before(o.RetiredAttempts[len(o.RetiredAttempts)-1].RetiredAt)
+	}
+	if c.RetryOwnership != nil || c.Identity.PreviousRetirementSHA256 != "" {
+		return false
+	}
 	m := c.Manifest
 	r := c.Identity
 	return c.Version == 1 && (c.MachineCommandSHA256 == "" || digestPattern.MatchString(c.MachineCommandSHA256)) && digestPattern.MatchString(c.ProfileSHA256) && m.Valid() && c.ManifestSHA256 == m.SHA256() && r.CommandSHA256 == "" && operationPattern.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && r.OperationID != m.Source.DiskOwnerOperationID && operationPattern.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.MachineGeneration >= 2 && r.MachineGeneration <= 1024 && r.MachineGeneration == m.Source.Generation+1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256 && c.CurrentCompatibility.Valid() && c.CurrentCompatibility == m.Compatibility && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(m.CreatedAt)

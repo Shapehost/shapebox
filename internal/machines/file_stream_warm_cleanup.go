@@ -22,7 +22,7 @@ func transferWarmCleanup(ctx context.Context, tx *sql.Tx, original fs.Command) (
 	if m.CurrentOperationID == original.StartOperationID {
 		return nil, nil
 	}
-	if m.NodeID != original.NodeID || m.Generation <= original.MachineGeneration || m.Generation-original.MachineGeneration > fs.MaxWarmCleanupHops || m.DesiredState != "running" || m.ObservedState != "running" {
+	if m.NodeID != original.NodeID || m.Generation <= original.MachineGeneration || m.DesiredState != "running" || m.ObservedState != "running" {
 		return nil, ErrConflict
 	}
 	current, err := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
@@ -54,7 +54,11 @@ func transferWarmCleanup(ctx context.Context, tx *sql.Tx, original fs.Command) (
 		a.AgentEpoch = original.AgentEpoch
 		b.GuestBootID = original.GuestBootID
 		b.AgentEpoch = original.AgentEpoch
-		w.Chain = append([]fs.WarmCleanupHop{{Source: a, Target: b, CheckpointID: cp.ID, ManifestSHA256: manifest.SHA256()}}, w.Chain...)
+		hop := fs.WarmCleanupHop{Source: a, Target: b, CheckpointID: cp.ID, ManifestSHA256: manifest.SHA256()}
+		if current.CheckpointResume.RetryOwnership != nil {
+			hop.RetiredAttempts = current.CheckpointResume.RetryOwnership.RetiredAttempts
+		}
+		w.Chain = append([]fs.WarmCleanupHop{hop}, w.Chain...)
 		current = source
 	}
 	if w.Validate() != nil {

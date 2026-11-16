@@ -14,21 +14,31 @@ const CheckpointCleanupScope = "linux_checkpoint_cleanup"
 const CheckpointRecoveryProbeScope = "linux_checkpoint_recovery_probe"
 const CheckpointResumeRefusalProbeScope = "linux_checkpoint_resume_refusal_probe"
 const CheckpointAbortScope = "linux_checkpoint_abort"
+const CheckpointResumeRetirementScope = "linux_checkpoint_resume_retirement"
+const CheckpointResumeRetirementPrepareScope = "linux_checkpoint_resume_retirement_prepare"
 const CheckpointColdRecoveryScope = "linux_checkpoint_cold_recovery"
 const CheckpointColdDisposalScope = "linux_checkpoint_cold_disposal"
 const CheckpointColdLaunchRecoveryScope = "linux_checkpoint_cold_launch_recovery"
 const CheckpointColdContainedRecoveryScope = "linux_checkpoint_cold_contained_recovery"
 const CheckpointMaxLifetime = 30 * time.Second
+const CheckpointResumeRetirementPrepareMaxLifetime = 10 * time.Minute
+
+func checkpointLifetime(scope string) time.Duration {
+	if scope == CheckpointResumeRetirementPrepareScope {
+		return CheckpointResumeRetirementPrepareMaxLifetime
+	}
+	return CheckpointMaxLifetime
+}
 
 func checkpointScope(scope string) bool {
-	return scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
+	return scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
 }
 
 // SignCheckpoint binds the entire validated immutable command hash. Callers
 // validate their DTO before signing; the primitive boundary avoids a dependency
 // cycle with the privileged runtime, which also verifies these grants.
 func (s *Signer) SignCheckpoint(scope, hash, node, generation, operation string, now, until time.Time) (Grant, error) {
-	if !checkpointScope(scope) || now.IsZero() || !until.After(now) || until.Sub(now) > CheckpointMaxLifetime {
+	if !checkpointScope(scope) || now.IsZero() || !until.After(now) || until.Sub(now) > checkpointLifetime(scope) {
 		return Grant{}, ErrInvalid
 	}
 	g, err := s.Sign(hash, node, generation, operation, now)

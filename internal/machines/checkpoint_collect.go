@@ -80,8 +80,15 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	if r.ResumeCommand.CheckpointResume == nil || !r.ResumeCommand.Valid() || !r.ResumeReceipt.ValidFor(*r.ResumeCommand.CheckpointResume) {
 		return empty, false, ErrConflict
 	}
+	var retainedAttempts bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_resume_retirements WHERE checkpoint_id=$1)`, checkpointID).Scan(&retainedAttempts); e != nil {
+		return empty, false, e
+	}
+	if retainedAttempts {
+		return empty, false, ErrConflict
+	}
 	var busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting'))`, machine).Scan(&busy); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, machine).Scan(&busy); e != nil {
 		return empty, false, e
 	}
 	if busy {

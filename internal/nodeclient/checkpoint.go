@@ -16,6 +16,9 @@ import (
 )
 
 type CheckpointRuntime struct {
+	ResumeRetirementPrepare     func(context.Context, string, hostruntime.CheckpointResumeRetirementPreparationRequest, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementPreparation, error)
+	ResumeRetirementExecute     func(context.Context, string, hostruntime.CheckpointResumeRetirementExecution, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementResult, error)
+	ResumeRetirementLookup      func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementResult, bool, error)
 	Collect                     func(context.Context, string, hostruntime.CheckpointCollectCommand, executiongrant.Grant) (hostruntime.CheckpointCollectResult, error)
 	CollectLookup               func(context.Context, string, hostruntime.CheckpointCollectCommand) (hostruntime.CheckpointCollectResult, bool, error)
 	ColdLaunchRecovery          func(context.Context, string, hostruntime.CheckpointColdLaunchRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdLaunchRecoveryResult, error)
@@ -44,6 +47,7 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	ResumeRetirement            *resumeRetirementState                              `json:"resume_retirement,omitempty"`
 	Collect                     *hostruntime.CheckpointCollectCommand               `json:"collect,omitempty"`
 	CollectResult               *hostruntime.CheckpointCollectResult                `json:"collect_result,omitempty"`
 	ColdLaunchRecovery          *hostruntime.CheckpointColdLaunchRecoveryCommand    `json:"cold_launch_recovery,omitempty"`
@@ -74,6 +78,9 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Result != nil {
+		return s.ResumeRetirement.Result
+	}
 	if s.Phase == "cold-contained-recovery" && s.ColdContainedRecoveryResult != nil {
 		return s.ColdContainedRecoveryResult
 	}
@@ -115,6 +122,10 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil {
+		c := s.ResumeRetirement.Command
+		return c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
+	}
 	if s.Phase == "cold-contained-recovery" && s.ColdContainedRecovery != nil {
 		d := s.ColdContainedRecovery
 		return d.Cold.Abort.Command.Resume.Manifest.Source.NodeID, d.Cold.Identity.NodeGenerationSHA256, d.OperationID, d.SHA256()
@@ -165,6 +176,12 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "resume-retirement" {
+		return s.validResumeRetirement()
+	}
+	if s.ResumeRetirement != nil {
+		return false
+	}
 	if s.Phase != "collect" && (s.Collect != nil || s.CollectResult != nil) {
 		return false
 	}
@@ -395,6 +412,11 @@ func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkp
 func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
 	s := checkpointState{Version: 1, CheckpointID: o.ID}
 	switch o.State {
+	case "resume_retiring":
+		s.Phase = "resume-retirement"
+		if o.ResumeRetirementCommand != nil {
+			s.ResumeRetirement = &resumeRetirementState{Command: *o.ResumeRetirementCommand}
+		}
 	case "aborting":
 		s.Phase = "abort"
 		s.Abort = o.AbortCommand
@@ -425,6 +447,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "resume-retirement" {
+		return c.flushResumeRetirement(ctx, s)
+	}
 	if s.Phase == "cold-contained-recovery" {
 		return c.flushColdContainedRecoveryCheckpoint(ctx, s)
 	}
@@ -683,6 +708,17 @@ func sameCheckpointJSON(a, b any) bool {
 	return string(x) == string(y)
 }
 func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
+	// Normal reconciliation retains its original budget. Only a validated
+	// retirement phase receives the worker's longer preparation budget.
+	retirementCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	defer cancel()
+	flush := func(s checkpointState) error {
+		if s.Phase == "resume-retirement" && s.valid() {
+			return c.flushCheckpoint(retirementCtx, s)
+		}
+		return c.flushCheckpoint(ctx, s)
+	}
 	c.checkpointMu.Lock()
 	defer c.checkpointMu.Unlock()
 	c.mu.Lock()
@@ -724,7 +760,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	for _, k := range keys {
 		s, exists := records[k]
 		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
-			pendingErr = c.flushCheckpoint(ctx, s)
+			pendingErr = flush(s)
 			if pendingErr == nil {
 				return nil
 			}
@@ -780,11 +816,11 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	if n != node {
 		return errors.New("foreign checkpoint delivery")
 	}
-	if pendingErr != nil && ((s.Phase != "cleanup" && s.Phase != "abort") || s.key() == failedKey) {
+	if pendingErr != nil && ((s.Phase != "cleanup" && s.Phase != "abort" && s.Phase != "resume-retirement") || s.key() == failedKey) {
 		return nil
 	}
 	if old, ok := records[s.key()]; ok {
-		return c.flushCheckpoint(ctx, old)
+		return flush(old)
 	}
 	regular, regularBytes, cleanupCount := 0, 0, 0
 	for _, record := range records {
@@ -802,11 +838,11 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	if e = c.saveCheckpoint(s); e != nil {
 		return e
 	}
-	return c.flushCheckpoint(ctx, s)
+	return flush(s)
 }
 func (c *Client) RunCheckpointWorker(ctx context.Context, onError func()) {
 	for ctx.Err() == nil {
-		work, cancel := context.WithTimeout(ctx, 100*time.Second)
+		work, cancel := context.WithTimeout(ctx, executiongrant.CheckpointResumeRetirementPrepareMaxLifetime+100*time.Second)
 		e := c.ReconcileCheckpoints(work)
 		cancel()
 		if e != nil && ctx.Err() == nil && onError != nil {

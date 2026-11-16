@@ -16,36 +16,39 @@ import (
 // CheckpointOperation is durable control-plane state, not a claim that guest
 // memory has been saved. Only SuspendReceipt establishes verified source exit.
 type CheckpointOperation struct {
-	CollectCommand      *hostruntime.CheckpointCollectCommand      `json:"collect_command,omitempty"`
-	CollectReceipt      *hostruntime.CheckpointCollectResult       `json:"collect_receipt,omitempty"`
-	RefusalProbe        *hostruntime.CheckpointResumeRefusalProbe  `json:"refusal_probe,omitempty"`
-	RefusalObservation  *hostruntime.CheckpointResumeRefusalResult `json:"refusal_observation,omitempty"`
-	AbortCommand        *hostruntime.CheckpointAbortCommand        `json:"abort_command,omitempty"`
-	AbortReceipt        *hostruntime.CheckpointAbortResult         `json:"abort_receipt,omitempty"`
-	RecoveryProbe       *hostruntime.CheckpointRecoveryProbe       `json:"recovery_probe,omitempty"`
-	RecoveryObservation *hostruntime.CheckpointRecoveryProbeResult `json:"recovery_observation,omitempty"`
-	CleanupCommand      *hostruntime.CheckpointCleanupCommand      `json:"cleanup_command,omitempty"`
-	CleanupReceipt      *hostruntime.CheckpointCleanupResult       `json:"cleanup_receipt,omitempty"`
-	ID                  string                                     `json:"id"`
-	ProjectID           string                                     `json:"project_id"`
-	MachineID           string                                     `json:"machine_id"`
-	NodeID              string                                     `json:"node_id"`
-	IssuerID            string                                     `json:"-"`
-	State               string                                     `json:"state"`
-	Discovery           hostruntime.CheckpointDiscovery            `json:"discovery"`
-	SuspendCommand      *hostruntime.SuspendCommand                `json:"suspend_command,omitempty"`
-	SuspendReceipt      *hostruntime.SuspendResult                 `json:"suspend_receipt,omitempty"`
-	ResumeCommand       *Command                                   `json:"resume_command,omitempty"`
-	ResumeReceipt       *hostruntime.ResumeResult                  `json:"resume_receipt,omitempty"`
-	CreatedAt           time.Time                                  `json:"created_at"`
+	ResumeRetirementCommand *hostruntime.CheckpointResumeRetirementCommand `json:"resume_retirement_command,omitempty"`
+	ResumeRetirementReceipt *hostruntime.CheckpointResumeRetirementResult  `json:"resume_retirement_receipt,omitempty"`
+	RetryOwnership          *checkpoint.Ownership                          `json:"retry_ownership,omitempty"`
+	CollectCommand          *hostruntime.CheckpointCollectCommand          `json:"collect_command,omitempty"`
+	CollectReceipt          *hostruntime.CheckpointCollectResult           `json:"collect_receipt,omitempty"`
+	RefusalProbe            *hostruntime.CheckpointResumeRefusalProbe      `json:"refusal_probe,omitempty"`
+	RefusalObservation      *hostruntime.CheckpointResumeRefusalResult     `json:"refusal_observation,omitempty"`
+	AbortCommand            *hostruntime.CheckpointAbortCommand            `json:"abort_command,omitempty"`
+	AbortReceipt            *hostruntime.CheckpointAbortResult             `json:"abort_receipt,omitempty"`
+	RecoveryProbe           *hostruntime.CheckpointRecoveryProbe           `json:"recovery_probe,omitempty"`
+	RecoveryObservation     *hostruntime.CheckpointRecoveryProbeResult     `json:"recovery_observation,omitempty"`
+	CleanupCommand          *hostruntime.CheckpointCleanupCommand          `json:"cleanup_command,omitempty"`
+	CleanupReceipt          *hostruntime.CheckpointCleanupResult           `json:"cleanup_receipt,omitempty"`
+	ID                      string                                         `json:"id"`
+	ProjectID               string                                         `json:"project_id"`
+	MachineID               string                                         `json:"machine_id"`
+	NodeID                  string                                         `json:"node_id"`
+	IssuerID                string                                         `json:"-"`
+	State                   string                                         `json:"state"`
+	Discovery               hostruntime.CheckpointDiscovery                `json:"discovery"`
+	SuspendCommand          *hostruntime.SuspendCommand                    `json:"suspend_command,omitempty"`
+	SuspendReceipt          *hostruntime.SuspendResult                     `json:"suspend_receipt,omitempty"`
+	ResumeCommand           *Command                                       `json:"resume_command,omitempty"`
+	ResumeReceipt           *hostruntime.ResumeResult                      `json:"resume_receipt,omitempty"`
+	CreatedAt               time.Time                                      `json:"created_at"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id)`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr []byte
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr)
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto []byte
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto)
 	if e != nil {
 		return r, e
 	}
@@ -55,7 +58,7 @@ func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	for _, v := range []struct {
 		raw []byte
 		dst any
-	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}, {gc, &r.CollectCommand}, {gr, &r.CollectReceipt}} {
+	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}, {gc, &r.CollectCommand}, {gr, &r.CollectReceipt}, {rtc, &r.ResumeRetirementCommand}, {rtr, &r.ResumeRetirementReceipt}, {rto, &r.RetryOwnership}} {
 		if len(v.raw) > 0 && json.Unmarshal(v.raw, v.dst) != nil {
 			return r, ErrConflict
 		}

@@ -53,3 +53,34 @@ Original staging was explicitly released at **01:45:00.782273845 UTC**, well bef
 Both checkpoints retired, normal typed collection completed, and checkpoint/machine reservations were released. The generic per-cycle `exact_key_replay` field is false for the first cycle and true for the second because of its existing custom-strategy field rule. The custom strategy independently asserts exact suspend and resume key replay in both cycles; the original result is preserved without rewriting that generic field.
 
 Final independent observation at **01:47:16.641688 UTC** confirmed owned installation, runtime, work and service paths absent, account absent, forwarding **0**, and no network namespaces. Local storage remained active and the old quarantine remained intentionally preserved. Root verified the 1,105 source hashes and five binary pins before/after; sanitized accepted evidence is being archived separately from the two failed runs and maintenance. Broader M5 failure boundaries, old-boot recovery, mixed ancestry and independent-host/storage qualification remain open.
+
+## Claimed-attempt retirement bridge
+
+The claimed-resume recovery composition adds optional `retired_attempts` to a
+warm cleanup hop. Omitting it preserves the prior JSON bytes and grant hash.
+A hop may span consumed generations only when every intervening attempt has a
+bounded, contiguous typed retirement history with distinct operation/assignment
+identities, matching node and manifest, linked predecessor digests, and retained
+quarantine/receipt identities. The final target still requires a real completed
+resume receipt; a retirement never acts as a successful resume or process exit.
+
+The host reconciles every resume intent against either its exact retirement
+command/result and ownership history or its actual final resume result. Missing,
+foreign, duplicated, or unmatched intents fail closed. The control plane includes
+the completed ownership history in the signed cleanup envelope and limits actual
+checkpoint hops to 32; its prior generation-delta shortcut could reject legitimate
+retired generations. The existing 64 KiB envelope and 16 retirements per checkpoint
+bounds remain enforced.
+
+This permits historical file-transfer lookup/release only. It grants no old
+read/write/commit authority and does not dispose of checkpoint quarantine or
+release its storage reservation. Legacy checkpoint disposal remains unsupported
+for these retained copies.
+
+Native contract/host tests cover exact legacy bytes/hash, one and sixteen retired
+attempts, thirteen malformed proof cases, and twelve host graph mismatch cases.
+`TestFileTransferWarmCleanupAcrossRetiredAttempt` exercises normal control-plane
+retirement and retry before requesting a signed historical release, and checks
+that missing final resume evidence fails without releasing the transfer hold.
+Compiling this integration test without PostgreSQL skips it; actual database and
+runtime evidence must be recorded separately by the coordinator.

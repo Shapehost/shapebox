@@ -298,6 +298,11 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if owner.SourceExit == nil || *owner.SourceExit != suspended.SourceExit {
 		return zero, ErrRecoveryRequired
 	}
+	// A replacement attempt must name the exact local retired chain. The last
+	// digest alone is insufficient if another signed field was substituted.
+	if c.Version == 2 && (c.RetryOwnership == nil || snapshotHash(owner) != snapshotHash(*c.RetryOwnership)) {
+		return zero, ErrRecoveryRequired
+	}
 	// A durable preclaim abort fences this exact operation permanently, even
 	// when an old signed resume grant is replayed after cancellation.
 	if err = checkpointResumeFence(dir, c.Identity.OperationID); err != nil {

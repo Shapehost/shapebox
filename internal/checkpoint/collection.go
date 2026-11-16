@@ -42,10 +42,10 @@ type collectionIntent struct {
 var collectionNames = [5]string{RootFileName, DataFileName, MemoryFileName, StateFileName, manifestFileName}
 
 func (r CollectionReceipt) Valid() bool {
-	return (r.Integrity == nil || r.Integrity.ValidFor(r.Manifest)) && r.Version == 1 && r.Manifest.Valid() && r.Ownership.valid(r.Manifest) && r.Ownership.Phase == "retired" && !r.CollectedAt.IsZero() && r.CollectedAt.Location() == time.UTC && !r.CollectedAt.Before(r.Manifest.CreatedAt)
+	return (r.Integrity == nil || r.Integrity.ValidFor(r.Manifest)) && r.Version == 1 && r.Manifest.Valid() && r.Ownership.Version == 1 && r.Ownership.valid(r.Manifest) && r.Ownership.Phase == "retired" && !r.CollectedAt.IsZero() && r.CollectedAt.Location() == time.UTC && !r.CollectedAt.Before(r.Manifest.CreatedAt)
 }
 func (i collectionIntent) valid() bool {
-	if (i.Integrity != nil && !i.Integrity.ValidFor(i.Manifest)) || i.Version != 1 || !i.Manifest.Valid() || !i.Ownership.valid(i.Manifest) || i.Ownership.Phase != "retired" || i.Directory.Inode == 0 {
+	if (i.Integrity != nil && !i.Integrity.ValidFor(i.Manifest)) || i.Version != 1 || !i.Manifest.Valid() || i.Ownership.Version != 1 || !i.Ownership.valid(i.Manifest) || i.Ownership.Phase != "retired" || i.Directory.Inode == 0 {
 		return false
 	}
 	if i.Directory.Mode != unix.S_IFDIR|0700 || i.Directory.UID != uint32(os.Geteuid()) || i.Directory.GID != uint32(os.Getegid()) {
