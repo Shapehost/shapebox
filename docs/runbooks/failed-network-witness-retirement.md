@@ -354,3 +354,139 @@ An earlier diagnostic image lacked Python and executed no check. This validates
 the hardening dependency only, not archival or fresh activation on the endpoint.
 
 Actual fresh activation followed the verified archive under reviewed source `f6c5556`: new run `741cc689bc222f651edf76e8d7c9d2c7` active at sequence0, exact reviewed unit/executable independently checked and old failed-run archive preserved. [Installed receipt and remaining workload gates](../hetzner-network-endpoint.md#fresh-witness-active-and-unused) distinguish this fresh unused endpoint from network reliability acceptance.
+
+## Consumed741 profile and fresh same-stack acceptance
+
+The sections above describe the historical e604/5ad retirement and activation of
+741. Witness741 was subsequently consumed by failed `service-split-13345ca8d8d1`;
+it is not unused. Its original failed report stays failed. The explicit `741`
+profile adds source support for another preserved archive/activation sequence;
+no live741 archive, containment, new identity or successful cycles are claimed.
+
+`plan_network741_witness_retirement.py` pins report SHA256
+`a68531c97b1b5d26fc3c6d01afc2bd1edb16cb56e89838d0e6096da6b0cc7fcb`, QGA68666,
+original VM UUID, reviewed741 unit SHA256 and unchanged endpoint executable. It
+uses the original report's two exact VMM owners and installation identity. The
+consumed sequence must be positive and at most200000; sequence141 belongs to the
+historical5ad profile and is not assumed for741.
+
+In addition to the existing exact terminal schema,741 requires:
+
+- `retained_source_containment`: exact checkpoint `c27d13fa378facb5ab4788df4e27bc27`
+  and pinned manifest, mechanism `offline_isolated_vm` or
+  `quarantined_installation`, literal `restart_unavailable`,
+  `source_files_preserved`, `holds_preserved`, and private observation SHA256.
+- `partial_resume`: exact failed operation `5d170a95714ccae24b6d384354903f36`,
+  pinned command SHA256, exact process lineage absent, owned cgroup empty,
+  namespace absent and retired-receipt SHA256.
+- `recovery_services_stopped` and `recovery_observation_sha256` for the scoped
+  temporary recovery services, in addition to ordinary installation unbinding.
+
+These are fresh operator observations, not remote attestation. Their exact field
+names/types are enforced in the profile. Retirement and target-copy disposal
+leave13345 `resume_retryable`; they do not establish restart unavailability.
+Do not manufacture containment from stopped services or a quiet witness counter.
+Creating another VM does not itself contain the old checkpoint. No command here
+authorizes resuming, deleting, moving or releasing holds on retained13345.
+
+Use a newly reviewed immutable package containing the six existing failed-witness
+modules plus `plan_network741_witness_retirement.py`; verify every source hash.
+All placeholders below denote protected absolute paths or independently reviewed
+identities. Planning is local-only:
+
+```sh
+python3 plan_network741_witness_retirement.py \
+  --report PRIVATE_ORIGINAL_REPORT --terminal-evidence FRESH_TERMINAL \
+  --endpoint-observation FRESH_ENDPOINT --output NEW_PRIVATE_PLAN
+```
+
+Only after real containment and endpoint identity review, the scoped endpoint
+root invocation is:
+
+```sh
+python3 archive_failed_network_witness.py --profile 741 \
+  --report PRIVATE_ORIGINAL_REPORT --terminal-evidence FRESH_TERMINAL \
+  --endpoint-observation FRESH_ENDPOINT \
+  --expected-machine-id VERIFIED_MACHINE_ID \
+  --expected-unit-sha256 VERIFIED_741_UNIT_SHA
+```
+
+The executor still rechecks freshness immediately before mutation and stops only
+the owned endpoint. It requires the exact historical5ad archive and active741
+fresh child, independently revalidating old journal HMAC/inodes, archived report,
+unit and original credential plus the active-child unit/key bindings. Other
+unfinished intents refuse. It never rewrites the historical archive or relaxes
+an arbitrary `archived` phase into permission. The new whole-state archive is
+`/var/lib/agents-cloud-endpoint-transitions/failed-741cc689bc222f651edf76e8d7c9d2c7`.
+
+Preparation and activation both require another current terminal observation,
+matching the archived identities and preserving containment. Each expires after
+300seconds and is retained privately as `prepare-containment.json` or
+`activate-containment.json`. Generate no identity until preparation passes:
+
+```sh
+python3 activate_fresh_failed_witness.py prepare --profile 741 \
+  --terminal-evidence FRESH_TERMINAL --expected-machine-id VERIFIED_MACHINE_ID
+# Independently review the exact new unit/run; only run/credential may differ.
+python3 activate_fresh_failed_witness.py activate --profile 741 \
+  --terminal-evidence FRESH_TERMINAL --expected-machine-id VERIFIED_MACHINE_ID \
+  --expected-new-run-id REVIEWED_NEW_RUN \
+  --expected-new-unit-sha256 REVIEWED_NEW_UNIT_SHA
+```
+
+Failure retains private evidence and does not retry, reset, delete, automatically
+restart or release reservations. Activation is not a workload acceptance result.
+The e604 default profile and original historical source-manifest pins remain
+supported unchanged.
+
+After genuine two-cycle acceptance of the new run, the existing completed-run
+preparer accepts this provenance with `--failed-witness-profile 741` and
+`--reviewed-source-commit EXACT_REVIEWED_40_HEX_COMMIT`, alongside its existing
+failed-archive, deployment-verification, deployment-source-manifest, original
+baseline and controller arguments. The exported manifest must match that
+independently supplied commit and all seven source hashes of the reviewed local
+package. Export actual deployed hashes; do not fabricate provenance by copying
+expected values. Failed/incomplete cycles, incorrect profile, source mismatch or
+missing review refuse before randomness. The resulting ordinary completed-v2
+package uses the existing independently reviewed `inspect`/`apply` driver.
+See [completed rotation](network-endpoint-completed-rotation.md) and the
+[matching controller/launcher commands](network-checkpoint-witness-controller.md).
+Use a separate fresh identity/config/directories for100 cycles; never reuse the
+two-cycle witness. Keep both runs on an unchanged validated stack. The original
+plan's initial same-host policy does not require an upgrade transition first.
+
+### Separate fresh lab recommendation
+
+The [original provisioned VM report](../reports/m0-lab-provisioned-2026-11-06.md)
+records the reproducible ingredients and preserved seed/domain/checksum inputs,
+but is not a reusable provisioner. The service-split harness refuses existing
+fixed installation paths and accounts. A separately named isolated VM avoids
+adopting or overwriting13345; it does not satisfy old-source containment.
+
+Root's current read-only capacity observation reported52.5GiB available memory
+and268GiB backing-filesystem free; recheck at allocation. Recommended fresh domain
+`agents-cloud-m0-02` uses its own
+`/var/lib/libvirt/images/agents-cloud-m0-02`, unique domain UUID/MAC, OS/data/seed
+files and data serial, host-passthrough4vCPU/16GiB,24GiB OS and96GiB data. Account
+for the full sparse growth budget of both old/new VMs and preserve the reviewed
+parent reserve. Never clone the running old VM or its disks, reuse its UUID/MAC,
+format an existing disk, or alter its service/network configuration.
+
+Use the separately verified official Ubuntu24.04 image/checksum/signature, new
+cloud-init identity, qemu-guest-agent management and disabled autostart. Reuse the
+existing libvirt default NAT only after fresh inspection confirms it unchanged;
+do not add parent bridges/firewall policy or restart unrelated services. Inside
+only the new VM, verify the exact new virtual-data serial and absence of a
+filesystem before XFS initialization, mount by UUID, prove reflink independence,
+KVM API/create-VM, cgroups and nested CPU support, then pin Firecracker/jailer,
+guest images and toolchain. Record before/after parent preservation and a fresh
+compatibility fingerprint. No new VM boot or qualification is established by
+these source instructions.
+
+Local validation:28 tests passed, comprising21 existing planner/archive/activation/
+completed-adapter cases and seven741 profile cases. Controlled filesystem tests
+use real journal HMAC and inode-preserving archive operations; systemd/root
+observations are fixtures. Tests cover exact lineage/containment refusal, stale
+proofs, historical-chain corruption/partial activation, no randomness without
+containment, and completed-rotation profile/source refusal. They are not live
+endpoint or full Linux acceptance.
