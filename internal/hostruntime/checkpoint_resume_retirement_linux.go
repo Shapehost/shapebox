@@ -8,8 +8,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,6 +93,23 @@ func retirementAbsent(workspace, id string) error {
 		if e := trusted(parent, true); e != nil {
 			return e
 		}
+		f, e := os.Open(parent)
+		if e != nil {
+			return e
+		}
+		names, e := f.Readdirnames(8193)
+		f.Close()
+		if e != nil && e != io.EOF || len(names) > 8192 {
+			return ErrRecoveryRequired
+		}
+		for _, name := range names {
+			if strings.HasPrefix(name, id+".") {
+				allowed := family.dir == "persistent-checkpoints" && (name == id+".resume-intent.json" || name == id+".resume-retirement-intent.json" || name == id+".resume-retired.json")
+				if !allowed {
+					return ErrRecoveryRequired
+				}
+			}
+		}
 		for _, suffix := range family.suffix {
 			if _, e := os.Lstat(filepath.Join(parent, id+suffix)); !os.IsNotExist(e) {
 				return ErrRecoveryRequired
@@ -106,6 +125,9 @@ func auditedRetirementHelper(p CheckpointResumeRetirementPolicy) bool {
 	return p.Valid() && p.HistoricalHelperSHA256 == "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29"
 }
 func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest) (CheckpointResumeRetirementPreparation, error) {
+	return f.prepareCheckpointResumeRetirement(ctx, q, auditedRetirementHelper, CurrentCheckpointCompatibility)
+}
+func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CheckpointResumeRetirementPreparation, error) {
 	var z CheckpointResumeRetirementPreparation
 	if !q.ValidAt(time.Now().UTC()) {
 		return z, ErrInvalid
@@ -113,7 +135,7 @@ func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context,
 	f.mu.Lock()
 	policy := f.resumeRetirementPolicy
 	f.mu.Unlock()
-	if policy == nil || !auditedRetirementHelper(*policy) || policy.HistoricalHelperSHA256 != q.Command.HistoricalHelperSHA256 || policy.HistoricalProvenanceSHA256 != q.Command.HistoricalProvenanceSHA256 {
+	if policy == nil || !audit(*policy) || policy.HistoricalHelperSHA256 != q.Command.HistoricalHelperSHA256 || policy.HistoricalProvenanceSHA256 != q.Command.HistoricalProvenanceSHA256 {
 		return z, ErrRecoveryRequired
 	}
 	work, cancel := context.WithDeadline(f.ctx, q.ExpiresAt)
@@ -141,7 +163,10 @@ func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context,
 	if e = retirementAbsent(m.p.Workspace, q.Command.Resume.Identity.OperationID); e != nil {
 		return z, e
 	}
-	current, e := CurrentCheckpointCompatibility(call, m.p)
+	if e = retirementNetworkAbsent(call, m.p, q.Command.Resume); e != nil {
+		return z, e
+	}
+	current, e := observe(call, m.p)
 	if e != nil || current != q.Command.Resume.CurrentCompatibility {
 		return z, ErrRecoveryRequired
 	}
@@ -234,6 +259,9 @@ func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context,
 	} else {
 		s.plan = resumeRetirementPlan{Version: 1, Command: q.Command, Objects: objects, RetainedDiskMiB: (s.tree.bytes + (1 << 20) - 1) >> 20}
 	}
+	if s.plan.RetainedDiskMiB < 0 || s.plan.RetainedDiskMiB > q.Command.Resume.Manifest.Resources.MemoryMiB+q.Command.Resume.Manifest.Resources.DiskMiB+64 {
+		return z, ErrRecoveryRequired
+	}
 	receiptRaw, re := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".resume-retired.json"), true)
 	if re == nil {
 		var r CheckpointResumeRetirementResult
@@ -301,6 +329,9 @@ func sameRetirementObjects(expected, actual []resumeRetirementObject, renamed bo
 	return true
 }
 func (f *PersistentFleet) RetireCheckpointResume(ctx context.Context, e CheckpointResumeRetirementExecution) (CheckpointResumeRetirementResult, error) {
+	return f.retireCheckpointResume(ctx, e, nil)
+}
+func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e CheckpointResumeRetirementExecution, hook func(string) error) (CheckpointResumeRetirementResult, error) {
 	var z CheckpointResumeRetirementResult
 	if !e.Valid() {
 		return z, ErrInvalid
@@ -341,6 +372,9 @@ func (f *PersistentFleet) RetireCheckpointResume(ctx context.Context, e Checkpoi
 	if retirementStat(".", st) != binary {
 		return z, ErrRecoveryRequired
 	}
+	if err := retirementNetworkAbsent(ctx, s.manager.p, e.Command.Resume); err != nil {
+		return z, err
+	}
 	if err := retirementAbsent(s.manager.p.Workspace, e.Command.Resume.Identity.OperationID); err != nil {
 		return z, err
 	}
@@ -349,14 +383,19 @@ func (f *PersistentFleet) RetireCheckpointResume(ctx context.Context, e Checkpoi
 	}
 	id := e.Command.Resume.Identity.OperationID
 	dir := filepath.Join(s.manager.p.Workspace, "persistent-checkpoints")
-	if err := retirementWriteExact(dir, id+".resume-retirement-intent.json", e.Command); err != nil {
-		return z, err
-	}
 	if _, err := checkpointDirectory(s.manager.p.Workspace, "checkpoint-resume-retirements"); err != nil {
 		return z, err
 	}
 	if _, err := checkpointDirectory(s.manager.p.Workspace, "checkpoint-resume-quarantine"); err != nil {
 		return z, err
+	}
+	if err := retirementWriteExact(dir, id+".resume-retirement-intent.json", e.Command); err != nil {
+		return z, err
+	}
+	if hook != nil {
+		if err := hook("fence_published"); err != nil {
+			return z, err
+		}
 	}
 	if s.quarantineParent < 0 {
 		var err error
@@ -368,6 +407,11 @@ func (f *PersistentFleet) RetireCheckpointResume(ctx context.Context, e Checkpoi
 	if err := retirementWriteExact(filepath.Join(s.manager.p.Workspace, "checkpoint-resume-retirements"), id+".json", s.plan); err != nil {
 		return z, err
 	}
+	if hook != nil {
+		if err := hook("plan_published"); err != nil {
+			return z, err
+		}
+	}
 	if s.sourceName != "" {
 		var actual unix.Stat_t
 		if unix.Fstatat(s.sourceParent, id, &actual, unix.AT_SYMLINK_NOFOLLOW) != nil || uint64(actual.Dev) != s.plan.Objects[0].Device || actual.Ino != s.plan.Objects[0].Inode {
@@ -378,6 +422,11 @@ func (f *PersistentFleet) RetireCheckpointResume(ctx context.Context, e Checkpoi
 		}
 		if unix.Fsync(s.sourceParent) != nil || unix.Fsync(s.quarantineParent) != nil {
 			return z, ErrRecoveryRequired
+		}
+	}
+	if hook != nil {
+		if err := hook("quarantine_renamed"); err != nil {
+			return z, err
 		}
 	}
 	if err := s.tree.revalidate(true); err != nil {
@@ -396,12 +445,22 @@ func (f *PersistentFleet) RetireCheckpointResume(ctx context.Context, e Checkpoi
 		if !z.ValidFor(e.Command) || ctx.Err() != nil {
 			return CheckpointResumeRetirementResult{}, ErrRecoveryRequired
 		}
-		if err := writeExclusive(dir, id+".resume-retired.json", z); err != nil {
+		if err := retirementWriteExact(dir, id+".resume-retired.json", z); err != nil {
+			return CheckpointResumeRetirementResult{}, err
+		}
+	}
+	if hook != nil {
+		if err := hook("receipt_published"); err != nil {
 			return CheckpointResumeRetirementResult{}, err
 		}
 	}
 	if _, err := s.prepared.Commit(ctx, z.StoreRetirement()); err != nil {
 		return CheckpointResumeRetirementResult{}, err
+	}
+	if hook != nil {
+		if err := hook("ownership_committed"); err != nil {
+			return CheckpointResumeRetirementResult{}, err
+		}
 	}
 	return z, nil
 }
@@ -418,7 +477,7 @@ func retirementWriteExact(dir, name string, v any) error {
 	if !os.IsNotExist(e) {
 		return e
 	}
-	return writeExclusive(dir, name, v)
+	return retirementAtomicPublish(dir, name, v)
 }
 func (f *PersistentFleet) LookupCheckpointResumeRetirement(ctx context.Context, c CheckpointResumeRetirementCommand) (CheckpointResumeRetirementResult, bool, error) {
 	var z CheckpointResumeRetirementResult
@@ -433,8 +492,11 @@ func (f *PersistentFleet) LookupCheckpointResumeRetirement(ctx context.Context, 
 	defer m.releasePrelaunchBorrowedLock(f)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e = m.checkpointAbortLock(call); e != nil {
-		return z, false, e
+	if m.lock == nil {
+		m.lock, e = persistentLock(m.p.Workspace)
+		if e != nil {
+			return z, false, e
+		}
 	}
 	g, e := readCheckpointProjection(call, m.p)
 	if e != nil {
@@ -481,6 +543,15 @@ func (s *checkpointResumeRetirementSession) revalidateNames() error {
 			return ErrRecoveryRequired
 		}
 	}
+	if len(s.tree.objects) > 0 {
+		parent := s.sourceParent
+		if s.sourceName == "" {
+			parent = s.quarantineParent
+		}
+		if parent < 0 || unix.Fstatat(parent, s.command.Resume.Identity.OperationID, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || unix.Fstat(s.tree.root, &held) != nil || named.Dev != held.Dev || named.Ino != held.Ino {
+			return ErrRecoveryRequired
+		}
+	}
 	fd, e := unix.Open(s.helperPath, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return e
@@ -490,4 +561,91 @@ func (s *checkpointResumeRetirementSession) revalidateNames() error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// Unpublished staging contains only command/proof metadata and is not authority.
+// Under the exclusive workspace lock, an interrupted staging write can be
+// rewritten; only a synced no-replace publication becomes durable authority.
+func retirementAtomicPublish(dir, name string, v any) error {
+	if filepath.Base(name) != name {
+		return ErrInvalid
+	}
+	parent := filepath.Dir(dir)
+	staging := filepath.Join(parent, "checkpoint-resume-retirements")
+	if err := trusted(dir, true); err != nil {
+		return err
+	}
+	if err := trusted(staging, true); err != nil {
+		return err
+	}
+	src, e := unix.Open(staging, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(src)
+	dst, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(dst)
+	temp := ".publish-" + name + ".tmp"
+	fd, e := unix.Openat(src, temp, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
+	if e != nil {
+		return e
+	}
+	f := os.NewFile(uintptr(fd), temp)
+	defer f.Close()
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != 0 || st.Nlink != 1 {
+		return ErrRecoveryRequired
+	}
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	if e = f.Truncate(0); e != nil {
+		return e
+	}
+	if _, e = f.WriteAt(raw, 0); e != nil {
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	if e = unix.Fsync(src); e != nil {
+		return e
+	}
+	if e = unix.Renameat2(src, temp, dst, name, unix.RENAME_NOREPLACE); e != nil {
+		return e
+	}
+	if e = unix.Fsync(dst); e != nil {
+		return e
+	}
+	return unix.Fsync(src)
+}
+
+func retirementNetworkAbsent(ctx context.Context, p Profile, c ResumeCommand) error {
+	if c.Manifest.Source.NetworkMode == "isolated_no_nic" {
+		return nil
+	}
+	if p.networkWorkspace == "" {
+		return ErrRecoveryRequired
+	}
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	entries, e := readPool(p.networkWorkspace)
+	if e != nil {
+		return e
+	}
+	if entry, ok := entries[c.Identity.OperationID]; ok && !entry.Released {
+		return ErrRecoveryRequired
+	}
+	network, e := NewPersistentNetwork(p.networkWorkspace, c.Identity.OperationID, "ac-persistent-"+c.Identity.OperationID)
+	if e != nil {
+		return e
+	}
+	return network.VerifyGone(ctx)
 }

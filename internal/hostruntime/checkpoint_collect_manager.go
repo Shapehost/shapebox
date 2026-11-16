@@ -13,6 +13,11 @@ import (
 // Collection authority describes a historical edge, never the current machine.
 // Both exact terminal receipts must exist in the protected local lineage.
 func checkpointCollectMatches(c CheckpointCollectCommand, profile string, g checkpointProjection) bool {
+	for _, o := range g.owners {
+		if len(o.RetiredAttempts) > 0 {
+			return false
+		}
+	}
 	if !c.Valid() || c.ProfileSHA256 != profile {
 		return false
 	}

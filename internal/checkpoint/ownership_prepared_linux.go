@@ -162,6 +162,13 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 					if unix.Fstatat(root, m.CheckpointID, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || unix.Fstat(dir, &held) != nil || named.Dev != held.Dev || named.Ino != held.Ino {
 						return ErrStore
 					}
+					if privateDirectory(root) != nil || privateDirectory(dir) != nil {
+						return ErrStore
+					}
+					names, e := inventory(dir, 5)
+					if e != nil || len(names) != 5 {
+						return ErrStore
+					}
 					for _, f := range files {
 						if unix.Fstat(f.fd, &held) != nil || unix.Fstatat(dir, f.name, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || !preparedStatEqual(f.stat, held) || !preparedStatEqual(f.stat, named) {
 							return ErrStore

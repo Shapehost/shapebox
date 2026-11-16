@@ -34,6 +34,9 @@ func checkpointCleanupMatchesProfile(c CheckpointCleanupCommand, profile string,
 	return !g.active && checkpointCleanupAuthorityMatches(c, profile, g)
 }
 func checkpointCleanupAuthorityMatches(c CheckpointCleanupCommand, profile string, g checkpointProjection) bool {
+	if len(g.resumeRetirements) > 0 {
+		return false
+	}
 	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
 		return false
 	}

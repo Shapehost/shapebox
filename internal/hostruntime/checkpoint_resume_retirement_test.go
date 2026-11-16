@@ -15,7 +15,7 @@ func retirementFixture(resume ResumeCommand, exit checkpoint.ExitProof) (Checkpo
 	c := CheckpointResumeRetirementCommand{Version: 1, OperationID: strings.Repeat("1", 32), Resume: resume, ExpectedOwnership: owner, IssuedAt: resume.IssuedAt.Add(time.Second), HistoricalHelperSHA256: strings.Repeat("9", 64), HistoricalProvenanceSHA256: strings.Repeat("8", 64)}
 	q := CheckpointResumeRetirementPreparationRequest{Version: 1, Command: c, IssuedAt: c.IssuedAt, ExpiresAt: c.IssuedAt.Add(5 * time.Minute)}
 	p := CheckpointResumeRetirementPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: c.IssuedAt.Add(time.Minute), ExpiresAt: q.ExpiresAt}
-	r := CheckpointResumeRetirementResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), Preparation: p, QuarantineSHA256: strings.Repeat("4", 64), RetainedDiskMiB: 4096, CompletedAt: p.PreparedAt.Add(time.Second)}
+	r := CheckpointResumeRetirementResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), Preparation: p, QuarantineSHA256: strings.Repeat("4", 64), RetainedDiskMiB: 64, CompletedAt: p.PreparedAt.Add(time.Second)}
 	return c, r
 }
 func TestClaimedResumeRetirementContractAndRetry(t *testing.T) {
