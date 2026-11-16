@@ -59,7 +59,9 @@ def plan(report_raw,terminal_raw,endpoint_raw,now=None,*,profile=None):
     for service in terminal['services']:
         require(type(service) is dict and set(service)=={'name','retired_installation_unbound','retired_processes_absent'})
         require(service['name'] in ('agents-cloud-node.service','agents-cloud-helper.service') and service['name'] not in services)
-        require(service['retired_installation_unbound'] is True and service['retired_processes_absent'] is True)
+        require(service['retired_processes_absent'] is True)
+        if profile.EXTRA_TERMINAL_FIELDS: profile.validate_service(terminal,service)
+        else: require(service['retired_installation_unbound'] is True)
         services.add(service['name'])
     if profile.EXTRA_TERMINAL_FIELDS: profile.validate_terminal(report,terminal)
     fresh(terminal['observed_at'],now)

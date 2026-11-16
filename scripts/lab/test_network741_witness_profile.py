@@ -70,6 +70,20 @@ class ProfileTests(unittest.TestCase):
             if fault=='secret':t['credential']='secret'
             with self.subTest(fault=fault),patch.object(profile,'REPORT_SHA',digest(raw)),self.assertRaises(ValueError):profile.plan(raw,json_bytes(t),json_bytes(e),now)
 
+    def test_offline_domain_allows_bound_config_only_with_exact_full_proof(self):
+        raw,t,e,now=evidence();c=t['retained_source_containment'];c['mechanism']='offline_isolated_vm'
+        c['offline_domain']=dict(name='agents-cloud-m0-01',uuid=profile.VM,state='shut off',autostart=False,managed_save_absent=True,parent_qemu_pid=1234,parent_qemu_start_ticks=5678,exact_parent_qemu_lineage_absent=True,observation_sha256='a'*64)
+        for service in t['services']:service['retired_installation_unbound']=False
+        with patch.object(profile,'REPORT_SHA',digest(raw)):
+            self.assertFalse(profile.plan(raw,json_bytes(t),json_bytes(e),now)['execution_allowed'])
+            for field,value in [('name','agents-cloud-m0-02'),('uuid','other'),('state','running'),('autostart',True),('managed_save_absent',False),('parent_qemu_pid',0),('parent_qemu_start_ticks',False),('exact_parent_qemu_lineage_absent',False),('observation_sha256','bad')]:
+                bad=copy.deepcopy(t);bad['retained_source_containment']['offline_domain'][field]=value
+                with self.subTest(field=field),self.assertRaises(ValueError):profile.plan(raw,json_bytes(bad),json_bytes(e),now)
+            del c['offline_domain']
+            with self.assertRaises(ValueError):profile.plan(raw,json_bytes(t),json_bytes(e),now)
+            c['mechanism']='quarantined_installation'
+            with self.assertRaises(ValueError):profile.plan(raw,json_bytes(t),json_bytes(e),now)
+
     def test_prepare_activation_containment_must_be_fresh_and_same_scope(self):
         raw,t,e,now=evidence()
         with patch.object(profile,'REPORT_SHA',digest(raw)):

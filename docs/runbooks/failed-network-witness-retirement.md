@@ -483,8 +483,8 @@ guest images and toolchain. Record before/after parent preservation and a fresh
 compatibility fingerprint. No new VM boot or qualification is established by
 these source instructions.
 
-Local validation:28 tests passed, comprising21 existing planner/archive/activation/
-completed-adapter cases and seven741 profile cases. Controlled filesystem tests
+Local validation:29 tests passed, comprising21 existing planner/archive/activation/
+completed-adapter cases and eight741 profile cases. Controlled filesystem tests
 use real journal HMAC and inode-preserving archive operations; systemd/root
 observations are fixtures. Tests cover exact lineage/containment refusal, stale
 proofs, historical-chain corruption/partial activation, no randomness without
@@ -492,3 +492,16 @@ containment, and completed-rotation profile/source refusal. They are not live
 endpoint or full Linux acceptance.
 
 The QGA68666 identity is retained with the original controller/launcher terminal evidence in `/Users/cristian/.local/share/agents-cloud-network-run-741cc689/launcher/live-handle.json` (PID68666, exact VM UUID) and sibling `terminal.json` (`exited:true`, exitcode1); see [terminal report and ownership observations](../reports/network-741-terminal-failure-2026-11-16.md). The profile does not substitute a controller wrapper PID for that guest execution identity.
+
+For `offline_isolated_vm`, containment additionally requires `offline_domain`
+with exact name `agents-cloud-m0-01` and original UUID, state `shut off`,
+`autostart:false`, `managed_save_absent:true`, positive original parent QEMU PID
+and start ticks, `exact_parent_qemu_lineage_absent:true`, and observation SHA256.
+Root must bind that process identity to the exact domain before shutdown and
+verify its absence afterward; a missing process without lineage is insufficient.
+Only this complete offline branch permits `retired_installation_unbound:false`:
+powered-off service configuration can truthfully remain bound. The ordinary
+process-absence fields remain required. The quarantined-installation branch
+still requires both services unbound. Missing fields, another domain, running
+state, autostart, managed-save residue or uncertain QEMU lineage refuse. This
+schema does not itself shut down a domain or authorize retained-data mutation.

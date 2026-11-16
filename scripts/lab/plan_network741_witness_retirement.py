@@ -23,9 +23,13 @@ def validate_terminal(report,t):
     # Retirement/disposal alone leaves this checkpoint resume_retryable. Require
     # a separate fresh operator containment observation; never synthesize it.
     c=t['retained_source_containment']
-    require(type(c) is dict and set(c)=={'checkpoint_id','manifest_sha256','mechanism','restart_unavailable','source_files_preserved','holds_preserved','observation_sha256'})
+    require(type(c) is dict)
+    fields={'checkpoint_id','manifest_sha256','mechanism','restart_unavailable','source_files_preserved','holds_preserved','observation_sha256'}
+    if c.get('mechanism')=='offline_isolated_vm': fields.add('offline_domain')
+    require(set(c)==fields)
     require(c['checkpoint_id']==CHECKPOINT and c['manifest_sha256']==MANIFEST)
     require(c['mechanism'] in ('offline_isolated_vm','quarantined_installation'))
+    if c['mechanism']=='offline_isolated_vm': validate_offline(c['offline_domain'])
     require(all(c[k] is True for k in ('restart_unavailable','source_files_preserved','holds_preserved')) and hexvalue(c['observation_sha256'],64))
     r=t['partial_resume']
     require(type(r) is dict and set(r)=={'operation_id','command_sha256','exact_process_lineage_absent','owned_cgroup_empty','namespace_absent','retired_receipt_sha256'})
@@ -33,6 +37,19 @@ def validate_terminal(report,t):
     require(all(r[k] is True for k in ('exact_process_lineage_absent','owned_cgroup_empty','namespace_absent')) and hexvalue(r['retired_receipt_sha256'],64))
     require(t['recovery_services_stopped'] is True and hexvalue(t['recovery_observation_sha256'],64))
     require(report.get('retained_for_recovery') is True and report.get('cleanup_verified') is False)
+
+def validate_offline(d):
+    require(type(d) is dict and set(d)=={'name','uuid','state','autostart','managed_save_absent','parent_qemu_pid','parent_qemu_start_ticks','exact_parent_qemu_lineage_absent','observation_sha256'})
+    require(d['name']=='agents-cloud-m0-01' and d['uuid']==VM and d['state']=='shut off' and d['autostart'] is False)
+    require(d['managed_save_absent'] is True and d['exact_parent_qemu_lineage_absent'] is True and hexvalue(d['observation_sha256'],64))
+    require(type(d['parent_qemu_pid']) is int and d['parent_qemu_pid']>0 and type(d['parent_qemu_start_ticks']) is int and d['parent_qemu_start_ticks']>0)
+
+def validate_service(t,service):
+    require(type(service['retired_installation_unbound']) is bool)
+    c=t.get('retained_source_containment',{})
+    if c.get('mechanism')=='offline_isolated_vm': validate_offline(c.get('offline_domain'))
+    else: require(service['retired_installation_unbound'] is True)
+
 
 def continuing_containment(report_raw,archived_raw,current_raw):
     report,archived,current=map(legacy.strict,(report_raw,archived_raw,current_raw))
