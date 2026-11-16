@@ -33,3 +33,15 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER checkpoint_disposal_history BEFORE UPDATE OR DELETE ON checkpoint_resume_disposals FOR EACH ROW EXECUTE FUNCTION preserve_checkpoint_disposal();
+
+-- Successful retry copies are independent allocations too. Only exact terminal
+-- collection/cleanup can release them; failed copies still require disposal.
+CREATE TABLE checkpoint_resume_copy_releases (
+ resume_operation_id text PRIMARY KEY REFERENCES checkpoint_resume_attempts(operation_id),
+ checkpoint_id text NOT NULL REFERENCES machine_checkpoints(id),
+ release_operation_id text NOT NULL REFERENCES operations(id),
+ copy_disk_mib bigint NOT NULL CHECK(copy_disk_mib>0 AND copy_disk_mib<=1099511627776),
+ receipt jsonb NOT NULL CHECK(jsonb_typeof(receipt)='object' AND octet_length(receipt::text)<=4194304),
+ completed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TRIGGER checkpoint_resume_copy_release_history BEFORE UPDATE OR DELETE ON checkpoint_resume_copy_releases FOR EACH ROW EXECUTE FUNCTION immutable_checkpoint_execution();

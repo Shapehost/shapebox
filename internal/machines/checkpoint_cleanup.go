@@ -321,6 +321,9 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 			}
 			continue
 		}
+		if e = releaseSuccessfulResumeCopy(ctx, tx, prior, input); e != nil {
+			return empty, false, e
+		}
 		result, e := tx.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt=$3 WHERE checkpoint_id=$1 AND released_at IS NULL AND EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.id=$1 AND c.machine_id=$2)`, pin.CheckpointID, r.MachineID, string(raw))
 		if e != nil {
 			return empty, false, e

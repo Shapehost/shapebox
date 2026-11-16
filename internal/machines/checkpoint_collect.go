@@ -197,6 +197,9 @@ func (s *Store) CompleteCheckpointCollect(ctx context.Context, leaf *x509.Certif
 	if r.State != "collecting" {
 		return empty, false, ErrConflict
 	}
+	if e = releaseSuccessfulResumeCopy(ctx, tx, r, input); e != nil {
+		return empty, false, e
+	}
 	changed, e := tx.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt=$2 WHERE checkpoint_id=$1 AND released_at IS NULL`, r.ID, string(raw))
 	if e != nil {
 		return empty, false, e
