@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "qga_pid": 5367,
+  "exited": true,
+  "exitcode": 100,
+  "builder_source_commit": "4c9940b85e03719628752f808a652d4a8416d41c",
+  "source_hash_checks_passed": true,
+  "failed_stage": "fresh signed APT metadata retrieval",
+  "suite_http_status": {
+    "noble": 502,
+    "noble-updates": 503,
+    "noble-security": 503
+  },
+  "package_cache_authentication_reached": false,
+  "package_cache_authenticated": false,
+  "qualified": false,
+  "private_evidence": [
+    "fresh-m0-02-33oqxraz/network-candidate-build-cache/qga.json",
+    "fresh-m0-02-33oqxraz/cache-builder-observe-1/output.txt"
+  ]
+}
