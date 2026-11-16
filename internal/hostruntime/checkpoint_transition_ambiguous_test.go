@@ -23,6 +23,27 @@ func TestTransitionAmbiguousContractDoesNotInventRuntime(t *testing.T) {
 	if !a.ValidFor(c) {
 		t.Fatal("invalid absence")
 	}
+	prep := TransitionAmbiguousPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("3", 64), SessionID: strings.Repeat("4", 32), InventorySHA256: strings.Repeat("5", 64), PreparedAt: c.IssuedAt, ExpiresAt: c.IssuedAt.Add(time.Minute)}
+	result := TransitionAmbiguousResult{Version: 1, Command: c, Preparation: prep, Absence: a, QuarantineSHA256: strings.Repeat("6", 64), RetainedDiskMiB: 64, CompletedAt: c.IssuedAt.Add(time.Second)}
+	executionRecovery := TransitionAmbiguousExecution{Command: c, Preparation: prep}
+	if !result.ValidFor(c) || !executionRecovery.AcceptsResult(result) || result.StoreRetirement().PreparedSHA256 != pin || result.StoreRetirement().ReceiptSHA256 != result.SHA256() {
+		t.Fatal("invalid exact ambiguous receipt")
+	}
+	altered := result
+	altered.Absence.OwnedProcessesAbsent = false
+	if executionRecovery.AcceptsResult(altered) {
+		t.Fatal("missing absence accepted")
+	}
+	replay := executionRecovery
+	replay.Preparation.SessionID = strings.Repeat("7", 32)
+	replay.Preparation.ExistingResultSHA256 = result.SHA256()
+	if !replay.AcceptsResult(result) {
+		t.Fatal("exact durable replay refused")
+	}
+	replay.Preparation.ExistingResultSHA256 = strings.Repeat("8", 64)
+	if replay.AcceptsResult(result) {
+		t.Fatal("substituted replay accepted")
+	}
 	for _, kind := range []string{"live_grant", "prepared", "ownership", "cgroup", "helper", "process", "subtree"} {
 		t.Run(kind, func(t *testing.T) {
 			cmd, proof := c, a
