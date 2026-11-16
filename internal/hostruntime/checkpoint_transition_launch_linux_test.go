@@ -31,6 +31,22 @@ func (b *transitionLaunchTestBackend) CheckpointRuntimeIdentity(context.Context)
 func TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution(t *testing.T) {
 	m, old, _ := transitionExecutionOnDiskFixture(t, true)
 	c := old.Command
+	preparedPath := filepath.Join(m.p.Workspace, "persistent-ownership", c.Identity.OperationID+".prepared.json")
+	launchedPath := filepath.Join(m.p.Workspace, "persistent-ownership", c.Identity.OperationID+".launched.json")
+	preparedRaw, err := os.ReadFile(preparedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchedRaw, err := os.ReadFile(launchedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(preparedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(launchedPath); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := json.Marshal(c.PriorOwnership)
 	if err := os.WriteFile(filepath.Join(m.p.Workspace, "checkpoint-artifacts", c.Manifest.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); err != nil {
 		t.Fatal(err)
@@ -90,7 +106,18 @@ func TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution(t *testing.T) {
 	}
 	starts := 0
 	start := func(ctx context.Context, p Profile, command TransitionResumeCommand, payload *transitionPayloadPins, guard func(context.Context) error) (persistentBackend, error) {
+		// Mirror the real durable boundary: prepared resources exist before the
+		// immediate guard, while no launched process journal may exist yet.
+		if err := os.WriteFile(preparedPath, preparedRaw, 0600); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(launchedPath); !os.IsNotExist(err) {
+			t.Fatal("launch journal existed before start", err)
+		}
 		if err := guard(ctx); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(launchedPath, launchedRaw, 0600); err != nil {
 			return nil, err
 		}
 		starts++
