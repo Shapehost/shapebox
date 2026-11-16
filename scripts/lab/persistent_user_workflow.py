@@ -1,0 +1,307 @@
+"""Opt-in acceptance on an existing installation, using ordinary user commands only.
+
+No SQL, enrollment, service control or automatic failure cleanup. Browser execution
+is an explicit trusted external dependency; absent/invalid proof cannot pass.
+"""
+import argparse
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+from desktop_fixture import browser_checks
+from file_stream_browser_fixture import validate_receipt
+
+HEX = re.compile(r'^[0-9a-f]{32}$')
+DIGEST = re.compile(r'^[0-9a-f]{64}$')
+ROLES = ('operator', 'viewer', 'foreign')
+
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def protected(path, directory=False):
+    p = Path(path)
+    require(p.is_absolute() and p.resolve() == p, 'Path must be absolute without symlink components')
+    s = p.lstat()
+    require(s.st_uid == os.geteuid() and stat.S_IMODE(s.st_mode) == (0o700 if directory else 0o600), 'Protected path ownership/mode differs')
+    require(stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode) and s.st_nlink == 1, 'Protected path type differs')
+    return p
+
+
+def read_json(path):
+    p = protected(path)
+    require(p.stat().st_size <= 65536, 'JSON input exceeds bound')
+    return json.loads(p.read_text())
+
+
+def binary(path, expected):
+    p = Path(path)
+    require(p.is_absolute() and p.resolve() == p and DIGEST.fullmatch(expected), 'Invalid executable binding')
+    s = p.lstat()
+    require(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and s.st_mode & 0o111, 'Unsafe executable')
+    require(hashlib.sha256(p.read_bytes()).hexdigest() == expected, 'Executable digest differs')
+    return p
+
+
+def load_config(path):
+    c = read_json(path)
+    keys = {'version', 'origin', 'ca_file', 'vmctl', 'vmctl_sha256', 'browser_executor',
+            'browser_executor_sha256', 'profiles', 'project_id', 'foreign_project_id',
+            'template_id', 'package', 'package_version', 'deadline_seconds'}
+    require(isinstance(c, dict) and set(c) == keys and c['version'] == 1, 'Invalid workflow config')
+    u = urlsplit(c['origin'])
+    require(u.scheme == 'https' and u.hostname and not u.username and not u.password and not u.path and not u.query and not u.fragment, 'Exact HTTPS origin required')
+    for field in ('project_id', 'foreign_project_id', 'template_id'):
+        require(isinstance(c[field], str) and HEX.fullmatch(c[field]), 'Invalid scope identity')
+    require(c['project_id'] != c['foreign_project_id'], 'Foreign project must differ')
+    require(re.fullmatch(r'[a-z0-9][a-z0-9+.-]{0,127}', c['package']) and re.fullmatch(r'[A-Za-z0-9.+:~_-]{1,128}', c['package_version']), 'Explicit package/version required')
+    require(type(c['deadline_seconds']) is int and 300 <= c['deadline_seconds'] <= 3600, 'Invalid deadline')
+    protected(c['ca_file'])
+    binary(c['vmctl'], c['vmctl_sha256'])
+    # Refuse unsupported browser execution before creating any machine.
+    binary(c['browser_executor'], c['browser_executor_sha256'])
+    require(isinstance(c['profiles'], dict) and set(c['profiles']) == set(ROLES), 'Three explicit profiles required')
+    states, users = set(), set()
+    for profile in c['profiles'].values():
+        require(set(profile) == {'state_dir', 'user_id'} and HEX.fullmatch(profile['user_id']), 'Invalid profile binding')
+        states.add(str(protected(profile['state_dir'], True)))
+        users.add(profile['user_id'])
+        protected(str(Path(profile['state_dir']) / 'session.json'))
+    require(len(states) == len(users) == 3, 'Profiles must represent distinct users and state directories')
+    return c
+
+
+def save(path, value):
+    data = (json.dumps(value, indent=2) + '\n').encode()
+    tmp = path.with_name('.' + path.name + '-' + secrets.token_hex(8))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+        d = os.open(path.parent, os.O_RDONLY)
+        try: os.fsync(d)
+        finally: os.close(d)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def process(argv, payload, timeout):
+    # Child output stays private, never goes into the report or terminal.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        child = subprocess.Popen(argv, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+        try:
+            child.communicate(payload, timeout=timeout)
+        except BaseException:
+            # Only this newly created process group, never a discovered PID/name.
+            try: os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            child.wait(timeout=5)
+            raise
+        require(out.tell() <= 2 * 1024 * 1024 and err.tell() <= 8192, 'Command output exceeds bound')
+        out.seek(0); err.seek(0)
+        return child.returncode, out.read(), err.read()
+
+
+class Workflow:
+    def __init__(self, config, work):
+        self.c, self.work = config, protected(str(work), True)
+        self.report = {'version': 1, 'run_id': secrets.token_hex(16), 'completed': False,
+                       'cleanup_completed': False, 'stage': 'preflight', 'steps': [],
+                       'installation_retained': True, 'runtime_acceptance': False,
+                       'project_id': config['project_id'], 'template_id': config['template_id'],
+                       'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                       'vmctl_sha256': config['vmctl_sha256'], 'browser_executor_sha256': config['browser_executor_sha256']}
+        self.path = self.work / 'result.json'
+        require(not self.path.exists(), 'Existing workflow result must not be overwritten')
+        self.end = time.monotonic() + config['deadline_seconds']
+        self.machine = None
+
+    def seconds(self, maximum=120):
+        remaining = int(self.end - time.monotonic())
+        require(remaining > 0, 'Workflow deadline exceeded')
+        return min(maximum, remaining)
+
+    def stage(self, name):
+        self.report['stage'] = name
+        save(self.path, self.report)
+
+    def cli(self, action, args=(), role='operator', payload=None, denied=False):
+        require(action in {'session', 'projects', 'templates', 'machines', 'create', 'operation', 'exec', 'stop', 'start', 'delete', 'file-upload', 'file-download'}, 'Unsupported workflow command')
+        binary(self.c['vmctl'], self.c['vmctl_sha256'])
+        seconds = self.seconds()
+        argv = [self.c['vmctl'], 'user', action, '--origin', self.c['origin'], '--ca-file', self.c['ca_file'], '--state-dir', self.c['profiles'][role]['state_dir'], '--timeout', str(seconds) + 's', *map(str, args)]
+        code, out, err = process(argv, None if payload is None else json.dumps(payload).encode(), seconds + 2)
+        self.report['steps'].append({'action': action, 'role': role, 'exit_code': code})
+        save(self.path, self.report)
+        if denied:
+            require(code != 0 and b'API request rejected: unauthorized' in err, 'Expected actual authorization denial')
+            return None
+        require(code == 0, 'User command failed: ' + action)
+        return json.loads(out)
+
+    def scope(self):
+        return ['--project', self.c['project_id']]
+
+    def machine_args(self):
+        require(self.machine is not None and HEX.fullmatch(self.machine), 'No admitted owned machine')
+        return self.scope() + ['--machine', self.machine]
+
+    def request(self, suffix):
+        return self.report['run_id'] + '-' + suffix
+
+    def wait_operation(self, operation):
+        require(isinstance(operation, str) and HEX.fullmatch(operation), 'Invalid admitted operation')
+        while True:
+            v = self.cli('operation', self.scope() + ['--operation', operation])
+            require(v.get('ID') == operation, 'Operation identity differs')
+            if v.get('Status') == 'succeeded': return
+            require(v.get('Status') not in ('failed', 'canceled'), 'Operation terminal failure')
+            time.sleep(min(1, self.seconds()))
+
+    def inventory(self):
+        rows = self.cli('machines', self.scope()).get('machines')
+        require(isinstance(rows, list) and len(rows) <= 1000 and all(v.get('project_id') == self.c['project_id'] and HEX.fullmatch(v.get('id', '')) for v in rows), 'Invalid project inventory')
+        return {v['id']: v for v in rows}
+
+    def wait_machine(self, state):
+        while True:
+            v = self.inventory().get(self.machine)
+            if v and v.get('observed_state') == state and (state != 'running' or v.get('runtime_current') is True): return v
+            time.sleep(min(1, self.seconds()))
+
+    def execute(self, argv, suffix):
+        value = self.cli('exec', self.machine_args() + ['--request', self.request(suffix), '--command-stdin', '--wait=true', '--interval', '1s'], payload={'argv': argv, 'env': [], 'cwd': '/', 'timeout_ms': 30000, 'max_output_bytes': 16384})
+        r = value.get('result') or {}
+        require(value.get('status') == 'completed' and r.get('exit_code') == 0 and r.get('timed_out') is False and r.get('truncated') is False, 'Guest execution incomplete')
+        return base64.b64decode(r.get('stdout', ''), validate=True).decode()
+
+    def browser(self, phase, generation):
+        self.stage('browser_' + phase)
+        required = set(browser_checks(phase)) if phase != 'deleted' else {'lifecycle_stream_closed', 'deleted_machine_attach_denied', 'executor_owned_sessions_closed'}
+        if phase != 'deleted': required |= {'terminal_authenticated', 'file_upload_download_hash', 'cross_project_attach_denied', 'cross_project_ticket_denied', 'package_version_visible', 'data_marker_visible'}
+        binding = {'project_id': self.c['project_id'], 'machine_id': self.machine, 'generation': generation, 'phase': phase, 'receipt_id': secrets.token_hex(16)}
+        request_path = self.work / (phase + '-browser-request.json')
+        receipt_path = self.work / (phase + '-browser-receipt.json')
+        require(not request_path.exists() and not receipt_path.exists(), 'Browser proof path already exists')
+        save(request_path, dict(binding, origin=self.c['origin'], ca_file=self.c['ca_file'], profiles=self.c['profiles'], foreign_project_id=self.c['foreign_project_id'], package=self.c['package'], package_version=self.c['package_version'], marker=self.report['run_id'], data_path=self.report['data_path'], file_name='workflow-' + self.report['run_id'], file_sha256=self.report['file_sha256'], file_bytes=65536, required_checks=sorted(required), receipt_path=str(receipt_path)))
+        binary(self.c['browser_executor'], self.c['browser_executor_sha256'])
+        code, _, _ = process([self.c['browser_executor'], '--request', str(request_path)], None, self.seconds(900))
+        require(code == 0, 'Browser executor failed')
+        receipt = read_json(str(receipt_path))
+        validate_receipt(receipt, binding, required)
+        self.report.setdefault('browser', {})[phase] = receipt
+        save(self.path, self.report)
+
+    def run(self):
+        try:
+            self.stage('identities')
+            for role in ROLES:
+                user = self.cli('session', role=role).get('user', {})
+                require(user.get('id') == self.c['profiles'][role]['user_id'] and user.get('platform_admin') is False, 'Expected bound non-administrator session')
+                projects = self.cli('projects', role=role)['projects']
+                roles = {p['id']: p['role'] for p in projects}
+                if role == 'foreign': require(self.c['project_id'] not in roles and self.c['foreign_project_id'] in roles, 'Foreign profile is not isolated')
+                else: require(roles.get(self.c['project_id']) == role, 'Expected exact project role')
+            catalog = self.cli('templates', self.scope())
+            require(catalog.get('can_manage') is True and self.c['template_id'] in {t['id'] for t in catalog['templates']}, 'Template unavailable')
+            baseline = self.inventory()
+            self.stage('create_pending')
+            self.report['create_request'] = self.request('create'); save(self.path, self.report)
+            created = self.cli('create', self.scope() + ['--template', self.c['template_id'], '--request', self.report['create_request']])['machine']
+            require(HEX.fullmatch(created.get('id', '')) and created['id'] not in baseline and created.get('project_id') == self.c['project_id'] and created.get('template_id') == self.c['template_id'], 'Create did not return a fresh scoped machine')
+            self.machine = created['id']; self.report['machine_id'] = self.machine; save(self.path, self.report)
+            self.wait_operation(created['current_operation_id']); first = self.wait_machine('running')
+            self.report['first_generation'] = first['generation']
+            self.stage('software_and_data')
+            package, version = self.c['package'], self.c['package_version']
+            self.execute(['/bin/sh', '-c', 'if dpkg-query -W -f="${Status}" "$1" 2>/dev/null | grep -qx "install ok installed"; then exit 1; fi', 'sh', package], 'package-absent')
+            # Product exec has a 30-second limit. A slow install fails and retains
+            # this owned machine; never pretend a timed-out install succeeded.
+            self.execute(['/usr/bin/env', 'DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get', '-y', '--no-install-recommends', 'install', package + '=' + version], 'package-install')
+            self.report['data_path'] = '/data/workflow-' + self.report['run_id']
+            marker = self.report['run_id']
+            self.execute(['/bin/sh', '-c', 'set -eu; printf %s "$1" > "$2"; sync', 'sh', marker, self.report['data_path']], 'data-write')
+            first_boot = self.execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], 'boot-initial').strip()
+            require(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', first_boot), 'Invalid guest boot identity')
+            self.check_persistence('initial')
+            self.cli('machines', self.scope(), role='foreign', denied=True)
+            self.browser('initial', first['generation'])
+            self.stage('cold_restart')
+            stopped = self.cli('stop', self.machine_args() + ['--request', self.request('stop')])['stop']
+            self.wait_operation(stopped['operation_id']); self.wait_machine('stopped')
+            started = self.cli('start', self.machine_args() + ['--request', self.request('start')])['machine']
+            self.wait_operation(started['current_operation_id']); second = self.wait_machine('running')
+            require(second['generation'] > first['generation'] and second['current_operation_id'] != first['current_operation_id'], 'Cold incarnation did not change')
+            require(self.execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], 'boot-cold').strip() != first_boot, 'Cold boot identity unchanged')
+            self.check_persistence('cold'); self.browser('cold_restart', second['generation'])
+            self.stage('owned_cleanup')
+            # This target only comes from the fresh create response. No inventory
+            # sweep and no cleanup on uncertain or failed acceptance.
+            deleted = self.cli('delete', self.machine_args() + ['--request', self.request('delete')])['deletion']
+            self.wait_operation(deleted['operation_id']); self.wait_machine('deleted')
+            self.report['machine_deletion_observed'] = True; save(self.path, self.report)
+            self.browser('deleted', second['generation'])
+            final_user = self.cli('session')['user']
+            require(final_user.get('id') == self.c['profiles']['operator']['user_id'] and final_user.get('platform_admin') is False, 'Persistent user session lost after cleanup')
+            self.report['installation_session_verified_after_cleanup'] = True
+            self.report.update(completed=True, cleanup_completed=True, runtime_acceptance=True, stage='complete', cleanup_scope='normal API deletion of exact created machine; no independent host-resource audit')
+            save(self.path, self.report)
+        except BaseException as exc:
+            self.report.update(completed=False, runtime_acceptance=False, evidence_retained=True, machine_may_remain=not self.report.get('machine_deletion_observed', False), failure_type=type(exc).__name__)
+            self.report['failure_reason'] = str(exc)[:256] if isinstance(exc, RuntimeError) else type(exc).__name__
+            save(self.path, self.report)
+            raise
+
+    def check_persistence(self, phase):
+        actual = self.execute(['/usr/bin/dpkg-query', '-W', '-f=${Version}', self.c['package']], 'package-' + phase)
+        require(actual == self.c['package_version'], 'Installed package version differs')
+        require(self.execute(['/bin/cat', self.report['data_path']], 'marker-' + phase) == self.report['run_id'], 'Persistent marker differs')
+        if phase == 'initial':
+            payload = self.work / 'upload.bin'; payload.write_bytes(secrets.token_bytes(65536)); payload.chmod(0o600)
+            self.report['file_sha256'] = hashlib.sha256(payload.read_bytes()).hexdigest()
+            uploaded = self.cli('file-upload', self.machine_args() + ['--request', self.request('upload'), '--name', 'workflow-' + self.report['run_id'], '--input', payload])
+            require(uploaded.get('phase') == 'committed', 'Upload not committed')
+        target = self.work / ('download-' + phase + '.bin')
+        downloaded = self.cli('file-download', self.machine_args() + ['--request', self.request('download-' + phase), '--name', 'workflow-' + self.report['run_id'], '--output', target])
+        require(downloaded.get('phase') == 'released' and hashlib.sha256(protected(str(target)).read_bytes()).hexdigest() == self.report['file_sha256'], 'Download hash/release differs')
+        self.report.setdefault('persistence', {})[phase] = {'package_version': actual, 'marker_verified': True, 'file_sha256': self.report['file_sha256']}
+        save(self.path, self.report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', required=True)
+    parser.add_argument('--work-dir', required=True, help='new absolute owner-private output directory')
+    args = parser.parse_args()
+    path = Path(args.work_dir)
+    require(path.is_absolute() and path.parent.resolve() == path.parent, 'Unsafe work directory')
+    path.mkdir(mode=0o700)  # exclusive: a previous/uncertain run cannot be replaced
+    with (path / 'run.lock').open('x') as lock:
+        os.chmod(lock.name, 0o600); fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            config = load_config(args.config)
+            Workflow(config, path).run()
+        except BaseException as exc:
+            if not (path / 'result.json').exists():
+                save(path / 'result.json', {'version': 1, 'completed': False, 'stage': 'config_preflight', 'remote_actions_started': False, 'failure_type': type(exc).__name__, 'failure_reason': str(exc)[:256] if isinstance(exc, RuntimeError) else type(exc).__name__})
+            print(json.dumps({'completed': False, 'report': str(path / 'result.json')}))
+            raise SystemExit(1)
+    print(json.dumps({'completed': True, 'report': str(path / 'result.json')}))
+
+
+if __name__ == '__main__':
+    main()
