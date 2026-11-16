@@ -14,6 +14,12 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		return false
 	}
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-dispose" {
+		return h.checkpointResumeDisposalRequest(w, r, actor, p[0], p[2])
+	}
+	if len(p) == 5 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-disposals" && p[4] != "" {
+		return h.checkpointResumeDisposalGet(w, r, actor, p[0], p[2], p[4])
+	}
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-retire" {
 		return h.checkpointResumeRetirementRequest(w, r, actor, p[0], p[2])
 	}
@@ -99,6 +105,8 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
+	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
+		return true
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete":
 		return true
 	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
@@ -116,6 +124,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	if h.machines == nil {
 		failure(w, 404, "not_found")
 		return true
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/resume-disposal-") {
+		return h.nodeCheckpointResumeDisposalRequest(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/resume-retirement-") {
 		return h.nodeCheckpointResumeRetirementRequest(w, r)

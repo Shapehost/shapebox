@@ -110,6 +110,7 @@ func run(args []string) error {
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
+		ResumeDisposalPrepare: localhelper.PrepareCheckpointResumeDisposal, ResumeDisposalExecute: localhelper.DisposeCheckpointResume, ResumeDisposalLookup: localhelper.LookupCheckpointResumeDisposal,
 		ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement,
 		Collect: func(ctx context.Context, path string, c hostruntime.CheckpointCollectCommand, g executiongrant.Grant) (hostruntime.CheckpointCollectResult, error) {
 			return localhelper.RuntimeCheckpointCollect(ctx, path, localhelper.RuntimeCheckpointCollectRequest{Command: c, Grant: g})
@@ -297,6 +298,18 @@ func run(args []string) error {
 			defer close(workerDone)
 			client.RunCheckpointWorker(workerCtx, func() {
 				fmt.Fprintln(os.Stderr, "Checkpoint reconciliation incomplete; retaining exact durable operation for retry")
+			})
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+
+	if args[0] == "run" && cfg.LifecycleReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunResumeDisposalWorker(workerCtx, func() {
+				fmt.Fprintln(os.Stderr, "Checkpoint disposal incomplete; retaining exact durable operation for retry")
 			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()

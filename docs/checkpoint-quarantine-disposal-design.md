@@ -110,3 +110,30 @@ two-copy checkpoint/source hold. Log:
 `/Users/cristian/.local/share/agents-cloud-tools/checkpoint-disposal-ba784dc-pg.log`.
 This is control-plane acceptance only; no quarantined lab copy was deleted.
 Host executor, node/helper/API delivery and complete cleanup remain in progress.
+
+
+## Delivery composition
+
+Browser admission accepts only a durable request key and retirement operation ID;
+GET status requires current project authorization. Separate authenticated-node
+routes supply next, preparation, execution authorization and completion. The helper
+verifies node/scope/hash/session/inventory and distinct signed preparation expiry
+before invoking the executor. Preparation receives its signed transport deadline;
+mutation authority remains thirty seconds.
+
+A separate node queue shares the checkpoint journal mutex. It preserves the current
+machine/checkpoint pointer and unrelated lifecycle records. It persists preparation
+and execution intent before helper calls, looks up durable receipts before mutation,
+and persists the result before CP delivery. Lost acknowledgement reopens with no
+new helper work. The existing journal count/byte limits apply. Startup enables the
+worker only with lifecycle reconciliation.
+
+Composed node/helper retirement and disposal race selections passed in6.501s and
+2.787s, including lost helper reply, expired-session replacement, scope refusal,
+queue restart and unrelated-journal preservation. HTTP denial coverage exercises
+anonymous, foreign-origin, CSRF, unknown-field and missing-retirement-ID rejection.
+An initial actual PostgreSQL HTTP run failed in shared fixture setup with `invalid
+machine request` before route execution; a diagnostic rerun passed without a
+production change. The original log remains `checkpoint-disposal-http-pg.log` in
+the protected local tools directory; no confirmed root cause is claimed.
+Host executor composition, complete cleanup and final source review remain open.

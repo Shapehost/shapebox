@@ -66,6 +66,10 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"resume-disposal" || r.URL.Path == checkpointPrefix+"resume-disposal-prepare" || r.URL.Path == checkpointPrefix+"resume-disposal-lookup" {
+		h.serveCheckpointResumeDisposal(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"resume-retirement" || r.URL.Path == checkpointPrefix+"resume-retirement-prepare" || r.URL.Path == checkpointPrefix+"resume-retirement-lookup" {
 		h.serveCheckpointResumeRetirement(w, r)
 		return
