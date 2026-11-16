@@ -54,7 +54,8 @@ func transitionAmbiguousFixture(t *testing.T) (*PersistentFleet, TransitionAmbig
 		t.Fatal(err)
 	}
 	a := TransitionExecutionAuthorization{Version: 1, Execution: e, Grant: grant}
-	if err = writeExclusive(filepath.Join(m.p.Workspace, "persistent-checkpoints"), prepared.OperationID+".transition-execution.json", a); err != nil {
+	authorizationRaw, _ := json.Marshal(a)
+	if err = os.WriteFile(filepath.Join(m.p.Workspace, "persistent-checkpoints", prepared.OperationID+".transition-execution.json"), authorizationRaw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	c := TransitionAmbiguousCommand{Version: 1, OperationID: strings.Repeat("e", 32), Execution: e, ExecutionGrantSHA256: a.GrantSHA256(), ExecutionGrantExpiresAt: grant.Payload.ExpiresAt, ExpectedOwnership: terminal.ExpectedOwnership, Prepared: prepared, IssuedAt: time.Now().UTC()}

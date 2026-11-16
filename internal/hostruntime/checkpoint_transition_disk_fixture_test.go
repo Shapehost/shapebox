@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -138,6 +139,23 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	status.ProfileSHA256 = c.ProfileSHA256
 	status.StartedAt = c.IssuedAt.Add(time.Second)
 	runtime := checkpointRuntimeFixture(c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
+	execution := transitionPreparedExecutionFixture(c)
+	key, keyErr := executiongrant.GenerateKey()
+	if keyErr != nil {
+		t.Fatal(keyErr)
+	}
+	signer, keyErr := executiongrant.NewSigner(key)
+	if keyErr != nil {
+		t.Fatal(keyErr)
+	}
+	grant, keyErr := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, execution.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, execution.Preparation.PreparedAt, execution.Preparation.PreparedAt.Add(30*time.Second))
+	if keyErr != nil {
+		t.Fatal(keyErr)
+	}
+	authorization := TransitionExecutionAuthorization{Version: 1, Execution: execution, Grant: grant}
+	if !authorization.Valid(signer.PublicKey()) {
+		t.Fatal("invalid signed fixture execution")
+	}
 	result := TransitionResumeResult{Version: 1, ExecutionSHA256: transitionPreparedExecutionFixture(c).SHA256(), Command: c, Status: status, Runtime: runtime, CompletedAt: status.StartedAt.Add(time.Second)}
 	if !result.ValidFor(c) {
 		t.Fatal("invalid disk transition result")
@@ -156,6 +174,7 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 		filepath.Join(dir, old.Identity.OperationID+".resume-retirement-intent.json"):                 retirement,
 		filepath.Join(dir, old.Identity.OperationID+".resume-retired.json"):                           retired,
 		filepath.Join(dir, c.Identity.OperationID+".transition-resume-intent.json"):                   c,
+		filepath.Join(dir, c.Identity.OperationID+".transition-execution.json"):                       authorization,
 		filepath.Join(dir, c.Identity.OperationID+".transition-resumed.json"):                         result,
 	} {
 		raw, e := json.Marshal(v)

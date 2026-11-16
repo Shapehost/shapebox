@@ -74,6 +74,9 @@ func validateTransitionProjection(g checkpointProjection) error {
 		}
 	}
 	for id := range g.transitionResumed {
+		if _, ok := g.transitionAuthorizations[id]; !ok {
+			return ErrRecoveryRequired
+		}
 		if _, ok := g.transitionResumes[id]; !ok {
 			return ErrRecoveryRequired
 		}
