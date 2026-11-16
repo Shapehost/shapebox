@@ -22,12 +22,20 @@ esac
 check_sha() { [[ $(sha256sum -- "$1" | cut -d ' ' -f1) == "$2" ]] || fail "Pinned input mismatch: $1"; }
 private_dir() { [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' "$1") == 0:700 ]] || fail 'Unsafe builder directory'; }
 if [[ ${1:-} != --worker ]]; then
-  package_cache=""
-  if [[ ${1:-} == --package-cache ]]; then
-    [[ $# -ge 3 ]] || fail 'Missing protected package cache or guest agent'
-    package_cache=$2; shift 2
-  fi
-  [[ $# == 1 || ( $# == 2 && ( $2 == --preview || $2 == --network-rebind ) ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh [--package-cache ROOT_PRIVATE_DIRECTORY] STATIC_GUEST_AGENT [--network-rebind | --preview [--preview-fixture STATIC_FIXTURE]]'
+  package_cache=""; snapshot_cache=""
+  while [[ ${1:-} == --package-cache || ${1:-} == --snapshot-cache ]]; do
+    [[ $# -ge 3 ]] || fail 'Missing protected cache or guest agent'
+    if [[ $1 == --package-cache ]]; then
+      [[ -z $package_cache ]] || fail 'Duplicate package cache'
+      package_cache=$2
+    else
+      [[ -z $snapshot_cache ]] || fail 'Duplicate snapshot cache'
+      snapshot_cache=$2
+    fi
+    shift 2
+  done
+  [[ -z $snapshot_cache || -n $package_cache ]] || fail 'Local snapshot requires complete package cache'
+  [[ $# == 1 || ( $# == 2 && ( $2 == --preview || $2 == --network-rebind ) ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh [--package-cache ROOT_PRIVATE_DIRECTORY] [--snapshot-cache ROOT_PRIVATE_DIRECTORY] STATIC_GUEST_AGENT [--network-rebind | --preview [--preview-fixture STATIC_FIXTURE]]'
   preview_mode=${2:-}
   preview_fixture=${4:-}
   for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query dpkg-deb findmnt; do command -v "$tool" >/dev/null; done
@@ -53,6 +61,10 @@ if [[ ${1:-} != --worker ]]; then
   cp -- "$(readlink -f "$0")" "$run/build-script.sh"
   cp -- "$source_dir/normalize-linux-ext4.py" "$run/normalize-linux-ext4.py"
   cp -- "$source_dir/verified_package_cache.py" "$run/verified_package_cache.py"
+  for source in verified_snapshot_cache.py linux_snapshot_pins.json; do
+    [[ -f $source_dir/$source && ! -L $source_dir/$source ]] || fail 'Snapshot verifier source required'
+    cp -- "$source_dir/$source" "$run/$source"
+  done
   if [[ -n $package_cache ]]; then
     python3 "$run/verified_package_cache.py" stage "$package_cache" "$run/package-seed" > "$run/package-seed-staging.json"
   fi
@@ -72,11 +84,12 @@ if [[ ${1:-} != --worker ]]; then
     -p PrivateMounts=yes -p MemoryMax=3G -p MemorySwapMax=0 -p CPUQuota=200% \
     -p TasksMax=256 -p RuntimeMaxSec=2400 -p KillMode=control-group \
     /usr/bin/unshare --mount --pid --fork --kill-child=SIGKILL --mount-proc \
-    /bin/bash "$run/build-script.sh" --worker "$run" "$host_mnt_ns" "$host_pid_ns" "$preview_mode"
+    /bin/bash "$run/build-script.sh" --worker "$run" "$host_mnt_ns" "$host_pid_ns" "$preview_mode" "$snapshot_cache"
 fi
-[[ $# == 5 && ( $5 == "" || $5 == --preview || $5 == --network-rebind ) && $2 == "$base"/candidate-* && $(dirname -- "$2") == "$base" ]] || fail 'Invalid worker path'
+[[ $# == 6 && ( $5 == "" || $5 == --preview || $5 == --network-rebind ) && $2 == "$base"/candidate-* && $(dirname -- "$2") == "$base" ]] || fail 'Invalid worker path'
 run=$2
 preview_mode=$5
+snapshot_cache=$6
 private_dir "$base"; private_dir "$run"
 [[ $(readlink -f "$0") == "$run/build-script.sh" ]] || fail 'Worker must execute its isolated script copy'
 [[ $3 =~ ^mnt:\[[0-9]+\]$ && $4 =~ ^pid:\[[0-9]+\]$ ]] || fail 'Invalid original namespace identifiers'
@@ -107,7 +120,7 @@ mke2fs -V 2> mke2fs-version.txt
 grep -q '^mke2fs 1\.47\.0 ' mke2fs-version.txt || fail 'Unexpected mke2fs version'
 cp /etc/mke2fs.conf mke2fs.conf
 cp /usr/bin/busybox busybox
-sha256sum build-script.sh normalize-linux-ext4.py verified_package_cache.py guest-agent busybox mke2fs.conf > build-inputs.sha256
+sha256sum build-script.sh normalize-linux-ext4.py verified_package_cache.py verified_snapshot_cache.py linux_snapshot_pins.json guest-agent busybox mke2fs.conf > build-inputs.sha256
 sha256sum "$(readlink -f "$(command -v mke2fs)")" >> build-inputs.sha256
 if [[ -e preview-http-fixture || -e preview-fixture.sha256 ]]; then
   [[ $preview_mode == --preview && -f preview-http-fixture && ! -L preview-http-fixture && -f preview-fixture.sha256 && ! -L preview-fixture.sha256 ]] || fail 'Unexpected preview fixture input'
@@ -212,9 +225,16 @@ rm -f "$root/etc/apt/sources.list"
 find "$root/etc/apt/sources.list.d" -mindepth 1 -maxdepth 1 -delete
 # Preserve downloaded package inputs even when the base carries container cleanup defaults.
 rm -f "$root/etc/apt/apt.conf.d/docker-clean"
+effective_snapshot_url=$snapshot_url
+if [[ -n $snapshot_cache ]]; then
+  [[ -d "$run/package-seed" ]] || fail 'Local snapshot package seeds absent'
+  mkdir -p "$root/opt"
+  python3 "$run/verified_snapshot_cache.py" "$snapshot_cache" "$root/opt/agents-cloud-snapshot" "$root/usr/share/keyrings/ubuntu-archive-keyring.gpg" > snapshot-cache-provenance.json
+  effective_snapshot_url=file:/opt/agents-cloud-snapshot
+fi
 cat > "$root/etc/apt/sources.list.d/ubuntu.sources" <<EOF
 Types: deb
-URIs: $snapshot_url/
+URIs: $effective_snapshot_url/
 Suites: noble noble-updates noble-security
 Components: main universe
 Architectures: amd64
@@ -231,6 +251,15 @@ Acquire::AllowDowngradeToInsecureRepositories "false";
 APT::Keep-Downloaded-Packages "true";
 Binary::apt::APT::Keep-Downloaded-Packages "true";
 APT
+if [[ -n $snapshot_cache ]]; then
+  cat > "$root/etc/apt/apt.conf.d/98local-snapshot" <<'APTLOCAL'
+Acquire::Languages "none";
+Acquire::By-Hash "false";
+Acquire::IndexTargets::deb::Packages::CompressionTypes "uncompressed";
+Acquire::IndexTargets::deb::Packages::KeepCompressed "false";
+APTLOCAL
+  sha256sum snapshot-cache-provenance.json >> build-inputs.sha256
+fi
 export DEBIAN_FRONTEND=noninteractive
 chroot "$root" apt-get -o APT::Update::Error-Mode=any update
 packages=(systemd-sysv udev apt ca-certificates iproute2 procps util-linux e2fsprogs curl)
@@ -250,7 +279,9 @@ if [[ -d "$run/package-seed" ]]; then
   done
   sha256sum package-cache-provenance.json package-seed/manifest.json >> build-inputs.sha256
 fi
-chroot "$root" apt-get install -y --no-install-recommends "${pins[@]}"
+install_transport=()
+if [[ -n $snapshot_cache ]]; then install_transport=(--no-download); fi
+chroot "$root" apt-get "${install_transport[@]}" install -y --no-install-recommends "${pins[@]}"
 # Rebuild the CA bundle from the installed, version-pinned package.
 rm -f "$root/etc/ssl/certs/ca-certificates.crt"
 chroot "$root" update-ca-certificates --fresh
@@ -260,6 +291,12 @@ cp -a "$root/var/cache/apt/archives" package-archives
 find apt-metadata package-archives -type f -print0 | sort -z | xargs -0 -r sha256sum > apt-inputs.sha256
 [[ $(find apt-metadata -maxdepth 1 -name '*_InRelease' | wc -l) == 3 ]] || fail 'Expected three signed snapshot suites'
 chroot "$root" apt-get clean
+if [[ -n $snapshot_cache ]]; then
+  # The resulting guest keeps its original upstream configuration, not a dead file URI.
+  sed -i "s|URIs: file:/opt/agents-cloud-snapshot/|URIs: $snapshot_url/|" "$root/etc/apt/sources.list.d/ubuntu.sources"
+  rm -f "$root/etc/apt/apt.conf.d/98local-snapshot"
+  rm -rf -- "$root/opt/agents-cloud-snapshot"
+fi
 rm -f "$root/usr/sbin/policy-rc.d" "$root/etc/machine-id" "$root/var/lib/dbus/machine-id" "$root/var/lib/systemd/random-seed"
 : > "$root/etc/machine-id"
 mkdir -p "$root/var/lib/dbus"
@@ -373,7 +410,10 @@ if sys.argv[4]=='--network-rebind':
     hashes['network-tool-versions.txt']=hashlib.sha256(pathlib.Path('network-tool-versions.txt').read_bytes()).hexdigest()
     for name in ('etc/resolv.conf','etc/sysctl.d/90-agents-cloud-network-rebind.conf','etc/agents-cloud/network-rebind-profile.json','etc/systemd/system/guest-agent.service'):
         hashes['network-profile:'+name]=hashlib.sha256((pathlib.Path('root-tree')/name).read_bytes()).hexdigest()
-pathlib.Path('build-manifest.json').write_text(json.dumps({'version':1,'base_url':sys.argv[2],'snapshot_url':sys.argv[1],'source_date_epoch':int(sys.argv[3]),'root_bytes':2147483648,'data_bytes':1073741824,'inputs':hashes,'qualified':False,'reproducibility_verified':False,**({'preview_ports':[8080]} if sys.argv[4]=='--preview' else {}),**({'network_rebind_profile':{'version':1,'capability':'network-rebind-v1','interface':'eth0','dns':'1.1.1.1','ipv6_disabled':True,'initial_rebind_sequence':0}} if sys.argv[4]=='--network-rebind' else {})},indent=2)+'\n')
+acquisition={}
+if pathlib.Path('snapshot-cache-provenance.json').is_file():
+    acquisition={'snapshot_acquisition':{'mode':'verified-local-file-repository','provenance_sha256':hashlib.sha256(pathlib.Path('snapshot-cache-provenance.json').read_bytes()).hexdigest()}}
+pathlib.Path('build-manifest.json').write_text(json.dumps({'version':1,'base_url':sys.argv[2],'snapshot_url':sys.argv[1],'source_date_epoch':int(sys.argv[3]),'root_bytes':2147483648,'data_bytes':1073741824,'inputs':hashes,'qualified':False,'reproducibility_verified':False,**acquisition,**({'preview_ports':[8080]} if sys.argv[4]=='--preview' else {}),**({'network_rebind_profile':{'version':1,'capability':'network-rebind-v1','interface':'eth0','dns':'1.1.1.1','ipv6_disabled':True,'initial_rebind_sequence':0}} if sys.argv[4]=='--network-rebind' else {})},indent=2)+'\n')
 PY
 printf '%s\n' 'UNQUALIFIED: boot, packages, HTTPS, persistence and cleanup require actual acceptance.' 'Reproducibility NOT established: compare two independent builds. Allocated ordinary inode times are normalized with pinned checksum-aware tools, readback, preserved-byte verification and clean filesystem checks.' > QUALIFICATION.txt
 printf 'Candidate images prepared at %s; nothing promoted.\n' "$run"
