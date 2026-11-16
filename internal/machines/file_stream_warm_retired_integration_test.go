@@ -49,6 +49,9 @@ func TestFileTransferWarmCleanupAcrossRetiredAttempt(t *testing.T) {
 		t.Fatal(e)
 	}
 	current := *cp.ResumeCommand
+	if _, e = s.AuthorizeResume(ctx, cert, cp.ID, current.SHA256()); e != nil {
+		t.Fatal("fresh retry authorization", e)
+	}
 	rc := *current.CheckpointResume
 	report := runtimeReport(current, "running", true)
 	shape := rc.Manifest.Resources
