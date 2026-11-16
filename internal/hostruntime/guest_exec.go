@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -180,6 +182,9 @@ func execExpire(dir string, in guestExecIntent) (guestexec.Result, error) {
 func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g executiongrant.Grant, public string) (guestexec.Result, error) {
 	var empty guestexec.Result
 	hash, e := c.SHA256()
+	if c.Android != nil && (m.p.AndroidBoot == nil || !validAndroidBootProfile(m.p)) {
+		return empty, ErrInvalid
+	}
 	if e != nil {
 		return empty, e
 	}
@@ -303,7 +308,28 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 	m.mu.Unlock()
 	defer func() { stop(); cancel(); close(activity.done) }()
 	uid, gid := uint32(guestexec.GuestUID), uint32(guestexec.GuestGID)
-	response, runErr := backend.Exec(run, guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: append([]string{}, c.Argv...), Env: append([]string{}, c.Env...), Cwd: c.Cwd, UID: &uid, GID: &gid, TimeoutMS: c.TimeoutMS, MaxOutputBytes: c.MaxOutputBytes}})
+	request := guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "exec", Exec: &guestprotocol.ExecRequest{Argv: append([]string{}, c.Argv...), Env: append([]string{}, c.Env...), Cwd: c.Cwd, UID: &uid, GID: &gid, TimeoutMS: c.TimeoutMS, MaxOutputBytes: c.MaxOutputBytes}}
+	if c.Android != nil {
+		request.Op = "android_action"
+		request.Exec = nil
+		request.AndroidAction = c.Android
+	}
+	var response guestprotocol.Response
+	var androidReady guestprotocol.Response
+	var runErr error
+	if c.Android != nil {
+		ready, e := backend.Exec(run, guestprotocol.Request{Version: 1, ID: c.ExecID, Op: "ready"})
+		androidReady = ready
+		if e != nil || ready.Version != 1 || ready.ID != c.ExecID || ready.Error != "" || !slices.Contains(ready.Capabilities, androidops.Capability) || ready.AndroidProfileSHA256 != m.p.AndroidBoot.GuestProfileSHA256 {
+			runErr = ErrRecoveryRequired
+		}
+		if b := c.Android.Binding; b != nil && (ready.AndroidBootID != b.GuestBootID || ready.PTYAgentEpoch != b.AgentEpoch) {
+			runErr = ErrRecoveryRequired
+		}
+	}
+	if runErr == nil {
+		response, runErr = backend.Exec(run, request)
+	}
 	r := guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
 	if runErr == nil && response.Version == 1 && response.ID == c.ExecID && response.Error == "" && response.Exec != nil {
 		v := response.Exec
@@ -315,7 +341,12 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 		r.TimedOut = v.TimedOut
 		r.Canceled = v.Canceled
 		r.Truncated = v.Truncated
-		if r.ValidateFor(c) != nil {
+		invalidAndroid := false
+		if c.Android != nil && v.ExitCode == 0 {
+			decoded, e := androidops.DecodeResult(v.Stdout, *c.Android, c.ExecID)
+			invalidAndroid = e != nil || decoded.Binding.GuestBootID != androidReady.AndroidBootID || decoded.Binding.AgentEpoch != androidReady.PTYAgentEpoch || decoded.Binding.ProfileSHA256 != androidReady.AndroidProfileSHA256
+		}
+		if r.ValidateFor(c) != nil || invalidAndroid {
 			r = guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, StartedAt: started, CompletedAt: time.Now().UTC(), Status: "unknown", ErrorCode: "transport_lost"}
 		}
 	}

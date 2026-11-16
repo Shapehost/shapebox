@@ -1,0 +1,15 @@
+{
+  "account_removed": true,
+  "both_retained_runtime_roots_present": true,
+  "installation_archived": true,
+  "manifest_sha256": "b2fd732e2bc861c933e9708a4c1d257d6a3077fdc87ac108f4eda42de98c0b3f",
+  "original_report_hash_unchanged": true,
+  "original_run_passed": false,
+  "postcheck_fixed_paths_absent": true,
+  "postcheck_units_not_found": true,
+  "run_id": "service-split-e604b665fb5a",
+  "runtime_acceptance": false,
+  "schema_actions": "none",
+  "version": 1,
+  "work_report_runtime_preserved": true
+}

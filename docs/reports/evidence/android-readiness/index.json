@@ -1,0 +1,9 @@
+{
+  "scope": "Fake Linux Android readiness contracts only",
+  "files": {
+    "233e2c5-linux-result.json": "a38552f60d4e0d6e0ce27606bbcbdd05c8c82cba6abd2a40b77f5f3050d990cb",
+    "233e2c5-linux-tests.log": "47e4bdaa89e5b4ac5818127fb0845e072f947617ab75d693d4b4af21674997b6",
+    "linux-result.json": "17c96cb1e960bbc79790c35f2e3c44187c3c260e0f078a0651a4bea8a4d7dc4d",
+    "linux-tests.log": "97a9e74c4a7339288d014951313e6e16673a9d212fab5857c0a84319f902ca13"
+  }
+}

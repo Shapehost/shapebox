@@ -1,0 +1,55 @@
+{
+  "observed_at": "2026-11-15T18:23:01.794659+00:00",
+  "candidate": "/var/lib/agents-cloud/android-images/candidate-ZPpoAmkl",
+  "files": {
+    "base.tar.gz": {
+      "sha256": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "bytes": 30028293
+    },
+    "docker.asc": {
+      "sha256": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "bytes": 3817
+    },
+    "guest-agent": {
+      "sha256": "f5eafd36ab4c30848a7e726d822be3bcf55226626d7a77d3fa43e126b0b2d01c",
+      "bytes": 7000103
+    },
+    "packages.tsv": {
+      "sha256": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "bytes": 3952
+    },
+    "build-script.sh": {
+      "sha256": "a78b1193bae3ea8db849d96f472c48a4eabbcf1ad9e5a9c0a89ae85adfa1d0f3",
+      "bytes": 12261
+    },
+    "root.ext4": {
+      "sha256": "b5d05843cb8288082e3e71915db20885f8ffe6bc420dcff202c7eaf540aed567",
+      "bytes": 4294967296
+    },
+    "data.ext4": {
+      "sha256": "c2c67a8562106f3b4513d1ba5cd02e095baab05de51622ca17ffb3c53b8062bd",
+      "bytes": 8589934592
+    },
+    "android-profile.json": {
+      "sha256": "d983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3",
+      "bytes": 184
+    },
+    "android-startup.service": {
+      "sha256": "06e1cbd4a2e2f44514b8f2af9b6743b00c01dd075bb2781424572f986ff4bb0a",
+      "bytes": 447
+    },
+    "android-adb.service": {
+      "sha256": "089c3440c45c1c37d3b067fd5408f9dfe722b8e38ade284139fc138af725aaf9",
+      "bytes": 292
+    },
+    "busybox": {
+      "sha256": "dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14",
+      "bytes": 2124608
+    }
+  },
+  "manifest_sha256": "4c26789b0bfd9229283778183a7c6bbf9028d99c0b2007c517dc8e1f1dca9447",
+  "image_busybox_hash_verified": true,
+  "candidate_mounts_absent": true,
+  "qualification": "UNQUALIFIED: first boot, Docker, offline import, Android and checkpoints remain untested.",
+  "scope": "independent candidate hashes/size and readonly ext4 BusyBox extraction; no boot acceptance"
+}

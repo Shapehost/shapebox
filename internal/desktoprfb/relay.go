@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"io"
 	"net"
 	"time"
@@ -32,6 +33,23 @@ var clientPixelFormat = []byte{32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0
 // failure. Context cancellation closes both sides and joins forwarding workers.
 // No buffering grows with framebuffer size or with a stalled receiver.
 func Relay(ctx context.Context, client, server net.Conn, mode Mode) error {
+	return relay(ctx, client, server, mode, nil)
+}
+
+// RelayPolicy requires the ServerInit geometry to match signed attachment policy.
+func RelayPolicy(ctx context.Context, client, server net.Conn, mode Mode, policy guestdesktop.Policy) error {
+	if policy.Validate() != nil {
+		if client != nil {
+			client.Close()
+		}
+		if server != nil {
+			server.Close()
+		}
+		return ErrProtocol
+	}
+	return relay(ctx, client, server, mode, &policy)
+}
+func relay(ctx context.Context, client, server net.Conn, mode Mode, policy *guestdesktop.Policy) error {
 	if client == nil || server == nil || ctx == nil {
 		if client != nil {
 			client.Close()
@@ -68,7 +86,7 @@ func Relay(ctx context.Context, client, server net.Conn, mode Mode) error {
 	if err := server.SetDeadline(deadline); err != nil {
 		return err
 	}
-	width, height, err := handshake(client, server)
+	width, height, err := handshakePolicy(client, server, policy)
 	if err != nil {
 		return err
 	}
@@ -126,6 +144,9 @@ func transferExact(dst io.Writer, src io.Reader, expected []byte) error {
 	return writeFull(dst, b)
 }
 func handshake(client, server io.ReadWriter) (uint16, uint16, error) {
+	return handshakePolicy(client, server, nil)
+}
+func handshakePolicy(client, server io.ReadWriter, policy *guestdesktop.Policy) (uint16, uint16, error) {
 	fail := func(e error) (uint16, uint16, error) { return 0, 0, e }
 	// Validate each server stage before exposing it to the browser; a malicious
 	// guest cannot skip stages or choose a different security/message grammar.
@@ -148,7 +169,11 @@ func handshake(client, server io.ReadWriter) (uint16, uint16, error) {
 	}
 	width, height := binary.BigEndian.Uint16(header[:2]), binary.BigEndian.Uint16(header[2:4])
 	nameBytes := binary.BigEndian.Uint32(header[20:24])
-	if width == 0 || height == 0 || width > 1280 || height > 800 || nameBytes > 128 || !bytes.Equal(header[4:20], pixelFormat) {
+	geometryOK := width > 0 && height > 0 && width <= 1280 && height <= 800
+	if policy != nil {
+		geometryOK = policy.Validate() == nil && width == policy.Width && height == policy.Height
+	}
+	if !geometryOK || nameBytes > 128 || !bytes.Equal(header[4:20], pixelFormat) {
 		return fail(ErrProtocol)
 	}
 	name := make([]byte, int(nameBytes))

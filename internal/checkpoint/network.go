@@ -1,14 +1,14 @@
 package checkpoint
 
-import "github.com/ccycv/agents-cloud/internal/guestprotocol"
+import "github.com/ccycv/agents-cloud/internal/networkprofile"
 
 // NetworkSnapshot binds guest RAM-owned rebind state to an immutable snapshot.
 // RebindSequence is independent of machine generation; a cold guest starts at 0.
 type NetworkSnapshot struct {
-	AgentEpoch     string                      `json:"agent_epoch"`
-	RebindSequence uint64                      `json:"rebind_sequence"`
-	Config         guestprotocol.NetworkConfig `json:"config"`
-	IfIndex        int                         `json:"ifindex"`
+	AgentEpoch     string                       `json:"agent_epoch"`
+	RebindSequence uint64                       `json:"rebind_sequence"`
+	Config         networkprofile.NetworkConfig `json:"config"`
+	IfIndex        int                          `json:"ifindex"`
 }
 
 func (n *NetworkSnapshot) ValidFor(mode string) bool {

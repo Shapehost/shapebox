@@ -1,0 +1,373 @@
+//go:build linux
+
+package guestprotocol
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
+	"github.com/ccycv/agents-cloud/internal/androidtext"
+	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/ccycv/agents-cloud/internal/guestfilestreamidentity"
+)
+
+// Action exposes fixed Android operations. Tenant input never selects an
+// executable, ADB endpoint, host path, shell script, or Android command option.
+func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q androidops.Request, binding androidops.Binding, operation string) (androidops.Result, error) {
+	result := androidops.Result{Version: 1, OperationID: operation, DeviceID: q.DeviceID, Action: q.Action}
+	raw, err := b.run(ctx, "/usr/bin/docker", "inspect", "--type", "container", p.Container)
+	var containers []androidContainer
+	if err != nil || json.Unmarshal(raw, &containers) != nil || len(containers) != 1 {
+		return result, errAndroid
+	}
+	binding.ContainerID = containers[0].ID
+	binding.ContainerEpoch, err = androidContainerEpoch(containers[0])
+	if err != nil {
+		return result, err
+	}
+	if !binding.Valid() || (q.Binding != nil && *q.Binding != binding) {
+		return result, errAndroid
+	}
+	observation := AndroidObserveRequest{Version: 1, GuestBootID: binding.GuestBootID, AgentEpoch: binding.AgentEpoch, ProfileSHA256: binding.ProfileSHA256, ContainerID: binding.ContainerID}
+	ready, err := b.Observe(ctx, p, observation)
+	if err != nil || ready.ValidateFor(observation, p) != nil || !ready.Ready {
+		return result, errAndroid
+	}
+	checkIncarnation := func() error {
+		c, e := b.container(ctx, p, observation)
+		if e != nil {
+			return e
+		}
+		epoch, e := androidContainerEpoch(c)
+		if e != nil || epoch != binding.ContainerEpoch {
+			return errAndroid
+		}
+		return nil
+	}
+	if err := checkIncarnation(); err != nil {
+		return result, err
+	}
+	result.Binding = binding
+	android := func(args ...string) ([]byte, error) {
+		if len(args) == 0 {
+			return nil, errAndroid
+		}
+		args[0] = "/system/bin/" + args[0]
+		if e := checkIncarnation(); e != nil {
+			return nil, e
+		}
+		out, e := b.run(ctx, "/usr/bin/docker", append([]string{"exec", binding.ContainerID}, args...)...)
+		if e != nil {
+			return nil, e
+		}
+		if e = checkIncarnation(); e != nil {
+			return nil, e
+		}
+		return out, nil
+	}
+	switch q.Action {
+	case "text":
+		store := androidorientation.System()
+		owner := orientationOwner(binding.GuestBootID, binding.ContainerEpoch)
+		state, e := store.Init(ctx, owner, ready.Width, ready.Height)
+		if e != nil || state.Epoch != q.DisplayEpoch {
+			return result, errAndroid
+		}
+		if err = store.Lease(ctx, owner, state, func() error {
+			return androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation)
+		}); err != nil {
+			return result, err
+		}
+	case "logcat":
+		result.Log, result.LogTruncated, err = readAndroidLog(ctx, b.run, binding.ContainerID, checkIncarnation)
+		if err != nil {
+			return result, err
+		}
+	case "describe", "orientation":
+		store := androidorientation.System()
+		owner := orientationOwner(binding.GuestBootID, binding.ContainerEpoch)
+		current, e := store.Init(ctx, owner, ready.Width, ready.Height)
+		if e != nil {
+			return result, e
+		}
+		if q.Action == "orientation" {
+			current, e = store.Rotate(ctx, owner, q.DisplayEpoch, q.Orientation, func(w, h int) error {
+				return b.rotateDisplay(ctx, binding.ContainerID, q.Orientation, w, h, checkIncarnation)
+			})
+			if e != nil {
+				return result, e
+			}
+		}
+		result.Display = &current
+	case "list":
+		raw, err = android("pm", "list", "packages", "-3")
+		if err != nil {
+			return result, err
+		}
+		result.Packages, err = parseAndroidPackages(raw)
+		filtered := result.Packages[:0]
+		for _, name := range result.Packages {
+			if name != androidtext.Package {
+				filtered = append(filtered, name)
+			}
+		}
+		result.Packages = filtered
+		if err != nil {
+			return result, err
+		}
+	case "uninstall":
+		if err = uninstallAndroidPackage(android, q.Package); err != nil {
+			return result, err
+		}
+		result.Package = q.Package
+	case "launch":
+		raw, err = android("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
+		component := strings.TrimSpace(string(raw))
+		if err != nil || !androidops.ValidActivity(component, q.Package) {
+			return result, errAndroid
+		}
+		raw, err = android("am", "start", "-W", "--user", "0", "-n", component)
+		if err != nil || !strings.Contains(string(raw), "Status: ok\n") || !strings.Contains(string(raw), "Activity: "+component+"\n") {
+			return result, errAndroid
+		}
+		result.Package = q.Package
+		result.Activity = component
+	case "install":
+		lease, release, e := guestfilestreamidentity.Acquire(ctx, binding.GuestBootID, q.Upload.Command.AgentEpoch)
+		if e != nil {
+			return result, e
+		}
+		defer release()
+		ctx = lease
+		engine, e := fs.NewEngine("/data", func(context.Context) (string, string, error) {
+			if err := lease.Err(); err != nil {
+				return "", "", err
+			}
+			return binding.GuestBootID, q.Upload.Command.AgentEpoch, nil
+		})
+		if e != nil {
+			return result, e
+		}
+		defer engine.Close(context.Background())
+		installedPackage := ""
+		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
+			packageName, e := androidops.APKPackage(apk, q.Upload.Descriptor.Size)
+			if !androidops.TenantPackage(packageName) {
+				return errAndroid
+			}
+			if e != nil {
+				return e
+			}
+			if _, e = apk.Seek(0, 0); e != nil {
+				return e
+			}
+			// Recheck the fixed container immediately before consuming the sealed file.
+			if e := checkIncarnation(); e != nil {
+				return e
+			}
+			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", binding.ContainerID, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
+			cmd.WaitDelay = time.Second
+			cmd.Stdin = apk
+			out := &androidActionOutput{}
+			cmd.Stdout = out
+			cmd.Stderr = out
+			if e := cmd.Run(); e != nil {
+				return e
+			}
+			if strings.TrimSpace(out.String()) != "Success" {
+				return errAndroid
+			}
+			if e := verifyInstalledAndroidAPK(ctx, b.run, binding.ContainerID, packageName, q.Upload.Descriptor.ContentSHA256); e != nil {
+				return e
+			}
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			installedPackage = packageName
+			return nil
+		})
+		if err != nil {
+			return result, err
+		}
+		result.InstalledSHA256 = q.Upload.Descriptor.ContentSHA256
+		result.Package = installedPackage
+	default:
+		return result, errAndroid
+	}
+	if err := checkIncarnation(); err != nil {
+		return result, err
+	}
+	if !result.ValidFor(q, operation) {
+		return result, errAndroid
+	}
+	return result, nil
+}
+func parseAndroidPackages(raw []byte) ([]string, error) {
+	if len(raw) > MaxOutput {
+		return nil, errors.New("Android package list exceeds bound")
+	}
+	packages := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		p, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "package:")
+		if !ok || !androidops.ValidPackage(p) || len(packages) >= androidops.MaxPackages {
+			return nil, errAndroid
+		}
+		packages = append(packages, p)
+	}
+	sort.Strings(packages)
+	for i := 1; i < len(packages); i++ {
+		if packages[i-1] == packages[i] {
+			return nil, errAndroid
+		}
+	}
+	return packages, nil
+}
+
+type androidActionOutput struct{ bytes.Buffer }
+
+func (o *androidActionOutput) Write(p []byte) (int, error) {
+	if o.Len()+len(p) > MaxOutput {
+		return 0, errAndroid
+	}
+	return o.Buffer.Write(p)
+}
+
+// verifyInstalledAndroidAPK checks the installed base APK and repeats package
+// resolution after hashing. Paths originate in package manager, never the user,
+// and must describe exactly this package's base APK (no splits or traversal).
+func verifyInstalledAndroidAPK(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), container, packageName, expected string) error {
+	if !androidDigest.MatchString(container) || !androidops.ValidPackage(packageName) || !androidDigest.MatchString(expected) {
+		return errAndroid
+	}
+	resolve := func() (string, error) {
+		raw, e := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/pm", "path", "--user", "0", packageName)
+		if e != nil || len(raw) > 4096 {
+			return "", errAndroid
+		}
+		path := strings.TrimSpace(string(raw))
+		expression := regexp.MustCompile(`^package:(/data/app/(?:~~[A-Za-z0-9_=-]+/)?` + regexp.QuoteMeta(packageName) + `-[A-Za-z0-9_=-]+/base\.apk)$`)
+		match := expression.FindStringSubmatch(path)
+		if len(match) != 2 {
+			return "", errAndroid
+		}
+		return match[1], nil
+	}
+	path, e := resolve()
+	if e != nil {
+		return e
+	}
+	raw, e := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/toybox", "sha256sum", path)
+	fields := strings.Fields(string(raw))
+	if e != nil || len(raw) > 8192 || len(fields) != 2 || fields[0] != expected || fields[1] != path {
+		return errAndroid
+	}
+	after, e := resolve()
+	if e != nil || after != path {
+		return errAndroid
+	}
+	return nil
+}
+
+// A same-ID restart is a distinct signed product incarnation. This is separate
+// from the control and file-stream service epochs and is checked around actions.
+func androidContainerEpoch(c androidContainer) (string, error) {
+	started, e := time.Parse(time.RFC3339Nano, c.State.StartedAt)
+	if e != nil || started.IsZero() || !c.State.Running || c.State.Pid <= 1 || !androidDigest.MatchString(c.ID) {
+		return "", errAndroid
+	}
+	raw := c.ID + "\n" + strconv.Itoa(c.State.Pid) + "\n" + c.State.StartedAt
+	h := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(h[:]), nil
+}
+
+// Return a UTF-8 suffix only; never reinterpret invalid bytes or split a rune.
+func boundedAndroidLog(raw []byte) (string, bool, error) {
+	if !utf8.Valid(raw) {
+		return "", false, errAndroid
+	}
+	truncated := len(raw) > androidops.MaxLogBytes
+	if truncated {
+		raw = raw[len(raw)-androidops.MaxLogBytes:]
+		for len(raw) > 0 && !utf8.RuneStart(raw[0]) {
+			raw = raw[1:]
+		}
+	}
+	return string(raw), truncated, nil
+}
+
+func readAndroidLog(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), container string, check func() error) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := check(); err != nil {
+		return "", false, err
+	}
+	raw, err := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/logcat", "-b", "main", "-d", "-t", "64", "-v", "brief")
+	if err != nil {
+		return "", false, err
+	}
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
+	if err = check(); err != nil {
+		return "", false, err
+	}
+	return boundedAndroidLog(raw)
+}
+
+// Only remove a confirmed third-party package from the managed Android user.
+// Every call is wrapped by Action's before/after incarnation checks.
+func uninstallAndroidPackage(android func(...string) ([]byte, error), packageName string) error {
+	if !androidops.ValidPackage(packageName) || packageName == androidtext.Package {
+		return errAndroid
+	}
+	query := func(args ...string) (bool, error) {
+		raw, err := android(args...)
+		if err != nil {
+			return false, err
+		}
+		packages, err := parseAndroidPackages(raw)
+		if err != nil {
+			return false, err
+		}
+		for _, p := range packages {
+			if p == packageName {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	third, err := query("pm", "list", "packages", "-3", "--user", "0", packageName)
+	if err != nil || !third {
+		return errAndroid
+	}
+	system, err := query("pm", "list", "packages", "-s", "--user", "0", packageName)
+	if err != nil || system {
+		return errAndroid
+	}
+	raw, err := android("cmd", "package", "uninstall", "--user", "0", packageName)
+	if err != nil || strings.TrimSpace(string(raw)) != "Success" {
+		return errAndroid
+	}
+	remains, err := query("pm", "list", "packages", "--user", "0", packageName)
+	if err != nil || remains {
+		return errAndroid
+	}
+	return nil
+}

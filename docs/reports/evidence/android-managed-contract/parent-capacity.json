@@ -1,0 +1,24 @@
+{
+  "observed_at": "2026-11-15T18:05:55.302628+00:00",
+  "parent_cpus": 32,
+  "parent_memory_bytes": {
+    "MemTotal": 65439453184,
+    "MemAvailable": 45128536064,
+    "SwapTotal": 8589930496,
+    "SwapFree": 5582569472
+  },
+  "parent_disk_free_bytes": 267087519744,
+  "lab_vcpu": 4,
+  "lab_memory_kib": 16777216,
+  "lab_disks": [
+    {
+      "target": "vda",
+      "source": "/var/lib/libvirt/images/agents-cloud-m0/noble-server-cloudimg-amd64.img"
+    },
+    {
+      "target": "vdb",
+      "source": "/var/lib/libvirt/images/agents-cloud-m0/data.raw"
+    }
+  ],
+  "scope": "read-only capacity discovery; no resize or capacity reservation"
+}

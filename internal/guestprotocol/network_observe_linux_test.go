@@ -26,6 +26,11 @@ func TestNetworkObserveWireIsolation(t *testing.T) {
 			t.Fatalf("mixed %s admitted", op)
 		}
 	}
+	request.Android = &AndroidObserveRequest{}
+	if r := n.handle(context.Background(), request, HandleContext); r.Error != "invalid_request" {
+		t.Fatal("Android payload mixed with network observation")
+	}
+	request.Android = nil
 	request.Network = &q
 	if r := n.handle(context.Background(), request, HandleContext); r.Error != "invalid_request" {
 		t.Fatal("mixed observe/rebind admitted")

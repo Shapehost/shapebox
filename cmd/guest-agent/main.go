@@ -6,10 +6,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/guestdesktopbridge"
 	"github.com/ccycv/agents-cloud/internal/guestfilestreambridge"
 	"github.com/ccycv/agents-cloud/internal/guestpreviewbridge"
@@ -18,6 +20,9 @@ import (
 
 func main() {
 	port := flag.Uint("port", 1024, "guest vsock control port")
+	androidDesktop := flag.Bool("android-desktop", false, "run the fixed native Android viewer and input service")
+	androidStartup := flag.Bool("android-startup", false, "start or validate the fixed pinned Android guest container")
+	androidProfile := flag.String("android-profile", "", "enable typed Android observation using a trusted image profile")
 	networkRebind := flag.Bool("firecracker-network-rebind", false, "enable typed rebind only on a qualified static eth0 image")
 	shutdown := flag.Bool("firecracker-shutdown", false, "enable bounded shutdown for a qualified systemd guest")
 	desktop := flag.Bool("desktop", false, "run the fixed supervised guest desktop service")
@@ -25,6 +30,37 @@ func main() {
 	preview := flag.Bool("preview", false, "run explicitly declared private preview service")
 	previewPorts := flag.String("preview-ports", "", "explicit ascending comma-separated preview ports")
 	flag.Parse()
+	if *androidDesktop {
+		if *androidStartup || *androidProfile != "" || *shutdown || *networkRebind || *desktop || *fileStream || *preview || *previewPorts != "" || *port != 1024 || flag.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "incompatible Android desktop options")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if guestdesktopbridge.RunAndroid(ctx) != nil {
+			fmt.Fprintln(os.Stderr, "Android desktop unavailable")
+			os.Exit(1)
+		}
+		return
+	}
+	if *androidStartup {
+		if *androidProfile != "" || *shutdown || *networkRebind || *desktop || *fileStream || *preview || *previewPorts != "" || *port != 1024 || flag.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "incompatible Android startup options")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if androidruntime.Run(ctx) != nil {
+			fmt.Fprintln(os.Stderr, "Android startup unconfirmed")
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *androidProfile != "" && (!*shutdown || *networkRebind || *desktop || *preview || *fileStream) {
+		fmt.Fprintln(os.Stderr, "incompatible Android observation options")
+		os.Exit(2)
+	}
 	if *networkRebind && !*shutdown {
 		fmt.Fprintln(os.Stderr, "network rebind requires qualified Firecracker shutdown mode")
 		os.Exit(2)
@@ -87,6 +123,11 @@ func main() {
 	}
 	if *networkRebind {
 		serve = guestprotocol.ServeWithFirecrackerNetworkRebind
+	}
+	if *androidProfile != "" {
+		serve = func(ctx context.Context, listener net.Listener) error {
+			return guestprotocol.ServeWithAndroidReadiness(ctx, listener, *androidProfile)
+		}
 	}
 	if err := serve(ctx, listener); err != nil {
 		fmt.Fprintln(os.Stderr, "guest service:", err)

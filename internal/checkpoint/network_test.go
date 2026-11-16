@@ -3,13 +3,13 @@ package checkpoint
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/ccycv/agents-cloud/internal/networkprofile"
 	"strings"
 	"testing"
 )
 
 func networkFixture() *NetworkSnapshot {
-	return &NetworkSnapshot{AgentEpoch: strings.Repeat("f", 32), Config: guestprotocol.NetworkConfig{Slot: 1, GuestCIDR: "10.252.0.6/30", Gateway: "10.252.0.5", MAC: "06:00:fc:00:01:02", GatewayMAC: "02:00:00:00:00:01"}, IfIndex: 2}
+	return &NetworkSnapshot{AgentEpoch: strings.Repeat("f", 32), Config: networkprofile.NetworkConfig{Slot: 1, GuestCIDR: "10.252.0.6/30", Gateway: "10.252.0.5", MAC: "06:00:fc:00:01:02", GatewayMAC: "02:00:00:00:00:01"}, IfIndex: 2}
 }
 func TestManifestNetworkSnapshotBindingAndLegacyEncoding(t *testing.T) {
 	m := fixtureManifest()

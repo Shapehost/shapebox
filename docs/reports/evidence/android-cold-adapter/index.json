@@ -1,0 +1,7 @@
+{
+  "scope": "Adapter unit contracts only; no Android runtime execution",
+  "files": {
+    "linux-result.json": "fdb2b5939a196780e981eba5bdeba17ee4dedec612aed8d24b75650886bd577c",
+    "linux-tests.log": "2cef234863e09e4ebff90b42dd4eee1dd5d3d95eb14e37716662cc203465cc9d"
+  }
+}
