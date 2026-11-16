@@ -77,3 +77,23 @@ per-resume input collector's fixed loopback ADB command, single injection,
 process identity checks and bounded response polling. These are reviewed slices;
 review of the complete integration remains in progress. These database tests do
 not establish live Android boot, Binder, display/input, or checkpoint acceptance.
+
+## Integration source review
+
+Root and the coordinated runtime reviewer completed source review at
+`0a488f8e778beadc3d92b1d5150aa4ebada76d65` with no blocking findings.
+Root checked API/session authority at admission, delivery and execution;
+typed guest action routing; immutable committed-upload consumption and bounded
+APK parsing; display identity/orientation leases; the input collector; and shared
+network configuration extraction. The runtime reviewer checked startup,
+persistent image/service wiring, managed checkpoint execution, resource-policy
+selection and merge-conflict integration. Managed Android leaves the optional
+helper envelope disabled and expects no helper policy; API-only mode enables and
+passes its explicit policy. Existing network qualification provenance remains
+preserved.
+
+Root also ran `CGO_ENABLED=0 TMPDIR=/tmp GOFLAGS=-buildvcs=false go test ./internal/androidops ./internal/androiddisplay ./internal/androidorientation ./internal/androidtext ./internal/guestexec ./internal/guestprotocol ./internal/hostruntime ./internal/desktoprfb -count=1`.
+All eight native package suites passed (hostruntime 13.414s). Linux-only bodies
+are not part of that native result; their prior controlled Linux evidence remains
+separately described above. This review approves source integration only. The
+original cold, two-cycle and 100-cycle Android microVM gates remain unproven.
