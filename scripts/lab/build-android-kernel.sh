@@ -6,7 +6,12 @@ base=/var/lib/agents-cloud/kernel-builds
 commit=b0247852c90459c6b671d5f8305e091a01896677
 tag=microvm-kernel-6.1.167-27.319.amzn2023
 config_sha=adbc70ab5e89213ba00594b12d25e09bdf8bb1ed3c252d7449326bb14c22963b
-[[ $(hostname -s) == agents-cloud-m0-01 && $(uname -m) == x86_64 && $EUID == 0 ]] || { echo 'Requires root inside agents-cloud-m0-01 x86_64' >&2; exit 1; }
+[[ $EUID == 0 && $(uname -m) == x86_64 ]] || { echo 'Requires isolated lab root x86_64' >&2; exit 1; }
+lab_identity="$(hostname):$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid)"
+case "$lab_identity" in
+  agents-cloud-m0-01:7d884427-4524-4109-a73b-fc847229a72d|agents-cloud-m0-02:cb9d447f-5fc1-4e42-9358-4db0d7925d83) ;;
+  *) echo 'Wrong isolated lab hostname/SMBIOS UUID' >&2; exit 1 ;;
+esac
 for tool in git curl sha256sum make gcc flex bison perl python3 bc timeout systemd-run tar; do command -v "$tool" >/dev/null; done
 if [[ ${1:-} != --worker ]]; then
   [[ $# == 0 ]] || { echo 'Usage: build-android-kernel.sh' >&2; exit 1; }

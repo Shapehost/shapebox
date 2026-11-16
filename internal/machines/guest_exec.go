@@ -140,6 +140,9 @@ func execRuntimeDesired(ctx context.Context, tx *sql.Tx, project, machine, start
 	return c, nil
 }
 func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key string, input ExecInput) (ExecRecord, bool, error) {
+	return s.admitExec(ctx, actor, project, machine, key, input, nil)
+}
+func (s *Store) admitExec(ctx context.Context, actor, project, machine, key string, input ExecInput, android *androidAdmission) (ExecRecord, bool, error) {
 	var empty ExecRecord
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
@@ -155,6 +158,15 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	if e != nil || len(raw) > guestexec.MaxCommandBytes {
 		return empty, false, ErrInvalid
 	}
+	if android != nil {
+		raw, e = json.Marshal(struct {
+			Machine string            `json:"machine_id"`
+			Android *androidAdmission `json:"android"`
+		}{machine, android})
+		if e != nil {
+			return empty, false, ErrInvalid
+		}
+	}
 	requestHash := sha256.Sum256(raw)
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -163,6 +175,11 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
+	}
+	if android != nil {
+		if e = androidPrincipal(ctx, tx, actor, android.Session, project); e != nil {
+			return empty, false, e
+		}
 	}
 	if e = idleLock(ctx, tx, machine); e != nil {
 		return empty, false, e
@@ -235,6 +252,11 @@ func (s *Store) AdmitExec(ctx context.Context, actor, project, machine, key stri
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	command := guestexec.Command{RequestWindowUnix: window, Version: 1, ExecID: identifier, ProjectID: project, MachineID: machine, AssignmentID: c.AssignmentID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration, MachineGeneration: c.Generation, AssignmentEpoch: c.Epoch, Argv: input.Argv, Env: input.Env, Cwd: input.Cwd, TimeoutMS: input.TimeoutMS, MaxOutputBytes: input.MaxOutputBytes, IssuedAt: now, ExpiresAt: now.Add(guestexec.CommandLifetime)}
+	if android != nil {
+		if e = prepareAndroidCommand(ctx, tx, actor, android, c, &command); e != nil {
+			return empty, false, e
+		}
+	}
 	encoded, e := command.Canonical()
 	if e != nil {
 		return empty, false, ErrInvalid
@@ -265,7 +287,7 @@ func (s *Store) GetExec(ctx context.Context, actor, project, machine, identifier
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, e
 	}
-	r, e := scanExec(tx.QueryRowContext(ctx, `SELECT `+execColumns+` FROM machine_execs WHERE id=$1 AND project_id=$2 AND machine_id=$3`, identifier, project, machine))
+	r, e := scanExec(tx.QueryRowContext(ctx, `SELECT `+execColumns+` FROM machine_execs WHERE id=$1 AND project_id=$2 AND machine_id=$3 AND (command_private IS NULL OR NOT (command_private ? 'android'))`, identifier, project, machine))
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, ErrUnauthorized
 	}
@@ -380,6 +402,11 @@ func (s *Store) deliverExec(ctx context.Context, leaf *x509.Certificate, node, i
 	if e != nil {
 		return nil, e
 	}
+	if c.Android != nil {
+		if e = androidCommandAuthority(ctx, tx, actor, c); e != nil {
+			return nil, e
+		}
+	}
 	if e = execWindowAuthority(ctx, tx, c); e != nil {
 		return nil, e
 	}
@@ -440,6 +467,11 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 	}
 	if e = c.ValidateAt(time.Now()); e != nil {
 		return empty, ErrConflict
+	}
+	if c.Android != nil {
+		if e = androidCommandAuthority(ctx, tx, actor, c); e != nil {
+			return empty, e
+		}
 	}
 	if e = execWindowAuthority(ctx, tx, c); e != nil {
 		return empty, e

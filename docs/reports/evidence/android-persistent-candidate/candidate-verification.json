@@ -1,0 +1,49 @@
+{
+  "observed_at": "2026-11-15T17:54:10.752632+00:00",
+  "candidate": "/var/lib/agents-cloud/android-images/candidate-328cMHLe",
+  "files": {
+    "base.tar.gz": {
+      "sha256": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+      "bytes": 30028293
+    },
+    "docker.asc": {
+      "sha256": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "bytes": 3817
+    },
+    "guest-agent": {
+      "sha256": "f5eafd36ab4c30848a7e726d822be3bcf55226626d7a77d3fa43e126b0b2d01c",
+      "bytes": 7000103
+    },
+    "packages.tsv": {
+      "sha256": "34a54087a6a00d7d3fc2bf64d6b054fc951aa79b63076098e8120c43652f7b04",
+      "bytes": 3952
+    },
+    "build-script.sh": {
+      "sha256": "633e18bf11790322fd73ec2446bab76002e3f5e31221709e965c299f430eb463",
+      "bytes": 11158
+    },
+    "root.ext4": {
+      "sha256": "0fd6d9565a721571473695637cbd51b1034366ae49c02c2508d9c3f6a5bee515",
+      "bytes": 4294967296
+    },
+    "data.ext4": {
+      "sha256": "774baa63afbd85af4a7f116ec07ec766ba15bd4bae4a001e094fa5141baba696",
+      "bytes": 8589934592
+    },
+    "android-profile.json": {
+      "sha256": "d983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3",
+      "bytes": 184
+    },
+    "android-startup.service": {
+      "sha256": "06e1cbd4a2e2f44514b8f2af9b6743b00c01dd075bb2781424572f986ff4bb0a",
+      "bytes": 447
+    },
+    "android-adb.service": {
+      "sha256": "089c3440c45c1c37d3b067fd5408f9dfe722b8e38ade284139fc138af725aaf9",
+      "bytes": 292
+    }
+  },
+  "manifest_sha256": "038fdc286d737b53d4579f64f92161f073a191806b7e19caa6da8e48124711a0",
+  "qualification": "UNQUALIFIED: first boot, Docker, offline import, Android and checkpoints remain untested.",
+  "scope": "independent candidate hashes and sizes; not boot or Android acceptance"
+}

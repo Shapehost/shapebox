@@ -50,9 +50,10 @@ type TemplateSpec struct {
 	SnapshotMiB          int64                 `json:"snapshot_mib"`
 }
 type Template struct {
-	ID        string       `json:"id"`
-	Spec      TemplateSpec `json:"spec"`
-	CreatedAt time.Time    `json:"created_at"`
+	AndroidActions bool         `json:"android_actions,omitempty"`
+	ID             string       `json:"id"`
+	Spec           TemplateSpec `json:"spec"`
+	CreatedAt      time.Time    `json:"created_at"`
 }
 type Machine struct {
 	ColdPending          bool       `json:"cold_pending"`

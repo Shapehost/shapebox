@@ -63,7 +63,7 @@ func persistentBootSource(p Profile) (firecracker.BootSource, error) {
 	if e != nil {
 		return b, e
 	}
-	b.BootArgs = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init " + args
+	b.BootArgs = bootPrefix(p) + " init=/init " + args
 	return b, nil
 }
 func restorePrepared(ctx context.Context, p Profile, id, hash string) (bool, error) {

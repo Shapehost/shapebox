@@ -128,8 +128,21 @@ func desktopLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 	}
 	return r, nil
 }
-func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, machine, key string, mode string) (DesktopSession, bool, error) {
+func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, machine, key string, mode string, orientation ...string) (DesktopSession, bool, error) {
 	var empty DesktopSession
+	viewOrientation := ""
+	if len(orientation) > 1 {
+		return empty, false, ErrInvalid
+	}
+	if len(orientation) == 1 {
+		viewOrientation = orientation[0]
+	}
+	if viewOrientation != "" && viewOrientation != "portrait" && viewOrientation != "landscape" {
+		return empty, false, ErrInvalid
+	}
+	if viewOrientation == "portrait" {
+		viewOrientation = ""
+	}
 	if !text(key, 256) || !commandID.MatchString(machine) {
 		return empty, false, ErrInvalid
 	}
@@ -149,9 +162,10 @@ func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, ma
 		return empty, false, e
 	}
 	raw, _ := json.Marshal(struct {
-		Machine string
-		Mode    guestdesktop.Mode
-	}{machine, m})
+		Machine     string
+		Mode        guestdesktop.Mode
+		Orientation string `json:"Orientation,omitempty"`
+	}{machine, m, viewOrientation})
 	hash := sha256.Sum256(raw)
 	var old string
 	var oldHash []byte
@@ -189,6 +203,14 @@ func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, ma
 		return empty, false, e
 	}
 	d := guestdesktop.Discovery{Version: 1, Runtime: desktopRuntime(project, c), Policy: guestdesktop.FixedPolicy(), SessionID: id, ChallengeID: challenge, Mode: m}
+	if androidRuntime(c) {
+		d.Policy = guestdesktop.AndroidPolicy()
+		if viewOrientation == "landscape" {
+			d.Policy = guestdesktop.AndroidLandscapePolicy()
+		}
+	} else if viewOrientation != "" {
+		return empty, false, ErrInvalid
+	}
 	if d.Validate() != nil {
 		return empty, false, ErrConflict
 	}

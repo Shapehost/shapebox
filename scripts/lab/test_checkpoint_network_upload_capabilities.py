@@ -33,7 +33,7 @@ class UploadCapabilityTests(unittest.TestCase):
                             and node.args[0].func.id == 'file_transfer_node_flags' for node in updates))
         for enabled in ('file_stream', 'browser_file_stream', 'checkpoint_file_io', 'checkpoint_network', None):
             options = Options(**({enabled: True} if enabled else {}))
-            env = dict(vars(service_split_smoke), options=options, BIN=Path('/bin'), work=Path('/work'), preview_mode=False)
+            env = dict(vars(service_split_smoke), options=options, BIN=Path('/bin'), work=Path('/work'), preview_mode=False, android_config=None)
             command = eval(expression, env)
             self.assertEqual(command[:3], ['/bin/control-plane', '--config', '/work/server.json'])
             self.assertEqual('--file-stream-relay' in command, enabled is not None)

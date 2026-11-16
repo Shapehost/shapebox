@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable, networkless Android-candidate Linux/Docker qualification."""
 import argparse
+from lab_identity import require_lab
 import base64
 import fcntl
 import json
@@ -387,7 +388,7 @@ def main():
         parser.error('--input-persistence requires --android')
     if args.prepare_cache and (args.android or args.cached_import):
         parser.error('--prepare-cache cannot be combined with --android or --cached-import')
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     require(run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() == 'xfs', 'XFS required')
     available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     require(available >= 8 * 1024**3 and shutil.disk_usage(BASE).free >= 16 * 1024**3, 'Require 8 GiB available RAM and 16 GiB disk headroom')

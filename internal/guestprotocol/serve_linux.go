@@ -32,6 +32,9 @@ func serveWithShutdown(parent context.Context, listener net.Listener, sweep func
 	return serveWithNetwork(parent, listener, sweep, newManager, support, nil)
 }
 func serveWithNetwork(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error), support *shutdownSupport, backend networkBackend) error {
+	return serveWithAndroid(parent, listener, sweep, newManager, support, backend, nil)
+}
+func serveWithAndroid(parent context.Context, listener net.Listener, sweep func(context.Context, time.Time) error, newManager func(context.Context) (ownedPTY, error), support *shutdownSupport, backend networkBackend, android *androidCoordinator) error {
 	if backend != nil && (support == nil || !shutdownBoot.MatchString(support.boot)) {
 		listener.Close()
 		return errors.New("network boot identity unavailable")
@@ -52,6 +55,11 @@ func serveWithNetwork(parent context.Context, listener net.Listener, sweep func(
 		network := newNetworkCoordinator(support.boot, manager.Epoch(), backend)
 		normal := handler
 		handler = func(ctx context.Context, req Request) Response { return network.handle(ctx, req, normal) }
+	}
+	if android != nil {
+		android.epoch = manager.Epoch()
+		normal := handler
+		handler = func(ctx context.Context, req Request) Response { return android.handle(ctx, req, normal) }
 	}
 	var afterReply func(Request, Response)
 	var shutdown *shutdownCoordinator
