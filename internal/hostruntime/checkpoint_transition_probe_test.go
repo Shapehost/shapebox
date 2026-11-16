@@ -13,13 +13,13 @@ import (
 
 func transitionProbeFixture(t *testing.T) (*PersistentManager, CheckpointTransitionProbe) {
 	t.Helper()
-	p, s, o, put := transitionProjectionFixture(t)
+	_, prepared := ownershipFixture(t)
+	p, s, o, put := transitionProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
 	runtime := checkpointRuntimeFixture(o.Resume.OperationID, o.Resume.CommandSHA256, s.Manifest.Compatibility.HostBootID)
 	o.Phase = "transition_running"
 	o.Revision++
 	o.Runtime = &runtime
 	put(o)
-	_, prepared := ownershipFixture(t)
 	prepared.OperationID = o.Resume.OperationID
 	prepared.CommandSHA256 = o.Resume.CommandSHA256
 	prepared.ProfileSHA256 = profileHash(p)

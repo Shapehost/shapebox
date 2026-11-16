@@ -40,7 +40,7 @@ observation scope and authenticated transport.
 
 ## Validation boundaries
 
-Native tests use injected resource inspectors to exercise journal/owner binding,
+Root-only tests use injected resource inspectors to exercise journal/owner binding,
 exact read-only output, unchanged accounting, expiry, cancellation, malformed
 proofs, changed ownership during slow inspection, missing-resource errors and
 legacy execution refusal. The injected success is not actual Linux death proof.
@@ -58,3 +58,14 @@ now derive an internal deadline from the request expiry. A blocking-inspector
 regression verifies the deadline and cancellation. Affected native race tests
 passed in 4.685 seconds after the manager correction; the final fleet deadline
 addition also passed Linux amd64 test compilation and the focused expiry test.
+
+
+Validation correction after Linux review: native macOS package success above
+included skips of the root-only ownership/probe fixtures. It proves the selected
+non-root projection tests and compilation, not probe execution or the expiry
+regression. Actual Linux root review at `7b83d5a` initially failed before probe
+execution because the fixture set runtime UID/GID to zero. The fixture now binds
+nonzero service identities before deriving profile, suspend and manifest hashes;
+production validation is unchanged. The original failure log is retained under
+`tools/review-pr233-7b83d5a/linux-probe.txt` in protected local tooling. Linux
+positive/deadline execution must pass on the corrected revision before merge.
