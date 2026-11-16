@@ -1,0 +1,46 @@
+{
+  "boot_status_code": "enabled-by-generator",
+  "datasource": "nocloud",
+  "detail": "DataSourceNoCloud [seed=/dev/sr0]",
+  "errors": [],
+  "extended_status": "done",
+  "init": {
+    "errors": [],
+    "finished": 8.43,
+    "recoverable_errors": {},
+    "start": 7.32
+  },
+  "init-local": {
+    "errors": [],
+    "finished": 4.09,
+    "recoverable_errors": {},
+    "start": 3.78
+  },
+  "last_update": "Thu, 01 Jan 1970 00:00:35 +0000",
+  "modules-config": {
+    "errors": [],
+    "finished": 8.9,
+    "recoverable_errors": {},
+    "start": 8.78
+  },
+  "modules-final": {
+    "errors": [],
+    "finished": 35.68,
+    "recoverable_errors": {},
+    "start": 9.63
+  },
+  "recoverable_errors": {},
+  "stage": null,
+  "status": "done"
+}
+agents-cloud-m0-02
+6.8.0-147-generic
+NAME            SIZE TYPE FSTYPE  SERIAL        MOUNTPOINTS
+sr0           378880 rom  iso9660 QM00001       
+vda      25769803776 disk                       
+├─vda1   24694996480 part ext4                  /
+├─vda14      4194304 part                       
+├─vda15    111149056 part vfat                  /boot/efi
+└─vda16    957350400 part ext4                  /boot
+vdb     103079215104 disk         ac-m0-02-data 
+{"kvm_api": 12, "create_vm": true, "boot_id": "a3703d63-e810-4267-8200-0d881a9923a9"}
