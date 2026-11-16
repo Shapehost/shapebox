@@ -37,7 +37,7 @@ func TestTransitionOwnershipObservationExactContract(t *testing.T) {
 	if before == "" || !q.ValidAt(q.IssuedAt) || q.ValidAt(q.ExpiresAt) {
 		t.Fatal("invalid observation interval")
 	}
-	for _, kind := range []string{"challenge", "resume-execution", "phase", "exit-runtime", "exit-hash", "prepared-hash", "observed-expired", "grant-command", "grant-signature", "wrong-issuer"} {
+	for _, kind := range []string{"challenge", "resume-execution", "phase", "missing-running-runtime", "exit-before-start", "exit-runtime", "exit-hash", "prepared-hash", "observed-expired", "grant-command", "grant-signature", "wrong-issuer"} {
 		t.Run(kind, func(t *testing.T) {
 			copy := r
 			issuer := public
@@ -48,6 +48,13 @@ func TestTransitionOwnershipObservationExactContract(t *testing.T) {
 				copy.Request.Resume.ExecutionSHA256 = strings.Repeat("f", 64)
 			case "phase":
 				copy.Ownership.Phase = "transition_running"
+			case "missing-running-runtime":
+				copy.Ownership.Runtime = nil
+			case "exit-before-start":
+				exit := *copy.Ownership.ResumeExit
+				exit.ExitedAt = q.Resume.Status.StartedAt.Add(-time.Nanosecond)
+				copy.Ownership.ResumeExit = &exit
+				copy.ExitProofSHA256 = snapshotHash(exit)
 			case "exit-runtime":
 				exit := *copy.Ownership.ResumeExit
 				exit.Runtime.PID++
