@@ -37,7 +37,7 @@ def evidence():
     t.update(report_sha256=digest(raw),run_id=profile.RUN,controller_qga_pid=profile.QGA,observed_at=now.isoformat(),retired_runtime_root='/var/lib/agents-cloud/runs/managed-'+profile.REPORT+'/runtime',recovery_services_stopped=True,recovery_observation_sha256='d'*64)
     t['retained_source_containment']=dict(checkpoint_id=profile.CHECKPOINT,manifest_sha256=profile.MANIFEST,mechanism='quarantined_installation',restart_unavailable=True,source_files_preserved=True,holds_preserved=True,observation_sha256='c'*64)
     t['partial_resume']=dict(operation_id=profile.RESUME,command_sha256=profile.RESUME_COMMAND,exact_process_lineage_absent=True,owned_cgroup_empty=True,namespace_absent=True,retired_receipt_sha256='b'*64)
-    e.update(run_id=profile.RUN,unit_sha256=profile.ENDPOINT_UNIT,sequence=1,observed_at=now.isoformat(),credential_path='/etc/agents-cloud-network-witness/runs/'+profile.RUN+'/credential')
+    e.update(run_id=profile.RUN,unit_sha256=profile.ENDPOINT_UNIT,sequence=310,observed_at=now.isoformat(),credential_path='/etc/agents-cloud-network-witness/runs/'+profile.RUN+'/credential')
     return raw,t,e,now
 
 
@@ -50,7 +50,7 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):legacy.plan(raw,json_bytes(t),json_bytes(e),now)
 
     def test_missing_containment_and_substituted_resume_refused(self):
-        for fault in ('retryable','missing','files','holds','checkpoint','manifest','resume','command','process','namespace','services','qga','old_unit','stale','secret'):
+        for fault in ('retryable','missing','files','holds','checkpoint','manifest','resume','command','process','namespace','services','qga','old_unit','sequence_rollback','stale','secret'):
             raw,t,e,now=evidence();c=t['retained_source_containment'];r=t['partial_resume']
             if fault=='retryable':c['restart_unavailable']=False
             if fault=='missing':del t['retained_source_containment']
@@ -64,6 +64,7 @@ class ProfileTests(unittest.TestCase):
             if fault=='namespace':r['namespace_absent']=False
             if fault=='services':t['recovery_services_stopped']=False
             if fault=='qga':t['controller_qga_pid']=65615
+            if fault=='sequence_rollback':e['sequence']=309
             if fault=='old_unit':e['unit_sha256']=legacy.ENDPOINT_UNIT
             if fault=='stale':t['observed_at']=(now-timedelta(seconds=301)).isoformat()
             if fault=='secret':t['credential']='secret'
@@ -84,7 +85,7 @@ class ProfileTests(unittest.TestCase):
     def test_archive_preserves_741_state_and_original_history(self):
         with selected(),tempfile.TemporaryDirectory() as d:
             helper=ArchiveTests();host,p,key=helper.fixture(Path(d));before=(host.path(STATE)/'state.json').read_bytes()
-            with helper.protections(p),patch.object(host,'no_pending_transition'):result=host.archive(p,b'report',b'terminal',b'endpoint')
+            with helper.protections(p),patch.object(host,'no_pending_transition'),patch.object(profile,'MIN_SEQUENCE',141):result=host.archive(p,b'report',b'terminal',b'endpoint')
             self.assertEqual(result['old_run_id'],profile.RUN)
             saved=host.path('/var/lib/agents-cloud-endpoint-transitions/failed-'+profile.RUN+'/old-state/state.json')
             self.assertEqual(saved.read_bytes(),before);self.assertEqual(host.calls,['stop'])
@@ -106,7 +107,7 @@ class ProfileTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):target.no_pending_transition(historical.transition().parent)
 
     def test_no_fresh_identity_when_containment_missing(self):
-        with selected(),tempfile.TemporaryDirectory() as d:
+        with selected(),tempfile.TemporaryDirectory() as d,patch.object(profile,'MIN_SEQUENCE',141):
             helper=FreshTests();host,r,u=helper.fixture(Path(d))
             with helper.environment(r,u),patch.object(fresh.secrets,'token_hex') as random,self.assertRaises(RuntimeError):host.prepare('1'*32)
             random.assert_not_called();self.assertEqual(host.calls,[])
@@ -114,7 +115,7 @@ class ProfileTests(unittest.TestCase):
     def test_741_activation_and_completed_rotation_profile(self):
         # Controlled filesystem/systemd fixture; real journal HMAC and archive
         # checks. Containment gate is tested independently above, not live proof.
-        with selected(),tempfile.TemporaryDirectory() as d,patch.object(profile,'continuing_containment'):
+        with selected(),tempfile.TemporaryDirectory() as d,patch.object(profile,'MIN_SEQUENCE',141),patch.object(profile,'continuing_containment'):
             root=Path(d).resolve();helper=AdapterTests()
             with patch.object(fresh.FreshHost,'containment_raw',b'fixture current observation',create=True):f=helper.fixture(root)
             source=json.loads(f['source'].read_bytes());source['source_commit']='a'*40

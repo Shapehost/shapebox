@@ -367,7 +367,7 @@ no live741 archive, containment, new identity or successful cycles are claimed.
 `a68531c97b1b5d26fc3c6d01afc2bd1edb16cb56e89838d0e6096da6b0cc7fcb`, QGA68666,
 original VM UUID, reviewed741 unit SHA256 and unchanged endpoint executable. It
 uses the original report's two exact VMM owners and installation identity. The
-consumed sequence must be positive and at most200000; sequence141 belongs to the
+consumed sequence must be at least310 (the retained observed floor) and at most200000; sequence141 belongs to the
 historical5ad profile and is not assumed for741.
 
 In addition to the existing exact terminal schema,741 requires:
@@ -490,3 +490,5 @@ observations are fixtures. Tests cover exact lineage/containment refusal, stale
 proofs, historical-chain corruption/partial activation, no randomness without
 containment, and completed-rotation profile/source refusal. They are not live
 endpoint or full Linux acceptance.
+
+The QGA68666 identity is retained with the original controller/launcher terminal evidence at `/Users/cristian/.local/share/agents-cloud-network-run-741cc689`; see [terminal report and ownership observations](../reports/network-741-terminal-failure-2026-11-16.md). The profile does not substitute a controller wrapper PID for that guest execution identity.
