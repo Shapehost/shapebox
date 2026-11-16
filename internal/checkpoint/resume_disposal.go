@@ -16,6 +16,10 @@ type ResumeRetirementDisposalReference struct {
 	DisposedAt       time.Time `json:"disposed_at"`
 }
 
+func (r ResumeRetirementDisposalReference) Valid() bool {
+	_, offset := r.DisposedAt.Zone()
+	return r.Version == 1 && ownerID.MatchString(r.OperationID) && ownerDigest.MatchString(r.RetirementSHA256) && ownerDigest.MatchString(r.ReceiptSHA256) && !r.DisposedAt.IsZero() && offset == 0
+}
 func ResumeDisposalsValidFor(m Manifest, o Ownership, refs []ResumeRetirementDisposalReference) bool {
 	if !o.ValidFor(m) || o.Version != 2 || len(o.RetiredAttempts) == 0 || len(refs) != len(o.RetiredAttempts) {
 		return false

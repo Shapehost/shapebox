@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"time"
 )
 
@@ -11,24 +12,44 @@ type CheckpointPin struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 type CheckpointCleanupCommand struct {
-	ContainedRecovery    *CheckpointColdContainedRecoveryResult `json:"contained_recovery,omitempty"`
-	LaunchRecovery       *CheckpointColdLaunchRecoveryResult    `json:"launch_recovery,omitempty"`
-	Disposal             *CheckpointColdDisposalResult          `json:"disposal,omitempty"`
-	Cold                 *CheckpointColdRecoveryResult          `json:"cold,omitempty"`
-	Abort                *CheckpointAbortResult                 `json:"abort,omitempty"`
-	NodeGenerationSHA256 string                                 `json:"node_generation_sha256"`
-	Version              int                                    `json:"version"`
-	OperationID          string                                 `json:"operation_id"`
-	MachineID            string                                 `json:"machine_id"`
-	NodeID               string                                 `json:"node_id"`
-	StartOperationID     string                                 `json:"start_operation_id"`
-	StartCommandSHA256   string                                 `json:"start_command_sha256"`
-	DiskOwnerOperationID string                                 `json:"disk_owner_operation_id"`
-	ProfileSHA256        string                                 `json:"profile_sha256"`
-	Checkpoints          []CheckpointPin                        `json:"checkpoints"`
+	ResumeDisposals      []checkpoint.ResumeRetirementDisposalReference `json:"resume_disposals,omitempty"`
+	ContainedRecovery    *CheckpointColdContainedRecoveryResult         `json:"contained_recovery,omitempty"`
+	LaunchRecovery       *CheckpointColdLaunchRecoveryResult            `json:"launch_recovery,omitempty"`
+	Disposal             *CheckpointColdDisposalResult                  `json:"disposal,omitempty"`
+	Cold                 *CheckpointColdRecoveryResult                  `json:"cold,omitempty"`
+	Abort                *CheckpointAbortResult                         `json:"abort,omitempty"`
+	NodeGenerationSHA256 string                                         `json:"node_generation_sha256"`
+	Version              int                                            `json:"version"`
+	OperationID          string                                         `json:"operation_id"`
+	MachineID            string                                         `json:"machine_id"`
+	NodeID               string                                         `json:"node_id"`
+	StartOperationID     string                                         `json:"start_operation_id"`
+	StartCommandSHA256   string                                         `json:"start_command_sha256"`
+	DiskOwnerOperationID string                                         `json:"disk_owner_operation_id"`
+	ProfileSHA256        string                                         `json:"profile_sha256"`
+	Checkpoints          []CheckpointPin                                `json:"checkpoints"`
 }
 
 func (c CheckpointCleanupCommand) Valid() bool {
+	if c.Version == 2 {
+		if len(c.ResumeDisposals) == 0 || len(c.ResumeDisposals) > checkpoint.MaxRetiredResumeAttempts*1024 {
+			return false
+		}
+		seen := map[string]bool{}
+		for _, ref := range c.ResumeDisposals {
+			if !ref.Valid() || seen[ref.OperationID] || ref.OperationID == c.OperationID || ref.OperationID == c.StartOperationID || ref.OperationID == c.DiskOwnerOperationID {
+				return false
+			}
+			seen[ref.OperationID] = true
+		}
+		legacy := c
+		legacy.Version = 1
+		legacy.ResumeDisposals = nil
+		return legacy.Valid()
+	}
+	if len(c.ResumeDisposals) != 0 {
+		return false
+	}
 	if c.Version != 1 || !digestPattern.MatchString(c.NodeGenerationSHA256) || !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.MachineID) || !operationPattern.MatchString(c.StartOperationID) || !operationPattern.MatchString(c.DiskOwnerOperationID) || c.OperationID == c.StartOperationID || c.OperationID == c.DiskOwnerOperationID || !digestPattern.MatchString(c.StartCommandSHA256) || !digestPattern.MatchString(c.ProfileSHA256) || len(c.NodeID) == 0 || len(c.NodeID) > 128 || len(c.Checkpoints) < 1 || len(c.Checkpoints) > 1024 {
 		return false
 	}
