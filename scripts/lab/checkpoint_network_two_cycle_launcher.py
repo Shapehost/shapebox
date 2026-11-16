@@ -53,7 +53,7 @@ def digest(path,bound=128*1024*1024,allow_empty=False):
 manifest=root/'source-sha256.json'
 assert digest(manifest,1048576)==manifest_sha
 inventory=json.loads(manifest.read_text());assert inventory and len(inventory)<=10000
-assert {"scripts/lab/lab_identity.py","scripts/lab/labidentity/identity.go"} <= set(inventory)
+assert {"scripts/lab/lab_identity.py","scripts/lab/labidentity/identity.go","scripts/lab/qualification_provenance_fixture.py","scripts/lab/qualification-provenance-observer/main.go","bin/qualification-provenance-observer"} <= set(inventory)
 total_inventory=0
 for name,sha in inventory.items():
  p=pathlib.PurePosixPath(name);assert not p.is_absolute() and '..' not in p.parts and len(sha)==64

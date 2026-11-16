@@ -39,8 +39,8 @@ def load(path, binary_directory):
             result[key] = value
         return result
     config = json.loads(read_private(path, 16384), object_pairs_hook=unique)
-    check(type(config) is dict and set(config) in ({'version', 'endpoint', 'run_id', 'credential_file', 'source_commit', 'binary_sha256'},
-          {'version', 'endpoint', 'run_id', 'credential_file', 'source_commit', 'binary_sha256', 'closed_gate'}) and type(config['version']) is int and config['version'] == 1, 'Invalid network acceptance configuration')
+    required={'version','endpoint','run_id','credential_file','source_commit','binary_sha256'}
+    check(type(config) is dict and required<=set(config)<=required|{'closed_gate','qualification_observer'} and type(config['version']) is int and config['version']==1,'Invalid network acceptance configuration')
     check(isinstance(config['run_id'], str) and re.fullmatch('[0-9a-f]{32}', config['run_id']) and
           isinstance(config['source_commit'], str) and re.fullmatch('[0-9a-f]{40}', config['source_commit']),
           'Invalid network run or source pin')
@@ -70,6 +70,10 @@ def load(path, binary_directory):
                 check(total == info.st_size, 'Network acceptance binary changed size')
             check(digest.hexdigest() == pins[name], 'Network acceptance binary pin mismatch')
         finally: os.close(fd)
+    if 'qualification_observer' in config:
+        observer=config['qualification_observer']
+        check(type(observer) is dict and set(observer)=={'path','binary_sha256'},'Invalid qualification observer pin')
+        verify_root_executable(observer['path'],observer['binary_sha256'])
     if 'closed_gate' in config:
         gate = config['closed_gate']
         check(type(gate) is dict and set(gate) == {'symbol_resolver', 'binary_sha256'}, 'Invalid closed-gate observer configuration')
@@ -81,6 +85,7 @@ def public_provenance(config):
     out = {key: config[key] for key in ('version', 'endpoint', 'run_id', 'source_commit', 'binary_sha256')}
     if 'closed_gate' in config:
         out['closed_gate'] = dict(config['closed_gate'])
+    if 'qualification_observer' in config:out['qualification_observer']=dict(config['qualification_observer'])
     return out
 
 

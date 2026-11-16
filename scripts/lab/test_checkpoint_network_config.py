@@ -50,8 +50,22 @@ class NetworkConfigurationTests(unittest.TestCase):
         argv = ['service_split_smoke.py', '--checkpoint-network', '--checkpoint-network-config', '/private/config.json',
                 '--managed-checkpoint', '--checkpoint-io-reliability', '--checkpoint-io-cycles', '2',
                 '--runtime-install-policy', '--linux-product-candidate', '/candidate', '--snapshot-initrd', '/initrd']
-        with patch.object(sys, 'argv', argv), patch.object(service_split_smoke, 'require', side_effect=RuntimeError('guard-intercepted')):
+        with patch.object(sys, 'argv', argv), patch.object(service_split_smoke, 'require_lab', side_effect=RuntimeError('guard-intercepted')):
             with self.assertRaisesRegex(RuntimeError, 'guard-intercepted'): service_split_smoke.main()
+
+    def test_observer_pin_is_validated_without_changing_five_binary_contract(self):
+        with tempfile.TemporaryDirectory() as d:
+            path,config=self.fixture(d);config['qualification_observer']={'path':str(Path(d)/'qualification-provenance-observer'),'binary_sha256':'a'*64};path.write_text(json.dumps(config))
+            with patch('checkpoint_network_config.verify_root_executable') as verify:
+                self.assertEqual(load(path,d),config);verify.assert_called_once_with(config['qualification_observer']['path'],'a'*64)
+            self.assertEqual(public_provenance(config)['qualification_observer'],config['qualification_observer'])
+            config['qualification_observer']['secret']='refused';path.write_text(json.dumps(config))
+            with self.assertRaises(RuntimeError):load(path,d)
+
+    def test_network_mode_keeps_resource_fault_mode_exclusive(self):
+        argv=['service_split_smoke.py','--checkpoint-network','--checkpoint-network-config','/private/config.json','--managed-checkpoint','--checkpoint-io-reliability','--checkpoint-io-cycles','2','--runtime-install-policy','--linux-product-candidate','/candidate','--snapshot-initrd','/initrd','--resource-envelope']
+        with patch.object(sys,'argv',argv),patch.object(service_split_smoke,'require_lab') as guard,patch('sys.stderr'),self.assertRaises(SystemExit) as raised:service_split_smoke.main()
+        self.assertEqual(raised.exception.code,2);guard.assert_not_called()
 
     def test_cli_requires_explicit_network_and_disk_modes(self):
         script = Path(__file__).with_name('service_split_smoke.py')
