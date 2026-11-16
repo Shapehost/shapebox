@@ -39,13 +39,37 @@ type checkpointProjection struct {
 	resumed                 map[string]ResumeResult
 	exited                  map[string]checkpoint.ExitProof
 	owners                  map[string]checkpoint.Ownership
+	transitionOwners        map[string]checkpoint.TransitionOwnership
+}
+
+// historicalOwner is only for validating already-recorded predecessor journals.
+// Mutation consumers must use owners or explicitly support transitionOwners.
+func (g checkpointProjection) historicalOwner(id string) checkpoint.Ownership {
+	if o, ok := g.transitionOwners[id]; ok {
+		return o.PriorOwnership
+	}
+	return g.owners[id]
 }
 
 func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
 	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
 }
+
+// Legacy mutation/recovery consumers remain closed until they explicitly support v3.
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g, err := readCheckpointAccountingProjectionBound(ctx, workspace, profile, shape)
+	if err == nil && len(g.transitionOwners) != 0 {
+		return g, ErrRecoveryRequired
+	}
+	return g, err
+}
+
+func readCheckpointAccountingProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
+	return readCheckpointAccountingProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
+}
+
+func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
+	g := checkpointProjection{transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -239,11 +263,28 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, err
 		}
 		_, owner, err := store.ReadOwnershipMetadata(ctx, r.Manifest.CheckpointID, r.Manifest.SHA256())
-		store.Close()
-		if err != nil || owner.SourceExit == nil || *owner.SourceExit != r.SourceExit {
-			return g, errors.Join(ErrRecoveryRequired, err)
+		if err != nil {
+			// This is a separately validated schema, not a normalized legacy
+			// owner. Invalid legacy metadata cannot pass the v3 reader.
+			_, transition, transitionErr := store.ReadTransitionOwnershipMetadata(ctx, r.Manifest.CheckpointID, r.Manifest.SHA256())
+			if transitionErr != nil {
+				store.Close()
+				return g, errors.Join(ErrRecoveryRequired, err, transitionErr)
+			}
+			g.transitionOwners[id] = transition
+			owner = transition.PriorOwnership
+			// Store hashes do not prove privileged exit/disposal completion.
+			// Preserve compute and a complete target copy even after collection
+			// until the host terminal protocol verifies those receipts.
+			g.active = true
+			g.diskMiB += c.Resources.MemoryMiB + c.Resources.DiskMiB + 64
+		} else {
+			g.owners[id] = owner
 		}
-		g.owners[id] = owner
+		store.Close()
+		if owner.SourceExit == nil || *owner.SourceExit != r.SourceExit {
+			return g, ErrRecoveryRequired
+		}
 		for _, retired := range owner.RetiredAttempts {
 			result, ok := g.resumeRetired[retired.Resume.OperationID]
 			if !ok || result.StoreRetirement() != retired {
@@ -280,6 +321,37 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			}
 		}
 	}
+	// A new transition identity cannot alias any predecessor command, including
+	// administrative retirement/disposal operations not embedded in v2 ownership.
+	transitionIDs := map[string]bool{}
+	for _, o := range g.transitionOwners {
+		for _, id := range []string{o.Resume.OperationID, o.Transition.TransitionID} {
+			if transitionIDs[id] {
+				return g, ErrRecoveryRequired
+			}
+			transitionIDs[id] = true
+		}
+	}
+	for _, c := range g.suspends {
+		if transitionIDs[c.Source.StartOperationID] || transitionIDs[c.Source.SuspendOperationID] || transitionIDs[c.Source.DiskOwnerOperationID] {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id := range g.resumes {
+		if transitionIDs[id] {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for _, c := range g.resumeRetirements {
+		if transitionIDs[c.OperationID] {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for _, r := range g.resumeDisposed {
+		if transitionIDs[r.Command.OperationID] {
+			return g, ErrRecoveryRequired
+		}
+	}
 	for id, r := range g.suspended {
 		c, ok := g.suspends[id]
 		if !ok || !r.ValidFor(c) {
@@ -291,7 +363,7 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 		if !ok || r.Manifest.SHA256() != c.ManifestSHA256 {
 			return g, ErrRecoveryRequired
 		}
-		o := g.owners[c.Manifest.Source.SuspendOperationID]
+		o := g.historicalOwner(c.Manifest.Source.SuspendOperationID)
 		if o.Resume == nil || *o.Resume != c.ResumeIdentity() {
 			historical := false
 			for _, prior := range o.RetiredAttempts {
@@ -318,7 +390,7 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 		if !ok || resume.SHA256() != c.Resume.SHA256() {
 			return g, ErrRecoveryRequired
 		}
-		owner := g.owners[c.Resume.Manifest.Source.SuspendOperationID]
+		owner := g.historicalOwner(c.Resume.Manifest.Source.SuspendOperationID)
 		if r, ok := g.resumeRetired[id]; ok {
 			if !r.ValidFor(c) {
 				return g, ErrRecoveryRequired
@@ -352,7 +424,7 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 			return g, ErrRecoveryRequired
 		}
 		found := false
-		for _, prior := range g.owners[retired.Command.Resume.Manifest.Source.SuspendOperationID].RetiredAttempts {
+		for _, prior := range g.historicalOwner(retired.Command.Resume.Manifest.Source.SuspendOperationID).RetiredAttempts {
 			if prior == retired.StoreRetirement() {
 				found = true
 			}
@@ -563,7 +635,7 @@ func (m *PersistentManager) LookupSuspend(ctx context.Context, c SuspendCommand)
 	if !c.Valid() {
 		return z, false, ErrInvalid
 	}
-	g, e := readCheckpointProjection(ctx, m.p)
+	g, e := readCheckpointAccountingProjection(ctx, m.p)
 	if e != nil {
 		return z, false, e
 	}

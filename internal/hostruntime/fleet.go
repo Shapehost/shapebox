@@ -267,7 +267,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 		graph, seen := checkpointOwners[v.Owner]
 		if !seen {
 			var err error
-			graph, err = readCheckpointProjection(f.ctx, m.p)
+			graph, err = readCheckpointAccountingProjection(f.ctx, m.p)
 			if err != nil {
 				return 0, 0, fleetResources{}, err
 			}
@@ -305,6 +305,14 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 				claimed := false
 				for _, o := range graph.owners {
 					if o.Resume != nil && o.Resume.OperationID == v.OperationID {
+						claimed = true
+					}
+				}
+				for _, o := range graph.transitionOwners {
+					if o.Resume.OperationID == v.OperationID {
+						if o.Resume.CommandSHA256 != v.CommandSHA256 {
+							return 0, 0, fleetResources{}, ErrRecoveryRequired
+						}
 						claimed = true
 					}
 				}
