@@ -1,0 +1,100 @@
+# Typed disposal of never-launched resume copies
+
+Scope: delete only the quarantined partial copy identified by one completed
+claimed-resume retirement. Preserve the original checkpoint artifacts, source
+runtime disks, immutable retirement history, other attempts and unrelated files.
+This is not checkpoint deletion, source cleanup, process termination, or a reset
+of a consumed resume identity.
+
+## Authority and exact identity
+
+An administrator with current project write membership requests disposal of one
+exact completed retirement. CP loads its durable result, resume-attempt command,
+checkpoint and allocation reservation. The disposal command embeds that exact
+retirement result and a fresh operation ID. The command-derived full copy budget
+is `manifest.resources.memory_mib + disk_mib + 64`; observed sparse bytes cannot
+release an unrelated or larger reservation.
+
+The privileged helper verifies the protected retirement result, immutable
+quarantine plan hash (`Retirement.QuarantineSHA256`), ownership retirement entry,
+permanent old-attempt fence and exact workspace lineage under lifecycle/activity
+locks. It opens the recorded tree through pinned parent descriptors with no
+symlinks or cross-filesystem traversal. No filename pattern or current absence
+can replace the recorded object identity. Empty original inventory is permitted
+only when its authentic retirement plan proves that no copy existed.
+
+Preparation is read-only, bounded and may hash the retained objects before the
+short mutation grant. Its session, command, request, remaining inventory digest
+and deadline are bound by a separate execution envelope. No mutation authority
+comes from the preparation grant. CP retains up to 16 immutable execution grants
+per disposal; current administrator/project authorization is checked each time.
+
+## Durable mutation and replay
+
+Before any unlink, publish and fsync an immutable disposal intent binding the
+command and original quarantine plan. Delete only recorded objects, leaves before
+parents, after exact type/device/inode/ownership/link-count/content checks.
+Directory timestamps and sizes naturally change during unlink and must not be
+mistaken for identity replacement; new names, foreign inodes, hardlinks or changed
+file contents fail closed. Never recursively remove an arbitrary path.
+
+After a crash, a fresh preparation may repair the same command. Missing recorded
+objects are accepted only under that exact already-durable disposal intent;
+otherwise absence is unproven. The new inventory must describe the remaining
+recorded objects and enforce the original complete tree bounds. Receipt lookup
+precedes another execution. Once all owned objects and the named quarantine root
+are absent and the parent is fsynced, publish an atomic terminal disposal result.
+Exact result replay remains available after expiry. Published receipt repair binds
+the existing result SHA in a fresh preparation as in retirement; old authorization
+history remains available to validate its original preparation.
+
+## Accounting provenance and terminal publication
+
+Migration 49 is reserved for this slice after canonical 47 and current 48.
+No CP release occurs at admission, preparation, grant issuance, missing files or
+partial deletion. A terminal result must match one recorded execution envelope.
+The CP transaction records that result and releases exactly the persisted copy
+reservation once. Original retirement commands/results/history are immutable.
+
+Do not infer first-versus-later allocation from ordinal alone. Classify from the
+persisted resume command and reservation source:
+
+- Initial copy: legacy resume version 1, exact source generation plus one, no retry
+  ownership, additional attempt charge zero, and the existing unreleased checkpoint
+  reservation exactly equals three full copy budgets. Completion reduces that
+  checkpoint reservation by one budget, retaining both checkpoint/source budgets.
+- Retry copy: resume version 2 with valid predecessor history and an independent
+  `additional_disk_mib` charge exactly equal to one full copy budget. Completion
+  marks that attempt's independent hold released; it does not subtract from the
+  original checkpoint reservation.
+
+Persist the verified reservation kind and budget in the disposal row at admission,
+then recheck them under quota/node/machine/checkpoint locks at completion. Reject
+missing, ambiguous, already released or inconsistent allocation provenance.
+Idempotent terminal replay returns the original result without another subtraction.
+
+Host projection validates the corresponding terminal disposal receipt before
+omitting that retired copy's disk charge. Retirement history and old-operation
+fences remain intact for later warm retry and historical transfer cleanup. Legacy
+checkpoint deletion/collection can proceed only after every retired copy has an
+exact terminal disposal proof; neither a pending command nor an empty directory
+is enough. An explicit version-2 store collection path carries bounded ordered disposal
+references for every immutable retired attempt (operation ID, retirement hash,
+disposal receipt hash, disposal time). Existing v1 retire/collect methods stay
+fail-closed. A checkpoint still in resume_retryable with no current Resume can
+become terminal retired only through this complete disposal-proof path, retaining
+its real source exit and never inventing a resumed process exit. A checkpoint
+with a successful later resume additionally requires its actual exit proof.
+The normal checkpoint cleanup path remains responsible for original artifacts,
+source disks and their remaining reservations.
+
+## Required evidence
+
+Test exact identity mismatches, symlinks/hardlinks/foreign children, empty original
+inventory, absent-without-intent refusal, crashes before/after each unlink and
+receipt publication, same-command repair, altered-command refusal, bounded grants
+and current authorization. Actual PostgreSQL tests must prove initial and retry
+allocation provenance, no release on partial/forged result, exact replay and no
+double release. Host tests must show sibling/source/checkpoint preservation and
+normal cleanup eligibility only after all retirements are disposed. Actual lab
+execution remains separate and root-owned after composed review.
