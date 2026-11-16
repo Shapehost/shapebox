@@ -1,0 +1,10 @@
+{"kind" : "machine", "id" : "6726b1272d2ddd573d118eb9d694025c", "desired" : "suspended", "observed" : "suspended", "node_generation" : "35dd3742e7826ad9ce1d349b3d87a4ec569a104686565121fbbaccd010c69c1b"}
+{"kind" : "checkpoint", "id" : "c27d13fa378facb5ab4788df4e27bc27", "state" : "resume_retryable"}
+{"kind" : "reservation", "machine" : "6726b1272d2ddd573d118eb9d694025c", "vcpus" : 1, "memory_mib" : 1536, "disk_mib" : 6144, "compute_released_at" : "2026-11-16T07:10:27.475015+00:00", "released_at" : null}
+{"kind" : "reservation", "machine" : "2667fd40e6312c57380c7496e5be1cc0", "vcpus" : 1, "memory_mib" : 1536, "disk_mib" : 6144, "compute_released_at" : null, "released_at" : null}
+{"kind" : "checkpoint_reservation", "checkpoint" : "c27d13fa378facb5ab4788df4e27bc27", "disk_mib" : 12480, "released_at" : null}
+
+ERROR:  column "state" does not exist
+LINE 5: ...n_build_object('kind','operation','id',id,'state',state) FRO...
+                                                             ^
+HINT:  Perhaps you meant to reference the column "operations.status".

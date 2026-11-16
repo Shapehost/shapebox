@@ -1,0 +1,10 @@
+{"kind": "disposal", "operation": "b5905750504dce07b44696f970e1f74b", "local_cp_receipts_equal": true, "objects_removed": true, "released_copy_disk_mib": 4160, "completed_at": "2026-11-16T07:13:37.768246579Z"}
+{"kind" : "checkpoint", "state" : "resume_retryable"}
+{"kind" : "reservation", "disk_mib" : 8320, "released_at" : null}
+{"kind" : "machine_reservation", "machine" : "6726b1272d2ddd573d118eb9d694025c", "disk_mib" : 6144, "compute_released_at" : "2026-11-16T07:10:27.475015+00:00", "released_at" : null}
+{"kind" : "machine_reservation", "machine" : "2667fd40e6312c57380c7496e5be1cc0", "disk_mib" : 6144, "compute_released_at" : null, "released_at" : null}
+{"kind" : "operation", "status" : "succeeded"}
+{"kind" : "node", "reported_generation" : "35dd3742e7826ad9ce1d349b3d87a4ec569a104686565121fbbaccd010c69c1b"}
+source_checkpoint_files_unchanged 15
+exact_quarantine_absent True
+retirement_and_disposal_history_preserved True

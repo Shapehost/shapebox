@@ -1,0 +1,2 @@
+/cw-render-w1 created=2026-11-16T07:14:37.094373665Z started=2026-11-16T07:14:37.185024683Z image=cyberworld/render-worker:poc
+/cw-render-rtmp created=2026-11-16T07:14:36.847314157Z started=2026-11-16T07:14:36.941631714Z image=bluenviron/mediamtx:1.21.3@sha256:59e43552f3be43695b70c19424dc2a42fcec18075f88d91561a24ac5d70a586c

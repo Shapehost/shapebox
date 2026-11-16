@@ -1,0 +1,9 @@
+MainPID=0
+Id=agents-cloud-node.service
+ActiveState=inactive
+
+MainPID=0
+Id=agents-cloud-helper.service
+ActiveState=inactive
+{"id" : "6726b1272d2ddd573d118eb9d694025c", "project_id" : "74045497bd2d74f0787d630068064d13", "desired_state" : "running", "observed_state" : "resuming"}
+{"id" : "c27d13fa378facb5ab4788df4e27bc27", "state" : "resuming"}
