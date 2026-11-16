@@ -29,6 +29,14 @@ HEX32 = re.compile(r'[0-9a-f]{32}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 
 
+def exception_kind(error):
+    for cls,name in ((InterruptedError,'interrupted'),(subprocess.TimeoutExpired,'subprocess_timeout'),
+                     (TimeoutError,'timeout'),(OSError,'os_error'),(RuntimeError,'runtime_error'),
+                     (ValueError,'value_error')):
+        if isinstance(error,cls):return name
+    return 'other'
+
+
 def utc():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
 
@@ -56,7 +64,13 @@ def command(*args):
 
 class HardwareBoundary:
     """GDB/MI all-stop hardware breakpoint on exactly one pinned helper."""
-    def __init__(self, *, pid, binary, digest, resolver, resolver_digest):
+    def __init__(self, *, pid, binary, digest, resolver, resolver_digest, diagnostic=None):
+        self.diagnostic = diagnostic if diagnostic is not None else {}
+        self.started = time.monotonic()
+        self.stage = 'identity'
+        self.stage_started = self.started
+        self.line_count = 0
+        self.event_counts = dict(stop=0,result=0,notify=0,stream=0,prompt=0,other=0)
         self.identity = process_identity(pid)
         self.pidfd = os.pidfd_open(pid)
         self.gdb = self.selector = None
@@ -64,6 +78,7 @@ class HardwareBoundary:
         self.running = False
         self.detached = False
         try:
+            self.set_stage('pin_executable')
             binary_pin = pin_binary(binary, digest)
             check((self.identity['executable_device'], self.identity['executable_inode']) ==
                   (binary_pin.st_dev, binary_pin.st_ino), 'Helper executable incarnation differs')
@@ -75,10 +90,12 @@ class HardwareBoundary:
                                       os.stat('/proc/' + str(pid) + '/ns/' + namespace)),
                       'Helper inspection namespace differs')
             pin_binary(resolver, resolver_digest)
+            self.set_stage('resolve_symbol')
             symbol = command(str(resolver), '--binary', str(binary), '--sha256', digest)
             check(symbol.get('version') == 1 and symbol.get('symbol') == SYMBOL and symbol.get('sha256') == digest and
                   symbol.get('architecture') == 'amd64' and type(symbol.get('entry')) is int and
                   0 < symbol['entry'] < symbol.get('end', 0), 'Unverified helper boundary')
+            self.set_stage('map_symbol')
             mappings = Path('/proc', str(pid), 'maps').read_text().splitlines()
             check(any(self._mapped(line, symbol['entry'], binary_pin) for line in mappings), 'Boundary outside pinned executable mapping')
             self.entry = symbol['entry']
@@ -99,11 +116,39 @@ class HardwareBoundary:
             self.breakpoint = match[1]
             self.mi('-exec-continue', expected='running')
             self.running = True
-        except BaseException:
-            self.close()
+        except BaseException as error:
+            self.record_failure(exception_kind(error))
+            try:self.close()
+            except BaseException as cleanup:
+                self.diagnostic['detach_error_kind']=exception_kind(cleanup)
             raise
 
+    def set_stage(self,stage):
+        self.stage=stage
+        self.stage_started=time.monotonic()
+
+    def snapshot(self):
+        # Fixed classifications/counters only. MI payloads, frames, symbols,
+        # commands and arbitrary debugger output never enter diagnostics.
+        if not hasattr(self,'diagnostic'):self.diagnostic={}
+        if not hasattr(self,'started'):self.started=time.monotonic()
+        return dict(stage=getattr(self,'stage','identity'),
+                    elapsed_ms=max(0,min(86400000,int((time.monotonic()-self.started)*1000))),
+                    stage_elapsed_ms=max(0,min(86400000,int((time.monotonic()-getattr(self,'stage_started',self.started))*1000))),
+                    command_token=getattr(self,'token',0),lines=getattr(self,'line_count',0),
+                    bytes=getattr(self,'total',0),event_counts=dict(getattr(self,'event_counts',{})))
+
+    def record_failure(self,kind,exit_status=None):
+        value=self.snapshot()
+        if 'failure' not in self.diagnostic:
+            self.diagnostic['failure']=dict(value,kind=kind,gdb_exit_status=exit_status)
+
+    def fail(self,kind,message,exit_status=None):
+        self.record_failure(kind,exit_status)
+        raise RuntimeError(message)
+
     def attached_stop(self):
+        self.set_stage('attach_stop')
         # MI command completion and the initial asynchronous stop can arrive in
         # either order. Consume exactly that stop before arming the breakpoint;
         # never discard stops observed after execution is continued.
@@ -132,19 +177,29 @@ class HardwareBoundary:
 
     def line(self, deadline):
         while b'\n' not in self.buffer:
-            check(self.gdb.poll() is None and time.monotonic() < deadline, 'GDB observation deadline or exit')
+            status=self.gdb.poll()
+            if status is not None:self.fail('debugger_exit','GDB observation deadline or exit',status)
+            if time.monotonic() >= deadline:self.fail('deadline','GDB observation deadline or exit')
             if not self.selector.select(min(.2, deadline - time.monotonic())):
                 continue
             data = os.read(self.gdb.stdout.fileno(), 16384)
-            check(bool(data), 'GDB stream ended')
+            if not data:self.fail('stream_end','GDB stream ended',self.gdb.poll())
             self.total += len(data)
             check(self.total <= 1 << 20, 'GDB output exceeded bound')
             self.buffer += data
         line, self.buffer = self.buffer.split(b'\n', 1)
         check(len(line) <= 65536, 'Oversized GDB event')
+        self.line_count=getattr(self,'line_count',0)+1
+        if not hasattr(self,'event_counts'):self.event_counts=dict(stop=0,result=0,notify=0,stream=0,prompt=0,other=0)
+        kind=('stop' if line.startswith(b'*stopped') else 'result' if re.match(rb'[0-9]+\^',line)
+              else 'notify' if line.startswith((b'=',b'*')) else 'stream' if line.startswith((b'~',b'@',b'&'))
+              else 'prompt' if line.startswith(b'(gdb)') else 'other')
+        self.event_counts[kind]+=1
         return line.decode('utf-8', errors='replace')
 
     def mi(self, text, expected='done'):
+        self.set_stage({'-target-attach':'attach','-break-insert':'arm_breakpoint','-exec-continue':'continue',
+                    '-exec-interrupt':'interrupt','-target-detach':'detach'}.get(text.split(' ',1)[0],'setup'))
         self.token += 1
         token = str(self.token)
         self.gdb.stdin.write((token + text + '\n').encode())
@@ -155,10 +210,11 @@ class HardwareBoundary:
                 self.events.append(line)
                 check(len(self.events) <= 16, 'Unexpected debugger stop count')
             if line.startswith(token + '^'):
-                check(line.startswith(token + '^' + expected), 'GDB command refused')
+                if not line.startswith(token + '^' + expected):self.fail('command_refused','GDB command refused')
                 return line
 
     def reached(self, timeout=30):
+        self.set_stage('wait_boundary')
         deadline = time.monotonic() + timeout
         while True:
             line = self.events.pop(0) if self.events else self.line(deadline)
@@ -208,6 +264,8 @@ class HardwareBoundary:
                 check(state not in ('T', 't'), 'Helper remains stopped after detach')
                 self.detached = True
         finally:
+            self.snapshot()
+            self.diagnostic['detached']=self.detached
             if self.selector is not None:
                 self.selector.close()
             if self.pidfd is not None:
@@ -399,10 +457,12 @@ class ClosedGateObserver:
         signal.setitimer(signal.ITIMER_REAL, 25)
         debugger = None
         rootfd = None
+        primary_error = None
+        diagnostic = {}
         receipt = dict(version=1, scope='lab_debugger_held_network_gate', run_id=control[-32:],
-                       external_witness_required=True, external_witness_verified=False, completed=False)
+                       external_witness_required=True, external_witness_verified=False, completed=False, debugger_diagnostic=diagnostic)
         try:
-            debugger = HardwareBoundary(**self.options)
+            debugger = HardwareBoundary(**self.options,diagnostic=diagnostic)
             admitted = call()
             debugger.reached(timeout=20)
             signal.setitimer(signal.ITIMER_REAL, 8)
@@ -444,26 +504,40 @@ class ClosedGateObserver:
                            samples=samples, sequence=sequence, local_gate_verified=True,
                            helper_held_vmm_running=True, guest_progress_while_held=True)
             publish(self.directory / 'held-complete.json', receipt)
+        except BaseException as error:
+            primary_error=error
+            diagnostic['primary_error_kind']=exception_kind(error)
+            if debugger is not None and hasattr(debugger,'record_failure'):debugger.record_failure(exception_kind(error))
+            raise
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
-            # Defer subsequent TERM until exact debugger detach has completed.
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            cleanup_error=None
             try:
                 try:
-                    if rootfd is not None:
-                        os.close(rootfd)
-                finally:
-                    if debugger is not None:
-                        debugger.close()
-            finally:
+                    if rootfd is not None:os.close(rootfd)
+                except BaseException as error:cleanup_error=error
+                try:
+                    if debugger is not None:debugger.close()
+                except BaseException as error:
+                    if cleanup_error is None:cleanup_error=error
+                if cleanup_error is not None:diagnostic['detach_error_kind']=exception_kind(cleanup_error)
                 if debugger is not None:
-                    receipt.update(released_utc=utc(), released_monotonic=time.monotonic(), helper_detached=debugger.detached)
-                # A failed detach or incomplete observation never completes acceptance.
+                    receipt.update(released_utc=utc(),released_monotonic=time.monotonic(),helper_detached=debugger.detached)
+                elif 'detached' in diagnostic:
+                    # Constructor-stage failures still carry its exact cleanup
+                    # result; absence must never be interpreted as success.
+                    receipt['helper_detached']=diagnostic['detached']
                 try:
                     self.progress.update(receipt)
-                    publish(self.directory / 'released.json', receipt)
-                finally:
-                    signal.signal(signal.SIGALRM, previous_alarm)
-                    signal.signal(signal.SIGTERM, previous_term)
+                    publish(self.directory/'released.json',receipt)
+                except BaseException as error:
+                    diagnostic['release_publish_failed']=True
+                    self.progress.update(receipt)
+                    if primary_error is None and cleanup_error is None:cleanup_error=error
+            finally:
+                signal.signal(signal.SIGALRM,previous_alarm)
+                signal.signal(signal.SIGTERM,previous_term)
+            if cleanup_error is not None and primary_error is None:raise cleanup_error
         check(receipt.get('local_gate_verified') and receipt.get('helper_detached'), 'Closed gate observation incomplete')
         return admitted
