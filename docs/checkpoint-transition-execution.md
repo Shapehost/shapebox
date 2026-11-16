@@ -102,3 +102,11 @@ Collection/final cleanup accounting, helper/node transport, complete host launch
 integration, preclaim crash repair, and composed Linux acceptance remain open.
 The private transactions do not grant transition readiness or same-RAM runtime
 credit.
+
+A review identified a concurrent replay race in lifecycle lookup: two callers
+could read an empty result before waiting for the checkpoint lock. All four
+terminal/disposal lookup helpers now read the lifecycle again after acquiring
+serialization locks. The actual PostgreSQL disposal test holds the quota lock,
+waits for all six completion callers to block after their initial read, then
+releases them. All six succeed, exactly one writes, and five return immutable
+replay; the single copy release and retained source disk checks pass (2.843s).

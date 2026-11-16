@@ -16,6 +16,13 @@ func transitionAmbiguousDisposalNode(ctx context.Context, tx *sql.Tx, leaf *x509
 		return CheckpointOperation{}, op, err
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, op.CheckpointID)
+	if err != nil {
+		return cp, op, err
+	}
+	// The lookup above discovers the checkpoint only. Read immutable completion
+	// again after acquiring its serialization locks so concurrent replay observes
+	// the first transaction's committed result, not a stale pre-lock snapshot.
+	op, err = readTransitionAmbiguousDisposal(ctx, tx, id)
 	return cp, op, err
 }
 func (s *Store) prepareTransitionAmbiguousDisposal(ctx context.Context, leaf *x509.Certificate, operation, hash string) (hostruntime.TransitionAmbiguousDisposalPreparationRequest, executiongrant.Grant, error) {

@@ -6,6 +6,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -82,10 +83,70 @@ func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
 	if err = s.RevokeCheckpointTransitionPolicy(ctx, "admin", admitted.Command.CheckpointTransition.Policy.PolicyID); err != nil {
 		t.Fatal(err)
 	}
-	done, replay, err := s.completeTransitionDisposal(ctx, cert, result)
-	if err != nil || replay || done.Result == nil {
-		t.Fatal("complete historical receipt", err)
+
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer blocker.Rollback()
+	var pool string
+	if err = blocker.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, execProject).Scan(&pool); err != nil {
+		t.Fatal(err)
+	}
+	const callers = 6
+	start := make(chan struct{})
+	type completion struct {
+		result TransitionDisposalOperation
+		replay bool
+		err    error
+	}
+	results := make(chan completion, callers)
+	var ready sync.WaitGroup
+	ready.Add(callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			ready.Done()
+			<-start
+			v, r, e := s.completeTransitionDisposal(ctx, cert, result)
+			results <- completion{v, r, e}
+		}()
+	}
+	ready.Wait()
+	close(start)
+	// Force every caller past its initial lifecycle read and onto the held quota
+	// lock before allowing any completion to commit. This deterministically
+	// exercises stale pre-lock snapshots rather than relying on scheduler timing.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query='SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= callers {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("completion callers did not reach held quota lock", waiting)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err = blocker.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	first := 0
+	for i := 0; i < callers; i++ {
+		got := <-results
+		if got.err != nil || got.result.Result == nil {
+			t.Fatal("concurrent completion", got.err)
+		}
+		if !got.replay {
+			first++
+		}
+	}
+	if first != 1 {
+		t.Fatal("expected one immutable write", first)
+	}
+
 	_, replay, err = s.completeTransitionDisposal(ctx, cert, result)
 	if err != nil || !replay {
 		t.Fatal("complete replay", err)
