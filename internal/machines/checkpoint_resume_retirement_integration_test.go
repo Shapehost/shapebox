@@ -87,6 +87,22 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 	if _, replayed, e = s.CompleteCheckpointResumeRetirement(ctx, cert, result); e != nil || !replayed {
 		t.Fatal("completion replay", e)
 	}
+	inventory, e := s.List(ctx, "operator", execProject)
+	if e != nil {
+		t.Fatal(e)
+	}
+	found := false
+	for _, machine := range inventory {
+		if machine.ID == current.MachineID {
+			found = true
+			if machine.LifecycleOperationID != result.Command.OperationID {
+				t.Fatal("retirement lifecycle pointer lost")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("retired machine missing")
+	}
 	var generation int64
 	var operation, desired string
 	if e = db.QueryRowContext(ctx, `SELECT generation,current_operation_id,desired_state FROM machines WHERE id=$1`, current.MachineID).Scan(&generation, &operation, &desired); e != nil || generation != current.Generation || operation != current.OperationID || desired != "suspended" {
