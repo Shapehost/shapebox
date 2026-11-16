@@ -9,6 +9,11 @@ import (
 
 func transitionExecutionFixture(t *testing.T) TransitionResumeCommand {
 	t.Helper()
+	c, _ := transitionExecutionAndRetirementFixture(t)
+	return c
+}
+func transitionExecutionAndRetirementFixture(t *testing.T) (TransitionResumeCommand, CheckpointResumeRetirementResult) {
+	t.Helper()
 	policy, evidence := transitionFixture()
 	_, manifest, resume := checkpointCommandFixture()
 	manifest.Compatibility = evidence.Source.Compatibility
@@ -41,7 +46,7 @@ func transitionExecutionFixture(t *testing.T) TransitionResumeCommand {
 	if !c.Valid() {
 		t.Fatal("invalid transition execution fixture")
 	}
-	return c
+	return c, result
 }
 func TestTransitionExecutionDistinctIdentity(t *testing.T) {
 	c := transitionExecutionFixture(t)
