@@ -87,6 +87,23 @@ The preparation executable argv is exactly:
 /path/to/pinned/recovery/node-agent certificate-recovery-prepare --config /run/credentials/agents-cloud-node.service/node.json
 ```
 
+For a binary reachable only through the unit's private bind mount, use
+`/usr/bin/env` as the executable passed to `systemd-run`, followed by the absolute
+private path and the exact arguments above. Otherwise `systemd-run` can reject
+the private path before entering the service namespace. For example, with an
+exclusive read-only bind of the verified staged `bin` directory to
+`/run/EXACT-UNIT.service.bin`, the executable argv is:
+
+```text
+/usr/bin/env /run/EXACT-UNIT.service.bin/node-agent certificate-recovery-prepare --config /run/credentials/agents-cloud-node.service/node.json
+```
+
+This is direct argv execution, not a shell command. Verify traversal permissions
+on the new staging source and private target; do not change original installation
+parents. The coordinator's [actual preparation report](../reports/retained-13345-certificate-preparation-2026-11-16.md)
+records the earlier permission and path-resolution failures separately from the
+successful execution. That success establishes preparation only, not redemption.
+
 Preparation writes its durable recovery journal in the original state directory;
 it is not a read-only probe. Redeem with a new exclusive unit using the same
 mapping, adding `LoadCredential=recovery-ticket:/path/to/protected/ticket.json`
