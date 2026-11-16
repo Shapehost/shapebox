@@ -131,7 +131,10 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = os.WriteFile(path, append(raw, '\n'), 0600); e != nil {
+		if strings.HasSuffix(path, ".ownership.json") {
+			raw = append(raw, '\n')
+		}
+		if e = os.WriteFile(path, raw, 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
