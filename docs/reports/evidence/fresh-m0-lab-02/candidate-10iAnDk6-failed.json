@@ -1,0 +1,15 @@
+{
+  "builder_exit": 100,
+  "log_sha256": "19c1b7722a8a5e25fb9d52d003c8f36d16fb7f5770d1789843bc4669ffec3c9d",
+  "candidate_directories": [
+    "/var/lib/agents-cloud/linux-images/candidate-10iAnDk6"
+  ],
+  "qualified": false,
+  "qga_pid": 4641,
+  "diagnosis_qga_pid": 5060,
+  "failed_package": "libsystemd-shared",
+  "version": "255.4-1ubuntu8.18",
+  "http_status": 503,
+  "failed_candidate_preserved": true,
+  "private_evidence": "fresh-m0-02-33oqxraz/network-candidate-build-attempt3"
+}

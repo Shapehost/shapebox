@@ -1,0 +1,21 @@
+{
+  "cache": "/var/lib/agents-cloud/linux-images/package-cache-20261116",
+  "packages": 40,
+  "bytes": 17936794,
+  "manifest_sha256": "ccf854793674b7dadb16e9f365c662db36f01d1a6cbc4c7e937edb6caae8d2c4",
+  "source_files_preserved": true,
+  "signed_metadata_verification_pending": true,
+  "qga_pid": 5102,
+  "directory_mode": "0700",
+  "files_mode": "0400",
+  "owner_uid": 0,
+  "builder_source_commit": "4c9940b85e03719628752f808a652d4a8416d41c",
+  "builder_source_hashes": {
+    "build-linux-rootfs.sh": "6e7561cd95fec65326e37eba3f01e0ea7e32afdb6dfd8707088d7e2ab3dbe461",
+    "verified_package_cache.py": "3c9e7ff93563e6f238923d6af7a9ea2a894334ebd88ab9a5b93aa02cf80eb91e",
+    "normalize-linux-ext4.py": "a4ac25cbcf1b2fe79d8fad833b1a7214b1e86507608777556fb459bbd06b3bf1"
+  },
+  "builder_directory": "/opt/agents-cloud-lab/builder-4c9940b-20261116",
+  "runtime_bundle_source_unchanged": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "private_evidence": "fresh-m0-02-33oqxraz/package-cache-copy"
+}
