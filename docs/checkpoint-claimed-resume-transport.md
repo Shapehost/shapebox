@@ -107,3 +107,22 @@ existing cold recovery, cleanup races, collection, ordinary suspend/resume,
 authorization refresh and retained resource holds. Logs:
 `/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retirement-delivery-regression.log`
 and `/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retirement-pg-regression.log`.
+
+
+## Final source review
+
+The implementing coordinator reviewed composed executable revision
+`3a5a5502b53b42c3f292a5b9b429df1e2dd19dc9`, including CP admission/current authority,
+immutable authorization history and resource accounting; separate grant scopes;
+helper validation and deadlines; node journal ordering and recovery delivery;
+CLI request persistence; and warm cleanup retirement-chain checks. The host/store
+specialist reviewed executor `6b1ff82` for descriptor identity, no-replace publication,
+lock shutdown, expiry and crash repair. The payload-flush and transport deadline
+findings were fixed and affected checks passed. No blocking source finding remains
+in this retirement/retry slice. GitHub reported a mergeable clean branch and no
+hosted checks or required review decision. This is the default implementation
+review, not an external independent review.
+
+Installed retirement of the retained attempt, same-RAM retry, typed quarantine
+disposal and broader product acceptance remain open. Source review and merging
+this slice do not authorize dropping retained data or infer successful lab recovery.
