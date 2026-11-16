@@ -14,6 +14,10 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
+	transitionResumes       map[string]TransitionResumeCommand
+	transitionResumed       map[string]TransitionResumeResult
+	transitionTerminals     map[string]TransitionTerminalCommand
+	transitionTerminated    map[string]TransitionTerminalResult
 	resumeDisposed          map[string]CheckpointResumeDisposalResult
 	resumeRetirements       map[string]CheckpointResumeRetirementCommand
 	resumeRetired           map[string]CheckpointResumeRetirementResult
@@ -69,7 +73,7 @@ func readCheckpointAccountingProjection(ctx context.Context, p Profile) (checkpo
 }
 
 func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -199,6 +203,30 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 				return g, ErrRecoveryRequired
 			}
 			g.suspended[r.Command.Source.SuspendOperationID] = r
+		case strings.HasSuffix(name, ".transition-resume-intent.json"):
+			var c TransitionResumeCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Identity.OperationID+".transition-resume-intent.json" || c.ProfileSHA256 != profile || c.Manifest.Resources != shape {
+				return g, ErrRecoveryRequired
+			}
+			g.transitionResumes[c.Identity.OperationID] = c
+		case strings.HasSuffix(name, ".transition-resumed.json"):
+			var r TransitionResumeResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Identity.OperationID+".transition-resumed.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.transitionResumed[r.Command.Identity.OperationID] = r
+		case strings.HasSuffix(name, ".transition-terminal-intent.json"):
+			var c TransitionTerminalCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Resume.Identity.OperationID+".transition-terminal-intent.json" || c.Resume.ProfileSHA256 != profile {
+				return g, ErrRecoveryRequired
+			}
+			g.transitionTerminals[c.Resume.Identity.OperationID] = c
+		case strings.HasSuffix(name, ".transition-terminal.json"):
+			var r TransitionTerminalResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Resume.Identity.OperationID+".transition-terminal.json" {
+				return g, ErrRecoveryRequired
+			}
+			g.transitionTerminated[r.Command.Resume.Identity.OperationID] = r
 		case strings.HasSuffix(name, ".resume-intent.json"):
 			var c ResumeCommand
 			if decode(raw, &c) != nil || !c.Valid() || name != c.Identity.OperationID+".resume-intent.json" || c.ProfileSHA256 != profile {
@@ -452,16 +480,32 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 	}
 	for id := range g.exited {
 		if _, ok := g.resumes[id]; !ok {
-			return g, ErrRecoveryRequired
+			if _, typed := g.transitionResumes[id]; !typed {
+				return g, ErrRecoveryRequired
+			}
 		}
 	}
 	for id, intent := range g.stops {
+		if r, typed := g.transitionResumed[id]; typed {
+			if intent.Runtime != r.Runtime || intent.StopOperationID == id {
+				return g, ErrRecoveryRequired
+			}
+			continue
+		}
 		r, ok := g.resumed[id]
 		if !ok || intent.Runtime != r.Runtime || intent.StopOperationID == id {
 			return g, ErrRecoveryRequired
 		}
 	}
 	for id, status := range g.stopped {
+		if r, typed := g.transitionResumed[id]; typed {
+			proof, exited := g.exited[id]
+			intent, hasIntent := g.stops[id]
+			if !exited || !hasIntent || !transitionStoppedMatches(status, r) || intent.StopOperationID != status.Shutdown.StopOperationID || !status.StoppedAt.Equal(proof.ExitedAt) {
+				return g, ErrRecoveryRequired
+			}
+			continue
+		}
 		r, ok := g.resumed[id]
 		proof, exited := g.exited[id]
 		intent, hasIntent := g.stops[id]
@@ -576,6 +620,9 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		if _, ok := g.coldContainedRecoveries[id]; !ok {
 			return g, ErrRecoveryRequired
 		}
+	}
+	if e := validateTransitionProjection(g); e != nil {
+		return g, e
 	}
 	if e := verifyCheckpointNetworkHistory(ctx, workspace, g); e != nil {
 		return g, e

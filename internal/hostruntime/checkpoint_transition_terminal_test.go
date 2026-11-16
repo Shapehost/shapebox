@@ -110,3 +110,40 @@ func TestTransitionDisposalRejectsExitAndBindsExactQuarantine(t *testing.T) {
 		t.Fatal("overcredit accepted")
 	}
 }
+
+func TestTransitionTerminalProjectionRequiresTypedIntentAndExactExit(t *testing.T) {
+	c, r := transitionTerminalFixture(t, "dead_exit")
+	id := c.Resume.Identity.OperationID
+	suspend := c.Resume.Manifest.Source.SuspendOperationID
+	g := checkpointProjection{transitionResumes: map[string]TransitionResumeCommand{id: c.Resume}, transitionOwners: map[string]checkpoint.TransitionOwnership{suspend: c.ExpectedOwnership}, transitionTerminals: map[string]TransitionTerminalCommand{id: c}, transitionTerminated: map[string]TransitionTerminalResult{id: r}}
+	if err := validateTransitionProjection(g); err != nil {
+		t.Fatal("valid intent/result boundary", err)
+	}
+	// A durable result before the ownership mutation is repairable but never
+	// proof that an unrelated ownership exit occurred.
+	owner := c.ExpectedOwnership
+	owner.Phase = "transition_exited"
+	owner.Revision++
+	owner.ResumeExit = r.Exit
+	g.transitionOwners[suspend] = owner
+	g.exited = map[string]checkpoint.ExitProof{id: *r.Exit}
+	if err := validateTransitionProjection(g); err != nil {
+		t.Fatal("valid recorded exit", err)
+	}
+	wrong := *r.Exit
+	wrong.ReceiptSHA256 = strings.Repeat("f", 64)
+	g.exited[id] = wrong
+	if validateTransitionProjection(g) == nil {
+		t.Fatal("substituted exit accepted")
+	}
+	g.exited[id] = *r.Exit
+	delete(g.transitionTerminals, id)
+	if validateTransitionProjection(g) == nil {
+		t.Fatal("orphan terminal result accepted")
+	}
+	g.transitionTerminals[id] = c
+	g.resumes = map[string]ResumeCommand{id: {}}
+	if validateTransitionProjection(g) == nil {
+		t.Fatal("legacy identity collision accepted")
+	}
+}
