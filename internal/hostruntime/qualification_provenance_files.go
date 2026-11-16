@@ -10,7 +10,7 @@ import (
 )
 
 const qualificationProvenanceMaxRecords = 256
-const qualificationProvenanceBudgetMiB = 16
+const qualificationProvenanceBudgetMiB = 17
 
 type qualificationWorkspacePin struct {
 	fd       int
@@ -89,12 +89,20 @@ func writeQualificationProvenance(root *qualificationWorkspacePin, p Qualificati
 		return e
 	}
 	directory := os.NewFile(uintptr(duplicate), "qualification provenance directory")
-	entries, e := directory.ReadDir(qualificationProvenanceMaxRecords + 1)
+	entries, e := directory.ReadDir(2*qualificationProvenanceMaxRecords + 1)
 	directory.Close()
 	if e != nil && e != io.EOF {
 		return e
 	}
-	if len(entries) >= qualificationProvenanceMaxRecords {
+	captures := 0
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".capture.json") {
+			captures++
+		} else if !strings.HasSuffix(entry.Name(), ".accepted.json") {
+			return ErrRecoveryRequired
+		}
+	}
+	if captures >= qualificationProvenanceMaxRecords || len(entries) > 2*qualificationProvenanceMaxRecords {
 		return ErrRecoveryRequired
 	}
 	raw, e := json.Marshal(p)

@@ -68,6 +68,9 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.qualificationProvenanceRequest(w, r) {
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/lifecycle-priority" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")

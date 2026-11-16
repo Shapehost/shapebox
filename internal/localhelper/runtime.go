@@ -73,6 +73,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if r.URL.Path == qualificationProvenancePath {
+		h.serveQualificationProvenance(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, checkpointPrefix) {
 		h.serveCheckpoint(w, r)
 		return

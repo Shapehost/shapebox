@@ -647,6 +647,9 @@ A separate CP comparison passed unchanged holds/generation against the
 coordinator-verified baseline SHA256
 `3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b`,
 and the original failed report is unchanged. [Curated receipt and boundaries](../reports/evidence/retained-13345-retirement/quarantine-postconditions.json)
-records these separate proof layers. Parent application comparison is not yet
-recorded here; no parent-preservation claim, witness archival, checkpoint resume
-or new network cycle follows from this verification.
+records these separate proof layers. Subsequent parent comparison found identical running services and original VM UUID,
+and unchanged non-render container rows. Render containers were replaced/scaled
+from workers1–5 plus RTMP to workers1–20 plus RTMP; the cause is not established.
+Our quarantine actions used QGA only and performed no parent mutation. Firewall
+was not compared. This does not establish all applications unchanged, witness
+archival, checkpoint resume or any new network cycle.
