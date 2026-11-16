@@ -1,0 +1,48 @@
+{
+  "archive_receipt_sha256": "8c1cff425e834b64ff59aaa62fbac4929da5c13eaf117002dadf15861719d04c",
+  "boundaries": {
+    "checkpoint_resume_credited": false,
+    "full_parent_application_preservation_credited": false,
+    "new_network_cycles_observed": 0,
+    "new_workload_started_at_verification": false,
+    "original_failed_run_passed": false,
+    "storage_release_credited": false
+  },
+  "collector_qga": {
+    "first_refusal": 74067,
+    "first_success": 74091,
+    "fresh_activation": 74182,
+    "fresh_prepare": 74144
+  },
+  "collector_source_sha256": "87711d2b0f2481c8bb89de41d3659855cf1651a7d6780aaff890d6dfe85a1b61",
+  "endpoint_first_sha256": "568c933c0f718c99a0afcc8fcf683ce42e42e8be493cec8fe1f8deb8c300936d",
+  "files": {
+    "active-verification.json": {
+      "bytes": 1910,
+      "sha256": "5daaa2b0d60aa2dd131c5449fa357491e3e047c91c0fa4eab7a648e9db72b64c"
+    },
+    "collector-result.json": {
+      "bytes": 217,
+      "sha256": "689d7ca8cf6f228cfaf1e36e5f29c5309cddac2ec1a12622b2304f23cf5f0946"
+    },
+    "terminal-activate.json": {
+      "bytes": 2021,
+      "sha256": "2631038034d086639ea9742a6747723c9f00fa3ae1d6a30abec5b80ef31e2dea"
+    },
+    "terminal-first.json": {
+      "bytes": 2021,
+      "sha256": "f11db98b8d102e62b8511ce7bbecc39869c0e7f03911a4c675a28c95710bfa92"
+    },
+    "terminal-prepare.json": {
+      "bytes": 2021,
+      "sha256": "562b896e15a3b0127e6970d80e6ce9dfd3a0e1716831d522ab70aaa5b469decf"
+    }
+  },
+  "new_run_id": "cdc7ad8a8cb103a578760c6c00bf1eb1",
+  "old_run_id": "741cc689bc222f651edf76e8d7c9d2c7",
+  "original_report_sha256": "a68531c97b1b5d26fc3c6d01afc2bd1edb16cb56e89838d0e6096da6b0cc7fcb",
+  "plan_first_sha256": "def89a66de14d44df6861fe6fd27e6766e199d198667b817f6dd59d21246b8da",
+  "scope": "witness741_archive_and_fresh_activation_evidence",
+  "source_commit": "fdadbaf5694a34d0e88c4f3fc2f69dd7b4cc234b",
+  "version": 1
+}
