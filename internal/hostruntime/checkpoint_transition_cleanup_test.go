@@ -18,7 +18,7 @@ func transitionCollectFixture(t *testing.T) (TransitionCollectCommand, Transitio
 	status.CommandSHA256 = c.SHA256()
 	status.ProfileSHA256 = c.ProfileSHA256
 	status.StartedAt = c.IssuedAt.Add(time.Second)
-	r := TransitionResumeResult{Version: 1, Command: c, Status: status, Runtime: *terminal.ExpectedOwnership.Runtime, CompletedAt: status.StartedAt.Add(time.Second)}
+	r := TransitionResumeResult{Version: 1, ExecutionSHA256: transitionPreparedExecutionFixture(c).SHA256(), Command: c, Status: status, Runtime: *terminal.ExpectedOwnership.Runtime, CompletedAt: status.StartedAt.Add(time.Second)}
 	if !r.ValidFor(c) {
 		t.Fatal("invalid resumed fixture")
 	}

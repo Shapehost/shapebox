@@ -107,7 +107,7 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 	status.ProfileSHA256 = c.ProfileSHA256
 	status.StartedAt = c.IssuedAt.Add(time.Second)
 	runtime := checkpointRuntimeFixture(c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
-	result := TransitionResumeResult{Version: 1, Command: c, Status: status, Runtime: runtime, CompletedAt: status.StartedAt.Add(time.Second)}
+	result := TransitionResumeResult{Version: 1, ExecutionSHA256: transitionPreparedExecutionFixture(c).SHA256(), Command: c, Status: status, Runtime: runtime, CompletedAt: status.StartedAt.Add(time.Second)}
 	if !result.ValidFor(c) {
 		t.Fatal("invalid disk transition result")
 	}
