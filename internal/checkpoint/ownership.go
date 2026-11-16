@@ -40,24 +40,26 @@ type ExitProof struct {
 }
 
 type ResumeIdentity struct {
-	OperationID          string `json:"operation_id"`
-	CommandSHA256        string `json:"command_sha256"`
-	MachineGeneration    int64  `json:"machine_generation"`
-	AssignmentID         string `json:"assignment_id"`
-	AssignmentEpoch      int64  `json:"assignment_epoch"`
-	NodeGenerationSHA256 string `json:"node_generation_sha256"`
+	PreviousRetirementSHA256 string `json:"previous_retirement_sha256,omitempty"`
+	OperationID              string `json:"operation_id"`
+	CommandSHA256            string `json:"command_sha256"`
+	MachineGeneration        int64  `json:"machine_generation"`
+	AssignmentID             string `json:"assignment_id"`
+	AssignmentEpoch          int64  `json:"assignment_epoch"`
+	NodeGenerationSHA256     string `json:"node_generation_sha256"`
 }
 
 type Ownership struct {
-	Version        int              `json:"version"`
-	CheckpointID   string           `json:"checkpoint_id"`
-	ManifestSHA256 string           `json:"manifest_sha256"`
-	Revision       int              `json:"revision"`
-	Phase          string           `json:"phase"`
-	SourceExit     *ExitProof       `json:"source_exit,omitempty"`
-	Resume         *ResumeIdentity  `json:"resume,omitempty"`
-	Runtime        *RuntimeIdentity `json:"runtime,omitempty"`
-	ResumeExit     *ExitProof       `json:"resume_exit,omitempty"`
+	RetiredAttempts []UnlaunchedResumeRetirement `json:"retired_attempts,omitempty"`
+	Version         int                          `json:"version"`
+	CheckpointID    string                       `json:"checkpoint_id"`
+	ManifestSHA256  string                       `json:"manifest_sha256"`
+	Revision        int                          `json:"revision"`
+	Phase           string                       `json:"phase"`
+	SourceExit      *ExitProof                   `json:"source_exit,omitempty"`
+	Resume          *ResumeIdentity              `json:"resume,omitempty"`
+	Runtime         *RuntimeIdentity             `json:"runtime,omitempty"`
+	ResumeExit      *ExitProof                   `json:"resume_exit,omitempty"`
 }
 
 func runtimeValid(r RuntimeIdentity, m Manifest, operation, command string) bool {
@@ -67,9 +69,15 @@ func exitValid(e *ExitProof, m Manifest, operation, command string) bool {
 	return e != nil && runtimeValid(e.Runtime, m, operation, command) && ownerDigest.MatchString(e.ReceiptSHA256) && !e.ExitedAt.IsZero() && !e.ExitedAt.Before(m.CreatedAt)
 }
 func resumeValid(r *ResumeIdentity, m Manifest) bool {
-	return r != nil && ownerID.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && ownerDigest.MatchString(r.CommandSHA256) && r.MachineGeneration <= 1024 && r.MachineGeneration > m.Source.Generation && r.MachineGeneration-m.Source.Generation == 1 && ownerID.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256
+	return r != nil && r.PreviousRetirementSHA256 == "" && ownerID.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && ownerDigest.MatchString(r.CommandSHA256) && r.MachineGeneration <= 1024 && r.MachineGeneration > m.Source.Generation && r.MachineGeneration-m.Source.Generation == 1 && ownerID.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256
 }
 func (o Ownership) valid(m Manifest) bool {
+	if o.Version == 2 {
+		return o.validRetryOwnership(m)
+	}
+	if len(o.RetiredAttempts) != 0 {
+		return false
+	}
 	if o.Version != 1 || o.CheckpointID != m.CheckpointID || o.ManifestSHA256 != m.SHA256() || o.Revision < 1 || o.Revision > 5 || !exitValid(o.SourceExit, m, m.Source.StartOperationID, m.Source.StartCommandSHA256) {
 		return false
 	}
@@ -115,16 +123,16 @@ func readOwnership(fd int, m Manifest) (Ownership, bool, error) {
 	file := os.NewFile(uintptr(f), "checkpoint-ownership")
 	defer file.Close()
 	var st unix.Stat_t
-	if unix.Fstat(f, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > 16384 {
+	if unix.Fstat(f, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > ownershipMaxBytes {
 		return o, false, ErrRecoveryRequired
 	}
-	b, err := io.ReadAll(io.LimitReader(file, 16385))
+	b, err := io.ReadAll(io.LimitReader(file, ownershipMaxBytes+1))
 	if err != nil {
 		return o, false, err
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	if d.Decode(&o) != nil || !o.valid(m) {
+	if d.Decode(&o) != nil || !o.valid(m) || (o.Version == 1 && st.Size > 16384) {
 		return Ownership{}, false, ErrRecoveryRequired
 	}
 	want, _ := json.Marshal(o)
@@ -156,6 +164,9 @@ func writeOwnership(fd int, m Manifest, o Ownership) error {
 	b, e := json.Marshal(o)
 	if e != nil {
 		return e
+	}
+	if len(b)+1 > ownershipMaxBytes {
+		return ErrInvalid
 	}
 	b = append(b, '\n')
 	if n, err := file.Write(b); err != nil {
@@ -237,7 +248,7 @@ func (s *Store) ClaimResume(ctx context.Context, id, pin string, identity Resume
 		if e != nil {
 			return e
 		}
-		if current != m.Compatibility || !resumeValid(&identity, m) {
+		if current != m.Compatibility {
 			return ErrConflict
 		}
 		o, ok, e := readOwnership(fd, m)
@@ -247,6 +258,9 @@ func (s *Store) ClaimResume(ctx context.Context, id, pin string, identity Resume
 		if !ok || o.Phase == "retired" {
 			return ErrRecoveryRequired
 		}
+		if !resumeValidAfterRetirements(identity, m, o.RetiredAttempts) {
+			return ErrConflict
+		}
 		if o.Resume != nil {
 			if *o.Resume != identity {
 				return ErrConflict
@@ -254,7 +268,7 @@ func (s *Store) ClaimResume(ctx context.Context, id, pin string, identity Resume
 			out = o
 			return nil
 		}
-		if o.Phase != "source_exited" {
+		if o.Phase != "source_exited" && o.Phase != "resume_retryable" {
 			return ErrRecoveryRequired
 		}
 		o.Resume = &identity
