@@ -69,4 +69,17 @@ func TestResumeDisposalExactRetirementAndTerminalProof(t *testing.T) {
 			t.Fatal("reused operation")
 		}
 	}
+	if !execution.AcceptsResult(result) || !changed.AcceptsResult(result) {
+		t.Fatal("exact result rejected")
+	}
+	substituted := result
+	substituted.Preparation.InventorySHA256 = strings.Repeat("f", 64)
+	if execution.AcceptsResult(substituted) || changed.AcceptsResult(substituted) {
+		t.Fatal("receipt substitution accepted")
+	}
+	ref := result.StoreDisposal()
+	if ref.OperationID != command.OperationID || ref.RetirementSHA256 != command.Retirement.StoreRetirement().SHA256() || ref.ReceiptSHA256 != result.SHA256() {
+		t.Fatal("store disposal reference mismatch")
+	}
+
 }

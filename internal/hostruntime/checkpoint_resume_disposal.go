@@ -1,6 +1,9 @@
 package hostruntime
 
-import "time"
+import (
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"time"
+)
 
 // CheckpointResumeDisposalCommand only disposes the quarantined copy from one
 // exact terminal retirement; it cannot remove source or checkpoint artifacts.
@@ -101,4 +104,23 @@ func (r CheckpointResumeDisposalResult) SHA256() string {
 		return ""
 	}
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-resume-disposal-result/v1", r)
+}
+
+func (r CheckpointResumeDisposalResult) StoreDisposal() checkpoint.ResumeRetirementDisposalReference {
+	if !r.ValidFor(r.Command) {
+		return checkpoint.ResumeRetirementDisposalReference{}
+	}
+	return checkpoint.ResumeRetirementDisposalReference{Version: 1, OperationID: r.Command.OperationID, RetirementSHA256: r.Command.Retirement.StoreRetirement().SHA256(), ReceiptSHA256: r.SHA256(), DisposedAt: r.CompletedAt}
+}
+
+// AcceptsResult binds fresh completion to the current preparation, or explicit
+// repair to an already-published immutable receipt digest.
+func (e CheckpointResumeDisposalExecution) AcceptsResult(r CheckpointResumeDisposalResult) bool {
+	if !e.Valid() || !r.ValidFor(e.Command) {
+		return false
+	}
+	if e.Preparation.ExistingResultSHA256 != "" {
+		return r.SHA256() == e.Preparation.ExistingResultSHA256
+	}
+	return r.Preparation == e.Preparation
 }
