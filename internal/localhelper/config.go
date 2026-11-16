@@ -13,15 +13,16 @@ import (
 )
 
 type Config struct {
-	ResourcePolicy       *resourcepolicy.Policy            `json:"resource_policy,omitempty"`
-	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
-	RuntimeCapacity      *hostruntime.FleetLimits          `json:"runtime_capacity,omitempty"`
-	RuntimeTrustFile     string                            `json:"runtime_trust_file,omitempty"`
-	SmokeProfileFile     string                            `json:"smoke_profile_file,omitempty"`
-	SocketPath           string                            `json:"socket_path"`
-	AllowedUID           *uint32                           `json:"allowed_uid"`
-	SocketGID            uint32                            `json:"socket_gid"`
-	PreflightConfigFile  string                            `json:"preflight_config_file"`
+	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
+	ResourcePolicy         *resourcepolicy.Policy                        `json:"resource_policy,omitempty"`
+	QualificationReserve   *hostruntime.QualificationReserve             `json:"qualification_reserve,omitempty"`
+	RuntimeCapacity        *hostruntime.FleetLimits                      `json:"runtime_capacity,omitempty"`
+	RuntimeTrustFile       string                                        `json:"runtime_trust_file,omitempty"`
+	SmokeProfileFile       string                                        `json:"smoke_profile_file,omitempty"`
+	SocketPath             string                                        `json:"socket_path"`
+	AllowedUID             *uint32                                       `json:"allowed_uid"`
+	SocketGID              uint32                                        `json:"socket_gid"`
+	PreflightConfigFile    string                                        `json:"preflight_config_file"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -44,6 +45,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
+	if c.ResumeRetirementPolicy != nil && (!c.ResumeRetirementPolicy.Valid() || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
+		return errors.New("resume retirement requires trusted provenance and initialized fleet")
+	}
 	if c.ResourcePolicy != nil && (c.ResourcePolicy.ValidateStructure() != nil || c.RuntimeCapacity == nil || !c.RuntimeCapacity.Valid() || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("resource envelope requires explicit policy and initialized fleet")
 	}

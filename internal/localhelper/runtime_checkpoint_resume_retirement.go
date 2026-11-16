@@ -117,7 +117,7 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 		ctx, cancel := context.WithDeadline(r.Context(), until)
 		defer cancel()
 		result, e := manager.RetireCheckpointResume(ctx, q)
-		if e != nil || !result.ValidFor(q.Command) || result.Preparation != q.Preparation || authority() != nil {
+		if e != nil || !q.AcceptsResult(result) || authority() != nil {
 			http.Error(w, "retirement unavailable", 409)
 			return
 		}
@@ -144,7 +144,7 @@ func RetireCheckpointResume(ctx context.Context, socket string, q hostruntime.Ch
 		return out, hostruntime.ErrInvalid
 	}
 	err := checkpointRequest(ctx, socket, "resume-retirement", checkpointResumeRetirementExecuteRequest{q, g}, &out)
-	if err == nil && (!out.ValidFor(q.Command) || out.Preparation != q.Preparation) {
+	if err == nil && (!q.AcceptsResult(out)) {
 		err = hostruntime.ErrInvalid
 	}
 	return out, err

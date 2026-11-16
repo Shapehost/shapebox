@@ -149,7 +149,7 @@ func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) e
 		if err != nil {
 			return err
 		}
-		if !result.ValidFor(q) || result.Preparation != execution.Preparation {
+		if !execution.AcceptsResult(result) {
 			return errors.New("invalid retirement execution receipt")
 		}
 		state.Result = &result
