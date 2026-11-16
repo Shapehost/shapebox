@@ -98,8 +98,15 @@ func transitionTerminalPending(ctx context.Context, tx *sql.Tx, cp CheckpointOpe
 }
 
 // Private until the complete host/helper/node lifecycle is composed.
-func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, machine, key, kind string, expected checkpoint.TransitionOwnership) (TransitionTerminalOperation, bool, error) {
+func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, machine, key, kind string, expected checkpoint.TransitionOwnership, unacknowledged ...*hostruntime.TransitionLaunchedIdentity) (TransitionTerminalOperation, bool, error) {
 	var zero TransitionTerminalOperation
+	if len(unacknowledged) > 1 {
+		return zero, false, ErrInvalid
+	}
+	var launched *hostruntime.TransitionLaunchedIdentity
+	if len(unacknowledged) == 1 {
+		launched = unacknowledged[0]
+	}
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) || (kind != "never_launched" && kind != "dead_exit") {
 		return zero, false, ErrInvalid
 	}
@@ -115,9 +122,10 @@ func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, m
 		return zero, false, err
 	}
 	raw, _ := json.Marshal(struct {
-		Machine, Kind string
-		Expected      checkpoint.TransitionOwnership
-	}{machine, kind, expected})
+		Machine, Kind  string
+		Expected       checkpoint.TransitionOwnership
+		Unacknowledged *hostruntime.TransitionLaunchedIdentity
+	}{machine, kind, expected, launched})
 	hash := sha256.Sum256(raw)
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "transition-terminal:"+project+":"+key); err != nil {
 		return zero, false, err
@@ -180,9 +188,18 @@ func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, m
 	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return zero, false, err
 	}
-	c := hostruntime.TransitionTerminalCommand{Version: 1, OperationID: operation, Resume: *r.Command.CheckpointTransition, ExpectedOwnership: expected, Kind: kind, IssuedAt: now.UTC()}
+	c := hostruntime.TransitionTerminalCommand{Version: 1, OperationID: operation, Resume: *r.Command.CheckpointTransition, ExpectedOwnership: expected, Kind: kind, IssuedAt: now.UTC(), Unacknowledged: launched}
 	if !c.Valid() {
 		return zero, false, ErrConflict
+	}
+	if launched != nil {
+		var issued bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_transition_execution_grants WHERE operation_id=$1 AND expires_at<=clock_timestamp())`, r.Command.OperationID).Scan(&issued); err != nil {
+			return zero, false, err
+		}
+		if !issued {
+			return zero, false, ErrConflict
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.checkpoint-transition-terminal',$3,$4,$5)`, operation, project, key, hash[:], string(raw)); err != nil {
 		return zero, false, err

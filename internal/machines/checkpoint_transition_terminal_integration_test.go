@@ -166,3 +166,61 @@ func TestTransitionTerminalAcceptsAuthenticLateLaunchBeforeTerminalReceipt(t *te
 		t.Fatal("actual running terminal unavailable", err)
 	}
 }
+
+func TestTransitionTerminalBindsUnacknowledgedActualLaunch(t *testing.T) {
+	s, db, ctx, cert, r := terminalTransitionFixture(t)
+	c := r.Command
+	q, _, err := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A short valid preparation interval keeps this expiry-boundary test bounded.
+	q.ExpiresAt = time.Now().UTC().Add(150 * time.Millisecond)
+	raw, _ := json.Marshal(q)
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_transition_attempts SET preparation_request=$2 WHERE operation_id=$1`, c.OperationID, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	ev := c.CheckpointTransition.Evidence
+	prep := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+	execution := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
+	grant, err := s.authorizeTransitionResume(ctx, cert, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := runtimeReport(c, "running", true).Status
+	status.StartedAt = grant.Payload.IssuedAt.Add(time.Microsecond)
+	status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
+	shape := c.Template.EffectiveRuntimeProfile()
+	status.RuntimeProfile = &shape
+	status.RuntimeProfileSHA256 = shape.SHA256()
+	status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
+	status.Evidence.GuestBootID = status.GuestBootID
+	result := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: execution.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: status.StartedAt.Add(time.Microsecond)}
+	time.Sleep(time.Until(grant.Payload.ExpiresAt) + time.Millisecond)
+	identity := &hostruntime.TransitionLaunchedIdentity{Runtime: result.Runtime, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64)}
+	op, replay, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), identity)
+	if err != nil || replay || op.Command.Unacknowledged == nil {
+		t.Fatal("actual launch identity request", err)
+	}
+	_, replay, err = s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), identity)
+	if err != nil || !replay {
+		t.Fatal("exact identity replay", err)
+	}
+	changed := *identity
+	changed.LaunchedSHA256 = strings.Repeat("c", 64)
+	if _, _, err = s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), &changed); err == nil {
+		t.Fatal("idempotency changed actual launch journal")
+	}
+	if _, _, err = s.prepareTransitionTerminal(ctx, cert, op.Command.OperationID, op.Command.SHA256()); err != nil {
+		t.Fatal("unacknowledged terminal unavailable", err)
+	}
+}
+
+func TestTransitionTerminalRefusesUnissuedActualLaunchIdentity(t *testing.T) {
+	s, _, ctx, _, r := terminalTransitionFixture(t)
+	c := r.Command
+	identity := &hostruntime.TransitionLaunchedIdentity{Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: c.CheckpointTransition.Evidence.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64)}
+	if _, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unissued", "dead_exit", transitionExpectedOwner(r), identity); err == nil {
+		t.Fatal("unissued launch identity authorized terminal")
+	}
+}
