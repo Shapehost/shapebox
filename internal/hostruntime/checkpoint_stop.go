@@ -30,6 +30,14 @@ func checkpointStoppedMatches(stopped PersistentStatus, r ResumeResult) bool {
 // The caller holds m.mu and has verified ordinary stop authority. This path
 // records a checkpoint exit and terminal status without a cold-start journal.
 func (m *PersistentManager) stopCheckpointAuthorizedLocked(ctx context.Context, id, hash, stopID string) (PersistentStatus, error) {
+	graph, graphErr := readCheckpointAccountingProjection(ctx, m.p)
+	if graphErr != nil {
+		return PersistentStatus{}, graphErr
+	}
+	if _, transition := graph.transitionResumes[id]; transition {
+		return m.stopTransitionAuthorizedLocked(ctx, id, hash, stopID)
+	}
+
 	var zero PersistentStatus
 	if e := ctx.Err(); e != nil {
 		return zero, e

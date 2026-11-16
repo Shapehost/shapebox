@@ -43,6 +43,11 @@ func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr erro
 		m.session = nil
 		return true, nil
 	}
+	if _, err := os.Lstat(filepath.Join(dir, m.active.OperationID+".transition-resume-intent.json")); err == nil {
+		return m.stopTransitionCheckpointLocked()
+	} else if !os.IsNotExist(err) {
+		return true, err
+	}
 	raw, err := readJournalMode(filepath.Join(dir, m.active.OperationID+".resume-intent.json"), true)
 	var c ResumeCommand
 	if err != nil || decode(raw, &c) != nil || !c.Valid() || c.Identity.OperationID != m.active.OperationID || c.SHA256() != m.active.CommandSHA256 {
