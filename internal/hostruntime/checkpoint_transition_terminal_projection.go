@@ -59,6 +59,16 @@ func validateTransitionProjection(g checkpointProjection) error {
 			}
 		}
 	}
+	for id, result := range g.transitionDisposed {
+		terminal, ok := g.transitionTerminated[id]
+		if !ok || result.Command.Retirement.SHA256() != terminal.SHA256() {
+			return ErrRecoveryRequired
+		}
+		owner := g.transitionOwners[terminal.Command.Resume.Manifest.Source.SuspendOperationID]
+		if owner.UnlaunchedRetirement == nil || *owner.UnlaunchedRetirement != terminal.StoreRetirement() {
+			return ErrRecoveryRequired
+		}
+	}
 	for id := range g.transitionTerminated {
 		if _, ok := g.transitionTerminals[id]; !ok {
 			return ErrRecoveryRequired

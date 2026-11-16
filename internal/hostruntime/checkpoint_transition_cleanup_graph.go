@@ -60,18 +60,27 @@ func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g chec
 			}
 
 			if o.UnlaunchedRetirement != nil {
-				// The dedicated quarantine executor must independently verify physical
-				// disposal before this branch may retire original storage.
-				return false
-			}
-			proof, ok := g.exited[o.Resume.OperationID]
-			if !ok || o.ResumeExit == nil || proof != *o.ResumeExit {
-				return false
-			}
-			if edge.Terminal != nil {
-				r, ok := g.transitionTerminated[o.Resume.OperationID]
-				if !ok || r.SHA256() != edge.Terminal.SHA256() {
+				terminal, ok := g.transitionTerminated[o.Resume.OperationID]
+				disposed, done := g.transitionDisposed[o.Resume.OperationID]
+				if !ok || !done || edge.Terminal == nil || edge.Disposal == nil || terminal.SHA256() != edge.Terminal.SHA256() || disposed.SHA256() != edge.Disposal.SHA256() || disposed.Command.Retirement.SHA256() != terminal.SHA256() {
 					return false
+				}
+				if o.Phase == "transition_retired" {
+					expected := disposed.StoreDisposal()
+					if o.TransitionDisposal == nil || *o.TransitionDisposal != expected {
+						return false
+					}
+				}
+			} else {
+				proof, ok := g.exited[o.Resume.OperationID]
+				if !ok || o.ResumeExit == nil || proof != *o.ResumeExit {
+					return false
+				}
+				if edge.Terminal != nil {
+					r, ok := g.transitionTerminated[o.Resume.OperationID]
+					if !ok || r.SHA256() != edge.Terminal.SHA256() {
+						return false
+					}
 				}
 			}
 			histories = append(histories, historical{s.Manifest.CheckpointID, o.PriorOwnership})
@@ -103,8 +112,16 @@ func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g chec
 			generation = r.Command.Identity.NodeGenerationSHA256
 		}
 	}
-	if len(g.transitionResumes) != len(g.transitionResumed) {
+	if len(g.transitionResumes) != len(g.transitionResumed)+len(g.transitionDisposed) {
 		return false
+	}
+	// A never-launched attempt changes current node authority without becoming
+	// the successful source runtime whose original disks are being deleted.
+	for _, attempt := range g.transitionResumes {
+		if attempt.Identity.MachineGeneration > latest {
+			latest = attempt.Identity.MachineGeneration
+			generation = attempt.Identity.NodeGenerationSHA256
+		}
 	}
 	if current != c.StartOperationID || hash != c.StartCommandSHA256 || generation != c.NodeGenerationSHA256 {
 		return false

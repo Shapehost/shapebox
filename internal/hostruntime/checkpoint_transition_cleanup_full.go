@@ -1,6 +1,9 @@
 package hostruntime
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"time"
 )
@@ -52,7 +55,7 @@ type TransitionCleanupCommand struct {
 }
 
 func (c TransitionCleanupCommand) Valid() bool {
-	if c.Version != 1 || !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.MachineID) || !operationPattern.MatchString(c.StartOperationID) || !operationPattern.MatchString(c.DiskOwnerOperationID) || c.OperationID == c.StartOperationID || c.OperationID == c.DiskOwnerOperationID || !digestPattern.MatchString(c.NodeGenerationSHA256) || !digestPattern.MatchString(c.StartCommandSHA256) || !digestPattern.MatchString(c.ProfileSHA256) || len(c.NodeID) == 0 || len(c.NodeID) > 128 || len(c.Checkpoints) == 0 || len(c.Checkpoints) > 1024 || len(c.Transitions) == 0 || len(c.Transitions) > len(c.Checkpoints) || !checkpointTime(c.IssuedAt) || !checkpointPrelaunchBounded(c) {
+	if c.Version != 1 || !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.MachineID) || !operationPattern.MatchString(c.StartOperationID) || !operationPattern.MatchString(c.DiskOwnerOperationID) || c.OperationID == c.StartOperationID || c.OperationID == c.DiskOwnerOperationID || !digestPattern.MatchString(c.NodeGenerationSHA256) || !digestPattern.MatchString(c.StartCommandSHA256) || !digestPattern.MatchString(c.ProfileSHA256) || len(c.NodeID) == 0 || len(c.NodeID) > 128 || len(c.Checkpoints) == 0 || len(c.Checkpoints) > 1024 || len(c.Transitions) == 0 || len(c.Transitions) > len(c.Checkpoints) || !checkpointTime(c.IssuedAt) || !transitionCleanupBounded(c) {
 		return false
 	}
 	pins := map[string]string{}
@@ -93,7 +96,7 @@ func (c TransitionCleanupCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
-	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-cleanup-command/v1", c)
+	return transitionCleanupHash("agents-cloud/checkpoint-transition-cleanup-command/v1", c)
 }
 
 type TransitionCleanupResult struct {
@@ -106,4 +109,22 @@ type TransitionCleanupResult struct {
 
 func (r TransitionCleanupResult) ValidFor(c TransitionCleanupCommand) bool {
 	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.Deleted.Valid() && r.Deleted.OriginalOperationID == c.StartOperationID && r.Deleted.CommandSHA256 == c.StartCommandSHA256 && r.Deleted.DeleteOperationID == c.OperationID && r.Deleted.ProfileSHA256 == c.ProfileSHA256 && r.ArtifactsRemoved && checkpointTime(r.CompletedAt) && checkpointTime(r.Deleted.DeletedAt) && !r.CompletedAt.Before(r.Deleted.DeletedAt) && !r.Deleted.DeletedAt.Before(c.IssuedAt)
+}
+
+// TransitionCleanupMaxBytes bounds the complete typed lineage, including nested
+// terminal and physical-disposal receipts. It does not change prelaunch limits.
+// Transport adapters must allow this payload plus their bounded grant envelope.
+const TransitionCleanupMaxBytes = 256 << 10
+
+func transitionCleanupBounded(v any) bool {
+	b, err := json.Marshal(v)
+	return err == nil && len(b) <= TransitionCleanupMaxBytes
+}
+func transitionCleanupHash(domain string, v any) string {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) > TransitionCleanupMaxBytes {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte(domain+"\x00"), b...))
+	return hex.EncodeToString(sum[:])
 }

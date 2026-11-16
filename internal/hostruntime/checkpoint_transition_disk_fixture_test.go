@@ -23,6 +23,20 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	_, prepared := ownershipFixture(t)
 	p, s, old, _ := checkpointProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
 	policy, evidence := transitionFixture()
+	if len(disposedPredecessor) > 1 && disposedPredecessor[1] {
+		bytes := []byte("audited transition terminal test executor")
+		sum := sha256.Sum256(bytes)
+		policy.TargetHelperSHA256 = fmt.Sprintf("%x", sum)
+		for _, g := range []*HostGeneration{&evidence.Target.Root, &evidence.Target.Qualification} {
+			g.HelperSHA256 = policy.TargetHelperSHA256
+			g.Artifacts.Helper = policy.TargetHelperSHA256
+			g.ResourceEnvelope.NodeExecutableSHA256 = policy.TargetHelperSHA256
+		}
+		if err := os.WriteFile(filepath.Join(p.Workspace, "terminal-test-executor"), bytes, 0555); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Checkpoint compatibility permits arbitrary host IDs; full generation
 	// evidence requires the observed machine-ID digest. Bind it before hashing.
 	s.Manifest.Compatibility.HostID = evidence.Source.Root.MachineIDHash
