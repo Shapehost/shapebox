@@ -266,3 +266,14 @@ observer checks cover strict input, protected-file refusal and accepted-binding
 mismatch; existing positive fresh-capture/no-backfill production contract tests
 also pass. Linux amd64 observer cross-build succeeds. These local checks do not
 credit an installed fresh capture or two/100-cycle acceptance.
+
+
+For the fresh02 run, replace the historical01 values in **both** launcher and
+controller examples with `--lab-vm agents-cloud-m0-02` and
+`--lab-vm-uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83`. The parent SSH target and
+witness alias remain the separately verified values. Do not target the retained01
+installation or reuse its private fixture configuration. The paired identity
+support merged in PR #242; new VM provisioning alone does not qualify PostgreSQL,
+local storage, BusyBox/cpio/initrd, candidate image, observer or production binary
+pins. Recheck those fresh prerequisites and closed-gate witness sequence-zero
+state before the single launch attempt.
