@@ -102,6 +102,26 @@ class QuarantineTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):host.absent()
                 (path/'stat').unlink();path.rmdir()
 
+    def test_exact_retained_specials_never_opened_and_binding_refused(self):
+        from types import SimpleNamespace
+        import os
+        for name,(mode,inode,major,minor) in q.SPECIALS.items():
+            st=SimpleNamespace(st_dev=64784,st_ino=inode,st_uid=200000,st_gid=200000,st_mode=mode,st_rdev=os.makedev(major,minor))
+            with self.subTest(name=name),patch.object(q.os,'open',side_effect=AssertionError('special file opened')):
+                value=q.special_identity(name,st,set());self.assertEqual(value['inode'],inode)
+                for key in ('st_ino','st_uid','st_gid','st_mode','st_rdev'):
+                    changed=SimpleNamespace(**vars(st));setattr(changed,key,getattr(changed,key)+1)
+                    with self.assertRaises(RuntimeError):q.special_identity(name,changed,set())
+                if q.stat.S_ISSOCK(mode):
+                    with self.assertRaises(RuntimeError):q.special_identity(name,st,{q.SOURCE+'/'+name})
+                with self.assertRaises(RuntimeError):q.special_identity('unknown.socket',st,set())
+
+    def test_unix_binding_parser_is_bounded_and_exact(self):
+        raw=b'Num RefCount Protocol Flags Type St Inode Path\n000: 1 0 0 1 1 77 /retained/socket\n001: 1 0 0 1 1 88\n'
+        self.assertEqual(q.unix_bindings(raw),{'/retained/socket'})
+        for bad in (b'not a proc table',b'Num header\nshort',b'x'*(1+(1<<20))):
+            with self.assertRaises(RuntimeError):q.unix_bindings(bad)
+
     def test_file_reader_rejects_links_multilinks_and_bounds(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'file';p.write_bytes(b'abc');self.assertEqual(q.file_hash(p,3),q.sha(b'abc'))
