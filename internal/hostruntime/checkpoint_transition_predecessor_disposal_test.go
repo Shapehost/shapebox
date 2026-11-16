@@ -77,3 +77,24 @@ func TestTransitionPredecessorDisposalPreservesHistoricalIdentity(t *testing.T) 
 		t.Fatal("different execution session accepted")
 	}
 }
+
+func TestTransitionPredecessorDisposalBindsInterruptedLegacyIntent(t *testing.T) {
+	c, _ := transitionPredecessorDisposalFixture(t)
+	previous := CheckpointResumeDisposalCommand{Version: 1, OperationID: strings.Repeat("2", 32), Retirement: c.Retirement, IssuedAt: c.Retirement.CompletedAt.Add(time.Microsecond)}
+	c.PreviousDisposal = &previous
+	if !c.Valid() {
+		t.Fatal("exact interrupted legacy intent refused")
+	}
+	old := snapshotHash(previous)
+	if snapshotHash(*c.PreviousDisposal) != old {
+		t.Fatal("legacy command normalized")
+	}
+	for _, change := range []func(*CheckpointResumeDisposalCommand){func(v *CheckpointResumeDisposalCommand) { v.OperationID = c.OperationID }, func(v *CheckpointResumeDisposalCommand) { v.OperationID = c.Transition.Identity.OperationID }, func(v *CheckpointResumeDisposalCommand) { v.IssuedAt = c.IssuedAt.Add(time.Microsecond) }, func(v *CheckpointResumeDisposalCommand) { v.Retirement.QuarantineSHA256 = strings.Repeat("e", 64) }} {
+		copy := previous
+		change(&copy)
+		c.PreviousDisposal = &copy
+		if c.Valid() {
+			t.Fatal("substituted old disposal accepted")
+		}
+	}
+}
