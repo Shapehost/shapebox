@@ -24,6 +24,9 @@ func transitionExecutionFixture(t *testing.T) TransitionResumeCommand {
 	if err != nil {
 		t.Fatal(err)
 	}
+	policy.NotBefore = result.CompletedAt
+	policy.ExpiresAt = result.CompletedAt.Add(time.Hour)
+	evidence.PolicySHA256 = policy.SHA256()
 	evidence.CheckpointID = manifest.CheckpointID
 	evidence.ManifestSHA256 = manifest.SHA256()
 	evidence.ExpectedOwnershipSHA256 = checkpoint.OwnershipSHA256(prior)

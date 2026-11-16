@@ -26,7 +26,7 @@ type TransitionResumeCommand struct {
 }
 
 func (c TransitionResumeCommand) Valid() bool {
-	if c.Version != 1 || !operationPattern.MatchString(c.PreparationID) || !digestPattern.MatchString(c.ProfileSHA256) || c.ProfileSHA256 != c.Manifest.Source.ProfileSHA256 || (c.MachineCommandSHA256 != "" && !digestPattern.MatchString(c.MachineCommandSHA256)) || c.Identity.CommandSHA256 != "" || !c.Manifest.Valid() || c.ManifestSHA256 != c.Manifest.SHA256() || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Manifest.CreatedAt) || ValidateCheckpointTransitionDiff(c.Policy, c.Evidence) != nil {
+	if c.Version != 1 || !operationPattern.MatchString(c.PreparationID) || !digestPattern.MatchString(c.ProfileSHA256) || c.ProfileSHA256 != c.Manifest.Source.ProfileSHA256 || (c.MachineCommandSHA256 != "" && !digestPattern.MatchString(c.MachineCommandSHA256)) || c.Identity.CommandSHA256 != "" || !c.Manifest.Valid() || c.ManifestSHA256 != c.Manifest.SHA256() || !checkpointTime(c.IssuedAt) || !c.Policy.ValidAt(c.IssuedAt) || c.IssuedAt.Before(c.Manifest.CreatedAt) || ValidateCheckpointTransitionDiff(c.Policy, c.Evidence) != nil {
 		return false
 	}
 	identity := c.Identity
