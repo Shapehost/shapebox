@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "kind": "curated-installed-retirement-evidence",
+  "retirement_operation_id": "bea9a33c161d237f3b074075e306cdde",
+  "transition_review_commit": "f60a4d2b4ed6f14b32ea6fe9d7959e08c2ec9e5f",
+  "transition_merge_commit": "a06eb532380c927bd04bc17e193eb3347ed42855",
+  "files": {
+    "admission-preflight.txt": {
+      "sha256": "2a2f2e5f0a067155ee3d55b6a213cfdfb229001bd13ddd26b0a117a05ca5b898",
+      "bytes": 346
+    },
+    "admitted-command.json": {
+      "sha256": "80e85ad9f167066c04547c6de2d3e7b119d14be49b6dad1ea07c033363473dfb",
+      "bytes": 174
+    },
+    "delivery-launch.txt": {
+      "sha256": "fe4b491e3d4c531dd16ceae1cb27e6353c2e6613896d0991f18693536e94b529",
+      "bytes": 164
+    },
+    "delivery-terminal.txt": {
+      "sha256": "2f45dc9fd6a2ffb5ddee14d72a1b761e3692aadc307bb9b397a3026a170d9757",
+      "bytes": 1571
+    },
+    "disposal-audit-backup.txt": {
+      "sha256": "6bf63ec2cf416233da9f9b031fd00c15b2f42c43437d09b337260ad548680f12",
+      "bytes": 619
+    },
+    "disposal-command.json": {
+      "sha256": "45d3a9aeb05e1bc1f936172a8d8388e30a58d191db60b36e7ba14c332729b9b8",
+      "bytes": 150
+    },
+    "disposal-launch.txt": {
+      "sha256": "e75732f2ea18aea2b61d576323de3b3d60b27807634de8698a3a337ac88eef03",
+      "bytes": 160
+    },
+    "disposal-terminal.txt": {
+      "sha256": "a56175320fd2807a564517c589eabf01699c3810efad3a301cedf0adf2f6c7e0",
+      "bytes": 1086
+    },
+    "disposal-verification.txt": {
+      "sha256": "566c5c83724e45eed84f563734ca66b9242ef83ca725b2ee2cd0064af3ae0490",
+      "bytes": 934
+    },
+    "helper-build.json": {
+      "sha256": "e970e9a50c4a3a2309956130bb8f443d67f5deecb9bb86a796a5ebddfd2fb5be",
+      "bytes": 211
+    },
+    "helper-startup.txt": {
+      "sha256": "5f55fc86e710a95c52f34703ef7fe0a922dcbe5a1e3b6897eb3193975f100f75",
+      "bytes": 553
+    },
+    "legacy-linux.txt": {
+      "sha256": "ecc90fb1358e021ee8ab9ee92c277047e8e3d87018b56aaf3fe4f8617541ffc7",
+      "bytes": 4137
+    },
+    "parent-after-disposal.json": {
+      "sha256": "2bbdae01a548f5ce600241ffc730d180fbd8ff019b2dee337f8d4bc5768f9e5e",
+      "bytes": 2321
+    },
+    "parent-after.json": {
+      "sha256": "7eb37ffb7f32bce13a9b7a04936a0e7aaed2e2232c97d57dc94b7d5e7d82dae6",
+      "bytes": 2212
+    },
+    "parent-before.json": {
+      "sha256": "7916f4d5ea9da64dd0b212bf63c2e578c3a3fc2e2387579bc23a4c9a8b4e0a3d",
+      "bytes": 2212
+    },
+    "parent-final-delta.json": {
+      "sha256": "bec39c9f492dac5bcf67c7084ce2d6540fa3783d0fcb970e99a66ca3f464d0a6",
+      "bytes": 552
+    },
+    "recovery-stop.txt": {
+      "sha256": "0f599688f40391429fb053e78b063009c2cbffb95386f821d2d0df98209106fd",
+      "bytes": 375
+    },
+    "source-baseline.txt": {
+      "sha256": "7bcdbe32e44c2e24e5e81219eccca94fdedc5521a5c433954af5d494eaa01c5b",
+      "bytes": 97
+    },
+    "transition-fixture-home-failure.txt": {
+      "sha256": "e9696dfcafd37836d5631e27822264fe0a7a52bb324483fbc857147554ea403e",
+      "bytes": 8846
+    },
+    "transition-fixture-uid-failure.txt": {
+      "sha256": "e71838062075788d8256e7155714e8819f84952476b31981f385edf48283e0df",
+      "bytes": 8842
+    },
+    "transition-linux.txt": {
+      "sha256": "19699bc49e27d189b7712a761a93445d6da76e93a06378592884b442c11c2a10",
+      "bytes": 5559
+    },
+    "verification-query-failure.txt": {
+      "sha256": "055c7b78f0c34ef9562c1b0989487e9ad9737d91a7d4885e30911c39e4a1f964",
+      "bytes": 1063
+    },
+    "verification-success.txt": {
+      "sha256": "090054f1556503643404a1685417b88419acd1c6ddb10195c986b37a62145376",
+      "bytes": 2654
+    },
+    "parent-render-observation.txt": {
+      "sha256": "2a0cd078ab3a8cdf080f595bdfe79d9f4d3a1f2d0cb5990385e87a704a1fcaa6",
+      "bytes": 326
+    },
+    "terminal-backup.txt": {
+      "sha256": "9b85b58e65a9fa1fbc9a76efc92756677a7c1cf37ba9c0180742551b68507085",
+      "bytes": 319
+    }
+  },
+  "disposal_operation_id": "b5905750504dce07b44696f970e1f74b"
+}

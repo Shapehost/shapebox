@@ -1,0 +1,9 @@
+MainPID=0
+Result=success
+ExecMainStatus=0
+ActiveState=inactive
+SubState=dead
+Starting ac13345-disposal-delivery-e0179080c8.service - /usr/bin/env /run/ac13345-disposal-delivery-e0179080c8.bin/node-agent checkpoint-recovery-deliver --config /run/credentials/agents-cloud-node.service/node.json --phase resume-disposal --operation b5905750504dce07b44696f970e1f74b --command-sha256 67287757bfcfa45b5d01e3d6dbcc99fa8296961fae5e4c4f8ee5c1c6591e07bd...
+Started ac13345-disposal-delivery-e0179080c8.service - /usr/bin/env /run/ac13345-disposal-delivery-e0179080c8.bin/node-agent checkpoint-recovery-deliver --config /run/credentials/agents-cloud-node.service/node.json --phase resume-disposal --operation b5905750504dce07b44696f970e1f74b --command-sha256 67287757bfcfa45b5d01e3d6dbcc99fa8296961fae5e4c4f8ee5c1c6591e07bd.
+{"command_sha256":"67287757bfcfa45b5d01e3d6dbcc99fa8296961fae5e4c4f8ee5c1c6591e07bd","delivery_completed":true,"operation_id":"b5905750504dce07b44696f970e1f74b","phase":"resume-disposal","version":1}
+ac13345-disposal-delivery-e0179080c8.service: Deactivated successfully.

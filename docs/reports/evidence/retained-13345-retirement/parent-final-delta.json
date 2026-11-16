@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "before_observed_at": "2026-11-16T02:30:48.136038+00:00",
+  "after_observed_at": "2026-11-16T07:14:40.179633+00:00",
+  "vm_uuid_unchanged": true,
+  "firewall_sha256_unchanged": false,
+  "added_containers": [
+    "35f20c37afa5 cw-render-w1",
+    "f78686007152 cw-render-rtmp"
+  ],
+  "removed_containers": [],
+  "added_services": [
+    "NetworkManager-dispatcher.service"
+  ],
+  "removed_services": [],
+  "boundary": "Final full parent equality failed during concurrent unrelated activity; firewall attribution is not established."
+}

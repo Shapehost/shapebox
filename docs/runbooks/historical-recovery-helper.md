@@ -104,3 +104,14 @@ the UID exclusivity check was not bypassed. Native macOS full localhelper and
 node-agent package checks also passed (0.539s and 0.133s respectively), but are
 distinct from these Linux boundary tests. Actual retained installation startup,
 signed retirement, disposal and reservation release remain unverified here.
+
+## Installed retirement observation
+
+The retained `service-split-13345ca8d8d1` installation subsequently passed dedicated
+helper startup, signed exact-attempt retirement and original-node one-shot delivery.
+Control-plane retirement completion independently confirmed compute-only release
+while disk holds remained. Subsequent exact-copy disposal completed through the
+same scoped helper and one-shot node identity, releasing only the selected copy
+budget while preserving source checkpoint files and remaining reservations. See the [installed evidence](../reports/retained-13345-retirement-2026-11-16.md).
+This later observation supersedes the pending-retirement boundary of the frozen
+constructor tests above; it does not credit cross-generation warm restore or full source cleanup.

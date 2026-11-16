@@ -1,0 +1,5 @@
+metadata_archive 174 532480 1ebe64c10e4e743fa92453e8b48fc2765b6aec910cce53a230b9363c3c53fe50
+source_directories ['checkpoint-artifacts', 'checkpoint-captures', 'checkpoint-resume-quarantine', 'checkpoint-resume-retirements', 'guest-exec', 'guest-files', 'persistent', 'persistent-checkpoints', 'persistent-disks', 'persistent-ownership']
+checkpoint-artifacts ['c27d13fa378facb5ab4788df4e27bc27', 'c27d13fa378facb5ab4788df4e27bc27.ownership.json', 'c27d13fa378facb5ab4788df4e27bc27.provenance.json']
+persistent-disks ['f9fb3de5bbc09ede98c8de9de5b10976']
+checkpoint-resume-quarantine ['5d170a95714ccae24b6d384354903f36']

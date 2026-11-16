@@ -1,0 +1,7 @@
+MainPID=72798
+Result=success
+ActiveState=active
+SubState=running
+Starting ac13345-recovery-helper-993ae7a04f.service - /opt/agents-cloud-lab/recovery-8136090-bdd88136/bin/node-agent-recovery-9143ec9 helper-recovery --config /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/helper-recovery.json...
+Started ac13345-recovery-helper-993ae7a04f.service - /opt/agents-cloud-lab/recovery-8136090-bdd88136/bin/node-agent-recovery-9143ec9 helper-recovery --config /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/helper-recovery.json.
+660 0 61002 socket

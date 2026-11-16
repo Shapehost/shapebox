@@ -1,0 +1,110 @@
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/running-exit
+    ownership_transition_lifecycle_test.go:75: mkdir /run/.checkpoint-test-915577860: permission denied
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/unobserved-exit
+    ownership_transition_lifecycle_test.go:75: mkdir /run/.checkpoint-test-3387094600: permission denied
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/never-launched
+    ownership_transition_lifecycle_test.go:75: mkdir /run/.checkpoint-test-2377153578: permission denied
+--- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory (0.00s)
+    --- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory/running-exit (0.00s)
+    --- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory/unobserved-exit (0.00s)
+    --- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory/never-launched (0.00s)
+=== RUN   TestTransitionLifecycleMonotonicIdentityRefusals
+    ownership_transition_lifecycle_test.go:114: mkdir /run/.checkpoint-test-1121201102: permission denied
+--- FAIL: TestTransitionLifecycleMonotonicIdentityRefusals (0.00s)
+=== RUN   TestTransitionCollectionProcessCrashReplay
+=== RUN   TestTransitionCollectionProcessCrashReplay/intent-durable
+    ownership_transition_lifecycle_test.go:200: mkdir /run/.checkpoint-test-2267797672: permission denied
+=== RUN   TestTransitionCollectionProcessCrashReplay/after-unlink-memory.bin
+    ownership_transition_lifecycle_test.go:200: mkdir /run/.checkpoint-test-2641645403: permission denied
+=== RUN   TestTransitionCollectionProcessCrashReplay/before-rmdir
+    ownership_transition_lifecycle_test.go:200: mkdir /run/.checkpoint-test-3156130812: permission denied
+=== RUN   TestTransitionCollectionProcessCrashReplay/directory-absent
+    ownership_transition_lifecycle_test.go:200: mkdir /run/.checkpoint-test-44776454: permission denied
+--- FAIL: TestTransitionCollectionProcessCrashReplay (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/intent-durable (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/after-unlink-memory.bin (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/before-rmdir (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/directory-absent (0.00s)
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/file
+    ownership_transition_lifecycle_test.go:235: mkdir /run/.checkpoint-test-1962128137: permission denied
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/directory
+    ownership_transition_lifecycle_test.go:235: mkdir /run/.checkpoint-test-1580463990: permission denied
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/unknown
+    ownership_transition_lifecycle_test.go:235: mkdir /run/.checkpoint-test-2294158747: permission denied
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/canceled
+    ownership_transition_lifecycle_test.go:235: mkdir /run/.checkpoint-test-3935973399: permission denied
+--- FAIL: TestTransitionCollectionSubstitutionAndCancellation (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/file (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/directory (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/unknown (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/canceled (0.00s)
+=== RUN   TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness
+    ownership_transition_lifecycle_test.go:286: mkdir /run/.checkpoint-test-4092909095: permission denied
+--- FAIL: TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness (0.00s)
+=== RUN   TestTransitionClaimDurableFenceReplayAndLegacyRefusal
+    ownership_transition_test.go:29: mkdir /run/.checkpoint-test-62780237: permission denied
+--- FAIL: TestTransitionClaimDurableFenceReplayAndLegacyRefusal (0.00s)
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/skip
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-3016467370: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/predecessor
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-1179128547: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/evidence
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-1168054838: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/revision
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-1455107616: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/manifest
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-2555626890: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/operation
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-1473451488: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/bound
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-3183203467: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/policy
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-2950824808: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/proofversion
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-4218896962: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/priorhash
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-382083646: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/source
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-316186786: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/target
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-712553814: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/assignment
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-2418517333: permission denied
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/epoch
+    ownership_transition_test.go:104: mkdir /run/.checkpoint-test-312970116: permission denied
+--- FAIL: TestTransitionClaimInvalidBindingsPreserveV2 (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/skip (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/predecessor (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/evidence (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/revision (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/manifest (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/operation (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/bound (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/policy (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/proofversion (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/priorhash (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/source (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/target (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/assignment (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/epoch (0.00s)
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/before_rename
+    ownership_transition_test.go:121: mkdir /run/.checkpoint-test-2735113209: permission denied
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_rename
+    ownership_transition_test.go:121: mkdir /run/.checkpoint-test-785644183: permission denied
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_directory_sync
+    ownership_transition_test.go:121: mkdir /run/.checkpoint-test-907310038: permission denied
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/concurrent
+    ownership_transition_test.go:139: mkdir /run/.checkpoint-test-3846304463: permission denied
+--- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/before_rename (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_rename (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_directory_sync (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/concurrent (0.00s)
+=== RUN   TestTransitionClaimCompetingIdentityAndStrictRead
+    ownership_transition_test.go:173: mkdir /run/.checkpoint-test-2383650711: permission denied
+--- FAIL: TestTransitionClaimCompetingIdentityAndStrictRead (0.00s)
+FAIL

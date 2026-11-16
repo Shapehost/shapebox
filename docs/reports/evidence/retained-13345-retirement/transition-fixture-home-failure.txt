@@ -1,0 +1,110 @@
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/running-exit
+    ownership_transition_lifecycle_test.go:75: mkdir /.checkpoint-test-2683452527: read-only file system
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/unobserved-exit
+    ownership_transition_lifecycle_test.go:75: mkdir /.checkpoint-test-662083236: read-only file system
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/never-launched
+    ownership_transition_lifecycle_test.go:75: mkdir /.checkpoint-test-2235395049: read-only file system
+--- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory (0.00s)
+    --- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory/running-exit (0.00s)
+    --- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory/unobserved-exit (0.00s)
+    --- FAIL: TestTransitionLifecycleTerminalPathsAndImmutableHistory/never-launched (0.00s)
+=== RUN   TestTransitionLifecycleMonotonicIdentityRefusals
+    ownership_transition_lifecycle_test.go:114: mkdir /.checkpoint-test-282254249: read-only file system
+--- FAIL: TestTransitionLifecycleMonotonicIdentityRefusals (0.00s)
+=== RUN   TestTransitionCollectionProcessCrashReplay
+=== RUN   TestTransitionCollectionProcessCrashReplay/intent-durable
+    ownership_transition_lifecycle_test.go:200: mkdir /.checkpoint-test-1191233921: read-only file system
+=== RUN   TestTransitionCollectionProcessCrashReplay/after-unlink-memory.bin
+    ownership_transition_lifecycle_test.go:200: mkdir /.checkpoint-test-3379885597: read-only file system
+=== RUN   TestTransitionCollectionProcessCrashReplay/before-rmdir
+    ownership_transition_lifecycle_test.go:200: mkdir /.checkpoint-test-2714102233: read-only file system
+=== RUN   TestTransitionCollectionProcessCrashReplay/directory-absent
+    ownership_transition_lifecycle_test.go:200: mkdir /.checkpoint-test-3156564790: read-only file system
+--- FAIL: TestTransitionCollectionProcessCrashReplay (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/intent-durable (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/after-unlink-memory.bin (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/before-rmdir (0.00s)
+    --- FAIL: TestTransitionCollectionProcessCrashReplay/directory-absent (0.00s)
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/file
+    ownership_transition_lifecycle_test.go:235: mkdir /.checkpoint-test-4055030843: read-only file system
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/directory
+    ownership_transition_lifecycle_test.go:235: mkdir /.checkpoint-test-2532053441: read-only file system
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/unknown
+    ownership_transition_lifecycle_test.go:235: mkdir /.checkpoint-test-2772709363: read-only file system
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/canceled
+    ownership_transition_lifecycle_test.go:235: mkdir /.checkpoint-test-2600737265: read-only file system
+--- FAIL: TestTransitionCollectionSubstitutionAndCancellation (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/file (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/directory (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/unknown (0.00s)
+    --- FAIL: TestTransitionCollectionSubstitutionAndCancellation/canceled (0.00s)
+=== RUN   TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness
+    ownership_transition_lifecycle_test.go:286: mkdir /.checkpoint-test-2187506543: read-only file system
+--- FAIL: TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness (0.00s)
+=== RUN   TestTransitionClaimDurableFenceReplayAndLegacyRefusal
+    ownership_transition_test.go:29: mkdir /.checkpoint-test-4103422903: read-only file system
+--- FAIL: TestTransitionClaimDurableFenceReplayAndLegacyRefusal (0.00s)
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/source
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-1388504080: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/target
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-2495641306: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/operation
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-1368561686: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/skip
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-400717550: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/bound
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-3899894325: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/proofversion
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-1511410991: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/revision
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-4139380309: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/assignment
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-1530606400: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/epoch
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-372987071: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/predecessor
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-3462493930: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/policy
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-1688524828: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/evidence
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-870575165: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/priorhash
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-2909447998: read-only file system
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/manifest
+    ownership_transition_test.go:104: mkdir /.checkpoint-test-3747105328: read-only file system
+--- FAIL: TestTransitionClaimInvalidBindingsPreserveV2 (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/source (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/target (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/operation (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/skip (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/bound (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/proofversion (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/revision (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/assignment (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/epoch (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/predecessor (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/policy (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/evidence (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/priorhash (0.00s)
+    --- FAIL: TestTransitionClaimInvalidBindingsPreserveV2/manifest (0.00s)
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/before_rename
+    ownership_transition_test.go:121: mkdir /.checkpoint-test-3203618344: read-only file system
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_rename
+    ownership_transition_test.go:121: mkdir /.checkpoint-test-424301522: read-only file system
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_directory_sync
+    ownership_transition_test.go:121: mkdir /.checkpoint-test-864183807: read-only file system
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/concurrent
+    ownership_transition_test.go:139: mkdir /.checkpoint-test-3176569955: read-only file system
+--- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/before_rename (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_rename (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_directory_sync (0.00s)
+    --- FAIL: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/concurrent (0.00s)
+=== RUN   TestTransitionClaimCompetingIdentityAndStrictRead
+    ownership_transition_test.go:173: mkdir /.checkpoint-test-1621201630: read-only file system
+--- FAIL: TestTransitionClaimCompetingIdentityAndStrictRead (0.00s)
+FAIL

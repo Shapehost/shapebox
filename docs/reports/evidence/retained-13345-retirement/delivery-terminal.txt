@@ -1,0 +1,11 @@
+MainPID=0
+Result=success
+ExecMainStatus=0
+ActiveState=inactive
+SubState=dead
+Starting ac13345-retirement-delivery-9c172429e2.service - /usr/bin/env /run/ac13345-retirement-delivery-9c172429e2.bin/node-agent checkpoint-recovery-deliver --config /run/credentials/agents-cloud-node.service/node.json --phase resume-retirement --operation bea9a33c161d237f3b074075e306cdde --command-sha256 222de64f2370f2f2bf43df831382e2924593d04d1479276b23f08080a13b4ba5...
+Started ac13345-retirement-delivery-9c172429e2.service - /usr/bin/env /run/ac13345-retirement-delivery-9c172429e2.bin/node-agent checkpoint-recovery-deliver --config /run/credentials/agents-cloud-node.service/node.json --phase resume-retirement --operation bea9a33c161d237f3b074075e306cdde --command-sha256 222de64f2370f2f2bf43df831382e2924593d04d1479276b23f08080a13b4ba5.
+{"command_sha256":"222de64f2370f2f2bf43df831382e2924593d04d1479276b23f08080a13b4ba5","delivery_completed":true,"operation_id":"bea9a33c161d237f3b074075e306cdde","phase":"resume-retirement","version":1}
+ac13345-retirement-delivery-9c172429e2.service: Deactivated successfully.
+Starting ac13345-recovery-helper-993ae7a04f.service - /opt/agents-cloud-lab/recovery-8136090-bdd88136/bin/node-agent-recovery-9143ec9 helper-recovery --config /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/helper-recovery.json...
+Started ac13345-recovery-helper-993ae7a04f.service - /opt/agents-cloud-lab/recovery-8136090-bdd88136/bin/node-agent-recovery-9143ec9 helper-recovery --config /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/helper-recovery.json.
