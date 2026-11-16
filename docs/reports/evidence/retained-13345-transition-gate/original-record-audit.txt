@@ -1,0 +1,13 @@
+{"id" : "33121febace5114dba09f86a5b4848e5", "generation" : "35dd3742e7826ad9ce1d349b3d87a4ec569a104686565121fbbaccd010c69c1b", "receipt_sha256" : "1a4c488c9610df3d0f708f16ae28727388d6139f4a4f53af90a4afaa90696275", "accepted_at" : "2026-11-15T23:47:54.860523+00:00", "generation_keys" : ["kernel", "boot_id", "version", "artifacts", "architecture", "cgroup_inode", "cgroup_device", "helper_sha256", "profile_sha256", "filesystem_type", "machine_id_hash", "runtime_profile", "workspace_inode", "workspace_device", "cpu_identity_sha256", "runtime_profile_sha256", "preflight_policy_sha256"], "has_resource_envelope" : false, "has_root_generation" : false}
+
+{"original_helper_config_sha256": "6f1b9fe7001320168f3ccd3d2c58830b5c4b2ae2198f742259b33cea29f29199", "has_resource_policy": false}
+runtime_top_entries ['fleet', 'persistent-network', 'qualification', 'runtime-base-profile.json']
+runtime_top_json_keys {'runtime-base-profile.json': ['version', 'profile_sha256']}
+host_boot_id b0a6125a-cb90-4700-a5a9-fcc03f5e1243
+MainPID=0
+Id=agents-cloud-node.service
+ActiveState=inactive
+
+MainPID=0
+Id=agents-cloud-helper.service
+ActiveState=inactive
