@@ -202,3 +202,16 @@ func TestTextLiteralBoundsAndExclusivePayload(t *testing.T) {
 		t.Fatal("text on describe accepted")
 	}
 }
+
+func TestManagedTextPackageCannotBeTenantTarget(t *testing.T) {
+	if TenantPackage("com.agentscloud.textime") || !TenantPackage("org.example.app") {
+		t.Fatal("managed install package guard")
+	}
+	b := binding()
+	for _, action := range []string{"launch", "uninstall"} {
+		q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: action, Binding: &b, Package: "com.agentscloud.textime"}
+		if q.Valid() {
+			t.Fatal("managed helper targeted", action)
+		}
+	}
+}

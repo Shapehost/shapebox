@@ -95,6 +95,13 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			return result, err
 		}
 		result.Packages, err = parseAndroidPackages(raw)
+		filtered := result.Packages[:0]
+		for _, name := range result.Packages {
+			if name != androidtext.Package {
+				filtered = append(filtered, name)
+			}
+		}
+		result.Packages = filtered
 		if err != nil {
 			return result, err
 		}
@@ -135,7 +142,7 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		installedPackage := ""
 		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
 			packageName, e := androidops.APKPackage(apk, q.Upload.Descriptor.Size)
-			if packageName == androidtext.Package {
+			if !androidops.TenantPackage(packageName) {
 				return errAndroid
 			}
 			if e != nil {

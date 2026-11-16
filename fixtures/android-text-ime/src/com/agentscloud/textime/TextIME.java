@@ -32,7 +32,11 @@ public final class TextIME extends InputMethodService {
                 // Persist an operation marker before touching input. A lost ACK must
                 // never allow the same operation to inject twice across IME restart.
                 File journal = new File(getFilesDir(), "operations");
-                if (!journal.exists() && !journal.mkdir()) continue;
+                if (!journal.exists()) {
+                    if (!journal.mkdir()) continue;
+                    java.io.FileDescriptor parent = android.system.Os.open(getFilesDir().getAbsolutePath(), android.system.OsConstants.O_RDONLY, 0);
+                    try { android.system.Os.fsync(parent); } finally { android.system.Os.close(parent); }
+                }
                 String[] entries = journal.list();
                 if (entries == null || entries.length >= 4096) continue;
                 File marker = new File(journal, request.operation);

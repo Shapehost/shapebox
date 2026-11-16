@@ -23,7 +23,7 @@ export class AndroidUI {
     this.logs = add("pre", ""); this.logs.setAttribute("aria-label", "Android main log");
     this.logcat = button("Read recent Android log", () => this.submit("logcat"));
     this.uninstall = button("Uninstall selected package and remove its app data", () => this.submit("uninstall", {package: this.packages.value}));
-    this.text = add("input", ""); this.text.type = "text"; this.text.maxLength = 4096; this.text.autocomplete = "off"; this.text.spellcheck = false; this.text.setAttribute("aria-label", "Text for focused Android field");
+    this.text = add("textarea", ""); this.text.maxLength = 4096; this.text.autocomplete = "off"; this.text.spellcheck = false; this.text.setAttribute("aria-label", "Text for focused Android field");
     add("p", "Focus a field in Android, then send up to 4096 UTF-8 bytes of literal text, including Unicode and percent signs. Input is retained privately with the operation.");
     this.sendText = button("Send text to focused Android field", () => this.submitText());
     this.check = button("Check same operation", () => this.recover());

@@ -59,8 +59,9 @@ type Request struct {
 	Package  string   `json:"package,omitempty"`
 }
 
-func ValidPackage(p string) bool { return len(p) <= 255 && pkg.MatchString(p) }
-func ValidText(s string) bool    { return androidtext.ValidText(s) }
+func ValidPackage(p string) bool  { return len(p) <= 255 && pkg.MatchString(p) }
+func TenantPackage(p string) bool { return ValidPackage(p) && p != androidtext.Package }
+func ValidText(s string) bool     { return androidtext.ValidText(s) }
 func (r Request) Valid() bool {
 	if r.Action != "text" && r.Text != "" {
 		return false
@@ -80,7 +81,7 @@ func (r Request) Valid() bool {
 	case "list", "logcat":
 		return r.Upload == nil && r.Package == ""
 	case "launch", "uninstall":
-		return r.Upload == nil && ValidPackage(r.Package) && r.Package != androidtext.Package
+		return r.Upload == nil && TenantPackage(r.Package)
 	case "install":
 		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID
 	default:

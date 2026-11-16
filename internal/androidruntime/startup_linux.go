@@ -218,14 +218,13 @@ func Run(ctx context.Context) (err error) {
 }
 
 func setupTextHelper(ctx context.Context, r localRunner) error {
-	raw, err := r.Run(ctx, "/usr/bin/docker", "inspect", "--type", "container", Container)
-	var containers []container
-	if err != nil || json.Unmarshal(raw, &containers) != nil || len(containers) != 1 {
-		return ErrUnconfirmed
+	id, run, err := textStartupRunner(ctx, r)
+	if err != nil {
+		return err
 	}
-	id := containers[0].ID
+	var raw []byte
 	for {
-		raw, err = r.Run(ctx, "/usr/bin/docker", androidtext.RootArgs(id, "/system/bin/getprop", "sys.boot_completed")...)
+		raw, err = run(ctx, "/usr/bin/docker", androidtext.RootArgs(id, "/system/bin/getprop", "sys.boot_completed")...)
 		if err == nil && strings.TrimSpace(string(raw)) == "1" {
 			break
 		}
@@ -235,5 +234,5 @@ func setupTextHelper(ctx context.Context, r localRunner) error {
 		case <-time.After(time.Second):
 		}
 	}
-	return androidtext.Setup(ctx, r.Run, id)
+	return androidtext.Setup(ctx, run, id)
 }

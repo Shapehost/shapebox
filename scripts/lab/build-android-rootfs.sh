@@ -7,7 +7,7 @@ base_sha=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
 busybox_sha=dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14
 key_sha=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
 docker_version='5:29.9.3-1~ubuntu.24.04~noble'
-text_ime_sha=cde75db7b12f66261c1da076a87831d3284058c12f4818353e50c7c6087196c6
+text_ime_sha=4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de
 containerd_version='2.4.2-3~ubuntu.24.04~noble'
 [[ $(hostname -s) == agents-cloud-m0-01 && $(uname -m) == x86_64 && $EUID == 0 ]] || { echo 'Requires root inside agents-cloud-m0-01 x86_64' >&2; exit 1; }
 if [[ ${1:-} != --worker ]]; then

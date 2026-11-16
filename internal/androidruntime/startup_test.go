@@ -221,3 +221,37 @@ func TestStartupStagesDoNotLeakCommandFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestTextSetupRunnerFencesCurrentIncarnation(t *testing.T) {
+	for _, change := range []string{"pid", "start", "profile", "stopped"} {
+		t.Run(change, func(t *testing.T) {
+			f := &fakeRunner{c: fixedContainer(), exists: true, image: true}
+			f.c.State.Running = true
+			f.c.State.Pid = 100
+			f.c.State.StartedAt = "2026-11-16T01:00:00Z"
+			id, run, e := textStartupRunner(context.Background(), f)
+			if e != nil || id != f.c.ID {
+				t.Fatal(e)
+			}
+			switch change {
+			case "pid":
+				f.c.State.Pid++
+			case "start":
+				f.c.State.StartedAt = "2026-11-16T02:00:00Z"
+			case "profile":
+				f.c.Config.User = "other"
+			case "stopped":
+				f.c.State.Running = false
+			}
+			before := len(f.calls)
+			if _, e = run(context.Background(), "/usr/bin/docker", "exec", "--user", "0", id, "/system/bin/pm", "install"); e == nil {
+				t.Fatal("drift accepted")
+			}
+			for _, call := range f.calls[before:] {
+				if strings.Contains(call, " exec ") {
+					t.Fatal("mutation after drift")
+				}
+			}
+		})
+	}
+}
