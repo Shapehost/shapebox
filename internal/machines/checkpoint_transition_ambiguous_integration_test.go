@@ -68,4 +68,35 @@ func TestTransitionAmbiguousExactExpiredAuthorityRetainsHolds(t *testing.T) {
 	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND compute_released_at IS NULL AND disk_released_at IS NULL AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$2)`, c.MachineID, c.OperationID).Scan(&held); err != nil || !held {
 		t.Fatal("ambiguous observation released physical debt", err)
 	}
+	disposal, _, err := s.requestTransitionAmbiguousDisposal(ctx, "admin", execProject, c.MachineID, "dispose", op.Command.OperationID)
+	if err != nil {
+		t.Fatal("disposal request", err)
+	}
+	dq, _, err := s.prepareTransitionAmbiguousDisposal(ctx, cert, disposal.Command.OperationID, disposal.Command.SHA256())
+	if err != nil {
+		t.Fatal("disposal preparation", err)
+	}
+	dp := hostruntime.TransitionAmbiguousDisposalPreparation{Version: 1, CommandSHA256: disposal.Command.SHA256(), RequestSHA256: dq.SHA256(), SessionID: strings.Repeat("6", 32), InventorySHA256: strings.Repeat("5", 64), PreparedAt: dq.IssuedAt, ExpiresAt: dq.ExpiresAt}
+	de := hostruntime.TransitionAmbiguousDisposalExecution{Command: disposal.Command, Preparation: dp}
+	if _, err = s.authorizeTransitionAmbiguousDisposal(ctx, cert, de); err != nil {
+		t.Fatal("disposal authorize", err)
+	}
+	dr := hostruntime.TransitionAmbiguousDisposalResult{Version: 1, Command: disposal.Command, Preparation: dp, QuarantineSHA256: result.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: disposal.Command.CopyBudgetMiB(), CompletedAt: time.Now().UTC()}
+	if _, _, err = s.completeTransitionAmbiguousDisposal(ctx, cert, dr); err == nil {
+		t.Fatal("missing resource drain accepted")
+	}
+	dr.Drain = hostruntime.TransitionAmbiguousDrain{Version: 1, CommandSHA256: disposal.Command.SHA256(), PreparedSHA256: pin, RetirementSHA256: result.SHA256(), DrainedAt: dr.CompletedAt}
+	if !dr.ValidFor(disposal.Command) {
+		t.Fatal("disposal fixture")
+	}
+	if _, _, err = s.completeTransitionAmbiguousDisposal(ctx, cert, dr); err != nil {
+		t.Fatal("physical disposal", err)
+	}
+	if _, replay, err = s.completeTransitionAmbiguousDisposal(ctx, cert, dr); err != nil || !replay {
+		t.Fatal("physical disposal replay", err)
+	}
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND compute_released_at IS NOT NULL AND disk_released_at IS NULL AND released_at IS NULL) AND (SELECT count(*) FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$2)=1`, c.MachineID, c.OperationID).Scan(&held); err != nil || !held {
+		t.Fatal("ambiguous disposal allocation boundary", err)
+	}
+
 }
