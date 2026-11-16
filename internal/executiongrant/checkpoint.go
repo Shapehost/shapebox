@@ -14,6 +14,9 @@ const CheckpointCleanupScope = "linux_checkpoint_cleanup"
 const CheckpointRecoveryProbeScope = "linux_checkpoint_recovery_probe"
 const CheckpointResumeRefusalProbeScope = "linux_checkpoint_resume_refusal_probe"
 const CheckpointAbortScope = "linux_checkpoint_abort"
+const CheckpointResumeDisposalScope = "linux_checkpoint_resume_disposal"
+const CheckpointResumeDisposalPrepareScope = "linux_checkpoint_resume_disposal_prepare"
+const CheckpointResumeDisposalPrepareMaxLifetime = 10 * time.Minute
 const CheckpointResumeRetirementScope = "linux_checkpoint_resume_retirement"
 const CheckpointResumeRetirementPrepareScope = "linux_checkpoint_resume_retirement_prepare"
 const CheckpointColdRecoveryScope = "linux_checkpoint_cold_recovery"
@@ -24,6 +27,9 @@ const CheckpointMaxLifetime = 30 * time.Second
 const CheckpointResumeRetirementPrepareMaxLifetime = 10 * time.Minute
 
 func checkpointLifetime(scope string) time.Duration {
+	if scope == CheckpointResumeDisposalPrepareScope {
+		return CheckpointResumeDisposalPrepareMaxLifetime
+	}
 	if scope == CheckpointResumeRetirementPrepareScope {
 		return CheckpointResumeRetirementPrepareMaxLifetime
 	}
@@ -31,7 +37,7 @@ func checkpointLifetime(scope string) time.Duration {
 }
 
 func checkpointScope(scope string) bool {
-	return scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
+	return scope == CheckpointResumeDisposalScope || scope == CheckpointResumeDisposalPrepareScope || scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
 }
 
 // SignCheckpoint binds the entire validated immutable command hash. Callers

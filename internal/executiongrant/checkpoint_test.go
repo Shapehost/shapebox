@@ -19,7 +19,7 @@ func TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	h, gen, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
-	scopes := []string{CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope}
+	scopes := []string{CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope}
 	for _, scope := range scopes {
 		g, err := signer.SignCheckpoint(scope, h, "node", gen, op, now, now.Add(checkpointLifetime(scope)))
 		if err != nil {
@@ -59,5 +59,31 @@ func TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry(t *testing.T) {
 	}
 	if _, err = signer.SignCheckpoint(CheckpointDiscoveryScope, h, "node", gen, op, now, now.Add(31*time.Second)); err == nil {
 		t.Fatal("oversized lifetime signed")
+	}
+}
+
+func TestCheckpointDisposalAuthorityWindows(t *testing.T) {
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		scope string
+		limit time.Duration
+	}{
+		{CheckpointResumeDisposalPrepareScope, 10 * time.Minute},
+		{CheckpointResumeDisposalScope, 30 * time.Second},
+	} {
+		for _, delta := range []time.Duration{0, time.Nanosecond} {
+			_, err := signer.SignCheckpoint(tc.scope, strings.Repeat("a", 64), "node", strings.Repeat("b", 64), strings.Repeat("c", 32), now, now.Add(tc.limit+delta))
+			if (err != nil) != (delta > 0) {
+				t.Fatal("wrong disposal authority window", tc.scope, delta, err)
+			}
+		}
 	}
 }
