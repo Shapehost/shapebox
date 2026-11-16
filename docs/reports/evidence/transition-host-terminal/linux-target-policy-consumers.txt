@@ -1,0 +1,12 @@
+=== RUN   TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge
+--- PASS: TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge (1.07s)
+=== RUN   TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution
+    checkpoint_transition_launch_linux_test.go:87: source fence false smoke recovery required
+--- PASS: TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution (0.80s)
+=== RUN   TestTransitionPredecessorDisposalFeedsFullPhysicalCleanup
+--- PASS: TestTransitionPredecessorDisposalFeedsFullPhysicalCleanup (1.44s)
+=== RUN   TestTransitionTerminalRepairRechecksAuthorityBeforeMutation
+--- PASS: TestTransitionTerminalRepairRechecksAuthorityBeforeMutation (0.65s)
+=== RUN   TestTransitionUnacknowledgedExitAndCleanupPreserveActualHistory
+--- PASS: TestTransitionUnacknowledgedExitAndCleanupPreserveActualHistory (1.04s)
+PASS
