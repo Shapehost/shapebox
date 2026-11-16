@@ -134,3 +134,19 @@ change host links, routes, firewall, sysctls or named namespaces. Missing root o
 namespace privileges fail when explicitly opted in; only an omitted opt-in skips.
 Root must run the immutable reviewed binary privately before runtime integration.
 This narrow kernel proof is not full installed microVM or two-cycle acceptance.
+
+
+Actual kernel validation: root verified the immutable LinuxAMD64 test binary
+SHA256 `30601a90f2dcb636af7f233677fa5fb37ad90e70d1e316fda2d6768971c6af68`
+from exact source `04dc4e5cf2461c930130eedcd05a7391ee76542f`, then ran
+`TestRestoreRouteKernelOrdering` in the private lab runner. QGA70466 exited0;
+the test passed in0.03s with no skip, proving actual DOWN-route refusal,
+corrected production helper activation/exact route, closure and committed-route
+lost-reply closure inside an anonymous isolated network namespace. The durable
+local QGA receipt is
+`/Users/cristian/.local/share/agents-cloud-tools/route-kernel-04dc4e5-result.json`;
+the retained lab log is
+`/opt/agents-cloud-lab/route-kernel-04dc4e5/kernel.log`.
+Full mocked Linux lifecycle execution and root final source review remain
+separate pending checks. No fresh microVM run or two-cycle acceptance follows
+from this narrow kernel result.
