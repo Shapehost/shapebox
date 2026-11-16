@@ -44,6 +44,7 @@ func main() {
 }
 func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
+	historicalRecovery := flag.Bool("historical-recovery", false, "restrict API to historical checkpoint recovery and disable scheduled maintenance")
 	fileStreamEnabled := flag.Bool("file-stream-relay", false, "enable bounded authenticated file streaming")
 	previewEnabled := flag.Bool("preview", false, "enable separately isolated private preview gateway")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
@@ -51,6 +52,9 @@ func run() error {
 	flag.Parse()
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
+	}
+	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled, *desktopEnabled, *terminalEnabled); err != nil {
+		return err
 	}
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -166,6 +170,9 @@ func run() error {
 		}
 		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
 	}
+	if *historicalRecovery {
+		handler = historicalRecoveryHandler(handler)
+	}
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
 		server.TLSConfig.ClientCAs = nodeRoots
@@ -209,10 +216,8 @@ func run() error {
 	defer server.Close()
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	cleanupCtx, cancelCleanup := context.WithCancel(stopCtx)
-	cleanupDone := make(chan struct{})
-	go func() { defer close(cleanupDone); maintainExecPrivacy(cleanupCtx, machineStore) }()
-	defer func() { cancelCleanup(); <-cleanupDone }()
+	stopMaintenance := startControlPlaneMaintenance(stopCtx, *historicalRecovery, func(ctx context.Context) { maintainExecPrivacy(ctx, machineStore) })
+	defer stopMaintenance()
 	done := make(chan error, 2)
 	serving := 1
 	if previewServer != nil {
