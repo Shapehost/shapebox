@@ -147,6 +147,11 @@ local QGA receipt is
 `/Users/cristian/.local/share/agents-cloud-tools/route-kernel-04dc4e5-result.json`;
 the retained lab log is
 `/opt/agents-cloud-lab/route-kernel-04dc4e5/kernel.log`.
-Full mocked Linux lifecycle execution and root final source review remain
-separate pending checks. No fresh microVM run or two-cycle acceptance follows
-from this narrow kernel result.
+Root also ran `^(TestRestoreNetwork|TestCheckpointNetwork)` from that same
+immutable binary under `unshare --net`, enabling forwarding only inside the
+anonymous namespace: QGA70535 passed all13 top-level tests (six checkpoint,
+seven restore) without skips. The durable receipt is
+`/Users/cristian/.local/share/agents-cloud-tools/route-mocks-04dc4e5-result.json`;
+`contracts.log` is retained beside `kernel.log` in the lab. Root final source
+review remains separate. No fresh microVM run or two-cycle acceptance follows
+from the kernel and contract results.
