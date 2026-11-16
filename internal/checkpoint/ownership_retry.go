@@ -73,7 +73,7 @@ func (o Ownership) validRetryOwnership(m Manifest) bool {
 	}
 	base := 1 + 2*len(o.RetiredAttempts)
 	if o.Resume == nil {
-		return o.Phase == "resume_retryable" && o.Revision == base && o.Runtime == nil && o.ResumeExit == nil
+		return ((o.Phase == "resume_retryable" && o.Revision == base) || (o.Phase == "retired" && o.Revision == base+1)) && o.Runtime == nil && o.ResumeExit == nil
 	}
 	if !resumeValidAfterRetirements(*o.Resume, m, o.RetiredAttempts) {
 		return false
