@@ -698,7 +698,8 @@ absence, typed retirement ownership, units, and non-secret control-plane baselin
 comparison. Its canonical hash is embedded in both containment/recovery fields
 of the planner-compatible terminal receipt. Collection taking more than300
 seconds refuses; the downstream planner independently enforces its existing
-300-second freshness window.
+300-second freshness window measured from the earliest collection time, not its
+completion. The detail file separately records completion time.
 
 Stage the reviewed collector and its imports (`plan_network741_witness_retirement`,
 `plan_failed_network_witness_retirement`, `network_endpoint_rotation`,

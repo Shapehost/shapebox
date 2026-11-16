@@ -147,7 +147,7 @@ class Observer:
 
 
 def collect(observer,report_raw,launcher_raw,handle_raw,baseline_raw,manifest_raw,clock=time.monotonic):
-    began=clock();q=observer.q;host=observer.host
+    began=clock();started=datetime.now(timezone.utc);q=observer.q;host=observer.host
     require(digest(report_raw)==profile.REPORT_SHA and digest(launcher_raw)==LAUNCHER_SHA and digest(handle_raw)==HANDLE_SHA and digest(baseline_raw)==BASELINE_SHA and digest(manifest_raw)==MANIFEST_SHA)
     report,launcher,handle,baseline,manifest=map(strict,(report_raw,launcher_raw,handle_raw,baseline_raw,manifest_raw))
     require(report['id']==profile.REPORT and report['passed'] is False and report['retained_for_recovery'] is True and report['cleanup_verified'] is False)
@@ -165,8 +165,8 @@ def collect(observer,report_raw,launcher_raw,handle_raw,baseline_raw,manifest_ra
     ownership=observer.ownership(owners);processes=observer.processes(owners);resources=observer.resources(owners);retirement=observer.retirement();units=host.units(masked=True)
     host.target();processes_after=observer.processes(owners);resources_after=observer.resources(owners)
     require(resources_after==resources and observer.ownership(owners)==ownership and observer.cp()==baseline and host.units(masked=True)==units and clock()-began<=300)
-    observed=datetime.now(timezone.utc).isoformat()
-    details=dict(version=1,scope='network741_readonly_terminal_observation',observed_at=observed,vm_uuid=q.VM,boot_id=q.BOOT,report_sha256=profile.REPORT_SHA,launcher_terminal_sha256=LAUNCHER_SHA,launcher_handle_sha256=HANDLE_SHA,launcher_terminal=launcher,launcher_handle=handle,quarantine=quarantine,quarantine_manifest_sha256=MANIFEST_SHA,control_plane_baseline_sha256=BASELINE_SHA,control_plane=cp,ownership_files=ownership,original_ownership=owners,processes_before=processes,processes_after=processes_after,resources=resources,retirement=retirement,units=units,no_runtime_mutation=True)
+    observed=started.isoformat()
+    details=dict(version=1,scope='network741_readonly_terminal_observation',observed_at=observed,completed_at=datetime.now(timezone.utc).isoformat(),vm_uuid=q.VM,boot_id=q.BOOT,report_sha256=profile.REPORT_SHA,launcher_terminal_sha256=LAUNCHER_SHA,launcher_handle_sha256=HANDLE_SHA,launcher_terminal=launcher,launcher_handle=handle,quarantine=quarantine,quarantine_manifest_sha256=MANIFEST_SHA,control_plane_baseline_sha256=BASELINE_SHA,control_plane=cp,ownership_files=ownership,original_ownership=owners,processes_before=processes,processes_after=processes_after,resources=resources,retirement=retirement,units=units,no_runtime_mutation=True)
     observation_sha=digest(json_bytes(details))
     terminal=dict(version=1,scope='failed_network_clients_terminal',report_sha256=profile.REPORT_SHA,run_id=profile.RUN,vm_uuid=q.VM,vm_boot_id=q.BOOT,observed_at=observed,controller_qga_pid=profile.QGA,controller_exited=True,installation_plan_sha256=report['plan_sha256'],retired_runtime_root=q.ROOT,services=[dict(name=name,retired_installation_unbound=True,retired_processes_absent=True) for name in q.UNITS],checkpoints_quarantined_or_absent=True,owners=[dict(operation_id=o['operation_id'],pid=o['launched']['process']['pid'],start_ticks=o['launched']['process']['start_ticks'],exact_vmm_absent=True,owned_cgroup_empty=True,client_contained_in_vmm=True) for o in owners],retained_source_containment=dict(checkpoint_id=profile.CHECKPOINT,manifest_sha256=profile.MANIFEST,mechanism='quarantined_installation',restart_unavailable=True,source_files_preserved=True,holds_preserved=True,observation_sha256=observation_sha),partial_resume=dict(operation_id=profile.RESUME,command_sha256=profile.RESUME_COMMAND,exact_process_lineage_absent=True,owned_cgroup_empty=True,namespace_absent=True,retired_receipt_sha256=retirement['retired_receipt_sha256']),recovery_services_stopped=True,recovery_observation_sha256=observation_sha)
     profile.validate_terminal(report,terminal)
