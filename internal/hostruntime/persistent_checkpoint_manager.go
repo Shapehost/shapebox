@@ -78,13 +78,16 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 		return zero, err
 	}
 	if len(entries) != 0 {
-		graph, err := readCheckpointProjection(ctx, m.p)
+		graph, err := readCheckpointAccountingProjection(ctx, m.p)
 		if err != nil {
 			return zero, err
 		}
-		prior, ok := graph.resumed[c.Source.StartOperationID]
-		if !ok || prior.Command.SHA256() != c.Source.StartCommandSHA256 || prior.Command.Identity.MachineGeneration != c.Source.Generation || prior.Command.Identity.AssignmentID != c.Source.AssignmentID || prior.Command.Identity.AssignmentEpoch != c.Source.AssignmentEpoch {
-			return zero, ErrRecoveryRequired
+		if prior, ok := graph.resumed[c.Source.StartOperationID]; ok {
+			if prior.Command.SHA256() != c.Source.StartCommandSHA256 || prior.Command.Identity.MachineGeneration != c.Source.Generation || prior.Command.Identity.AssignmentID != c.Source.AssignmentID || prior.Command.Identity.AssignmentEpoch != c.Source.AssignmentEpoch {
+				return zero, ErrRecoveryRequired
+			}
+		} else if _, err := transitionSuspendParent(graph, c); err != nil {
+			return zero, err
 		}
 		for _, old := range graph.suspends {
 			if old.Source.StartOperationID == c.Source.StartOperationID {
@@ -124,11 +127,18 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 		}
 		generation, diskOwner = phase.Record.Spec.Generation, phase.Record.Spec.DiskOwnerOperationID
 	}
-	if graph, e := readCheckpointProjection(ctx, m.p); e != nil {
+	if graph, e := readCheckpointAccountingProjection(ctx, m.p); e != nil {
 		return zero, e
 	} else if prior, ok := graph.resumed[s.StartOperationID]; ok {
 		generation = prior.Command.Identity.MachineGeneration
 		diskOwner = prior.Command.Manifest.Source.DiskOwnerOperationID
+	} else if _, ok := graph.transitionResumed[s.StartOperationID]; ok {
+		prior, e := transitionSuspendParent(graph, c)
+		if e != nil {
+			return zero, e
+		}
+		generation = prior.Identity.MachineGeneration
+		diskOwner = prior.Manifest.Source.DiskOwnerOperationID
 	}
 	if s.Generation != generation || s.DiskOwnerOperationID != diskOwner {
 		return zero, ErrProfileConflict
@@ -200,6 +210,20 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 			return zero, ErrRecoveryRequired
 		}
 		if _, err = store.RecordResumeExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
+			return zero, err
+		}
+		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
+			return zero, err
+		}
+	} else if !os.IsNotExist(e) {
+		return zero, e
+	}
+	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".transition-resume-intent.json"), true); e == nil {
+		var prior TransitionResumeCommand
+		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 || prior.Identity.NodeGenerationSHA256 != c.Source.NodeGenerationSHA256 {
+			return zero, ErrRecoveryRequired
+		}
+		if _, err = store.RecordTransitionExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
 			return zero, err
 		}
 		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
@@ -357,4 +381,21 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	}
 	m.active = status
 	return result, nil
+}
+
+// transitionSuspendParent requires the exact running typed receipt and owner.
+// Historical source generation remains in the parent manifest; the successor
+// source is bound to the actual target incarnation that is being suspended.
+func transitionSuspendParent(g checkpointProjection, c SuspendCommand) (TransitionResumeCommand, error) {
+	prior, ok := g.transitionResumed[c.Source.StartOperationID]
+	if !ok || !prior.ValidFor(prior.Command) {
+		return TransitionResumeCommand{}, ErrRecoveryRequired
+	}
+	p := prior.Command
+	s := c.Source
+	owner, ok := g.transitionOwners[p.Manifest.Source.SuspendOperationID]
+	if !ok || owner.Phase != "transition_running" || owner.Runtime == nil || *owner.Runtime != prior.Runtime || owner.Resume != p.ResumeIdentity() || owner.Transition.SHA256() != p.Proof.SHA256() || p.SHA256() != s.StartCommandSHA256 || p.Identity.MachineGeneration != s.Generation || p.Identity.AssignmentID != s.AssignmentID || p.Identity.AssignmentEpoch != s.AssignmentEpoch || p.Identity.NodeGenerationSHA256 != s.NodeGenerationSHA256 || p.Manifest.Source.MachineID != s.MachineID || p.Manifest.Source.ProjectID != s.ProjectID || p.Manifest.Source.NodeID != s.NodeID || p.Manifest.Source.DiskOwnerOperationID != s.DiskOwnerOperationID || p.CurrentCompatibility != c.Compatibility || p.Manifest.Resources != c.Resources {
+		return TransitionResumeCommand{}, ErrRecoveryRequired
+	}
+	return p, nil
 }
