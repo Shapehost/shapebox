@@ -425,6 +425,35 @@ func startCheckpointPersistentSession(ctx context.Context, p Profile, id, comman
 			return nil, ErrRecoveryRequired
 		}
 	}
+	return copyCheckpointPayloadAndBoot(ctx, p, id, commandSHA, m, files, nil)
+}
+
+// The retained descriptors are supplied by the verified preparation session.
+// There is no path reopen or caller-controlled artifact root on this entry.
+func startTransitionCheckpointPinned(ctx context.Context, p Profile, c TransitionResumeCommand, pins *transitionPayloadPins, beforeSpawn func(context.Context) error) (persistentBackend, error) {
+	if !c.Valid() || pins == nil || beforeSpawn == nil || c.ProfileSHA256 != profileHash(p) || c.Manifest.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, c.Manifest) {
+		return nil, ErrInvalid
+	}
+	current, err := CurrentCheckpointCompatibility(ctx, p)
+	if err != nil || current != c.CurrentCompatibility {
+		return nil, ErrRecoveryRequired
+	}
+	if err = checkpointSpace(p, false); err != nil {
+		return nil, err
+	}
+	if err = pins.Revalidate(ctx); err != nil {
+		return nil, err
+	}
+	return copyCheckpointPayloadAndBoot(ctx, p, c.Identity.OperationID, c.SHA256(), c.Manifest, pins.files, beforeSpawn)
+}
+func copyCheckpointPayloadAndBoot(ctx context.Context, p Profile, id, commandSHA string, m checkpoint.Manifest, files [4]*os.File, beforeSpawn func(context.Context) error) (persistentBackend, error) {
+	var e error
+	artifacts := []checkpoint.Artifact{m.Artifacts.Root, m.Artifacts.Data, m.Artifacts.Memory, m.Artifacts.State}
+	for _, file := range files {
+		if file == nil {
+			return nil, ErrRecoveryRequired
+		}
+	}
 	parent := filepath.Join(p.Workspace, "persistent-disks")
 	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
 		return nil, e
@@ -486,7 +515,7 @@ func startCheckpointPersistentSession(ctx context.Context, p Profile, id, comman
 	}
 	// Prepared restore storage is never reused after an uncertain launch. Memory
 	// remains a private independent inode until the restored runtime is deleted.
-	return startPersistentSessionBoot(ctx, p, id, commandSHA, true, &m)
+	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, true, &m, false, beforeSpawn)
 }
 
 // Firecracker chooses creation mode for these two newly created outputs. Pin and
