@@ -113,6 +113,9 @@ func startContainedPreparedPersistentSession(ctx context.Context, p Profile, id,
 	return startPersistentSessionContainedBoot(ctx, p, id, commandSHA, true, nil, true)
 }
 func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool) (result persistentBackend, err error) {
+	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
+}
+func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
@@ -154,6 +157,17 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 	}
 	defer func() {
 		if err != nil {
+			// Once protected preparation may exist, preserve the original
+			// cgroup/network/backing pins for separately authorized terminal
+			// recovery. Only the owned child is stopped and reaped here.
+			if beforeSpawn != nil {
+				_, preparedErr := os.Lstat(filepath.Join(p.Workspace, "persistent-ownership", id+".prepared.json"))
+				if !os.IsNotExist(preparedErr) {
+					err = errors.Join(err, s.stopOwnedProcess())
+					result = s
+					return
+				}
+			}
 			stopErr := s.Stop()
 			err = errors.Join(err, stopErr)
 			if stopErr != nil {
@@ -249,6 +263,17 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 			cgFile.Close()
 			return nil, e
 		}
+	}
+
+	if beforeSpawn != nil {
+		if e = beforeSpawn(ctx); e != nil {
+			cgFile.Close()
+			return nil, e
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
+		return nil, e
 	}
 	e = s.command.Start()
 	cgFile.Close()
@@ -411,10 +436,10 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	}
 	return s.evidence, nil
 }
-func (s *persistentSession) Stop() error {
-	if s.stopped {
-		return nil
-	}
+
+// stopOwnedProcess releases process/client handles only. It never removes the
+// prepared cgroup, namespace, network claim, disk, or ownership journals.
+func (s *persistentSession) stopOwnedProcess() error {
 	if s.done != nil && !s.processExited {
 		s.beginOwnedWait()
 		if !s.observeOwnedExit(0) {
@@ -442,6 +467,16 @@ func (s *persistentSession) Stop() error {
 	}
 	if s.client != nil {
 		s.client.Close()
+	}
+	return nil
+}
+
+func (s *persistentSession) Stop() error {
+	if s.stopped {
+		return nil
+	}
+	if err := s.stopOwnedProcess(); err != nil {
+		return err
 	}
 	if b, e := os.ReadFile(s.cg + "/cgroup.procs"); e == nil && len(strings.TrimSpace(string(b))) != 0 {
 		return ErrRecoveryRequired
