@@ -4,9 +4,11 @@ package hostruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,5 +156,160 @@ func TestResumeDisposalEmptyOriginalInventory(t *testing.T) {
 	result, err := f.DisposeCheckpointResume(context.Background(), execution)
 	if err != nil || !result.ValidFor(c) || result.ReleasedCopyDiskMiB != c.CopyBudgetMiB() {
 		t.Fatal("empty reserved copy", err)
+	}
+}
+
+func TestResumeDisposalThenTerminalSourceCleanup(t *testing.T) {
+	f, c := resumeDisposalFleetFixture(t, false)
+	d, err := f.DisposeCheckpointResume(context.Background(), prepareDisposalFixture(t, f, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := c.Retirement.Command.Resume.Manifest
+	source := manifest.Source
+	m := f.managers[source.DiskOwnerOperationID]
+	// The never-launched attempt has no runtime; only the genuine original
+	// source supplies the runtime cleanup identity.
+	_, prepared := ownershipFixture(t)
+	prepared.OperationID = source.StartOperationID
+	prepared.CommandSHA256 = source.StartCommandSHA256
+	prepared.ProfileSHA256 = source.ProfileSHA256
+	if err = writePersistentPrepared(m.p.Workspace, prepared); err != nil {
+		t.Fatal(err)
+	}
+	capture := filepath.Join(m.p.Workspace, "checkpoint-captures", manifest.CheckpointID)
+	if err = os.MkdirAll(capture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, a := range map[string]checkpoint.Artifact{checkpoint.RootFileName: manifest.Artifacts.Root, checkpoint.DataFileName: manifest.Artifacts.Data, checkpoint.MemoryFileName: manifest.Artifacts.Memory, checkpoint.StateFileName: manifest.Artifacts.State} {
+		file, e := os.OpenFile(filepath.Join(capture, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if e != nil {
+			t.Fatal(e)
+		}
+		e = file.Truncate(a.Bytes)
+		file.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	command := CheckpointCleanupCommand{Version: 2, OperationID: strings.Repeat("c", 32), MachineID: source.MachineID, NodeID: source.NodeID, NodeGenerationSHA256: source.NodeGenerationSHA256, StartOperationID: source.StartOperationID, StartCommandSHA256: source.StartCommandSHA256, DiskOwnerOperationID: source.DiskOwnerOperationID, ProfileSHA256: source.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256()}}, ResumeDisposals: []checkpoint.ResumeRetirementDisposalReference{d.StoreDisposal()}}
+	result, err := m.CleanupCheckpoint(context.Background(), command)
+	if err != nil || !result.ValidFor(command) {
+		t.Fatal("source cleanup", err)
+	}
+	replay, found, err := m.LookupCheckpointCleanup(context.Background(), command)
+	if err != nil || !found || snapshotHash(replay) != snapshotHash(result) {
+		t.Fatal("cleanup replay", err)
+	}
+	graph, err := readCheckpointProjection(context.Background(), m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, complete := checkpointAllDisposalRefs(graph)
+	if !complete || !sameDisposalReferences(refs, command.ResumeDisposals) {
+		t.Fatal("collected history lost disposal proofs")
+	}
+	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, owner, err := store.ReadOwnershipMetadata(context.Background(), manifest.CheckpointID, manifest.SHA256())
+	if err != nil || owner.Resume != nil || owner.ResumeExit != nil || owner.Phase != "retired" {
+		t.Fatal("invented never-launched runtime exit", err)
+	}
+	receipt, found, err := store.ReadCollectionMetadata(context.Background(), manifest.CheckpointID, manifest.SHA256())
+	if err != nil || !found || receipt.Version != 2 || !sameDisposalReferences(receipt.ResumeDisposals, command.ResumeDisposals) {
+		t.Fatal("typed collection receipt", err)
+	}
+}
+
+type resumeDisposalChildInput struct {
+	Directory string
+	Base      Profile
+	Manager   Profile
+	Command   CheckpointResumeDisposalCommand
+	Policy    CheckpointResumeRetirementPolicy
+	Boundary  string
+}
+
+func TestResumeDisposalCrashChild(t *testing.T) {
+	path := os.Getenv("AGENTS_RESUME_DISPOSAL_CHILD")
+	if path == "" {
+		t.Skip("subprocess-only crash child")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in resumeDisposalChildInput
+	if err = json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	owner := in.Command.Retirement.Command.Resume.Manifest.Source.DiskOwnerOperationID
+	f := &PersistentFleet{ctx: context.Background(), p: in.Base, dir: in.Directory, limits: FleetLimits{UIDBase: 61001, GIDBase: 61001}, managers: map[string]*PersistentManager{owner: {ctx: context.Background(), p: in.Manager}}}
+	if err = f.ConfigureCheckpointResumeRetirementPolicy(in.Policy); err != nil {
+		t.Fatal(err)
+	}
+	execution := prepareDisposalFixture(t, f, in.Command)
+	_, err = f.disposeCheckpointResume(context.Background(), execution, func(point string) error {
+		if point == in.Boundary {
+			os.Exit(93)
+		}
+		return nil
+	})
+	t.Fatalf("crash boundary not reached: %v", err)
+}
+func TestResumeDisposalSubprocessCrashReplay(t *testing.T) {
+	for _, boundary := range []string{"intent_published", "after_unlink_partial-memory.bin", "after_unlink_.", "objects_absent", "receipt_published"} {
+		t.Run(boundary, func(t *testing.T) {
+			f, c := resumeDisposalFleetFixture(t, false)
+			owner := c.Retirement.Command.Resume.Manifest.Source.DiskOwnerOperationID
+			m := f.managers[owner]
+			if m.lock != nil {
+				m.lock.Close()
+				m.lock = nil
+			}
+			in := resumeDisposalChildInput{Directory: f.dir, Base: f.p, Manager: m.p, Command: c, Policy: *f.resumeRetirementPolicy, Boundary: boundary}
+			raw, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(filepath.Dir(in.Policy.HistoricalHelperPath), "crash-input.json")
+			if err = os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, binary, "-test.run=^TestResumeDisposalCrashChild$", "-test.v")
+			child.Env = append(os.Environ(), "AGENTS_RESUME_DISPOSAL_CHILD="+path)
+			output, err := child.CombinedOutput()
+			var status *exec.ExitError
+			if !errors.As(err, &status) || status.ExitCode() != 93 {
+				t.Fatalf("child failed before crash boundary: %v %s", err, output)
+			}
+			result, found, err := f.LookupCheckpointResumeDisposal(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !found {
+				execution := prepareDisposalFixture(t, f, c)
+				result, err = f.DisposeCheckpointResume(context.Background(), execution)
+				if err != nil {
+					t.Fatal("crash repair", err)
+				}
+			}
+			if !result.ValidFor(c) {
+				t.Fatal("invalid recovered receipt")
+			}
+			replay, found, err := f.LookupCheckpointResumeDisposal(context.Background(), c)
+			if err != nil || !found || replay.SHA256() != result.SHA256() {
+				t.Fatal("receipt not durable", err)
+			}
+		})
 	}
 }
