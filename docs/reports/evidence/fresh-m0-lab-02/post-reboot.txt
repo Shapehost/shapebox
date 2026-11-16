@@ -1,0 +1,36 @@
+{
+  "boot_status_code": "enabled-by-generator",
+  "datasource": "nocloud",
+  "detail": "DataSourceNoCloud [seed=/dev/sr0]",
+  "errors": [],
+  "extended_status": "done",
+  "init": {
+    "errors": [],
+    "finished": 5.84,
+    "recoverable_errors": {},
+    "start": 5.73
+  },
+  "init-local": {
+    "errors": [],
+    "finished": 3.83,
+    "recoverable_errors": {},
+    "start": 3.77
+  },
+  "last_update": "Thu, 01 Jan 1970 00:00:06 +0000",
+  "modules-config": {
+    "errors": [],
+    "finished": 6.13,
+    "recoverable_errors": {},
+    "start": 6.11
+  },
+  "modules-final": {
+    "errors": [],
+    "finished": 6.42,
+    "recoverable_errors": {},
+    "start": 6.39
+  },
+  "recoverable_errors": {},
+  "stage": null,
+  "status": "done"
+}
+{"host": "agents-cloud-m0-02", "boot_id": "123d124c-5f90-4a2d-929c-c228b9716ad2", "kernel": "6.8.0-147-generic", "kvm_api": 12, "create_vm": true, "cloud_instance_id": "cb9d447f-5fc1-4e42-9358-4db0d7925d83", "storage_persisted": true, "storage_bytes_available": 101005803520, "fixed_installation_absent": true, "cgroup_type": "cgroup2fs"}

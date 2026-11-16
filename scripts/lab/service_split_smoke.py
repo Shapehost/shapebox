@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Disposable real-process TLS enrollment test, only in agents-cloud-m0-01."""
+from lab_identity import require_lab
 import argparse
 import hashlib
 import http.cookiejar
@@ -479,7 +480,7 @@ def main():
     persistent_runtime_safe=True
     persistent_helper_config=None
     persistent_helper_original=None
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     if options.managed_checkpoint:
         if options.idle_wake:
             from idle_wake_fixture import preflight_storage

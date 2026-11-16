@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Serial checkpoint qualification with retained receipts and fail-fast cleanup checks."""
+from lab_identity import require_lab
 import argparse
 import fcntl
 import json
@@ -61,8 +62,7 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.cycles <= 100:
         parser.error('--cycles must be 1..100')
-    if os.geteuid() != 0 or socket.gethostname() != 'agents-cloud-m0-01':
-        raise RuntimeError('Only root on isolated M0 lab VM is allowed')
+    require_lab()
     lock = open(BASE / 'checkpoint-cycles.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     def interrupted(signum, frame):

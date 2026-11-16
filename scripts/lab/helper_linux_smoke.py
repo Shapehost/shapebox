@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate the Go helper-owned jailed lifecycle only in the isolated M0 VM."""
+from lab_identity import require_lab
 import hashlib,json,os,secrets,shutil,socket,subprocess,time
 from pathlib import Path
 from local_helper_smoke import drop,require
@@ -11,7 +12,7 @@ GUEST=Path('/opt/agents-cloud-lab/local-helper-bin/guest-agent')
 def digest(p):
     with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 def main():
-    require(os.geteuid()==0 and socket.gethostname()=='agents-cloud-m0-01','Wrong lab target')
+    require_lab()
     require(shutil.disk_usage(BASE).free>4*1024**3,'Insufficient lab space')
     require(digest('/usr/bin/busybox')==BUSYBOX_SHA,'BusyBox pin mismatch')
     ident='helper-linux-'+secrets.token_hex(6)

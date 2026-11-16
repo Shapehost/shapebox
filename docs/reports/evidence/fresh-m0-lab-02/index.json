@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "scope": "fresh isolated outer lab prerequisites only",
+  "inner_microvm_boot_verified": false,
+  "network_checkpoint_acceptance": false,
+  "files": {
+    "data-filesystem.txt": "15a25a4454793b45d492da4618d48e7f2556c364cae9cce331f4f7a31358acad",
+    "firecracker.json": "e739e3574c83bd3bb8eb7ad9eeb6c47a7c414cde722b4b453d853cc83bbb9e93",
+    "image-verification.json": "d970e1c81884b1ddd5d2330ad12d3fe3a6363741154691ba88cc1442e1335582",
+    "initial-guest.txt": "5e08da1c9a2d11d46db70d4ea0cdb643a5b5d1df1671181ad734f52f74ebc7c8",
+    "installation-preflight.json": "e7ecc190d2c36fc6a9390133248fe8845583aca9f4da6b89ecde6df3d101323b",
+    "parent-comparison.json": "a396c90a74797503f1a5f977f07c235ee1cd94f9fc40167710ff5ae8a99e272c",
+    "post-reboot.txt": "4790f7257fcf44d51fe44c2ab58cd597b120291d00f57a60977ba4b63a5306b3"
+  }
+}
