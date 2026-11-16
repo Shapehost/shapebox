@@ -17,12 +17,17 @@ def require(value):
 def terminal_client(report_raw, acceptance):
     require(type(report_raw) is bytes and 0 < len(report_raw) <= 32 << 20)
     require(acceptance.get('completed') is True and acceptance.get('report_sha256') == hashlib.sha256(report_raw).hexdigest())
+    return typed_cleanup(report_raw, report_id=acceptance["report_id"], count=acceptance["requested_cycles"], observed_cycles=acceptance["observed_cycles"])
+
+
+def typed_cleanup(report_raw, *, report_id, count, observed_cycles):
+    """Validate guest cleanup only. This does not establish external acceptance."""
+    require(type(report_raw) is bytes and 0 < len(report_raw) <= 32 << 20)
     report = json.loads(report_raw)
-    require(report.get('passed') is True and report.get('cleanup_verified') is True and report.get('id') == acceptance.get('report_id'))
+    require(report.get('passed') is True and report.get('cleanup_verified') is True and report.get('id') == report_id)
     product = report['linux_product_candidate']
     managed, network = product['managed_checkpoint'], product['checkpoint_network']
-    count = acceptance['requested_cycles']
-    require(type(count) is int and count in (2, 100) and acceptance['observed_cycles'] == count)
+    require(type(count) is int and count in (2, 100) and observed_cycles == count)
     require(all(managed.get(k) is True for k in ('completed', 'source_and_successor_exited', 'artifacts_removed', 'reservations_released')))
     require(managed.get('stage') == 'complete' and network.get('completed') is True and network.get('same_ram_network_process') is True)
     require(len(managed['cycles']) == len(network['cycles']) == count)
@@ -47,7 +52,7 @@ def terminal_client(report_raw, acceptance):
     require(command['node_id'] == machine['node_id'] and command['node_generation_sha256'] == machine['node_generation_sha256'])
     require(any(pin['checkpoint_id'] == current['checkpoint_id'] for pin in command['checkpoints']))
     return dict(version=1, scope='network_client_terminated_with_owned_vmm', run_id=run,
-                report_id=report['id'], report_sha256=acceptance['report_sha256'], requested_cycles=count,
+                report_id=report['id'], report_sha256=hashlib.sha256(report_raw).hexdigest(), requested_cycles=count,
                 termination_basis='exact_final_vmm_exit_and_completed_typed_checkpoint_cleanup',
                 runtime=runtime, client={k:client[k] for k in ('pid','start_ticks','boot_id','process_started_at')},
                 last_acknowledged_sequence=client['sequence'], cleanup_operation_id=command['operation_id'])

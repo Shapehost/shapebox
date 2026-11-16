@@ -28,7 +28,7 @@ def prepare(prior,controller,baseline_path,output,*,failed_archive=None,deployme
         terminal_raw=read_file(controller/'terminal-client.json',65536,uid)
         if digest(terminal_raw)!=acceptance['terminal_client_sha256'] or strict(terminal_raw)!=terminal:raise ValueError('Terminal receipt differs')
     baseline=strict(read_file(baseline_path,65536,uid))
-    if old.get('scope')=='fresh_after_failed_witness_archive':
+    if old.get('scope') in ('fresh_after_failed_witness_archive','fresh_after_unaccepted_external_witness_archive'):
         from completed_rotation_fresh_adapter import adapt
         old=adapt(prior,old,unit,failed_archive,deployment_source_manifest,deployment_verification,baseline,terminal,profile=failed_witness_profile,reviewed_source_commit=reviewed_source_commit)
     elif failed_witness_profile!="e604" or reviewed_source_commit is not None or any(v is not None for v in (failed_archive,deployment_source_manifest,deployment_verification)):
@@ -59,7 +59,7 @@ def prepare(prior,controller,baseline_path,output,*,failed_archive=None,deployme
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--prior-package',type=Path,required=True);p.add_argument('--controller-directory',type=Path,required=True);p.add_argument('--deployment-baseline',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--failed-archive',type=Path);p.add_argument('--deployment-source-manifest',type=Path);p.add_argument('--deployment-verification',type=Path);p.add_argument("--failed-witness-profile",choices=("e604","741"),default="e604");p.add_argument("--reviewed-source-commit");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--prior-package',type=Path,required=True);p.add_argument('--controller-directory',type=Path,required=True);p.add_argument('--deployment-baseline',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--failed-archive',type=Path);p.add_argument('--deployment-source-manifest',type=Path);p.add_argument('--deployment-verification',type=Path);p.add_argument("--failed-witness-profile",choices=("e604","741","cdc7"),default="e604");p.add_argument("--reviewed-source-commit");a=p.parse_args()
     if not all(path.is_absolute() for path in (a.prior_package,a.controller_directory,a.deployment_baseline,a.output)):raise ValueError('Absolute protected paths required')
     print(__import__('json').dumps(prepare(a.prior_package,a.controller_directory,a.deployment_baseline,a.output,failed_archive=a.failed_archive,deployment_source_manifest=a.deployment_source_manifest,deployment_verification=a.deployment_verification,failed_witness_profile=a.failed_witness_profile,reviewed_source_commit=a.reviewed_source_commit)))
 if __name__=='__main__':main()

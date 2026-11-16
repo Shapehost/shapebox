@@ -1,0 +1,119 @@
+# Retire a cleaned-up but externally unaccepted witness
+
+This source path is pinned only to cdc7 and report `service-split-29de5b6cc6e2`.
+The guest two-cycle report passed and verified cleanup. The original external
+controller failed clock validation. Those original bytes and outcomes remain
+unchanged. Archival never retroactively grants acceptance.
+
+`plan_network_cdc7_retirement.py` uses scope
+`unaccepted_external_witness_retirement`, explicitly recording
+`guest_report_passed:true`, `cleanup_verified:true`, and
+`external_acceptance_completed:false`. It does not use the old failed-guest
+profiles or manufacture an acceptance document. The shared typed cleanup
+validator checks the same final VMM/delete/checkpoint bindings; the existing
+completed-rotation wrapper still separately requires actual acceptance.
+
+## Source delivery and original artifacts
+
+Review and pin the exact source revision and SHA256 inventory before delivery.
+Required modules are `plan_network_cdc7_retirement.py`,
+`network_cdc7_retirement_pins.json`, `collect_network_cdc7_terminal.py`,
+`collect_network741_terminal.py`, `retire_unaccepted_network_witness.py`,
+`plan_network741_witness_retirement.py`,
+`plan_failed_network_witness_retirement.py`, `checkpoint_network_terminal.py`,
+`activate_fresh_failed_witness.py`, `archive_failed_network_witness.py`,
+`network_endpoint_rotation.py`, and `network_endpoint_transition.py`.
+Use a new protected root-owned delivery directory and retain its inventory.
+No new endpoint binary is needed. Original runtime bundle remains unchanged.
+
+Copy the exact ten artifacts named in `network_cdc7_retirement_pins.json` into a
+new root-owned0700 directory, with regular single-link0400/0600 files. Names are
+`report.json`, `gate.json`, `failure.json`, `launcher-terminal.json`,
+`launcher-handle.json`, `clocks-before.json`, `clocks-after.json`,
+`run-stdout.log`, `run-stderr.log`, and `witness-samples.jsonl`.
+The collector rejects missing/extra files (including any acceptance artifact),
+symlinks, altered hashes or ambiguous original outcomes. Copy only; preserve
+original operator/controller directories. Launcher terminal exit0 is retained
+historical evidence bound to its exact VM handle, not a newly invented QGA exit.
+
+## Fresh read-only guest observation
+
+On the exact original lab02 boot, run the reviewed collector as root:
+
+```sh
+python3 /ABS/REVIEWED/collect_network_cdc7_terminal.py \
+  --artifacts /ABS/ORIGINAL-ARTIFACT-COPIES \
+  --output /ABS/NEW-terminal.json \
+  --observation-output /ABS/NEW-observation.json
+```
+
+It requires exact hostname/SMBIOS UUID and boot, QGA10164 PID absence, every
+original and resumed VMM/helper lineage absent, no relevant runtime/service UID
+or versioned executable, absent owned cgroups/netns, absent service61002 account
+and fixed installation/work paths, and both units not-found/inactive/PID0.
+It writes only exclusive evidence files. It does not query SQL, stop services,
+reboot, change metadata or touch retained lab01. It refuses changed boots even
+if the old QGA handle has been forgotten. Keep both output files and hashes.
+
+## Endpoint observation, review and archival
+
+Independently verify the exact endpoint machine, current cdc7 service PID/start
+ticks, reviewed unit/binary, HMAC-authenticated journal and owner.lock binding.
+Supply the existing endpoint observation schema with scope
+`unaccepted_endpoint_readonly_observation`. Sequence must be at least1265,
+never the earlier guest sample1091. Use fresh observations (existing five-minute
+freshness policy); current live state must equal that exact supplied journal and
+sequence before and after service stop. Never print or export credential contents.
+
+Prepare the plan locally with protected report/terminal/endpoint files:
+
+```sh
+python3 /ABS/REVIEWED/plan_network_cdc7_retirement.py \
+  --report /ABS/report.json --terminal-evidence /ABS/terminal.json \
+  --endpoint-observation /ABS/endpoint.json --output /ABS/new-plan.json
+```
+
+The plan does not authorize mutation. After source and concrete evidence review,
+the root operator can invoke the reviewed endpoint driver:
+
+```sh
+python3 /ABS/REVIEWED/retire_unaccepted_network_witness.py archive \
+  --report /ABS/report.json --terminal-evidence /ABS/terminal.json \
+  --endpoint-observation /ABS/endpoint.json --expected-machine-id EXACT_MACHINE_ID
+```
+
+The driver reuses the existing transition lock, exact service stop, authenticated
+journal lock, same-filesystem rename, key preservation and fsynced phase mechanics.
+It verifies the preserved e604→741→cdc7 historical deployment chain, without
+claiming fresh741 containment. It writes under `unaccepted-cdc7...`, stores
+`guest-report.json`, and retains distinct outcome fields in archive/active phases.
+Interrupted actions are not retried or rolled back automatically.
+
+## Separate preparation, activation and later completed rotation
+
+Refresh the same-boot collector and review the new terminal evidence before each
+stage. `prepare` takes `--terminal-evidence` and `--expected-machine-id`; it creates
+a new random identity/key only after archive verification. Review its exact new
+unit and run ID, then call `activate` with the same arguments plus
+`--expected-new-run-id` and `--expected-new-unit-sha256`. Activation starts once,
+requires authenticated sequence0, and preserves the original unaccepted outcome.
+
+A later successful run can use `prepare_network_endpoint_rotation.py` with
+`--failed-witness-profile cdc7`, `--reviewed-source-commit`, archive/source/activation
+verification inputs and its own completed controller directory. The adapter
+requires the new run's actual acceptance before generating a further identity;
+it does not convert cdc7 into a completed run. Its source manifest contains all
+`SOURCE_PINS` names plus the741 profile/collector, cdc7 profile/collector/driver and pins JSON, hashing the
+reviewed current bytes. No live collection, archive or rotation is credited by
+source tests.
+
+## Source validation
+
+`PYTHONPATH=scripts/lab python3 -m unittest test_network_cdc7_retirement test_plan_failed_network_witness_retirement test_archive_failed_network_witness test_activate_fresh_failed_witness test_network741_witness_profile test_completed_rotation_fresh_adapter test_network_endpoint_rotation -q`
+ran69 tests successfully, with four existing Linux-only cases skipped on macOS.
+Nine focused cdc7 tests cover original artifact ambiguity, each absent-resource
+requirement, stale/foreign observation, sequence1264 rejection, typed cleanup,
+scoped archive/activation and subsequent actual acceptance requirements. Python
+compilation and `git diff --check` passed. The shared cleanup validator also passed
+against the actual original pinned cdc7 report locally; this is a read of retained
+bytes, not a fresh host observation or external acceptance.

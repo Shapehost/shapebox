@@ -163,6 +163,12 @@ class FailedArchiveHost(RotationHost):
                 else: check(type(phase) is dict and phase.get('phase') in ('active','rolled_back'))
         check(not needs_history or history)
 
+    def transition_name(self): return "failed-"+self.planner.RUN
+
+    def outcome(self): return dict(original_run_passed=False)
+
+    def report_name(self): return "failed-report.json"
+
     def archive(self,p,report_raw,terminal_raw,endpoint_raw):
         # Re-evaluate freshness immediately before touching the service. The
         # receipts are operator assertions: this endpoint cannot observe lab KVM.
@@ -177,7 +183,7 @@ class FailedArchiveHost(RotationHost):
         parent=self.service_parent()
         state=self.authenticated_state(self.path(STATE),key)
         check(state['journal_sha256']==endpoint['journal_sha256'] and state['sequence']==endpoint['sequence'])
-        transition=self.path(TRANSITIONS)/('failed-'+self.planner.RUN)
+        transition=self.path(TRANSITIONS)/self.transition_name()
         check(not os.path.lexists(transition))
         self.no_pending_transition(transition.parent)
         preflight_root_directory(transition.parent,0o700)
@@ -185,7 +191,7 @@ class FailedArchiveHost(RotationHost):
         check(transition.parent.stat().st_dev==self.path(STATE).stat().st_dev)
         transition.mkdir(mode=0o700);sync_directory(transition.parent)
         baseline=dict(state=state,runtime=runtime,machine_id=endpoint['machine_id'],original_service_parent=parent)
-        for name,raw in (('plan.json',json_bytes(p)),('baseline.json',json_bytes(baseline)),('old.service',unit),('failed-report.json',report_raw),('terminal.json',terminal_raw),('endpoint.json',endpoint_raw)):
+        for name,raw in (('plan.json',json_bytes(p)),('baseline.json',json_bytes(baseline)),('old.service',unit),(self.report_name(),report_raw),('terminal.json',terminal_raw),('endpoint.json',endpoint_raw)):
             write_new(transition/name,raw)
         self.phase(transition,dict(phase='prepared',old_run_id=self.planner.RUN))
         self.control('stop')
@@ -216,7 +222,7 @@ class FailedArchiveHost(RotationHost):
             # This phase is the durable authorization boundary for a future,
             # separately reviewed fresh-identity preparation operation.
             receipt=dict(version=1,phase='archived',old_run_id=self.planner.RUN,
-                original_run_passed=False,report_sha256=self.planner.REPORT_SHA,
+                **self.outcome(),report_sha256=self.planner.REPORT_SHA,
                 terminal_evidence_sha256=digest(terminal_raw),endpoint_evidence_sha256=digest(endpoint_raw),
                 journal_sha256=state['journal_sha256'],sequence=state['sequence'],
                 archive_identity_preserved=True,original_credential_preserved=True,
