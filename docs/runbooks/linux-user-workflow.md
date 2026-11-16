@@ -234,3 +234,147 @@ by root and the implementing agent without blocking code findings. The review
 identified the independent-member provisioning gap above as an acceptance/scope
 boundary, not permission to seed identities. The concrete root-owned next run is
 specified in [the installed API acceptance plan](../reports/m1-linux-onboarding-acceptance-plan.md).
+
+## Executable persistent-user acceptance
+
+`scripts/lab/persistent_user_workflow.py` now executes the combined normal-user
+sequence against an **already installed and qualified** environment. This is a
+source-delivered runner, not an installed acceptance result. It neither provisions
+users nor installs/restarts/revokes services. First provision three distinct local
+users through [normal project membership APIs](project-membership.md): a `operator`
+and `viewer` in the selected project, and a non-administrator in another project
+with no access to the selected project. Log in each through `vmctl user login`
+using separate private state directories. Bootstrap administrators and project
+owners are deliberately refused for this acceptance path; exact operator/viewer
+roles and current session identities are checked through the server.
+
+Supply an owner-only mode0600 JSON configuration, with all paths absolute and
+without symlink components. The three state directories must be mode0700 and their
+`session.json` files mode0600. The CA copy is also required to be mode0600. Pin the
+reviewed `vmctl` and browser-executor contents by SHA256; both executables must be
+root/operator owned and not writable by group/others. Replace every placeholder:
+
+```json
+{
+  "version": 1,
+  "origin": "https://agents.example.test",
+  "ca_file": "/ABSOLUTE/PRIVATE/server-ca.pem",
+  "vmctl": "/ABSOLUTE/VERIFIED/vmctl",
+  "vmctl_sha256": "REVIEWED_SHA256",
+  "browser_executor": "/ABSOLUTE/VERIFIED/browser-workflow-executor",
+  "browser_executor_sha256": "REVIEWED_SHA256",
+  "profiles": {
+    "operator": {"state_dir": "/ABSOLUTE/PRIVATE/operator", "user_id": "ACTUAL_USER_ID"},
+    "viewer": {"state_dir": "/ABSOLUTE/PRIVATE/viewer", "user_id": "ACTUAL_USER_ID"},
+    "foreign": {"state_dir": "/ABSOLUTE/PRIVATE/foreign", "user_id": "ACTUAL_USER_ID"}
+  },
+  "project_id": "ACTUAL_PROJECT_ID",
+  "foreign_project_id": "ACTUAL_OTHER_PROJECT_ID",
+  "template_id": "ACTUAL_DESKTOP_TEMPLATE_ID",
+  "package": "hello",
+  "package_version": "EXACT_AVAILABLE_VERSION",
+  "deadline_seconds": 3600
+}
+```
+
+The desktop template must have working product terminal, file and desktop
+transports, writable `/data`, Debian package tooling, and the requested exact
+package version available through its configured trusted apt sources. The package
+must initially be absent. The runner uses the normal guest-exec 30-second limit
+for installation; it does not weaken that product limit. A slow/failed install
+retains the machine and records failure. This runner does not update apt sources,
+seed SQL, alter reservations, or claim arbitrary software-install duration support.
+
+```sh
+python3 scripts/lab/persistent_user_workflow.py \
+  --config /ABSOLUTE/PRIVATE/workflow.json \
+  --work-dir /ABSOLUTE/PRIVATE/new-workflow-run
+```
+
+The output directory must not exist. The runner creates a private, locked run,
+checks current non-admin identities and project roles, discovers the available
+template, and creates exactly one fresh machine. It records the stable create
+request before dispatch so a lost response is an explicit uncertain outcome,
+not an excuse to create another machine. It installs the initially absent exact
+package, checks its version, writes a unique `/data` marker and round-trips a
+64KiB file with released download state and independent SHA256. It then requires
+browser proof, stops and cold-starts through ordinary APIs, verifies changed
+incarnation/boot identity, rechecks package/data/file persistence, and requires
+cold browser proof. Foreign project inventory denial must be a real authorization
+response; network failure is not credited as isolation.
+
+Only after these stages pass does it delete the exact newly admitted machine,
+wait for the delete operation and observed Deleted state, require browser stream
+closure/attach refusal, and revalidate the persistent operator session. The report
+labels cleanup as normal API deletion; it does not independently inspect host
+resources or prove the full M2 zero-leak gate. It never sweeps project inventory,
+deletes existing machines, closes the supplied accounts, or tears down the
+installation. Unrelated concurrent project activity is not mutated.
+
+Failures retain the private result and CLI request journals, with the failed
+stage and exception category. There is **no automatic failure deletion or rerun**.
+A lost create may have admitted a machine even without a returned machine ID;
+inspect its saved create request and existing CLI journal before recovery. The
+result distinguishes an observed deletion followed by missing browser proof from
+a machine that may still remain. Source tests do not grant runtime acceptance.
+
+### Required browser executor contract
+
+There is no bundled browser driver that silently stands in for real browser
+acceptance. A reviewed executable must be supplied explicitly. Missing executor,
+changed executable hash, a nonzero exit, timeout, missing receipt, stale binding,
+missing/extra check, or any value other than literal `true` fails acceptance.
+The runner retains a preflight-failure result without starting remote actions
+when the executor is unavailable.
+
+For each `initial`, `cold_restart`, and `deleted` phase it calls:
+
+```text
+browser-workflow-executor --request /ABSOLUTE/PRIVATE/RUN/PHASE-browser-request.json
+```
+
+The protected request contains the actual origin/CA, three profile paths and
+expected user IDs, project/foreign-project/machine/generation, phase, fresh receipt
+nonce, exact package/version, unique marker/data path, uploaded file name/size/hash,
+required check names and receipt output path. It contains no copied password,
+cookie or CSRF token. Profiles themselves are credential-bearing; the explicitly
+trusted executor must protect them and must not export their contents to logs.
+
+The executor must drive the real authenticated product UI, validate the exact
+profile identities, and observe each requested behavior. Initial/cold checks
+reuse `desktop_fixture.browser_checks`: desktop/control rendering, gateway viewer
+input refusal, renewal beyond40 seconds, Firefox launch, clean console,
+disconnect/reconnect and desktop-session revocation closure (not revocation of
+the supplied CLI login), with stale-generation closure for
+cold restart. Additional required checks cover authenticated terminal access,
+actual browser upload/download with hash verification, package-version and marker
+visibility, foreign-project attach refusal and attempted reuse of a real session
+ticket across projects. The file input binds the CLI-created persisted payload;
+the executor must verify it in the browser as well as perform its own browser
+upload/download round trip. It must preserve enough private browser state between
+phases to exercise the actual prior connection/ticket, not replace it with a
+synthetic denial. The final phase requires owned streams closed, deleted-machine
+attach refused and executor-owned browser sessions closed. No existing user
+browser/session may be adopted for destructive cleanup.
+
+Write exactly the following owner-private receipt shape to the requested path:
+
+```json
+{
+  "project_id": "EXACT_REQUEST_VALUE",
+  "machine_id": "EXACT_REQUEST_VALUE",
+  "generation": 1,
+  "phase": "EXACT_REQUEST_VALUE",
+  "receipt_id": "EXACT_REQUEST_VALUE",
+  "checks": {"EVERY_EXACT_REQUIRED_CHECK_NAME": true}
+}
+```
+
+The receipt uses the existing strict `file_stream_browser_fixture.validate_receipt`
+validator. It is an attestation from the explicitly trusted executor, not
+independent cryptographic proof of browser actions; review and retain the actual
+executor's browser evidence separately. Executor child-process groups are bounded
+by the runner's deadline and killed only by their newly created group identity on
+failure/timeout. The executor remains responsible for external browser sessions
+and must handle cancellation without touching unrelated sessions. No actual
+browser executor or installed combined-flow acceptance is credited by this change.
