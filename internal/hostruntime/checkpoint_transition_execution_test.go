@@ -1,0 +1,62 @@
+package hostruntime
+
+import (
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"strings"
+	"testing"
+	"time"
+)
+
+func transitionExecutionFixture(t *testing.T) TransitionResumeCommand {
+	t.Helper()
+	policy, evidence := transitionFixture()
+	_, manifest, resume := checkpointCommandFixture()
+	manifest.Compatibility = evidence.Source.Compatibility
+	manifest.Source.NodeGenerationSHA256 = evidence.SourceNodeGenerationSHA256
+	manifest.Source.NodeID = evidence.NodeID
+	resume.Manifest = manifest
+	resume.ManifestSHA256 = manifest.SHA256()
+	resume.CurrentCompatibility = manifest.Compatibility
+	resume.Identity.NodeGenerationSHA256 = manifest.Source.NodeGenerationSHA256
+	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(manifest.Source.StartOperationID, manifest.Source.StartCommandSHA256, manifest.Compatibility.HostBootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: manifest.CreatedAt.Add(time.Second)}
+	retired, result := retirementFixture(resume, exit)
+	prior, err := retired.ExpectedOwnership.WithUnlaunchedRetirement(manifest, result.StoreRetirement())
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence.CheckpointID = manifest.CheckpointID
+	evidence.ManifestSHA256 = manifest.SHA256()
+	evidence.ExpectedOwnershipSHA256 = checkpoint.OwnershipSHA256(prior)
+	identity := resume.Identity
+	identity.OperationID = strings.Repeat("5", 32)
+	identity.AssignmentID = strings.Repeat("6", 32)
+	identity.MachineGeneration++
+	identity.NodeGenerationSHA256 = evidence.TargetNodeGenerationSHA256
+	identity.PreviousRetirementSHA256 = result.StoreRetirement().SHA256()
+	proof := checkpoint.ResumeTransitionProof{Version: 1, TransitionID: strings.Repeat("9", 32), ManifestSHA256: manifest.SHA256(), PriorOwnershipSHA256: checkpoint.OwnershipSHA256(prior), PriorRevision: prior.Revision, SourceNodeGenerationSHA256: evidence.SourceNodeGenerationSHA256, TargetNodeGenerationSHA256: evidence.TargetNodeGenerationSHA256, PolicySHA256: policy.SHA256(), EvidenceSHA256: evidence.SHA256(), OperationID: identity.OperationID, AssignmentID: identity.AssignmentID, AssignmentEpoch: identity.AssignmentEpoch, MachineGeneration: identity.MachineGeneration}
+	c := TransitionResumeCommand{Version: 1, PreparationID: strings.Repeat("0", 32), ProfileSHA256: manifest.Source.ProfileSHA256, Manifest: manifest, ManifestSHA256: manifest.SHA256(), Identity: identity, PriorOwnership: prior, Proof: proof, Policy: policy, Evidence: evidence, CurrentCompatibility: manifest.Compatibility, IssuedAt: result.CompletedAt.Add(time.Second)}
+	if !c.Valid() {
+		t.Fatal("invalid transition execution fixture")
+	}
+	return c
+}
+func TestTransitionExecutionDistinctIdentity(t *testing.T) {
+	c := transitionExecutionFixture(t)
+	before := snapshotHash(c)
+	r := c.ResumeIdentity()
+	if r.CommandSHA256 != c.SHA256() || !c.Proof.ValidFor(c.Manifest, c.PriorOwnership, r) || snapshotHash(c) != before {
+		t.Fatal("transition identity mutated or not bound")
+	}
+	if r.NodeGenerationSHA256 == c.Manifest.Source.NodeGenerationSHA256 {
+		t.Fatal("fixture not a transition")
+	}
+	for _, mutate := range []func(*TransitionResumeCommand){func(v *TransitionResumeCommand) { v.Identity.CommandSHA256 = c.SHA256() }, func(v *TransitionResumeCommand) { v.Proof.EvidenceSHA256 = strings.Repeat("f", 64) }, func(v *TransitionResumeCommand) { v.Evidence.ManifestSHA256 = strings.Repeat("f", 64) }, func(v *TransitionResumeCommand) {
+		v.Identity.NodeGenerationSHA256 = v.Manifest.Source.NodeGenerationSHA256
+	}, func(v *TransitionResumeCommand) { v.Proof.PriorRevision++ }, func(v *TransitionResumeCommand) { v.Version++ }} {
+		copy := c
+		mutate(&copy)
+		if copy.Valid() || copy.SHA256() != "" {
+			t.Fatal("invalid substituted command accepted")
+		}
+	}
+}
