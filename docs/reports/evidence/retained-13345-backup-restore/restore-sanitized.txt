@@ -1,0 +1,2 @@
+verification_database ac_recovery_verify_758e019db86e
+{"restore_succeeded": true, "original_node_count": 1, "selected_machine_count": 2, "verification_database_removed": true, "original_database_mutated": false}

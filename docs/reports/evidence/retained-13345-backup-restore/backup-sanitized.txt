@@ -1,0 +1,3 @@
+{"system_free_bytes": 872775680, "data_free_bytes": 71424339968}
+backup_directory /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k
+{"schema": "node_smoke_642d7318df07", "node_id": "0b38d2d218d95f0aa2280c13c2e2f7a3", "files": {"database.dump": {"bytes": 425938, "sha256": "015c889e05525bc81ba59489002777f8d1cf53d7381a083ca1763cb312dd370d"}, "database-toc.txt": {"bytes": 54837, "sha256": "07ba1034fbe3b52ff1bf9c888307eb997815f6945f26bea90ce083d6d6dbac47"}, "installation.tar": {"bytes": 491520, "sha256": "38633862683498cf0aebfd2b2e53e30912fc206fed43b827e8a03724663eeafb"}}}
