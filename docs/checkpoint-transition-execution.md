@@ -53,3 +53,52 @@ independently authorized, fully verified terminal cleanup.
 - Successor target binding and existing manager admission refusals passed (0.374s).
 - The real sparse-payload disk fixture is root-only and **skipped on native macOS**.
   It is not a Linux launch, provenance observation, or terminal execution proof.
+
+## Private control-plane terminal accounting (2026-11-16)
+
+The implementation now includes private, distinct terminal, ambiguous recovery,
+copy-disposal, and ambiguous-copy-disposal transactions. These methods are not
+exposed through node dispatch or privileged helper routes yet. Requests require
+administrator and project authority, the project's current pool, the current
+node generation and machine assignment, and the immutable transition attempt.
+Recovery does not depend on an old transition policy remaining active: revocation
+blocks new execution, while already issued physical receipts remain reportable.
+
+Terminal preparation and execution use separate action scopes. A live launch
+grant blocks terminal admission. An authentic late running receipt can still be
+accepted before terminal completion; it invalidates the stale claimed-owner
+terminal command. If the process was launched but its running receipt was lost,
+a distinct unacknowledged identity binds the actual runtime and prepared/launched
+journal hashes, with an expired recorded launch grant. No running state is
+invented to make this recovery fit the ordinary branch.
+
+Ambiguous recovery consumes the exact signed historical launch authorization and
+matches its execution, issuance and expiry against the immutable database ledger.
+It retains all compute and disk allocations. Only a separately issued disposal
+receipt with exact copy budget and physical removal proof releases that attempted
+copy and compute. Ambiguous disposal additionally requires the exact resource
+drain receipt. Historical source disks and checkpoint reservations remain held.
+Changed receipts cannot overwrite immutable completion or release records.
+
+Focused actual PostgreSQL evidence uses an isolated local test database:
+
+- `go test -tags integration ./internal/machines -run '^TestTransition(Terminal|Disposal)' -count=1`
+  passed in 3.995s (terminal, live-grant refusal, late running receipt, and exact
+  physical copy disposal). The disposal path also rejects unissued completion,
+  absent removal, wrong budget, and changed quarantine before releasing anything.
+- `TestTransitionTerminalBindsUnacknowledgedActualLaunch` passed in 1.162s,
+  including exact replay and changed journal hash refusal;
+  `TestTransitionTerminalRefusesUnissuedActualLaunchIdentity` passed in 0.964s.
+- `TestTransitionAmbiguousExactExpiredAuthorityRetainsHolds` passed in 2.666s,
+  covering live/forged launch-authority refusal, exact terminal receipt replay,
+  retained allocations, missing resource-drain refusal, and separate physical
+  disposal with exactly one copy release and retained historical source disk.
+- Execution-grant unit tests and migration checks passed. No remote host,
+  microVM, filesystem removal, or real process observation is exercised by these
+  database tests. Host evidence remains separately described in
+  `checkpoint-transition-host-terminal.md`.
+
+Collection/final cleanup accounting, helper/node transport, complete host launch
+integration, preclaim crash repair, and composed Linux acceptance remain open.
+The private transactions do not grant transition readiness or same-RAM runtime
+credit.
