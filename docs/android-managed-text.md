@@ -1,0 +1,111 @@
+# Managed literal Android text input
+
+The plan requires typing as a product operation. Android's ordinary `input text`
+command translates `%s` and uses a virtual key map, so it cannot provide general
+literal Unicode text. The source-owned managed IME in this change uses
+`InputConnection.commitText` instead. The UI accepts a textarea and sends exactly
+1–4096 UTF-8 bytes, including Unicode, emoji, percent signs, tabs and newlines.
+NUL and malformed Unicode are rejected; no normalization or percent substitution
+is performed. See the [AOSP Android 34 input implementation](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/+/refs/heads/androidx-compose-integration-release/android-34/com/android/server/input/InputShellCommand.java)
+for the key-map limitation that prompted this prerequisite.
+
+## Authority and literal transport
+
+`text` is a typed action on the existing Android action endpoint, with its literal
+`text` field included in the durable command hash and execution grant. Control
+permission, authenticated session, project/machine identity and the exact v2
+boot/agent/container incarnation remain required. Existing actions omit the new
+empty field, preserving their serialization. Older implementations reject the
+unsupported action/field. No raw shell, ADB address, arbitrary keycode, package,
+input method or executable is tenant-selectable.
+
+Before and after injection the guest verifies the exact container incarnation,
+root-owned protected client artifact, actual installed helper APK digest,
+helper UID and current default input method. The container's configured user is
+inherited from the pinned image and is not assumed to be root. Helper commands
+explicitly use `docker exec --user 0`; the Android client independently checks its
+actual UID is zero. Its only executable is the fixed `app_process` client class
+from the pinned APK. Text travels over bounded stdin framing, never argv,
+environment, stdout, stderr or diagnostic messages. The client has an eight-second
+inner deadline within the signed 30-second command deadline.
+
+The IME exposes no text broadcast or receiver. Its service requires Android's
+`BIND_INPUT_METHOD` permission. A single bounded Unix-socket worker accepts only
+UID 0 peers; the client verifies the socket peer matches the freshly verified
+helper UID before sending text. A typed acknowledgment must carry the exact
+operation ID. The main thread commits only when a current input connection exists.
+A timeout before dispatch prevents injection; after dispatch, cancellation can
+leave an unknown outcome and does not prove rollback or application delivery.
+
+Each operation creates a private marker, syncs the file and containing directories,
+and then attempts input. A repeated operation ID cannot inject again across IME
+restart. The marker set is capped at 4096 operations per retained helper data
+volume and fails closed at that limit. There is no automatic marker deletion or
+unsafe replay reset. A retention/upgrade protocol is a separate future task.
+The helper stores no text in those markers and emits no payload logs.
+
+The UI clears its textarea when submitting and never echoes text in status, but
+the literal payload remains in the existing private command/operation retention
+store. An unknown result keeps the same operation identity. A successful result
+means the protected input connection accepted the commit request, not that the
+application displayed or persisted it; the UI explicitly asks the operator to
+verify the focused Android field.
+
+## Pinned image and startup prerequisite
+
+Package `com.agentscloud.textime` is nondebuggable and has no requested app
+permissions or launcher activity. Tenant APK install, uninstall and launch reject
+that reserved name; ordinary package lists hide it. Startup installs only the
+pinned helper, enables its fixed component for Android user 0 and verifies the
+actual installed bytes and selected default IME. Every setup command is fenced to
+one running container ID/PID/start-time/configuration. Existing foreign paths,
+symlinks, hardlinks or content are refused rather than overwritten.
+
+The reviewed candidate artifact is built locally at:
+`/Users/cristian/.local/share/agents-cloud-text-ime-v4-20261116/android-text-ime.apk`.
+Its SHA-256 is
+`4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de`
+and its size is 16,849 bytes. The adjacent `build-receipt.json` pins sources,
+SDK/JDK/tools and reports Java contract checks plus APK signature verification.
+The offline builder uses a disposable candidate signing identity, destroys its
+private key and retains the immutable APK. This is not production signing or an
+upgrade-qualified helper; a future differently signed APK must not silently
+replace it on existing app data.
+
+The rootfs builder now requires the pinned helper alongside the offline Android
+archive for persistent Android:
+
+```sh
+bash scripts/lab/build-android-rootfs.sh --persistent-android GUEST_AGENT REDROID_TAR REDROID_SHA TEXT_IME_APK TEXT_IME_SHA
+```
+
+It embeds the helper at `/usr/local/share/agents-cloud/android-text-ime.apk` and
+includes its exact digest in the candidate manifest. Current candidate validation
+requires that file and pin. Earlier immutable source/binary bundles remain
+unchanged and retain their own historical validators. A new composed bundle and
+fresh candidate must be reviewed before testing this path.
+
+## Validation and open gates
+
+Native androidtext, androidops, androidruntime, guestexec, machines and httpapi
+tests pass. Twelve Android UI tests and 31 Android Python tests pass. Java protocol
+checks ran during the offline APK build: literal Unicode/percent round trips,
+malformed UTF-8, every partial frame, byte bounds, peer UID rules, exact reply ID,
+no focused connection, canceled dispatch and duplicate dispatch refusal.
+Linux-only tests compile for ARM64 and cover fixed stdin/argv, bounded deadline,
+helper replacement, changed default IME, foreign staging paths, cancellation and
+unknown acknowledgments. PostgreSQL integration source includes text in the
+viewer, foreign-project and foreign-session denial checks; compile-only selection
+is not credited as execution.
+
+Actual Linux and PostgreSQL execution, Android IME installation/binding, SELinux
+socket behavior, focused-app text entry, browser verification and durable replay
+on a real device remain pending coordinator validation. No guest image was built
+or remote runtime mutated by this change. Earlier failed APK build output is
+retained separately; only the pinned v4 artifact is the current candidate.
+
+Orientation remains open: the signed display policy, RFB stream, native frame
+validation and pointer mapping currently require 720x1280. A rotation toggle must
+follow signed geometry negotiation and stale-frame/input fencing; changing Android
+settings alone would violate the current viewer contract. This change does not
+claim orientation, Android fork, repeated suspend/resume or full M6 completion.
