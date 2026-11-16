@@ -125,6 +125,29 @@ class Fixture(unittest.TestCase):
                 with self.assertRaises(RuntimeError): f.decode_cli(action,(json.dumps(initial)+json.dumps(wrong)).encode(),args)
         with self.assertRaises(json.JSONDecodeError): f.decode_cli('session',b'{} {}',[])
 
+    def test_stdio_browser_worker_preserves_process_and_nonce(self):
+        server=self.root/'server'
+        server.write_text('#!'+os.sys.executable+'\nimport sys,json\nfor line in sys.stdin:\n q=json.loads(line); print(json.dumps({"receipt_id":q["receipt_id"],"completed":True}),flush=True)\n')
+        server.chmod(0o700)
+        worker=f.BrowserWorker(str(server),time.monotonic()+5)
+        pid=worker.child.pid
+        try:
+            worker.phase(self.config,'a'*32,2);worker.barrier('stop','c'*32,2);worker.phase(self.config,'b'*32,2)
+            self.assertEqual(worker.child.pid,pid)
+        finally: worker.close()
+        self.assertEqual(worker.child.returncode,0)
+
+    def test_stdio_worker_wrong_nonce_and_overflow_refused(self):
+        for mode in ('nonce','overflow'):
+            server=self.root/('bad-'+mode)
+            text='import sys,json; sys.stdin.readline(); '
+            text+=('print(json.dumps({"receipt_id":"wrong","completed":True}),flush=True)' if mode=='nonce' else 'sys.stdout.write("x"*8193); sys.stdout.flush()')
+            server.write_text('#!'+os.sys.executable+'\n'+text+'\n');server.chmod(0o700)
+            worker=f.BrowserWorker(str(server),time.monotonic()+5)
+            try:
+                with self.assertRaises(RuntimeError):worker.phase(self.config,'a'*32,2)
+            finally:worker.close(force=True)
+
     def fake_run(self, failure=None):
         outer = self
         class Run(f.Workflow):
