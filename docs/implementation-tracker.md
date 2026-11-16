@@ -1,6 +1,10 @@
 # Implementation tracker
 
+<<<<<<< HEAD
 2026-11-16 transition preparation adapters: typed administrator policy approval/revocation and project preparation HTTP/CLI, plus existing-node mTLS acknowledgement, expose the previously merged store checks without execution admission, grants, assignments or hold changes. Actual local PostgreSQL transport/authority/replay tests and client/CLI checks pass. Acknowledgement is not launch permission; full signed terminal lifecycle and installed transition acceptance remain open. [API boundaries and validation](checkpoint-transition-api.md).
+=======
+2026-11-16 reusable Compose acceptance: an isolated native ARM64 run of the new driver passed initializer replay refusal, HTTPS bootstrap/login, project/session persistence across container recreation, service limits and exact disposable-project teardown. Existing running container ID/name pairs remained present. Runtime used the previously qualified e98d9b6 image; this validates the driver, not the latest integration image, browser or native-amd64 deployment. [Scope and receipt](reports/compose-acceptance-driver-2026-11-16.md).
+>>>>>>> origin/codex/network-retention-integration
 
 2026-11-16 transition observation source slice: a distinct bounded fleet probe binds v3 ownership to protected process journals and Linux retained-resource checks. It publishes no terminal receipt, exposes no helper endpoint, and releases no debt. Signed terminal authority and disposal remain the next gates; installed transition acceptance and full M0–M7 remain open. [Probe contract and validation limits](checkpoint-transition-probe.md).
 

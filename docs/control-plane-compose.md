@@ -12,6 +12,10 @@ Development TLS trust export is explicit and contains only a certificate. The pr
 
 ## Acceptance gates
 
+The opt-in [reusable acceptance driver](compose-acceptance-driver.md) automates
+the native architecture, API, restart/session persistence and scoped shutdown
+checks using a new private project. It does not supply browser or node acceptance.
+
 - Build the image from the approved artifact/source inputs; verify nonroot UID61003, executable identities, readonly root filesystem where supported, bounded temporary storage and no unnecessary capabilities.
 - Validate Compose interpolation/configuration without leaking credentials. PostgreSQL must have no published host port; the dashboard binding must remain literal127.0.0.1.
 - Initialize fresh owned volumes, verify private ownership/modes and refuse foreign/nonempty/partial state without overwriting it. Test restart/replay policy explicitly.
