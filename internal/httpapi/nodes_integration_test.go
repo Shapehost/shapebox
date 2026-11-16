@@ -10,6 +10,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,7 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.Config.Handler = handler
+	handler.(*Handler).machines = machines.NewStore(db)
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(ca)
 	server.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots, MinVersion: tls.VersionTLS13}
@@ -135,7 +137,7 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	transport.TLSClientConfig.Certificates = []tls.Certificate{pair}
 	defer transport.CloseIdleConnections()
 	nodeClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	for _, endpoint := range []string{"/v1/nodes/qualification/challenge", "/v1/nodes/qualification/result"} {
+	for _, endpoint := range []string{"/v1/nodes/qualification/challenge", "/v1/nodes/qualification/result", transitionAcceptPath} {
 		if status, _ := request(client, endpoint, map[string]any{}, false); status != 401 {
 			t.Fatal("qualification without mTLS", endpoint, status)
 		}
