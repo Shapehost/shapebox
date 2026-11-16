@@ -34,11 +34,18 @@ test('foreign uninstall package cannot remove UI selection',async()=>{
 });
 
 test('literal Unicode and percent text is submitted unchanged and field cleared',async()=>{
- const ui=fixture({});const value='literal %s 中文 😀\nnext';ui.text={value};ui.binding={version:2};ui.pending=null;let call;ui.submit=async(action,extra)=>{call={action,extra}};await ui.submitText();assert.deepEqual(call,{action:'text',extra:{text:value}});assert.equal(ui.text.value,'');
+ const ui=fixture({});const value='literal %s 中文 😀\nnext';ui.text={value};ui.binding={version:2};ui.display={ready:true,epoch:'e'.repeat(32)};ui.pending=null;let call;ui.submit=async(action,extra)=>{call={action,extra}};await ui.submitText();assert.deepEqual(call,{action:'text',extra:{text:value,display_epoch:'e'.repeat(32)}});assert.equal(ui.text.value,'');
 });
 test('text rejects NUL malformed Unicode and oversized UTF8 before admission',async()=>{
  for(const value of ['','\0','\ud800','😀'.repeat(1025)]){const ui=fixture({});ui.text={value};ui.binding={version:2};ui.pending=null;ui.submit=async()=>assert.fail('invalid text admitted');await assert.rejects(ui.submitText(),/UTF-8/);assert.equal(ui.text.value,value)}
 });
 test('unknown text operation is never replaced or echoed in status',async()=>{
  const ui=fixture({status:'unknown'});ui.pending={key:'original-text',action:'text',text:'private payload'};await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'original-text');assert.ok(!ui.status.textContent.includes('private payload'));
+});
+
+test('rotation invalidates viewer before submitting the exact old display epoch',async()=>{
+ const ui=fixture({});ui.pending=null;ui.binding={version:2};ui.display={epoch:'e'.repeat(32),orientation:'portrait',ready:true};const order=[];ui.onDisplayChange=async d=>{order.push('invalidate');assert.equal(d.ready,false)};ui.submit=async(action,payload)=>{order.push('submit');assert.equal(action,'orientation');assert.equal(payload.display_epoch,'e'.repeat(32));assert.equal(payload.orientation,'landscape')};await ui.rotate('landscape');assert.deepEqual(order,['invalidate','submit']);
+});
+test('failed viewer invalidation prevents rotation admission',async()=>{
+ const ui=fixture({});ui.pending=null;ui.binding={version:2};ui.display={epoch:'e'.repeat(32)};ui.onDisplayChange=async()=>{throw Error('not closed')};ui.submit=async()=>assert.fail('rotation admitted');await assert.rejects(ui.rotate('landscape'),/not closed/);
 });

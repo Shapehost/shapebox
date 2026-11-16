@@ -87,7 +87,7 @@ func (c *desktopConn) watch(ctx context.Context) {
 	}
 }
 func (m *PersistentManager) desktopOwner(ctx context.Context, r guestdesktop.Runtime, policy guestdesktop.Policy) (desktopBackend, error) {
-	if policy.Validate() != nil || (policy == guestdesktop.AndroidPolicy() && (m.p.AndroidBoot == nil || !validAndroidBootProfile(m.p))) {
+	if policy.Validate() != nil || (policy.IsAndroid() && (m.p.AndroidBoot == nil || !validAndroidBootProfile(m.p))) {
 		return nil, ErrProfileConflict
 	}
 	if m.closed || m.ctx.Err() != nil || m.lock == nil || m.active.State != "running" || m.active.OperationID != r.StartOperationID || m.active.CommandSHA256 != r.StartCommandSHA256 {

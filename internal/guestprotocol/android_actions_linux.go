@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	"github.com/ccycv/agents-cloud/internal/androidtext"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/guestfilestreamidentity"
@@ -80,7 +81,15 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 	}
 	switch q.Action {
 	case "text":
-		if err = androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation); err != nil {
+		store := androidorientation.System()
+		owner := orientationOwner(binding.GuestBootID, binding.ContainerEpoch)
+		state, e := store.Init(ctx, owner, ready.Width, ready.Height)
+		if e != nil || state.Epoch != q.DisplayEpoch {
+			return result, errAndroid
+		}
+		if err = store.Lease(ctx, owner, state, func() error {
+			return androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation)
+		}); err != nil {
 			return result, err
 		}
 	case "logcat":
@@ -88,7 +97,22 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		if err != nil {
 			return result, err
 		}
-	case "describe":
+	case "describe", "orientation":
+		store := androidorientation.System()
+		owner := orientationOwner(binding.GuestBootID, binding.ContainerEpoch)
+		current, e := store.Init(ctx, owner, ready.Width, ready.Height)
+		if e != nil {
+			return result, e
+		}
+		if q.Action == "orientation" {
+			current, e = store.Rotate(ctx, owner, q.DisplayEpoch, q.Orientation, func(w, h int) error {
+				return b.rotateDisplay(ctx, binding.ContainerID, q.Orientation, w, h, checkIncarnation)
+			})
+			if e != nil {
+				return result, e
+			}
+		}
+		result.Display = &current
 	case "list":
 		raw, err = android("pm", "list", "packages", "-3")
 		if err != nil {

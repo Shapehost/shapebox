@@ -3,7 +3,8 @@ import { FileStreamController } from "/file-stream-controller.js";
 const key = () => "exec-v2-" + Math.floor(Date.now() / 1000) + "-" + crypto.randomUUID().replaceAll("-", "");
 const LIMIT = 64 * 1024 * 1024;
 export class AndroidUI {
-  constructor({ root, api, project, machine }) {
+  constructor({ root, api, project, machine, onDisplayChange }) {
+    this.onDisplayChange=onDisplayChange; this.display=null;
     this.root = root; this.api = api; this.project = project; this.machine = machine;
     this.base = `/v1/projects/${project}/machines/${machine}/android/actions`;
     this.dead = false; this.pending = null; this.binding = null;
@@ -26,6 +27,8 @@ export class AndroidUI {
     this.text = add("textarea", ""); this.text.maxLength = 4096; this.text.autocomplete = "off"; this.text.spellcheck = false; this.text.setAttribute("aria-label", "Text for focused Android field");
     add("p", "Focus a field in Android, then send up to 4096 UTF-8 bytes of literal text, including Unicode and percent signs. Input is retained privately with the operation.");
     this.sendText = button("Send text to focused Android field", () => this.submitText());
+    this.portrait = button("Rotate to portrait", () => this.rotate("portrait"));
+    this.landscape = button("Rotate to landscape", () => this.rotate("landscape"));
     this.check = button("Check same operation", () => this.recover());
     this.transfer = new FileStreamController({request: (path, body) => this.request(path, body), onChange: s => {
       if (this.dead) return; this.transferID = s.transferId || this.transferID;
@@ -40,7 +43,9 @@ export class AndroidUI {
     this.install.disabled ||= !this.binding || !!this.pending || !!this.transfer.active;
     this.logcat.disabled ||= !this.binding || !!this.pending;
     this.list.disabled ||= !this.binding || !!this.pending;
-    this.sendText.disabled ||= !this.binding || !!this.pending;
+    this.portrait.disabled ||= !this.binding || !this.display || !!this.pending;
+    this.landscape.disabled ||= !this.binding || !this.display || !!this.pending;
+    this.sendText.disabled ||= !this.binding || !this.display?.ready || !!this.pending;
     this.uninstall.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.connect.disabled ||= !!this.pending;
@@ -73,6 +78,12 @@ export class AndroidUI {
     const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
     if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
     if (this.pending.action === "describe") this.binding = decoded.binding;
+    if (["describe","orientation"].includes(this.pending.action) && decoded.display) {
+      const d=decoded.display, dimensions=d.orientation==="portrait"?[720,1280]:d.orientation==="landscape"?[1280,720]:[];
+      if (!/^[0-9a-f]{32}$/.test(d.epoch)||typeof d.ready!=="boolean"||d.width!==dimensions[0]||d.height!==dimensions[1]) throw Error("Display identity mismatch");
+      if(this.pending.action==="orientation"&&(!d.ready||d.orientation!==this.pending.orientation||d.epoch===this.pending.display_epoch||!decoded.binding||Object.keys(this.pending.binding).some(k=>decoded.binding[k]!==this.pending.binding[k]))) throw Error("Rotation result mismatch");
+      this.display=d;await this.onDisplayChange?.(d);if(this.dead)return;
+    } else if(this.pending.action==="orientation") throw Error("Missing rotation result");
     if (this.pending.action === "text" && (!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]))) throw Error("Text runtime binding mismatch");
     if (this.pending.action === "logcat") {
       if ((!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]) || Object.keys(decoded.binding).length !== Object.keys(this.pending.binding).length) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
@@ -89,12 +100,18 @@ export class AndroidUI {
     if (this.pending.action === "text") this.status.textContent = "Text input command completed. Verify the focused Android field; application delivery is not confirmed by this receipt.";
     this.pending = null; this.operationID = null;
   }
+  async rotate(orientation) {
+    if(this.pending||!this.binding||!this.display||!["portrait","landscape"].includes(orientation))throw Error("Connect and resolve the current operation first");
+    await this.onDisplayChange?.({...this.display,orientation,ready:false});
+    if(this.dead)return;
+    await this.submit("orientation",{orientation,display_epoch:this.display.epoch});
+  }
   async submitText() {
     const text = this.text.value;
     if (!text || new TextEncoder().encode(text).length > 4096 || text.includes("\0") || text !== new TextDecoder("utf-8", {fatal:true}).decode(new TextEncoder().encode(text))) throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
-    if (this.pending || !this.binding) throw Error("Connect and resolve the current operation first");
+    if (this.pending || !this.binding || !this.display?.ready) throw Error("Connect and resolve the current operation first");
     this.text.value = "";
-    await this.submit("text", {text});
+    await this.submit("text", {text,display_epoch:this.display.epoch});
   }
   async upload() {
     const file = this.file.files?.[0]; if (!file || file.size < 1 || file.size > LIMIT) throw Error("Select an APK between 1 byte and 64 MiB");

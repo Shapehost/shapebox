@@ -91,3 +91,19 @@ func TestAndroidPolicyIsExplicitAndHashBound(t *testing.T) {
 		t.Fatal("legacy policy changed")
 	}
 }
+
+func TestAndroidLandscapePolicyIsExplicitAndBounded(t *testing.T) {
+	p := AndroidLandscapePolicy()
+	if p.Validate() != nil || !p.IsAndroid() {
+		t.Fatal("landscape rejected")
+	}
+	p.PolicyID = AndroidPolicy().PolicyID
+	if p.Validate() == nil {
+		t.Fatal("silent portrait resize accepted")
+	}
+	p = AndroidLandscapePolicy()
+	p.Width = 1920
+	if p.Validate() == nil {
+		t.Fatal("arbitrary size accepted")
+	}
+}

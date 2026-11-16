@@ -308,3 +308,29 @@ func TestBridgeRejectsForeignDisplayPolicyBeforeDial(t *testing.T) {
 		t.Fatal("wrong policy dialed", e, called)
 	}
 }
+
+func TestDynamicAndroidPolicyRejectsOldGeometryBeforeDial(t *testing.T) {
+	i := fixture()
+	current := guestdesktop.AndroidLandscapePolicy()
+	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	b.policyCheck = func(_ context.Context, p guestdesktop.Policy) bool { return p == current }
+	d := guestdesktop.Discovery{Version: 1, Runtime: i.Runtime, Policy: current, SessionID: i.SessionID, ChallengeID: strings.Repeat("5", 32), Mode: i.Mode}
+	if result, e := b.Discover(context.Background(), d); e != nil || !result.ValidFor(d) {
+		t.Fatal(result, e)
+	}
+	i.Policy = current
+	current = guestdesktop.AndroidPolicy()
+	dialed := false
+	b.dialIdentity = func(context.Context, guestdesktop.Identity) (net.Conn, error) {
+		dialed = true
+		return nil, ErrUnavailable
+	}
+	client, peer := net.Pipe()
+	defer peer.Close()
+	if e := b.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(time.Second)}, client); !errors.Is(e, guestdesktop.ErrInvalid) || dialed {
+		t.Fatal("old geometry dialed", e)
+	}
+}

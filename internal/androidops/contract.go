@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	"github.com/ccycv/agents-cloud/internal/androidtext"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"io"
@@ -50,19 +51,24 @@ func (u Upload) Valid() bool {
 }
 
 type Request struct {
-	Text     string   `json:"text,omitempty"`
-	Version  int      `json:"version"`
-	DeviceID string   `json:"device_id"`
-	Action   string   `json:"action"`
-	Binding  *Binding `json:"binding,omitempty"`
-	Upload   *Upload  `json:"upload,omitempty"`
-	Package  string   `json:"package,omitempty"`
+	Orientation  string   `json:"orientation,omitempty"`
+	DisplayEpoch string   `json:"display_epoch,omitempty"`
+	Text         string   `json:"text,omitempty"`
+	Version      int      `json:"version"`
+	DeviceID     string   `json:"device_id"`
+	Action       string   `json:"action"`
+	Binding      *Binding `json:"binding,omitempty"`
+	Upload       *Upload  `json:"upload,omitempty"`
+	Package      string   `json:"package,omitempty"`
 }
 
 func ValidPackage(p string) bool  { return len(p) <= 255 && pkg.MatchString(p) }
 func TenantPackage(p string) bool { return ValidPackage(p) && p != androidtext.Package }
 func ValidText(s string) bool     { return androidtext.ValidText(s) }
 func (r Request) Valid() bool {
+	if (r.Action != "orientation" && r.Orientation != "") || (r.Action != "orientation" && r.Action != "text" && r.DisplayEpoch != "") {
+		return false
+	}
 	if r.Action != "text" && r.Text != "" {
 		return false
 	}
@@ -76,8 +82,11 @@ func (r Request) Valid() bool {
 		return false
 	}
 	switch r.Action {
+	case "orientation":
+		w, _ := androidorientation.Dimensions(r.Orientation)
+		return w != 0 && androidorientation.ValidEpoch(r.DisplayEpoch) && r.Upload == nil && r.Package == ""
 	case "text":
-		return r.Upload == nil && r.Package == "" && ValidText(r.Text)
+		return r.Upload == nil && r.Package == "" && ValidText(r.Text) && androidorientation.ValidEpoch(r.DisplayEpoch)
 	case "list", "logcat":
 		return r.Upload == nil && r.Package == ""
 	case "launch", "uninstall":
@@ -90,21 +99,25 @@ func (r Request) Valid() bool {
 }
 
 type Result struct {
-	Log             string   `json:"log,omitempty"`
-	LogTruncated    bool     `json:"log_truncated,omitempty"`
-	Version         int      `json:"version"`
-	OperationID     string   `json:"operation_id"`
-	DeviceID        string   `json:"device_id"`
-	Action          string   `json:"action"`
-	Binding         Binding  `json:"binding"`
-	Packages        []string `json:"packages,omitempty"`
-	InstalledSHA256 string   `json:"installed_sha256,omitempty"`
-	Package         string   `json:"package,omitempty"`
-	Activity        string   `json:"activity,omitempty"`
+	Display         *androidorientation.Snapshot `json:"display,omitempty"`
+	Log             string                       `json:"log,omitempty"`
+	LogTruncated    bool                         `json:"log_truncated,omitempty"`
+	Version         int                          `json:"version"`
+	OperationID     string                       `json:"operation_id"`
+	DeviceID        string                       `json:"device_id"`
+	Action          string                       `json:"action"`
+	Binding         Binding                      `json:"binding"`
+	Packages        []string                     `json:"packages,omitempty"`
+	InstalledSHA256 string                       `json:"installed_sha256,omitempty"`
+	Package         string                       `json:"package,omitempty"`
+	Activity        string                       `json:"activity,omitempty"`
 }
 
 func (r Result) ValidFor(q Request, operation string) bool {
 	if !q.Valid() || r.Version != 1 || r.OperationID != operation || !id.MatchString(operation) || r.DeviceID != q.DeviceID || r.Action != q.Action || !r.Binding.Valid() || (q.Binding != nil && *q.Binding != r.Binding) {
+		return false
+	}
+	if r.Display != nil && (!r.Display.Valid() || (q.Action != "describe" && q.Action != "orientation")) {
 		return false
 	}
 	if (q.Action != "logcat" && (r.Log != "" || r.LogTruncated)) || len(r.Log) > MaxLogBytes || !utf8.ValidString(r.Log) {
@@ -119,6 +132,8 @@ func (r Result) ValidFor(q Request, operation string) bool {
 		}
 	}
 	switch q.Action {
+	case "orientation":
+		return r.Display != nil && r.Display.Ready && r.Display.Orientation == q.Orientation && r.Display.Epoch != q.DisplayEpoch && len(r.Packages) == 0 && r.Package == "" && r.Activity == "" && r.InstalledSHA256 == ""
 	case "logcat":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "describe", "text":
