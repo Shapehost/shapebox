@@ -41,6 +41,11 @@ func (s *checkpointTransitionTerminalSession) closeLocked() {
 // signed grant over TransitionTerminalExecution before ExecuteTransitionTerminal.
 func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q TransitionTerminalPreparationRequest, publicKey string) (TransitionTerminalPreparation, error) {
 	var zero TransitionTerminalPreparation
+	// Explicit repair has a separate terminal-only executor; ordinary terminal
+	// preparation must never infer permission to create a missing claim.
+	if q.Command.RepairAuthorization != nil {
+		return zero, ErrRecoveryRequired
+	}
 	if q.Command.Kind == "never_launched" {
 		return f.prepareTransitionNeverTerminal(ctx, q, transitionNeverExecutor, CurrentCheckpointCompatibility)
 	}
