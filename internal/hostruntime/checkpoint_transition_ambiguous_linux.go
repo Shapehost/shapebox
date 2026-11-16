@@ -17,6 +17,9 @@ import (
 // prepared backing/resource descriptors while checking current absence. It never
 // removes cgroups, namespace handles, journals, or data, and never invents a PID.
 func observeTransitionAmbiguous(ctx context.Context, p Profile, c TransitionAmbiguousCommand) (TransitionAmbiguousAbsence, error) {
+	return observeTransitionAmbiguousLocation(ctx, p, c, false)
+}
+func observeTransitionAmbiguousLocation(ctx context.Context, p Profile, c TransitionAmbiguousCommand, quarantined bool) (TransitionAmbiguousAbsence, error) {
 	var out TransitionAmbiguousAbsence
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -31,12 +34,12 @@ func observeTransitionAmbiguous(ctx context.Context, p Profile, c TransitionAmbi
 		return out, err
 	}
 	defer lock.Close()
-	backing, err := pinCheckpointRecoveryBacking(ctx, p, c.Prepared, c.Execution.Request.Command.Manifest)
+	backing, err := pinCheckpointRecoveryBackingLocation(ctx, p, c.Prepared, c.Execution.Request.Command.Manifest, quarantined)
 	if err != nil {
 		return out, err
 	}
 	defer backing()
-	resources, err := inspectRecoveryResourcesMode(ctx, p, c.Prepared, nil, false)
+	resources, err := inspectRecoveryResourcesLocation(ctx, p, c.Prepared, nil, false, quarantined)
 	if resources != nil {
 		defer resources.close()
 	}
@@ -145,4 +148,23 @@ func transitionOwnedProcessesAbsent(ctx context.Context, procRoot string, uid ui
 	}
 	sort.Slice(observed, func(i, j int) bool { return observed[i].PID < observed[j].PID })
 	return snapshotHash(observed), nil
+}
+
+// Only the dedicated ambiguous quarantine can replace the original prepared
+// work location. The caller still verifies every original object identity.
+func transitionRecoveryWorkRoot(p Profile, prepared PersistentOwnership, quarantined bool) (string, error) {
+	if !operationPattern.MatchString(prepared.OperationID) {
+		return "", ErrInvalid
+	}
+	name := "persistent-disks"
+	if quarantined {
+		name = "checkpoint-transition-ambiguous-quarantine"
+	}
+	parent := filepath.Join(p.Workspace, name)
+	if quarantined {
+		if err := trusted(parent, true); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(parent, prepared.OperationID), nil
 }
