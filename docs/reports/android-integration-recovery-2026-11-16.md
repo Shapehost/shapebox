@@ -59,3 +59,21 @@ Command: `python3 scripts/lab/build_android_counter_apk.py --sdk /Users/cristian
 No APK was installed and no live input or Android microVM acceptance is claimed.
 Hardware admission still requires 6 vCPU, 20.5 GiB available RAM and 196.375 GiB
 free data space; current lab02 does not meet that contract.
+
+## Current-revision PostgreSQL validation
+
+At revision `f1ce3224fccd70ad1f08f9cd47afbcf20e425f5e`, the root reviewer ran
+`CGO_ENABLED=0 GOFLAGS=-buildvcs=false go test -tags=integration ./internal/machines -run '^TestAndroid' -count=1 -v`
+against the existing isolated local PostgreSQL test database. All three top-level
+tests passed (package duration 1.559s): unauthorized project/viewer/session and
+revoked-session refusal; queue replay, session binding and late revocation; and
+pinned Android runtime shape/kernel admission. The database URL was supplied only
+through the private environment and is not recorded here. Sanitized local output:
+`/Users/cristian/.local/share/agents-cloud-tools/android-pr258-pg-validation.txt`.
+
+Review confirmed that the NetworkConfig extraction preserves its fields and
+validator unchanged, with a guestprotocol type alias. Review also inspected the
+per-resume input collector's fixed loopback ADB command, single injection,
+process identity checks and bounded response polling. These are reviewed slices;
+review of the complete integration remains in progress. These database tests do
+not establish live Android boot, Binder, display/input, or checkpoint acceptance.
