@@ -67,8 +67,23 @@ receipt incomplete and retryable; reopening retries acknowledgement and cleanup
 without helper callbacks. Composed retirement/warm-cleanup race selections passed
 node 4.425s, helper 2.411s, host runtime 6.596s and guest file stream 1.317s.
 
-Composed PostgreSQL validation exposed a stale negative receipt fixture and a
-warm-cleanup resume-completion failure; both require resolution and rerun. Final
-source review and a same-RAM retry in the lab remain required. Typed disposal of preserved staging
+Composed PostgreSQL validation initially exposed a stale negative receipt fixture
+and a missing fresh-resume authorization in the warm-cleanup test. After correcting
+the tests, actual PostgreSQL retirement/retry accounting passed (2.15s), and cleanup
+across a retired attempt passed (2.41s), package 5.018s at `cef6ae7`. No production
+authorization check was relaxed. Log:
+`/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retry-composed-fixed-pg.log`.
+Final source review and a same-RAM retry in the lab remain required. Typed disposal of preserved staging
 copies is a separate unfinished requirement; legacy collection must not release
 those holds or delete their data.
+
+
+Review found that a historical partial copy may not have flushed its payloads
+before the old helper failed. Executor `6b1ff82` now fsyncs pinned retained files
+and directories during preparation, before final identity checks. Its actual
+Linux rerun passed the same 14 cases plus both pinned-tree top-level tests:
+manager 9.56s, cancellation/substitution 3.88s, process crash/replay 7.86s.
+The subprocess-only child is intentionally skipped when directly selected and
+executes through the five parent crash cases. Log:
+`/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-fsync/linux-6b1ff82.log`.
+This exercises process termination and replay, not simulated physical power loss.
