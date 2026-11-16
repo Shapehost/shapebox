@@ -40,6 +40,7 @@ type fleetEntry struct {
 }
 type PersistentFleet struct {
 	transitionDisposalSessions      map[string]*checkpointTransitionDisposalSession
+	transitionAmbiguousSessions     map[string]*checkpointTransitionAmbiguousSession
 	transitionNeverSessions         map[string]*checkpointTransitionNeverSession
 	transitionTerminalSessions      map[string]*checkpointTransitionTerminalSession
 	resumeDisposalSessions          map[string]*checkpointResumeDisposalSession
