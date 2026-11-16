@@ -13,6 +13,7 @@ type checkpointTransitionTerminalSession struct {
 	ctx          context.Context
 	mu           sync.Mutex
 	closed       bool
+	publicKey    string
 	command      TransitionTerminalCommand
 	preparation  TransitionTerminalPreparation
 	manager      *PersistentManager
@@ -38,7 +39,7 @@ func (s *checkpointTransitionTerminalSession) closeLocked() {
 // PrepareTransitionTerminal retains exclusive local ownership until mutation or
 // expiry. It is not itself terminal authority; the helper must verify a fresh
 // signed grant over TransitionTerminalExecution before ExecuteTransitionTerminal.
-func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q TransitionTerminalPreparationRequest) (TransitionTerminalPreparation, error) {
+func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q TransitionTerminalPreparationRequest, publicKey string) (TransitionTerminalPreparation, error) {
 	var zero TransitionTerminalPreparation
 	if q.Command.Kind == "never_launched" {
 		return f.prepareTransitionNeverTerminal(ctx, q, transitionNeverExecutor, CurrentCheckpointCompatibility)
@@ -76,7 +77,7 @@ func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q Trans
 		return zero, err
 	}
 	m.mu.Lock()
-	session := &checkpointTransitionTerminalSession{ctx: work, command: q.Command, manager: m, cancel: cancel, done: done}
+	session := &checkpointTransitionTerminalSession{ctx: work, command: q.Command, publicKey: publicKey, manager: m, cancel: cancel, done: done}
 	failed := true
 	defer func() {
 		if failed {
@@ -116,6 +117,23 @@ func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q Trans
 		}
 		if err = checkpointTransitionTerminalResources(false, q.Command.Resume.Manifest)(call, m.p, prepared, launched); err != nil {
 			return zero, err
+		}
+
+	} else if q.Command.Unacknowledged != nil {
+		if err = verifyTransitionUnacknowledgedAuthority(m.p.Workspace, q.Command, publicKey); err != nil {
+			return zero, err
+		}
+		if owner.SHA256() != q.Command.ExpectedOwnership.SHA256() || !transitionDeadJournalsMatch(q.Command, m.p, prepared, launched) {
+			return zero, ErrRecoveryRequired
+		}
+		if err = checkpointTransitionProbeResources(q.Command.Resume.Manifest)(call, m.p, prepared, launched); err != nil {
+			return zero, err
+		}
+		fresh, readErr := readCheckpointAccountingProjection(call, m.p)
+		freshPrepared, preparedErr := readPersistentPrepared(m.p.Workspace, q.Command.Resume.Identity.OperationID)
+		freshLaunched, launchedErr := readPersistentLaunched(m.p.Workspace, q.Command.Resume.Identity.OperationID)
+		if readErr != nil || preparedErr != nil || launchedErr != nil || fresh.transitionOwners[q.Command.Resume.Manifest.Source.SuspendOperationID].SHA256() != owner.SHA256() || !transitionDeadJournalsMatch(q.Command, m.p, freshPrepared, freshLaunched) {
+			return zero, ErrRecoveryRequired
 		}
 	} else {
 		now := time.Now().UTC()
@@ -185,7 +203,17 @@ func (f *PersistentFleet) ExecuteTransitionTerminal(ctx context.Context, e Trans
 	defer cancel()
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
-	return session.manager.executeTransitionDeadLocked(call, e, checkpointTransitionTerminalResources(false, e.Command.Resume.Manifest), checkpointTransitionTerminalResources(true, e.Command.Resume.Manifest))
+	validate := checkpointTransitionTerminalResources(false, e.Command.Resume.Manifest)
+	if e.Command.Unacknowledged != nil {
+		base := validate
+		validate = func(ctx context.Context, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) error {
+			if err := verifyTransitionUnacknowledgedAuthority(p.Workspace, e.Command, session.publicKey); err != nil {
+				return err
+			}
+			return base(ctx, p, prepared, launched)
+		}
+	}
+	return session.manager.executeTransitionDeadLocked(call, e, validate, checkpointTransitionTerminalResources(true, e.Command.Resume.Manifest))
 }
 
 func (f *PersistentFleet) LookupTransitionTerminal(ctx context.Context, c TransitionTerminalCommand) (TransitionTerminalResult, bool, error) {
@@ -230,4 +258,21 @@ func (f *PersistentFleet) LookupTransitionTerminal(ctx context.Context, c Transi
 		return zero, false, err
 	}
 	return result, true, nil
+}
+
+// An unacknowledged child is only terminalized after its exact durable launch
+// authority has expired. The trusted verifier comes from helper configuration.
+func verifyTransitionUnacknowledgedAuthority(workspace string, c TransitionTerminalCommand, publicKey string) error {
+	if !c.Valid() || c.Unacknowledged == nil {
+		return ErrInvalid
+	}
+	raw, err := readJournalMode(filepath.Join(workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json"), true)
+	if err != nil {
+		return err
+	}
+	var a TransitionExecutionAuthorization
+	if decode(raw, &a) != nil || !a.Valid(publicKey) || a.Execution.Request.Command.SHA256() != c.Resume.SHA256() || time.Now().UTC().Before(a.Grant.Payload.ExpiresAt) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }

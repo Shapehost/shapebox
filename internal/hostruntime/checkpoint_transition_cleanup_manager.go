@@ -96,6 +96,11 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 	for id := range g.transitionResumed {
 		runtimes[id] = true
 	}
+	for id, r := range g.transitionTerminated {
+		if r.Command.Unacknowledged != nil {
+			runtimes[id] = true
+		}
+	}
 	runtimes[c.DiskOwnerOperationID] = true
 	lineage, err := readRestartLineage(m.p.Workspace)
 	if err != nil {
@@ -197,6 +202,13 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 			return z, e
 		}
 	}
+	for id, r := range g.transitionTerminated {
+		if r.Command.Unacknowledged != nil {
+			if e = checkpointRemoveBacking(ctx, m.p, id, r.Command.Resume.Manifest); e != nil {
+				return z, e
+			}
+		}
+	}
 	for id := range runtimes {
 		if e = checkpointRemoveRuntime(m.p, id); e != nil {
 			return z, e
@@ -279,6 +291,11 @@ func transitionCleanupCompleted(p Profile, g checkpointProjection) (TransitionCl
 	}
 	for id := range g.transitionResumed {
 		runtimes[id] = true
+	}
+	for id, r := range g.transitionTerminated {
+		if r.Command.Unacknowledged != nil {
+			runtimes[id] = true
+		}
 	}
 	for id := range runtimes {
 		if err := persistentDeletedAbsent(p.Workspace, id); err != nil {

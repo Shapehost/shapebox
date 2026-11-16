@@ -7,7 +7,14 @@ import (
 
 // TransitionTerminalCommand is separately signed authority over one exact v3
 // claim. Execution authority and a read-only death observation cannot replace it.
+type TransitionLaunchedIdentity struct {
+	Runtime        checkpoint.RuntimeIdentity `json:"runtime"`
+	PreparedSHA256 string                     `json:"prepared_sha256"`
+	LaunchedSHA256 string                     `json:"launched_sha256"`
+}
+
 type TransitionTerminalCommand struct {
+	Unacknowledged    *TransitionLaunchedIdentity    `json:"unacknowledged,omitempty"`
 	Version           int                            `json:"version"`
 	OperationID       string                         `json:"operation_id"`
 	Resume            TransitionResumeCommand        `json:"resume"`
@@ -23,9 +30,17 @@ func (c TransitionTerminalCommand) Valid() bool {
 	}
 	switch c.Kind {
 	case "dead_exit":
-		return o.Phase == "transition_running" && o.Runtime != nil
+		if o.Phase == "transition_running" {
+			return o.Runtime != nil && c.Unacknowledged == nil
+		}
+		if o.Phase != "transition_claimed" || o.Runtime != nil || c.Unacknowledged == nil {
+			return false
+		}
+		a := c.Unacknowledged
+		runtime := a.Runtime
+		return digestPattern.MatchString(a.PreparedSHA256) && digestPattern.MatchString(a.LaunchedSHA256) && runtime.OperationID == r.Identity.OperationID && runtime.CommandSHA256 == r.SHA256() && runtime.HostBootID == r.CurrentCompatibility.HostBootID && runtime.PID > 0 && runtime.StartTicks > 0 && runtime.CgroupDevice > 0 && runtime.CgroupInode > 0
 	case "never_launched":
-		return o.Phase == "transition_claimed" && o.Runtime == nil
+		return o.Phase == "transition_claimed" && o.Runtime == nil && c.Unacknowledged == nil
 	default:
 		return false
 	}
@@ -122,7 +137,7 @@ func (r TransitionTerminalResult) ValidFor(c TransitionTerminalCommand) bool {
 	}
 	switch c.Kind {
 	case "dead_exit":
-		return digestPattern.MatchString(r.PreparedSHA256) && digestPattern.MatchString(r.LaunchedSHA256) && r.Exit != nil && r.Exit.Runtime == *c.ExpectedOwnership.Runtime && r.Exit.ExitedAt == r.CompletedAt && r.Exit.ReceiptSHA256 == r.exitReceiptSHA256() && r.QuarantineSHA256 == "" && r.RetainedDiskMiB == 0
+		return digestPattern.MatchString(r.PreparedSHA256) && digestPattern.MatchString(r.LaunchedSHA256) && r.Exit != nil && r.Exit.Runtime == c.deadRuntime() && (c.Unacknowledged == nil || (r.PreparedSHA256 == c.Unacknowledged.PreparedSHA256 && r.LaunchedSHA256 == c.Unacknowledged.LaunchedSHA256)) && r.Exit.ExitedAt == r.CompletedAt && r.Exit.ReceiptSHA256 == r.exitReceiptSHA256() && r.QuarantineSHA256 == "" && r.RetainedDiskMiB == 0
 	case "never_launched":
 		b := c.Resume.Manifest.Resources
 		return r.Exit == nil && r.LaunchedSHA256 == "" && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && digestPattern.MatchString(r.QuarantineSHA256) && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= b.MemoryMiB+b.DiskMiB+64
@@ -150,4 +165,22 @@ func (r TransitionTerminalResult) StoreRetirement() checkpoint.TransitionResumeR
 		return checkpoint.TransitionResumeRetirement{}
 	}
 	return checkpoint.TransitionResumeRetirement{Version: 1, ClaimSHA256: r.Command.ExpectedOwnership.ClaimSHA256(), ReceiptSHA256: r.SHA256(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
+}
+
+func (c TransitionTerminalCommand) deadRuntime() checkpoint.RuntimeIdentity {
+	if c.Unacknowledged != nil {
+		return c.Unacknowledged.Runtime
+	}
+	if c.ExpectedOwnership.Runtime != nil {
+		return *c.ExpectedOwnership.Runtime
+	}
+	return checkpoint.RuntimeIdentity{}
+}
+func transitionDeadJournalsMatch(c TransitionTerminalCommand, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) bool {
+	runtime := c.deadRuntime()
+	if !c.Valid() || c.Kind != "dead_exit" || launched.Validate(prepared) != nil || prepared.CommandSHA256 != c.Resume.SHA256() || prepared.ProfileSHA256 != c.Resume.ProfileSHA256 || prepared.RuntimeProfileSHA256 != p.RuntimeShape().SHA256() || prepared.RuntimeUID != p.UID || prepared.RuntimeGID != p.GID || prepared.BootID != runtime.HostBootID || launched.Process.PID != runtime.PID || launched.Process.StartTicks != runtime.StartTicks || prepared.Cgroup.Device != runtime.CgroupDevice || prepared.Cgroup.Inode != runtime.CgroupInode {
+		return false
+	}
+	hash, err := prepared.SHA256()
+	return err == nil && (c.Unacknowledged == nil || (hash == c.Unacknowledged.PreparedSHA256 && snapshotHash(launched) == c.Unacknowledged.LaunchedSHA256))
 }

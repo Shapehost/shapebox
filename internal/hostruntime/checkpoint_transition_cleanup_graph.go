@@ -124,7 +124,19 @@ func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g chec
 			generation = r.Command.Identity.NodeGenerationSHA256
 		}
 	}
-	if len(g.transitionResumes) != len(g.transitionResumed)+len(g.transitionDisposed)+len(g.transitionAmbiguousDisposed) {
+	unacknowledged := 0
+	for id, r := range g.transitionTerminated {
+		if r.Command.Unacknowledged != nil {
+			if _, ok := g.transitionResumed[id]; ok {
+				return false
+			}
+			if !r.ValidFor(r.Command) || r.Exit == nil {
+				return false
+			}
+			unacknowledged++
+		}
+	}
+	if len(g.transitionResumes) != len(g.transitionResumed)+len(g.transitionDisposed)+len(g.transitionAmbiguousDisposed)+unacknowledged {
 		return false
 	}
 	// A never-launched attempt changes current node authority without becoming
