@@ -1,0 +1,65 @@
+{
+  "scope": "read_only_retained_resume_metadata",
+  "guest_pid": 70562,
+  "observation": {
+    "boot": "b0a6125a-cb90-4700-a5a9-fcc03f5e1243",
+    "entries": [
+      {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-13345ca8d8d1/runtime/fleet/f9fb3de5bbc09ede98c8de9de5b10976/checkpoint-artifacts/c27d13fa378facb5ab4788df4e27bc27.ownership.json",
+        "device": 64784,
+        "inode": 243781074,
+        "size": 939,
+        "mode": "0o600",
+        "sha256": "e095a7a80448bcebcb8f9a2100bfdef2e15e86d6729cb759f47af26ff9b045ee",
+        "ownership": {
+          "version": 1,
+          "checkpoint_id": "c27d13fa378facb5ab4788df4e27bc27",
+          "manifest_sha256": "281663405e434f2064ad9e1ba90690308a8d5ec647533ab0b5fc859ebe38d8ec",
+          "revision": 2,
+          "phase": "resume_claimed",
+          "source_exit": {
+            "runtime": {
+              "operation_id": "f9fb3de5bbc09ede98c8de9de5b10976",
+              "command_sha256": "ed8c7572a4529636537828ddc3a2198570a27e32ad59a81d16e1d911e85c8df3",
+              "host_boot_id": "b0a6125a-cb90-4700-a5a9-fcc03f5e1243",
+              "pid": 69093,
+              "start_ticks": 4123994,
+              "cgroup_device": 28,
+              "cgroup_inode": 24133
+            },
+            "receipt_sha256": "a062cf360fbde9779448d746d63541d6dbac3b0594017e37e3cb488c1fb365f0",
+            "exited_at": "2026-11-15T23:53:52.862600423Z"
+          },
+          "resume": {
+            "operation_id": "5d170a95714ccae24b6d384354903f36",
+            "command_sha256": "cfc20535719ea1aabedb7747c74c44e3a979f85f8b004b84cb5a7e6b5d0f7a82",
+            "machine_generation": 2,
+            "assignment_id": "02947be2dada6e0d5b118991ff968cd1",
+            "assignment_epoch": 1,
+            "node_generation_sha256": "35dd3742e7826ad9ce1d349b3d87a4ec569a104686565121fbbaccd010c69c1b"
+          }
+        }
+      },
+      {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-13345ca8d8d1/runtime/fleet/f9fb3de5bbc09ede98c8de9de5b10976/persistent-checkpoints/5d170a95714ccae24b6d384354903f36.resume-intent.json",
+        "device": 64784,
+        "inode": 202129358,
+        "size": 4331,
+        "mode": "0o600",
+        "sha256": "cfc20535719ea1aabedb7747c74c44e3a979f85f8b004b84cb5a7e6b5d0f7a82"
+      },
+      {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-13345ca8d8d1/runtime/fleet/f9fb3de5bbc09ede98c8de9de5b10976/checkpoint-deletions",
+        "absent": true
+      },
+      {
+        "path": "/var/lib/agents-cloud/runs/managed-service-split-13345ca8d8d1/runtime/persistent-network/5d170a95714ccae24b6d384354903f36.released.json",
+        "device": 64784,
+        "inode": 243781075,
+        "size": 262,
+        "mode": "0o600",
+        "sha256": "c0dec5165d979353a903aa5067d08d4cf5680628f4eb03150579de3019391e82"
+      }
+    ]
+  }
+}
