@@ -134,3 +134,16 @@ from signed file metadata, installs one cached package with an epoch, refuses a
 missing archive and tampered index/signature, and checks the retained filename
 shape. Native architecture is irrelevant to this no-code Architecture:all fixture;
 production metadata remains pinned amd64. Tests do not qualify the real lab image.
+
+### Fresh lab harness storage prerequisites
+
+Before the first service-split workload, lab setup must explicitly prepare the
+data root `/var/lib/agents-cloud` plus `/var/lib/agents-cloud/reports` and
+`/var/lib/agents-cloud/runs` as real root:root
+mode0700 directories on the dedicated data mount. Verify exact lab hostname/UUID,
+mount and absence of the selected paths before creating them. Do not recursively
+chown/chmod an existing tree or adopt a symlink. Existing protected directories and
+historical evidence are preserved. The harness checks the data root, both subdirectories and their
+root-owned, non-group/world-writable real ancestors immediately after lab identity,
+before creating its work/report directories or provisioning services. Missing or
+unsafe storage produces a clear refusal; the harness does not create/adopt it.
