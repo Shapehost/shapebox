@@ -1,0 +1,9 @@
+{
+  "source": "3ee5b30f0ce032e24dc0234fbd0a7e9f66c67fde",
+  "platform": "linux/arm64",
+  "image": "sha256:8efafb5922b98d5effdccb914f7848c556bdfe45d954a6e2b06b850a6ce52db8",
+  "binaries": {
+    "hostruntime.test": "b4fdf7810d1c764a7df3d9a41dfada05c97d1f9d6d3985b2f77d72a861c35d10",
+    "localhelper.test": "bcbb0e41b429717c64fb8cbe37ebbb4d2b4546fb2d7b3ff471c207d4d1808281"
+  }
+}

@@ -21,7 +21,7 @@ func helperCommand(args []string, out io.Writer) error {
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	if args[0] == "helper" {
+	if args[0] == "helper" || args[0] == "helper-recovery" {
 		path := flags.String("config", "", "protected local helper configuration")
 		if err := flags.Parse(args[1:]); err != nil {
 			return errors.New("invalid helper flags")
@@ -35,6 +35,12 @@ func helperCommand(args []string, out io.Writer) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if args[0] == "helper-recovery" {
+			return localhelper.ServeHistoricalRecovery(ctx, cfg)
+		}
+		if cfg.HistoricalRecovery != nil {
+			return errors.New("historical recovery configuration requires helper-recovery command")
+		}
 		if cfg.SmokeProfileFile != "" {
 			profile, e := hostruntime.LoadProfileForInspection(cfg.SmokeProfileFile)
 			if e != nil {

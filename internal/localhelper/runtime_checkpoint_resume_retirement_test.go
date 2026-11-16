@@ -59,7 +59,7 @@ func (f *retirementHelperFake) LookupCheckpointResumeRetirement(context.Context,
 
 func TestResumeRetirementHelperSeparatesInventoryAndMutationAuthority(t *testing.T) {
 	for _, action := range []string{"resume-retirement-prepare", "resume-retirement"} {
-		for _, kind := range []string{"valid", "wrong_scope", "wrong_hash", "expired", "wrong_node", "changed_inventory", "invalid_result"} {
+		for _, kind := range []string{"valid", "wrong_scope", "wrong_hash", "expired", "wrong_node", "changed_inventory", "invalid_result", "historical_match", "historical_wrong"} {
 			t.Run(action+"/"+kind, func(t *testing.T) {
 				c := retirementHelperCommand()
 				now := time.Now().UTC()
@@ -108,18 +108,24 @@ func TestResumeRetirementHelperSeparatesInventoryAndMutationAuthority(t *testing
 				raw, _ := json.Marshal(in)
 				fake := &retirementHelperFake{bad: kind == "invalid_result"}
 				h := runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Resume.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}}
+				if kind == "historical_match" {
+					h.historicalGeneration = c.Resume.Identity.NodeGenerationSHA256
+				}
+				if kind == "historical_wrong" {
+					h.historicalGeneration = strings.Repeat("f", 64)
+				}
 				request := httptest.NewRequest("POST", checkpointPrefix+action, bytes.NewReader(raw))
 				request.Header.Set("Content-Type", "application/json")
 				response := &retirementDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 				h.ServeHTTP(response, request)
-				if action == "resume-retirement-prepare" && (kind == "valid" || kind == "invalid_result") {
+				if action == "resume-retirement-prepare" && (kind == "valid" || kind == "historical_match" || kind == "invalid_result") {
 					if !response.deadline.Equal(q.ExpiresAt) {
 						t.Fatal("preparation response deadline is not signed expiry")
 					}
 				} else if !response.deadline.IsZero() {
 					t.Fatal("ordinary or unauthorized request extended deadline")
 				}
-				if kind == "valid" {
+				if kind == "valid" || kind == "historical_match" {
 					if response.Code != 200 || fake.calls != 1 {
 						t.Fatalf("%d %s calls=%d", response.Code, response.Body.String(), fake.calls)
 					}

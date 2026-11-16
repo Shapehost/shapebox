@@ -49,7 +49,7 @@ func (h *runtimeHandler) serveCheckpointResumeDisposal(w http.ResponseWriter, r 
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
 	verify := func(c hostruntime.CheckpointResumeDisposalCommand, g executiongrant.Grant, scope, hash string) error {
-		if c.Retirement.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID {
+		if c.Retirement.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Retirement.Command.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
 		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
@@ -62,7 +62,7 @@ func (h *runtimeHandler) serveCheckpointResumeDisposal(w http.ResponseWriter, r 
 			http.Error(w, "invalid disposal command", 400)
 			return
 		}
-		if in.Command.Retirement.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID {
+		if in.Command.Retirement.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(in.Command.Retirement.Command.Resume.Identity.NodeGenerationSHA256) {
 			http.Error(w, "invalid disposal node", 403)
 			return
 		}
