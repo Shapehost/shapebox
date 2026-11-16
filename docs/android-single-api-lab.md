@@ -29,3 +29,62 @@ Only after successful browser receipt validation does the fixture delete its mac
 Local tests: 31 Android Python checks, 56 network checkpoint checks and eight existing runtime-installer checks pass; the full native HTTP race suite passes. An earlier filtered HTTP invocation selected zero tests and is not credited. New checks exercise exact resource boundaries, unchanged managed requirements, config pinning, exclusive parser routing, installed relay/envelope identity, public one-machine provisioning and cleanup ordering, and browser receipt rejection. Python compilation passes. This is local source validation only; no actual API machine, browser run or lab mutation has been performed by this implementation.
 
 The fixture composes reviewed project-membership APIs and current network integration, preserving shared control-plane/node file-stream selection. Android and network AST regressions evaluate the actual control-plane arguments and node selector. Runtime product binaries must include these composed APIs; the historical `3865e04` bundle lacks membership provisioning and cannot run this expanded fixture.
+
+## Expanded product receipt (version 2)
+
+The current harness requires version 2. Earlier APK/viewer-only receipts remain
+historical evidence and cannot pass this gate. The private handoff supplies the
+exact `required_checks`, `required_operations`, fixed Unicode/percent `text_probe`,
+managed IME artifact hash and `open_plan_gaps`. Every check must be explicitly
+`true`; missing, false, extra or incorrectly typed fields fail closed. The receipt
+is a bounded operator/browser evidence statement, not independent cryptographic
+proof that an app displayed text. Preserve source-bound browser/device evidence
+alongside it; never manufacture completion from API admission alone.
+
+Perform the original ordinary-login, upload/install/hash, package-list/launch,
+viewer/input/export and authorization checks, then:
+
+1. Read the bounded main log through the product panel. Record output byte count
+   (at most 1024), SHA-256 and explicit truncation flag without copying log text
+   into the receipt.
+2. Verify the pinned managed IME is installed and selected, and that input without
+   a focused field is refused. Focus an editable Android field and send the exact
+   handoff text, including literal percent signs, CJK and emoji. Record submitted
+   and visibly observed UTF-8 hashes, focused package, initial display epoch and
+   helper APK hash. Recheck the same text operation: record that its ID is
+   unchanged and the test string appears exactly once. API success alone cannot
+   establish delivery or no duplication. The existing API probe APK has no
+   editable field; a separately pinned focusable test app/surface is still needed.
+3. Rotate portrait→landscape→portrait through the product panel. Record three
+   distinct display epochs, successful ready results, separate desktop-session
+   IDs and complete native frames at 1280×720 then 720×1280. Verify pointer mapping,
+   stale-input refusal, pending-export invalidation and viewer rotation denial.
+4. Verify the managed helper cannot be installed over or uninstalled through
+   tenant package actions. Uninstall the selected probe package through the
+   product API, then perform a new list operation and confirm that exact package
+   is absent. Complete these steps last so earlier app checks remain possible.
+
+`operation_ids` must contain unique IDs for `describe`, `install`, `list`,
+`launch`, `logcat`, `text`, `orientation_landscape`, `orientation_portrait`,
+`uninstall`, and `list_after_uninstall`. The six new actions additionally require
+`product_proofs.results` entries with their exact operation ID/action, completed
+status, zero exit code, false timed-out/canceled/truncated flags and the same
+version-2 container binding. A pending or unknown result never passes.
+
+The strict `product_proofs` object also contains:
+
+- `logcat`: `bytes`, `sha256`, `truncated`.
+- `text`: `helper_sha256`, `focused_package`, `submitted_sha256`,
+  `observed_sha256`, `display_epoch`, `replay_operation_id`,
+  `observed_occurrences` (exactly one).
+- `orientation`: `initial_epoch`, and `landscape`/`portrait` frame objects each
+  containing `epoch`, `ready`, `width`, `height`, `sha256`, `desktop_session_id`.
+- `uninstall`: exact `package`, `absent: true`, and the new `list_operation_id`.
+
+This expanded gate still does **not** implement or qualify the original plan's
+stronger-permission private session-scoped raw ADB tunnel. Native PNG/RFB is the
+implemented viewer transport; the planned scrcpy path or an explicitly measured
+and reviewed alternative remains a separate architectural disposition. Native
+APK compatibility, app persistence/fork, resume and 100-cycle qualification also
+remain separate. Capacity requirements, deadlines, existing evidence, candidate
+images and runtime services are unchanged by this receipt-only update.

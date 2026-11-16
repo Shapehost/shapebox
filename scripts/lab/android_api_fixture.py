@@ -8,7 +8,7 @@ import secrets
 import shutil
 import time
 from android_managed_contract import SHAPE, SHAPE_SHA, MIB, bind_profile
-from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA
+from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA, TEXT_IME_SHA
 
 
 def resources():
@@ -66,15 +66,51 @@ def prepare(fixture,config):
 
 BROWSER_CHECKS=frozenset(('ordinary_session','describe_v2','upload_committed','installed_package_hash','package_list','package_launch','native_frame','native_png','tap_swipe_home_back','viewer_control_denied','cross_project_denied','foreign_session_denied','revocation_invalidates_export','console_clean'))
 
+# Version two deliberately cannot credit the earlier APK/viewer-only checklist.
+BROWSER_CHECKS |= frozenset(('bounded_logcat','managed_ime_installed_pin','literal_unicode_percent_visible',
+    'text_replay_no_duplicate','managed_ime_default_selected','managed_ime_no_focus_refused','orientation_landscape','orientation_portrait','orientation_pointer_mapping',
+    'stale_orientation_input_denied','rotation_invalidates_export','orientation_viewer_denied',
+    'uninstall_completed','uninstall_absent_after_refresh','protected_helper_install_uninstall_denied'))
+BROWSER_OPERATIONS=('describe','install','list','launch','logcat','text','orientation_landscape','orientation_portrait','uninstall','list_after_uninstall')
+TEXT_PROBE='Literal %s 100% 中文 😀'
+PLAN_GAPS=('authorized_private_session_scoped_raw_adb','scrcpy_transport_or_explicit_measured_alternative',
+           'native_apk_fork_persistence_resume_and_100_cycles')
+
+def _hex(value,size):return isinstance(value,str) and re.fullmatch('[0-9a-f]{'+str(size)+'}',value) is not None
+
+def _expanded_browser_proofs(value):
+    proofs=value['product_proofs'];ids=value['operation_ids'];binding=value['binding']
+    if not isinstance(proofs,dict) or set(proofs)!={'results','logcat','text','orientation','uninstall'}:raise ValueError('Missing expanded product proofs')
+    results=proofs['results'];required=set(BROWSER_OPERATIONS)-{'describe','install','list','launch'}
+    if not isinstance(results,dict) or set(results)!=required:raise ValueError('Missing product operation results')
+    for name,result in results.items():
+        action='orientation' if name.startswith('orientation_') else 'list' if name=='list_after_uninstall' else name
+        if not isinstance(result,dict) or set(result)!={'operation_id','action','status','binding','exit_code','timed_out','canceled','truncated'} or result['operation_id']!=ids[name] or result['action']!=action or result['status']!='completed' or type(result['exit_code']) is not int or result['exit_code']!=0 or any(result[k] is not False for k in ('timed_out','canceled','truncated')) or result['binding']!=binding:raise ValueError('Unconfirmed or foreign product result')
+    log=proofs['logcat']
+    if not isinstance(log,dict) or set(log)!={'bytes','sha256','truncated'} or type(log['bytes']) is not int or not 0<=log['bytes']<=1024 or not _hex(log['sha256'],64) or type(log['truncated']) is not bool:raise ValueError('Invalid bounded log evidence')
+    text=proofs['text'];expected=hashlib.sha256(TEXT_PROBE.encode()).hexdigest()
+    if not isinstance(text,dict) or set(text)!={'helper_sha256','focused_package','submitted_sha256','observed_sha256','display_epoch','replay_operation_id','observed_occurrences'} or text['helper_sha256']!=TEXT_IME_SHA or text['submitted_sha256']!=expected or text['observed_sha256']!=expected or not _hex(text['display_epoch'],32) or text['replay_operation_id']!=ids['text'] or type(text['observed_occurrences']) is not int or text['observed_occurrences']!=1 or not isinstance(text['focused_package'],str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+',text['focused_package']) or len(text['focused_package'])>255:raise ValueError('Literal focused-app IME evidence missing')
+    rotation=proofs['orientation']
+    if not isinstance(rotation,dict) or set(rotation)!={'initial_epoch','landscape','portrait'} or not _hex(rotation['initial_epoch'],32) or text['display_epoch']!=rotation['initial_epoch']:raise ValueError('Missing initial display epoch')
+    epochs={rotation['initial_epoch']}
+    for name,width,height in [('landscape',1280,720),('portrait',720,1280)]:
+        frame=rotation[name]
+        if not isinstance(frame,dict) or set(frame)!={'epoch','ready','width','height','sha256','desktop_session_id'} or not _hex(frame['epoch'],32) or frame['epoch'] in epochs or frame['ready'] is not True or type(frame['width']) is not int or type(frame['height']) is not int or frame['width']!=width or frame['height']!=height or not _hex(frame['sha256'],64) or not _hex(frame['desktop_session_id'],32):raise ValueError('Unconfirmed native orientation frame')
+        epochs.add(frame['epoch'])
+    if rotation['landscape']['desktop_session_id']==rotation['portrait']['desktop_session_id']:raise ValueError('Rotation reused desktop session')
+    uninstall=proofs['uninstall']
+    if not isinstance(uninstall,dict) or set(uninstall)!={'package','absent','list_operation_id'} or uninstall['package']!=value['package'] or uninstall['absent'] is not True or uninstall['list_operation_id']!=ids['list_after_uninstall']:raise ValueError('Exact package removal evidence missing')
+
 
 def validate_browser_receipt(value,*,token,project,machine,apk_sha256):
-    expected={'receipt_id','project_id','machine_id','checks','operation_ids','transfer_id','package','installed_sha256','binding','screenshot'}
+    expected={'receipt_id','project_id','machine_id','checks','operation_ids','transfer_id','package','installed_sha256','binding','screenshot','version','product_proofs'}
     if not isinstance(value,dict) or set(value)!=expected:raise ValueError('Unexpected Android browser receipt')
+    if type(value['version']) is not int or value['version']!=2:raise ValueError('Expanded browser receipt version required')
     if value['receipt_id']!=token or value['project_id']!=project or value['machine_id']!=machine:raise ValueError('Foreign Android browser receipt')
     checks=value['checks']
     if not isinstance(checks,dict) or set(checks)!=BROWSER_CHECKS or not all(v is True for v in checks.values()):raise ValueError('Incomplete Android browser checks')
     ids=value['operation_ids']
-    if not isinstance(ids,dict) or set(ids)!={'describe','install','list','launch'} or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{32}',v) for v in ids.values()) or len(set(ids.values()))!=4:raise ValueError('Invalid Android operation identities')
+    if not isinstance(ids,dict) or set(ids)!=set(BROWSER_OPERATIONS) or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{32}',v) for v in ids.values()) or len(set(ids.values()))!=len(BROWSER_OPERATIONS):raise ValueError('Invalid Android operation identities')
     if not isinstance(value['transfer_id'],str) or not re.fullmatch('[0-9a-f]{32}',value['transfer_id']):raise ValueError('Invalid upload identity')
     if value['installed_sha256']!=apk_sha256 or not isinstance(value['package'],str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+',value['package']) or len(value['package'])>255:raise ValueError('Installed package proof missing')
     b=value['binding']
@@ -85,6 +121,7 @@ def validate_browser_receipt(value,*,token,project,machine,apk_sha256):
     if b['profile_sha256']!=hashlib.sha256(canonical(PROFILE)).hexdigest():raise ValueError('Foreign Android profile')
     shot=value['screenshot']
     if not isinstance(shot,dict) or set(shot)!={'width','height','sha256'} or shot['width']!=720 or shot['height']!=1280 or not isinstance(shot['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',shot['sha256']):raise ValueError('Native screenshot proof missing')
+    _expanded_browser_proofs(value)
     return value
 
 
@@ -112,7 +149,7 @@ def browser_hold(work,origin,password,project,machine,config,progress,deadline,r
     from browser_machine_fixture import _read_private,_write_private
     token=secrets.token_hex(16);connection=work/'android-api-browser-connection.json';done=work/'android-api-browser-done.json'
     if connection.exists() or done.exists():raise ValueError('Existing Android browser handoff')
-    _write_private(connection,dict(origin=origin,email=test_identities['operator']['email'],password=test_identities['operator']['password'],project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,test_identities=test_identities,**relay))
+    _write_private(connection,dict(origin=origin,email=test_identities['operator']['email'],password=test_identities['operator']['password'],project_id=project,machine_id=machine,receipt_id=token,required_checks=sorted(BROWSER_CHECKS),receipt_version=2,required_operations=list(BROWSER_OPERATIONS),text_probe=TEXT_PROBE,text_ime_sha256=TEXT_IME_SHA,open_plan_gaps=list(PLAN_GAPS),completion_file=str(done),apk_path=config['apk'],apk_sha256=config['apk_sha256'],tunnel_required=True,test_identities=test_identities,**relay))
     progress.update(stage='awaiting_android_browser',browser_receipt_pending=True)
     try:
         while time.monotonic()<min(deadline,progress['browser_deadline']):
