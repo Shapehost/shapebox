@@ -50,3 +50,26 @@ ALTER TABLE machine_checkpoints DROP CONSTRAINT machine_checkpoints_state_check;
 ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning'));
 DROP INDEX machine_checkpoint_active;
 CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','transition_cleaning');
+
+-- Read-only terminal observations cannot release allocations. Each challenge is
+-- immutable, and at most one exact terminal owner is accepted per transition.
+CREATE TABLE checkpoint_transition_owner_observations (
+ challenge_id text PRIMARY KEY CHECK(challenge_id ~ '^[0-9a-f]{32}$'),
+ resume_operation_id text NOT NULL REFERENCES checkpoint_transition_attempts(operation_id),
+ issuer_id text NOT NULL REFERENCES auth_users(id),
+ preparation_request jsonb NOT NULL CHECK(jsonb_typeof(preparation_request)='object' AND octet_length(preparation_request::text)<=1048576),
+ result jsonb CHECK(jsonb_typeof(result)='object' AND octet_length(result::text)<=1048576),
+ completed_at timestamptz,
+ CHECK((result IS NULL)=(completed_at IS NULL))
+);
+CREATE UNIQUE INDEX checkpoint_transition_owner_observed_once ON checkpoint_transition_owner_observations(resume_operation_id) WHERE result IS NOT NULL;
+CREATE TRIGGER checkpoint_transition_owner_observation_history BEFORE UPDATE OR DELETE ON checkpoint_transition_owner_observations FOR EACH ROW EXECUTE FUNCTION preserve_checkpoint_transition_execution();
+
+CREATE FUNCTION preserve_checkpoint_transition_observation_request() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.preparation_request IS DISTINCT FROM OLD.preparation_request THEN
+  RAISE EXCEPTION 'immutable transition observation challenge' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER checkpoint_transition_owner_observation_request BEFORE UPDATE ON checkpoint_transition_owner_observations FOR EACH ROW EXECUTE FUNCTION preserve_checkpoint_transition_observation_request();

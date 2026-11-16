@@ -141,3 +141,23 @@ template policy. Host successor/target-policy/collection checks passed (0.602s).
 These are source and database proofs, not a launched transitioned guest. Graceful
 terminal ownership observation, final cleanup accounting and complete helper/node
 transport remain open; dispatch remains disabled.
+
+### Read-only terminal ownership acceptance
+
+A fresh administrator/project-authorized challenge now binds the exact accepted
+transition runtime. The private acceptance transaction authenticates the node,
+locks current assignment and generation, verifies the original signed launch grant
+against its immutable issued ledger, and accepts only the exact protected terminal
+owner/exit observation. Challenges and accepted results are immutable; conflicting
+observations refuse. Observation changes neither desired state nor any allocation.
+Physical cleanup remains a separate authorized operation.
+
+Actual isolated PostgreSQL tests passed (1.320s):
+`go test -tags integration ./internal/machines -run '^TestTransitionOwnershipObservation' -count=1`.
+Cases cover current generation and administrator revocation, substituted historical
+ownership, a validly signed but unrecorded launch interval, exact replay, conflicting
+receipt refusal, immutable challenge history and retained compute/copy/source disk.
+`go test ./internal/executiongrant ./migrations -count=1` passed (0.272s/0.230s).
+The database fixture supplies receipt contents; it is not proof of actual host
+observation, process exit or physical removal. The separate host observer and final
+cleanup/transport composition remain required before exposure.
