@@ -116,6 +116,31 @@ def process(argv, payload, timeout):
         return child.returncode, out.read(), err.read()
 
 
+def decode_cli(action, raw, args):
+    require(len(raw) <= 2 * 1024 * 1024, 'CLI JSON exceeds bound')
+    if action not in ('file-upload', 'file-download'):
+        return json.loads(raw)
+    decoder, values, text = json.JSONDecoder(), [], raw.decode()
+    while text.strip():
+        require(len(values) < 2, 'Unexpected extra transfer record')
+        value, used = decoder.raw_decode(text.lstrip())
+        require(isinstance(value, dict), 'Transfer record must be an object')
+        values.append(value); text = text.lstrip()[used:]
+    require(values and HEX.fullmatch(values[0].get('id', '')), 'Transfer identity missing')
+    flags = dict(zip(map(str, args[::2]), map(str, args[1::2])))
+    transfer_id = values[0]['id']; expected_action = 'put' if action == 'file-upload' else 'get'
+    for value in values:
+        require(value.get('id') == transfer_id and value.get('input') == values[0].get('input'), 'Transfer records changed identity or input')
+        require(isinstance(value.get('input'), dict) and value['input'].get('action') == expected_action and value['input'].get('name') == flags.get('--name'), 'Transfer input differs from request')
+    terminal = values[-1]; phase = 'committed' if action == 'file-upload' else 'released'
+    receipt, command = terminal.get('receipt') or {}, terminal.get('command') or {}
+    require(terminal.get('phase') == phase and receipt.get('state') == phase and receipt.get('transfer_id') == transfer_id, 'Transfer terminal receipt missing or mismatched')
+    require(command.get('transfer_id') == transfer_id and command.get('project_id') == flags.get('--project') and command.get('machine_id') == flags.get('--machine') and command.get('action') == expected_action and command.get('name') == flags.get('--name'), 'Transfer terminal command scope differs')
+    # vmctl validates typed command/descriptor/receipt hashes before emitting them.
+    # Here bind its initial metadata and final record, including exact upload replay.
+    return terminal
+
+
 class Workflow:
     def __init__(self, config, work):
         self.c, self.work = config, protected(str(work), True)
@@ -151,7 +176,7 @@ class Workflow:
             require(code != 0 and b'API request rejected: unauthorized' in err, 'Expected actual authorization denial')
             return None
         require(code == 0, 'User command failed: ' + action)
-        return json.loads(out)
+        return decode_cli(action, out, list(args))
 
     def scope(self):
         return ['--project', self.c['project_id']]

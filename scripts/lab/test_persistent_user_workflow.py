@@ -88,6 +88,21 @@ class Fixture(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             f.process([os.sys.executable, '-c', 'import sys; sys.stdout.write("x" * (2*1024*1024+1))'], None, 5)
 
+    def test_actual_style_transfer_records(self):
+        for action, kind, phase in [('file-upload','put','committed'),('file-download','get','released')]:
+            with self.subTest(action=action):
+                args=['--project',P,'--machine',MACHINE,'--name','payload','--request','test']
+                initial={'id':OP,'input':{'action':kind,'name':'payload'},'phase':'pending_discovery'}
+                terminal=dict(initial,phase=phase,command={'transfer_id':OP,'project_id':P,'machine_id':MACHINE,'action':kind,'name':'payload'},receipt={'transfer_id':OP,'state':phase})
+                wire=(json.dumps(initial)+'\n'+json.dumps(terminal)+'\n').encode()
+                self.assertEqual(f.decode_cli(action,wire,args),terminal)
+                if action=='file-upload': self.assertEqual(f.decode_cli(action,json.dumps(terminal).encode(),args),terminal)
+                for bad in [json.dumps(initial).encode(),wire+json.dumps(terminal).encode(),(json.dumps(initial)+json.dumps(dict(terminal,id='f'*32))).encode(),(json.dumps(initial)+json.dumps(dict(terminal,receipt={'state':phase,'transfer_id':'f'*32}))).encode()]:
+                    with self.assertRaises(RuntimeError): f.decode_cli(action,bad,args)
+                wrong=copy.deepcopy(terminal);wrong['command']['machine_id']='f'*32
+                with self.assertRaises(RuntimeError): f.decode_cli(action,(json.dumps(initial)+json.dumps(wrong)).encode(),args)
+        with self.assertRaises(json.JSONDecodeError): f.decode_cli('session',b'{} {}',[])
+
     def fake_run(self, failure=None):
         outer = self
         class Run(f.Workflow):
