@@ -17,7 +17,7 @@ import (
 // transitionExecutionOnDiskFixture materializes real snapshot payload hashes and
 // typed history. Process/cgroup inode identities remain injected test evidence;
 // this fixture does not claim real jailed execution or provenance qualification.
-func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, TransitionResumeResult, checkpoint.TransitionOwnership) {
+func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool) (*PersistentManager, TransitionResumeResult, checkpoint.TransitionOwnership) {
 	t.Helper()
 	_, prepared := ownershipFixture(t)
 	p, s, old, _ := checkpointProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
@@ -77,6 +77,22 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 	old.ManifestSHA256 = s.Manifest.SHA256()
 	old.Identity.NodeGenerationSHA256 = evidence.SourceNodeGenerationSHA256
 	retirement, retired := retirementFixture(old, s.SourceExit)
+	var disposal *CheckpointResumeDisposalResult
+	var plan *resumeRetirementPlan
+	if len(disposedPredecessor) > 0 && disposedPredecessor[0] {
+		plan = &resumeRetirementPlan{Version: 1, Command: retirement, Objects: []resumeRetirementObject{}, RetainedDiskMiB: 0}
+		retired.QuarantineSHA256 = snapshotHash(*plan)
+		retired.RetainedDiskMiB = 0
+		retired.Preparation.InventorySHA256 = retired.QuarantineSHA256
+		command := CheckpointResumeDisposalCommand{Version: 1, OperationID: strings.Repeat("1", 32), Retirement: retired, IssuedAt: retired.CompletedAt.Add(time.Second)}
+		request := CheckpointResumeDisposalPreparationRequest{Version: 1, Command: command, IssuedAt: command.IssuedAt, ExpiresAt: command.IssuedAt.Add(time.Minute)}
+		preparation := CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: command.SHA256(), RequestSHA256: request.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: request.IssuedAt, ExpiresAt: request.ExpiresAt}
+		result := CheckpointResumeDisposalResult{Version: 1, Command: command, Preparation: preparation, QuarantineSHA256: retired.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: command.CopyBudgetMiB(), CompletedAt: command.IssuedAt.Add(time.Second)}
+		if !result.ValidFor(command) {
+			t.Fatal("invalid predecessor disposal fixture")
+		}
+		disposal = &result
+	}
 	prior, err := retirement.ExpectedOwnership.WithUnlaunchedRetirement(s.Manifest, retired.StoreRetirement())
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +154,23 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 			t.Fatal(e)
 		}
 	}
+	if disposal != nil {
+		for _, name := range []string{"checkpoint-resume-retirements", "checkpoint-resume-disposals", "checkpoint-resume-quarantine"} {
+			if _, err := checkpointDirectory(p.Workspace, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writeExclusive(filepath.Join(p.Workspace, "checkpoint-resume-retirements"), old.Identity.OperationID+".json", *plan); err != nil {
+			t.Fatal(err)
+		}
+		intent := resumeDisposalIntent{Version: 1, Command: disposal.Command, QuarantineSHA256: disposal.QuarantineSHA256}
+		if err := writeExclusive(filepath.Join(p.Workspace, "checkpoint-resume-disposals"), old.Identity.OperationID+".json", intent); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeExclusive(dir, old.Identity.OperationID+".resume-disposed.json", *disposal); err != nil {
+			t.Fatal(err)
+		}
+	}
 	prepared.OperationID = c.Identity.OperationID
 	prepared.CommandSHA256 = c.SHA256()
 	prepared.ProfileSHA256 = c.ProfileSHA256
@@ -153,6 +186,14 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: prepared.OperationID, PreparedSHA256: hash, Process: ProcessIdentity{runtime.PID, runtime.StartTicks}, Executable: ObjectIdentity{1, 9}, LaunchedAt: prepared.PreparedAtUTC.Add(time.Second)}
 	if e := writePersistentLaunched(p.Workspace, prepared, launch); e != nil {
 		t.Fatal(e)
+	}
+	if disposal != nil {
+		sourcePrepared := prepared
+		sourcePrepared.OperationID = s.Manifest.Source.StartOperationID
+		sourcePrepared.CommandSHA256 = s.Manifest.Source.StartCommandSHA256
+		if err := writePersistentPrepared(p.Workspace, sourcePrepared); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lock, e := persistentLock(p.Workspace)
 	if e != nil {
