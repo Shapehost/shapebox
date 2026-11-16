@@ -26,17 +26,17 @@ BIN = BASE / 'service-split-bin'
 REPORTS = Path('/var/lib/agents-cloud/reports')
 
 
-def file_stream_enabled(options):
-    return any(getattr(options, name, False) for name in ('file_stream','browser_file_stream','checkpoint_file_io','checkpoint_network'))
+def file_stream_enabled(options, *, android=False):
+    return android or any(getattr(options, name, False) for name in ('file_stream','browser_file_stream','checkpoint_file_io','checkpoint_network'))
 
 
-def file_transfer_control_plane_flags(options):
-    return ['--file-stream-relay'] if file_stream_enabled(options) else []
+def file_transfer_control_plane_flags(options, *, android=False):
+    return ['--file-stream-relay'] if file_stream_enabled(options, android=android) else []
 
 
-def file_transfer_node_flags(options):
+def file_transfer_node_flags(options, *, android=False):
     flags = {}
-    if file_stream_enabled(options):
+    if file_stream_enabled(options, android=android):
         flags['file_stream_relay'] = True
     if getattr(options, 'checkpoint_network', False):
         flags['file_reconciliation'] = True
@@ -393,7 +393,30 @@ def main():
     parser.add_argument('--checkpoint')
     parser.add_argument('--generation-metrics',action='store_true')
     parser.add_argument('--linux-product-candidate', metavar='DIRECTORY')
+    parser.add_argument('--android-managed-config', help='Private pinned Android candidate/APK/initrd and exact 2/100 cycles')
+    parser.add_argument('--android-api-config', help='Exclusive pinned single Android API/browser fixture; no checkpoint cycles')
     options=parser.parse_args()
+    android_config=None
+    if options.android_managed_config:
+        if any(value for key,value in vars(options).items() if key!='android_managed_config'):
+            parser.error('--android-managed-config is an exclusive complete fixture mode')
+        from android_managed_fixture import load as load_android_config
+        android_config=load_android_config(options.android_managed_config,BIN)
+        options.linux_product_candidate=android_config['candidate']
+        options.snapshot_initrd=android_config['snapshot_initrd']
+        options.runtime_install_policy=True
+        options.managed_checkpoint=True
+        options.checkpoint_io_reliability=True
+        options.checkpoint_io_cycles=android_config['cycles']
+    if options.android_api_config:
+        if any(value for key,value in vars(options).items() if key!='android_api_config'):
+            parser.error('--android-api-config is an exclusive complete fixture mode')
+        from android_api_fixture import load as load_android_api
+        android_config=load_android_api(options.android_api_config,BIN)
+        options.linux_product_candidate=android_config['candidate']
+        options.runtime_install_policy=True
+    del options.android_api_config
+    del options.android_managed_config
     if options.checkpoint_network != bool(options.checkpoint_network_config):parser.error('--checkpoint-network requires --checkpoint-network-config and vice versa')
     if options.checkpoint_network and not (options.checkpoint_io_reliability and options.managed_checkpoint):parser.error('--checkpoint-network requires --managed-checkpoint --checkpoint-io-reliability')
     if options.checkpoint_io_cycles is not None and (not options.checkpoint_io_reliability or not 2<=options.checkpoint_io_cycles<=100):parser.error('--checkpoint-io-cycles requires reliability mode and a count from 2 through 100')
@@ -499,6 +522,9 @@ def main():
     require_lab_storage(Path('/var/lib/agents-cloud'))
     require_lab_storage(REPORTS)
     require_lab_storage(Path('/var/lib/agents-cloud/runs'))
+    if android_config and android_config.get('api_only'):
+        from android_api_fixture import preflight as android_api_preflight
+        android_api_preflight()
     if options.managed_checkpoint:
         if options.idle_wake:
             from idle_wake_fixture import preflight_storage
@@ -602,7 +628,7 @@ def main():
 
     def launch():
         nonlocal process
-        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if options.desktop_candidate else [])+file_transfer_control_plane_flags(options),
+        process = subprocess.Popen([str(BIN / ('checkpoint-ack-control-plane' if options.checkpoint_resume_ack else 'control-plane')), '--config', str(work / 'server.json')]+(['--checkpoint-ack-directory',str(work/'checkpoint-ack')] if options.checkpoint_resume_ack else [])+(['-terminal-relay'] if options.idle_wake or options.terminal_relay or options.browser_terminal or options.terminal_gateway_crash or options.terminal_node_crash or options.terminal_guest_crash else [])+(['--preview'] if preview_mode else [])+(['--desktop-relay'] if android_config or options.desktop_candidate else [])+file_transfer_control_plane_flags(options, android=android_config is not None),
                                    stdout=service_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -847,8 +873,8 @@ def main():
             node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
         if options.idle_wake:node_cfg['terminal_relay']=True
         if preview_mode:node_cfg['preview_relay']=True
-        if options.desktop_candidate:node_cfg['desktop_relay']=True
-        node_cfg.update(file_transfer_node_flags(options))
+        if android_config or options.desktop_candidate:node_cfg['desktop_relay']=True
+        node_cfg.update(file_transfer_node_flags(options, android=android_config is not None))
         if options.runtime_install_policy and options.snapshot_publication:
             from linux_product_fixture import prepare_publication_backend
             node_cfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,None,work))
@@ -870,7 +896,13 @@ def main():
                 candidate_provenance=prepare_desktop(runtime_fixture,options.desktop_candidate)
             if options.linux_product_candidate:
                 from linux_product_fixture import prepare as prepare_linux_product
-                candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
+                if android_config is not None:
+                    if android_config.get('api_only'):
+                        from android_api_fixture import prepare as prepare_android
+                    else:
+                        from android_managed_fixture import prepare as prepare_android
+                    candidate_provenance=prepare_android(runtime_fixture,android_config)
+                else:candidate_provenance=prepare_linux_product(runtime_fixture,options.linux_product_candidate)
                 if options.checkpoint_network:
                     from checkpoint_network_config import PROFILE
                     require(json.loads((Path(options.linux_product_candidate)/'build-manifest.json').read_text()).get('network_rebind_profile')==PROFILE,'Candidate lacks exact network rebind profile')
@@ -896,6 +928,16 @@ def main():
                 from desktop_fixture import runtime_contract as desktop_runtime_contract
                 split_config['runtime']=desktop_runtime_contract(str(work/'runtime-trust.json'))
             split_config['resource_policy']['host']['runtime_budget_bytes']=6<<30
+            if android_config is not None:
+                if android_config.get('api_only'):
+                    from android_api_fixture import runtime_contract as android_contract
+                    split_config['runtime']=android_contract(str(work/'runtime-trust.json'))
+                    split_config['resource_policy']['host']['runtime_budget_bytes']=12<<30
+                    split_config['resource_envelope']=True
+                else:
+                    from android_managed_fixture import runtime_contract as android_contract
+                    split_config['runtime']=android_contract(str(work/'runtime-trust.json'),android_config['cycles'])
+                    split_config['resource_policy']['host']['runtime_budget_bytes']=20<<30
             if options.resource_envelope or options.checkpoint_network:
                 from resource_envelope_fixture import configure_installer
                 configure_installer(split_config)
@@ -1008,7 +1050,9 @@ def main():
                 installed_credential_identity=publication_credential_identity()
             require(json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())['node_id']==reserved,'Enrolled identity differs from reservation')
         if options.linux_product_candidate or options.desktop_candidate:
-            if options.desktop_candidate:
+            if android_config and android_config.get('api_only'):
+                from android_api_fixture import run as run_linux_product
+            elif options.desktop_candidate:
                 from desktop_fixture import run as run_linux_product
             else:
                 from linux_product_fixture import run as run_linux_product
@@ -1023,7 +1067,7 @@ def main():
                 from checkpoint_ack_fixture import ResumeAckLoss
                 result['checkpoint_resume_ack']={}
                 checkpoint_ack_loss=ResumeAckLoss(work/'checkpoint-ack',restart_node,result['checkpoint_resume_ack'])
-            run_linux_product(checkpoint_network_config=network_config,checkpoint_io_reliability=options.checkpoint_io_reliability,checkpoint_io_cycles=options.checkpoint_io_cycles,checkpoint_cold_contained_recovery=options.checkpoint_cold_contained_recovery,checkpoint_integrity_recovery=options.checkpoint_integrity_recovery,checkpoint_cold_lifecycle=options.checkpoint_cold_lifecycle,checkpoint_cold_launch_recovery=options.checkpoint_cold_launch_recovery,checkpoint_cold_disposal=options.checkpoint_cold_disposal,checkpoint_cold_recovery=options.checkpoint_cold_recovery,checkpoint_prelaunch_refusal=options.checkpoint_prelaunch_refusal,checkpoint_dead_resume=options.checkpoint_dead_resume,checkpoint_file_io=options.checkpoint_file_io,preview_idle=options.preview_idle,idle_wake=options.idle_wake,checkpoint_ack_loss=checkpoint_ack_loss,managed_checkpoint=options.managed_checkpoint,work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,qualification_provenance_config=split_config if options.checkpoint_network else None,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
+            run_linux_product(**({'android_api_policy':split_config['resource_policy']} if android_config and android_config.get('api_only') else {}),android_config=android_config,checkpoint_network_config=network_config,checkpoint_io_reliability=options.checkpoint_io_reliability,checkpoint_io_cycles=options.checkpoint_io_cycles,checkpoint_cold_contained_recovery=options.checkpoint_cold_contained_recovery,checkpoint_integrity_recovery=options.checkpoint_integrity_recovery,checkpoint_cold_lifecycle=options.checkpoint_cold_lifecycle,checkpoint_cold_launch_recovery=options.checkpoint_cold_launch_recovery,checkpoint_cold_disposal=options.checkpoint_cold_disposal,checkpoint_cold_recovery=options.checkpoint_cold_recovery,checkpoint_prelaunch_refusal=options.checkpoint_prelaunch_refusal,checkpoint_dead_resume=options.checkpoint_dead_resume,checkpoint_file_io=options.checkpoint_file_io,preview_idle=options.preview_idle,idle_wake=options.idle_wake,checkpoint_ack_loss=checkpoint_ack_loss,managed_checkpoint=options.managed_checkpoint,work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,qualification_provenance_config=split_config if options.checkpoint_network else None,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
             if options.runtime_install_policy:
                 from runtime_install_fixture import installed_configuration_hashes,verify_final_runtime_replay
                 final_expected_pid=verify_final_runtime_replay(unit_pid,lambda:command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json')),first_agent_pid,pressure_pid=result['linux_product_candidate']['prelaunch_refusal']['node_after']['pid'] if options.checkpoint_prelaunch_refusal else result['linux_product_candidate']['dead_resume_recovery']['node_after']['pid'] if options.checkpoint_dead_resume else result['node_crash_process']['new_pid'] if options.checkpoint_resume_ack else result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else None,paired_snapshots=options.paired_snapshots,resource_envelope=options.resource_envelope)
@@ -1031,7 +1075,7 @@ def main():
                 if options.snapshot_publication:
                     require(publication_credential_identity()==installed_credential_identity,'Installed publication credential identity changed')
                     result['publication_service_credentials']={'completed':True,'credential_identity':installed_credential_identity,'installed_before_service_start':True,'generated_backend_unchanged':True,'secret_content_immutability_claimed':False}
-                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.checkpoint_prelaunch_refusal or options.checkpoint_dead_resume or options.checkpoint_resume_ack or options.node_memory_pressure or options.paired_snapshots or options.resource_envelope,'intentional_resource_envelope_restart':options.resource_envelope,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':2560 if options.desktop_candidate else 3072,'qualification_reserve_mib':2560 if options.desktop_candidate else 1536,'compressed_v2_qualified':False}
+                result['runtime_install_policy']={'completed':True,'reserved_node_id':reserved,'node_pid':final_expected_pid,'initial_node_pid':first_agent_pid,'node_replacement_expected':options.checkpoint_prelaunch_refusal or options.checkpoint_dead_resume or options.checkpoint_resume_ack or options.node_memory_pressure or options.paired_snapshots or options.resource_envelope,'intentional_resource_envelope_restart':options.resource_envelope,'intentional_admission_pauses':options.paired_snapshots,'configuration_unchanged':True,'final_replay_preserved_node':True,'memory_max_bytes':256<<20,'runtime_capacity_mib':6144 if android_config and android_config.get('api_only') else 12288 if android_config else 2560 if options.desktop_candidate else 3072,'qualification_reserve_mib':6144 if android_config else 2560 if options.desktop_candidate else 1536,'compressed_v2_qualified':False}
             if options.generation_metrics:
                 generation_capture.finish()
             result['passed']=True

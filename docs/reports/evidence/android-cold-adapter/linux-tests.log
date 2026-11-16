@@ -1,0 +1,11 @@
+test_cold_move_preserves_exact_inodes (test_android_persistent_acceptance.AcceptanceContracts.test_cold_move_preserves_exact_inodes) ... ok
+test_cold_reopen_requires_new_boot_but_same_container (test_android_persistent_acceptance.AcceptanceContracts.test_cold_reopen_requires_new_boot_but_same_container) ... ok
+test_exact_manifest_rejects_historical_and_path_escape (test_android_persistent_acceptance.AcceptanceContracts.test_exact_manifest_rejects_historical_and_path_escape) ... ok
+test_profile_and_observation_binding (test_android_persistent_acceptance.AcceptanceContracts.test_profile_and_observation_binding) ... ok
+test_shutdown_ack_is_not_vmm_exit (test_android_persistent_acceptance.AcceptanceContracts.test_shutdown_ack_is_not_vmm_exit) ... ok
+test_transport_allows_only_typed_transient_observation_failure (test_android_persistent_acceptance.AcceptanceContracts.test_transport_allows_only_typed_transient_observation_failure) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.002s
+
+OK

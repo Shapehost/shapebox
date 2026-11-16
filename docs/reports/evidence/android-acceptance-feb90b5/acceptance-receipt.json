@@ -1,0 +1,20 @@
+{
+  "source_commit": "feb90b5823d412c81dc023ad0e3499df92e8253d",
+  "acceptance_archive_sha256": "4ce114c3abc7d193265485f3b15b62abbf7dd977f2f8cfa4ff0365a866037914",
+  "acceptance_archive_bytes": 63061738,
+  "source_archive_sha256": "9c4117a5dfadb37ce03821da1caa1b32077150831a6c23226e50449f9770b893",
+  "binary_sha256": {
+    "control-plane": "e3d23baafcd41267256a1b29a29de9620929c9bf7b90d71f24df7e5a46fe31ec",
+    "node-agent": "ae3dc4a37cb12accf1dbb46fc0b8ba091f1203ef80274d0ea1b1a7ed4bf37d97",
+    "vmctl": "7d8f5a412cfc3ff9b12a10792b193e558db7b16862fc45849605a63efe5cf5cc",
+    "guest-agent": "0f7a75dd4a94f3046b212ba3d090ceb1abab52aa7cc77626c10ee8f5244d5f91"
+  },
+  "delivery_archive_sha256": "f139a08c147214bb55c804d5d3c9653b3897f9a68a3f81287bf9fe9b94fedacd",
+  "android_inputs_archive_sha256": "5f87a2bb0dc83c602b8575c39070b987db16160656bb61f64892c55a4f53f5ad",
+  "files": {
+    "acceptance-inputs/acceptance-plan.json": "2c399d8b9eba5db2ca96bf01aaa2140f3b93e29ea50b145cadd4a3e6ea656f19",
+    "acceptance-inputs/android-api-probe.apk": "9f7b65df0bb61c78a4a0a6891d5670e1a6d56c2565e6a870bd3d8e3170a17f2b",
+    "acceptance-inputs/probe-build-receipt.json": "da55f84430d29c9eda560fe1ca3383a1835c64301ea965029485cc266c77d325"
+  },
+  "artifact_state": "local build only; not transferred, candidate not built, runtime acceptance pending"
+}

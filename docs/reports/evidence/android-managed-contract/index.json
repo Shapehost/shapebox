@@ -1,0 +1,9 @@
+{
+  "scope": "Local contracts and read-only capacity/input observations; no resize or managed Android execution",
+  "files": {
+    "busybox-observation.json": "a16ede3aa886583fd12012cc7879e8c215697dbcf20a7d170107f8dcc6813812",
+    "linux-result.json": "d4d73d17ab856417065c8eacb6663a2ed509f156e3f7f300b43692f6270aef0a",
+    "linux-tests.log": "d540b3f0c5dc99c0e4189c150a239a03fb57c5414a943422efe9ad450eecf359",
+    "parent-capacity.json": "de1fbb5b7f3dea861396c1d95a2312dd062c0abcb2f7f2d7fcda894970d8544c"
+  }
+}

@@ -1,0 +1,47 @@
+package guestprotocol
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+)
+
+type androidActionBackend interface {
+	Action(context.Context, AndroidProfile, androidops.Request, androidops.Binding, string) (androidops.Result, error)
+}
+
+func (a *androidCoordinator) action(ctx context.Context, q Request) Response {
+	r := Response{Version: Version, ID: q.ID}
+	if q.Version != Version || !shutdownID.MatchString(q.ID) || q.Op != "android_action" || q.AndroidAction == nil || !q.AndroidAction.Valid() || q.Android != nil || q.Exec != nil || q.Clock != nil || q.File != nil || q.PTY != nil || q.Discover != nil || q.Network != nil || q.NetworkObserve != nil || q.Shutdown != nil {
+		r.Error = "invalid_android_action"
+		return r
+	}
+	backend, ok := a.backend.(androidActionBackend)
+	if !ok {
+		r.Error = "unsupported_android_action"
+		return r
+	}
+	expected := androidops.Binding{Version: 2, GuestBootID: a.boot, AgentEpoch: a.epoch, ProfileSHA256: a.profile.SHA256()}
+	if b := q.AndroidAction.Binding; b != nil && (b.GuestBootID != expected.GuestBootID || b.AgentEpoch != expected.AgentEpoch || b.ProfileSHA256 != expected.ProfileSHA256) {
+		r.Error = "stale_incarnation"
+		return r
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := backend.Action(ctx, a.profile, *q.AndroidAction, expected, q.ID)
+	if err != nil || ctx.Err() != nil || !result.ValidFor(*q.AndroidAction, q.ID) {
+		r.Error = "android_action_unconfirmed"
+		return r
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || len(raw) > MaxOutput {
+		r.Error = "android_action_unconfirmed"
+		return r
+	}
+	r.Exec = &ExecResult{Stdout: raw, ExitCode: 0}
+	return r
+}

@@ -1,0 +1,17 @@
+=== RUN   TestCapturedPrivilegedDockerDefault
+--- PASS: TestCapturedPrivilegedDockerDefault (0.00s)
+=== RUN   TestStartupStagesDoNotLeakCommandFailures
+=== RUN   TestStartupStagesDoNotLeakCommandFailures/image_list
+=== RUN   TestStartupStagesDoNotLeakCommandFailures/image_load
+=== RUN   TestStartupStagesDoNotLeakCommandFailures/image_inspect
+=== RUN   TestStartupStagesDoNotLeakCommandFailures/container_list
+=== RUN   TestStartupStagesDoNotLeakCommandFailures/container_inspect_before
+=== RUN   TestStartupStagesDoNotLeakCommandFailures/container_start
+--- PASS: TestStartupStagesDoNotLeakCommandFailures (0.00s)
+    --- PASS: TestStartupStagesDoNotLeakCommandFailures/image_list (0.00s)
+    --- PASS: TestStartupStagesDoNotLeakCommandFailures/image_load (0.00s)
+    --- PASS: TestStartupStagesDoNotLeakCommandFailures/image_inspect (0.00s)
+    --- PASS: TestStartupStagesDoNotLeakCommandFailures/container_list (0.00s)
+    --- PASS: TestStartupStagesDoNotLeakCommandFailures/container_inspect_before (0.00s)
+    --- PASS: TestStartupStagesDoNotLeakCommandFailures/container_start (0.00s)
+PASS

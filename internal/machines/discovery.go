@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 )
 
@@ -78,5 +79,14 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 	if len(out.Templates) > 1000 {
 		return TemplateDiscovery{Templates: []Template{}}, ErrConflict
 	}
+	for i := range out.Templates {
+		t := &out.Templates[i]
+		if t.Spec.RuntimeProfile != nil && *t.Spec.RuntimeProfile == hostruntime.AndroidRuntimeShape() {
+			if e = tx.QueryRowContext(ctx, `SELECT manifest->>'kernel'=$2 FROM node_artifact_policies WHERE id=$1 AND revoked_at IS NULL`, t.Spec.ArtifactPolicyID, hostruntime.AndroidKernelSHA256).Scan(&t.AndroidActions); e != nil {
+				return out, e
+			}
+		}
+	}
+
 	return out, tx.Commit()
 }

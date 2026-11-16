@@ -1,0 +1,9 @@
+{
+  "scope": "Build, staged inputs and preservation only; candidate remains unqualified",
+  "files": {
+    "candidate-verification.json": "72e62ae6422af9f667d6add612dd67796d63dc5d3ad796bbc00356fc1e4a32d7",
+    "post-build-preservation.json": "7bfbbabbb3807c8b225a2c70b638b08bca413f053d63bd136e8413ca4bc6134e",
+    "remote-build-result.json": "5e192e4da23b3f4f82bc1ab2deaaf034b19466c2ab234d1d328dec9cf8ae2adb",
+    "staging-receipt.json": "5890e11dd1d95d91676ea30d935b6444c2912ddc27fc9ea3ef07b2e211460705"
+  }
+}

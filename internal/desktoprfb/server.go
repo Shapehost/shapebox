@@ -10,7 +10,7 @@ import (
 // transport deadlines and closes both transports on cancellation. Pixel data is
 // streamed; a truncated update terminates the connection, never resumes it.
 func copyServer(dst io.Writer, src io.Reader, width, height uint16) error {
-	if width == 0 || height == 0 || width > 1280 || height > 800 {
+	if width == 0 || height == 0 || ((width > 1280 || height > 800) && (width != 720 || height != 1280)) {
 		return ErrProtocol
 	}
 	budget := uint64(width) * uint64(height) * 4

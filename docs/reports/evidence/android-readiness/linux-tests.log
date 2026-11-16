@@ -1,0 +1,29 @@
+=== RUN   TestAndroidLinuxReadinessStages
+=== RUN   TestAndroidLinuxReadinessStages/#00
+=== RUN   TestAndroidLinuxReadinessStages/container
+=== RUN   TestAndroidLinuxReadinessStages/storage
+=== RUN   TestAndroidLinuxReadinessStages/android
+=== RUN   TestAndroidLinuxReadinessStages/binder
+=== RUN   TestAndroidLinuxReadinessStages/adb
+=== RUN   TestAndroidLinuxReadinessStages/adb_server
+=== RUN   TestAndroidLinuxReadinessStages/display
+--- PASS: TestAndroidLinuxReadinessStages (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/#00 (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/container (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/storage (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/android (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/binder (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/adb (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/adb_server (0.00s)
+    --- PASS: TestAndroidLinuxReadinessStages/display (0.00s)
+=== RUN   TestAndroidMountAndADBEscapesRefused
+--- PASS: TestAndroidMountAndADBEscapesRefused (0.00s)
+=== RUN   TestAndroidContainerMountCoverage
+--- PASS: TestAndroidContainerMountCoverage (0.00s)
+=== RUN   TestAndroidDockerNetworkNamespaceIsExplicitlyVolatile
+--- PASS: TestAndroidDockerNetworkNamespaceIsExplicitlyVolatile (0.00s)
+=== RUN   TestAndroidBindingAndPayloadIsolation
+--- PASS: TestAndroidBindingAndPayloadIsolation (0.00s)
+=== RUN   TestAndroidStagesCannotClaimReadiness
+--- PASS: TestAndroidStagesCannotClaimReadiness (0.00s)
+PASS

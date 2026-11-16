@@ -2619,6 +2619,7 @@ export default class RFB extends EventTargetMixin {
             if (this._sock.rQwait("FBU header", 3, 1)) { return false; }
             this._sock.rQskipBytes(1);  // Padding
             this._FBU.rects = this._sock.rQshift16();
+            this._FBU.fullFrame = false;
 
             // Make sure the previous frame is fully rendered first
             // to avoid building up an excessive queue
@@ -2654,11 +2655,17 @@ export default class RFB extends EventTargetMixin {
                 return false;
             }
 
+            if (this._FBU.x === 0 && this._FBU.y === 0 && this._FBU.width === this._fbWidth && this._FBU.height === this._fbHeight) this._FBU.fullFrame = true;
             this._FBU.rects--;
             this._FBU.encoding = null;
         }
 
         this._display.flip();
+        if (this._FBU.fullFrame) {
+            this._display.flush().then(() => {
+                if (this._rfbConnectionState === "connected") this.dispatchEvent(new CustomEvent("completeframe", { detail: { width: this._fbWidth, height: this._fbHeight } }));
+            });
+        }
 
         return true;  // We finished this FBU
     }

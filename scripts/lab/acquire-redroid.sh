@@ -5,7 +5,12 @@ umask 077
 base=/var/lib/agents-cloud/android-imports
 manifest_digest=sha256:11d58a64bfbde2253d1cce81bff409ff58174980222d1bada232d9ef59181191
 config_digest=sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392
-[[ $(hostname -s) == agents-cloud-m0-01 && $(uname -m) == x86_64 && $EUID == 0 ]] || { echo 'Requires root inside agents-cloud-m0-01 x86_64'; exit 1; }
+[[ $EUID == 0 && $(uname -m) == x86_64 ]] || { echo 'Requires isolated lab root x86_64' >&2; exit 1; }
+lab_identity="$(hostname):$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid)"
+case "$lab_identity" in
+  agents-cloud-m0-01:7d884427-4524-4109-a73b-fc847229a72d|agents-cloud-m0-02:cb9d447f-5fc1-4e42-9358-4db0d7925d83) ;;
+  *) echo 'Wrong isolated lab hostname/SMBIOS UUID' >&2; exit 1 ;;
+esac
 if [[ ${1:-} != --worker ]]; then
   [[ $# == 0 ]] || exit 1
   for tool in skopeo systemd-run python3 sha256sum; do command -v "$tool" >/dev/null; done

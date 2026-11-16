@@ -26,12 +26,12 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):guest_command(*args,lab_vm='agents-cloud-m0-02',lab_uuid=identity.LABS['agents-cloud-m0-01'])
 
     def test_builder_worker_guard_is_self_contained_and_rejects_swaps(self):
-        for name in ('build-linux-rootfs.sh','build-desktop-rootfs.sh'):
+        for name in ('build-linux-rootfs.sh','build-desktop-rootfs.sh','build-android-rootfs.sh','build-android-kernel.sh','acquire-redroid.sh'):
             source=Path(__file__).with_name(name).read_text()
             block=source[source.index('case "$lab_identity" in'):source.index('\nesac',source.index('case "$lab_identity" in'))+6]
             for host,uuid in identity.LABS.items():
                 for supplied,code in ((host+':'+uuid,0),(host+':wrong',19),('unknown:'+uuid,19)):
                     p=subprocess.run(['bash','-c','fail() { exit 19; }; lab_identity="$1"; '+block,'fixture',supplied],capture_output=True)
-                    self.assertEqual(p.returncode,code)
+                    self.assertEqual(p.returncode,code if name in ('build-linux-rootfs.sh','build-desktop-rootfs.sh') else (0 if code==0 else 1))
 
 if __name__=='__main__':unittest.main()

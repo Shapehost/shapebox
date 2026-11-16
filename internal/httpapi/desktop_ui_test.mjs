@@ -4,12 +4,14 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('./desktop_ui.js',import.meta.url),'utf8').replace(/^import .*;\n/,'').replace('export class DesktopUI','class DesktopUI');
 function harness(api){
- const elements=new Map(),sockets=[],rfbs=[];
- const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){}});return elements.get(id);};
+ const elements=new Map(),sockets=[],rfbs=[],downloads=[];
+ const document={createElement:tag=>tag==='canvas'?{width:0,height:0,getContext:()=>({drawImage(){}}),toBlob:cb=>cb({})}:{click(){downloads.push(this.download);}}};
+ const URL={createObjectURL:()=>'blob:test',revokeObjectURL(){}};
+ const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){},querySelector(){return {width:720,height:1280};}});return elements.get(id);};
  class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];sockets.push(this);}send(v){this.sent.push(v);}close(){this.closed=true;}}
  class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;this.socket.close();}}
- const window={};vm.runInNewContext(source,{window,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
- return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element};
+ const window={};vm.runInNewContext(source,{window,document,URL,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
+ return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element,downloads};
 }
 test('ticket is first socket message and never placed in URL; noVNC receives an existing channel',async()=>{
  const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});return path.endsWith('/tickets')?{ticket:'secret-ticket'}:{desktop:{id:'d'}};});
@@ -55,4 +57,41 @@ test('local disconnect preserves noVNC close delivery after a replacement connec
  await h.ui.connect();h.sockets[1].onopen();
  old.onclose();assert.equal(closeDelivered,true);assert.equal(timerPending,false);
  assert.equal(h.ui.socket,h.sockets[1]);assert.notEqual(h.sockets[1].closed,true);
+});
+
+test('native screenshot requires complete frame and clears on disconnect',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});await h.ui.connect();h.sockets[0].onopen();assert.equal(h.element('desktop-screenshot').disabled,true);
+ h.rfbs[0].events.completeframe({detail:{width:1280,height:800}});assert.equal(h.ui.frame,null);
+ h.rfbs[0].events.completeframe({detail:{width:720,height:1280}});assert.equal(h.element('desktop-screenshot').disabled,false);await h.ui.screenshot();assert.equal(h.downloads.length,1);assert.match(h.downloads[0],/^android-m-d-/);
+ h.ui.disconnect();assert.equal(h.ui.frame,null);assert.equal(h.element('desktop-screenshot').disabled,true);await h.ui.screenshot();assert.equal(h.downloads.length,1);
+});
+test('late screenshot encoding after revocation cannot download stale frame',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});await h.ui.connect();h.sockets[0].onopen();h.rfbs[0].events.completeframe({detail:{width:720,height:1280}});let complete;h.ui.frame.canvas.toBlob=cb=>{complete=cb};const exportPending=h.ui.screenshot();h.ui.disconnect();complete({});await exportPending;assert.equal(h.downloads.length,0);
+});
+
+test('rotation clears pending export and creates a new signed landscape session',async()=>{
+ const calls=[];let count=0;const h=harness(async(path,method,body)=>{calls.push({path,method,body});if(method==='DELETE')return {};if(path.endsWith('/tickets'))return {ticket:'t'};count++;return {desktop:{id:'d'+count,discovery:{policy_id:count===1?'android-rfb3.8-raw-v1':'android-rfb3.8-raw-landscape-v1',width:count===1?720:1280,height:count===1?1280:720}}}});
+ await h.ui.connect();h.sockets[0].onopen();h.rfbs[0].events.completeframe({detail:{width:720,height:1280}});let finish;h.ui.frame.canvas.toBlob=cb=>{finish=cb};const pending=h.ui.screenshot();await h.ui.orientationChange({orientation:'landscape',ready:false});finish({});await pending;assert.equal(h.downloads.length,0);assert.equal(h.ui.frame,null);assert.equal(h.element('desktop-connect').disabled,true);
+ await h.ui.orientationChange({orientation:'landscape',ready:true});await h.ui.connect();assert.equal(calls.filter(c=>c.path.endsWith('/desktops'))[1].body.orientation,'landscape');assert.equal(h.ui.id,'d2');h.element('desktop-screen').querySelector=()=>({width:1280,height:720});h.sockets[1].onopen();h.rfbs[1].events.completeframe({detail:{width:720,height:1280}});assert.equal(h.ui.frame,null);h.rfbs[1].events.completeframe({detail:{width:1280,height:720}});assert.equal(h.ui.frame.canvas.width,1280);
+});
+test('unconfirmed prior-session closure blocks rotation handoff',async()=>{
+ const h=harness(async(path,method)=>{if(method==='DELETE')throw Error('lost');return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}}});await h.ui.connect();await assert.rejects(h.ui.orientationChange({orientation:'landscape',ready:false}),/closure/);assert.equal(h.ui.rotationBlocked,true);assert.equal(h.ui.frame,null);assert.equal(h.ui.id,'d');
+});
+test('explicit close recovers failed pre-rotation closure without claiming rotation',async()=>{
+ let fail=true;const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});if(method==='DELETE'&&fail)throw Error('lost');return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}}});
+ await h.ui.connect();await assert.rejects(h.ui.orientationChange({orientation:'landscape',ready:false}),/closure/);
+ assert.equal(h.ui.rotationPending,false);assert.equal(h.ui.orientation,'portrait');fail=false;await h.ui.close();
+ assert.equal(h.ui.rotationBlocked,false);assert.equal(h.element('desktop-connect').disabled,false);await h.ui.connect();assert.equal(calls.filter(c=>c.path.endsWith('/desktops')).length,2);assert.equal(calls.filter(c=>c.path.endsWith('/desktops'))[1].body.orientation,undefined);
+});
+test('concurrent orientation selection cannot overtake a pending close or rotation',async()=>{
+ let finish;let deletes=0;const h=harness(async(path,method)=>{if(method==='DELETE'){deletes++;return new Promise(r=>finish=r)}return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}}});
+ await h.ui.connect();const changing=h.ui.orientationChange({orientation:'landscape',ready:false});
+ assert.equal(h.element('desktop-orientation').disabled,true);
+ await assert.rejects(h.ui.orientationChange({orientation:'portrait',ready:true},{selection:true}),/Resolve/);
+ assert.equal(deletes,1);finish({});await changing;
+ assert.equal(h.ui.rotationPending,true);await assert.rejects(h.ui.orientationChange({orientation:'portrait',ready:true},{selection:true}),/Resolve/);
+ assert.equal(h.ui.rotationBlocked,true);assert.equal(h.ui.orientation,'landscape');
+ // Explicit closure must not erase a genuine uncertain rotation fence.
+ h.ui.id='still-owned';let closed;h.ui.api=async()=>{closed=true;return {}};await h.ui.close();assert.equal(closed,true);assert.equal(h.ui.rotationBlocked,true);
+ await h.ui.orientationChange({orientation:'landscape',ready:true});assert.equal(h.ui.rotationBlocked,false);assert.equal(h.element('desktop-connect').disabled,false);
 });

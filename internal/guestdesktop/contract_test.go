@@ -69,3 +69,41 @@ func TestLeaseBoundsAndDiscoveryBinding(t *testing.T) {
 		t.Fatal("challenge replay")
 	}
 }
+
+func TestAndroidPolicyIsExplicitAndHashBound(t *testing.T) {
+	legacy := fixture()
+	before, e := hash(legacy, legacy.Validate())
+	if e != nil {
+		t.Fatal(e)
+	}
+	native := legacy
+	native.Policy = AndroidPolicy()
+	after, e := hash(native, native.Validate())
+	if e != nil || after == before {
+		t.Fatal("native policy not bound", e)
+	}
+	for _, bad := range []Policy{{PolicyID, 720, 1280, PixelFormat}, {AndroidPolicy().PolicyID, 1280, 800, PixelFormat}, {AndroidPolicy().PolicyID, 720, 1280, "other"}} {
+		if bad.Validate() == nil {
+			t.Fatal("mixed policy accepted", bad)
+		}
+	}
+	if FixedPolicy() != (Policy{PolicyID, 1280, 800, PixelFormat}) {
+		t.Fatal("legacy policy changed")
+	}
+}
+
+func TestAndroidLandscapePolicyIsExplicitAndBounded(t *testing.T) {
+	p := AndroidLandscapePolicy()
+	if p.Validate() != nil || !p.IsAndroid() {
+		t.Fatal("landscape rejected")
+	}
+	p.PolicyID = AndroidPolicy().PolicyID
+	if p.Validate() == nil {
+		t.Fatal("silent portrait resize accepted")
+	}
+	p = AndroidLandscapePolicy()
+	p.Width = 1920
+	if p.Validate() == nil {
+		t.Fatal("arbitrary size accepted")
+	}
+}

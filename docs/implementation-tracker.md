@@ -72,6 +72,18 @@ Forwarding cleanup source correction: the retained `e604b665fb5a` owner contains
 
 Network run `service-split-e604b665fb5a` at `b31c215` is terminal failed: both uploads succeeded and the public witness received traffic, but receipt validation failed before any accepted checkpoint cycle. Cleanup then failed with a scoped `vmctl` error; state is retained for recovery and resource release is unproven. No Firecracker process remained at observation; parent containers/services/firewall/VM identity matched. Preserve the consumed witness journal and retained installation. [Terminal evidence](reports/evidence/network-b31-terminal.json).
 
+Android signed orientation source review passed at `93848c7`, including corrected closure recovery and concurrent selection handling. Root browser controller rerun passed27/27; prior12 actualLinux and2 actualPostgreSQL results remain revision-bound. Real Android/device/browser and checkpoint acceptance remain open. [Review and evidence](android-signed-orientation.md#final-source-review).
+
+Android startup correction prepared: retained never-started container has Docker's exact privileged default `SecurityOpt=["label=disable"]`, which frozen startup rejected. The focused fix shares a strict allowance with readiness and emits sanitized phase-only startup failures; exact source `358a170` reviewed without blockers; actual Linux/arm64 six runtime and ten protocol top-level tests passed without skips, with original containers preserved and owned test containers removed. Fresh cold acceptance remains pending. [Evidence and boundaries](android-startup-diagnostics.md).
+
+Android readiness correction: exact source `2180259` reviewed without blockers; actual Linux/arm64 `^TestAndroid` passed all nine top-level tests without skips, including captured guest mounts and required independent device identity. Owned test container removed and originals preserved. Fresh cold startup and managed two/100-cycle gates remain open; see [storage identity evidence](android-storage-identity.md).
+
+Frozen Android cold run `android-persistent-17d7caae612c` (`6bf8778`) failed the readiness deadline after 1034.960953 seconds, exit 1, with harness cleanup verified and parent baseline preserved. The startup service had separately failed after approximately 333 seconds with an unspecific error; its stage remains unknown. The reviewed readiness identity fix is not evidence of that startup failure's cause. See [retained terminal evidence](android-storage-identity.md#frozen-cold-run-remains-failed).
+
+Current guest network rebind foundation (2026-11-15): explicitly enabled typed guest transition and exact replay are implemented. Focused protocol checks and an actual isolated Linux network namespace test passed slot/IP/MAC/default-route/permanent-ARP replacement and peer preservation. The first kernel test exposed an invalid gateway ordering bug; corrected source and retained failure logs are recorded. DNS publication, real virtio behavior, host lifecycle integration and packet gating remain pending; image builder and checkpoint no-NIC guards are unchanged. [Contract and evidence](guest-network-rebind.md).
+
+Network run `service-split-e604b665fb5a` at `b31c215` is terminal failed: both uploads succeeded and the public witness received traffic, but receipt validation failed before any accepted checkpoint cycle. Cleanup then failed with a scoped `vmctl` error; state is retained for recovery and resource release is unproven. No Firecracker process remained at observation; parent containers/services/firewall/VM identity matched. Preserve the consumed witness journal and original failed report. Subsequent reviewed e604 archive recovery completed: exact installation paths archived, unused lab account removed, original work/schema/runtime retained, parent inventory unchanged. Control-plane holds and full resource release remain unproven. [Terminal evidence](reports/evidence/network-b31-terminal.json). [Archive recovery evidence](retained-e604-archive-recovery.md#actual-lab-recovery).
+
 Corrected network run at `b31c215` passed source/binary/config/candidate preflight and reached the public witness: the first committed exchange was observed at `2026-11-15T21:15:26Z`. This is intermediate traffic evidence, not successful checkpoint continuity or final cleanup. The earlier failed runs remain preserved; no completed two-cycle or 100-cycle acceptance is claimed. [Revision-bound observation](reports/evidence/network-b31-first-exchange.json).
 
 Receipt validator correction: Python expected capitalized receipt keys while actual Go JSON uses snake_case. The focused correction preserves the canonical signed messages and deterministic/HMAC checks. The actual Go-to-Python signed-wire regression and seven Python tests pass; root reviewed exact `6f88757` with no blockers and independently reran the interoperability race test (1.393s). This does not credit the failed run or resolve its separate cleanup error. [Defect and validation](reports/network-witness-receipt-failure-2026-11-15.md).
@@ -651,6 +663,64 @@ Continuation: PR #41 merged `d136129`, reviewed `ebd0146`; consumer PR #42 merge
 
 2026-11-14: [PR #75](https://github.com/ccycv/agents-cloud/pull/75) allocation-stage recovery passed the process-crash matrix, 24 guest-reset resume/abort cases and installed-helper managed restore `a056c964f1b3` at `2d8574c`, with 65 guest commands, cleanup, 604 matching live hashes and current parent preservation. [Evidence and retained failed attempts](reports/m4-import-allocation-recovery-2026-11-14.md). Cleanup-only `4165a3a` passed four macOS/Linux tests; 605 final delivery hashes match. Earlier admission records, physical power loss, second-host/storage and full milestone gates remain open.
 
+2026-11-15: [Typed Android readiness foundation](architecture/android-readiness.md)
+is implemented as an opt-in actual guest-agent capability. Exact source `9b52089`
+received separate clean review and passed selected isolated Linux fake-backend
+contracts, including failed readiness stages, foreign identity, mount escapes and
+absent/wildcard ADB listeners. This is measurement infrastructure only: no image
+promotion, actual Android startup or restore qualification. Persistent isolated
+Android startup/profile integration and managed two/100-cycle acceptance remain
+required; M0-10 and M6 stay open.
+
+2026-11-15: [Persistent Android startup candidate](architecture/android-persistent-startup.md)
+adds an opt-in image builder path and actual guest startup service with pinned
+archive/image, exact container reuse, isolated bridge/loopback ADB and persistent
+root/data coverage. Source `2ece016` passed separate review and four isolated Linux
+fake-command contract suites; no actual Docker/Android startup claim. The dedicated
+guest reserves forwarded TCP5555, including direct container-IP denial. Actual
+candidate startup/cold reuse and managed Android two/100 cycles remain pending;
+M0-10/M6 remain open and active Linux/network bundles are unchanged.
+
+2026-11-15: Persistent Android candidate `candidate-328cMHLe` built from pinned
+startup source `2ece016` with all ten artifact hashes independently verified.
+Current parent containers/services/firewall were preserved and no candidate mounts
+remained; the image is still unqualified. The separate
+[product startup/cold-reopen adapter](runbooks/android-persistent-acceptance.md)
+uses typed readiness and moves the same root/data inodes across verified VMM exit,
+without launching the historical second container. Source tests are separate from
+actual execution. Managed Android two/100 cycles require an explicitly reviewed
+48.1875GiB minimum checkpoint projection plus other obligations; no quota was
+changed and full M0-10/M6 remain open.
+
+Android adapter follow-up: final `61cc98e` received clean separate source review;
+six native and six isolated Linux adapter contracts passed. Final receipts are
+linked from the runbook. Actual startup/cold reopen remains unexecuted; build,
+source validation and runtime qualification are still distinct gates.
+
+2026-11-15: [Android managed boot/resource contract](architecture/android-managed-checkpoints.md)
+adds optional exact-image-bound PSI/init semantics while preserving legacy Linux
+profile serialization and boot behavior. Full native hostruntime race passed27.017s,
+runtimeprofile race1.307s, three Python admission/binding contracts passed, Linux
+vet/vmctl build passed. Resource calculations preserve subject+peer+qualification
+and two-store overlap; no quotas or lab dimensions changed. Historical checkpoint
+collection/exec-retirement merge, actual cold qualification and typed Android
+managed two/100-cycle controller wiring remain required before runtime credit.
+
+Android managed prerequisites follow-up: final `08e7d06` resolves the actual owned
+qualification-lane boot seam without enabling tenant NICs, and pins the existing
+static BusyBox required by production probes. A new immutable11-file candidate is
+required; the original10-file cold candidate is preserved. Separate review was
+clean; all three selected Linux root Android boot tests passed without skips,
+including production lane derivation. Nine Python contracts passed. Actual cold
+acceptance, retention dependency integration and managed Android two/100 cycles
+remain open; no VM/quota resize has occurred.
+
+2026-11-15: Added the [offline Android RAM/durable counter APK fixture](architecture/android-counter-fixture.md): process-owned RAM/canary, exclusive restart refusal, bounded fsynced state and independent `AC_RAM_V1` observation contract. Offline JVM/signature/permission checks and three Python contract tests passed; no app installation or Android runtime acceptance. The new immutable BusyBox-equipped candidate `candidate-ZPpoAmkl` has eleven manifest files verified and remains unqualified. M0-10 and managed Android two/100 cycles remain open; frozen Linux/network runs are unchanged.
+
+2026-11-15: Added the product-runtime Android counter collector and ordered warm-cycle strategy. Exactly one target Activity RAM marker is bracketed around private durable state, with independent PID/start ticks/boot checks and typed readiness before/after. Eight focused collector/contract tests pass. No app/container launch or reset is performed; actual Android output compatibility, managed admission and two/100-cycle evidence remain pending.
+### Execution-retirement admission retry boundary
+
+The pending helper-retirement fence now has a specific PostgreSQL diagnostic in migration 46. Lifecycle admission exposes a typed non-admission response only after successful rollback; the CLI preserves the same durable request and emits exit 75 with the exact JSON proof. Ordinary conflicts, malformed proofs, server errors and transport loss remain failures. Actual PostgreSQL race tests cover Suspend, Stop, Delete and warm checkpoint-delete through the recovery-probe path, zero partial operation rows, acknowledgement, and same-key successful replay. Separate tests cover diagnostic specificity, failed rollback, migration 45 data preservation, strict client parsing and stable request identities. This is local protocol validation; installed network acceptance remains pending.
 ### Execution-retirement admission retry boundary
 
 The pending helper-retirement fence now has a specific PostgreSQL diagnostic in migration 46. Lifecycle admission exposes a typed non-admission response only after successful rollback; the CLI preserves the same durable request and emits exit 75 with the exact JSON proof. Ordinary conflicts, malformed proofs, server errors and transport loss remain failures. Actual PostgreSQL race tests cover Suspend, Stop, Delete and warm checkpoint-delete through the recovery-probe path, zero partial operation rows, acknowledgement, and same-key successful replay. Separate tests cover diagnostic specificity, failed rollback, migration 45 data preservation, strict client parsing and stable request identities. This is local protocol validation; installed network acceptance remains pending.
@@ -664,6 +734,53 @@ The `a0c6b50` source bundle and seven binaries are staged, and its network-rebin
 candidate built with verified hashes but remains unqualified. Two-cycle closed-gate
 acceptance, separate 100-cycle network reliability and broader milestone gates
 remain open; the frozen disk-only run is independent.
+
+### Android startup observation timing
+
+Actual cold acceptance `android-persistent-5a3afee20a2b` at harness `08e7d06` failed after37.874723seconds: the first bounded Docker inspect timed out while serial evidence showed guest control running and containerd still starting. No Android readiness or cold-reopen acceptance was established. The failed disks are retained under the report; harness cleanup passed, and parent container/service/firewall comparisons matched the run baseline. Private evidence: `agents-cloud-android-cold-08e7d06-j16gn4zz`.
+
+The initial Docker discovery probe now permits its bounded timeout to retry inside the unchanged overall readiness deadline. Timed-out output is never promoted into an incarnation binding; cancellation/truncation remain fatal. Seven focused adapter tests pass, including delayed startup success, zero readiness credit from partial timed-out output, and deadline exhaustion. This is an observer correction; product image and resource limits are unchanged. Fresh runtime acceptance remains pending.
+
+2026-11-15: Composed managed Android controller source now connects the exclusive pinned configuration to installer/CP/quota/template admission, one-time APK upload/install/start, typed readiness, independent app RAM/durable collection, sustained two-disk checks, receipt-aware exec retirement, historical checkpoint collection and existing typed cleanup. Full reviewed Android resource requirements remain enforced. Source composition requires a new combined binary/image bundle; frozen Linux/network artifacts and prior candidates are unchanged. Actual cold readiness and managed Android two/100-cycle gates remain open; local contract tests are not runtime qualification.
+
+### Current cleanup scheduling fix — in progress
+
+[Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests and actual PostgreSQL tests passed, with exact source review completed in PR #161; fresh installed acceptance remains pending.
+### Android root device identity correction
+
+Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.646141s), with cleanup verified and failed disks retained. Live diagnostics showed healthy Docker but Android startup refused the kernel's `/dev/root` mount-source alias. The validator now accepts that alias only when real root-owned block-node identity, mounted filesystem device and mountinfo major/minor all agree with `/dev/vda`; data stays independently bound to distinct `/dev/vdb`. Native race tests and Linux compilation pass; actual Linux device tests and a fresh built candidate/cold-reopen run remain pending. See [device identity and evidence boundaries](android-storage-identity.md).
+
+2026-11-15: Managed Android controller review corrections now refuse existing APK upload paths and bind installed package bytes to the pinned APK before its single launch. Composed lifecycle priority and mounted root-device identity source; 23 Android, eight installer and 17 exec capacity/retirement tests passed locally. New combined guest/image and actual two/100-cycle verification remain required.
+
+### M6 APK product workflow — implementation under validation
+
+- Added permissioned Android describe/install/list/launch API and browser panel using existing session/CSRF, signed exec queue and 64 MiB file-stream upload channel. Typed payload/session are hash-bound; upload ownership and current incarnation are checked again before execution. Unknown operations retain their identity and cannot automatically reinstall.
+- Added sealed, inode/size/SHA-verified committed-upload consumption and fixed package operations against the exact Android container. Composed reviewed readiness storage correction from PR #165.
+- Native contract/HTTP race and browser controller tests pass; Linux test binaries compile. Actual Linux, PostgreSQL and managed Android end-to-end acceptance remain pending coordinator execution. See [APK workflow](android-apk-workflow.md). M6 viewer/input/screenshot/logcat/native APK/fork acceptance remains open.
+
+### M6 native viewer/input/screenshot — implementation under validation
+
+- Added a separate signed Android 720×1280 policy on the existing desktop sessions, leases and gateway-enforced view/control boundary. Guest frames and typed input bind the exact container/start identity; legacy desktop policy remains unchanged.
+- Added bounded native frame transport, fixed tap/swipe/navigation input and native PNG download only from a completed current-session frame. Disconnect/revocation invalidates export, including late encoding callbacks. [Design and bounds](android-viewer-input.md).
+- Native contract/relay/browser tests pass; actual Linux, PostgreSQL and managed Android browser/device acceptance remain pending. No scrcpy/video/audio/text/logcat/fork acceptance is claimed.
+### M6 APK source review and isolated execution
+
+- Final product source `4bf1ffb5807e35f7bd6a3ce7471ba1fec5803f1b` passed coordinator review with no blockers after installed-package/base-APK hash proof and aggregate APK string-allocation fixes. Actual Linux ARM64: 6 androidops + 2 androidruntime + 13 guestprotocol + 5 hostruntime top-level tests passed, zero skips; pinned binaries and original-container preservation verified, owned containers removed. [Evidence](reports/evidence/android-apk-workflow/4bf1ffb/index.json). Earlier PostgreSQL `c2f484b` four-test acceptance remains revision-bound.
+- Managed Android runtime/browser/native APK acceptance remains open. Viewer/input/screenshot work is isolated on a subsequent branch; this APK source does not claim that slice.
+
+
+### M6 Android product composition — runtime acceptance pending
+
+- Viewer PR175 was reviewed and merged into the controller integration branch. APK file-stream correction PR178 adds the actual guest service, managed node/control-plane relay wiring, live protected service lease and signed same-ID container restart fencing. The local composition requires both service artifacts in the candidate manifest and enables the desktop relay for the managed Android fixture.
+- Source `511ec60` passed coordinator-reported Linux assertions without skips: identity 4, bridge 3, committed upload consumption 2, Android protocol 4, hostruntime 5, androidops 8, installer 2. The first six runners confirmed original-container preservation. The installer repeat also passed both tests with all-container inventory preserved and owned containers removed; its receipt is `/Users/cristian/.local/share/agents-cloud-reboot-atomic-511ec60-serviceinstall-all-containers-4r0tx2dz`. The earlier running-only observer mismatch receipt remains preserved. Total: 30 passing top-level assertions across seven packages.
+- Combined local source passed six native race packages, 23 Android Python tests and four Linux AMD64 entrypoint builds. These checks do not qualify a candidate. Final composition review, pinned fresh image/build and managed device/browser/native APK acceptance remain open. Cancellation cannot prove rollback of package-manager work inside Docker; unknown outcomes retain the durable no-reinstall fence.
+
+### M6 single Android ordinary API fixture — prepared, runtime pending
+
+- Added an exclusive one-machine API/browser fixture retaining the full Android shape and separate qualification reserve. It requires 4 CPUs, 14848 MiB available RAM and 77824 MiB free disk; it does not lower the managed two/100-cycle requirements.
+- Installer/helper/node resource envelope, policy-bound CP capacity, one-machine project quota, real qualification and public admission are checked. Both product relays are enabled. A bounded private browser handoff requires ordinary APK and native viewer proof before successful cleanup.
+- The isolated administrator/project use the existing bootstrap API; ordinary operator, viewer and foreign owner/project now use composed administrator provisioning APIs. Browser login uses the ordinary operator. Local 31 Android, 56 network and eight installer checks plus full HTTP race tests pass; no runtime/browser acceptance is claimed. See [single API lab](android-single-api-lab.md).
+
 ### Current cleanup scheduling fix — in progress
 
 [Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests passed; final PostgreSQL validation and review remain pending.
@@ -711,3 +828,17 @@ Parent after-certificate-recovery inventory matches original before baseline exc
 16 November: [Retained fleet pins and transition preparation verification](reports/recovery-fleet-pins-2026-11-16.md) records actual root/fleet inode/profile bindings and final PR225 PostgreSQL pass (machines5.587s, migration1.048s), reviewed fb308b4 merged76423a7. Lab remains last-observed schema49; recovery-helper startup and v3 lifecycle remain unverified. No transition execution/admission or resource release.
 
 16 November: PR #243 [protected qualification provenance capture](qualification-provenance.md) records full root/lane observations around a fresh successful qualification, with immutable local receipt binding, descriptor pins, bounded storage and no historical backfill. Root reviewed source `93b69d3` without blockers; native focused tests0.442s and isolated Linux ARM64 three top-level/five negative cases passed without skips. Observers/smoke were injected and protected filesystem behavior was real. CP-signed acceptance binding and transition execution remain open; original13345 cannot gain missing historical provenance from current observations.
+
+### M6 reviewed API fixture and probe bundle — local build complete
+
+- Coordinator reviewed final PR184 and PR187 without blockers, reran 13 focused fixture checks and verified retained APK/source/builder hashes. Both merged into the controller integration branch; exact combined source is `feb90b5823d412c81dc023ad0e3499df92e8253d`.
+- Built the exact merged source archive, four static Linux AMD64 product binaries, guest-agent/rootfs-builder inputs and pinned ordinary-launcher probe APK into a separate immutable acceptance bundle. Source hashes remained unchanged; ELF and archive layout checks passed. [Merge evidence and artifact pins](reports/android-acceptance-bundle-feb90b5.md).
+- Previous bundles remain preserved. Resource gates are unchanged and retained network-lane ownership must be released before remote work. This is local build evidence only: no new candidate, cold boot, ordinary API/browser/device acceptance or managed two/100-cycle result is claimed.
+
+2026-11-16: Bounded typed Android logcat and plain-text panel are prepared with existing control/session/incarnation authorization. Native contract/backend-adjacent/UI checks pass; coordinator-observed native Linux tests and both actual PostgreSQL authorization/queue tests passed at `782ebff`. Real managed Android log output and browser/device acceptance remain pending. [Scope and evidence](android-bounded-logcat.md). Existing immutable candidate bundle is unchanged; M6 remains open.
+
+2026-11-16: Typed Android third-party uninstall for managed user0 is prepared with system-package refusal, exact-package postcondition, incarnation fences and UI pending/unknown states. Native tests and nine UI checks pass; reviewed `db4c135` passed three actual Linux and two PostgreSQL top-level tests. Real managed Android uninstall/browser acceptance remains open. [Scope and validation](android-package-uninstall.md). M6 remains open.
+
+2026-11-16: Managed IME prerequisite and signed literal Unicode/percent text action are prepared with pinned helper bytes, protected root-peer stdin transport, reserved-package guards and bounded replay markers. Offline APK/Java tests, native checks, 12 UI and 31 Android Python tests pass; reviewed `e2a11fd` passed six actual Linux and two PostgreSQL top-level tests. Real IME/SELinux/focused-app/browser/durable device replay acceptance remains open. [Design and gates](android-managed-text.md). Orientation still requires signed geometry negotiation; M6 remains open.
+
+2026-11-16: Signed Android orientation is prepared with pinned portrait/landscape policies, root-owned cross-service display epochs, shared input/capture leases, exclusive rotation, fixed WM startup policy and native geometry checks. Viewer handoff invalidates screenshot export and closes the old session; stale queued text now fails closed without the current display epoch. Native affected-package tests and 25 UI tests pass; Linux binaries compile. Coordinator execution passed 12 actual Linux top-level tests (seven at `e366886`, five after the fixture-only `3a4347a` correction) and two PostgreSQL authorization/session tests. The earlier fixture failure is retained. Final review and managed Android/browser orientation acceptance remain pending. [Contract, evidence and gates](android-signed-orientation.md). M6 remains open.

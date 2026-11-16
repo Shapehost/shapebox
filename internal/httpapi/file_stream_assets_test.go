@@ -19,7 +19,7 @@ func TestFileStreamAssetsBoundaries(t *testing.T) {
 	if h.(*Handler).fileStreamBroker != nil {
 		t.Fatal("UI enabled transport")
 	}
-	for _, path := range []string{"/file-stream-controller.js", "/file-stream-ui.js"} {
+	for _, path := range []string{"/file-stream-controller.js", "/file-stream-ui.js", "/android-ui.js"} {
 		req := httptest.NewRequest(http.MethodGet, cfg.ExternalOrigin+path, nil)
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)

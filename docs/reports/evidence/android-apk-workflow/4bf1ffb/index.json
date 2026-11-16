@@ -1,0 +1,22 @@
+{
+  "source_revision": "4bf1ffb5807e35f7bd6a3ce7471ba1fec5803f1b",
+  "review": "Coordinator final source review: no blocking findings after installed APK proof and aggregate allocation fixes; startup composition reviewed.",
+  "packages": {
+    "androidops": 6,
+    "androidruntime": 2,
+    "guestprotocol": 13,
+    "hostruntime": 5
+  },
+  "skips": 0,
+  "scope": "isolated Linux ARM64 tests; not managed Android or browser acceptance",
+  "files": {
+    "androidops-linux-root.log": "94328e15ca2f5e9121b8ac8a87860b36a335466f4bcedbab13ece0aa84cf42c2",
+    "androidops-result.json": "7d5fe32527b8f300a22388a809990acdf005d70c3fc80b8f78f94320a8e62737",
+    "androidruntime-linux-root.log": "7733802a31f88f5bd9cc83f01d9e5f7bb6cc7fa738a8d93037a52b9894dfed8f",
+    "androidruntime-result.json": "f994e0b877c8b05ee5fdb990015295136956f26725f5b42ec5ccc5c4a7b92d03",
+    "guestprotocol-linux-root.log": "50498034252336055a9742fc9c011ac54460baa30f1d28070a8fa1c5716ad416",
+    "guestprotocol-result.json": "c20c3b4a1dfbf64c47ac29485aeee11261823ac7386035a6fee317b6c05e51d5",
+    "hostruntime-linux-root.log": "34c68bdd5398c58a74e0f50d62c9ac6324dc72d22a021df298ea53d1b8cd5e9b",
+    "hostruntime-result.json": "55c9c1c9a0bd97e7394ca993749bb9cc3ee30c2d8fa7f13fdfed27ab726ce9c1"
+  }
+}

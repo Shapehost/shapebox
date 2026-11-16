@@ -1,0 +1,14 @@
+{
+  "commit": "61cc98ec1f5ad3812bd1a712dee17e617b27b08a",
+  "source_sha256": {
+    "android_persistent_acceptance.py": "1067f0481cd06709d0665f77cd7266a524cfd2f5380ebe0e70ef40cca6159b51",
+    "test_android_persistent_acceptance.py": "b21b04c7677cab6e8f837f594940e8983f3d8529e80293641b9060139489e62a",
+    "android_smoke.py": "8d87eeebfdc1e853bbade66a3444ceb3dc1b6a45c35b2e21d70b2cc8a5f2e6df",
+    "checkpoint_smoke.py": "78745228158151e364901fd89123cb39d597a9b0d57f2029ae321a208828f8ce",
+    "boot_smoke.py": "6e065a162fc8ea54c1561295da8ec7bc5ed573fcf1bda9f774d451ef0da183b6",
+    "network.py": "d8edc706d2cfa5e5405b370aa7034c42893817ebd916bba79a8b29a7ca94e551"
+  },
+  "exit_code": 0,
+  "original_containers_preserved": true,
+  "container_removed": true
+}

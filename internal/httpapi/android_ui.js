@@ -1,0 +1,125 @@
+import { FileStreamController } from "/file-stream-controller.js";
+
+const key = () => "exec-v2-" + Math.floor(Date.now() / 1000) + "-" + crypto.randomUUID().replaceAll("-", "");
+const LIMIT = 64 * 1024 * 1024;
+export class AndroidUI {
+  constructor({ root, api, project, machine, onDisplayChange }) {
+    this.onDisplayChange=onDisplayChange; this.display=null;
+    this.root = root; this.api = api; this.project = project; this.machine = machine;
+    this.base = `/v1/projects/${project}/machines/${machine}/android/actions`;
+    this.dead = false; this.pending = null; this.binding = null;
+    root.replaceChildren();
+    const add = (tag, text) => { const n = document.createElement(tag); n.textContent = text; root.append(n); return n; };
+    add("h3", "Android applications");
+    add("p", "Upload one APK up to 64 MiB, install it, then select its package to launch. Pending or unknown operations must be checked before another action.");
+    this.status = add("p", "Connect to verify this Android runtime."); this.status.setAttribute("role", "status");
+    this.file = add("input", ""); this.file.type = "file"; this.file.accept = ".apk,application/vnd.android.package-archive";
+    this.packages = add("select", ""); this.packages.setAttribute("aria-label", "Installed Android package");
+    this.buttons = [];
+    const button = (text, fn) => { const b = add("button", text); b.type = "button"; b.onclick = () => this.invoke(fn); this.buttons.push(b); return b; };
+    this.connect = button("Connect", () => this.submit("describe"));
+    this.install = button("Upload and install APK", () => this.upload());
+    this.list = button("Refresh packages", () => this.submit("list"));
+    this.launch = button("Launch package", () => this.submit("launch", {package: this.packages.value}));
+    this.logs = add("pre", ""); this.logs.setAttribute("aria-label", "Android main log");
+    this.logcat = button("Read recent Android log", () => this.submit("logcat"));
+    this.uninstall = button("Uninstall selected package and remove its app data", () => this.submit("uninstall", {package: this.packages.value}));
+    this.text = add("textarea", ""); this.text.maxLength = 4096; this.text.autocomplete = "off"; this.text.spellcheck = false; this.text.setAttribute("aria-label", "Text for focused Android field");
+    add("p", "Focus a field in Android, then send up to 4096 UTF-8 bytes of literal text, including Unicode and percent signs. Input is retained privately with the operation.");
+    this.sendText = button("Send text to focused Android field", () => this.submitText());
+    this.portrait = button("Rotate to portrait", () => this.rotate("portrait"));
+    this.landscape = button("Rotate to landscape", () => this.rotate("landscape"));
+    this.check = button("Check same operation", () => this.recover());
+    this.transfer = new FileStreamController({request: (path, body) => this.request(path, body), onChange: s => {
+      if (this.dead) return; this.transferID = s.transferId || this.transferID;
+      if (["committed", "complete"].includes(s.phase)) this.uploadCommitted = true;
+      this.status.textContent = "APK upload: " + s.phase;
+    }});
+    this.render();
+  }
+  request(path, body) { if (this.dead) throw Error("Panel closed"); return this.api(path, body === undefined ? "GET" : "POST", body); }
+  render() {
+    for (const b of this.buttons) b.disabled = this.busy || this.dead;
+    this.install.disabled ||= !this.binding || !!this.pending || !!this.transfer.active;
+    this.logcat.disabled ||= !this.binding || !!this.pending;
+    this.list.disabled ||= !this.binding || !!this.pending;
+    this.portrait.disabled ||= !this.binding || !this.display || !!this.pending;
+    this.landscape.disabled ||= !this.binding || !this.display || !!this.pending;
+    this.sendText.disabled ||= !this.binding || !this.display?.ready || !!this.pending;
+    this.uninstall.disabled ||= !this.binding || !!this.pending || !this.packages.value;
+    this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
+    this.connect.disabled ||= !!this.pending;
+    this.check.disabled ||= !this.pending && !this.transfer.active;
+  }
+  async invoke(fn) { if (this.busy || this.dead) return; this.busy = true; this.render(); try { await fn(); } catch (e) { if (!this.dead) this.status.textContent = e.message + ". Check the same operation; do not submit a replacement."; } finally { this.busy = false; this.render(); } }
+  async submit(action, extra = {}) {
+    if (this.pending) throw Error("An operation is unresolved");
+    if (action !== "describe" && !this.binding) throw Error("Connect first");
+    if (this.logs) this.logs.textContent = "";
+    this.pending = { key: key(), action, ...(action === "describe" ? {} : {binding: this.binding}), ...extra };
+    await this.recover();
+  }
+  async recover() {
+    if (!this.pending && this.transfer.active) {
+      await this.transfer.recover();
+      if (this.uploadCommitted) await this.submit("install", { transfer_id: this.transferID });
+      return;
+    }
+    if (!this.pending) return;
+    if (!this.operationID) { const r = await this.request(this.base, this.pending); this.operationID = r.operation.id; }
+    const r = await this.request(this.base + "/" + this.operationID);
+    if (this.dead) return;
+    this.status.textContent = "Android " + this.pending.action + ": " + r.status;
+    if (r.status === "pending") return;
+    const result = r.result;
+    if (r.status !== "completed" || result?.exit_code !== 0 || result.timed_out || result.canceled || result.truncated) {
+      this.status.textContent += ". Outcome is unresolved; this panel will not repeat the action."; return;
+    }
+    const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
+    if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
+    if (this.pending.action === "describe") this.binding = decoded.binding;
+    if (["describe","orientation"].includes(this.pending.action) && decoded.display) {
+      const d=decoded.display, dimensions=d.orientation==="portrait"?[720,1280]:d.orientation==="landscape"?[1280,720]:[];
+      if (!/^[0-9a-f]{32}$/.test(d.epoch)||typeof d.ready!=="boolean"||d.width!==dimensions[0]||d.height!==dimensions[1]) throw Error("Display identity mismatch");
+      if(this.pending.action==="orientation"&&(!d.ready||d.orientation!==this.pending.orientation||d.epoch===this.pending.display_epoch||!decoded.binding||Object.keys(this.pending.binding).some(k=>decoded.binding[k]!==this.pending.binding[k]))) throw Error("Rotation result mismatch");
+      this.display=d;await this.onDisplayChange?.(d);if(this.dead)return;
+    } else if(this.pending.action==="orientation") throw Error("Missing rotation result");
+    if (this.pending.action === "text" && (!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]))) throw Error("Text runtime binding mismatch");
+    if (this.pending.action === "logcat") {
+      if ((!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]) || Object.keys(decoded.binding).length !== Object.keys(this.pending.binding).length) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
+      this.logs.textContent = (decoded.log_truncated ? "[Tail limited to 1 KiB]\n" : "") + (decoded.log || "[No recent main-buffer entries]");
+    }
+    if (this.pending.action === "uninstall") {
+      if (decoded.package !== this.pending.package || !decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k])) throw Error("Uninstalled package identity mismatch");
+      for (const option of [...this.packages.options]) if (option.value === decoded.package) option.remove();
+    }
+    if (this.pending.action === "list") {
+      this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }
+    }
+    this.status.textContent = "Android " + this.pending.action + " completed." + (decoded.installed_sha256 ? " Verified installed package: " + decoded.package + ". Installed APK SHA-256: " + decoded.installed_sha256 + ". Refresh packages to select the application." : "");
+    if (this.pending.action === "text") this.status.textContent = "Text input command completed. Verify the focused Android field; application delivery is not confirmed by this receipt.";
+    this.pending = null; this.operationID = null;
+  }
+  async rotate(orientation) {
+    if(this.pending||!this.binding||!this.display||!["portrait","landscape"].includes(orientation))throw Error("Connect and resolve the current operation first");
+    await this.onDisplayChange?.({...this.display,orientation,ready:false});
+    if(this.dead)return;
+    await this.submit("orientation",{orientation,display_epoch:this.display.epoch});
+  }
+  async submitText() {
+    const text = this.text.value;
+    if (!text || new TextEncoder().encode(text).length > 4096 || text.includes("\0") || text !== new TextDecoder("utf-8", {fatal:true}).decode(new TextEncoder().encode(text))) throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
+    if (this.pending || !this.binding || !this.display?.ready) throw Error("Connect and resolve the current operation first");
+    this.text.value = "";
+    await this.submit("text", {text,display_epoch:this.display.epoch});
+  }
+  async upload() {
+    const file = this.file.files?.[0]; if (!file || file.size < 1 || file.size > LIMIT) throw Error("Select an APK between 1 byte and 64 MiB");
+    this.uploadCommitted = false; this.transferID = null;
+    await this.transfer.upload({project: this.project, machine: this.machine, file, name: "apk-" + crypto.randomUUID() + ".apk", key: crypto.randomUUID()});
+    if (!this.uploadCommitted || !this.transferID) throw Error("Upload is not committed");
+    await this.submit("install", {transfer_id: this.transferID});
+  }
+  dispose() { this.dead = true; this.transfer.reset(); this.root.replaceChildren(); }
+}
+if (typeof window !== "undefined") window.AgentsAndroidUI = AndroidUI;
