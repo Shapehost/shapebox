@@ -99,4 +99,6 @@ func TestTransitionAmbiguousExactExpiredAuthorityRetainsHolds(t *testing.T) {
 		t.Fatal("ambiguous disposal allocation boundary", err)
 	}
 
+	completeTransitionCleanupTest(t, s, db, ctx, cert, r)
+
 }

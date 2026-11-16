@@ -161,3 +161,31 @@ receipt refusal, immutable challenge history and retained compute/copy/source di
 The database fixture supplies receipt contents; it is not proof of actual host
 observation, process exit or physical removal. The separate host observer and final
 cleanup/transport composition remain required before exposure.
+
+### Final typed cleanup accounting
+
+Private final cleanup now binds every capture pin and exact accepted typed edge:
+real dead exit, protected graceful/service exit observation, never-launched
+retirement plus disposal, or ambiguous retirement plus resource-drain disposal.
+Previously collected transitions and ordinary successors retain their own history.
+Admission fences the machine to desired-deleted and signs a distinct bounded
+cleanup delivery. The transition-cleaning marker is outside the single-active-
+checkpoint index so an older transitioned capture can be cleaned together with
+its suspended successor; machine serialization and desired-deleted fence remain.
+
+Only the exact physically complete deletion receipt releases remaining copy,
+capture, source-disk and compute allocations. Original released receipts remain
+unchanged; exact completion replay is accepted. Grants recheck current administrator,
+project, node generation, assignment and pool. No missing removal receipt releases
+anything.
+
+Actual isolated PostgreSQL composed tests passed (18.765s):
+`go test -tags integration ./internal/machines -run '^TestTransition(OwnershipObservation|DisposalReleases|AmbiguousExact|CollectionPreserves)' -count=1`.
+Paths include protected-exit observation to cleanup, never-launched disposal to
+cleanup, ambiguous disposal to cleanup, and transition running to successor suspend,
+ordinary resume, old capture collection, ordinary stop and final cleanup. A suspended
+successor also cleans up. Revoked cleanup issuer and incomplete physical removal
+refuse; all successful final receipts release all remaining holds and replay exactly.
+Migration checks passed (0.176s). These database tests supply physical receipts;
+host filesystem evidence is separate. Helper/node/API composition and live guarded
+transition acceptance remain open, so dispatch stays disabled.

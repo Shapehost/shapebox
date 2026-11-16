@@ -160,4 +160,6 @@ func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
 	if _, _, err = s.completeTransitionDisposal(ctx, cert, changed); err == nil {
 		t.Fatal("rewrote immutable release receipt")
 	}
+	completeTransitionCleanupTest(t, s, db, ctx, cert, admitted)
+
 }

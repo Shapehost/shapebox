@@ -112,6 +112,7 @@ func testTransitionCollection(t *testing.T, running bool) {
 		t.Fatal("successor receipt", err)
 	}
 
+	var ordinaryResume *hostruntime.ResumeResult
 	currentOperation := c.OperationID
 	if running {
 		next, _, err := s.Resume(ctx, "admin", execProject, c.MachineID, "ordinary-successor")
@@ -146,6 +147,7 @@ func testTransitionCollection(t *testing.T, running bool) {
 		if err != nil {
 			t.Fatal("successor current runtime consumer", err)
 		}
+		ordinaryResume = &rr
 		currentOperation = current.OperationID
 	}
 	collect, _, err := s.requestTransitionCollect(ctx, "admin", execProject, r.CheckpointID, "collect")
@@ -184,5 +186,28 @@ func testTransitionCollection(t *testing.T, running bool) {
 	if err = db.QueryRowContext(ctx, `SELECT m.current_operation_id=$2 AND t.artifact_policy_id=$3 FROM machines m JOIN machine_templates t ON t.id=m.template_id WHERE m.id=$1`, c.MachineID, currentOperation, c.CheckpointTransition.Manifest.Source.ArtifactPolicyID).Scan(&unchanged); err != nil || !unchanged {
 		t.Fatal("collection changed current operation or historical template", err)
 	}
+
+	if running {
+		stop, _, err := s.Stop(ctx, "admin", execProject, c.MachineID, "stop-successor")
+		if err != nil {
+			t.Fatal("stop successor", err)
+		}
+		if _, err = s.AuthorizeStop(ctx, cert, currentOperation, ordinaryResume.Command.SHA256()); err != nil {
+			t.Fatal("stop authority", err)
+		}
+		stopped := ordinaryResume.Status
+		stopped.State = "stopped"
+		stoppedAt := time.Now().UTC()
+		stopped.StoppedAt = &stoppedAt
+		stopped.Evidence.CleanupVerified = true
+		observation := RuntimeObservation{ReportKey: strings.Repeat("d", 32), OperationID: currentOperation, CommandSHA256: ordinaryResume.Command.SHA256(), ObservedAt: stoppedAt, Status: stopped}
+		if _, _, err = s.ObserveRuntime(ctx, cert, observation); err != nil {
+			t.Fatal("successor stopped observation", err)
+		}
+		if _, _, err = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: ordinaryResume.Command.SHA256(), Status: stopped}); err != nil {
+			t.Fatal("successor stop receipt", err)
+		}
+	}
+	completeTransitionCleanupTest(t, s, db, ctx, cert, r)
 
 }

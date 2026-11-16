@@ -104,4 +104,6 @@ func TestTransitionOwnershipObservationRetainsAllocations(t *testing.T) {
 	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_transition_owner_observations SET preparation_request=$2 WHERE challenge_id=$1`, observedRequest.ChallengeID, string(raw)); err == nil {
 		t.Fatal("challenge history mutable")
 	}
+	completeTransitionCleanupTest(t, s, db, ctx, cert, r)
+
 }

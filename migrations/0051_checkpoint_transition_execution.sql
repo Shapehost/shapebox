@@ -49,7 +49,7 @@ CREATE TRIGGER checkpoint_transition_execution_immutable BEFORE UPDATE OR DELETE
 ALTER TABLE machine_checkpoints DROP CONSTRAINT machine_checkpoints_state_check;
 ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning'));
 DROP INDEX machine_checkpoint_active;
-CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','transition_cleaning');
+CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal');
 
 -- Read-only terminal observations cannot release allocations. Each challenge is
 -- immutable, and at most one exact terminal owner is accepted per transition.
