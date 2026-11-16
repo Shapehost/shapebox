@@ -37,7 +37,8 @@ historical evidence and cannot pass this gate. The private handoff supplies the
 exact `required_checks`, `required_operations`, fixed Unicode/percent `text_probe`,
 managed IME artifact hash and `open_plan_gaps`. Every check must be explicitly
 `true`; missing, false, extra or incorrectly typed fields fail closed. The receipt
-is a bounded operator/browser evidence statement, not independent cryptographic
+is a bounded operator/browser evidence statement. Manually supplied hashes are
+collector attestations, not independently verified payloads or cryptographic
 proof that an app displayed text. Preserve source-bound browser/device evidence
 alongside it; never manufacture completion from API admission alone.
 
@@ -45,8 +46,9 @@ Perform the original ordinary-login, upload/install/hash, package-list/launch,
 viewer/input/export and authorization checks, then:
 
 1. Read the bounded main log through the product panel. Record output byte count
-   (at most 1024), SHA-256 and explicit truncation flag without copying log text
-   into the receipt.
+   (at most 1024), SHA-256 and `truncated: false` without copying log text into
+   the receipt. This acceptance gate requires an untruncated sample; the product
+   may expose bounded truncated logs, but those do not pass this sample gate.
 2. Verify the pinned managed IME is installed and selected, and that input without
    a focused field is refused. Focus an editable Android field and send the exact
    handoff text, including literal percent signs, CJK and emoji. Record submitted

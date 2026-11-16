@@ -154,7 +154,7 @@ class SingleAndroidAPIContracts(unittest.TestCase):
                 with self.subTest(name=name,change=change),self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
     def test_expanded_receipt_rejects_false_text_rotation_log_and_removal_proofs(self):
         kwargs=dict(token='token',project='project',machine='machine',apk_sha256='a'*64)
-        cases=[(('logcat','bytes'),1025),(('logcat','bytes'),True),(('text','helper_sha256'),'0'*64),
+        cases=[(('logcat','truncated'),True),(('logcat','bytes'),1025),(('logcat','bytes'),True),(('text','helper_sha256'),'0'*64),
             (('text','observed_sha256'),'0'*64),(('text','observed_occurrences'),2),(('text','replay_operation_id'),'f'*32),
             (('text','display_epoch'),'f'*32),(('orientation','landscape','epoch'),'1'*32),
             (('orientation','landscape','ready'),False),(('orientation','landscape','width'),720),
