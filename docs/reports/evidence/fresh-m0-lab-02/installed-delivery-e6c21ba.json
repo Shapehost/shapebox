@@ -1,0 +1,19 @@
+{
+  "delivered": true,
+  "source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "files": 4059,
+  "bytes": 160360230,
+  "manifest_sha256": "4d1b5de25c1759c587c176bb7dba09f7612954c34aa7b8b68f3c6661dc785901",
+  "qualified": false,
+  "guest_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "qga_pid": 3734,
+  "exited": true,
+  "exitcode": 0,
+  "remote_bundle": "/opt/agents-cloud-lab/delivery-e6c21ba-20261116/bundle",
+  "archive_sha256": "d6451bb2bd2b9748cf4729fb400dc2e7eff6df81d5ece259547efd8db93f68bb",
+  "archive_entries": 4484,
+  "regular_files_and_directories_only": true,
+  "root_owned_files_and_ancestors": true,
+  "group_world_writable": false,
+  "private_evidence": "fresh-m0-02-33oqxraz/delivery-verify"
+}
