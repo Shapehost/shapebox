@@ -66,6 +66,25 @@ class RetirementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):collector.artifacts(directory)
                 target.unlink();target.symlink_to(directory/'report.json')
                 with self.assertRaises((ValueError,OSError)):collector.artifacts(directory)
+    def test_exact_empty_stderr_retains_private_file_checks(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'run-stderr.log';path.touch(mode=0o400)
+            self.assertEqual(collector.artifact_input(path,collector.EMPTY_SHA256),b'')
+            for fault in ('wrong_pin','mode','hardlink','symlink','nonempty','directory','foreign_owner'):
+                with self.subTest(fault=fault),tempfile.TemporaryDirectory() as case:
+                    target=Path(case)/'run-stderr.log';target.touch(mode=0o400)
+                    if fault=='mode':target.chmod(0o644)
+                    if fault=='hardlink':os.link(target,Path(case)/'alias')
+                    if fault=='symlink':target.unlink();target.symlink_to(path)
+                    if fault=='nonempty':target.chmod(0o600);target.write_bytes(b'x')
+                    if fault=='directory':target.unlink();target.mkdir(mode=0o700)
+                    with patch.object(collector.os,'geteuid',return_value=os.geteuid()+1 if fault=='foreign_owner' else os.geteuid()):
+                        with self.assertRaises((ValueError,RuntimeError,OSError)):
+                            collector.artifact_input(target,'0'*64 if fault=='wrong_pin' else collector.EMPTY_SHA256)
+            for name in ('report.json','launcher-terminal.json','failure.json'):
+                target=Path(d)/name;target.touch(mode=0o400)
+                with self.subTest(name=name),self.assertRaises(RuntimeError):collector.artifact_input(target,collector.EMPTY_SHA256)
+
     def test_scope_hooks_cannot_label_guest_failed(self):
         host=UnacceptedHost(uid=os.geteuid(),gid=os.getegid());self.assertEqual(host.outcome(),dict(scope=p.SCOPE,**p.OUTCOME))
         self.assertEqual(host.report_name(),'guest-report.json');self.assertEqual(host.transition_name(),'unaccepted-'+p.RUN)

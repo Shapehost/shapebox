@@ -117,3 +117,20 @@ scoped archive/activation and subsequent actual acceptance requirements. Python
 compilation and `git diff --check` passed. The shared cleanup validator also passed
 against the actual original pinned cdc7 report locally; this is a read of retained
 bytes, not a fresh host observation or external acceptance.
+
+
+## Exact empty stderr artifact correction
+
+The first installed collector attempt (QGA13491) refused before collection because
+the original pinned `run-stderr.log` is zero bytes and the general private-input
+reader requires nonempty input. The original delivery and failure remain retained.
+Only `run-stderr.log` paired with the exact SHA256 of empty bytes now uses an
+empty-file reader. It still requires absolute path, no symlink, regular file,
+owner identity,0400/0600 mode, one link, size zero and stable before/after metadata.
+Report, launcher terminal and all other inputs retain the nonempty reader.
+
+Ten focused cdc7 tests passed, including empty-log acceptance and wrong pin,
+mode, hardlink, symlink, nonempty replacement, directory and foreign owner
+refusals. The actual ten-file protected operator bundle was read locally without
+mocking protections: all pinned hashes and typed guest cleanup passed, including
+zero-byte stderr. No fresh host observation or rerun is credited by that check.
