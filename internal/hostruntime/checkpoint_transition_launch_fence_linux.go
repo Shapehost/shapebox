@@ -35,15 +35,40 @@ func transitionLaunchSourceFence(ctx context.Context, p Profile, c TransitionRes
 	if !ok || !found || checkpoint.OwnershipSHA256(owner) != checkpoint.OwnershipSHA256(c.PriorOwnership) || suspended.Manifest.SHA256() != c.ManifestSHA256 || owner.SourceExit == nil || *owner.SourceExit != suspended.SourceExit {
 		return ErrRecoveryRequired
 	}
-	if _, err = ownershipProcess(owner.SourceExit.Runtime.PID); !os.IsNotExist(err) {
+	if err = transitionSourceResourcesAbsent(ctx, p, c); err != nil {
+		return err
+	}
+	if err = checkpointResumeFence(filepath.Join(p.Workspace, "persistent-checkpoints"), c.Identity.OperationID); err != nil {
+		return err
+	}
+	again, err := readCheckpointAccountingProjection(ctx, p)
+	if err != nil {
+		return err
+	}
+	if claimed {
+		if again.transitionOwners[c.Manifest.Source.SuspendOperationID].SHA256() != typed.SHA256() {
+			return ErrRecoveryRequired
+		}
+	} else if checkpoint.OwnershipSHA256(again.owners[c.Manifest.Source.SuspendOperationID]) != checkpoint.OwnershipSHA256(owner) {
+		return ErrRecoveryRequired
+	}
+	return ctx.Err()
+}
+
+func transitionSourceResourcesAbsent(ctx context.Context, p Profile, c TransitionResumeCommand) error {
+	var err error
+	if c.PriorOwnership.SourceExit == nil {
+		return ErrRecoveryRequired
+	}
+	if _, err = ownershipProcess(c.PriorOwnership.SourceExit.Runtime.PID); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
 	ids := map[string]bool{c.Manifest.Source.StartOperationID: true}
-	for _, retired := range owner.RetiredAttempts {
+	for _, retired := range c.PriorOwnership.RetiredAttempts {
 		ids[retired.Resume.OperationID] = true
 	}
-	if owner.Resume != nil {
-		ids[owner.Resume.OperationID] = true
+	if c.PriorOwnership.Resume != nil {
+		ids[c.PriorOwnership.Resume.OperationID] = true
 	}
 	for id := range ids {
 		if err = persistentDeleteResourcesAbsent(id); err != nil {
@@ -66,20 +91,6 @@ func transitionLaunchSourceFence(ctx context.Context, p Profile, c TransitionRes
 	// process journal. This intentionally refuses another live use of that UID.
 	if _, err = transitionOwnedProcessesAbsent(ctx, "/proc", p.UID); err != nil {
 		return err
-	}
-	if err = checkpointResumeFence(filepath.Join(p.Workspace, "persistent-checkpoints"), c.Identity.OperationID); err != nil {
-		return err
-	}
-	again, err := readCheckpointAccountingProjection(ctx, p)
-	if err != nil {
-		return err
-	}
-	if claimed {
-		if again.transitionOwners[c.Manifest.Source.SuspendOperationID].SHA256() != typed.SHA256() {
-			return ErrRecoveryRequired
-		}
-	} else if checkpoint.OwnershipSHA256(again.owners[c.Manifest.Source.SuspendOperationID]) != checkpoint.OwnershipSHA256(owner) {
-		return ErrRecoveryRequired
 	}
 	return ctx.Err()
 }

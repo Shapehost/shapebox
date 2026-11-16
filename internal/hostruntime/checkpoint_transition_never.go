@@ -19,6 +19,9 @@ type transitionNeverExecutorEvidence struct {
 // Read existing fleet identity without manager bootstrap, generation rewrite,
 // sweepers or new artifact directories.
 func (f *PersistentFleet) transitionTerminalManager(ctx context.Context, c TransitionResumeCommand) (*PersistentManager, func(), context.Context, error) {
+	return f.transitionTerminalManagerForRepair(ctx, c, false)
+}
+func (f *PersistentFleet) transitionTerminalManagerForRepair(ctx context.Context, c TransitionResumeCommand, repair bool) (*PersistentManager, func(), context.Context, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entries, err := f.entries()
@@ -26,7 +29,12 @@ func (f *PersistentFleet) transitionTerminalManager(ctx context.Context, c Trans
 		return nil, nil, nil, err
 	}
 	entry, ok := entries[c.Identity.OperationID]
-	if !ok || entry.CommandSHA256 != c.SHA256() || entry.Owner != c.Manifest.Source.DiskOwnerOperationID {
+	if !ok && repair {
+		entry, ok = entries[c.Manifest.Source.StartOperationID]
+		if !ok || entry.CommandSHA256 != c.Manifest.Source.StartCommandSHA256 || entry.Owner != c.Manifest.Source.DiskOwnerOperationID {
+			return nil, nil, nil, ErrProfileConflict
+		}
+	} else if !ok || entry.CommandSHA256 != c.SHA256() || entry.Owner != c.Manifest.Source.DiskOwnerOperationID {
 		return nil, nil, nil, ErrProfileConflict
 	}
 	m := f.managers[entry.Owner]

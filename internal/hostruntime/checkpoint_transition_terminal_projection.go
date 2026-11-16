@@ -98,6 +98,23 @@ func validateTransitionProjection(g checkpointProjection) error {
 	}
 	for id, c := range g.transitionTerminals {
 		resume, ok := g.transitionResumes[id]
+		if !ok && c.RepairAuthorization != nil {
+			a, recorded := g.transitionAuthorizations[id]
+			if !recorded || snapshotHash(a) != snapshotHash(*c.RepairAuthorization) {
+				return ErrRecoveryRequired
+			}
+			if _, result := g.transitionTerminated[id]; result {
+				return ErrRecoveryRequired
+			}
+			if owner, claimed := g.transitionOwners[c.Resume.Manifest.Source.SuspendOperationID]; claimed {
+				if owner.SHA256() != c.ExpectedOwnership.SHA256() {
+					return ErrRecoveryRequired
+				}
+			} else if checkpoint.OwnershipSHA256(g.owners[c.Resume.Manifest.Source.SuspendOperationID]) != checkpoint.OwnershipSHA256(c.Resume.PriorOwnership) {
+				return ErrRecoveryRequired
+			}
+			continue
+		}
 		if !ok || resume.SHA256() != c.Resume.SHA256() {
 			return ErrRecoveryRequired
 		}

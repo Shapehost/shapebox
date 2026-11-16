@@ -14,6 +14,7 @@ import (
 )
 
 type transitionTerminalCrashInput struct {
+	PublicKey string
 	Directory string
 	Profile   Profile
 	Command   TransitionTerminalCommand
@@ -43,7 +44,12 @@ func TestTransitionTerminalCrashChild(t *testing.T) {
 		return nil
 	}
 	if in.Disposal == nil {
-		e := prepareTransitionNeverFixture(t, f, in.Command)
+		var e TransitionTerminalExecution
+		if in.Command.RepairAuthorization != nil {
+			e = prepareTransitionRepairFixture(t, f, in.Command, in.PublicKey)
+		} else {
+			e = prepareTransitionNeverFixture(t, f, in.Command)
+		}
 		_, err = f.executeTransitionNeverTerminal(context.Background(), e, hook)
 	} else {
 		e := prepareTransitionDisposalFixture(t, f, *in.Disposal)
