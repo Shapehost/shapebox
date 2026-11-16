@@ -66,3 +66,23 @@ func validateTransitionProjection(g checkpointProjection) error {
 	}
 	return nil
 }
+
+func transitionSuccessorJournalMatches(g checkpointProjection, c SuspendCommand) bool {
+	r, ok := g.transitionResumed[c.Source.StartOperationID]
+	if !ok || !r.ValidFor(r.Command) {
+		return false
+	}
+	p, s := r.Command, c.Source
+	o, ok := g.transitionOwners[p.Manifest.Source.SuspendOperationID]
+	if !ok || o.Resume != p.ResumeIdentity() || o.Runtime == nil || *o.Runtime != r.Runtime || o.Transition != p.Proof || s.StartCommandSHA256 != p.SHA256() || s.Generation != p.Identity.MachineGeneration || s.AssignmentID != p.Identity.AssignmentID || s.AssignmentEpoch != p.Identity.AssignmentEpoch || s.NodeGenerationSHA256 != p.Identity.NodeGenerationSHA256 || c.Compatibility != p.CurrentCompatibility || c.Resources != p.Manifest.Resources {
+		return false
+	}
+	a := p.Manifest.Source
+	if s.MachineID != a.MachineID || s.ProjectID != a.ProjectID || s.NodeID != a.NodeID || s.DiskOwnerOperationID != a.DiskOwnerOperationID || s.ProfileSHA256 != a.ProfileSHA256 || s.RuntimeProfileSHA256 != a.RuntimeProfileSHA256 || s.GuestBootID != a.GuestBootID || s.NetworkMode != a.NetworkMode || s.ArtifactPolicyID != a.ArtifactPolicyID || s.KernelSHA256 != a.KernelSHA256 || s.RootFSSHA256 != a.RootFSSHA256 || s.DataDiskSHA256 != a.DataDiskSHA256 || s.InitrdSHA256 != a.InitrdSHA256 || s.FirecrackerSHA256 != a.FirecrackerSHA256 || s.JailerSHA256 != a.JailerSHA256 {
+		return false
+	}
+	if successor, complete := g.suspended[s.SuspendOperationID]; complete {
+		return o.ResumeExit != nil && successor.SourceExit == *o.ResumeExit && successor.SourceExit.Runtime == r.Runtime && !successor.SourceExit.ExitedAt.Before(r.CompletedAt)
+	}
+	return o.Phase == "transition_running" || o.Phase == "transition_exited"
+}

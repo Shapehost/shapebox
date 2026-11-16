@@ -269,5 +269,11 @@ func transitionCleanupCompleted(p Profile, g checkpointProjection) (TransitionCl
 			return z, false, err
 		}
 	}
+	if err := checkpointCleanupInventory(p.Workspace, "persistent-disks", map[string]bool{}); err != nil {
+		return z, false, err
+	}
+	if err := checkpointCleanupInventory(p.Workspace, "checkpoint-captures", map[string]bool{}); err != nil {
+		return z, false, err
+	}
 	return z, true, nil
 }

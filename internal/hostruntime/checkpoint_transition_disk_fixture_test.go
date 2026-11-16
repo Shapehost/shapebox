@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"golang.org/x/sys/unix"
 	"io"
 	"os"
 	"path/filepath"
@@ -84,7 +85,7 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 		retired.QuarantineSHA256 = snapshotHash(*plan)
 		retired.RetainedDiskMiB = 0
 		retired.Preparation.InventorySHA256 = retired.QuarantineSHA256
-		command := CheckpointResumeDisposalCommand{Version: 1, OperationID: strings.Repeat("1", 32), Retirement: retired, IssuedAt: retired.CompletedAt.Add(time.Second)}
+		command := CheckpointResumeDisposalCommand{Version: 1, OperationID: strings.Repeat("7", 32), Retirement: retired, IssuedAt: retired.CompletedAt.Add(time.Second)}
 		request := CheckpointResumeDisposalPreparationRequest{Version: 1, Command: command, IssuedAt: command.IssuedAt, ExpiresAt: command.IssuedAt.Add(time.Minute)}
 		preparation := CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: command.SHA256(), RequestSHA256: request.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: request.IssuedAt, ExpiresAt: request.ExpiresAt}
 		result := CheckpointResumeDisposalResult{Version: 1, Command: command, Preparation: preparation, QuarantineSHA256: retired.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: command.CopyBudgetMiB(), CompletedAt: command.IssuedAt.Add(time.Second)}
@@ -179,6 +180,16 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	prepared.RuntimeGID = p.GID
 	prepared.BootID = runtime.HostBootID
 	prepared.Cgroup = ObjectIdentity{runtime.CgroupDevice, runtime.CgroupInode}
+	if disposal != nil {
+		capture := filepath.Join(p.Workspace, "checkpoint-captures", c.Manifest.CheckpointID)
+		if err := os.MkdirAll(capture, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, artifact := range map[string]checkpoint.Artifact{checkpoint.RootFileName: c.Manifest.Artifacts.Root, checkpoint.DataFileName: c.Manifest.Artifacts.Data, checkpoint.MemoryFileName: c.Manifest.Artifacts.Memory, checkpoint.StateFileName: c.Manifest.Artifacts.State} {
+			transitionSparseFile(t, filepath.Join(capture, name), artifact.Bytes, 0600)
+		}
+		prepared = transitionCleanupRuntimeTree(t, p, prepared, c.Manifest, true)
+	}
 	if e := writePersistentPrepared(p.Workspace, prepared); e != nil {
 		t.Fatal(e)
 	}
@@ -191,6 +202,7 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 		sourcePrepared := prepared
 		sourcePrepared.OperationID = s.Manifest.Source.StartOperationID
 		sourcePrepared.CommandSHA256 = s.Manifest.Source.StartCommandSHA256
+		sourcePrepared = transitionCleanupRuntimeTree(t, p, sourcePrepared, c.Manifest, false)
 		if err := writePersistentPrepared(p.Workspace, sourcePrepared); err != nil {
 			t.Fatal(err)
 		}
@@ -221,4 +233,64 @@ func TestTransitionDiskFixtureVerifiesPayloadAndHistory(t *testing.T) {
 	if e != nil || !found || actual.SHA256() != o.SHA256() {
 		t.Fatal("typed owner", e)
 	}
+}
+
+// These are real root-owned capture/backing objects and runtime-UID disks.
+// Their process/cgroup fields still represent injected absence-test evidence.
+func transitionSparseFile(t *testing.T, path string, size int64, mode os.FileMode) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Truncate(size); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err = f.Sync(); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+func transitionCleanupRuntimeTree(t *testing.T, p Profile, prepared PersistentOwnership, manifest checkpoint.Manifest, backing bool) PersistentOwnership {
+	t.Helper()
+	id := prepared.OperationID
+	work := filepath.Join(p.Workspace, "persistent-disks", id)
+	jail := filepath.Join(work, "jails", "firecracker", id, "root")
+	if err := os.MkdirAll(jail, 0700); err != nil {
+		t.Fatal(err)
+	}
+	object := func(path string) ObjectIdentity {
+		var st unix.Stat_t
+		if err := unix.Stat(path, &st); err != nil {
+			t.Fatal(err)
+		}
+		return ObjectIdentity{Device: uint64(st.Dev), Inode: st.Ino}
+	}
+	prepared.Work = object(work)
+	prepared.Jail = object(jail)
+	for i, name := range []string{"root.ext4", "data.ext4"} {
+		size := prepared.RootSize
+		if i == 1 {
+			size = prepared.DataSize
+		}
+		path := filepath.Join(jail, name)
+		transitionSparseFile(t, path, size, 0600)
+		if err := os.Chown(path, int(p.UID), int(p.GID)); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			prepared.RootDisk = object(path)
+		} else {
+			prepared.DataDisk = object(path)
+		}
+	}
+	if backing {
+		transitionSparseFile(t, filepath.Join(jail, "checkpoint-memory.bin"), manifest.Artifacts.Memory.Bytes, 0444)
+		transitionSparseFile(t, filepath.Join(jail, "checkpoint-state.bin"), manifest.Artifacts.State.Bytes, 0444)
+	}
+	return prepared
 }

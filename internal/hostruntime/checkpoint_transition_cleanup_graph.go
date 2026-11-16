@@ -52,6 +52,13 @@ func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g chec
 			if o.SHA256() != expected.SHA256() {
 				return false
 			}
+			if o.Phase == "transition_retired" {
+				refs, complete := checkpointOwnerDisposalRefs(g, o.PriorOwnership)
+				if !complete || !sameDisposalReferences(refs, o.PriorDisposals) {
+					return false
+				}
+			}
+
 			if o.UnlaunchedRetirement != nil {
 				// The dedicated quarantine executor must independently verify physical
 				// disposal before this branch may retire original storage.
