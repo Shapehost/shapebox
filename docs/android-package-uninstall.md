@@ -42,7 +42,48 @@ The PostgreSQL integration source adds uninstall to the existing viewer,
 foreign-project and foreign-session denial checks. Integration-tag compilation
 selected zero tests and is not credited as database execution.
 
-Actual Linux test execution, PostgreSQL execution, and real managed Android
-uninstall/browser acceptance remain pending coordinator validation. No immutable
+Actual Linux and PostgreSQL execution subsequently passed as recorded below.
+Real managed Android uninstall/browser acceptance remains pending. No immutable
 runtime bundle was changed. This does not complete text input, orientation,
 Android fork, repeated suspend/resume, or full M6 acceptance.
+
+
+## Reviewed Linux and PostgreSQL evidence
+
+The coordinator reviewed source, UI and authorization changes at `db4c135`
+(executable code `e0d82c9`) with no blocking findings. At that revision, three
+top-level tests passed on actual Linux ARM64 using networking disabled,
+a read-only container root and scoped tmpfs. The owned `--rm` containers
+completed. The exact selections were:
+
+```sh
+/tests/androidops.test -test.run '^TestUninstallPackageIdentity$' -test.v
+/tests/guestprotocol.test -test.run '^TestAndroidUninstallProtectsSystemAndVerifiesAbsence$|^TestAndroidActionRejectsSameIDRestartBeforeMutation$' -test.v
+```
+
+Binary SHA-256 pins verified by the coordinator:
+
+- `androidops.test`: `5c79fec616e09af7088120e7d6827ed9f2d5ab2588e47ee003629d77c1702c8b`.
+- `guestprotocol.test`: `b9e13bf08d3ecf7db1b31c0c69e123d4c121c0fb290e294862f528ed70765d28`.
+
+Both actual PostgreSQL top-level tests also passed without skips (package time
+4.081 seconds):
+
+```sh
+go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer|TestAndroidQueueSessionBindingAndLateRevocation'
+```
+
+The documentation agent read and hashed all three retained logs under
+`/Users/cristian/.local/share/agents-cloud-android-uninstall-tests`:
+
+| Log | SHA-256 |
+| --- | --- |
+| `androidops-linux.log` | `7c28b124894a0e39cd6f11b58a02ca96fc49b260d5bfe17c948fe51a9009d94c` |
+| `guestprotocol-linux.log` | `ee379b5361d93ded9ed65d56949d3585af73720bf4ccb63d231581f37fa9d4f7` |
+| `pg-review.log` | `0515d4518029c80a257cad0b705c26c34645941d40a5b2c93e79a7b667a75981` |
+
+This evidence supersedes the earlier execution-pending status; the compile-only
+invocation remains uncredited as test execution. Linux tests exercise fixed-command
+and refusal contracts with controlled backends, not a real Android package manager.
+No device/browser acceptance or full M6 completion is claimed. This documentation
+update changed no executable source and performed no runtime mutations.
