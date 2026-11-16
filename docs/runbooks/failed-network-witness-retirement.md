@@ -507,3 +507,80 @@ state, autostart, managed-save residue or uncertain QEMU lineage refuse. This
 schema does not itself shut down a domain or authorize retained-data mutation.
 
 Root reviewed final source `a0209f215ed1ad3f50639d90b2de5d9a2ea75c7a` with no remaining blocking findings and independently reran all29 profile/historical tests successfully. These are controlled fixtures, not live741 archival, containment, activation or workload acceptance. Integration `3560def` was subsequently merged with only additive tracker conflict resolution; executable741 source stayed unchanged.
+
+
+## Same-boot retained13345 execution quarantine
+
+`scripts/lab/quarantine_retained13345.py` is an exact-run source executor, not a
+live containment receipt. It preserves original boot
+`b0a6125a-cb90-4700-a5a9-fcc03f5e1243` and the01 SMBIOS UUID. It never stops,
+starts or reboots the VM/services, executes SQL, resumes a checkpoint or releases
+storage. Root owns fresh inspection, reviewed manifest selection and any apply.
+
+The immutable anchors are the independently observed node/helper unit hashes,
+original `/etc/agents-cloud-services` device64769/inode87215/mode0700 and
+`/opt/agents-cloud-services` device64769/inode42327/mode0755. Fresh inspection
+captures every protected tree entry's identity, mode and file hash. It requires
+both ordinary units inactivePID0, disabled, exact fragments, no drop-ins/triggers/
+control groups or enablement aliases; both scoped temporary recovery units must
+be not-found/inactivePID0. Matching execution processes, owned namespaces or
+populated operation cgroups refuse. Refusal never kills a process.
+
+Before and after apply, it rehashes all15 source disks and checkpoint files and
+compares device/inode/length/content against the pinned original inventory
+`pre-disposal-source-inventory.json` SHA256
+`29da318930d41eebc8917f45da69294cc1fac910b46d79bc505eb98d5f561b44`.
+The pinned post-disposal database dump is also preserved and rehashed. Preserving
+that dump is not fresh SQL hold verification or restore testing: root must retain
+independent before/after CP hold observations. The tool issues no CP mutation.
+
+Stage this module with `network_endpoint_rotation.py`,
+`network_endpoint_transition.py`, `checkpoint_network_terminal.py` and
+`plan_failed_network_witness_retirement.py` from the reviewed source manifest.
+Do not supply a guessed manifest or replace a failing pin. Inside only original01:
+
+```sh
+python3 quarantine_retained13345.py inspect --manifest NEW_PRIVATE_MANIFEST
+# Review exact manifest digest, all source/config/unit pins and live containment.
+python3 quarantine_retained13345.py apply --manifest NEW_PRIVATE_MANIFEST \
+  --expected-manifest-sha256 INDEPENDENTLY_REVIEWED_SHA256
+```
+
+Inspection writes an exclusive private manifest and performs no service mutation.
+Apply holds an exclusive root lock, repeats all checks and requires exact manifest
+equality. It creates a durable journal under the existing recovery backup:
+`/var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/execution-quarantine`.
+Only these four paths move, by same-filesystem rename preserving inode/content:
+
+- `/etc/agents-cloud-services` → `/etc/.ac13345-execution-quarantine/agents-cloud-services`
+- `/opt/agents-cloud-services` → `/opt/.ac13345-execution-quarantine/agents-cloud-services`
+- Both `/etc/systemd/system/agents-cloud-{node,helper}.service` files → the
+  corresponding files under `/etc/systemd/system/.ac13345-execution-quarantine/`.
+
+Archive parents are root0700. Service configuration, credentials and executables
+remain preserved behind those private parents. The original two unit paths become
+persistent `/dev/null` masks. Only `systemctl daemon-reload` is called; final checks
+require masked/inactive units, unchanged boot, absent owned execution and unchanged
+source inventory/dump/archive contents. No runtime, account, service-agent,
+service-install, checkpoint, backing file or ownership metadata is removed or
+rewritten. The fresh workload belongs in02, so01's remaining fixed paths need not
+be freed.
+
+Every step is separately fsynced. Any failure leaves the journal and preserved
+artifacts for explicit reconciliation; existing journals/archives block another
+apply. There is no automatic rollback or restore command. The returned
+`installation_unbound` describes the scoped execution quarantine, not permanent
+protection against a privileged operator intentionally undoing it. Root must
+independently verify the resulting state and issue a fresh741 terminal/containment
+observation before endpoint archival. This tool does not create that evidence on
+root's behalf.
+
+Seven local tests pass using real temporary rename/inode/hash operations and
+controlled host/systemd fixtures. They cover preserved files, only-daemon-reload
+behavior, changed inputs, existing intent refusal, interrupted retention,
+unsafe file reads, original-boot refusal and active/triggered-unit refusal. No
+live quarantine, CP hold equality or runtime acceptance is established.
+
+Quarantine process refusal includes versioned Firecracker/jailer and recovery node/helper/CP executable prefixes, plus original source69093/start4123994 and peer69183/start4128754 identities. The partial resume never recorded a runtime PID: it is bound by operation5d170a95714ccae24b6d384354903f36, exact command hash and retirement receipt32fcb4f6…225d5f in unchanged v2/revision3 ownership, not an invented process identity. Namespaces/cgroups and executable scans supplement these exact pins.
+
+The separate `persistent-checkpoints/5d170a95714ccae24b6d384354903f36.resume-retired.json` record is also pinned to SHA256 `4114b3a0b921e4e30d9db7733e977acfdf355887b74f7c732d82ed3d8fca2600` before and after quarantine; its only recorded PID is the original source exit.
