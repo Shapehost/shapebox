@@ -35,6 +35,13 @@ func TestTransitionAuthorizationProjectionPreservesDebt(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(m.p.Workspace, "persistent-checkpoints", r.Command.Identity.OperationID+".transition-execution.json")
+
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = readCheckpointAccountingProjection(context.Background(), m.p); err == nil {
+		t.Fatal("running transition missing execution authority accepted")
+	}
 	raw, _ := json.Marshal(a)
 	if err = os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
