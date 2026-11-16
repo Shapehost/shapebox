@@ -17,7 +17,7 @@ import (
 func retirementHelperCommand() hostruntime.CheckpointResumeRetirementCommand {
 	_, abort := helperPrelaunchFixture()
 	resume := abort.Resume.ResumeIdentity()
-	return hostruntime.CheckpointResumeRetirementCommand{Version: 1, OperationID: strings.Repeat("e", 32), Resume: abort.Resume, ExpectedOwnership: checkpoint.Ownership{Version: 1, CheckpointID: abort.Resume.Manifest.CheckpointID, ManifestSHA256: abort.Resume.ManifestSHA256, Revision: 2, Phase: "resume_claimed", SourceExit: &abort.Refusal.SourceExit, Resume: &resume}, IssuedAt: time.Now().UTC()}
+	return hostruntime.CheckpointResumeRetirementCommand{Version: 1, OperationID: strings.Repeat("e", 32), HistoricalHelperSHA256: strings.Repeat("1", 64), HistoricalProvenanceSHA256: strings.Repeat("2", 64), Resume: abort.Resume, ExpectedOwnership: checkpoint.Ownership{Version: 1, CheckpointID: abort.Resume.Manifest.CheckpointID, ManifestSHA256: abort.Resume.ManifestSHA256, Revision: 2, Phase: "resume_claimed", SourceExit: &abort.Refusal.SourceExit, Resume: &resume}, IssuedAt: time.Now().UTC()}
 }
 
 type retirementHelperFake struct {
