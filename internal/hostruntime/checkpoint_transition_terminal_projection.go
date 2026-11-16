@@ -5,6 +5,36 @@ import "github.com/ccycv/agents-cloud/internal/checkpoint"
 // Typed transition journals retain their own identity throughout validation.
 // No receipt here alone releases compute, backing or artifact reservations.
 func validateTransitionProjection(g checkpointProjection) error {
+
+	for id, a := range g.transitionAuthorizations {
+		c, ok := g.transitionResumes[id]
+		if !ok || a.Execution.Request.Command.SHA256() != c.SHA256() {
+			return ErrRecoveryRequired
+		}
+		if r, ok := g.transitionResumed[id]; ok && !r.ValidForExecution(a.Execution) {
+			return ErrRecoveryRequired
+		}
+	}
+	for id, c := range g.transitionAmbiguousIntents {
+		a, ok := g.transitionAuthorizations[id]
+		if !ok || a.Execution.SHA256() != c.Execution.SHA256() || a.GrantSHA256() != c.ExecutionGrantSHA256 || !a.Grant.Payload.ExpiresAt.Equal(c.ExecutionGrantExpiresAt) {
+			return ErrRecoveryRequired
+		}
+		o := g.transitionOwners[c.Execution.Request.Command.Manifest.Source.SuspendOperationID]
+		if o.ClaimSHA256() != c.ExpectedOwnership.ClaimSHA256() {
+			return ErrRecoveryRequired
+		}
+		if r, ok := g.transitionAmbiguousResults[id]; ok {
+			if !r.ValidFor(c) || (o.AmbiguousRetirement != nil && *o.AmbiguousRetirement != r.StoreRetirement()) {
+				return ErrRecoveryRequired
+			}
+		}
+	}
+	for id := range g.transitionAmbiguousResults {
+		if _, ok := g.transitionAmbiguousIntents[id]; !ok {
+			return ErrRecoveryRequired
+		}
+	}
 	for id, c := range g.transitionResumes {
 		if _, exists := g.resumes[id]; exists {
 			return ErrRecoveryRequired
@@ -28,7 +58,7 @@ func validateTransitionProjection(g checkpointProjection) error {
 			if o.ResumeExit != nil && o.ResumeExit.Runtime != r.Runtime {
 				return ErrRecoveryRequired
 			}
-			if o.UnlaunchedRetirement != nil {
+			if o.UnlaunchedRetirement != nil || o.AmbiguousRetirement != nil {
 				return ErrRecoveryRequired
 			}
 		}
