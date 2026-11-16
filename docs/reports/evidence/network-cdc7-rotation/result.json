@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "source_commit": "75065dd8d56d1207320a8d1f5ab1c23a8c324d57",
+  "source_manifest_sha256": "ebde782266613ec23074e41cb3044f6a6132bdad2ed2fa31026f7ff6889b35bf",
+  "delivery_archive_sha256": "8e28550ed88655b04b4e3c0d805de7e649c7dda08da7109ae6f4d382028fdd73",
+  "prior_archive_attempt": {
+    "outcome": "refused_before_stop_or_intent",
+    "cause": "legitimate_legacy_transition_directories_not_admitted",
+    "preserved": true
+  },
+  "read_only_historical_preflight_passed": true,
+  "fresh_guest_collections": [
+    {
+      "stage": "archive",
+      "qga_pid": 13582,
+      "exitcode": 0,
+      "terminal_sha256": "a60431a6c5fb9cc96bf32e427c09aaae14f50de4f8d02576d65fd53b1c5a720a"
+    },
+    {
+      "stage": "prepare",
+      "qga_pid": 13597,
+      "exitcode": 0,
+      "terminal_sha256": "cf7bdd153d9dca1654a83028548b1fd14b2e4c039c33ea84d21c6fb8cf980809"
+    },
+    {
+      "stage": "activate",
+      "qga_pid": 13622,
+      "exitcode": 0,
+      "terminal_sha256": "5214cb1306eaa8ce5effaecfc32436e3a6af452538ecba6d5b12db4107821690"
+    }
+  ],
+  "archived": {
+    "run_id": "cdc7ad8a8cb103a578760c6c00bf1eb1",
+    "sequence": 1265,
+    "journal_sha256": "cc3f9644d17df2e960689da15e14a7541a8f79ca53709bd3be10d27e1be6b2e5",
+    "phase_sha256": "451c1f5e5497493ac02ff623a9454c0039f570b03b48ac80c14558ac9f30733a",
+    "identity_preserved": true,
+    "original_credential_preserved": true,
+    "guest_report_passed": true,
+    "cleanup_verified": true,
+    "external_acceptance_completed": false
+  },
+  "activated": {
+    "run_id": "7d0b22c60caafaeaa90b10bfe13e5778",
+    "sequence_at_verification": 0,
+    "active_at_verification": true,
+    "pid_at_verification": 41025,
+    "unit_sha256": "5e0bf3f606699ae590d6d3fd07296c32fb04d1488a94a23cda2c270076c67a7e",
+    "archive_preserved": true,
+    "independent_receipt_matches": true
+  },
+  "new_workload_acceptance": false
+}
