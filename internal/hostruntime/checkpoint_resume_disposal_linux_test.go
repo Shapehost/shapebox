@@ -313,3 +313,44 @@ func TestResumeDisposalSubprocessCrashReplay(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeDisposalCanceledAndSubstitutedPreparationRefused(t *testing.T) {
+	for _, kind := range []string{"canceled", "root_substitution", "file_substitution"} {
+		t.Run(kind, func(t *testing.T) {
+			f, c := resumeDisposalFleetFixture(t, false)
+			e := prepareDisposalFixture(t, f, c)
+			path := filepath.Join(f.dir, c.Retirement.Command.Resume.Manifest.Source.DiskOwnerOperationID, "checkpoint-resume-quarantine", c.Retirement.Command.Resume.Identity.OperationID)
+			ctx := context.Background()
+			switch kind {
+			case "canceled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			case "root_substitution":
+				if err := os.Rename(path, path+".preserved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "file_substitution":
+				file := filepath.Join(path, "partial-memory.bin")
+				if err := os.Rename(file, file+".preserved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte("retain exactly"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.DisposeCheckpointResume(ctx, e); err == nil {
+				t.Fatal("unsafe disposal admitted")
+			}
+			if _, err := f.DisposeCheckpointResume(context.Background(), e); err == nil {
+				t.Fatal("failed one-use session reused")
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(filepath.Dir(path)), "checkpoint-resume-disposals")); !os.IsNotExist(err) {
+				t.Fatal("journal published after failed revalidation", err)
+			}
+		})
+	}
+}
