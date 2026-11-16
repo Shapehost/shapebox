@@ -174,3 +174,31 @@ func TestUninstallPackageIdentity(t *testing.T) {
 		t.Fatal("foreign result fields")
 	}
 }
+
+func TestTextLiteralBoundsAndExclusivePayload(t *testing.T) {
+	b := binding()
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "text", Binding: &b, Text: " hello ; $(id) "}
+	if !q.Valid() {
+		t.Fatal("literal punctuation rejected")
+	}
+	for _, text := range []string{"", strings.Repeat("x", 4097), "\x00"} {
+		q.Text = text
+		if q.Valid() {
+			t.Fatal("unsupported text accepted")
+		}
+	}
+	q.Text = strings.Repeat("x", 4096)
+	if !q.Valid() {
+		t.Fatal("max text rejected")
+	}
+	q.Package = "org.example.app"
+	if q.Valid() {
+		t.Fatal("extra package accepted")
+	}
+	q.Package = ""
+	q.Action = "describe"
+	q.Binding = nil
+	if q.Valid() {
+		t.Fatal("text on describe accepted")
+	}
+}

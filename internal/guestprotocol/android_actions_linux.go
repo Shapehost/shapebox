@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidtext"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/guestfilestreamidentity"
 )
@@ -78,6 +79,10 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return out, nil
 	}
 	switch q.Action {
+	case "text":
+		if err = androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation); err != nil {
+			return result, err
+		}
 	case "logcat":
 		result.Log, result.LogTruncated, err = readAndroidLog(ctx, b.run, binding.ContainerID, checkIncarnation)
 		if err != nil {
@@ -130,6 +135,9 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		installedPackage := ""
 		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
 			packageName, e := androidops.APKPackage(apk, q.Upload.Descriptor.Size)
+			if packageName == androidtext.Package {
+				return errAndroid
+			}
 			if e != nil {
 				return e
 			}
@@ -295,7 +303,7 @@ func readAndroidLog(ctx context.Context, run func(context.Context, string, ...st
 // Only remove a confirmed third-party package from the managed Android user.
 // Every call is wrapped by Action's before/after incarnation checks.
 func uninstallAndroidPackage(android func(...string) ([]byte, error), packageName string) error {
-	if !androidops.ValidPackage(packageName) {
+	if !androidops.ValidPackage(packageName) || packageName == androidtext.Package {
 		return errAndroid
 	}
 	query := func(args ...string) (bool, error) {

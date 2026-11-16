@@ -23,6 +23,9 @@ export class AndroidUI {
     this.logs = add("pre", ""); this.logs.setAttribute("aria-label", "Android main log");
     this.logcat = button("Read recent Android log", () => this.submit("logcat"));
     this.uninstall = button("Uninstall selected package and remove its app data", () => this.submit("uninstall", {package: this.packages.value}));
+    this.text = add("input", ""); this.text.type = "text"; this.text.maxLength = 4096; this.text.autocomplete = "off"; this.text.spellcheck = false; this.text.setAttribute("aria-label", "Text for focused Android field");
+    add("p", "Focus a field in Android, then send up to 4096 UTF-8 bytes of literal text, including Unicode and percent signs. Input is retained privately with the operation.");
+    this.sendText = button("Send text to focused Android field", () => this.submitText());
     this.check = button("Check same operation", () => this.recover());
     this.transfer = new FileStreamController({request: (path, body) => this.request(path, body), onChange: s => {
       if (this.dead) return; this.transferID = s.transferId || this.transferID;
@@ -37,6 +40,7 @@ export class AndroidUI {
     this.install.disabled ||= !this.binding || !!this.pending || !!this.transfer.active;
     this.logcat.disabled ||= !this.binding || !!this.pending;
     this.list.disabled ||= !this.binding || !!this.pending;
+    this.sendText.disabled ||= !this.binding || !!this.pending;
     this.uninstall.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.connect.disabled ||= !!this.pending;
@@ -69,6 +73,7 @@ export class AndroidUI {
     const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
     if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
     if (this.pending.action === "describe") this.binding = decoded.binding;
+    if (this.pending.action === "text" && (!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]))) throw Error("Text runtime binding mismatch");
     if (this.pending.action === "logcat") {
       if ((!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]) || Object.keys(decoded.binding).length !== Object.keys(this.pending.binding).length) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
       this.logs.textContent = (decoded.log_truncated ? "[Tail limited to 1 KiB]\n" : "") + (decoded.log || "[No recent main-buffer entries]");
@@ -81,7 +86,15 @@ export class AndroidUI {
       this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }
     }
     this.status.textContent = "Android " + this.pending.action + " completed." + (decoded.installed_sha256 ? " Verified installed package: " + decoded.package + ". Installed APK SHA-256: " + decoded.installed_sha256 + ". Refresh packages to select the application." : "");
+    if (this.pending.action === "text") this.status.textContent = "Text input command completed. Verify the focused Android field; application delivery is not confirmed by this receipt.";
     this.pending = null; this.operationID = null;
+  }
+  async submitText() {
+    const text = this.text.value;
+    if (!text || new TextEncoder().encode(text).length > 4096 || text.includes("\0") || text !== new TextDecoder("utf-8", {fatal:true}).decode(new TextEncoder().encode(text))) throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
+    if (this.pending || !this.binding) throw Error("Connect and resolve the current operation first");
+    this.text.value = "";
+    await this.submit("text", {text});
   }
   async upload() {
     const file = this.file.files?.[0]; if (!file || file.size < 1 || file.size > LIMIT) throw Error("Select an APK between 1 byte and 64 MiB");

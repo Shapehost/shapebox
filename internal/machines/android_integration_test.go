@@ -28,6 +28,9 @@ func TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			q := auth.Principal{User: auth.User{ID: test.actor}, SessionID: test.session}
 			logBinding := androidops.Binding{Version: 2, GuestBootID: "11111111-2222-3333-4444-555555555555", AgentEpoch: strings.Repeat("a", 32), ProfileSHA256: strings.Repeat("b", 64), ContainerID: strings.Repeat("c", 64), ContainerEpoch: strings.Repeat("d", 64)}
+			if _, _, e := s.AdmitAndroid(ctx, q, test.project, c.MachineID, "android-text-test", AndroidInput{Action: "text", Binding: &logBinding, Text: "hello"}); !errors.Is(e, ErrUnauthorized) {
+				t.Fatal("text authority", e)
+			}
 			if _, _, e := s.AdmitAndroid(ctx, q, test.project, c.MachineID, "android-uninstall-test", AndroidInput{Action: "uninstall", Binding: &logBinding, Package: "org.example.app"}); !errors.Is(e, ErrUnauthorized) {
 				t.Fatal("uninstall authority", e)
 			}

@@ -112,7 +112,7 @@ func TestAndroidActionRejectsSameIDRestartBeforeMutation(t *testing.T) {
 				}
 				return json.Marshal([]androidContainer{restarted})
 			}}
-			for _, action := range []string{"launch", "uninstall"} {
+			for _, action := range []string{"launch", "uninstall", "text"} {
 				request.Action = action
 				calls = 0
 				if _, e := b.Action(context.Background(), p, request, binding, strings.Repeat("b", 32)); e == nil {

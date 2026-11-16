@@ -81,3 +81,23 @@ func TestLegacyCommandSerializationOmitsAndroidExtensions(t *testing.T) {
 		t.Fatal("legacy argv accepted as typed command")
 	}
 }
+
+func TestAndroidTextPayloadIsSigned(t *testing.T) {
+	c := androidCommandFixture()
+	c.Android.Action = "text"
+	c.Android.Binding = &androidops.Binding{Version: 2, ContainerEpoch: strings.Repeat("e", 64), GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), ProfileSHA256: strings.Repeat("2", 64), ContainerID: strings.Repeat("3", 64)}
+	c.Android.Text = "first"
+	first, e := c.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	c.Android.Text = "second"
+	second, e := c.SHA256()
+	if e != nil || first == second {
+		t.Fatal("text not signed", e)
+	}
+	c.Argv = []string{"/bin/sh"}
+	if c.Validate() == nil {
+		t.Fatal("raw argv accepted with text")
+	}
+}
