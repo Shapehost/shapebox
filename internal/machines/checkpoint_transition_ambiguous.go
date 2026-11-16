@@ -141,18 +141,11 @@ func (s *Store) requestTransitionAmbiguous(ctx context.Context, actor, project, 
 	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return zero, false, err
 	}
-	var issuedRaw []byte
-	var authorized, expires time.Time
-	if err = tx.QueryRowContext(ctx, `SELECT execution,authorized_at,expires_at FROM checkpoint_transition_execution_grants WHERE operation_id=$1 AND execution_sha256=$2 AND expires_at<=clock_timestamp()`, r.Command.OperationID, executionSHA).Scan(&issuedRaw, &authorized, &expires); err != nil {
-		return zero, false, ErrConflict
+	if err = s.transitionRecordedLaunchAuthority(ctx, tx, r.Command.OperationID, authority); err != nil {
+		return zero, false, err
 	}
-	var execution hostruntime.TransitionResumeExecution
-	if json.Unmarshal(issuedRaw, &execution) != nil || execution.SHA256() != executionSHA || execution.Request.Command.SHA256() != r.Command.SHA256() {
-		return zero, false, ErrConflict
-	}
-	if s.signer == nil || !authority.Valid(s.signer.PublicKey()) || authority.Execution.SHA256() != execution.SHA256() || !authority.Grant.Payload.IssuedAt.Equal(authorized) || !authority.Grant.Payload.ExpiresAt.Equal(expires) {
-		return zero, false, ErrConflict
-	}
+	execution := authority.Execution
+	expires := authority.Grant.Payload.ExpiresAt
 	c := hostruntime.TransitionAmbiguousCommand{Version: 1, OperationID: operation, Execution: execution, ExecutionGrantSHA256: authority.GrantSHA256(), ExecutionGrantExpiresAt: expires.UTC(), ExpectedOwnership: expected, Prepared: prepared, IssuedAt: now.UTC()}
 	if !c.Valid() {
 		return zero, false, ErrConflict
@@ -172,4 +165,23 @@ func (s *Store) requestTransitionAmbiguous(ctx context.Context, actor, project, 
 		return zero, false, err
 	}
 	return TransitionAmbiguousOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, tx.Commit()
+}
+
+// Historical launch authority must be cryptographically valid and match the
+// immutable issuance ledger exactly. Expiry permits recovery admission only;
+// physical absence remains a separate privileged proof.
+func (s *Store) transitionRecordedLaunchAuthority(ctx context.Context, tx *sql.Tx, operation string, authority hostruntime.TransitionExecutionAuthorization) error {
+	if s.signer == nil || !authority.Valid(s.signer.PublicKey()) || authority.Execution.Request.Command.Identity.OperationID != operation {
+		return ErrConflict
+	}
+	var raw []byte
+	var authorized, expires time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT execution,authorized_at,expires_at FROM checkpoint_transition_execution_grants WHERE operation_id=$1 AND execution_sha256=$2 AND expires_at<=clock_timestamp()`, operation, authority.Execution.SHA256()).Scan(&raw, &authorized, &expires); err != nil {
+		return ErrConflict
+	}
+	var execution hostruntime.TransitionResumeExecution
+	if json.Unmarshal(raw, &execution) != nil || execution.SHA256() != authority.Execution.SHA256() || !authority.Grant.Payload.IssuedAt.Equal(authorized) || !authority.Grant.Payload.ExpiresAt.Equal(expires) {
+		return ErrConflict
+	}
+	return nil
 }

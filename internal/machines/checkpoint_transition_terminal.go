@@ -107,6 +107,13 @@ func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, m
 	if len(unacknowledged) == 1 {
 		launched = unacknowledged[0]
 	}
+	return s.requestTransitionTerminalRecovery(ctx, actor, project, machine, key, kind, expected, launched, nil)
+}
+func (s *Store) requestTransitionRepair(ctx context.Context, actor, project, machine, key string, expected checkpoint.TransitionOwnership, authority hostruntime.TransitionExecutionAuthorization) (TransitionTerminalOperation, bool, error) {
+	return s.requestTransitionTerminalRecovery(ctx, actor, project, machine, key, "never_launched", expected, nil, &authority)
+}
+func (s *Store) requestTransitionTerminalRecovery(ctx context.Context, actor, project, machine, key, kind string, expected checkpoint.TransitionOwnership, launched *hostruntime.TransitionLaunchedIdentity, repair *hostruntime.TransitionExecutionAuthorization) (TransitionTerminalOperation, bool, error) {
+	var zero TransitionTerminalOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) || (kind != "never_launched" && kind != "dead_exit") {
 		return zero, false, ErrInvalid
 	}
@@ -125,7 +132,8 @@ func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, m
 		Machine, Kind  string
 		Expected       checkpoint.TransitionOwnership
 		Unacknowledged *hostruntime.TransitionLaunchedIdentity
-	}{machine, kind, expected, launched})
+		Repair         *hostruntime.TransitionExecutionAuthorization
+	}{machine, kind, expected, launched, repair})
 	hash := sha256.Sum256(raw)
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "transition-terminal:"+project+":"+key); err != nil {
 		return zero, false, err
@@ -188,9 +196,14 @@ func (s *Store) requestTransitionTerminal(ctx context.Context, actor, project, m
 	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return zero, false, err
 	}
-	c := hostruntime.TransitionTerminalCommand{Version: 1, OperationID: operation, Resume: *r.Command.CheckpointTransition, ExpectedOwnership: expected, Kind: kind, IssuedAt: now.UTC(), Unacknowledged: launched}
+	c := hostruntime.TransitionTerminalCommand{Version: 1, OperationID: operation, Resume: *r.Command.CheckpointTransition, ExpectedOwnership: expected, Kind: kind, IssuedAt: now.UTC(), Unacknowledged: launched, RepairAuthorization: repair}
 	if !c.Valid() {
 		return zero, false, ErrConflict
+	}
+	if repair != nil {
+		if err = s.transitionRecordedLaunchAuthority(ctx, tx, r.Command.OperationID, *repair); err != nil {
+			return zero, false, err
+		}
 	}
 	if launched != nil {
 		var issued bool
