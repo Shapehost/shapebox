@@ -1,0 +1,4 @@
+health_status 200
+ordinary_heartbeat_status 403
+ticket_exit 0
+{"id":"84b7ae7084f9c4188ab1773017e0a246","node_id":"0b38d2d218d95f0aa2280c13c2e2f7a3","expires_at":"2026-11-16T06:48:23.687727Z"}

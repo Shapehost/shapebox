@@ -1,0 +1,17 @@
+database_query_exit 0
+{"schema_version" : 49}
+{"node_id" : "0b38d2d218d95f0aa2280c13c2e2f7a3", "reported_generation" : "35dd3742e7826ad9ce1d349b3d87a4ec569a104686565121fbbaccd010c69c1b", "qualification_id" : null, "qualification_epoch" : 2, "certificate_not_after" : "2026-11-16T07:40:02+00:00", "certificate_fingerprint" : "6a299474103f43a2980135ea7055b049fda237c1fed932aa9b6e82dc47691fea"}
+{"recovery_id" : "84b7ae7084f9c4188ab1773017e0a246", "consumed" : true}
+
+MainPID=0
+Id=agents-cloud-node.service
+ActiveState=inactive
+
+MainPID=0
+Id=agents-cloud-helper.service
+ActiveState=inactive
+
+MainPID=0
+Result=success
+Id=ac13345-recovery-cp-88f39ce4d7.service
+ActiveState=inactive

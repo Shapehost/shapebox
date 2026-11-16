@@ -1,0 +1,6 @@
+{"unit": "ac13345-cert-redeem-abba83e4f7.service", "exit_code": 0, "preserved_state_equal": true, "certificate_changed": true, "node_id": "0b38d2d218d95f0aa2280c13c2e2f7a3"}
+{"node_id":"0b38d2d218d95f0aa2280c13c2e2f7a3","prior_fingerprint":"2ecbac4281080799ab78e2ab61b85e1a56a9fb40b5cd2d972ade8c21351aaa37","csr_sha256":"424beb58a8193f19dab52cfec5879cba6178f084e81a75f814e621281940c0fe"}
+
+notBefore=Nov 16 06:39:02 2026 GMT
+notAfter=Nov 16 07:40:02 2026 GMT
+sha256 Fingerprint=6A:29:94:74:10:3F:43:A2:98:01:35:EA:70:55:B0:49:FD:A2:37:C1:FE:D9:32:AA:9B:6E:82:DC:47:69:1F:EA
