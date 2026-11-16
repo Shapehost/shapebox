@@ -191,11 +191,24 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 		return nil, nil
 	}
 	if len(args) > 2 && args[0] == "route" && args[1] == "add" {
+		if !linkUp(k.links[namespace][args[6]]) {
+			return nil, errors.New("Nexthop device is not up")
+		}
 		if namespace == "" {
 			k.routes = append(k.routes, poolRoute{Destination: args[2], Gateway: args[4], Dev: args[6]})
 		} else {
 			k.nsRoutes[namespace] = append(k.nsRoutes[namespace], poolRoute{Destination: args[2], Gateway: args[4], Dev: args[6]})
 		}
+		return nil, nil
+	}
+	if len(args) == 7 && args[0] == "route" && args[1] == "del" && namespace == "" {
+		kept := k.routes[:0]
+		for _, r := range k.routes {
+			if r.Destination != args[2] || r.Gateway != args[4] || r.Dev != args[6] {
+				kept = append(kept, r)
+			}
+		}
+		k.routes = kept
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected ip %s", joined)
