@@ -76,3 +76,31 @@ operator socket, plus retained directory/binding refusal, exclusive locks and
 unchanged workspace contents. The retained-open fixture isolates constructor
 effects with an injected artifact validator; it is not installed artifact or
 retained-run acceptance. Installed retirement/disposal remains a separate gate.
+
+## Frozen validation evidence
+
+Root executed the Linux/arm64 binaries built from
+`3ee5b30f0ce032e24dc0234fbd0a7e9f66c67fde` in the isolated diagnostic image
+`sha256:8efafb5922b98d5effdccb914f7848c556bdfe45d954a6e2b06b850a6ce52db8`.
+The container used a read-only root filesystem, no network, private `/tmp` and
+`/run` tmpfs, and a mode0700 `/proof` fixture root. The
+[binary receipt](../reports/evidence/helper-recovery-3ee5b30/receipt.json) pins
+both test executables.
+
+All five selected localhelper tests passed, including the actual Unix server,
+exact route restrictions, generation-bound lookup replay and both signed
+retirement/disposal preparation/mutation authority matrices.
+[Linux helper log](../reports/evidence/helper-recovery-3ee5b30/localhelper-linux.log).
+The host constructor's eight subcases all passed after supplying minimal
+root-only fixture passwd/group files read-only to the unchanged test binary.
+[Successful host log](../reports/evidence/helper-recovery-3ee5b30/hostruntime-linux-account-fixture.log).
+
+The initial host run failed its valid case because the scratch diagnostic image
+lacked `/etc/passwd`; its seven negative cases passed. That
+[original failure log](../reports/evidence/helper-recovery-3ee5b30/hostruntime-linux.log)
+is retained separately. No product code or test binary changed for the successful
+rerun. Account fixtures supplied the constructor's required environmental input;
+the UID exclusivity check was not bypassed. Native macOS full localhelper and
+node-agent package checks also passed (0.539s and 0.133s respectively), but are
+distinct from these Linux boundary tests. Actual retained installation startup,
+signed retirement, disposal and reservation release remain unverified here.
