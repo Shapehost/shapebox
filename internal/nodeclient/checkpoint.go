@@ -16,6 +16,9 @@ import (
 )
 
 type CheckpointRuntime struct {
+	ResumeRetirementPrepare     func(context.Context, string, hostruntime.CheckpointResumeRetirementPreparationRequest, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementPreparation, error)
+	ResumeRetirementExecute     func(context.Context, string, hostruntime.CheckpointResumeRetirementExecution, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementResult, error)
+	ResumeRetirementLookup      func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementResult, bool, error)
 	Collect                     func(context.Context, string, hostruntime.CheckpointCollectCommand, executiongrant.Grant) (hostruntime.CheckpointCollectResult, error)
 	CollectLookup               func(context.Context, string, hostruntime.CheckpointCollectCommand) (hostruntime.CheckpointCollectResult, bool, error)
 	ColdLaunchRecovery          func(context.Context, string, hostruntime.CheckpointColdLaunchRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdLaunchRecoveryResult, error)
@@ -44,6 +47,7 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	ResumeRetirement            *resumeRetirementState                              `json:"resume_retirement,omitempty"`
 	Collect                     *hostruntime.CheckpointCollectCommand               `json:"collect,omitempty"`
 	CollectResult               *hostruntime.CheckpointCollectResult                `json:"collect_result,omitempty"`
 	ColdLaunchRecovery          *hostruntime.CheckpointColdLaunchRecoveryCommand    `json:"cold_launch_recovery,omitempty"`
@@ -74,6 +78,9 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Result != nil {
+		return s.ResumeRetirement.Result
+	}
 	if s.Phase == "cold-contained-recovery" && s.ColdContainedRecoveryResult != nil {
 		return s.ColdContainedRecoveryResult
 	}
@@ -115,6 +122,10 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil {
+		c := s.ResumeRetirement.Command
+		return c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
+	}
 	if s.Phase == "cold-contained-recovery" && s.ColdContainedRecovery != nil {
 		d := s.ColdContainedRecovery
 		return d.Cold.Abort.Command.Resume.Manifest.Source.NodeID, d.Cold.Identity.NodeGenerationSHA256, d.OperationID, d.SHA256()
@@ -165,6 +176,12 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "resume-retirement" {
+		return s.validResumeRetirement()
+	}
+	if s.ResumeRetirement != nil {
+		return false
+	}
 	if s.Phase != "collect" && (s.Collect != nil || s.CollectResult != nil) {
 		return false
 	}
