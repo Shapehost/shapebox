@@ -110,6 +110,7 @@ func run(args []string) error {
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
+		ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement,
 		Collect: func(ctx context.Context, path string, c hostruntime.CheckpointCollectCommand, g executiongrant.Grant) (hostruntime.CheckpointCollectResult, error) {
 			return localhelper.RuntimeCheckpointCollect(ctx, path, localhelper.RuntimeCheckpointCollectRequest{Command: c, Grant: g})
 		}, CollectLookup: localhelper.RuntimeCheckpointCollectLookup,

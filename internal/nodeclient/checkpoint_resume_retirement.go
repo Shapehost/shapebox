@@ -1,6 +1,13 @@
 package nodeclient
 
-import "github.com/ccycv/agents-cloud/internal/hostruntime"
+import (
+	"context"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"time"
+)
 
 // A stable retirement command is the journal identity. Preparation sessions may
 // expire; their authority never changes which failed attempt is being retired.
@@ -45,4 +52,130 @@ func (s checkpointState) validResumeRetirement() bool {
 		return false
 	}
 	return !s.Completed || r.Result != nil
+}
+
+func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) error {
+	if !s.valid() {
+		return errors.New("invalid resume retirement journal")
+	}
+	if s.Completed {
+		return nil
+	}
+	c.mu.Lock()
+	runtime, socket, node := c.checkpointRuntime, c.cfg.HelperSocket, c.state.NodeID
+	c.mu.Unlock()
+	state := s.ResumeRetirement
+	q := state.Command
+	if socket == "" || node != q.Resume.Manifest.Source.NodeID {
+		return errors.New("retirement helper unavailable")
+	}
+	save := func() error { return c.saveCheckpoint(s) }
+	if state.Result == nil {
+		if runtime.ResumeRetirementLookup == nil {
+			return errors.New("retirement lookup unavailable")
+		}
+		result, found, err := runtime.ResumeRetirementLookup(ctx, socket, q)
+		if err != nil {
+			return err
+		}
+		if found {
+			if !result.ValidFor(q) {
+				return errors.New("invalid retirement lookup")
+			}
+			s.Intent = true
+			state.Result = &result
+			if err = save(); err != nil {
+				return err
+			}
+		}
+	}
+	authority := func(g executiongrant.Grant, scope, hash string, limit time.Duration) bool {
+		p := g.Payload
+		now := time.Now()
+		return p.Scope == scope && p.CommandSHA256 == hash && p.NodeID == node && p.NodeGenerationSHA256 == q.Resume.Identity.NodeGenerationSHA256 && p.OperationID == q.OperationID && now.Before(p.ExpiresAt) && !p.IssuedAt.After(now.Add(5*time.Second)) && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= limit
+	}
+	if state.Result == nil {
+		if runtime.ResumeRetirementPrepare == nil || runtime.ResumeRetirementExecute == nil {
+			return errors.New("retirement runtime unavailable")
+		}
+		if state.Preparation == nil || !time.Now().Before(state.Preparation.ExpiresAt) {
+			var response struct {
+				Request hostruntime.CheckpointResumeRetirementPreparationRequest `json:"request"`
+				Grant   executiongrant.Grant                                     `json:"grant"`
+			}
+			if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", map[string]string{"checkpoint_id": s.CheckpointID, "command_sha256": s.SHA256}, &response); err != nil {
+				return err
+			}
+			request := response.Request
+			if !request.ValidAt(time.Now().UTC()) || request.Command.SHA256() != s.SHA256 || request.ExpiresAt.After(response.Grant.Payload.ExpiresAt) || !authority(response.Grant, executiongrant.CheckpointResumeRetirementPrepareScope, request.SHA256(), executiongrant.CheckpointResumeRetirementPrepareMaxLifetime) {
+				return errors.New("invalid retirement preparation authority")
+			}
+			// Outer Intent is never cleared: any earlier mutation remains uncertain.
+			// Exact same-command repair is recorded independently by CP and helper.
+			state.Request = &request
+			state.Preparation = nil
+			state.ExecutionIntent = false
+			if err := save(); err != nil {
+				return err
+			}
+			prep, err := runtime.ResumeRetirementPrepare(ctx, socket, request, response.Grant)
+			if err != nil {
+				return err
+			}
+			if !prep.ValidFor(q) || prep.RequestSHA256 != request.SHA256() || !prep.ExpiresAt.Equal(request.ExpiresAt) || prep.PreparedAt.Before(request.IssuedAt) || !time.Now().Before(prep.ExpiresAt) {
+				return errors.New("invalid retirement preparation")
+			}
+			state.Preparation = &prep
+			if err = save(); err != nil {
+				return err
+			}
+		}
+		execution := hostruntime.CheckpointResumeRetirementExecution{Command: q, Preparation: *state.Preparation}
+		var response struct {
+			Grant executiongrant.Grant `json:"grant"`
+		}
+		if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/resume-retirement-authorize", execution, &response); err != nil {
+			return err
+		}
+		if !authority(response.Grant, executiongrant.CheckpointResumeRetirementScope, execution.SHA256(), executiongrant.CheckpointMaxLifetime) {
+			return errors.New("invalid retirement execution authority")
+		}
+		s.Intent = true
+		state.ExecutionIntent = true
+		if err := save(); err != nil {
+			return err
+		}
+		result, err := runtime.ResumeRetirementExecute(ctx, socket, execution, response.Grant)
+		if err != nil {
+			return err
+		}
+		if !result.ValidFor(q) || result.Preparation != execution.Preparation {
+			return errors.New("invalid retirement execution receipt")
+		}
+		state.Result = &result
+		if err = save(); err != nil {
+			return err
+		}
+	}
+	var ack struct {
+		Checkpoint *machines.CheckpointOperation `json:"checkpoint"`
+		Replayed   bool                          `json:"replayed"`
+	}
+	if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/resume-retirement-complete", state.Result, &ack); err != nil {
+		return err
+	}
+	if ack.Checkpoint == nil || ack.Checkpoint.ID != s.CheckpointID || ack.Checkpoint.NodeID != node || !sameCheckpointJSON(ack.Checkpoint.ResumeRetirementReceipt, state.Result) {
+		return errors.New("invalid retirement completion acknowledgement")
+	}
+	s.Completed = true
+	if err := save(); err != nil {
+		return err
+	}
+	records, err := c.readCheckpoints()
+	if err != nil {
+		return err
+	}
+	return c.compactCheckpointRecords(records, func(old checkpointState) bool {
+		return old.Phase == "resume" && old.Resume != nil && old.Resume.CheckpointResume != nil && old.Resume.CheckpointResume.SHA256() == q.Resume.SHA256() && old.ResumeResult == nil
+	})
 }

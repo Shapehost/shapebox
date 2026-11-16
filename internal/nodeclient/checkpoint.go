@@ -412,6 +412,11 @@ func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkp
 func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
 	s := checkpointState{Version: 1, CheckpointID: o.ID}
 	switch o.State {
+	case "resume_retiring":
+		s.Phase = "resume-retirement"
+		if o.ResumeRetirementCommand != nil {
+			s.ResumeRetirement = &resumeRetirementState{Command: *o.ResumeRetirementCommand}
+		}
 	case "aborting":
 		s.Phase = "abort"
 		s.Abort = o.AbortCommand
@@ -442,6 +447,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "resume-retirement" {
+		return c.flushResumeRetirement(ctx, s)
+	}
 	if s.Phase == "cold-contained-recovery" {
 		return c.flushColdContainedRecoveryCheckpoint(ctx, s)
 	}
@@ -797,7 +805,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	if n != node {
 		return errors.New("foreign checkpoint delivery")
 	}
-	if pendingErr != nil && ((s.Phase != "cleanup" && s.Phase != "abort") || s.key() == failedKey) {
+	if pendingErr != nil && ((s.Phase != "cleanup" && s.Phase != "abort" && s.Phase != "resume-retirement") || s.key() == failedKey) {
 		return nil
 	}
 	if old, ok := records[s.key()]; ok {

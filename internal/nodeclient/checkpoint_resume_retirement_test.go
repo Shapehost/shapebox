@@ -1,8 +1,11 @@
 package nodeclient
 
 import (
+	"context"
+	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"net/http"
 	"strings"
 	"testing"
@@ -75,5 +78,63 @@ func TestResumeRetirementJournalBindingsAndRestart(t *testing.T) {
 				t.Fatal("invalid journal accepted")
 			}
 		})
+	}
+}
+
+func TestResumeRetirementLostCompletionDoesNotRepeatHelperMutation(t *testing.T) {
+	s := retirementNodeFixture(t)
+	q := s.ResumeRetirement.Command
+	now := time.Now().UTC()
+	request := hostruntime.CheckpointResumeRetirementPreparationRequest{Version: 1, Command: q, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	prep := hostruntime.CheckpointResumeRetirementPreparation{Version: 1, CommandSHA256: q.SHA256(), RequestSHA256: request.SHA256(), SessionID: strings.Repeat("b", 32), InventorySHA256: strings.Repeat("a", 64), PreparedAt: now, ExpiresAt: request.ExpiresAt}
+	result := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q, FenceSHA256: q.FenceSHA256(), Preparation: prep, QuarantineSHA256: strings.Repeat("c", 64), RetainedDiskMiB: 4096, CompletedAt: now}
+	if !result.ValidFor(q) {
+		t.Fatal("invalid receipt fixture")
+	}
+	deliveries, lookups := 0, 0
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/nodes/checkpoints/resume-retirement-complete" {
+			t.Error("unexpected authority", r.URL.Path)
+			http.Error(w, "denied", 403)
+			return
+		}
+		deliveries++
+		if deliveries == 1 {
+			http.Error(w, "lost completion", 503)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: s.CheckpointID, NodeID: q.Resume.Manifest.Source.NodeID, ResumeRetirementReceipt: &result}, "replayed": true})
+	}))
+	client := open()
+	client.cfg.HelperSocket = "/fixture"
+	client.SetCheckpointRuntime(CheckpointRuntime{ResumeRetirementLookup: func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementResult, bool, error) {
+		lookups++
+		return result, true, nil
+	}})
+	if err := client.saveCheckpoint(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.flushResumeRetirement(context.Background(), s); err == nil {
+		t.Fatal("lost delivery hidden")
+	}
+	client.Close()
+	client = open()
+	defer client.Close()
+	client.cfg.HelperSocket = "/fixture"
+	// Deliberately no helper callbacks after reopening: the durable receipt must
+	// be sufficient to retry only the control-plane acknowledgement.
+	records, err := client.readCheckpoints()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := records[s.key()]
+	if loaded.ResumeRetirement.Result == nil {
+		t.Fatal("receipt not persisted")
+	}
+	if err = client.flushResumeRetirement(context.Background(), loaded); err != nil {
+		t.Fatal(err)
+	}
+	if deliveries != 2 || lookups != 1 {
+		t.Fatal("repeated helper work", deliveries, lookups)
 	}
 }
