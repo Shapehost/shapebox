@@ -93,6 +93,11 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		if err != nil {
 			return result, err
 		}
+	case "uninstall":
+		if err = uninstallAndroidPackage(android, q.Package); err != nil {
+			return result, err
+		}
+		result.Package = q.Package
 	case "launch":
 		raw, err = android("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
 		component := strings.TrimSpace(string(raw))
@@ -285,4 +290,45 @@ func readAndroidLog(ctx context.Context, run func(context.Context, string, ...st
 		return "", false, err
 	}
 	return boundedAndroidLog(raw)
+}
+
+// Only remove a confirmed third-party package from the managed Android user.
+// Every call is wrapped by Action's before/after incarnation checks.
+func uninstallAndroidPackage(android func(...string) ([]byte, error), packageName string) error {
+	if !androidops.ValidPackage(packageName) {
+		return errAndroid
+	}
+	query := func(args ...string) (bool, error) {
+		raw, err := android(args...)
+		if err != nil {
+			return false, err
+		}
+		packages, err := parseAndroidPackages(raw)
+		if err != nil {
+			return false, err
+		}
+		for _, p := range packages {
+			if p == packageName {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	third, err := query("pm", "list", "packages", "-3", "--user", "0", packageName)
+	if err != nil || !third {
+		return errAndroid
+	}
+	system, err := query("pm", "list", "packages", "-s", "--user", "0", packageName)
+	if err != nil || system {
+		return errAndroid
+	}
+	raw, err := android("cmd", "package", "uninstall", "--user", "0", packageName)
+	if err != nil || strings.TrimSpace(string(raw)) != "Success" {
+		return errAndroid
+	}
+	remains, err := query("pm", "list", "packages", "--user", "0", packageName)
+	if err != nil || remains {
+		return errAndroid
+	}
+	return nil
 }

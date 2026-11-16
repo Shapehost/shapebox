@@ -70,7 +70,7 @@ func (r Request) Valid() bool {
 	switch r.Action {
 	case "list", "logcat":
 		return r.Upload == nil && r.Package == ""
-	case "launch":
+	case "launch", "uninstall":
 		return r.Upload == nil && ValidPackage(r.Package)
 	case "install":
 		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID
@@ -117,6 +117,8 @@ func (r Result) ValidFor(q Request, operation string) bool {
 		return r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "install":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256 && ValidPackage(r.Package) && r.Activity == ""
+	case "uninstall":
+		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && r.Activity == ""
 	case "launch":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && ValidActivity(r.Activity, q.Package)
 	}

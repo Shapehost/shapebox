@@ -21,3 +21,14 @@ test('logcat rejects stale container binding and oversized output',async()=>{
 test('disposed panel ignores late logcat completion',async()=>{
  const ui=fixture({status:'completed',result:{exit_code:0,stdout:''}});ui.dead=true;ui.operationID='b'.repeat(32);ui.request=async()=>({status:'completed'});ui.logs={textContent:''};await ui.recover();assert.equal(ui.logs.textContent,'');
 });
+
+test('uninstall clears only the verified selected package',async()=>{
+ const binding={version:2,container_epoch:'current'};const decoded={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'uninstall',binding,package:'org.example.app'};
+ const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify(decoded)).toString('base64')}});ui.pending={action:'uninstall',binding,package:decoded.package};const removed=[];ui.packages={options:[{value:decoded.package,remove(){removed.push(this.value)}},{value:'org.other.app',remove(){removed.push(this.value)}}]};await ui.recover();assert.deepEqual(removed,[decoded.package]);assert.equal(ui.pending,null);
+});
+test('uninstall unknown outcome preserves original operation without retry',async()=>{
+ const ui=fixture({status:'unknown'});ui.pending={key:'original',action:'uninstall',package:'org.example.app'};await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'original');
+});
+test('foreign uninstall package cannot remove UI selection',async()=>{
+ const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify({operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'uninstall',package:'org.other.app',binding:{}})).toString('base64')}});ui.pending={action:'uninstall',package:'org.example.app',binding:{}};await assert.rejects(ui.recover(),/identity mismatch/);assert.ok(ui.pending);
+});

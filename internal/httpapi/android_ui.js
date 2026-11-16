@@ -22,6 +22,7 @@ export class AndroidUI {
     this.launch = button("Launch package", () => this.submit("launch", {package: this.packages.value}));
     this.logs = add("pre", ""); this.logs.setAttribute("aria-label", "Android main log");
     this.logcat = button("Read recent Android log", () => this.submit("logcat"));
+    this.uninstall = button("Uninstall selected package and remove its app data", () => this.submit("uninstall", {package: this.packages.value}));
     this.check = button("Check same operation", () => this.recover());
     this.transfer = new FileStreamController({request: (path, body) => this.request(path, body), onChange: s => {
       if (this.dead) return; this.transferID = s.transferId || this.transferID;
@@ -36,6 +37,7 @@ export class AndroidUI {
     this.install.disabled ||= !this.binding || !!this.pending || !!this.transfer.active;
     this.logcat.disabled ||= !this.binding || !!this.pending;
     this.list.disabled ||= !this.binding || !!this.pending;
+    this.uninstall.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.connect.disabled ||= !!this.pending;
     this.check.disabled ||= !this.pending && !this.transfer.active;
@@ -70,6 +72,10 @@ export class AndroidUI {
     if (this.pending.action === "logcat") {
       if ((!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]) || Object.keys(decoded.binding).length !== Object.keys(this.pending.binding).length) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
       this.logs.textContent = (decoded.log_truncated ? "[Tail limited to 1 KiB]\n" : "") + (decoded.log || "[No recent main-buffer entries]");
+    }
+    if (this.pending.action === "uninstall") {
+      if (decoded.package !== this.pending.package || !decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k])) throw Error("Uninstalled package identity mismatch");
+      for (const option of [...this.packages.options]) if (option.value === decoded.package) option.remove();
     }
     if (this.pending.action === "list") {
       this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }

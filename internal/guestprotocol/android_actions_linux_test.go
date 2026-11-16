@@ -172,3 +172,62 @@ func TestAndroidLogFixedCommandBoundsAndRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidUninstallProtectsSystemAndVerifiesAbsence(t *testing.T) {
+	for _, failure := range []string{"", "missing", "substring", "system", "query", "uninstall", "remains", "after-query"} {
+		t.Run(failure, func(t *testing.T) {
+			mutations := 0
+			calls := 0
+			pkg := "org.example.app"
+			run := func(args ...string) ([]byte, error) {
+				calls++
+				cmd := strings.Join(args, " ")
+				switch cmd {
+				case "pm list packages -3 --user 0 " + pkg:
+					if failure == "missing" {
+						return nil, nil
+					}
+					if failure == "substring" {
+						return []byte("package:" + pkg + ".other\n"), nil
+					}
+					return []byte("package:" + pkg + "\n"), nil
+				case "pm list packages -s --user 0 " + pkg:
+					if failure == "system" {
+						return []byte("package:" + pkg + "\n"), nil
+					}
+					if failure == "query" {
+						return nil, errAndroid
+					}
+					return []byte("package:" + pkg + ".system\n"), nil
+				case "cmd package uninstall --user 0 " + pkg:
+					mutations++
+					if failure == "uninstall" {
+						return []byte("Failure [blocked]"), nil
+					}
+					return []byte("Success\n"), nil
+				case "pm list packages --user 0 " + pkg:
+					if failure == "remains" {
+						return []byte("package:" + pkg + "\n"), nil
+					}
+					if failure == "after-query" {
+						return nil, errAndroid
+					}
+					return []byte("package:" + pkg + ".other\n"), nil
+				default:
+					t.Fatal("unexpected argv", args)
+					return nil, errAndroid
+				}
+			}
+			err := uninstallAndroidPackage(run, pkg)
+			if (err == nil) != (failure == "") {
+				t.Fatal(failure, err)
+			}
+			if (failure == "missing" || failure == "substring" || failure == "system" || failure == "query") && mutations != 0 {
+				t.Fatal("unsafe uninstall")
+			}
+			if mutations > 1 || calls > 4 {
+				t.Fatal("retry or unbounded calls")
+			}
+		})
+	}
+}
