@@ -35,6 +35,33 @@ RESUME_COMMAND='cfc20535719ea1aabedb7747c74c44e3a979f85f8b004b84cb5a7e6b5d0f7a82
 RETIREMENT_RECEIPT='32fcb4f69ebe07f2e06fe3ceea08380a31ecb4bea08192ffd31438b432122d5f'
 OPERATIONS=('f9fb3de5bbc09ede98c8de9de5b10976','fd3f5439b630ad7b2e89a032f336a38b','5d170a95714ccae24b6d384354903f36')
 
+JAIL_REL='persistent-disks/f9fb3de5bbc09ede98c8de9de5b10976/jails/firecracker/f9fb3de5bbc09ede98c8de9de5b10976/root/'
+SPECIALS={JAIL_REL+k:v for k,v in {
+ 'api.socket':(stat.S_IFSOCK|0o700,31011380,0,0),
+ 'vsock.sock':(stat.S_IFSOCK|0o700,31011381,0,0),
+ 'dev/kvm':(stat.S_IFCHR|0o600,117548354,10,232),
+ 'dev/urandom':(stat.S_IFCHR|0o600,117548355,1,9),
+ 'dev/userfaultfd':(stat.S_IFCHR|0o600,117548356,10,257),
+ 'dev/net/tun':(stat.S_IFCHR|0o600,137423280,10,200),
+}.items()}
+
+def special_identity(relative,st,bound_paths):
+    check(relative in SPECIALS)
+    mode,inode,major,minor=SPECIALS[relative]
+    check((st.st_dev,st.st_ino,st.st_uid,st.st_gid,st.st_mode)==(64784,inode,200000,200000,mode))
+    check(os.major(st.st_rdev)==major and os.minor(st.st_rdev)==minor)
+    check(not stat.S_ISSOCK(mode) or SOURCE+'/'+relative not in bound_paths)
+    return dict(device=st.st_dev,inode=st.st_ino,uid=st.st_uid,gid=st.st_gid,mode=st.st_mode,major=major,minor=minor)
+
+def unix_bindings(raw):
+    check(len(raw)<=1<<20)
+    lines=raw.decode().splitlines();check(lines and lines[0].startswith('Num'))
+    paths=set()
+    for line in lines[1:]:
+        fields=line.split(maxsplit=7);check(len(fields) in (7,8))
+        if len(fields)==8:paths.add(fields[7])
+    return paths
+
 
 def check(v):
     if not v:raise RuntimeError('Retained13345 quarantine evidence rejected')
@@ -121,13 +148,19 @@ class Host:
     def sources(self):
         baseline=self.path(BASELINE);raw=private_input(baseline,65536);check(sha(raw)==BASELINE_SHA)
         rows=strict(raw);check(type(rows) is dict and len(rows)==15)
-        actual={};total=0;visited=0
+        with self.path('/proc/net/unix').open('rb') as f:bound_paths=unix_bindings(f.read((1<<20)+1))
+        actual={};specials={};total=0;visited=0
         for top in ('checkpoint-artifacts','persistent-disks'):
             for p in self.path(SOURCE+'/'+top).rglob('*'):
                 visited+=1;check(visited<=128 and not p.is_symlink())
                 if p.is_dir():continue
-                key=str(p.relative_to(self.path(SOURCE)));s=identity(p);total+=s['bytes'];check(total<=32<<30)
+                key=str(p.relative_to(self.path(SOURCE)));st=p.lstat()
+                if not stat.S_ISREG(st.st_mode):
+                    specials[key]=special_identity(key,st,bound_paths);continue
+                check(key not in SPECIALS)
+                s=identity(p);total+=s['bytes'];check(total<=32<<30)
                 actual[key]=dict(device=s['device'],inode=s['inode'],bytes=s['bytes'],sha256=file_hash(p,16<<30))
+        check(set(specials)==set(SPECIALS))
         check(actual==rows and file_hash(self.path(DUMP),2<<20)==DUMP_SHA)
         retired_path=self.path(SOURCE+'/persistent-checkpoints/'+OPERATIONS[2]+'.resume-retired.json')
         check(file_hash(retired_path,65536)=='4114b3a0b921e4e30d9db7733e977acfdf355887b74f7c732d82ed3d8fca2600')
@@ -136,7 +169,7 @@ class Host:
         retired=ownership.get('retired_attempts',[]);check(len(retired)==1)
         check(retired[0]['resume']['operation_id']==OPERATIONS[2] and retired[0]['resume']['command_sha256']==RESUME_COMMAND and retired[0]['receipt_sha256']==RETIREMENT_RECEIPT)
         check(ownership['source_exit']['runtime']['pid']==69093 and ownership['source_exit']['runtime']['start_ticks']==ORIGINAL_PROCESSES[69093])
-        return dict(baseline_sha256=BASELINE_SHA,files=rows,database_dump_sha256=DUMP_SHA)
+        return dict(baseline_sha256=BASELINE_SHA,files=rows,specials=specials,database_dump_sha256=DUMP_SHA)
     def tree(self,path):
         self.parents(path);s=identity(path);check(s['uid']==0 and not s['mode']&0o022)
         rows={};total=0
