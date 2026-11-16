@@ -77,6 +77,7 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 	result := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q.Command, FenceSHA256: q.Command.FenceSHA256(), Preparation: p, QuarantineSHA256: pin, RetainedDiskMiB: 128, CompletedAt: p.PreparedAt.Add(time.Microsecond)}
 	bad := result
 	bad.Preparation.InventorySHA256 = strings.Repeat("f", 64)
+	bad.QuarantineSHA256 = bad.Preparation.InventorySHA256
 	if _, _, e = s.CompleteCheckpointResumeRetirement(ctx, cert, bad); !errors.Is(e, ErrConflict) {
 		t.Fatal("unauthorized inventory", e)
 	}

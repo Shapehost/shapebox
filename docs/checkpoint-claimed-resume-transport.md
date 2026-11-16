@@ -53,7 +53,22 @@ the existing mTLS boundary. They cannot be called as browser lifecycle actions.
   memory. Initial runner configuration failures are retained separately. Logs:
   `/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-1da70f4`.
 
-Full executor crash-boundary testing, CLI validation, final source review and a
-same-RAM retry in the lab remain required. Typed disposal of preserved staging
+The corrected complete-manager fixture at `ecc1b0f` passed all six actual Linux
+boundary cases. At executor `161d0d4`, all 14 actual Linux cases passed: six durable
+repair boundaries (10.04s), three cancellation/substitution cases (3.80s), and five
+real subprocess crash/replay boundaries (8.76s). The isolated root container used
+no network, a read-only root filesystem and a dedicated 1 GiB protected tmpfs.
+Log: `/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-crash/linux-161d0d4.log`.
+These tests do not establish power-loss durability or installed lab recovery.
+
+Node completion now follows durable removal of the exact superseded resume
+journal. An injected inventory failure after the CP acknowledgement leaves the
+receipt incomplete and retryable; reopening retries acknowledgement and cleanup
+without helper callbacks. Composed retirement/warm-cleanup race selections passed
+node 4.425s, helper 2.411s, host runtime 6.596s and guest file stream 1.317s.
+
+Composed PostgreSQL validation exposed a stale negative receipt fixture and a
+warm-cleanup resume-completion failure; both require resolution and rerun. Final
+source review and a same-RAM retry in the lab remain required. Typed disposal of preserved staging
 copies is a separate unfinished requirement; legacy collection must not release
 those holds or delete their data.
