@@ -61,6 +61,15 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	if e != nil {
 		return empty, false, e
 	}
+	// Existing cleanup receipts do not account for quarantined never-launched
+	// copies. Preserve every storage hold until typed disposal is implemented.
+	var retainedAttempts bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_resume_retirements r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=$1)`, machine).Scan(&retainedAttempts); e != nil {
+		return empty, false, e
+	}
+	if retainedAttempts {
+		return empty, false, ErrConflict
+	}
 	var cold *CheckpointColdOperation
 	coldRow, coldErr := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1 FOR UPDATE`, machine))
 	if coldErr == nil {

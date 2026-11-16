@@ -58,6 +58,22 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 	if _, e = s.AuthorizeCheckpointResumeRetirement(ctx, cert, execution); e != nil {
 		t.Fatal(e)
 	}
+	// A replacement live session may repair the same durable command, while
+	// the original authorization remains available for an already-published result.
+	repaired := execution
+	repaired.Preparation.SessionID = strings.Repeat("f", 32)
+	if _, e = s.AuthorizeCheckpointResumeRetirement(ctx, cert, repaired); e != nil {
+		t.Fatal("same-command repair session", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=false WHERE id='admin'`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeCheckpointResumeRetirement(ctx, cert, repaired); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("revoked authority replay", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=true WHERE id='admin'`); e != nil {
+		t.Fatal(e)
+	}
 	result := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q.Command, FenceSHA256: q.Command.FenceSHA256(), Preparation: p, QuarantineSHA256: pin, RetainedDiskMiB: 128, CompletedAt: p.PreparedAt.Add(time.Microsecond)}
 	bad := result
 	bad.Preparation.InventorySHA256 = strings.Repeat("f", 64)
@@ -80,6 +96,9 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 		t.Fatal("storage released or compute retained", e)
 	}
 
+	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "unsafe-delete"); !errors.Is(e, ErrConflict) {
+		t.Fatal("legacy cleanup accepted quarantine", e)
+	}
 	// A fresh copy must be charged before assigning another incarnation.
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
