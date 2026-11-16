@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inspect the isolated lab and test durable plans; never apply installation."""
+from lab_identity import require_lab
 import hashlib
 import json
 import os
@@ -46,7 +47,7 @@ def baseline():
 
 
 def main():
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     ident = 'installer-preflight-' + secrets.token_hex(6)
     work = BASE / ident
     report = DATA / 'reports' / ident

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the local Unix boundary with real UIDs only in the isolated VM."""
+from lab_identity import require_lab
 import hashlib
 import json
 import os
@@ -29,7 +30,7 @@ def drop(uid):
 
 
 def main():
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     ident = 'local-helper-' + secrets.token_hex(6)
     work = Path('/run') / ident
     executable_dir = Path('/opt') / ident

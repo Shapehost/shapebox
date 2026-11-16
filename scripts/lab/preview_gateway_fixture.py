@@ -1,4 +1,5 @@
 """Owned local-domain browser acceptance; parent networking remains untouched."""
+from lab_identity import require_lab
 import fcntl
 import hashlib
 import json
@@ -27,7 +28,7 @@ class HostsGuard:
     """Replace only exact owned bytes and retain recovery data if another writer intervenes."""
     def __init__(self, work, ident, hosts_path=None):
         if hosts_path is None:
-            _require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong hosts fixture target')
+            require_lab()
         _require(re.fullmatch(r'service-split-[0-9a-f]{12}', ident) is not None, 'Invalid hosts owner')
         self.path = Path(hosts_path) if hosts_path is not None else Path('/etc/hosts')
         self.work = Path(work)

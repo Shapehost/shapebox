@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Bounded jailed boot test with optional restricted networking. Run only inside agents-cloud-m0-01."""
+from lab_identity import require_lab
 import argparse
 import base64
 import fcntl
@@ -100,8 +101,7 @@ def main():
     def interrupted(signum, frame):
         raise RuntimeError('Interrupted; cleaning scoped resources')
     signal.signal(signal.SIGTERM, interrupted)
-    if os.geteuid() != 0 or socket.gethostname() != 'agents-cloud-m0-01':
-        raise RuntimeError('Run as root only inside the nominated isolated VM')
+    require_lab()
     if run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() != 'xfs':
         raise RuntimeError('Expected project XFS mount')
     if shutil.disk_usage(BASE).free < 4 * 1024**3:
