@@ -8,17 +8,19 @@ import (
 // CheckpointResumeRetirementCommand binds an exact claimed attempt. It does not
 // authorize a process exit, deletion, or ordinary resume of that attempt.
 type CheckpointResumeRetirementCommand struct {
-	Version           int                  `json:"version"`
-	OperationID       string               `json:"operation_id"`
-	Resume            ResumeCommand        `json:"resume"`
-	ExpectedOwnership checkpoint.Ownership `json:"expected_ownership"`
-	IssuedAt          time.Time            `json:"issued_at"`
+	HistoricalHelperSHA256     string               `json:"historical_helper_sha256"`
+	HistoricalProvenanceSHA256 string               `json:"historical_provenance_sha256"`
+	Version                    int                  `json:"version"`
+	OperationID                string               `json:"operation_id"`
+	Resume                     ResumeCommand        `json:"resume"`
+	ExpectedOwnership          checkpoint.Ownership `json:"expected_ownership"`
+	IssuedAt                   time.Time            `json:"issued_at"`
 }
 
 func (c CheckpointResumeRetirementCommand) Valid() bool {
 	o := c.ExpectedOwnership
 	s := c.Resume.Manifest.Source
-	return c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.OperationID != c.Resume.Identity.OperationID && c.OperationID != s.StartOperationID && c.OperationID != s.SuspendOperationID && c.OperationID != s.DiskOwnerOperationID && c.Resume.Valid() && o.ValidFor(c.Resume.Manifest) && o.Phase == "resume_claimed" && o.Resume != nil && *o.Resume == c.Resume.ResumeIdentity() && o.Runtime == nil && o.ResumeExit == nil && len(o.RetiredAttempts) < checkpoint.MaxRetiredResumeAttempts && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Resume.IssuedAt) && checkpointPrelaunchBounded(c)
+	return digestPattern.MatchString(c.HistoricalHelperSHA256) && digestPattern.MatchString(c.HistoricalProvenanceSHA256) && c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.OperationID != c.Resume.Identity.OperationID && c.OperationID != s.StartOperationID && c.OperationID != s.SuspendOperationID && c.OperationID != s.DiskOwnerOperationID && c.Resume.Valid() && o.ValidFor(c.Resume.Manifest) && o.Phase == "resume_claimed" && o.Resume != nil && *o.Resume == c.Resume.ResumeIdentity() && o.Runtime == nil && o.ResumeExit == nil && len(o.RetiredAttempts) < checkpoint.MaxRetiredResumeAttempts && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Resume.IssuedAt) && checkpointPrelaunchBounded(c)
 }
 func (c CheckpointResumeRetirementCommand) SHA256() string {
 	if !c.Valid() {
