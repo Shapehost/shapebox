@@ -98,7 +98,8 @@ unknown acknowledgments. PostgreSQL integration source includes text in the
 viewer, foreign-project and foreign-session denial checks; compile-only selection
 is not credited as execution.
 
-Actual Linux and PostgreSQL execution, Android IME installation/binding, SELinux
+Actual Linux and PostgreSQL tests subsequently passed as recorded below.
+Android IME installation/binding, SELinux
 socket behavior, focused-app text entry, browser verification and durable replay
 on a real device remain pending coordinator validation. No guest image was built
 or remote runtime mutated by this change. Earlier failed APK build output is
@@ -109,3 +110,42 @@ validation and pointer mapping currently require 720x1280. A rotation toggle mus
 follow signed geometry negotiation and stale-frame/input fencing; changing Android
 settings alone would violate the current viewer contract. This change does not
 claim orientation, Android fork, repeated suspend/resume or full M6 completion.
+
+
+## Reviewed Linux and PostgreSQL evidence
+
+The separate storage-identity reviewer inspected exact source `e2a11fd` and
+reported no blocking findings. The coordinator executed six top-level native
+Linux ARM64 tests at that revision: all four `internal/androidtext` tests,
+`TestTextSetupRunnerFencesCurrentIncarnation`, and
+`TestAndroidActionRejectsSameIDRestartBeforeMutation`. All passed without skips.
+The exact test binary SHA-256 pins were:
+
+- `androidtext.test`: `8a41810b207706f0a16a44f26e1b00d4fb29fe4bb86bdf3fdd19f25ca7ea02c9`.
+- `androidruntime.test`: `4dc09f9816accc046a107fbde7bf1c871688373895d3aa52ec53fb3cae1ede63`.
+- `guestprotocol.test`: `a9e9f897e98e4f54903704cd108dcc96cb6bcc0a1788a298a9258bd5723a8bfa`.
+
+Both actual PostgreSQL integration tests also passed without skips, package time
+5.035 seconds:
+
+```sh
+go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer|TestAndroidQueueSessionBindingAndLateRevocation'
+```
+
+The documentation agent read and hashed these four retained logs under
+`/Users/cristian/.local/share/agents-cloud-text-ime-tests`:
+
+| Log | SHA-256 |
+| --- | --- |
+| `androidtext-linux.log` | `da385008f466240760e2a2dd234e5fbfbf1009f28f74afdbf10c94207c8717bf` |
+| `androidruntime-linux.log` | `caf6f169258e89cdae1b0f8655a7a4d3388125dfba3e25bf7728c35f5e504d8c` |
+| `guestprotocol-linux.log` | `aa29862c300f21832a4151d69ff5d61dcf5fa24e8fe4eb73d63f6d24a5e8eef3` |
+| `pg-review.log` | `a315644afee023264d9edff907edecca18337454fa99e87f8cf287b4c75956b0` |
+
+These runs supersede the earlier test-execution-pending status. The prior
+integration-tag compile-only invocation remains uncredited as execution.
+Linux tests use controlled backends and do not establish real Android IME
+installation/binding, SELinux socket behavior, focused-app delivery, browser
+acceptance or durable device replay. Those gates remain open. This evidence
+update changes no executable code or immutable helper APK and performs no runtime
+mutation.
