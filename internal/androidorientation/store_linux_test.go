@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-func testStore(t *testing.T) Store { t.Helper(); return Store{t.TempDir(), uint32(os.Getuid())} }
+func testStore(t *testing.T) Store {
+	t.Helper()
+	return Store{t.TempDir() + "/private-display", uint32(os.Getuid())}
+}
 func TestRotationInvalidatesBeforeMutationAndRejectsOldLease(t *testing.T) {
 	s := testStore(t)
 	owner := strings.Repeat("a", 64)
@@ -42,7 +45,10 @@ func TestRotationInvalidatesBeforeMutationAndRejectsOldLease(t *testing.T) {
 func TestUncertainRotationStaysFencedUntilExplicitFreshEpoch(t *testing.T) {
 	s := testStore(t)
 	owner := strings.Repeat("a", 64)
-	old, _ := s.Init(context.Background(), owner, 720, 1280)
+	old, err := s.Init(context.Background(), owner, 720, 1280)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pending, e := s.Rotate(context.Background(), owner, old.Epoch, "landscape", func(int, int) error { return ErrInvalid })
 	if e == nil || pending.Ready {
 		t.Fatal("uncertain success")
@@ -58,14 +64,23 @@ func TestUncertainRotationStaysFencedUntilExplicitFreshEpoch(t *testing.T) {
 func TestRotationWaitsForInputLeaseAndHonorsCancellation(t *testing.T) {
 	s := testStore(t)
 	owner := strings.Repeat("a", 64)
-	old, _ := s.Init(context.Background(), owner, 720, 1280)
+	old, err := s.Init(context.Background(), owner, 720, 1280)
+	if err != nil {
+		t.Fatal(err)
+	}
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
 		done <- s.Lease(context.Background(), owner, old, func() error { close(entered); <-release; return nil })
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("lease failed before entry: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("lease did not enter")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 	if _, e := s.Rotate(ctx, owner, old.Epoch, "landscape", func(int, int) error { t.Fatal("concurrent rotation"); return nil }); e == nil {
