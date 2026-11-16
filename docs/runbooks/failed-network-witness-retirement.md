@@ -653,3 +653,79 @@ from workers1–5 plus RTMP to workers1–20 plus RTMP; the cause is not establi
 Our quarantine actions used QGA only and performed no parent mutation. Firewall
 was not compared. This does not establish all applications unchanged, witness
 archival, checkpoint resume or any new network cycle.
+
+### Fresh read-only741 terminal collector
+
+`collect_network741_terminal.py` produces the operator terminal receipt required
+by the strict741 planner from current observations on the original lab01. It
+performs no SSH, QGA calls, service changes, archive, restart, checkpoint action,
+or database mutation. Its only writes are two new exclusive, fsynced mode0400
+evidence files in operator-selected existing private directories. If the second
+write fails, retain the first file and use new output names; it never overwrites
+or automatically retries.
+
+The collector requires root, exact lab01 SMBIOS UUID and original boot, the
+reviewed quarantine verifier at its fixed staged path/hash, and the unchanged
+quarantine manifest/seven-step journal. It holds the existing quarantine lock
+shared without creating it. Source hashes/inodes/specials and masked/unbound
+installation are verified through that verifier. The original failed report and
+retained local launcher inputs have exact compiled SHA256 pins:
+
+- `launcher/terminal.json`: `8712a65e48f64a59a6ffbabcce1939f1e9c3206af213195a841b10f731d24e47`
+- `launcher/live-handle.json`: `652548491aeff51197918dbd2e1d568faa0b76b59fcb66b1a3491ab8206ecfb8`
+
+These bind the already observed terminal QGA68666 result to lab01. They are not a
+new QGA query. Current terminal proof comes from repeated live process, resource,
+unit and control-plane checks: the two report PID/start-tick pairs and helper
+lineage are absent; both original prepared/launched journals equal the pinned
+report; no process uses either runtime UID or a recognized execution binary;
+matching cgroup names or historical inode identities are empty; and all three
+runtime namespaces are absent. The partial resume must have its exact retained
+retirement receipt/ownership and no prepared/launched journal. No target PID is
+invented for that never-launched attempt.
+
+Two read-only PostgreSQL queries must exactly match the preserved baseline
+`3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b`.
+Only the existing protected original database configuration is read. The URL must
+use loopback and exactly `search_path=node_smoke_642d7318df07&sslmode=disable`;
+inherited PostgreSQL environment overrides are removed. The collector forces
+read-only transactions, a10-second statement timeout and the exact schema.
+Neither credentials nor the URL are printed or included in evidence.
+
+The detailed observation includes the original owner metadata, current lineage
+observations, process-inventory digest, cgroup events/process lists, namespace
+absence, typed retirement ownership, units, and non-secret control-plane baseline
+comparison. Its canonical hash is embedded in both containment/recovery fields
+of the planner-compatible terminal receipt. Collection taking more than300
+seconds refuses; the downstream planner independently enforces its existing
+300-second freshness window.
+
+Stage the reviewed collector and its imports (`plan_network741_witness_retirement`,
+`plan_failed_network_witness_retirement`, `network_endpoint_rotation`,
+`network_endpoint_transition`, `checkpoint_network_terminal`) in a private
+root-owned lab01 directory. Preserve the already reviewed quarantine verifier
+and original manifest. Copy the three exact retained local inputs into that
+private staging directory without editing their bytes, with mode0400 or0600.
+After verifying source/input hashes, the coordinator may invoke, with fresh
+output names:
+
+```sh
+python3 -B /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/collect_network741_terminal.py \
+  --report /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/failed-report.json \
+  --launcher-terminal /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/launcher-terminal.json \
+  --launcher-handle /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/launcher-live-handle.json \
+  --observation-output /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/REVIEWED-FRESH-observation.json \
+  --output /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/REVIEWED-FRESH-terminal.json
+```
+
+The capitalized path components are operator-selected reviewed staging/output
+names, not shell variables. A refusal emits only a generic error; investigate
+without weakening pins or copying old terminal booleans. A successful receipt
+permits the separate741 planner to validate fresh terminal evidence, but does
+not itself authorize witness archive or new runtime execution.
+
+Eight controlled local tests cover planner compatibility, all input hash pins,
+wrong launcher/VM/boot/PID identities, stale/change-between-observation refusal,
+actual temporary proc/cgroup/journal fixtures, and PostgreSQL URL/environment
+boundaries. No remote collector execution or new witness archival is credited by
+these source tests.
