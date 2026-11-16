@@ -198,3 +198,38 @@ Logs are retained under `/Users/cristian/.local/share/agents-cloud-tools/`:
 `quarantine-disposal-61d78f4/linux.log`, and
 `checkpoint-disposal-http-pg-confirmed.log`.
 No installed disposal, released lab hold or runtime cleanup is credited.
+
+
+## Final source review and installed boundary
+
+The coordinating implementer reviewed composed executable revision
+`524f60ffad742fbbef7ee48cf67403c36a51523f`, including current administrator/project
+and node authority, immutable exact-copy accounting, successful retry release,
+upgrade preservation, helper grants/deadlines, separate node queue and durable
+reply recovery, API routes and CLI replay. The host/store specialist reviewed
+`e3463a1` (production `61d78f4`) for exact inode/plan binding, partial-delete repair,
+FD closure before receipt, projection accounting, and complete typed collection
+references without fabricated failed-resume exit. No blocking source finding
+remains. This is default implementation review, not an external independent review.
+
+Actual Linux validation now totals22 cases: the13 above, complete terminal source
+cleanup5.72s and five genuine subprocess crashes15.94s at test `735d098`, plus
+three cancellation/root-inode/file-inode substitution refusals8.67s at `e3463a1`.
+Logs: `quarantine-disposal-735d098/linux.log` and
+`quarantine-disposal-e3463a1/linux.log` under the local tools directory. Full
+composed native packages passed: checkpoint154.319s, hostruntime66.593s,
+nodeclient118.684s, localhelper2.789s. Log:
+`checkpoint-disposal-composed-regression.log`. Linux-specific tests are credited
+only from the actual Linux runs, not the native Mac suite. GitHub reported a clean
+mergeable branch and no hosted checks or required review decision.
+
+Read-only QGA70929 reverified the retained lab boot
+`b0a6125a-cb90-4700-a5a9-fcc03f5e1243`, original failed report SHA
+`a68531c97b1b5d26fc3c6d01afc2bd1edb16cb56e89838d0e6096da6b0cc7fcb`,
+and inactive helper. VM UUID remained `7d884427-4524-4109-a73b-fc847229a72d`.
+Receipt: `/Users/cristian/.local/share/agents-cloud-tools/retained-13345-preflight-mpy_s4ed`.
+These observations do not establish complete runtime absence, historical executed
+helper provenance, current CP authority, or installed recovery readiness. Protected
+backups, original-schema/identity verification and reviewed provenance attestation
+remain required before applying the installed recovery. No live hold was released,
+no retained data deleted, and no service state changed by this preflight.
