@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/androiddisplay"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,8 @@ func TestAndroidDisplayFencesContainerRestartAndFixedInput(t *testing.T) {
 		}
 		return nil, nil
 	}
-	d := &AndroidDisplay{backend: b, profile: p, identity: identity, boot: q.GuestBootID}
+	state := &fakeOrientationState{snapshot: androidorientation.Snapshot{Epoch: strings.Repeat("e", 32), Orientation: "portrait", Width: 720, Height: 1280, Ready: true}}
+	d := &AndroidDisplay{backend: b, profile: p, identity: identity, boot: q.GuestBootID, store: state, snapshot: state.snapshot, bound: true}
 	boot, epoch, e := d.Binding(context.Background())
 	if e != nil || boot != q.GuestBootID || len(epoch) != 32 {
 		t.Fatal(boot, epoch, e)
@@ -50,4 +52,16 @@ func TestAndroidDisplayFencesContainerRestartAndFixedInput(t *testing.T) {
 			t.Fatal("stale input applied", e, inputs)
 		}
 	}
+}
+
+type fakeOrientationState struct{ snapshot androidorientation.Snapshot }
+
+func (s *fakeOrientationState) Current(string) (androidorientation.Snapshot, error) {
+	return s.snapshot, nil
+}
+func (s *fakeOrientationState) Lease(ctx context.Context, owner string, expected androidorientation.Snapshot, fn func() error) error {
+	if s.snapshot != expected || !s.snapshot.Ready {
+		return errAndroid
+	}
+	return fn()
 }

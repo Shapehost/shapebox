@@ -34,6 +34,7 @@ type Bridge struct {
 	epochs       EpochProvider
 	dial         func(context.Context) (net.Conn, error)
 	policy       guestdesktop.Policy
+	policyCheck  func(context.Context, guestdesktop.Policy) bool
 	dialIdentity func(context.Context, guestdesktop.Identity) (net.Conn, error)
 	active       *stream
 	seen         map[string]bool
@@ -60,7 +61,7 @@ func (b *Bridge) Discover(ctx context.Context, d guestdesktop.Discovery) (guestd
 	if e != nil {
 		return out, e
 	}
-	if d.Policy != b.policy {
+	if !b.acceptPolicy(ctx, d.Policy) {
 		return out, guestdesktop.ErrInvalid
 	}
 	b.mu.Lock()
@@ -88,7 +89,7 @@ func (b *Bridge) open(ctx context.Context, q guestdesktop.Open, client net.Conn,
 	defer client.Close()
 	now := time.Now()
 	deadline, valid := localLeaseDeadline(q.Request(), now)
-	if !valid || q.Identity.Policy != b.policy {
+	if !valid || !b.acceptPolicy(ctx, q.Identity.Policy) {
 		return guestdesktop.ErrInvalid
 	}
 	epochs, e := b.epochs(ctx)
@@ -249,4 +250,14 @@ func localLeaseDeadline(q guestdesktop.Request, now time.Time) (time.Time, bool)
 		duration = guestdesktop.MaxLease
 	}
 	return now.Add(duration), true
+}
+
+func (b *Bridge) acceptPolicy(ctx context.Context, p guestdesktop.Policy) bool {
+	if p.Validate() != nil {
+		return false
+	}
+	if b.policyCheck != nil {
+		return b.policyCheck(ctx, p)
+	}
+	return p == b.policy
 }

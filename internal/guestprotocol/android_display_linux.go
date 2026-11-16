@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androiddisplay"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 )
 
 type androidDisplayIdentity struct {
@@ -29,7 +31,14 @@ type androidDisplayIdentity struct {
 
 // AndroidDisplay is constructed only by the explicitly selected Android guest
 // service. Container restart/replacement changes its immutable display identity.
+type orientationReader interface {
+	Current(string) (androidorientation.Snapshot, error)
+	Lease(context.Context, string, androidorientation.Snapshot, func() error) error
+}
 type AndroidDisplay struct {
+	store    orientationReader
+	snapshot androidorientation.Snapshot
+	bound    bool
 	backend  *linuxAndroidBackend
 	profile  AndroidProfile
 	identity androidDisplayIdentity
@@ -55,9 +64,16 @@ func NewAndroidDisplay(ctx context.Context) (*AndroidDisplay, error) {
 	d.identity = identity
 	q := AndroidObserveRequest{Version: 1, GuestBootID: boot, AgentEpoch: strings.Repeat("0", 32), ProfileSHA256: p.SHA256(), ContainerID: identity.ID}
 	ready, e := b.Observe(ctx, p, q)
-	if e != nil || ready.ValidateFor(q, p) != nil || !ready.Ready || ready.Width != androiddisplay.Width || ready.Height != androiddisplay.Height {
+	if e != nil || ready.ValidateFor(q, p) != nil || !ready.Ready || !androiddisplay.Geometry(ready.Width, ready.Height) {
 		return nil, errAndroid
 	}
+	store := androidorientation.System()
+	snapshot, e := store.Init(ctx, d.owner(), ready.Width, ready.Height)
+	if e != nil {
+		return nil, e
+	}
+	d.store = store
+	d.snapshot = snapshot
 	return d, nil
 }
 func (d *AndroidDisplay) inspect(ctx context.Context) (androidDisplayIdentity, error) {
@@ -82,14 +98,58 @@ func (d *AndroidDisplay) Binding(ctx context.Context) (string, string, error) {
 	if e != nil || re != nil || strings.TrimSpace(string(raw)) != d.boot || current != d.identity {
 		return "", "", errAndroid
 	}
-	raw, _ = json.Marshal(struct {
-		Boot, Profile string
-		Container     androidDisplayIdentity
-	}{d.boot, d.profile.SHA256(), d.identity})
-	sum := sha256.Sum256(raw)
-	return d.boot, hex.EncodeToString(sum[:16]), nil
+	if d.store == nil {
+		return "", "", errAndroid
+	}
+	snapshot, e := d.store.Current(d.owner())
+	if e != nil || !snapshot.Ready || !snapshot.Valid() || (d.bound && snapshot != d.snapshot) {
+		return "", "", errAndroid
+	}
+	return d.boot, snapshot.Epoch, nil
+}
+func (d *AndroidDisplay) owner() string {
+	raw := d.identity.ID + "\n" + strconv.Itoa(d.identity.State.Pid) + "\n" + d.identity.State.StartedAt
+	sum := sha256.Sum256([]byte(raw))
+	return orientationOwner(d.boot, hex.EncodeToString(sum[:]))
+}
+func (d *AndroidDisplay) Policy(ctx context.Context) (guestdesktop.Policy, error) {
+	if _, _, e := d.Binding(ctx); e != nil {
+		return guestdesktop.Policy{}, e
+	}
+	s, e := d.store.Current(d.owner())
+	if e != nil {
+		return guestdesktop.Policy{}, e
+	}
+	if s.Orientation == "landscape" {
+		return guestdesktop.AndroidLandscapePolicy(), nil
+	}
+	return guestdesktop.AndroidPolicy(), nil
+}
+func (d *AndroidDisplay) Snapshot(ctx context.Context, id guestdesktop.Identity) (*AndroidDisplay, error) {
+	boot, epoch, e := d.Binding(ctx)
+	policy, pe := d.Policy(ctx)
+	if e != nil || pe != nil || boot != id.GuestBootID || epoch != id.DesktopEpoch || policy != id.Policy {
+		return nil, errAndroid
+	}
+	state, e := d.store.Current(d.owner())
+	if e != nil || state.Epoch != epoch || !state.Ready {
+		return nil, errAndroid
+	}
+	copy := *d
+	copy.snapshot = state
+	copy.bound = true
+	return &copy, nil
 }
 func (d *AndroidDisplay) Capture(ctx context.Context) ([]byte, error) {
+	if !d.bound || d.store == nil {
+		return nil, errAndroid
+	}
+	var raw []byte
+	err := d.store.Lease(ctx, d.owner(), d.snapshot, func() error { var e error; raw, e = d.capture(ctx); return e })
+	return raw, err
+}
+
+func (d *AndroidDisplay) capture(ctx context.Context) ([]byte, error) {
 	if _, _, e := d.Binding(ctx); e != nil {
 		return nil, e
 	}
@@ -105,13 +165,19 @@ func (d *AndroidDisplay) Capture(ctx context.Context) ([]byte, error) {
 	if _, _, e := d.Binding(ctx); e != nil {
 		return nil, e
 	}
-	if _, e := androiddisplay.Decode(out.Bytes()); e != nil {
+	if _, e := androiddisplay.DecodeFor(out.Bytes(), d.snapshot.Width, d.snapshot.Height); e != nil {
 		return nil, e
 	}
 	return out.Bytes(), nil
 }
 func (d *AndroidDisplay) Input(ctx context.Context, q androiddisplay.Input) error {
-	if !q.Valid() {
+	if !d.bound || d.store == nil {
+		return errAndroid
+	}
+	return d.store.Lease(ctx, d.owner(), d.snapshot, func() error { return d.input(ctx, q) })
+}
+func (d *AndroidDisplay) input(ctx context.Context, q androiddisplay.Input) error {
+	if !q.ValidFor(d.snapshot.Width, d.snapshot.Height) {
 		return errAndroid
 	}
 	if _, _, e := d.Binding(ctx); e != nil {
@@ -129,5 +195,9 @@ func (d *AndroidDisplay) Input(ctx context.Context, q androiddisplay.Input) erro
 		return errAndroid
 	}
 	_, e := d.backend.run(ctx, "/usr/bin/docker", args...)
+	if e != nil {
+		return e
+	}
+	_, _, e = d.Binding(ctx)
 	return e
 }
