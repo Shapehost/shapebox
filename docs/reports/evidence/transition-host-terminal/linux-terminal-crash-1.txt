@@ -1,0 +1,21 @@
+=== RUN   TestTransitionTerminalSubprocessCrashReplay
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/never/fence_published
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/never/plan_published
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/never/quarantine_renamed
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/never/receipt_published
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/never/ownership_committed
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/disposal/intent_published
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/disposal/after_unlink_jails/firecracker/55555555555555555555555555555555/root/checkpoint-memory.bin
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/disposal/objects_absent
+=== RUN   TestTransitionTerminalSubprocessCrashReplay/disposal/receipt_published
+--- PASS: TestTransitionTerminalSubprocessCrashReplay (8.73s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/never/fence_published (0.85s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/never/plan_published (0.84s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/never/quarantine_renamed (0.85s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/never/receipt_published (0.86s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/never/ownership_committed (1.01s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/disposal/intent_published (1.11s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/disposal/after_unlink_jails/firecracker/55555555555555555555555555555555/root/checkpoint-memory.bin (1.03s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/disposal/objects_absent (1.02s)
+    --- PASS: TestTransitionTerminalSubprocessCrashReplay/disposal/receipt_published (1.15s)
+PASS

@@ -1,0 +1,26 @@
+=== RUN   TestTransitionAmbiguousDisposalThenFullCleanupUsesHistoricalAnchor
+    checkpoint_transition_ambiguous_disposal_linux_test.go:120: complete cleanup command bytes 73193
+--- PASS: TestTransitionAmbiguousDisposalThenFullCleanupUsesHistoricalAnchor (10.51s)
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/absent
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/real
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/effective
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/saved
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/filesystem
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/thread
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/malformed
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/duplicate
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/oversized
+=== RUN   TestTransitionAmbiguousOwnedProcessInventory/cancel
+--- PASS: TestTransitionAmbiguousOwnedProcessInventory (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/absent (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/real (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/effective (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/saved (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/filesystem (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/thread (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/malformed (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/duplicate (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/oversized (0.00s)
+    --- PASS: TestTransitionAmbiguousOwnedProcessInventory/cancel (0.00s)
+PASS

@@ -1,0 +1,34 @@
+=== RUN   TestTransitionDisposalPhysicalCopyAndRepair
+=== RUN   TestTransitionDisposalPhysicalCopyAndRepair/none
+=== RUN   TestTransitionDisposalPhysicalCopyAndRepair/intent_published
+=== RUN   TestTransitionDisposalPhysicalCopyAndRepair/after_unlink_jails/firecracker/55555555555555555555555555555555/root/checkpoint-memory.bin
+=== RUN   TestTransitionDisposalPhysicalCopyAndRepair/objects_absent
+=== RUN   TestTransitionDisposalPhysicalCopyAndRepair/receipt_published
+--- PASS: TestTransitionDisposalPhysicalCopyAndRepair (6.31s)
+    --- PASS: TestTransitionDisposalPhysicalCopyAndRepair/none (1.31s)
+    --- PASS: TestTransitionDisposalPhysicalCopyAndRepair/intent_published (1.26s)
+    --- PASS: TestTransitionDisposalPhysicalCopyAndRepair/after_unlink_jails/firecracker/55555555555555555555555555555555/root/checkpoint-memory.bin (1.19s)
+    --- PASS: TestTransitionDisposalPhysicalCopyAndRepair/objects_absent (1.20s)
+    --- PASS: TestTransitionDisposalPhysicalCopyAndRepair/receipt_published (1.34s)
+=== RUN   TestTransitionQuarantineDisposalThenFullCleanupUsesHistoricalAnchor
+    checkpoint_transition_disposal_linux_test.go:110: complete cleanup command bytes 67771
+--- PASS: TestTransitionQuarantineDisposalThenFullCleanupUsesHistoricalAnchor (3.16s)
+=== RUN   TestTransitionNeverQuarantinesExactCopyAndRepairs
+--- PASS: TestTransitionNeverQuarantinesExactCopyAndRepairs (1.24s)
+=== RUN   TestTransitionNeverBoundaryRepairRetainsSource
+=== RUN   TestTransitionNeverBoundaryRepairRetainsSource/fence_published
+=== RUN   TestTransitionNeverBoundaryRepairRetainsSource/plan_published
+=== RUN   TestTransitionNeverBoundaryRepairRetainsSource/quarantine_renamed
+=== RUN   TestTransitionNeverBoundaryRepairRetainsSource/receipt_published
+=== RUN   TestTransitionNeverBoundaryRepairRetainsSource/ownership_committed
+--- PASS: TestTransitionNeverBoundaryRepairRetainsSource (4.20s)
+    --- PASS: TestTransitionNeverBoundaryRepairRetainsSource/fence_published (0.80s)
+    --- PASS: TestTransitionNeverBoundaryRepairRetainsSource/plan_published (0.80s)
+    --- PASS: TestTransitionNeverBoundaryRepairRetainsSource/quarantine_renamed (0.83s)
+    --- PASS: TestTransitionNeverBoundaryRepairRetainsSource/receipt_published (0.80s)
+    --- PASS: TestTransitionNeverBoundaryRepairRetainsSource/ownership_committed (0.96s)
+=== RUN   TestTransitionNeverRefusesAnyPreparedRecord
+--- PASS: TestTransitionNeverRefusesAnyPreparedRecord (0.17s)
+=== RUN   TestTransitionNeverCanceledAfterPlanDoesNotRename
+--- PASS: TestTransitionNeverCanceledAfterPlanDoesNotRename (0.80s)
+PASS
