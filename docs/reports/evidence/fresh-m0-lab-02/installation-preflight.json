@@ -1,0 +1,1 @@
+{"product_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83", "installation_paths_absent": true, "dedicated_account_absent": true, "units": {"agents-cloud-node.service": "not-found", "agents-cloud-helper.service": "not-found"}, "root_device": 64769, "data_device": 64784, "distinct_root_data": true}

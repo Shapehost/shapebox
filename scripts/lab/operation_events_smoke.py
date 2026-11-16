@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual-process operation SSE protocol proof in the isolated M0 lab; no guests."""
+from lab_identity import require_lab
 import argparse
 import base64
 import hashlib
@@ -35,7 +36,7 @@ def main():
     parser.add_argument('--vmctl', type=Path, required=True)
     parser.add_argument('--user-cli', action='store_true', help='Also validate actual authenticated vmctl SSE watch processes')
     options = parser.parse_args()
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong lab host or user')
+    require_lab()
     require(all(path.is_absolute() and path.is_file() and not path.is_symlink() for path in (options.control_plane, options.vmctl)), 'Expected explicit regular binary paths')
     dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
     require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and dsn.path == '/agents_cloud_test', 'Only isolated disposable database allowed')

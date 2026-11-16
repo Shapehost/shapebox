@@ -3,11 +3,11 @@
 import argparse, hashlib, json, os, pathlib, subprocess, tempfile, re
 def overlay(source):
     replacements = [
-        ('"github.com/ccycv/agents-cloud/internal/auth"', '"github.com/ccycv/agents-cloud/internal/auth"\n "github.com/ccycv/agents-cloud/scripts/lab/checkpointackbarrier"'),
+        ('"github.com/ccycv/agents-cloud/internal/auth"', '"github.com/ccycv/agents-cloud/internal/auth"\n "github.com/ccycv/agents-cloud/scripts/lab/checkpointackbarrier"\n "github.com/ccycv/agents-cloud/scripts/lab/labidentity"'),
         ('flag.Parse()', 'ackDirectory := flag.String("checkpoint-ack-directory", "", "private lab ACK barrier directory")\n flag.Parse()'),
         ('\tserver := &http.Server{Addr: cfg.Listen, Handler: handler,',
          '\tif *ackDirectory == "" || cfg.DevLoopback || nodeStore == nil || executionSigner == nil || *previewEnabled || *desktopEnabled || *terminalEnabled || *fileStreamEnabled { return errors.New("lab ACK server requires isolated node TLS authority") }\n'
-         '\tif os.Geteuid()!=0 { return errors.New("lab ACK server requires lab root") }; host,_:=os.Hostname(); uuid,e:=os.ReadFile("/sys/class/dmi/id/product_uuid"); if e!=nil || host!="agents-cloud-m0-01" || strings.TrimSpace(strings.ToLower(string(uuid)))!="7d884427-4524-4109-a73b-fc847229a72d" { return errors.New("wrong lab host") }\n'
+         '\tif !labidentity.Allowed() { return errors.New("wrong lab host") }\n'
          '\tackBarrier,err:=checkpointackbarrier.New(handler,*ackDirectory);if err!=nil{return errors.New("invalid private lab barrier")};defer ackBarrier.Close();handler=ackBarrier\n'
          '\tserver := &http.Server{Addr: cfg.Listen, Handler: handler,')
     ]
@@ -28,6 +28,6 @@ def main():
         mapping=d/'overlay.json';mapping.write_text(json.dumps({'Replace':{str(original):str(replacement)}}))
         env=os.environ.copy();env.update(GOOS='linux',GOARCH=x.goarch,CGO_ENABLED='0')
         subprocess.run([x.go,'build','-trimpath','-buildvcs=false','-overlay',str(mapping),'-o',str(out),'./cmd/control-plane'],cwd=root,env=env,check=True)
-    provenance={'lab_only':True,'production_main_sha256':hashlib.sha256(raw).hexdigest(),'overlay_main_sha256':hashlib.sha256(patched).hexdigest(),'binary_sha256':hashlib.sha256(out.read_bytes()).hexdigest(),'goarch':x.goarch,'source_commit':commit}
+    provenance={'lab_only':True,'lab_identity_sha256':hashlib.sha256((root/'scripts/lab/labidentity/identity.go').read_bytes()).hexdigest(),'production_main_sha256':hashlib.sha256(raw).hexdigest(),'overlay_main_sha256':hashlib.sha256(patched).hexdigest(),'binary_sha256':hashlib.sha256(out.read_bytes()).hexdigest(),'goarch':x.goarch,'source_commit':commit}
     with open(str(out)+'.provenance.json','x') as f:json.dump(provenance,f,indent=2);f.write('\n')
 if __name__=='__main__':main()

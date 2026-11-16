@@ -19,7 +19,18 @@ def require(value):
     if not value:raise ValueError('Fresh deployment evidence incomplete')
 
 
-def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal):
+def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal,*,profile="e604",reviewed_source_commit=None):
+    import plan_failed_network_witness_retirement as selected
+    source_commit,source_pins=SOURCE_COMMIT,SOURCE_PINS
+    require(profile in ("e604","741"))
+    if profile=="741":
+        import plan_network741_witness_retirement as selected
+        require(type(reviewed_source_commit) is str and re.fullmatch("[0-9a-f]{40}",reviewed_source_commit) is not None)
+        source_commit=reviewed_source_commit
+        names=(*SOURCE_PINS,"plan_network741_witness_retirement.py")
+        source_pins={name:digest(read_file(Path(__file__).with_name(name),65536,os.geteuid())) for name in names}
+    else: require(reviewed_source_commit is None)
+    RUN,REPORT_SHA,ENDPOINT_BINARY,ENDPOINT_UNIT=((globals()[k] if profile=="e604" else getattr(selected,k)) for k in ("RUN","REPORT_SHA","ENDPOINT_BINARY","ENDPOINT_UNIT"))
     require(archive is not None and source_manifest is not None and verification is not None)
     require(all(Path(path).is_absolute() for path in (prior,archive,source_manifest,verification)))
     uid=os.geteuid();archive=Path(archive);protected_package_path(archive,uid)
@@ -30,14 +41,14 @@ def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal)
     require(terminal['requested_cycles']==2 and terminal['run_id']==old['new_run_id'] and old['new_run_id']!=RUN)
     require(old['machine_id']==baseline['machine_id'] and re.fullmatch('[0-9a-f]{32}',old['machine_id']) is not None)
     source=strict(read_file(source_manifest,65536,uid))
-    require(type(source) is dict and set(source)=={'source_commit','implementation_sha256'} and source['source_commit']==SOURCE_COMMIT and source['implementation_sha256']==SOURCE_PINS)
+    require(type(source) is dict and set(source)=={'source_commit','implementation_sha256'} and source['source_commit']==source_commit and source['implementation_sha256']==source_pins)
     archived_raw=raw('phase.json');archived=strict(archived_raw)
     require(digest(archived_raw)==old['archive_receipt_sha256'])
     require(type(archived) is dict and set(archived)=={'version','phase','old_run_id','original_run_passed','report_sha256','terminal_evidence_sha256','endpoint_evidence_sha256','journal_sha256','sequence','archive_identity_preserved','original_credential_preserved','endpoint_stopped','new_run_id','credential_generated'})
     require(type(archived['version']) is int and archived['version']==1 and archived['phase']=='archived' and archived['old_run_id']==RUN and archived['report_sha256']==REPORT_SHA)
     require(archived['original_run_passed'] is False and archived['new_run_id'] is None and archived['credential_generated'] is False)
     require(all(archived[k] is True for k in ('archive_identity_preserved','original_credential_preserved','endpoint_stopped')))
-    require(type(archived['sequence']) is int and 141<=archived['sequence']<=200000 and re.fullmatch('[0-9a-f]{64}',archived['journal_sha256']) is not None)
+    require(type(archived['sequence']) is int and selected.MIN_SEQUENCE<=archived['sequence']<=200000 and re.fullmatch('[0-9a-f]{64}',archived['journal_sha256']) is not None)
     require(digest(raw('failed-report.json',32<<20))==REPORT_SHA)
     plan=strict(raw('plan.json'));base=strict(raw('baseline.json'))
     require(plan['old_run_id']==RUN and plan['report_sha256']==REPORT_SHA and plan['endpoint']['machine_id']==old['machine_id']==base['machine_id'])

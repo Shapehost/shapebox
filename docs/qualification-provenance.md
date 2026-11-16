@@ -65,3 +65,14 @@ The node persists completion only after the helper acknowledges the binding.
 Lost acknowledgements retry the same capture; already completed bindings avoid
 repeated HTTP/helper work. Missing legacy capture is recorded as unavailable and
 does not fabricate provenance or prevent ordinary same-stack qualification.
+## Frozen validation
+
+Source `93b69d38ce6993c7b829eb3d0414ba4ba6ed133d` passed root source review
+without blocking findings. Native focused provenance/generation/policy tests passed
+in 0.442s. A bounded isolated Linux ARM64 container ran the frozen test binary
+(SHA prefix `46f4b69d`) with three top-level tests and five negative subcases:
+all passed, with no skips. The log is retained locally as
+`qualification-provenance-93b69-linux.txt` under the tools evidence directory.
+Observers and smoke execution were injected; filesystem permissions, descriptor
+pins, canonical capture writes/reads and historical refusal were real. This is
+not actual qualification, CP acceptance, or restored-microVM evidence.

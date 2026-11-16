@@ -15,6 +15,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/localhelper"
+	"github.com/ccycv/agents-cloud/scripts/lab/labidentity"
 	"io"
 	"net"
 	"net/http"
@@ -340,8 +341,7 @@ func run() error {
 	if os.Geteuid() != 0 {
 		return invalid
 	}
-	uuid, e := os.ReadFile("/sys/class/dmi/id/product_uuid")
-	if e != nil || strings.ToLower(strings.TrimSpace(string(uuid))) != "7d884427-4524-4109-a73b-fc847229a72d" {
+	if !labidentity.Allowed() {
 		return invalid
 	}
 	if protectedFile(*p) != nil || protectedFile(*k) != nil {
