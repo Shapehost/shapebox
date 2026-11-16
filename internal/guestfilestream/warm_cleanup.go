@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"reflect"
 )
 
 const MaxWarmCleanupHops = 32
@@ -18,7 +19,12 @@ type WarmCleanup struct {
 	Target  Runtime          `json:"target"`
 	Chain   []WarmCleanupHop `json:"chain"`
 }
+type WarmTransition struct {
+	Manifest  checkpoint.Manifest            `json:"manifest"`
+	Ownership checkpoint.TransitionOwnership `json:"ownership"`
+}
 type WarmCleanupHop struct {
+	Transition      *WarmTransition                         `json:"transition,omitempty"`
 	RetiredAttempts []checkpoint.UnlaunchedResumeRetirement `json:"retired_attempts,omitempty"`
 	Source          Runtime                                 `json:"source"`
 	Target          Runtime                                 `json:"target"`
@@ -27,9 +33,10 @@ type WarmCleanupHop struct {
 }
 
 func (w WarmCleanup) Validate() error {
-	if w.Version != 1 || w.Command.Validate() != nil || len(w.Chain) < 1 || len(w.Chain) > MaxWarmCleanupHops {
+	if (w.Version != 1 && w.Version != 2) || w.Command.Validate() != nil || len(w.Chain) < 1 || len(w.Chain) > MaxWarmCleanupHops {
 		return ErrInvalid
 	}
+	transitions := 0
 	previous := w.Command.Runtime
 	seen := map[string]bool{previous.StartOperationID: true}
 	checkpoints := map[string]bool{}
@@ -41,8 +48,18 @@ func (w WarmCleanup) Validate() error {
 			return ErrInvalid
 		}
 		a, b := h.Source, h.Target
-		if a.ProjectID != b.ProjectID || a.MachineID != b.MachineID || a.NodeID != b.NodeID || a.NodeGenerationSHA256 != b.NodeGenerationSHA256 || a.GuestBootID != b.GuestBootID || a.AgentEpoch != b.AgentEpoch || b.MachineGeneration <= a.MachineGeneration || b.MachineGeneration-a.MachineGeneration != int64(len(h.RetiredAttempts))+1 || b.AssignmentEpoch != 1 || a.AssignmentID == b.AssignmentID || a.StartCommandSHA256 == b.StartCommandSHA256 {
+		if a.ProjectID != b.ProjectID || a.MachineID != b.MachineID || a.NodeID != b.NodeID || a.GuestBootID != b.GuestBootID || a.AgentEpoch != b.AgentEpoch || b.MachineGeneration <= a.MachineGeneration || b.MachineGeneration-a.MachineGeneration != int64(len(h.RetiredAttempts))+1 || b.AssignmentEpoch != 1 || a.AssignmentID == b.AssignmentID || a.StartCommandSHA256 == b.StartCommandSHA256 {
 			return ErrInvalid
+		}
+		if h.Transition == nil {
+			if a.NodeGenerationSHA256 != b.NodeGenerationSHA256 {
+				return ErrInvalid
+			}
+		} else {
+			if w.Version != 2 || !validWarmTransition(h) {
+				return ErrInvalid
+			}
+			transitions++
 		}
 		if len(h.RetiredAttempts) > checkpoint.MaxRetiredResumeAttempts || assignments[b.AssignmentID] {
 			return ErrInvalid
@@ -70,7 +87,7 @@ func (w WarmCleanup) Validate() error {
 		checkpoints[h.CheckpointID] = true
 		previous = b
 	}
-	if previous != w.Target {
+	if previous != w.Target || (w.Version == 2 && transitions == 0) {
 		return ErrInvalid
 	}
 	raw, e := json.Marshal(w)
@@ -84,6 +101,19 @@ func (w WarmCleanup) SHA256() (string, error) {
 		return "", e
 	}
 	raw, _ := json.Marshal(w)
-	sum := sha256.Sum256(append([]byte("agents-cloud/file-stream-warm-cleanup/v1\x00"), raw...))
+	domain := "agents-cloud/file-stream-warm-cleanup/v1\x00"
+	if w.Version == 2 {
+		domain = "agents-cloud/file-stream-warm-cleanup/v2\x00"
+	}
+	sum := sha256.Sum256(append([]byte(domain), raw...))
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func validWarmTransition(h WarmCleanupHop) bool {
+	t := h.Transition
+	if t == nil || !t.Ownership.ValidFor(t.Manifest) || t.Ownership.Runtime == nil || t.Ownership.UnlaunchedRetirement != nil || t.Manifest.CheckpointID != h.CheckpointID || t.Manifest.SHA256() != h.ManifestSHA256 || !reflect.DeepEqual(h.RetiredAttempts, t.Ownership.PriorOwnership.RetiredAttempts) {
+		return false
+	}
+	a, b, s, r := h.Source, h.Target, t.Manifest.Source, t.Ownership.Resume
+	return a.ProjectID == s.ProjectID && a.MachineID == s.MachineID && a.NodeID == s.NodeID && a.NodeGenerationSHA256 == s.NodeGenerationSHA256 && a.StartOperationID == s.StartOperationID && a.StartCommandSHA256 == s.StartCommandSHA256 && a.GuestBootID == s.GuestBootID && a.MachineGeneration == s.Generation && a.AssignmentID == s.AssignmentID && a.AssignmentEpoch == s.AssignmentEpoch && b.StartOperationID == r.OperationID && b.StartCommandSHA256 == r.CommandSHA256 && b.NodeGenerationSHA256 == r.NodeGenerationSHA256 && b.MachineGeneration == r.MachineGeneration && b.AssignmentID == r.AssignmentID && b.AssignmentEpoch == r.AssignmentEpoch
 }
