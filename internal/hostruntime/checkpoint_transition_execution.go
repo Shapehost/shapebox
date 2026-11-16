@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"strings"
 	"time"
 )
 
@@ -10,23 +11,24 @@ import (
 // environment preimages. No historical generation is rewritten for execution.
 // Shape validation is not policy approval or fresh prepared-session authority.
 type TransitionResumeCommand struct {
-	Version              int                              `json:"version"`
-	PreparationID        string                           `json:"preparation_id"`
-	ProfileSHA256        string                           `json:"profile_sha256"`
-	MachineCommandSHA256 string                           `json:"machine_command_sha256,omitempty"`
-	Manifest             checkpoint.Manifest              `json:"manifest"`
-	ManifestSHA256       string                           `json:"manifest_sha256"`
-	Identity             checkpoint.ResumeIdentity        `json:"identity"`
-	PriorOwnership       checkpoint.Ownership             `json:"prior_ownership"`
-	Proof                checkpoint.ResumeTransitionProof `json:"proof"`
-	Policy               CheckpointTransitionPolicy       `json:"policy"`
-	Evidence             CheckpointTransitionEvidence     `json:"evidence"`
-	CurrentCompatibility checkpoint.Compatibility         `json:"current_compatibility"`
-	IssuedAt             time.Time                        `json:"issued_at"`
+	TargetArtifactPolicyID string                           `json:"target_artifact_policy_id"`
+	Version                int                              `json:"version"`
+	PreparationID          string                           `json:"preparation_id"`
+	ProfileSHA256          string                           `json:"profile_sha256"`
+	MachineCommandSHA256   string                           `json:"machine_command_sha256,omitempty"`
+	Manifest               checkpoint.Manifest              `json:"manifest"`
+	ManifestSHA256         string                           `json:"manifest_sha256"`
+	Identity               checkpoint.ResumeIdentity        `json:"identity"`
+	PriorOwnership         checkpoint.Ownership             `json:"prior_ownership"`
+	Proof                  checkpoint.ResumeTransitionProof `json:"proof"`
+	Policy                 CheckpointTransitionPolicy       `json:"policy"`
+	Evidence               CheckpointTransitionEvidence     `json:"evidence"`
+	CurrentCompatibility   checkpoint.Compatibility         `json:"current_compatibility"`
+	IssuedAt               time.Time                        `json:"issued_at"`
 }
 
 func (c TransitionResumeCommand) Valid() bool {
-	if c.Version != 1 || !operationPattern.MatchString(c.PreparationID) || !digestPattern.MatchString(c.ProfileSHA256) || c.ProfileSHA256 != c.Manifest.Source.ProfileSHA256 || (c.MachineCommandSHA256 != "" && !digestPattern.MatchString(c.MachineCommandSHA256)) || c.Identity.CommandSHA256 != "" || !c.Manifest.Valid() || c.ManifestSHA256 != c.Manifest.SHA256() || !checkpointTime(c.IssuedAt) || !c.Policy.ValidAt(c.IssuedAt) || c.IssuedAt.Before(c.Manifest.CreatedAt) || ValidateCheckpointTransitionDiff(c.Policy, c.Evidence) != nil {
+	if c.Version != 1 || len(c.TargetArtifactPolicyID) == 0 || len(c.TargetArtifactPolicyID) > 128 || strings.ContainsRune(c.TargetArtifactPolicyID, 0) || !operationPattern.MatchString(c.PreparationID) || !digestPattern.MatchString(c.ProfileSHA256) || c.ProfileSHA256 != c.Manifest.Source.ProfileSHA256 || (c.MachineCommandSHA256 != "" && !digestPattern.MatchString(c.MachineCommandSHA256)) || c.Identity.CommandSHA256 != "" || !c.Manifest.Valid() || c.ManifestSHA256 != c.Manifest.SHA256() || !checkpointTime(c.IssuedAt) || !c.Policy.ValidAt(c.IssuedAt) || c.IssuedAt.Before(c.Manifest.CreatedAt) || ValidateCheckpointTransitionDiff(c.Policy, c.Evidence) != nil {
 		return false
 	}
 	identity := c.Identity
