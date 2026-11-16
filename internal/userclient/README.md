@@ -98,3 +98,28 @@ returning cached success. Capacity/quota retries explicitly reapply desired
 values. Enrollment tokens are written only to a new protected raw ticket file;
 metadata-only issuance replay cannot reconstruct a lost token. These operator
 semantics are separate from the project mutation response cache described above.
+
+### Claimed resume retirement
+
+`vmctl user checkpoint-resume-retire` is a dedicated administrator recovery
+command. It requires current project write membership as well as platform
+administrator authority. Supply `--origin`, `--project`, `--machine`, a stable
+`--request`, and `--input-file /absolute/path/retirement-constraints.json`.
+The input is a non-secret JSON object with exactly `expected_ownership`,
+`historical_helper_sha256`, and `historical_provenance_sha256`. Obtain the exact
+ownership and reviewed provenance through the recovery procedure; a user-created
+assertion is not evidence that a resume never launched.
+
+The file must be owned by the current user, regular, single-linked, no larger
+than 64 KiB, and not writable by other users. Symlinks, directories, generic
+request bodies, and stdin specifications are refused. No credentials belong in
+this file. Existing session/CA/state-directory options apply.
+
+The private client state records the canonical typed request and its generated
+idempotency key before sending. Reuse the same request name and exact constraints
+after an interrupted response. Changed inputs or target cannot reuse that name.
+Every invocation contacts the server, including after success, so cached local
+state cannot bypass administrator revocation. A response acknowledges retirement
+admission or replay; it does not establish host completion, storage disposal, or
+a successful warm retry. Preserve the private state and inspect the returned
+checkpoint operation. The separate `resume` action remains explicit.
