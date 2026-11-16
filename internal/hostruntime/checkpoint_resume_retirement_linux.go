@@ -274,14 +274,14 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	} else {
 		s.plan = resumeRetirementPlan{Version: 1, Command: q.Command, Objects: objects, RetainedDiskMiB: (s.tree.bytes + (1 << 20) - 1) >> 20}
 	}
-	if s.plan.RetainedDiskMiB < 0 || s.plan.RetainedDiskMiB > q.Command.Resume.Manifest.Resources.MemoryMiB+q.Command.Resume.Manifest.Resources.DiskMiB+64 {
+	if !checkpointPrelaunchBounded(s.plan) || s.plan.RetainedDiskMiB < 0 || s.plan.RetainedDiskMiB > q.Command.Resume.Manifest.Resources.MemoryMiB+q.Command.Resume.Manifest.Resources.DiskMiB+64 {
 		return z, ErrRecoveryRequired
 	}
 	stage = "prior_receipt"
 	receiptRaw, re := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".resume-retired.json"), true)
 	if re == nil {
 		var r CheckpointResumeRetirementResult
-		if decode(receiptRaw, &r) != nil || !r.ValidFor(q.Command) || r.QuarantineSHA256 != snapshotHash(s.plan) {
+		if decode(receiptRaw, &r) != nil || !r.ValidFor(q.Command) || r.QuarantineSHA256 != snapshotHash(s.plan) || r.RetainedDiskMiB != s.plan.RetainedDiskMiB {
 			return z, ErrRecoveryRequired
 		}
 		s.existing = &r
@@ -401,14 +401,15 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 		return z, err
 	}
 	id := e.Command.Resume.Identity.OperationID
-	dir := filepath.Join(s.manager.p.Workspace, "persistent-checkpoints")
-	if _, err := checkpointDirectory(s.manager.p.Workspace, "checkpoint-resume-retirements"); err != nil {
-		return z, err
+	dir := "persistent-checkpoints"
+	for _, name := range []string{"checkpoint-resume-retirements", "checkpoint-resume-quarantine"} {
+		fd, err := retirementEnsureDirectory(s.root, name)
+		if err != nil {
+			return z, err
+		}
+		unix.Close(fd)
 	}
-	if _, err := checkpointDirectory(s.manager.p.Workspace, "checkpoint-resume-quarantine"); err != nil {
-		return z, err
-	}
-	if err := retirementWriteExact(dir, id+".resume-retirement-intent.json", e.Command); err != nil {
+	if err := retirementWriteExact(s.root, dir, id+".resume-retirement-intent.json", e.Command); err != nil {
 		return z, err
 	}
 	if hook != nil {
@@ -423,7 +424,7 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 			return z, err
 		}
 	}
-	if err := retirementWriteExact(filepath.Join(s.manager.p.Workspace, "checkpoint-resume-retirements"), id+".json", s.plan); err != nil {
+	if err := retirementWriteExact(s.root, "checkpoint-resume-retirements", id+".json", s.plan); err != nil {
 		return z, err
 	}
 	if hook != nil {
@@ -440,6 +441,15 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 			return z, err
 		}
 		if unix.Fsync(s.sourceParent) != nil || unix.Fsync(s.quarantineParent) != nil {
+			return z, ErrRecoveryRequired
+		}
+	}
+	if len(s.tree.objects) > 0 {
+		var destination, held unix.Stat_t
+		if unix.Fstatat(s.quarantineParent, id, &destination, unix.AT_SYMLINK_NOFOLLOW) != nil || unix.Fstat(s.tree.root, &held) != nil || destination.Dev != held.Dev || destination.Ino != held.Ino {
+			return z, ErrRecoveryRequired
+		}
+		if s.sourceParent >= 0 && unix.Fstatat(s.sourceParent, id, &destination, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 			return z, ErrRecoveryRequired
 		}
 	}
@@ -464,7 +474,7 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 		if !z.ValidFor(e.Command) || ctx.Err() != nil {
 			return CheckpointResumeRetirementResult{}, ErrRecoveryRequired
 		}
-		if err := retirementWriteExact(dir, id+".resume-retired.json", z); err != nil {
+		if err := retirementWriteExact(s.root, dir, id+".resume-retired.json", z); err != nil {
 			return CheckpointResumeRetirementResult{}, err
 		}
 	}
@@ -483,9 +493,24 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 	}
 	return z, nil
 }
-func retirementWriteExact(dir, name string, v any) error {
-	raw, e := readJournalMode(filepath.Join(dir, name), true)
+func retirementWriteExact(root int, dir, name string, v any) error {
+	dst, e := deleteOpen(root, dir)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(dst)
+	fd, e := unix.Openat(dst, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e == nil {
+		f := os.NewFile(uintptr(fd), name)
+		defer f.Close()
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != 0 || st.Nlink != 1 || st.Size > CheckpointPrelaunchMaxBytes {
+			return ErrRecoveryRequired
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, CheckpointPrelaunchMaxBytes+1))
+		if err != nil {
+			return err
+		}
 		expected, err := json.Marshal(v)
 		var compact bytes.Buffer
 		if err != nil || json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), expected) {
@@ -493,10 +518,32 @@ func retirementWriteExact(dir, name string, v any) error {
 		}
 		return nil
 	}
-	if !os.IsNotExist(e) {
+	if e != unix.ENOENT {
 		return e
 	}
-	return retirementAtomicPublish(dir, name, v)
+	return retirementAtomicPublish(root, dst, name, v)
+}
+func retirementEnsureDirectory(root int, name string) (int, error) {
+	if name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" {
+		return -1, ErrInvalid
+	}
+	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {
+		return -1, e
+	}
+	fd, e := deleteOpen(root, name)
+	if e != nil {
+		return -1, e
+	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&07777 != 0700 || st.Uid != 0 {
+		unix.Close(fd)
+		return -1, ErrRecoveryRequired
+	}
+	if e = unix.Fsync(root); e != nil {
+		unix.Close(fd)
+		return -1, e
+	}
+	return fd, nil
 }
 func (f *PersistentFleet) LookupCheckpointResumeRetirement(ctx context.Context, c CheckpointResumeRetirementCommand) (CheckpointResumeRetirementResult, bool, error) {
 	var z CheckpointResumeRetirementResult
@@ -585,28 +632,15 @@ func (s *checkpointResumeRetirementSession) revalidateNames() error {
 // Unpublished staging contains only command/proof metadata and is not authority.
 // Under the exclusive workspace lock, an interrupted staging write can be
 // rewritten; only a synced no-replace publication becomes durable authority.
-func retirementAtomicPublish(dir, name string, v any) error {
+func retirementAtomicPublish(root, dst int, name string, v any) error {
 	if filepath.Base(name) != name {
 		return ErrInvalid
 	}
-	parent := filepath.Dir(dir)
-	staging := filepath.Join(parent, "checkpoint-resume-retirements")
-	if err := trusted(dir, true); err != nil {
-		return err
-	}
-	if err := trusted(staging, true); err != nil {
-		return err
-	}
-	src, e := unix.Open(staging, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	src, e := deleteOpen(root, "checkpoint-resume-retirements")
 	if e != nil {
 		return e
 	}
 	defer unix.Close(src)
-	dst, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return e
-	}
-	defer unix.Close(dst)
 	temp := ".publish-" + name + ".tmp"
 	fd, e := unix.Openat(src, temp, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
 	if e != nil {

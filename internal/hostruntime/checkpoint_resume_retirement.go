@@ -98,7 +98,7 @@ type CheckpointResumeRetirementResult struct {
 }
 
 func (r CheckpointResumeRetirementResult) ValidFor(c CheckpointResumeRetirementCommand) bool {
-	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.FenceSHA256 == c.FenceSHA256() && r.Preparation.ValidFor(c) && digestPattern.MatchString(r.QuarantineSHA256) && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= c.Resume.Manifest.Resources.MemoryMiB+c.Resume.Manifest.Resources.DiskMiB+64 && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
+	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.FenceSHA256 == c.FenceSHA256() && r.Preparation.ValidFor(c) && digestPattern.MatchString(r.QuarantineSHA256) && r.QuarantineSHA256 == r.Preparation.InventorySHA256 && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= c.Resume.Manifest.Resources.MemoryMiB+c.Resume.Manifest.Resources.DiskMiB+64 && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
 }
 func (r CheckpointResumeRetirementResult) SHA256() string {
 	if !r.ValidFor(r.Command) {
