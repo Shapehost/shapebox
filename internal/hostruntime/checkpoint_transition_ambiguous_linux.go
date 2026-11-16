@@ -99,9 +99,11 @@ func transitionOwnedProcessesAbsent(ctx context.Context, procRoot string, uid ui
 	}
 	type process struct {
 		PID  int
+		TID  int
 		UIDs [4]uint32
 	}
 	observed := []process{}
+	total := 0
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
 			return "", err
@@ -110,43 +112,70 @@ func transitionOwnedProcessesAbsent(ctx context.Context, procRoot string, uid ui
 		if e != nil || pid < 1 {
 			continue
 		}
-		file, e := os.Open(filepath.Join(procRoot, entry.Name(), "status"))
+
+		tasks, e := recoveryReadDir(filepath.Join(procRoot, entry.Name(), "task"), 4096)
 		if os.IsNotExist(e) {
 			continue
 		}
 		if e != nil {
+			return "", e
+		}
+		total += len(tasks)
+		if total > 65536 {
 			return "", ErrRecoveryRequired
 		}
-		raw, e := io.ReadAll(io.LimitReader(file, 65537))
-		file.Close()
-		if e != nil || len(raw) > 65536 {
-			return "", ErrRecoveryRequired
-		}
-		found := false
-		record := process{PID: pid}
-		for _, line := range strings.Split(string(raw), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 0 || fields[0] != "Uid:" {
-				continue
+		for _, task := range tasks {
+			if err = ctx.Err(); err != nil {
+				return "", err
 			}
-			if found || len(fields) != 5 {
+			tid, e := strconv.Atoi(task.Name())
+			if e != nil || tid < 1 {
 				return "", ErrRecoveryRequired
 			}
-			found = true
-			for i := 0; i < 4; i++ {
-				value, e := strconv.ParseUint(fields[i+1], 10, 32)
-				if e != nil || uint32(value) == uid {
+			file, e := os.Open(filepath.Join(procRoot, entry.Name(), "task", task.Name(), "status"))
+
+			if os.IsNotExist(e) {
+				continue
+			}
+			if e != nil {
+				return "", ErrRecoveryRequired
+			}
+			raw, e := io.ReadAll(io.LimitReader(file, 65537))
+			file.Close()
+			if e != nil || len(raw) > 65536 {
+				return "", ErrRecoveryRequired
+			}
+			found := false
+			record := process{PID: pid, TID: tid}
+			for _, line := range strings.Split(string(raw), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) == 0 || fields[0] != "Uid:" {
+					continue
+				}
+				if found || len(fields) != 5 {
 					return "", ErrRecoveryRequired
 				}
-				record.UIDs[i] = uint32(value)
+				found = true
+				for i := 0; i < 4; i++ {
+					value, e := strconv.ParseUint(fields[i+1], 10, 32)
+					if e != nil || uint32(value) == uid {
+						return "", ErrRecoveryRequired
+					}
+					record.UIDs[i] = uint32(value)
+				}
 			}
+			if !found {
+				return "", ErrRecoveryRequired
+			}
+			observed = append(observed, record)
 		}
-		if !found {
-			return "", ErrRecoveryRequired
-		}
-		observed = append(observed, record)
 	}
-	sort.Slice(observed, func(i, j int) bool { return observed[i].PID < observed[j].PID })
+	sort.Slice(observed, func(i, j int) bool {
+		if observed[i].PID != observed[j].PID {
+			return observed[i].PID < observed[j].PID
+		}
+		return observed[i].TID < observed[j].TID
+	})
 	return snapshotHash(observed), nil
 }
 

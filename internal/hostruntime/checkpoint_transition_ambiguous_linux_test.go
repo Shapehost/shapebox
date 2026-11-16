@@ -10,7 +10,7 @@ import (
 )
 
 func TestTransitionAmbiguousOwnedProcessInventory(t *testing.T) {
-	for _, kind := range []string{"absent", "real", "effective", "saved", "filesystem", "malformed", "duplicate", "oversized", "cancel"} {
+	for _, kind := range []string{"absent", "real", "effective", "saved", "filesystem", "thread", "malformed", "duplicate", "oversized", "cancel"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "123")
@@ -36,6 +36,23 @@ func TestTransitionAmbiguousOwnedProcessInventory(t *testing.T) {
 			}
 			if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0600); err != nil {
 				t.Fatal(err)
+			}
+
+			task := filepath.Join(dir, "task", "123")
+			if err := os.MkdirAll(task, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(task, "status"), []byte(status), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "thread" {
+				other := filepath.Join(dir, "task", "124")
+				if err := os.Mkdir(other, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(other, "status"), []byte("Uid: 0 61001 0 0\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
