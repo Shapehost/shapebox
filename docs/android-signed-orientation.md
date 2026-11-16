@@ -22,7 +22,7 @@ Each RFB connection retains immutable geometry and display epoch. A watcher canc
 
 ## Validation and remaining gates
 
-Local native tests passed for `androidorientation`, `androiddisplay`, `androidops`, `androidruntime`, `guestdesktop`, `guestdesktopbridge`, `guestexec`, `guestprotocol`, `hostruntime`, `httpapi` and `machines`. Linux-only assertions are not credited by native macOS execution. The two browser-controller suites passed 25 tests:
+Local native tests passed for `androidorientation`, `androiddisplay`, `androidops`, `androidruntime`, `guestdesktop`, `guestdesktopbridge`, `guestexec`, `guestprotocol`, `hostruntime`, `httpapi` and `machines`. Linux-only assertions are not credited by native macOS execution. The two browser-controller suites passed 27 tests after the UI recovery correction:
 
 ```sh
 node --test internal/httpapi/android_ui_test.mjs internal/httpapi/desktop_ui_test.mjs
@@ -54,3 +54,7 @@ At `3a4347a`, actual PostgreSQL execution with the integration build tag passed 
 | `pg-3a4347a.log` | `8b226ab4df5a80050c8582920dc5635d4c781c5ba69c974213132d76179dd49f` |
 
 These receipts establish the selected code paths with fixtures. They do not establish Android WM behavior, installed image startup, real IME delivery, live browser rotation or fork/restore acceptance. Final source review remains a separate gate.
+
+## UI review correction
+
+A failed pre-rotation session close now remains distinguishable from a submitted/pending rotation. An explicit successful Close access clears only the former block and allows reconnection with the original geometry; it does not imply a rotation occurred. Closing access does not clear a genuine uncertain rotation fence. Concurrent orientation selection is disabled/rejected while closure is pending, and manual selection cannot clear pending rotation. Two additional browser regressions cover failed DELETE → explicit successful close → reconnect, and concurrent selection/pending rotation recovery. Native Go source and its revision-specific Linux/PG receipts are unchanged.

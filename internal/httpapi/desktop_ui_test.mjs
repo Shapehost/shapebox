@@ -77,3 +77,21 @@ test('rotation clears pending export and creates a new signed landscape session'
 test('unconfirmed prior-session closure blocks rotation handoff',async()=>{
  const h=harness(async(path,method)=>{if(method==='DELETE')throw Error('lost');return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}}});await h.ui.connect();await assert.rejects(h.ui.orientationChange({orientation:'landscape',ready:false}),/closure/);assert.equal(h.ui.rotationBlocked,true);assert.equal(h.ui.frame,null);assert.equal(h.ui.id,'d');
 });
+test('explicit close recovers failed pre-rotation closure without claiming rotation',async()=>{
+ let fail=true;const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});if(method==='DELETE'&&fail)throw Error('lost');return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}}});
+ await h.ui.connect();await assert.rejects(h.ui.orientationChange({orientation:'landscape',ready:false}),/closure/);
+ assert.equal(h.ui.rotationPending,false);assert.equal(h.ui.orientation,'portrait');fail=false;await h.ui.close();
+ assert.equal(h.ui.rotationBlocked,false);assert.equal(h.element('desktop-connect').disabled,false);await h.ui.connect();assert.equal(calls.filter(c=>c.path.endsWith('/desktops')).length,2);assert.equal(calls.filter(c=>c.path.endsWith('/desktops'))[1].body.orientation,undefined);
+});
+test('concurrent orientation selection cannot overtake a pending close or rotation',async()=>{
+ let finish;let deletes=0;const h=harness(async(path,method)=>{if(method==='DELETE'){deletes++;return new Promise(r=>finish=r)}return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}}});
+ await h.ui.connect();const changing=h.ui.orientationChange({orientation:'landscape',ready:false});
+ assert.equal(h.element('desktop-orientation').disabled,true);
+ await assert.rejects(h.ui.orientationChange({orientation:'portrait',ready:true},{selection:true}),/Resolve/);
+ assert.equal(deletes,1);finish({});await changing;
+ assert.equal(h.ui.rotationPending,true);await assert.rejects(h.ui.orientationChange({orientation:'portrait',ready:true},{selection:true}),/Resolve/);
+ assert.equal(h.ui.rotationBlocked,true);assert.equal(h.ui.orientation,'landscape');
+ // Explicit closure must not erase a genuine uncertain rotation fence.
+ h.ui.id='still-owned';let closed;h.ui.api=async()=>{closed=true;return {}};await h.ui.close();assert.equal(closed,true);assert.equal(h.ui.rotationBlocked,true);
+ await h.ui.orientationChange({orientation:'landscape',ready:true});assert.equal(h.ui.rotationBlocked,false);assert.equal(h.element('desktop-connect').disabled,false);
+});
