@@ -14,15 +14,18 @@ CREATE TABLE checkpoint_transition_attempts (
 CREATE TABLE checkpoint_transition_lifecycle (
  operation_id text PRIMARY KEY REFERENCES operations(id),
  resume_operation_id text NOT NULL REFERENCES checkpoint_transition_attempts(operation_id),
- kind text NOT NULL CHECK(kind IN ('dead_exit','never_launched','ambiguous','disposal','ambiguous_disposal','collection','cleanup')),
+ kind text NOT NULL CHECK(kind IN ('dead_exit','never_launched','ambiguous','disposal','ambiguous_disposal','predecessor_disposal','collection','cleanup')),
+ retired_resume_operation_id text REFERENCES checkpoint_resume_attempts(operation_id),
  issuer_id text NOT NULL REFERENCES auth_users(id),
  command jsonb NOT NULL CHECK(jsonb_typeof(command)='object' AND octet_length(command::text)<=1048576),
  preparation_request jsonb CHECK(jsonb_typeof(preparation_request)='object' AND octet_length(preparation_request::text)<=1048576),
  result jsonb CHECK(jsonb_typeof(result)='object' AND octet_length(result::text)<=1048576),
  completed_at timestamptz,
- UNIQUE(resume_operation_id,kind),
+ CHECK((kind='predecessor_disposal')=(retired_resume_operation_id IS NOT NULL)),
  CHECK((result IS NULL)=(completed_at IS NULL))
 );
+CREATE UNIQUE INDEX checkpoint_transition_lifecycle_once ON checkpoint_transition_lifecycle(resume_operation_id,kind) WHERE retired_resume_operation_id IS NULL;
+CREATE UNIQUE INDEX checkpoint_transition_predecessor_once ON checkpoint_transition_lifecycle(retired_resume_operation_id) WHERE retired_resume_operation_id IS NOT NULL;
 CREATE FUNCTION preserve_checkpoint_transition_execution() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'transition history is retained' USING ERRCODE='23514'; END IF;

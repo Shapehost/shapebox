@@ -185,12 +185,8 @@ func transitionPreparationFresh(ctx context.Context, tx *sql.Tx, r TransitionPre
 	if e = checkpointCollectionPending(ctx, tx, machine); e != nil {
 		return e
 	}
-	var pending bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_resume_disposals WHERE checkpoint_id=$1 AND completed_at IS NULL)`, cp.ID).Scan(&pending); e != nil {
+	if e = transitionPendingPredecessorDisposals(ctx, tx, cp); e != nil {
 		return e
-	}
-	if pending {
-		return ErrConflict
 	}
 	return transitionQualificationsFresh(ctx, tx, r, pool)
 }

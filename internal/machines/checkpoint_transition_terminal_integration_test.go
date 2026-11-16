@@ -15,25 +15,25 @@ import (
 	"time"
 )
 
-func terminalTransitionFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, TransitionOperation) {
+func terminalTransitionFixture(t *testing.T, previousLegacyDisposal ...bool) (*Store, *sql.DB, context.Context, *x509.Certificate, TransitionOperation) {
 	t.Helper()
-	s, db, ctx, cert, old, p, ev, artifact := transitionPreparationFixture(t)
+	s, db, ctx, cert, old, p, ev, artifact := transitionPreparationFixture(t, previousLegacyDisposal...)
 	if err := s.ApproveCheckpointTransitionPolicy(ctx, "admin", "lab", "policy", p); err != nil {
-		t.Fatal(err)
+		t.Fatal("transition policy", err)
 	}
 	prep, _, err := s.PrepareCheckpointTransition(ctx, "admin", execProject, old.MachineID, "prep", p.PolicyID, artifact, ev)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("transition preparation", err)
 	}
 	if _, err = s.AcceptCheckpointTransitionPreparation(ctx, cert, prep.ID, ev.SHA256()); err != nil {
-		t.Fatal(err)
+		t.Fatal("transition preparation acceptance", err)
 	}
 	if _, err = db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id=$3`, ev.TargetNodeGenerationSHA256, old.Template.EffectiveRuntimeProfile().SHA256(), old.NodeID); err != nil {
-		t.Fatal(err)
+		t.Fatal("transition capabilities", err)
 	}
 	admitted, _, err := admitTransitionTest(ctx, s, db, old.MachineID, "admit", prep.ID)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("transition admission", err)
 	}
 	return s, db, ctx, cert, admitted
 }

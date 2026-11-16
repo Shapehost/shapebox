@@ -321,4 +321,4 @@ func apply(ctx context.Context, db *sql.DB, plan []migration) error {
 	return tx.Commit()
 }
 
-const SHA256 = "95aaa45fb0665bea809696c7ef8bfbd7d3ea309f33c1e88c7503fb195a6a1f42"
+const SHA256 = "13f96d3e83c71a88d6bb68d453681df86b0ce85f9d80fb4717268db80700a66b"
