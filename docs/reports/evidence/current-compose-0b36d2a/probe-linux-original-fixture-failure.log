@@ -1,0 +1,101 @@
+=== RUN   TestCheckpointRecoveryProbeLockNeverCreatesOrAdopts
+--- PASS: TestCheckpointRecoveryProbeLockNeverCreatesOrAdopts (0.00s)
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact/receipt
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact/expired
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact/live
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact/cancel
+=== RUN   TestCheckpointRecoveryProbeReadOnlyAndExact/shutdown
+--- PASS: TestCheckpointRecoveryProbeReadOnlyAndExact (0.15s)
+    --- PASS: TestCheckpointRecoveryProbeReadOnlyAndExact/receipt (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeReadOnlyAndExact/expired (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeReadOnlyAndExact/live (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeReadOnlyAndExact/cancel (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeReadOnlyAndExact/shutdown (0.00s)
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/challenge
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/missing_machine_command
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/foreign_runtime
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/future_completion
+=== RUN   TestCheckpointRecoveryProbeIdentityAndWindow/oversized
+--- PASS: TestCheckpointRecoveryProbeIdentityAndWindow (0.01s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/challenge (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/missing_machine_command (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/foreign_runtime (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/future_completion (0.00s)
+    --- PASS: TestCheckpointRecoveryProbeIdentityAndWindow/oversized (0.00s)
+=== RUN   TestTransitionProbeRejectsLiveAndReusedPID
+    checkpoint_transition_probe_linux_test.go:14: smoke recovery required
+--- FAIL: TestTransitionProbeRejectsLiveAndReusedPID (0.00s)
+=== RUN   TestTransitionProbeExactReadOnlyObservation
+    checkpoint_transition_probe_test.go:47: invalid smoke request
+--- FAIL: TestTransitionProbeExactReadOnlyObservation (0.00s)
+=== RUN   TestTransitionProbeRefusesUncertainRuntime
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/live-or-reused-pid
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/missing-cgroup
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/old-boot
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/start-ticks
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/expired
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/cancel
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/shutdown
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/changed-owner
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/prepared-profile
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+=== RUN   TestTransitionProbeRefusesUncertainRuntime/unlaunched
+    checkpoint_transition_probe_test.go:83: invalid smoke request
+--- FAIL: TestTransitionProbeRefusesUncertainRuntime (0.02s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/live-or-reused-pid (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/missing-cgroup (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/old-boot (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/start-ticks (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/expired (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/cancel (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/shutdown (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/changed-owner (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/prepared-profile (0.00s)
+    --- FAIL: TestTransitionProbeRefusesUncertainRuntime/unlaunched (0.00s)
+=== RUN   TestTransitionProbeRechecksOwnerAfterSlowVerification
+    checkpoint_transition_probe_test.go:131: invalid smoke request
+--- FAIL: TestTransitionProbeRechecksOwnerAfterSlowVerification (0.00s)
+=== RUN   TestTransitionProbeBoundsSlowInspectorByExpiry
+    checkpoint_transition_probe_test.go:147: invalid smoke request
+--- FAIL: TestTransitionProbeBoundsSlowInspectorByExpiry (0.00s)
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt/claimed
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt/running
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt/exited
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt/quarantined
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt/retired
+=== RUN   TestTransitionProjectionRetainsTypedHistoryAndAllDebt/collected
+--- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt (0.09s)
+    --- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt/claimed (0.01s)
+    --- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt/running (0.01s)
+    --- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt/exited (0.01s)
+    --- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt/quarantined (0.01s)
+    --- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt/retired (0.01s)
+    --- PASS: TestTransitionProjectionRetainsTypedHistoryAndAllDebt/collected (0.02s)
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory/missing-retirement
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory/changed-proof
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory/changed-source-exit
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory/unknown-schema
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory/retirement-id-collision
+=== RUN   TestTransitionProjectionRejectsMissingOrSubstitutedHistory/canceled
+--- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory (0.02s)
+    --- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory/missing-retirement (0.00s)
+    --- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory/changed-proof (0.00s)
+    --- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory/changed-source-exit (0.00s)
+    --- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory/unknown-schema (0.00s)
+    --- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory/retirement-id-collision (0.00s)
+    --- PASS: TestTransitionProjectionRejectsMissingOrSubstitutedHistory/canceled (0.00s)
+=== RUN   TestTransitionProjectionFleetAccountingConsumesTypedClaim
+--- PASS: TestTransitionProjectionFleetAccountingConsumesTypedClaim (0.01s)
+FAIL

@@ -69,3 +69,14 @@ nonzero service identities before deriving profile, suspend and manifest hashes;
 production validation is unchanged. The original failure log is retained under
 `tools/review-pr233-7b83d5a/linux-probe.txt` in protected local tooling. Linux
 positive/deadline execution must pass on the corrected revision before merge.
+
+
+Subsequent corrected Linux review at `f4b32bb7f85c1f9c8ee801445a6afb0c988ae655`
+passed all eleven selected top-level tests without skips, including positive
+manager observation and deadline cancellation. The test container used UID 0,
+`--init`, and private `HOME`/`TMPDIR=/run`; no network and a readonly root. Positive
+manager cases inject the resource verifier; only the live/reused-PID refusal uses
+actual process observation. This is not an installed positive cgroup/backing-file
+death proof. Initial zero-UID, PID1 and public-temp fixture failures were preserved.
+[Passed and failed Linux logs](reports/current-compose-0b36d2a-2026-11-16.md#separate-probe-test-evidence)
+supersede the pending-before-merge observation above.

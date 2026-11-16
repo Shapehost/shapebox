@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "project": "ac-accept-829014ad6e3e202c",
+  "accepted": true,
+  "scope": "native development Compose API and restart persistence",
+  "stage": "complete",
+  "destroy_on_success": true,
+  "browser_verified": false,
+  "runtime_node_verified": false,
+  "architecture": "arm64",
+  "declared_image_revision": "0b36d2a9a249236648ac29d365eeed0a82ae3263",
+  "control_plane_image": "sha256:21abc755cba49a3b5dfa0f4c19712009ee681988988129fc19a27287b0e6cd13",
+  "postgres_image": "sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36",
+  "compose_sha256": "a47b19114d8c9fba3b8f3e7ae46e15375d616cb8755b59d75121eae3db105ba6",
+  "executables": {
+    "control-plane": {
+      "sha256": "2104dc02df79a0ef85877084af17eb333285f43d5316cf966fd2aec88bebd114",
+      "architecture": "arm64"
+    },
+    "vmctl": {
+      "sha256": "38eeaf8297acf69d769b3c3843b5f8320e6cb6f9c0f7d91b736adafb1c49b61e",
+      "architecture": "arm64"
+    },
+    "dev-compose-init": {
+      "sha256": "0ccdd0b0269bbf8c4b59ada47f4757516e7e9eff257f1cb91dcc2667380db73f",
+      "architecture": "arm64"
+    }
+  },
+  "initializer_replay_refused": true,
+  "bootstrap_login_project_passed": true,
+  "session_project_restart_passed": true,
+  "existing_running_containers_preserved": true,
+  "concurrent_added_containers": [],
+  "volumes_retained": false
+}
