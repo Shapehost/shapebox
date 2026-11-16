@@ -108,7 +108,17 @@ class SingleAndroidAPIContracts(unittest.TestCase):
             with self.assertRaises(ValueError):a.provision_test_identities(lambda *args:(code,{}),'c'*32)
 
     def receipt(self):
-        return dict(receipt_id='token',project_id='project',machine_id='machine',checks={k:True for k in a.BROWSER_CHECKS},operation_ids={k:n*32 for k,n in zip(('describe','install','list','launch'),'1234')},transfer_id='5'*32,package='com.agentscloud.counter',installed_sha256='a'*64,binding=dict(version=2,guest_boot_id='11111111-1111-1111-1111-111111111111',agent_epoch='b'*32,profile_sha256=hashlib.sha256(canonical(PROFILE)).hexdigest(),container_id='c'*64,container_epoch='d'*64),screenshot=dict(width=720,height=1280,sha256='e'*64))
+        value=dict(receipt_id='token',project_id='project',machine_id='machine',checks={k:True for k in a.BROWSER_CHECKS},operation_ids={k:n*32 for k,n in zip(('describe','install','list','launch'),'1234')},transfer_id='5'*32,package='com.agentscloud.counter',installed_sha256='a'*64,binding=dict(version=2,guest_boot_id='11111111-1111-1111-1111-111111111111',agent_epoch='b'*32,profile_sha256=hashlib.sha256(canonical(PROFILE)).hexdigest(),container_id='c'*64,container_epoch='d'*64),screenshot=dict(width=720,height=1280,sha256='e'*64))
+        value['version']=2
+        ids={name:format(i+1,'032x') for i,name in enumerate(a.BROWSER_OPERATIONS)};value['operation_ids']=ids
+        initial='1'*32
+        value['product_proofs']=dict(
+            results={name:dict(operation_id=ids[name],action='orientation' if name.startswith('orientation_') else 'list' if name=='list_after_uninstall' else name,status='completed',exit_code=0,timed_out=False,canceled=False,truncated=False,binding=dict(value['binding'])) for name in a.BROWSER_OPERATIONS[4:]},
+            logcat=dict(bytes=32,sha256='f'*64,truncated=False),
+            text=dict(helper_sha256=a.TEXT_IME_SHA,focused_package='com.example.focusprobe',submitted_sha256=hashlib.sha256(a.TEXT_PROBE.encode()).hexdigest(),observed_sha256=hashlib.sha256(a.TEXT_PROBE.encode()).hexdigest(),display_epoch=initial,replay_operation_id=ids['text'],observed_occurrences=1),
+            orientation=dict(initial_epoch=initial,landscape=dict(epoch='2'*32,ready=True,width=1280,height=720,sha256='a'*64,desktop_session_id='a'*32),portrait=dict(epoch='3'*32,ready=True,width=720,height=1280,sha256='b'*64,desktop_session_id='b'*32)),
+            uninstall=dict(package=value['package'],absent=True,list_operation_id=ids['list_after_uninstall']))
+        return value
     def test_browser_receipt_needs_all_proofs_and_exact_identity(self):
         kwargs=dict(token='token',project='project',machine='machine',apk_sha256='a'*64);a.validate_browser_receipt(self.receipt(),**kwargs)
         for field in ('receipt_id','project_id','machine_id','installed_sha256'):
@@ -117,8 +127,43 @@ class SingleAndroidAPIContracts(unittest.TestCase):
         for check in a.BROWSER_CHECKS:
             bad=self.receipt();bad['checks'][check]=False
             with self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
-        for category,key,value in [('binding','container_epoch',''),('binding','version',1),('binding','profile_sha256','f'*64),('screenshot','width',1280),('operation_ids','install','1'*32)]:
+        for category,key,value in [('binding','container_epoch',''),('binding','version',1),('binding','profile_sha256','f'*64),('screenshot','width',1280),('operation_ids','install',format(1,'032x'))]:
             bad=self.receipt();bad[category][key]=value
             with self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
+
+    def test_expanded_receipt_refuses_each_omitted_gate_and_legacy(self):
+        kwargs=dict(token='token',project='project',machine='machine',apk_sha256='a'*64)
+        for group in ('checks','operation_ids','product_proofs'):
+            for key in self.receipt()[group]:
+                bad=self.receipt();del bad[group][key]
+                with self.subTest(group=group,key=key),self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
+        for key in ('version','product_proofs'):
+            bad=self.receipt();del bad[key]
+            with self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
+        for version in (1,True,'2'):
+            bad=self.receipt();bad['version']=version
+            with self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
+        for name in a.BROWSER_OPERATIONS[4:]:
+            for change in ('pending','foreign_binding','foreign_operation','failed','canceled','timed_out','truncated'):
+                bad=self.receipt();r=bad['product_proofs']['results'][name]
+                if change=='pending':r['status']='pending'
+                elif change=='foreign_binding':r['binding']['container_epoch']='f'*64
+                elif change=='foreign_operation':r['operation_id']='f'*32
+                elif change=='failed':r['exit_code']=1
+                else:r[change]=True
+                with self.subTest(name=name,change=change),self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
+    def test_expanded_receipt_rejects_false_text_rotation_log_and_removal_proofs(self):
+        kwargs=dict(token='token',project='project',machine='machine',apk_sha256='a'*64)
+        cases=[(('logcat','truncated'),True),(('logcat','bytes'),1025),(('logcat','bytes'),True),(('text','helper_sha256'),'0'*64),
+            (('text','observed_sha256'),'0'*64),(('text','observed_occurrences'),2),(('text','replay_operation_id'),'f'*32),
+            (('text','display_epoch'),'f'*32),(('orientation','landscape','epoch'),'1'*32),
+            (('orientation','landscape','ready'),False),(('orientation','landscape','width'),720),
+            (('orientation','portrait','epoch'),'2'*32),(('orientation','portrait','desktop_session_id'),'a'*32),
+            (('uninstall','absent'),False),(('uninstall','package'),'foreign.app'),(('uninstall','list_operation_id'),'f'*32)]
+        for path,new in cases:
+            bad=self.receipt();target=bad['product_proofs']
+            for key in path[:-1]:target=target[key]
+            target[path[-1]]=new
+            with self.subTest(path=path),self.assertRaises(ValueError):a.validate_browser_receipt(bad,**kwargs)
 
 if __name__=='__main__':unittest.main()
