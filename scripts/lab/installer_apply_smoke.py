@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Disposable real-process TLS enrollment test, only in agents-cloud-m0-01."""
+from lab_identity import require_lab
 import hashlib
 import http.cookiejar
 import json
@@ -26,7 +27,7 @@ def require(value, message):
 
 
 def main():
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
     require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
             dsn.path == '/agents_cloud_test', 'Only isolated disposable database is allowed')

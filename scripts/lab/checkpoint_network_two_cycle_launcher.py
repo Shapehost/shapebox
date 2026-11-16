@@ -1,5 +1,6 @@
 """Explicit two-cycle QGA launcher. Never retries an uncertain guest launch."""
 from checkpoint_network_cycle_count import run_budgets
+from lab_identity import LABS, validate_identity
 import argparse
 import base64
 import hashlib
@@ -52,6 +53,7 @@ def digest(path,bound=128*1024*1024,allow_empty=False):
 manifest=root/'source-sha256.json'
 assert digest(manifest,1048576)==manifest_sha
 inventory=json.loads(manifest.read_text());assert inventory and len(inventory)<=10000
+assert {"scripts/lab/lab_identity.py","scripts/lab/labidentity/identity.go"} <= set(inventory)
 total_inventory=0
 for name,sha in inventory.items():
  p=pathlib.PurePosixPath(name);assert not p.is_absolute() and '..' not in p.parts and len(sha)==64
@@ -94,14 +96,15 @@ print(json.dumps(summary,separators=(',',':')))
 GUEST = 'try:\n' + '\n'.join(' '+line for line in GUEST.splitlines()) + "\nexcept BaseException as error:\n import json,sys\n print(json.dumps({'guest_error_type':type(error).__name__}),file=sys.stderr)\n sys.exit(1)\n"
 
 
-def guest_command(bundle, candidate, config, initrd, manifest_sha, source_commit, cycles=2):
+def guest_command(bundle, candidate, config, initrd, manifest_sha, source_commit, cycles=2, lab_vm="agents-cloud-m0-01", lab_uuid=LABS["agents-cloud-m0-01"]):
     for value in (bundle,candidate,config,initrd):
         if not re.fullmatch(r'/[A-Za-z0-9_./-]+',value) or '..' in Path(value).parts or str(Path(value))!=value:
             raise ValueError('Explicit canonical lab paths required')
     if not re.fullmatch('[0-9a-f]{64}',manifest_sha):raise ValueError('Pinned source manifest digest required')
     if not re.fullmatch('[0-9a-f]{40}',source_commit):raise ValueError('Expected source commit required')
     if type(cycles) is not int or cycles not in (2,100):raise ValueError('Cycles must be 2 or 100')
-    script='set -euo pipefail\ntest "$(hostname)" = agents-cloud-m0-01\nset -a\n. /opt/agents-cloud-lab/secrets/postgres-test.env\nset +a\n'
+    validate_identity(lab_vm,lab_uuid,0)
+    script='set -euo pipefail\ntest "$(id -u)" = 0\ntest "$(hostname)" = '+shlex.quote(lab_vm)+'\ntest "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid)" = '+shlex.quote(lab_uuid.lower())+'\nset -a\n. /opt/agents-cloud-lab/secrets/postgres-test.env\nset +a\n'
     script+='exec /usr/bin/python3 -c '+shlex.quote(GUEST)+' '+ ' '.join(shlex.quote(v) for v in (bundle,candidate,config,initrd,manifest_sha,source_commit,str(cycles)))
     return {'execute':'guest-exec','arguments':{'path':'/bin/bash','arg':['-lc',script],'capture-output':True}}
 
@@ -138,7 +141,7 @@ def main():
     a=p.parse_args()
     if a.timeout is None:a.timeout=run_budgets(a.cycles)['launcher']
     if not 30<=a.timeout<=run_budgets(100)['launcher'] or not Path(a.state_directory).is_absolute():p.error('Bounded timeout and new absolute state directory required')
-    payload=guest_command(a.bundle,a.candidate,a.network_config,a.snapshot_initrd,a.source_manifest_sha256,a.source_commit,a.cycles)
+    payload=guest_command(a.bundle,a.candidate,a.network_config,a.snapshot_initrd,a.source_manifest_sha256,a.source_commit,a.cycles,a.lab_vm,a.lab_vm_uuid)
     directory=Path(a.state_directory);directory.mkdir(mode=0o700)
     parent=SSHReader(a.parent_ssh_target);QGALabReader(parent,a.lab_vm,a.lab_vm_uuid)
     write_json(directory/'launch-intent.json',dict(vm=a.lab_vm,uuid=a.lab_vm_uuid,bundle=a.bundle,candidate=a.candidate,source_manifest_sha256=a.source_manifest_sha256,source_commit=a.source_commit,requested_cycles=a.cycles,launch_may_be_live=True))
