@@ -35,3 +35,26 @@ sudo python3 scripts/lab/android_smoke.py \
 ```
 
 The mode verifies Settings focus, sends HOME and requires launcher focus, records decoded before/after screenshots, writes and syncs a known marker and changed setting, stops/starts the same container, then reconnects ADB and verifies retained values. It records stop exit status and restarted process identity. This is container restart inside the same microVM, not full VM cold boot or RAM restoration. The final visually accepted run used a forced container stop after its deadline (exit 137), so it must not be described as graceful shutdown. [Results and preserved failed attempt](../../docs/reports/m0-android-input-persistence-2026-11-06.md).
+
+## Pinned second Linux lab
+
+Linux entrypoints now require root and an exact hostname/SMBIOS pair:
+`agents-cloud-m0-01` / `7d884427-4524-4109-a73b-fc847229a72d`, or
+`agents-cloud-m0-02` / `cb9d447f-5fc1-4e42-9358-4db0d7925d83`.
+The UUID is read from `/sys/class/dmi/id/product_uuid`; environment variables and
+arbitrary identity files cannot authorize another machine. Swapped UUIDs fail.
+Android-specific acquisition/build/boot guards remain unchanged.
+
+Deliver the complete reviewed source inventory, including `lab_identity.py` and
+`labidentity/identity.go`. The network launcher explicitly requires both inventory
+entries and checks its selected hostname/UUID before sourcing private guest
+configuration. Select02 using its exact `--lab-vm` and `--lab-vm-uuid`; original01
+defaults remain compatible. The Linux/desktop builder guard is self-contained,
+so its copied worker retains the same check without an untracked dependency.
+Lab ACK overlays and preview/file observers use the shared Go guard; ACK build
+provenance records that guard's source hash. Rebuild and repin those binaries.
+
+These guards authorize only the named isolated lab, not a particular workload or
+retained-state mutation. Existing fixture ownership, absent-installation, capacity,
+source pin and cleanup checks remain required. Source tests and Linux cross-builds
+do not establish any installed02 acceptance result.

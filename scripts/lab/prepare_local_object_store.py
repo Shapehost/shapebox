@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Explicit local lab-only fixture. Default prints a sanitized plan; --apply mutates."""
+from lab_identity import require_lab
 import argparse
 import grp
 import hashlib
@@ -25,7 +26,6 @@ RECEIPT=BASE/'local-object-store-provision.json'
 ENV=Path('/opt/agents-cloud-lab/secrets/local-object-store.env')
 BIN=Path('/opt/agents-cloud-lab/toolchains/seaweedfs-4.53/weed')
 SHA='fa936e61bfb11f33c1f823045c4007e7da4b8b38bb6adc3b970f132d832e805b'
-UUID='7d884427-4524-4109-a73b-fc847229a72d'
 SERVICE='agents-cloud-local-object-store.service'
 SIZE=2*1024**3
 USER='agents-cloud-store'
@@ -169,8 +169,7 @@ def verify_service():
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--apply',action='store_true');args=ap.parse_args()
-    require(os.geteuid()==0 and socket.gethostname()=='agents-cloud-m0-01','Wrong lab host or user')
-    require(Path('/sys/class/dmi/id/product_uuid').read_text().strip().lower()==UUID,'Wrong lab VM identity')
+    require_lab()
     safe(BASE,True);safe(BIN)
     require(hashlib.sha256(BIN.read_bytes()).hexdigest()==SHA,'Binary digest mismatch')
     mount=json.loads(run('findmnt','-J','-M',str(BASE),'-o','SOURCE,FSTYPE,TARGET'))['filesystems']

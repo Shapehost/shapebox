@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "qga_pid": 4641,
+  "exited": false,
+  "qualified": false,
+  "guest_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "same_source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "pins_changed": false,
+  "prior_failed_candidates_preserved": true,
+  "in_place_resume": false,
+  "body_check_qga_pid": 4619,
+  "body_checks": [
+    {
+      "package": "libssh-4_0.10.6-2ubuntu0.5_amd64.deb",
+      "curl_exit": 0,
+      "http_and_bytes": "200 191284"
+    },
+    {
+      "package": "libcurl4t64_8.5.0-2ubuntu10.16_amd64.deb",
+      "curl_exit": 0,
+      "http_and_bytes": "200 344412"
+    },
+    {
+      "package": "curl_8.5.0-2ubuntu10.16_amd64.deb",
+      "curl_exit": 0,
+      "http_and_bytes": "200 226386"
+    }
+  ],
+  "package_hash_verification_credited_by_body_check": false,
+  "log": "/opt/agents-cloud-lab/delivery-e6c21ba-20261116/candidate-build-attempt3.log",
+  "private_evidence": "fresh-m0-02-33oqxraz/network-candidate-build-attempt3/qga.json"
+}

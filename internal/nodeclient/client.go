@@ -63,6 +63,9 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	qualificationProvenanceLookup QualificationProvenanceLookup
+	qualificationProvenanceBind   QualificationProvenanceBind
+
 	publicationTransfer       publicationTransferGate
 	publicationRestoreMu      sync.Mutex
 	publicationRestoreRuntime PublicationRestoreRuntime

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Guest-only wall-clock skew and correction test in the isolated M0 VM."""
+from lab_identity import require_lab
 import argparse
 import fcntl
 import json
@@ -19,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--guest-agent', type=Path, required=True)
     args = parser.parse_args()
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     require(run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() == 'xfs', 'XFS required')
     require(shutil.disk_usage(BASE).free >= 4 * 1024**3, 'Require 4 GiB free')
     locks = []

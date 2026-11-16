@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "product_source": "0b36d2a9a249236648ac29d365eeed0a82ae3263",
+  "probe_source": "f4b32bb7f85c1f9c8ee801445a6afb0c988ae655",
+  "files": {
+    "acceptance.json": {
+      "bytes": 1337,
+      "sha256": "4d5cdcff44559ec45ef469bd27c1ace4e9657dc64dc71c89f831f4c71423c0ae"
+    },
+    "build-result.json": {
+      "bytes": 129,
+      "sha256": "9cf19312bce162299a35dfbad51bd059dfde6965dd9f5b4d1758ec40c127179f"
+    },
+    "build.log": {
+      "bytes": 3377,
+      "sha256": "fe6e58ac044305268eaac2f9f0febf640a225d92bd7f69178e3262809ccc02cb"
+    },
+    "probe-linux-original-fixture-failure.log": {
+      "bytes": 7243,
+      "sha256": "d1306dc146d83b84b34092b0d09a5cb9e09a1dcc91ac7ec5ddbc71c028bebed0"
+    },
+    "probe-linux-passed.log": {
+      "bytes": 6309,
+      "sha256": "47e642abbaaf2f27ca678819d660ef2af82b45b5e16a18ae08853ae7448f1f87"
+    },
+    "probe-linux-temp-fixture-failure.log": {
+      "bytes": 6528,
+      "sha256": "61549ead4e266a59fec0601e97da0db45366dce39f9de741e5412a0abea7e78d"
+    }
+  }
+}

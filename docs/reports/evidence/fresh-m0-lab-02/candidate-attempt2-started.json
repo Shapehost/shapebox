@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "guest_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "qga_pid": 4196,
+  "exited": false,
+  "qualified": false,
+  "original_failed_candidate_preserved": true,
+  "in_place_resume": false,
+  "pins_changed": false,
+  "prior_single_url_head": {
+    "qga_pid": 4179,
+    "http_status": 200,
+    "all_archives_verified": false
+  },
+  "log": "/opt/agents-cloud-lab/delivery-e6c21ba-20261116/candidate-build-attempt2.log",
+  "private_evidence": "fresh-m0-02-33oqxraz/network-candidate-build-attempt2/qga.json"
+}

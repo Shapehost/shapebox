@@ -1,0 +1,36 @@
+{
+  "builder_exit": 100,
+  "log_sha256": "6a5d43739c3137527ac31a680e26eb9cc8be15f27373e1924b52f28896e63458",
+  "candidate_directories": [
+    "/var/lib/agents-cloud/linux-images/candidate-G8jvIrWf"
+  ],
+  "qualified": false,
+  "qga_pid": 3746,
+  "qga_exited": true,
+  "qga_exitcode": 100,
+  "guest_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "snapshot": "20261111T000000Z",
+  "failed_package_urls": [
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/b/brotli/libbrotli1_1.1.0-2ubuntu0.1_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/c/curl/curl_8.5.0-2ubuntu10.16_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.16_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28%2bdfsg1-5ubuntu3.1_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28%2bdfsg1-5ubuntu3.1_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build1_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/libs/libssh/libssh-4_0.10.6-2ubuntu0.5_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/o/openldap/libldap2_2.6.10%2bdfsg-0ubuntu0.24.04.1_amd64.deb",
+    "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/pool/main/r/rtmpdump/librtmp1_2.4%2b20151223.gitfa8646d.1-2build7_amd64.deb"
+  ],
+  "http_statuses": [
+    502,
+    503
+  ],
+  "diagnosis_qga_pid": 4166,
+  "source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "failed_candidate_preserved": true,
+  "retry_credited": false,
+  "private_evidence": [
+    "fresh-m0-02-33oqxraz/network-candidate-build",
+    "fresh-m0-02-33oqxraz/network-candidate-build-failure"
+  ]
+}

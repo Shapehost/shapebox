@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Bounded raw ext4 clone experiment on the isolated lab XFS filesystem."""
+from lab_identity import require_lab
 import fcntl
 import json
 import os
@@ -32,7 +33,7 @@ def require(condition, message):
 
 
 def main():
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     require(run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() == 'xfs', 'XFS required')
     # Share both locks: never disturb cycle qualification or another lab experiment.
     locks = []

@@ -1,0 +1,36 @@
+{
+  "runtime_profile": {
+    "version": 1,
+    "vcpus": 1,
+    "memory_mib": 1024,
+    "overhead_mib": 512,
+    "disk_mib": 3072,
+    "snapshot_mib": 3072,
+    "pids_max": 64
+  },
+  "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+  "cgroup_device": 28,
+  "cgroup_inode": 23839,
+  "artifacts": {
+    "initrd": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+    "architecture": "amd64",
+    "helper": "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29",
+    "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+    "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+    "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+    "rootfs": "3ff4d9947c5886ac90b3bd64977e6b8642f74a5a327979196a4bb6e299d2f3a7",
+    "data_disk": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17"
+  },
+  "preflight_policy_sha256": "847cc3bf0d9550dc800095fd9281eeae2ef4ae567c30756e8c5da411392da6b1",
+  "version": 1,
+  "boot_id": "b0a6125a-cb90-4700-a5a9-fcc03f5e1243",
+  "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+  "architecture": "amd64",
+  "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+  "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+  "helper_sha256": "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29",
+  "profile_sha256": "4afaedd8cd31d594cdd0e62bcf02880e9e19d11e8f76cbe9454cde80bbf5d74f",
+  "workspace_device": 64784,
+  "workspace_inode": 301990048,
+  "filesystem_type": 1481003842
+}
