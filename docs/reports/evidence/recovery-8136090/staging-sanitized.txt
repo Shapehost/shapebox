@@ -1,0 +1,1 @@
+{"source": "81360901fd237233f40772bc9c96a0360af88928", "binaries_verified": ["control-plane", "node-agent", "vmctl"], "path": "/opt/agents-cloud-lab/recovery-8136090-bdd88136", "executed": false, "original_release_unchanged": true}
