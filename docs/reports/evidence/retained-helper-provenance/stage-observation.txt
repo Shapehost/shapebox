@@ -1,0 +1,4 @@
+{"stage_receipt_sha256": "b8b50e6ce3b451abf52e84f9444207641d39ea72f21001476f074ccdab10d08f", "stage_keys": ["candidate_files_verified", "initrd_verified", "source_manifest_sha256", "source_files"]}
+{"source_manifest_sha256": "50c127818fc07781af4709e7751f3ab71d9bb62f8f759f9d0c1660b30420fe0e"}
+{"file": "scripts/lab/checkpoint_gate_observer.py", "expected": "aa676eb1f46e5ec9e604e6eeb0765faf103ab57564cbbf27a3b40edba1e303a0", "actual": "aa676eb1f46e5ec9e604e6eeb0765faf103ab57564cbbf27a3b40edba1e303a0", "equal": true}
+{"file": "scripts/lab/service_split_smoke.py", "expected": "74b133f3ddcdc2ccee7a7052271549ae74fd06ffd576fb40b21adf1781e81a22", "actual": "74b133f3ddcdc2ccee7a7052271549ae74fd06ffd576fb40b21adf1781e81a22", "equal": true}
