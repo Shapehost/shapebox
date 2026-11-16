@@ -1,6 +1,7 @@
 # Retained node transient recovery process
 
-Status: source-reviewed execution plan, **not live mount or recovery acceptance**.
+Status: source-reviewed execution plan with a bounded read-only mapping probe;
+**not certificate or checkpoint recovery acceptance**.
 Use only after target, backups, protected inputs and exact executable are verified.
 Keep the original `agents-cloud-node.service` stopped and unchanged. Do not run
 its ordinary `run --ensure-enrolled` command or introduce dependencies that start it.
@@ -22,6 +23,16 @@ access. Check the original node service remains stopped. The probe must not call
 node-client `Open`, create an identity, acquire or remove journals, or contact the
 control plane. Preserve its unit status, exit code and sanitized result. Failure
 requires diagnosis; do not weaken file permissions or edit original config.
+
+The coordinator's first live probe passed using exclusive unit
+`agents-cloud-recovery-map-47e6dd8da7.service`, Type=exec, UID/GID 61002,
+NoNewPrivileges, PrivateTmp, ProtectSystem=strict, ProtectHome and a 30-second
+runtime bound. Both credential and state mounts were read-only. It checked the
+expected node/configured state path, credential readability and mapped state
+device/inode; identity SHA remained unchanged. It did not open the node client or
+make network requests. This establishes the observed read-only mapping, not the
+additional proposed CA-hash comparisons or a writable journal/recovery execution.
+[Sanitized receipt](../reports/evidence/recovery-8136090/mapping-probe-sanitized.txt).
 
 ## Transient property template
 

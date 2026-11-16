@@ -1,0 +1,3 @@
+unit agents-cloud-recovery-map-47e6dd8da7.service
+probe_exit 0
+{"uid": 61002, "gid": 61002, "mapped_state_device": 64784, "mapped_state_inode": 175489241, "identity_sha256": "f287cb48aaa71c2809f862e68bcdfeac23716e0f3f6dd8e2a96f1397cdd6cd58", "credential_paths_readable": true, "node_client_opened": false}
