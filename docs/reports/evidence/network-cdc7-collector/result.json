@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "scope": "read_only_cdc7_terminal_collection",
+  "source_commit": "f3c5e88e4ab7dcb93f411a5d92b0564630eaff99",
+  "source_manifest_sha256": "703e1ec8fdbe060977fd590f9182ca65c91d84b314332c841fbcbc257ffe692c",
+  "delivery_archive_sha256": "04bc6f43bb022f70eaa53d076be621be29fe19475a2ebcfd875114fd41d50104",
+  "failed_attempt": {
+    "qga_pid": 13491,
+    "failure": "original_pinned_stderr_empty_rejected_by_nonempty_reader",
+    "preserved": true
+  },
+  "corrected_attempt": {
+    "qga_pid": 13526,
+    "vm_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+    "exited": true,
+    "exitcode": 0,
+    "collected": true,
+    "runtime_mutation": false,
+    "terminal_sha256": "0086567e0a2144357c2c24255ec84bf484d03a5f90a63ce1d2bb5d052dca5e16"
+  },
+  "original_artifact_count": 10,
+  "original_artifacts_preserved": true,
+  "parent_after_delivery_comparison": {
+    "baseline": "original_cdc7_parent_before",
+    "containers_equal": true,
+    "services_equal": true,
+    "normalized_firewall_equal": true,
+    "original_vm_uuid_equal": true,
+    "fresh_vm_uuid_equal": true,
+    "memory_and_filesystem_usage_not_asserted_equal": true
+  },
+  "archive_performed": false,
+  "activation_performed": false,
+  "external_acceptance_granted": false,
+  "fresh_terminal_required_before_future_stages": true
+}
