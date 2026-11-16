@@ -25,6 +25,7 @@ func TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge(t *testing.T) {
 	next.Source.AssignmentID = r.Command.Identity.AssignmentID
 	next.Source.AssignmentEpoch = r.Command.Identity.AssignmentEpoch
 	next.Source.NodeGenerationSHA256 = r.Command.Identity.NodeGenerationSHA256
+	next.Source.ArtifactPolicyID = r.Command.TargetArtifactPolicyID
 	manifest := r.Command.Manifest
 	manifest.CheckpointID = next.CheckpointID
 	manifest.Source = next.ManifestSource()
