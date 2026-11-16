@@ -6,6 +6,16 @@ import "github.com/ccycv/agents-cloud/internal/checkpoint"
 // No receipt here alone releases compute, backing or artifact reservations.
 func validateTransitionProjection(g checkpointProjection) error {
 
+	for id, r := range g.transitionAmbiguousDisposed {
+		terminal, ok := g.transitionAmbiguousResults[id]
+		if !ok || r.Command.Retirement.SHA256() != terminal.SHA256() {
+			return ErrRecoveryRequired
+		}
+		owner := g.transitionOwners[terminal.Command.Execution.Request.Command.Manifest.Source.SuspendOperationID]
+		if owner.AmbiguousRetirement == nil || *owner.AmbiguousRetirement != terminal.StoreRetirement() {
+			return ErrRecoveryRequired
+		}
+	}
 	for id, a := range g.transitionAuthorizations {
 		c, ok := g.transitionResumes[id]
 		if !ok || a.Execution.Request.Command.SHA256() != c.SHA256() {

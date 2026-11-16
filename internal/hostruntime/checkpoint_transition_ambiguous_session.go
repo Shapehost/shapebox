@@ -85,3 +85,10 @@ func (r TransitionAmbiguousResult) StoreRetirement() checkpoint.TransitionAmbigu
 func (e TransitionAmbiguousExecution) AcceptsResult(r TransitionAmbiguousResult) bool {
 	return e.Valid() && r.ValidFor(e.Command) && ((e.Preparation.ExistingResultSHA256 != "" && e.Preparation.ExistingResultSHA256 == r.SHA256()) || (e.Preparation.ExistingResultSHA256 == "" && e.Preparation == r.Preparation))
 }
+
+type transitionAmbiguousPlan struct {
+	Version         int                        `json:"version"`
+	Command         TransitionAmbiguousCommand `json:"command"`
+	Objects         []resumeRetirementObject   `json:"objects"`
+	RetainedDiskMiB int64                      `json:"retained_disk_mib"`
+}

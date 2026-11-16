@@ -12,10 +12,12 @@ import (
 // or service exit is verified through its protected local exit receipt; a
 // never-launched attempt additionally requires exact quarantine disposal.
 type TransitionCleanupEdge struct {
-	Resume    TransitionResumeCommand        `json:"resume"`
-	Ownership checkpoint.TransitionOwnership `json:"ownership"`
-	Terminal  *TransitionTerminalResult      `json:"terminal,omitempty"`
-	Disposal  *TransitionDisposalResult      `json:"disposal,omitempty"`
+	Ambiguous         *TransitionAmbiguousResult         `json:"ambiguous,omitempty"`
+	AmbiguousDisposal *TransitionAmbiguousDisposalResult `json:"ambiguous_disposal,omitempty"`
+	Resume            TransitionResumeCommand            `json:"resume"`
+	Ownership         checkpoint.TransitionOwnership     `json:"ownership"`
+	Terminal          *TransitionTerminalResult          `json:"terminal,omitempty"`
+	Disposal          *TransitionDisposalResult          `json:"disposal,omitempty"`
 }
 
 func (e TransitionCleanupEdge) Valid() bool {
@@ -23,7 +25,14 @@ func (e TransitionCleanupEdge) Valid() bool {
 	if !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.ResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) {
 		return false
 	}
-	if o.Phase != "transition_exited" && o.Phase != "transition_quarantined" && o.Phase != "transition_retired" {
+	if o.Phase != "transition_exited" && o.Phase != "transition_quarantined" && o.Phase != "transition_ambiguous_quarantined" && o.Phase != "transition_retired" {
+		return false
+	}
+
+	if o.AmbiguousRetirement != nil {
+		return e.Terminal == nil && e.Disposal == nil && e.Ambiguous != nil && e.Ambiguous.ValidFor(e.Ambiguous.Command) && e.Ambiguous.Command.Execution.Request.Command.SHA256() == r.SHA256() && e.Ambiguous.StoreRetirement() == *o.AmbiguousRetirement && e.AmbiguousDisposal != nil && e.AmbiguousDisposal.ValidFor(e.AmbiguousDisposal.Command) && e.AmbiguousDisposal.Command.Retirement.SHA256() == e.Ambiguous.SHA256()
+	}
+	if e.Ambiguous != nil || e.AmbiguousDisposal != nil {
 		return false
 	}
 	if o.UnlaunchedRetirement != nil {
@@ -79,6 +88,9 @@ func (c TransitionCleanupCommand) Valid() bool {
 			return false
 		}
 		if edge.Disposal != nil && (c.IssuedAt.Before(edge.Disposal.CompletedAt) || c.OperationID == edge.Disposal.Command.OperationID) {
+			return false
+		}
+		if edge.AmbiguousDisposal != nil && (c.IssuedAt.Before(edge.AmbiguousDisposal.CompletedAt) || c.OperationID == edge.AmbiguousDisposal.Command.OperationID) {
 			return false
 		}
 		seen[r.Identity.OperationID] = true

@@ -65,13 +65,6 @@ func (s *checkpointTransitionAmbiguousSession) closeLocked() {
 	}
 }
 
-type transitionAmbiguousPlan struct {
-	Version         int                        `json:"version"`
-	Command         TransitionAmbiguousCommand `json:"command"`
-	Objects         []resumeRetirementObject   `json:"objects"`
-	RetainedDiskMiB int64                      `json:"retained_disk_mib"`
-}
-
 func (f *PersistentFleet) PrepareTransitionAmbiguous(ctx context.Context, q TransitionAmbiguousPreparationRequest, publicKey string) (TransitionAmbiguousPreparation, error) {
 	return f.prepareTransitionAmbiguous(ctx, q, transitionNeverExecutor, publicKey, observeTransitionAmbiguousLocation)
 }

@@ -59,7 +59,19 @@ func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g chec
 				}
 			}
 
-			if o.UnlaunchedRetirement != nil {
+			if o.AmbiguousRetirement != nil {
+				terminal, ok := g.transitionAmbiguousResults[o.Resume.OperationID]
+				disposed, done := g.transitionAmbiguousDisposed[o.Resume.OperationID]
+				if !ok || !done || edge.Ambiguous == nil || edge.AmbiguousDisposal == nil || terminal.SHA256() != edge.Ambiguous.SHA256() || disposed.SHA256() != edge.AmbiguousDisposal.SHA256() {
+					return false
+				}
+				if o.Phase == "transition_retired" {
+					ref := disposed.StoreDisposal()
+					if o.TransitionDisposal == nil || *o.TransitionDisposal != ref {
+						return false
+					}
+				}
+			} else if o.UnlaunchedRetirement != nil {
 				terminal, ok := g.transitionTerminated[o.Resume.OperationID]
 				disposed, done := g.transitionDisposed[o.Resume.OperationID]
 				if !ok || !done || edge.Terminal == nil || edge.Disposal == nil || terminal.SHA256() != edge.Terminal.SHA256() || disposed.SHA256() != edge.Disposal.SHA256() || disposed.Command.Retirement.SHA256() != terminal.SHA256() {
@@ -112,7 +124,7 @@ func transitionCleanupMatches(c TransitionCleanupCommand, profile string, g chec
 			generation = r.Command.Identity.NodeGenerationSHA256
 		}
 	}
-	if len(g.transitionResumes) != len(g.transitionResumed)+len(g.transitionDisposed) {
+	if len(g.transitionResumes) != len(g.transitionResumed)+len(g.transitionDisposed)+len(g.transitionAmbiguousDisposed) {
 		return false
 	}
 	// A never-launched attempt changes current node authority without becoming
