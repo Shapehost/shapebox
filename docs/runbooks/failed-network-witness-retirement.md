@@ -725,7 +725,7 @@ without weakening pins or copying old terminal booleans. A successful receipt
 permits the separate741 planner to validate fresh terminal evidence, but does
 not itself authorize witness archive or new runtime execution.
 
-Eight controlled local tests cover planner compatibility, all input hash pins,
+Nine controlled local tests cover planner compatibility, all input hash pins,
 wrong launcher/VM/boot/PID identities, stale/change-between-observation refusal,
 actual temporary proc/cgroup/journal fixtures, and PostgreSQL URL/environment
 boundaries. No remote collector execution or new witness archival is credited by

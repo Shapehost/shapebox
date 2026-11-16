@@ -1,5 +1,6 @@
 import copy
 from contextlib import ExitStack
+from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -55,6 +56,17 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([(o['pid'],o['start_ticks']) for o in terminal['owners']],list(q.ORIGINAL_PROCESSES.items()))
         self.assertEqual(observer.calls.count('cp'),2);self.assertEqual(observer.calls.count('processes'),2)
         self.assertEqual(observer.host.calls,['target','verify','units','target','units'])
+    def test_freshness_timestamp_is_earliest_observation(self):
+        inputs,baseline,_=self.fixture();observer=FakeObserver(baseline)
+        began=datetime.now(timezone.utc);completed=began+timedelta(seconds=299)
+        with self.pins(inputs),patch.object(c,'datetime') as dates:
+            dates.now.side_effect=[began,completed]
+            terminal,details=c.collect(observer,*inputs,clock=iter((0,299)).__next__)
+        self.assertEqual(terminal['observed_at'],began.isoformat())
+        self.assertEqual(details['observed_at'],began.isoformat())
+        self.assertEqual(details['completed_at'],completed.isoformat())
+        with self.assertRaises(ValueError):c.profile.legacy.fresh(terminal['observed_at'],began+timedelta(seconds=301))
+
     def test_each_changed_pinned_input_refuses_before_observation(self):
         for index in range(5):
             inputs,baseline,_=self.fixture();observer=FakeObserver(baseline)
