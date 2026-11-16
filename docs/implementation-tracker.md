@@ -707,3 +707,15 @@ Parent after-certificate-recovery inventory matches original before baseline exc
 16 November: [Retained fleet pins and transition preparation verification](reports/recovery-fleet-pins-2026-11-16.md) records actual root/fleet inode/profile bindings and final PR225 PostgreSQL pass (machines5.587s, migration1.048s), reviewed fb308b4 merged76423a7. Lab remains last-observed schema49; recovery-helper startup and v3 lifecycle remain unverified. No transition execution/admission or resource release.
 
 16 November: PR #243 [protected qualification provenance capture](qualification-provenance.md) records full root/lane observations around a fresh successful qualification, with immutable local receipt binding, descriptor pins, bounded storage and no historical backfill. Root reviewed source `93b69d3` without blockers; native focused tests0.442s and isolated Linux ARM64 three top-level/five negative cases passed without skips. Observers/smoke were injected and protected filesystem behavior was real. CP-signed acceptance binding and transition execution remain open; original13345 cannot gain missing historical provenance from current observations.
+
+16 November: Private checkpoint-transition control-plane terminal and disposal
+accounting is implemented on the execution branch. Distinct terminal, ambiguous
+recovery, and both physical-disposal paths bind exact immutable issuance and typed
+receipts. Actual isolated PostgreSQL tests cover authentic late running receipts,
+lost-running-receipt identity, authority revocation, forged/live grant refusal,
+missing drain/removal proof, retained historical source disk, and deterministic
+six-caller exact completion replay. These methods remain private; collection/final
+cleanup accounting, node/helper transport, complete host launch/crash recovery,
+and composed Linux acceptance remain open. No transition dispatch, same-RAM
+runtime acceptance, remote cleanup, or broader M0–M7 completion is claimed.
+[Source evidence and remaining gates](checkpoint-transition-execution.md).
