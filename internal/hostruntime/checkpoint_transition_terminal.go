@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"time"
 )
 
@@ -14,19 +15,27 @@ type TransitionLaunchedIdentity struct {
 }
 
 type TransitionTerminalCommand struct {
-	Unacknowledged    *TransitionLaunchedIdentity    `json:"unacknowledged,omitempty"`
-	Version           int                            `json:"version"`
-	OperationID       string                         `json:"operation_id"`
-	Resume            TransitionResumeCommand        `json:"resume"`
-	ExpectedOwnership checkpoint.TransitionOwnership `json:"expected_ownership"`
-	Kind              string                         `json:"kind"`
-	IssuedAt          time.Time                      `json:"issued_at"`
+	RepairAuthorization *TransitionExecutionAuthorization `json:"repair_authorization,omitempty"`
+	Unacknowledged      *TransitionLaunchedIdentity       `json:"unacknowledged,omitempty"`
+	Version             int                               `json:"version"`
+	OperationID         string                            `json:"operation_id"`
+	Resume              TransitionResumeCommand           `json:"resume"`
+	ExpectedOwnership   checkpoint.TransitionOwnership    `json:"expected_ownership"`
+	Kind                string                            `json:"kind"`
+	IssuedAt            time.Time                         `json:"issued_at"`
 }
 
 func (c TransitionTerminalCommand) Valid() bool {
 	o, r := c.ExpectedOwnership, c.Resume
 	if c.Version != 1 || !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.ResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) || !transitionOperationDistinct(c.OperationID, r, o) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(r.IssuedAt) || !checkpointPrelaunchBounded(c) {
 		return false
+	}
+	if a := c.RepairAuthorization; a != nil {
+		initial := checkpoint.TransitionOwnership{Version: 3, CheckpointID: r.Manifest.CheckpointID, ManifestSHA256: r.ManifestSHA256, Revision: r.PriorOwnership.Revision + 1, Phase: "transition_claimed", PriorOwnership: r.PriorOwnership, Transition: r.Proof, Resume: r.ResumeIdentity()}
+		p := a.Grant.Payload
+		if c.Kind != "never_launched" || c.Unacknowledged != nil || o.SHA256() != initial.SHA256() || a.Version != 1 || !a.Execution.Valid() || a.Execution.Request.Command.SHA256() != r.SHA256() || a.Grant.Signature == "" || p.Scope != executiongrant.CheckpointTransitionResumeScope || p.CommandSHA256 != a.Execution.SHA256() || p.OperationID != r.Identity.OperationID || p.NodeID != r.Evidence.NodeID || p.NodeGenerationSHA256 != r.Identity.NodeGenerationSHA256 || !p.ExpiresAt.After(p.IssuedAt) || p.IssuedAt.Before(a.Execution.Preparation.PreparedAt) || p.ExpiresAt.After(a.Execution.Preparation.ExpiresAt) || c.IssuedAt.Before(p.ExpiresAt) {
+			return false
+		}
 	}
 	switch c.Kind {
 	case "dead_exit":
