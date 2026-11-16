@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/androidtext"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -204,7 +205,8 @@ func Run(ctx context.Context) (err error) {
 	for {
 		b, e := r.Run(ready, "/usr/bin/adb", "connect", "127.0.0.1:5555")
 		if e == nil && (strings.TrimSpace(string(b)) == "connected to 127.0.0.1:5555" || strings.TrimSpace(string(b)) == "already connected to 127.0.0.1:5555") {
-			return nil
+			stage = "text_helper"
+			return setupTextHelper(ready, r)
 		}
 		select {
 		case <-ready.Done():
@@ -213,4 +215,24 @@ func Run(ctx context.Context) (err error) {
 		}
 	}
 
+}
+
+func setupTextHelper(ctx context.Context, r localRunner) error {
+	id, run, err := textStartupRunner(ctx, r)
+	if err != nil {
+		return err
+	}
+	var raw []byte
+	for {
+		raw, err = run(ctx, "/usr/bin/docker", androidtext.RootArgs(id, "/system/bin/getprop", "sys.boot_completed")...)
+		if err == nil && strings.TrimSpace(string(raw)) == "1" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ErrUnconfirmed
+		case <-time.After(time.Second):
+		}
+	}
+	return androidtext.Setup(ctx, run, id)
 }

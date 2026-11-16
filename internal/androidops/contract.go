@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidtext"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"io"
 	"regexp"
@@ -16,6 +17,7 @@ const MaxPackages = 128
 
 // MaxLogBytes keeps worst-case JSON escaping below the existing 16KiB result bound.
 const MaxLogBytes = 1024
+const MaxTextBytes = androidtext.MaxTextBytes
 
 var ErrInvalid = errors.New("invalid Android operation")
 var id = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -48,6 +50,7 @@ func (u Upload) Valid() bool {
 }
 
 type Request struct {
+	Text     string   `json:"text,omitempty"`
 	Version  int      `json:"version"`
 	DeviceID string   `json:"device_id"`
 	Action   string   `json:"action"`
@@ -56,8 +59,13 @@ type Request struct {
 	Package  string   `json:"package,omitempty"`
 }
 
-func ValidPackage(p string) bool { return len(p) <= 255 && pkg.MatchString(p) }
+func ValidPackage(p string) bool  { return len(p) <= 255 && pkg.MatchString(p) }
+func TenantPackage(p string) bool { return ValidPackage(p) && p != androidtext.Package }
+func ValidText(s string) bool     { return androidtext.ValidText(s) }
 func (r Request) Valid() bool {
+	if r.Action != "text" && r.Text != "" {
+		return false
+	}
 	if r.Version != 1 || !id.MatchString(r.DeviceID) {
 		return false
 	}
@@ -68,10 +76,12 @@ func (r Request) Valid() bool {
 		return false
 	}
 	switch r.Action {
+	case "text":
+		return r.Upload == nil && r.Package == "" && ValidText(r.Text)
 	case "list", "logcat":
 		return r.Upload == nil && r.Package == ""
 	case "launch", "uninstall":
-		return r.Upload == nil && ValidPackage(r.Package)
+		return r.Upload == nil && TenantPackage(r.Package)
 	case "install":
 		return r.Upload != nil && r.Upload.Valid() && r.Package == "" && r.Upload.Command.MachineID == r.DeviceID && r.Upload.Command.GuestBootID == r.Binding.GuestBootID
 	default:
@@ -111,7 +121,7 @@ func (r Result) ValidFor(q Request, operation string) bool {
 	switch q.Action {
 	case "logcat":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
-	case "describe":
+	case "describe", "text":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "list":
 		return r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""

@@ -13,6 +13,7 @@ import (
 )
 
 type AndroidInput struct {
+	Text       string              `json:"text,omitempty"`
 	Action     string              `json:"action"`
 	Binding    *androidops.Binding `json:"binding,omitempty"`
 	TransferID string              `json:"transfer_id,omitempty"`
@@ -27,9 +28,9 @@ func androidPrincipal(ctx context.Context, tx *sql.Tx, actor, session, project s
 	return desktopPrincipal(ctx, tx, auth.Principal{User: auth.User{ID: actor}, SessionID: session}, project, guestdesktop.ModeControl)
 }
 func (s *Store) AdmitAndroid(ctx context.Context, p auth.Principal, project, machine, key string, in AndroidInput) (ExecRecord, bool, error) {
-	q := androidops.Request{Version: 1, DeviceID: machine, Action: in.Action, Binding: in.Binding, Package: in.Package}
+	q := androidops.Request{Version: 1, DeviceID: machine, Action: in.Action, Binding: in.Binding, Package: in.Package, Text: in.Text}
 	if in.Action == "install" {
-		if !commandID.MatchString(in.TransferID) || in.Binding == nil || !in.Binding.Valid() || in.Package != "" {
+		if !commandID.MatchString(in.TransferID) || in.Binding == nil || !in.Binding.Valid() || in.Package != "" || in.Text != "" {
 			return ExecRecord{}, false, ErrInvalid
 		}
 	} else if in.TransferID != "" || !q.Valid() {
@@ -41,7 +42,7 @@ func prepareAndroidCommand(ctx context.Context, tx *sql.Tx, actor string, a *and
 	if !androidRuntime(current) {
 		return ErrConflict
 	}
-	q := androidops.Request{Version: 1, DeviceID: c.MachineID, Action: a.Input.Action, Binding: a.Input.Binding, Package: a.Input.Package}
+	q := androidops.Request{Version: 1, DeviceID: c.MachineID, Action: a.Input.Action, Binding: a.Input.Binding, Package: a.Input.Package, Text: a.Input.Text}
 	if q.Action == "install" {
 		transfer, err := transferLoad(ctx, tx, auth.Principal{User: auth.User{ID: actor}, SessionID: a.Session}, c.ProjectID, c.MachineID, a.Input.TransferID, true)
 		if err != nil {

@@ -174,3 +174,44 @@ func TestUninstallPackageIdentity(t *testing.T) {
 		t.Fatal("foreign result fields")
 	}
 }
+
+func TestTextLiteralBoundsAndExclusivePayload(t *testing.T) {
+	b := binding()
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "text", Binding: &b, Text: " hello ; $(id) "}
+	if !q.Valid() {
+		t.Fatal("literal punctuation rejected")
+	}
+	for _, text := range []string{"", strings.Repeat("x", 4097), "\x00"} {
+		q.Text = text
+		if q.Valid() {
+			t.Fatal("unsupported text accepted")
+		}
+	}
+	q.Text = strings.Repeat("x", 4096)
+	if !q.Valid() {
+		t.Fatal("max text rejected")
+	}
+	q.Package = "org.example.app"
+	if q.Valid() {
+		t.Fatal("extra package accepted")
+	}
+	q.Package = ""
+	q.Action = "describe"
+	q.Binding = nil
+	if q.Valid() {
+		t.Fatal("text on describe accepted")
+	}
+}
+
+func TestManagedTextPackageCannotBeTenantTarget(t *testing.T) {
+	if TenantPackage("com.agentscloud.textime") || !TenantPackage("org.example.app") {
+		t.Fatal("managed install package guard")
+	}
+	b := binding()
+	for _, action := range []string{"launch", "uninstall"} {
+		q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: action, Binding: &b, Package: "com.agentscloud.textime"}
+		if q.Valid() {
+			t.Fatal("managed helper targeted", action)
+		}
+	}
+}

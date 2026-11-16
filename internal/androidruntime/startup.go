@@ -9,6 +9,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"time"
 )
 
 const ImageID = "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392"
@@ -34,8 +35,9 @@ type container struct {
 		User, WorkingDir string
 	}
 	State struct {
-		Running bool
-		Pid     int
+		Running   bool
+		Pid       int
+		StartedAt string
 	}
 	HostConfig struct {
 		Binds, CapAdd, CapDrop, SecurityOpt, ExtraHosts, Dns, DnsSearch, GroupAdd []string
@@ -206,4 +208,33 @@ func Start(ctx context.Context, r Runner) (err error) {
 		return ErrUnconfirmed
 	}
 	return nil
+}
+
+// Fence helper setup commands to one running container incarnation/profile.
+func textStartupRunner(ctx context.Context, r Runner) (string, func(context.Context, string, ...string) ([]byte, error), error) {
+	before, err := inspect(ctx, r)
+	if err != nil || !before.State.Running || before.State.Pid <= 1 {
+		return "", nil, ErrUnconfirmed
+	}
+	if at, e := time.Parse(time.RFC3339Nano, before.State.StartedAt); e != nil || at.IsZero() {
+		return "", nil, ErrUnconfirmed
+	}
+	check := func() error {
+		after, e := inspect(ctx, r)
+		if e != nil || after.ID != before.ID || after.State != before.State || !reflect.DeepEqual(after.Config, before.Config) {
+			return ErrUnconfirmed
+		}
+		return nil
+	}
+	run := func(c context.Context, bin string, args ...string) ([]byte, error) {
+		if check() != nil {
+			return nil, ErrUnconfirmed
+		}
+		raw, e := r.Run(c, bin, args...)
+		if e != nil || check() != nil {
+			return nil, ErrUnconfirmed
+		}
+		return raw, nil
+	}
+	return before.ID, run, nil
 }
