@@ -15,11 +15,12 @@ import (
 )
 
 type CollectionReceipt struct {
-	Integrity   *DiskRecoveryEvidence `json:"integrity,omitempty"`
-	Version     int                   `json:"version"`
-	Manifest    Manifest              `json:"manifest"`
-	Ownership   Ownership             `json:"ownership"`
-	CollectedAt time.Time             `json:"collected_at"`
+	ResumeDisposals []ResumeRetirementDisposalReference `json:"resume_disposals,omitempty"`
+	Integrity       *DiskRecoveryEvidence               `json:"integrity,omitempty"`
+	Version         int                                 `json:"version"`
+	Manifest        Manifest                            `json:"manifest"`
+	Ownership       Ownership                           `json:"ownership"`
+	CollectedAt     time.Time                           `json:"collected_at"`
 }
 type collectionInode struct {
 	Device uint64 `json:"device"`
@@ -31,21 +32,33 @@ type collectionInode struct {
 	Links  uint64 `json:"links"`
 }
 type collectionIntent struct {
-	Integrity *DiskRecoveryEvidence `json:"integrity,omitempty"`
-	Version   int                   `json:"version"`
-	Manifest  Manifest              `json:"manifest"`
-	Ownership Ownership             `json:"ownership"`
-	Directory collectionInode       `json:"directory"`
-	Files     [5]collectionInode    `json:"files"`
+	ResumeDisposals []ResumeRetirementDisposalReference `json:"resume_disposals,omitempty"`
+	Integrity       *DiskRecoveryEvidence               `json:"integrity,omitempty"`
+	Version         int                                 `json:"version"`
+	Manifest        Manifest                            `json:"manifest"`
+	Ownership       Ownership                           `json:"ownership"`
+	Directory       collectionInode                     `json:"directory"`
+	Files           [5]collectionInode                  `json:"files"`
 }
 
 var collectionNames = [5]string{RootFileName, DataFileName, MemoryFileName, StateFileName, manifestFileName}
 
 func (r CollectionReceipt) Valid() bool {
-	return (r.Integrity == nil || r.Integrity.ValidFor(r.Manifest)) && r.Version == 1 && r.Manifest.Valid() && r.Ownership.Version == 1 && r.Ownership.valid(r.Manifest) && r.Ownership.Phase == "retired" && !r.CollectedAt.IsZero() && r.CollectedAt.Location() == time.UTC && !r.CollectedAt.Before(r.Manifest.CreatedAt)
+	if r.Version == 2 && r.Integrity != nil {
+		return false
+	}
+	for _, ref := range r.ResumeDisposals {
+		if r.CollectedAt.Before(ref.DisposedAt) {
+			return false
+		}
+	}
+	return (r.Integrity == nil || r.Integrity.ValidFor(r.Manifest)) && collectionVersionValid(r.Version, r.Manifest, r.Ownership, r.ResumeDisposals) && r.Manifest.Valid() && r.Ownership.valid(r.Manifest) && r.Ownership.Phase == "retired" && !r.CollectedAt.IsZero() && r.CollectedAt.Location() == time.UTC && !r.CollectedAt.Before(r.Manifest.CreatedAt)
 }
 func (i collectionIntent) valid() bool {
-	if (i.Integrity != nil && !i.Integrity.ValidFor(i.Manifest)) || i.Version != 1 || !i.Manifest.Valid() || i.Ownership.Version != 1 || !i.Ownership.valid(i.Manifest) || i.Ownership.Phase != "retired" || i.Directory.Inode == 0 {
+	if i.Version == 2 && i.Integrity != nil {
+		return false
+	}
+	if (i.Integrity != nil && !i.Integrity.ValidFor(i.Manifest)) || !collectionVersionValid(i.Version, i.Manifest, i.Ownership, i.ResumeDisposals) || !i.Manifest.Valid() || !i.Ownership.valid(i.Manifest) || i.Ownership.Phase != "retired" || i.Directory.Inode == 0 {
 		return false
 	}
 	if i.Directory.Mode != unix.S_IFDIR|0700 || i.Directory.UID != uint32(os.Geteuid()) || i.Directory.GID != uint32(os.Getegid()) {
@@ -204,6 +217,9 @@ func (s *Store) collect(ctx context.Context, id, pin string, hook func(string) e
 	return s.collectWithIntegrity(ctx, id, pin, nil, hook)
 }
 func (s *Store) collectWithIntegrity(ctx context.Context, id, pin string, integrity *DiskRecoveryEvidence, hook func(string) error) (CollectionReceipt, error) {
+	return s.collectWithIntegrityAndDisposals(ctx, id, pin, integrity, nil, hook)
+}
+func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin string, integrity *DiskRecoveryEvidence, refs []ResumeRetirementDisposalReference, hook func(string) error) (CollectionReceipt, error) {
 	var result CollectionReceipt
 	e := s.withLocked(ctx, func(root int) error {
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
@@ -212,7 +228,7 @@ func (s *Store) collectWithIntegrity(ctx context.Context, id, pin string, integr
 		if r, ok, e := readCollectionLocked(root, id, pin); e != nil {
 			return e
 		} else if ok {
-			if !sameIntegrity(r.Integrity, integrity) {
+			if !sameIntegrity(r.Integrity, integrity) || !sameResumeDisposals(r.ResumeDisposals, refs) {
 				return ErrConflict
 			}
 			result = r
@@ -245,7 +261,14 @@ func (s *Store) collectWithIntegrity(ctx context.Context, id, pin string, integr
 				return e
 			}
 			defer unix.Close(dir)
-			in = collectionIntent{Version: 1, Manifest: m, Ownership: o, Integrity: integrity}
+			version := 1
+			if len(refs) > 0 {
+				version = 2
+			}
+			if !collectionVersionValid(version, m, o, refs) || version == 2 && integrity != nil {
+				return ErrRecoveryRequired
+			}
+			in = collectionIntent{Version: version, Manifest: m, Ownership: o, Integrity: integrity, ResumeDisposals: append([]ResumeRetirementDisposalReference(nil), refs...)}
 			in.Directory, e = collectionStat(dir)
 			if e != nil {
 				return e
@@ -271,7 +294,7 @@ func (s *Store) collectWithIntegrity(ctx context.Context, id, pin string, integr
 				return e
 			}
 		}
-		if !in.valid() || in.Manifest.CheckpointID != id || in.Manifest.SHA256() != pin || !sameIntegrity(in.Integrity, integrity) {
+		if !in.valid() || in.Manifest.CheckpointID != id || in.Manifest.SHA256() != pin || !sameIntegrity(in.Integrity, integrity) || !sameResumeDisposals(in.ResumeDisposals, refs) {
 			return ErrRecoveryRequired
 		}
 		if e := validateDamagedCollection(root, in); e != nil {
@@ -376,7 +399,7 @@ func (s *Store) collectWithIntegrity(ctx context.Context, id, pin string, integr
 		if e = boundary("directory-absent"); e != nil {
 			return e
 		}
-		result = CollectionReceipt{Version: 1, Manifest: in.Manifest, Ownership: in.Ownership, CollectedAt: time.Now().UTC(), Integrity: in.Integrity}
+		result = CollectionReceipt{Version: in.Version, ResumeDisposals: in.ResumeDisposals, Manifest: in.Manifest, Ownership: in.Ownership, CollectedAt: time.Now().UTC(), Integrity: in.Integrity}
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}

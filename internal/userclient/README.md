@@ -123,3 +123,30 @@ state cannot bypass administrator revocation. A response acknowledges retirement
 admission or replay; it does not establish host completion, storage disposal, or
 a successful warm retry. Preserve the private state and inspect the returned
 checkpoint operation. The separate `resume` action remains explicit.
+
+### Retired resume disposal
+
+Use the dedicated commands after obtaining the completed retirement operation ID:
+
+```sh
+vmctl user checkpoint-resume-dispose --origin https://control.example \
+  --project PROJECT_ID --machine MACHINE_ID --request dispose-attempt-one \
+  --retirement-operation RETIREMENT_OPERATION_ID
+vmctl user checkpoint-resume-disposal --origin https://control.example \
+  --project PROJECT_ID --machine MACHINE_ID --operation DISPOSAL_OPERATION_ID
+```
+
+Both commands use the existing private authenticated profile (`--state-dir`),
+TLS configuration (`--ca-file`) and explicit development-loopback option.
+Submission sends only the persisted random `key` and `retirement_operation_id`.
+The request name binds origin, authenticated user, project, machine, action and
+retirement operation before the network request. After transport loss, repeat the
+same command with the same request name; do not invent a replacement. Changed
+inputs cannot reuse that name. Successful replay still contacts the server and
+must pass current authorization; status lookup also requires current login.
+
+The CLI accepts no raw helper proof, reservation amount or generic request body.
+The server and privileged runtime determine eligible ownership and released
+capacity. JSON output is the server response: an admitted or pending operation
+is not evidence of completed disposal or capacity release. Poll the returned
+disposal operation ID with the read command and preserve any unknown outcome.

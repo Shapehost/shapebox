@@ -370,7 +370,7 @@ func (s *Store) Retire(ctx context.Context, id, pin string) (Ownership, error) {
 		if e != nil {
 			return e
 		}
-		if !ok {
+		if !ok || o.Version != 1 {
 			return ErrRecoveryRequired
 		}
 		if o.Phase == "retired" {

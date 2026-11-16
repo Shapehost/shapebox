@@ -19,6 +19,9 @@ import (
 
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
+	if len(args) > 0 && (args[0] == "checkpoint-resume-dispose" || args[0] == "checkpoint-resume-disposal") {
+		return userCheckpointDisposalCommand(args, out)
+	}
 	if len(args) > 0 && args[0] == "checkpoint-resume-retire" {
 		return userCheckpointRetirementCommand(args, out)
 	}
@@ -32,7 +35,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|project-create|member-set|member-remove|nodes|artifact-policies|enrollment-ticket|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|project-create|member-set|member-remove|nodes|artifact-policies|enrollment-ticket|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {

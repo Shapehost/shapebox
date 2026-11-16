@@ -34,10 +34,11 @@ func checkpointCleanupMatchesProfile(c CheckpointCleanupCommand, profile string,
 	return !g.active && checkpointCleanupAuthorityMatches(c, profile, g)
 }
 func checkpointCleanupAuthorityMatches(c CheckpointCleanupCommand, profile string, g checkpointProjection) bool {
-	if len(g.resumeRetirements) > 0 {
+	refs, complete := checkpointAllDisposalRefs(g)
+	if !complete || !sameDisposalReferences(refs, c.ResumeDisposals) || len(g.resumeRetirements) != len(g.resumeRetired) || len(g.resumeRetired) != len(g.resumeDisposed) {
 		return false
 	}
-	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(c.Checkpoints) != len(g.suspended) {
+	if !c.Valid() || c.ProfileSHA256 != profile || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed)+len(g.resumeRetired) || len(c.Checkpoints) != len(g.suspended) {
 		return false
 	}
 	if len(g.aborts) > 0 {
@@ -302,7 +303,9 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 		runtimes[s.Command.Source.StartOperationID] = true
 	}
 	for id := range g.resumes {
-		runtimes[id] = true
+		if _, retired := g.resumeRetired[id]; !retired {
+			runtimes[id] = true
+		}
 	}
 	runtimes[c.DiskOwnerOperationID] = true
 	lineage, err := readRestartLineage(m.p.Workspace)
@@ -338,8 +341,14 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	for _, pin := range c.Checkpoints {
 		s := byID[pin.CheckpointID]
 		integrity := checkpointCleanupIntegrity(c, pin)
+		refs, ok := checkpointOwnerDisposalRefs(g, g.owners[s.Command.Source.SuspendOperationID])
+		if !ok {
+			return z, ErrRecoveryRequired
+		}
 		if integrity != nil {
 			_, e = store.RetireDamaged(ctx, pin.CheckpointID, pin.ManifestSHA256, *integrity)
+		} else if len(refs) > 0 {
+			_, e = store.RetireAfterResumeDisposals(ctx, pin.CheckpointID, pin.ManifestSHA256, refs)
 		} else {
 			_, e = store.Retire(ctx, pin.CheckpointID, pin.ManifestSHA256)
 		}
@@ -351,6 +360,8 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 		}
 		if integrity != nil {
 			_, e = store.CollectDamaged(ctx, pin.CheckpointID, pin.ManifestSHA256, *integrity)
+		} else if len(refs) > 0 {
+			_, e = store.CollectAfterResumeDisposals(ctx, pin.CheckpointID, pin.ManifestSHA256, refs)
 		} else {
 			_, e = store.Collect(ctx, pin.CheckpointID, pin.ManifestSHA256)
 		}
@@ -362,6 +373,12 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 		}
 	}
 	for id, r := range g.resumes {
+		if _, retired := g.resumeRetired[id]; retired {
+			if e = persistentDeletedAbsent(m.p.Workspace, id); e != nil {
+				return z, e
+			}
+			continue
+		}
 		if e = checkpointRemoveBacking(ctx, m.p, id, r.Manifest); e != nil {
 			return z, e
 		}

@@ -16,6 +16,10 @@ import (
 )
 
 type CheckpointRuntime struct {
+	ResumeDisposalPrepare func(context.Context, string, hostruntime.CheckpointResumeDisposalPreparationRequest, executiongrant.Grant) (hostruntime.CheckpointResumeDisposalPreparation, error)
+	ResumeDisposalExecute func(context.Context, string, hostruntime.CheckpointResumeDisposalExecution, executiongrant.Grant) (hostruntime.CheckpointResumeDisposalResult, error)
+	ResumeDisposalLookup  func(context.Context, string, hostruntime.CheckpointResumeDisposalCommand) (hostruntime.CheckpointResumeDisposalResult, bool, error)
+
 	ResumeRetirementPrepare     func(context.Context, string, hostruntime.CheckpointResumeRetirementPreparationRequest, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementPreparation, error)
 	ResumeRetirementExecute     func(context.Context, string, hostruntime.CheckpointResumeRetirementExecution, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementResult, error)
 	ResumeRetirementLookup      func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementResult, bool, error)
@@ -47,6 +51,8 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	ResumeDisposal *resumeDisposalState `json:"resume_disposal,omitempty"`
+
 	ResumeRetirement            *resumeRetirementState                              `json:"resume_retirement,omitempty"`
 	Collect                     *hostruntime.CheckpointCollectCommand               `json:"collect,omitempty"`
 	CollectResult               *hostruntime.CheckpointCollectResult                `json:"collect_result,omitempty"`
@@ -78,6 +84,10 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "resume-disposal" && s.ResumeDisposal != nil && s.ResumeDisposal.Result != nil {
+		return s.ResumeDisposal.Result
+	}
+
 	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Result != nil {
 		return s.ResumeRetirement.Result
 	}
@@ -122,6 +132,11 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "resume-disposal" && s.ResumeDisposal != nil {
+		c := s.ResumeDisposal.Command
+		return c.Retirement.Command.Resume.Manifest.Source.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
+	}
+
 	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil {
 		c := s.ResumeRetirement.Command
 		return c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
@@ -176,6 +191,13 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "resume-disposal" {
+		return s.validResumeDisposal()
+	}
+	if s.ResumeDisposal != nil {
+		return false
+	}
+
 	if s.Phase == "resume-retirement" {
 		return s.validResumeRetirement()
 	}
@@ -447,6 +469,10 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "resume-disposal" {
+		return c.flushResumeDisposal(ctx, s)
+	}
+
 	if s.Phase == "resume-retirement" {
 		return c.flushResumeRetirement(ctx, s)
 	}
@@ -714,7 +740,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 	flush := func(s checkpointState) error {
-		if s.Phase == "resume-retirement" && s.valid() {
+		if (s.Phase == "resume-retirement" || s.Phase == "resume-disposal") && s.valid() {
 			return c.flushCheckpoint(retirementCtx, s)
 		}
 		return c.flushCheckpoint(ctx, s)

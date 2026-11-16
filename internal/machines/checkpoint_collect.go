@@ -80,12 +80,9 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	if r.ResumeCommand.CheckpointResume == nil || !r.ResumeCommand.Valid() || !r.ResumeReceipt.ValidFor(*r.ResumeCommand.CheckpointResume) {
 		return empty, false, ErrConflict
 	}
-	var retainedAttempts bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_resume_retirements WHERE checkpoint_id=$1)`, checkpointID).Scan(&retainedAttempts); e != nil {
+	disposals, e := checkpointDisposalReferences(ctx, tx, r)
+	if e != nil {
 		return empty, false, e
-	}
-	if retainedAttempts {
-		return empty, false, ErrConflict
 	}
 	var busy bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, machine).Scan(&busy); e != nil {
@@ -114,6 +111,10 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	}
 	source := successor.SuspendReceipt.Manifest.Source
 	command := hostruntime.CheckpointCollectCommand{Version: 1, OperationID: operation, NodeGenerationSHA256: source.NodeGenerationSHA256, MachineID: machine, NodeID: node, DiskOwnerOperationID: r.Discovery.Source.DiskOwnerOperationID, ProfileSHA256: r.Discovery.Source.ProfileSHA256, Target: *r.SuspendReceipt, Resume: *r.ResumeReceipt, Successor: *successor.SuspendReceipt}
+	if len(disposals) > 0 {
+		command.Version = 2
+		command.ResumeDisposals = disposals
+	}
 	if !command.Valid() {
 		return empty, false, ErrConflict
 	}
@@ -195,6 +196,9 @@ func (s *Store) CompleteCheckpointCollect(ctx context.Context, leaf *x509.Certif
 	}
 	if r.State != "collecting" {
 		return empty, false, ErrConflict
+	}
+	if e = releaseSuccessfulResumeCopy(ctx, tx, r, input); e != nil {
+		return empty, false, e
 	}
 	changed, e := tx.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt=$2 WHERE checkpoint_id=$1 AND released_at IS NULL`, r.ID, string(raw))
 	if e != nil {

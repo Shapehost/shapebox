@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -61,15 +62,6 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	if e != nil {
 		return empty, false, e
 	}
-	// Existing cleanup receipts do not account for quarantined never-launched
-	// copies. Preserve every storage hold until typed disposal is implemented.
-	var retainedAttempts bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_resume_retirements r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=$1)`, machine).Scan(&retainedAttempts); e != nil {
-		return empty, false, e
-	}
-	if retainedAttempts {
-		return empty, false, ErrConflict
-	}
 	var cold *CheckpointColdOperation
 	coldRow, coldErr := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1 FOR UPDATE`, machine))
 	if coldErr == nil {
@@ -100,6 +92,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		return empty, false, e
 	}
 	var pins []hostruntime.CheckpointPin
+	var checkpoints []CheckpointOperation
 	var anchor CheckpointOperation
 	var recoveryAnchor *CheckpointOperation
 	for rows.Next() {
@@ -108,6 +101,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 			rows.Close()
 			return empty, false, err
 		}
+		checkpoints = append(checkpoints, r)
 		if r.State == "retired" {
 			if r.CollectReceipt != nil {
 				if r.CollectCommand == nil || !r.CollectReceipt.ValidFor(*r.CollectCommand) || r.SuspendReceipt == nil || r.CollectCommand.Target.Manifest.SHA256() != r.SuspendReceipt.Manifest.SHA256() {
@@ -135,6 +129,14 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	rows.Close()
 	if e != nil {
 		return empty, false, e
+	}
+	var disposals []checkpoint.ResumeRetirementDisposalReference
+	for _, cp := range checkpoints {
+		refs, err := checkpointDisposalReferences(ctx, tx, cp)
+		if err != nil {
+			return empty, false, err
+		}
+		disposals = append(disposals, refs...)
 	}
 	if len(pins) == 0 {
 		return empty, false, ErrConflict
@@ -191,6 +193,20 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		return empty, false, e
 	}
 	cleanup := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: op, MachineID: machine, NodeID: node, NodeGenerationSHA256: c.NodeGeneration, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), DiskOwnerOperationID: anchor.Discovery.Source.DiskOwnerOperationID, ProfileSHA256: anchor.Discovery.Source.ProfileSHA256, Checkpoints: pins}
+	if len(disposals) > 0 {
+		cleanup.Version = 2
+		cleanup.ResumeDisposals = disposals
+	}
+	if recoveryAnchor != nil && recoveryAnchor.State == "resume_retryable" {
+		// The consumed failed attempt never became a runtime. The exact source
+		// named by its authenticated suspend receipt remains the cleanup anchor.
+		if recoveryAnchor.ResumeCommand == nil || recoveryAnchor.ResumeCommand.CheckpointResume == nil || recoveryAnchor.SuspendReceipt == nil || len(disposals) == 0 {
+			return empty, false, ErrConflict
+		}
+		source := recoveryAnchor.ResumeCommand.CheckpointResume.Manifest.Source
+		cleanup.StartOperationID = source.StartOperationID
+		cleanup.StartCommandSHA256 = source.StartCommandSHA256
+	}
 	if cold != nil {
 		cleanup.Cold = cold.Receipt
 		cleanup.Disposal = cold.DisposalReceipt
@@ -304,6 +320,9 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 				return empty, false, ErrConflict
 			}
 			continue
+		}
+		if e = releaseSuccessfulResumeCopy(ctx, tx, prior, input); e != nil {
+			return empty, false, e
 		}
 		result, e := tx.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt=$3 WHERE checkpoint_id=$1 AND released_at IS NULL AND EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.id=$1 AND c.machine_id=$2)`, pin.CheckpointID, r.MachineID, string(raw))
 		if e != nil {
