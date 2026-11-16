@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "driver_tested_commit": "58734bbd075ae6b1eec5f61e5e0ac19b84648169",
+  "image_declared_revision": "e98d9b621144a6275750c8fa28740f9aae999039",
+  "result_sha256": "9e1731569ca14ad4c3b6a2a63c0c80df6b24a7184cd4201287caeb468e61dff7",
+  "scope": "driver execution against previously qualified reference image, not current product release"
+}
