@@ -716,3 +716,10 @@ Parent after-certificate-recovery inventory matches original before baseline exc
 - Source `947dc0f0`: actual Linux/root protected source/target provenance files, signed synthetic acceptances, real payload pins and retained preparation session passed. Positive case 0.39 s; four refusal cases 0.80 s; expiry/fleet cancellation cleanup 1.56 s. Native typed/projection suite 2.481 s (Linux fixture bodies excluded on macOS).
 - Observed scope is protected filesystem/session behavior with injected host-generation observation and synthetic qualification evidence. No installed helper, actual cgroup/network containment or microVM restore is claimed. Public preparation retains the real configured observer; no dispatch path is enabled.
 - The prior positive preparation/session gap is covered at that fixture boundary; actual guarded-launch state, composed full lifecycle, same-RAM guest and M0–M7 acceptance remain open. [Evidence](reports/evidence/transition-host-terminal/linux-protected-preparation-947dc0f0.txt).
+
+
+### Recorded transition terminal ownership observation
+
+- Source `259228ce` + `2e404a4a`: a separate read-only 30-second observation returns the exact existing exited ownership and original launch grant/journal hashes for an accepted running result. It does not synthesize an exit, repair journals or release debt.
+- Actual Linux/root tests passed graceful/service journal observations with unchanged protected state/accounting (1.12 s), eight refusals (3.35 s), and twelve contract substitutions (0.11 s); native canonical test 0.559 s. [Evidence](reports/evidence/transition-host-terminal/linux-terminal-observation-2e404a4a.txt).
+- Exit backend evidence remains synthetic. Fresh signed transport, CP acceptance and composed cleanup/lifecycle remain separate work; no launch dispatch or milestone closure is claimed.

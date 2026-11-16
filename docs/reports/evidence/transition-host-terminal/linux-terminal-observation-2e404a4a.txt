@@ -1,0 +1,51 @@
+=== RUN   TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites
+=== RUN   TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites/graceful
+=== RUN   TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites/service
+--- PASS: TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites (1.12s)
+    --- PASS: TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites/graceful (0.52s)
+    --- PASS: TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites/service (0.61s)
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/running
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/missing-exit-journal
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/missing-launch-authorization
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/wrong-issuer
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/different-runtime
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/expired
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/canceled
+=== RUN   TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/missing-prepared
+--- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory (3.35s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/running (0.18s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/missing-exit-journal (0.45s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/missing-launch-authorization (0.44s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/wrong-issuer (0.46s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/different-runtime (0.47s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/expired (0.44s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/canceled (0.44s)
+    --- PASS: TestTransitionOwnershipObservationRefusesIncompleteOrSubstitutedHistory/missing-prepared (0.47s)
+=== RUN   TestTransitionOwnershipObservationExactContract
+=== RUN   TestTransitionOwnershipObservationExactContract/challenge
+=== RUN   TestTransitionOwnershipObservationExactContract/resume-execution
+=== RUN   TestTransitionOwnershipObservationExactContract/phase
+=== RUN   TestTransitionOwnershipObservationExactContract/missing-running-runtime
+=== RUN   TestTransitionOwnershipObservationExactContract/exit-before-start
+=== RUN   TestTransitionOwnershipObservationExactContract/exit-runtime
+=== RUN   TestTransitionOwnershipObservationExactContract/exit-hash
+=== RUN   TestTransitionOwnershipObservationExactContract/prepared-hash
+=== RUN   TestTransitionOwnershipObservationExactContract/observed-expired
+=== RUN   TestTransitionOwnershipObservationExactContract/grant-command
+=== RUN   TestTransitionOwnershipObservationExactContract/grant-signature
+=== RUN   TestTransitionOwnershipObservationExactContract/wrong-issuer
+--- PASS: TestTransitionOwnershipObservationExactContract (0.11s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/challenge (0.00s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/resume-execution (0.00s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/phase (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/missing-running-runtime (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/exit-before-start (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/exit-runtime (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/exit-hash (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/prepared-hash (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/observed-expired (0.00s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/grant-command (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/grant-signature (0.01s)
+    --- PASS: TestTransitionOwnershipObservationExactContract/wrong-issuer (0.01s)
+PASS

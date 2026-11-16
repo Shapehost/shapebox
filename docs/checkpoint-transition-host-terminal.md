@@ -77,3 +77,12 @@ Earlier local fixture failures are retained in `tools/transition-terminal-draft/
 
 
 The launch-core fixture is ordered explicitly by `9544ef47`: target prepared/launched journals are absent before execution; its injected backend writes the exact prepared journal before the immediate guard, asserts the launched journal is absent at that boundary, and records launched only after the guard passes. Actual Linux passed in 0.79 s ([transcript](reports/evidence/transition-host-terminal/linux-ordered-launch-core.txt)). This covers the protected no-NIC prepared-state projection boundary, not an actual privileged cgroup or restricted-network intent, guest process start, or microVM restore.
+
+
+## Read-only recorded terminal ownership
+
+Source `259228ce` and `2e404a4a` add a distinct 30-second ownership-observation request and protected host reader. This reads an existing `transition_exited` owner for one exact accepted running result, including its original signed execution grant and prepared, launched and exit-proof journal hashes. Both the retained runtime and exit runtime must match the accepted runtime, with exit no earlier than its observed start. The configured issuer verifies historical launch authority; fresh observation authorization belongs to the helper transport/control-plane slice. The reader acquires the existing lifecycle gate and directory lock, repeats protected graph/journal validation and returns no inferred exit, repaired journal or accounting credit.
+
+Actual bounded Linux/root fixtures passed graceful-stop and service-shutdown observations with unchanged protected journal bytes, filesystem metadata and retained disk accounting (1.12 s), eight refusal cases (3.35 s), and twelve canonical substitution checks (0.11 s). Refusals include a still-running owner, missing exit/launch/prepared records, wrong issuer, different runtime, expiry and cancellation. The canonical native test passed in 0.559 s. [Transcript](reports/evidence/transition-host-terminal/linux-terminal-observation-2e404a4a.txt).
+
+The exit-producing backend remains injected fixture evidence; observation itself performs real protected filesystem reads and signature checks. This is not live guest exit evidence or permission to release allocations. Composed CP acceptance, transport authorization and full cleanup acceptance remain separate gates.
