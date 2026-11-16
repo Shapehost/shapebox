@@ -104,6 +104,9 @@ func captureQualification(ctx context.Context, root, lane Profile, id string, ob
 	if e != nil || !r.ValidQualificationEvidence() {
 		return r, e
 	}
+	if r.OperationID != id {
+		return r, ErrRecoveryRequired
+	}
 	afterRoot, afterCompat, e := observe(ctx, root)
 	if e != nil {
 		return r, e
@@ -130,6 +133,9 @@ func captureQualification(ctx context.Context, root, lane Profile, id string, ob
 func (f *PersistentFleet) LookupQualificationProvenance(ctx context.Context, id string) (QualificationProvenance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.lookupQualificationProvenanceLocked(ctx, id)
+}
+func (f *PersistentFleet) lookupQualificationProvenanceLocked(ctx context.Context, id string) (QualificationProvenance, error) {
 	var p QualificationProvenance
 	if f.closed || f.qualification == nil || !operationPattern.MatchString(id) {
 		return p, ErrInvalid

@@ -21,15 +21,15 @@ a device-layout hash.
 
 Captures live under `qualification-provenance/<challenge-id>.capture.json` in the
 fleet workspace. Each record is limited to 64 KiB and the directory is limited to
-256 records (16 MiB reserved in qualification storage admission). Records are
+256 captures plus one 4 KiB acceptance binding per capture (17 MiB reserved in qualification storage admission). Records are
 never automatically overwritten or pruned. Reaching the bound refuses further
 capture; it does not silently discard retained historical evidence. Read-only
 lookup rechecks the canonical capture bytes and the matching retained smoke
 receipt. Missing or legacy incomplete provenance cannot authorize a transition.
 
-This change does **not** assert control-plane acceptance or grant launch
-permission. The next integration must bind the capture to an authenticated,
-CP-signed acceptance of the exact node/challenge/epoch/generation/receipt hash.
+The capture alone does **not** assert control-plane acceptance or grant launch
+permission. The separate signed binding below authenticates CP acceptance of
+the exact node/challenge/epoch/generation/receipt hash.
 Node-forwarded unsigned acceptance JSON is insufficient. Transition execution
 must additionally resolve both protected records, observe the current environment,
 verify checkpoint payload and process fences, and obtain fresh action-specific
@@ -41,3 +41,27 @@ records. It covers fresh capture, historical lookup, immutable replay, replaced
 root/lane paths, generation drift, missing envelope, mismatched receipt generation,
 and refusal to backfill an existing complete historical journal. These tests are
 not a real Linux qualification or restored-microVM acceptance run.
+
+
+## Signed acceptance binding
+
+After the authenticated control plane accepts the exact qualification receipt,
+normal runtime-enabled node workers fetch the helper's local capture and request
+`/v1/nodes/qualification/provenance-authorize`. The control plane rechecks the
+current node, challenge, epoch, generation, receipt hash and acceptance interval.
+It signs a separate 30-second `linux_qualification_provenance_accept` grant over
+the complete acceptance and capture hash. This grant cannot authorize checkpoint
+resume or any runtime action.
+
+The helper resolves its protected capture and retained receipt again, verifies
+the configured node identity/signature, and immutably writes
+`<challenge-id>.accepted.json`. An exact replay returns the original binding;
+a changed epoch/receipt cannot overwrite it. Historical reads verify the original
+signature at its issue time, retaining evidence after the short binding grant
+expires. Current transition policy and execution authority remain separate gates.
+Unsigned node-forwarded acceptance JSON never becomes protected acceptance.
+
+The node persists completion only after the helper acknowledges the binding.
+Lost acknowledgements retry the same capture; already completed bindings avoid
+repeated HTTP/helper work. Missing legacy capture is recorded as unavailable and
+does not fabricate provenance or prevent ordinary same-stack qualification.

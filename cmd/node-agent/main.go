@@ -85,6 +85,9 @@ func run(args []string) error {
 		r, e := localhelper.Smoke(ctx, path, id)
 		return r.Receipt, e
 	})
+	if cfg.RuntimeReconciliation {
+		client.SetQualificationProvenanceHelpers(localhelper.LookupQualificationProvenance, localhelper.AcceptQualificationProvenance)
+	}
 	client.SetQualificationLookup(func(ctx context.Context, path, id string) (hostruntime.Receipt, bool, error) {
 		r, e := localhelper.Lookup(ctx, path, id)
 		if e != nil {
