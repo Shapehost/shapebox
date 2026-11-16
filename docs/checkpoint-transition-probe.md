@@ -51,3 +51,10 @@ Installed same-RAM transition and signed terminal/disposal acceptance remain ope
 Final local validation: affected native macOS race tests passed in 5.960 seconds;
 Linux amd64 hostruntime test compilation passed; `git diff --check` passed.
 The Linux-only PID regression has been compiled but not executed in this slice.
+
+Review caught a bounded-duration gap: expiry was checked before/after inspection
+but the caller could supply an unbounded context. Both fleet and manager entries
+now derive an internal deadline from the request expiry. A blocking-inspector
+regression verifies the deadline and cancellation. Affected native race tests
+passed in 4.685 seconds after the manager correction; the final fleet deadline
+addition also passed Linux amd64 test compilation and the focused expiry test.

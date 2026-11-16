@@ -14,6 +14,8 @@ func (f *PersistentFleet) ProbeCheckpointTransitionRecovery(ctx context.Context,
 	if !q.ValidAt(time.Now().UTC()) {
 		return zero, ErrInvalid
 	}
+	ctx, cancel := context.WithDeadline(ctx, q.ExpiresAt)
+	defer cancel()
 	c := q.Ownership.Resume
 	f.mu.Lock()
 	entries, err := f.entries()
@@ -50,6 +52,10 @@ func (f *PersistentFleet) ProbeCheckpointTransitionRecovery(ctx context.Context,
 
 func (m *PersistentManager) probeCheckpointTransitionRecovery(ctx context.Context, q CheckpointTransitionProbe, validate persistentRecoveryProof) (CheckpointTransitionProbeResult, error) {
 	var zero CheckpointTransitionProbeResult
+	// Caller cancellation alone is insufficient: enforce the signed observation
+	// window during slow backing and process inspection as well as at publication.
+	ctx, cancel := context.WithDeadline(ctx, q.ExpiresAt)
+	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed || m.session != nil || !q.ValidAt(time.Now().UTC()) || ctx.Err() != nil {

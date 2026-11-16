@@ -142,3 +142,21 @@ func TestTransitionProbeRechecksOwnerAfterSlowVerification(t *testing.T) {
 		t.Fatal("accepted owner changed during verification")
 	}
 }
+
+func TestTransitionProbeBoundsSlowInspectorByExpiry(t *testing.T) {
+	m, q := transitionProbeFixture(t)
+	q.IssuedAt = time.Now().UTC()
+	q.ExpiresAt = q.IssuedAt.Add(150 * time.Millisecond)
+	entered := false
+	_, err := m.probeCheckpointTransitionRecovery(context.Background(), q, func(ctx context.Context, _ Profile, _ PersistentOwnership, _ LaunchedOwnership) error {
+		entered = true
+		if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(q.ExpiresAt) {
+			t.Fatal("missing request deadline")
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !entered || err == nil {
+		t.Fatal("unbounded inspector", entered, err)
+	}
+}
