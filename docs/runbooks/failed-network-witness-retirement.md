@@ -633,3 +633,20 @@ Eleven controlled local tests pass, including the actual systemd fragment shape,
 wrong mask targets, unchanged interrupted-journal verification, no additional
 service commands and corrupted-step refusal. No corrected live verification
 result is claimed by this source change.
+
+
+Installed postcondition verification subsequently passed at reviewed source
+`f7086116d8755a3a9cdbbe34227355765fc4c368`, executor SHA256
+`84c53b9831252655f9826f3a098f8c7fce82aacffa876fb654f8a463540d79ef`.
+QGA73906 exited0, verified the original manifest
+`564eb8907e6e8f10732b6d773baa3cb404eeeea8f89909a49aa9d3bf498da583`,
+unchanged seven-step journal, source files/specials/archives, masked services and
+unbound installation on the original boot. The result explicitly retains
+`original_apply_completed:false`: the earlier apply failure was not rewritten.
+A separate CP comparison passed unchanged holds/generation against the
+coordinator-verified baseline SHA256
+`3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b`,
+and the original failed report is unchanged. [Curated receipt and boundaries](../reports/evidence/retained-13345-retirement/quarantine-postconditions.json)
+records these separate proof layers. Parent application comparison is not yet
+recorded here; no parent-preservation claim, witness archival, checkpoint resume
+or new network cycle follows from this verification.

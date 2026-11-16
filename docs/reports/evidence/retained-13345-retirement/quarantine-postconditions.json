@@ -1,0 +1,36 @@
+{
+  "scope": "installed_retained13345_quarantine_postcondition_evidence",
+  "reviewed_source": "f7086116d8755a3a9cdbbe34227355765fc4c368",
+  "executor_sha256": "84c53b9831252655f9826f3a098f8c7fce82aacffa876fb654f8a463540d79ef",
+  "qga_pid": 73906,
+  "exited": true,
+  "exitcode": 0,
+  "verification": {
+    "verified": true,
+    "scope": "retained13345_quarantine_postconditions_only",
+    "original_apply_completed": false,
+    "journal_unchanged": true,
+    "manifest_sha256": "564eb8907e6e8f10732b6d773baa3cb404eeeea8f89909a49aa9d3bf498da583",
+    "boot_id": "b0a6125a-cb90-4700-a5a9-fcc03f5e1243",
+    "vm_uuid": "7d884427-4524-4109-a73b-fc847229a72d",
+    "source_files_preserved": true,
+    "specials_preserved": true,
+    "archives_preserved": true,
+    "installation_unbound": true,
+    "services_masked": true,
+    "no_mutation_performed": true
+  },
+  "control_plane_comparison": {
+    "holds_and_generation_unchanged": true,
+    "failed_report_unchanged": true,
+    "baseline_sha256": "3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b",
+    "baseline_hash_source": "coordinator independently verified comparison baseline"
+  },
+  "parent_application_comparison": "not_yet_recorded",
+  "acceptance_limits": {
+    "original_apply_passed": false,
+    "live_checkpoint_resumed": false,
+    "witness_archived": false,
+    "network_cycles_credited": 0
+  }
+}
