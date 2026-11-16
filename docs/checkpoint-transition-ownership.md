@@ -1,6 +1,6 @@
 # Durable ownership fence for an execution-environment transition
 
-This is a store-only implementation slice. It does not enable a control-plane,
+This is a store-only implementation slice. The follow-on [typed lifecycle](checkpoint-transition-lifecycle.md) adds terminal and collection methods. Neither enables a control-plane,
 helper or node resume path. The [transition policy contract](checkpoint-transition-contract.md)
 and [upgrade design](checkpoint-helper-upgrade-compatibility-design.md) define the
 separate authority and compatibility gates.
@@ -33,11 +33,10 @@ process are not treated as authority or removed by this slice.
 The version-3 reader requires canonical JSON and rejects unknown fields. Existing
 version-1/version-2 serializers and validators remain unchanged. Ordinary
 ownership, projection, claim, retirement and collection readers reject version 3;
-they do not reinterpret it or delete its memory payload. Explicit running/exit,
-retirement/disposal, successor checkpoint, guest/file cleanup and final collection
-support must be implemented and tested before wiring this claim into a live
-executor. This claim-only slice provides no way to resume or clean up a live
-version-3 attempt.
+they do not reinterpret it or delete its memory payload. Typed store running/exit, never-launched retirement and final collection are
+implemented in the follow-on lifecycle layer. Host receipt verification, successor
+checkpoint and guest/file cleanup integration still must be implemented and
+tested before wiring this claim into a live executor.
 
 ## Validation
 
