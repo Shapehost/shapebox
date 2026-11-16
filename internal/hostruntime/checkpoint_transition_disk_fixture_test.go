@@ -22,6 +22,11 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 	_, prepared := ownershipFixture(t)
 	p, s, old, _ := checkpointProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
 	policy, evidence := transitionFixture()
+	// Checkpoint compatibility permits arbitrary host IDs; full generation
+	// evidence requires the observed machine-ID digest. Bind it before hashing.
+	s.Manifest.Compatibility.HostID = evidence.Source.Root.MachineIDHash
+	s.Command.Compatibility = s.Manifest.Compatibility
+	old.CurrentCompatibility = s.Manifest.Compatibility
 	for _, env := range []*CheckpointTransitionEnvironment{&evidence.Source, &evidence.Target} {
 		env.Compatibility = s.Manifest.Compatibility
 		for _, g := range []*HostGeneration{&env.Root, &env.Qualification} {
@@ -92,7 +97,7 @@ func transitionExecutionOnDiskFixture(t *testing.T) (*PersistentManager, Transit
 	proof := checkpoint.ResumeTransitionProof{Version: 1, TransitionID: strings.Repeat("9", 32), ManifestSHA256: s.Manifest.SHA256(), PriorOwnershipSHA256: checkpoint.OwnershipSHA256(prior), PriorRevision: prior.Revision, SourceNodeGenerationSHA256: evidence.SourceNodeGenerationSHA256, TargetNodeGenerationSHA256: evidence.TargetNodeGenerationSHA256, PolicySHA256: policy.SHA256(), EvidenceSHA256: evidence.SHA256(), OperationID: identity.OperationID, AssignmentID: identity.AssignmentID, AssignmentEpoch: identity.AssignmentEpoch, MachineGeneration: identity.MachineGeneration}
 	c := TransitionResumeCommand{Version: 1, PreparationID: strings.Repeat("0", 32), ProfileSHA256: profileHash(p), MachineCommandSHA256: strings.Repeat("7", 64), Manifest: s.Manifest, ManifestSHA256: s.Manifest.SHA256(), Identity: identity, PriorOwnership: prior, Proof: proof, Policy: policy, Evidence: evidence, CurrentCompatibility: s.Manifest.Compatibility, IssuedAt: retired.CompletedAt.Add(time.Second)}
 	if !c.Valid() {
-		t.Fatal("invalid full disk transition command")
+		t.Fatalf("invalid full disk transition command: policy=%v evidence=%v source=%v target=%v diff=%v manifest=%v prior=%v", policy.ValidAt(c.IssuedAt), evidence.Valid(), transitionEnvironmentValid(evidence.Source), transitionEnvironmentValid(evidence.Target), ValidateCheckpointTransitionDiff(policy, evidence), c.Manifest.Valid(), prior.ValidFor(c.Manifest))
 	}
 	status := observationFixture()
 	status.RuntimeProfile = &c.Manifest.Resources
