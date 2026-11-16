@@ -1,0 +1,17 @@
+{"file": "apply-plan.json", "sha256": "895fe6e373b7d83d35b6637ad79ef309a13e80e7e15d9f13999ed5656bb96cee", "uid": 0, "mode": "0o600", "keys": ["account", "agent", "automatic_qualification", "config", "created_at", "forwarding", "helper_preflight", "helper_unit", "node_ca", "node_config", "node_unit", "plan_sha256", "proposed_actions", "runtime_trust", "server_ca", "smoke_profile", "snapshot", "version"], "pins": {"agent": {"kind": "node-agent", "path": "/opt/agents-cloud-lab/network-f5b8f61-741cc689/bin/node-agent", "sha256": "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29"}, "node_config": {"path": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/node.json", "sha256": "df290e592cc5f9ae092ab79921af9a314d9ce2c2e500cbe4fa19f19cb22fe701"}, "server_ca": {"path": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/tls.pem", "sha256": "6d1504a3f988150f9a7b8af6fb8f1634c694df60d53b22c422b75d05df6643eb"}, "node_ca": {"path": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/issuer/ca.pem", "sha256": "8bf77cb1877d94d107a9a9797ea792ad062cd0dd7dd10ee34c862b0306fb8a65"}, "helper_preflight": {"path": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/preflight.json", "sha256": "8ca2ded72732dac96343edb69e910cc0dd483be5eb7cd0d4de245ae5d9b310f6"}, "runtime_trust": {"path": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/runtime-trust.json", "sha256": "9746a5de8484d964a0edda00670ce2075140b1a893a2af0a4e793dde4eead29b"}, "plan_sha256": "d06507c482e14e0b0f8334024d9f00db2ee6083646330fa5c3abbf27dc8b8f41"}}
+{"file": "node.json", "sha256": "df290e592cc5f9ae092ab79921af9a314d9ce2c2e500cbe4fa19f19cb22fe701", "uid": 0, "mode": "0o600", "keys": ["auto_qualification", "exec_reconciliation", "expected_node_id", "file_reconciliation", "file_stream_relay", "helper_socket", "lifecycle_reconciliation", "node_ca_file", "runtime_reconciliation", "server_ca_file", "server_url", "state_directory", "ticket_file"], "identity_paths": {"expected_node_id": "0b38d2d218d95f0aa2280c13c2e2f7a3", "helper_socket": "/run/agents-cloud-helper/helper.sock", "server_ca_file": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/tls.pem", "node_ca_file": "/opt/agents-cloud-lab/service-split-13345ca8d8d1/issuer/ca.pem"}}
+{"file": "server.json", "sha256": "359c114db94b8460cf8120632474d2cbdd6c80a8510f1d25934374f12b0cbb1c", "uid": 0, "mode": "0o600", "keys": ["database_url_file", "execution_signing_key_file", "external_origin", "listen", "node_ca_cert_file", "node_ca_key_file", "tls_cert_file", "tls_key_file"]}
+{"file": "installer.json", "sha256": "c65952045523722a84c98e6eeb5a427d52b1c3a7ba8aa3444dfb36c24df8f1cb", "uid": 0, "mode": "0o600", "keys": ["helper_preflight_file", "installer", "managed_ipv4_forwarding", "resource_policy", "runtime", "smoke_profile_file"]}
+{"file": "runtime-trust.json", "sha256": "9746a5de8484d964a0edda00670ce2075140b1a893a2af0a4e793dde4eead29b", "uid": 0, "mode": "0o600", "keys": ["node_id", "public_key"]}
+MainPID=0
+Id=agents-cloud-node.service
+ActiveState=inactive
+SubState=dead
+FragmentPath=/etc/systemd/system/agents-cloud-node.service
+
+MainPID=0
+Id=agents-cloud-helper.service
+ActiveState=inactive
+SubState=dead
+FragmentPath=/etc/systemd/system/agents-cloud-helper.service
+

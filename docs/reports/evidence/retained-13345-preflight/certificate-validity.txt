@@ -1,0 +1,20 @@
+{"state_directory": "/var/lib/agents-cloud/service-agent", "uid": 61002, "gid": 61002, "mode": "0o700", "entries": ["checkpoints", "command-inbox", "exec-retention.json", "guest-execs", "guest-files", "identity.json", "lock", "runtime-reports"]}
+{"identity_sha256": "f287cb48aaa71c2809f862e68bcdfeac23716e0f3f6dd8e2a96f1397cdd6cd58", "keys": ["certificate_pem", "csr_pem", "key_pem", "node_ca_sha256", "node_id", "qualification", "sequence", "server_ca_sha256", "server_url"], "node_id": "0b38d2d218d95f0aa2280c13c2e2f7a3"}
+node_certificate
+notBefore=Nov 15 23:46:38 2026 GMT
+notAfter=Nov 16 00:47:38 2026 GMT
+sha256 Fingerprint=2E:CB:AC:42:81:08:07:99:AB:78:E2:AB:61:B8:5E:1A:56:A9:FB:40:B5:CD:2D:97:2A:DE:8C:21:35:1A:AA:37
+
+certificate_parse_exit 0
+tls.pem
+notBefore=Nov 15 23:47:30 2026 GMT
+notAfter=Nov 16 23:47:30 2026 GMT
+sha256 Fingerprint=CD:D3:8C:1B:C6:57:45:FF:DC:1A:52:78:C3:4B:9D:F5:26:49:51:A4:C7:E4:8E:35:78:97:D3:86:A1:69:01:E3
+
+certificate_parse_exit 0
+issuer/ca.pem
+notBefore=Nov 15 23:46:30 2026 GMT
+notAfter=Nov 15 23:47:30 2027 GMT
+sha256 Fingerprint=5F:90:47:B1:FF:49:F0:FF:4B:DA:50:A5:67:31:43:E4:9B:04:8A:85:BC:B0:87:B3:FF:12:1B:F7:73:A7:FE:A2
+
+certificate_parse_exit 0
