@@ -78,3 +78,20 @@ func TestTransitionWarmCleanupRequiresExplicitV2ProtectedEdge(t *testing.T) {
 		t.Fatal("source mutated")
 	}
 }
+
+func TestTransitionWarmRuntimeUsesExactTypedReceipt(t *testing.T) {
+	w, g, _ := transitionWarmFixture(t)
+	r := g.transitionResumed[w.Target.StartOperationID]
+	if !warmRuntimeMatches(g, w.Target.StartOperationID, r.Runtime) {
+		t.Fatal("typed runtime refused")
+	}
+	changed := r.Runtime
+	changed.StartTicks++
+	if warmRuntimeMatches(g, w.Target.StartOperationID, changed) {
+		t.Fatal("different runtime accepted")
+	}
+	delete(g.transitionResumed, w.Target.StartOperationID)
+	if warmRuntimeMatches(g, w.Target.StartOperationID, r.Runtime) {
+		t.Fatal("missing target receipt accepted")
+	}
+}
