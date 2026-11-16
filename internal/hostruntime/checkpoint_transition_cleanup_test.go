@@ -34,6 +34,7 @@ func transitionCollectFixture(t *testing.T) (TransitionCollectCommand, Transitio
 	next.Source.AssignmentID = c.Identity.AssignmentID
 	next.Source.AssignmentEpoch = c.Identity.AssignmentEpoch
 	next.Source.NodeGenerationSHA256 = c.Identity.NodeGenerationSHA256
+	next.Source.ArtifactPolicyID = c.TargetArtifactPolicyID
 	next.IssuedAt = r.CompletedAt.Add(time.Second)
 	manifest := c.Manifest
 	manifest.CheckpointID = next.CheckpointID

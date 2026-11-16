@@ -163,7 +163,7 @@ func transitionSuccessorJournalMatches(g checkpointProjection, c SuspendCommand)
 		return false
 	}
 	a := p.Manifest.Source
-	if s.MachineID != a.MachineID || s.ProjectID != a.ProjectID || s.NodeID != a.NodeID || s.DiskOwnerOperationID != a.DiskOwnerOperationID || s.ProfileSHA256 != a.ProfileSHA256 || s.RuntimeProfileSHA256 != a.RuntimeProfileSHA256 || s.GuestBootID != a.GuestBootID || s.NetworkMode != a.NetworkMode || s.ArtifactPolicyID != a.ArtifactPolicyID || s.KernelSHA256 != a.KernelSHA256 || s.RootFSSHA256 != a.RootFSSHA256 || s.DataDiskSHA256 != a.DataDiskSHA256 || s.InitrdSHA256 != a.InitrdSHA256 || s.FirecrackerSHA256 != a.FirecrackerSHA256 || s.JailerSHA256 != a.JailerSHA256 {
+	if s.MachineID != a.MachineID || s.ProjectID != a.ProjectID || s.NodeID != a.NodeID || s.DiskOwnerOperationID != a.DiskOwnerOperationID || s.ProfileSHA256 != a.ProfileSHA256 || s.RuntimeProfileSHA256 != a.RuntimeProfileSHA256 || s.GuestBootID != a.GuestBootID || s.NetworkMode != a.NetworkMode || s.ArtifactPolicyID != p.TargetArtifactPolicyID || s.KernelSHA256 != a.KernelSHA256 || s.RootFSSHA256 != a.RootFSSHA256 || s.DataDiskSHA256 != a.DataDiskSHA256 || s.InitrdSHA256 != a.InitrdSHA256 || s.FirecrackerSHA256 != a.FirecrackerSHA256 || s.JailerSHA256 != a.JailerSHA256 {
 		return false
 	}
 	if successor, complete := g.suspended[s.SuspendOperationID]; complete {
