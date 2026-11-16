@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "status": "evidence-review-only-not-installed-policy",
+  "run": "service-split-13345ca8d8d1",
+  "source_commit": "f5b8f616bf0b581c7e9f1a72b555c482be931856",
+  "observer_sha256": "aa676eb1f46e5ec9e604e6eeb0765faf103ab57564cbbf27a3b40edba1e303a0",
+  "report_sha256": "a68531c97b1b5d26fc3c6d01afc2bd1edb16cb56e89838d0e6096da6b0cc7fcb",
+  "release_sha256": "7b41128ec52581f2bc78b3bcca62a58037ba9dbc11cb438c2464c0eaf7127868",
+  "helper_sha256": "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29",
+  "inference": "In frozen source debugger is assigned only after HardwareBoundary construction succeeds. helper_detached is emitted only when debugger is not None. The constructor verifies the running executable device/inode against the pinned hash-verified binary before attaching. Thus this exact release receipt supports successful historical identity checks; it does not supply the original PID/start ticks.",
+  "missing": [
+    "original helper PID/start ticks absent in this release artifact",
+    "source staging verification must still bind this frozen observer to historical execution",
+    "current binary inode is not proof of unchanged historical inode"
+  ],
+  "runtime_authority": false
+}

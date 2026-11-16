@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "source": "81360901fd237233f40772bc9c96a0360af88928",
+  "target": "linux/amd64",
+  "cgo": false,
+  "binaries": {
+    "control-plane": {
+      "sha256": "6a12c1f5a9fa47aa3088bf51e266e0b2a7d0401ea968c9093baed69724c23b7b",
+      "bytes": 24740978
+    },
+    "node-agent": {
+      "sha256": "495d924a603cd8000ca948e3e72a612ac0ca5d8e3fc8906ade913e7bed70490e",
+      "bytes": 22663690
+    },
+    "vmctl": {
+      "sha256": "83adeb8db798e8f4149f8473e07d85073a4fc0c0ee27dbaf48c1a6f0837c2805",
+      "bytes": 20381494
+    }
+  }
+}

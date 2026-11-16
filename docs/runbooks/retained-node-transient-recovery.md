@@ -1,0 +1,92 @@
+# Retained node transient recovery process
+
+Status: source-reviewed execution plan, **not live mount or recovery acceptance**.
+Use only after target, backups, protected inputs and exact executable are verified.
+Keep the original `agents-cloud-node.service` stopped and unchanged. Do not run
+its ordinary `run --ensure-enrolled` command or introduce dependencies that start it.
+
+The installed node configuration refers to credentials below
+`/run/credentials/agents-cloud-node.service` and state at
+`/var/lib/agents-cloud-node`. A newly named transient unit must map its own loaded
+credentials to that old path in its private mount namespace and bind the existing
+state directory. Loading the original configuration unchanged is insufficient if
+these paths are absent. Never copy the identity to a new writable directory.
+
+## Required metadata probe
+
+Before any node command, run a separately named, short-lived metadata-only unit
+with the same properties below. Verify UID/GID 61002, exact config/CA file hashes,
+readability without printing contents, expected node ID, original state-directory
+device/inode and 0700 ownership, and the helper socket's expected path and peer
+access. Check the original node service remains stopped. The probe must not call
+node-client `Open`, create an identity, acquire or remove journals, or contact the
+control plane. Preserve its unit status, exit code and sanitized result. Failure
+requires diagnosis; do not weaken file permissions or edit original config.
+
+## Transient property template
+
+Use an exclusive name such as `ac13345-cert-prepare-UNIQUE.service`. Substitute
+that exact unit name in the credential bind source; use literal paths to avoid
+shell expansion and unit-specifier ambiguity. Supply properties as separate
+`systemd-run --property=...` arguments, followed by an exact executable argv.
+The following is a template, not a command to execute without the metadata probe:
+
+```ini
+Type=exec
+User=61002
+Group=61002
+Restart=no
+UMask=0077
+LoadCredential=node.json:/etc/agents-cloud-services/node.json
+LoadCredential=ticket:/etc/agents-cloud-services/ticket
+LoadCredential=server-ca.pem:/etc/agents-cloud-services/server-ca.pem
+LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem
+BindReadOnlyPaths=/run/credentials/ac13345-cert-prepare-UNIQUE.service:/run/credentials/agents-cloud-node.service
+BindPaths=/var/lib/agents-cloud/service-agent:/var/lib/agents-cloud-node
+ReadWritePaths=/var/lib/agents-cloud-node
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+TimeoutStopSec=30s
+RuntimeMaxSec=780s
+```
+
+Preserve the installed resource-policy bounds as additional properties. Do not
+copy `Requires=agents-cloud-helper.service`, enable a service, or use automatic
+restart. Capture output in exclusive root-owned 0600 files in the protected
+recovery directory. Record the actual transient unit name and process handle;
+poll that handle rather than relaunching after an observation timeout. Retain
+terminal status before removing only the new transient unit's runtime metadata.
+
+The preparation executable argv is exactly:
+
+```text
+/path/to/pinned/recovery/node-agent certificate-recovery-prepare --config /run/credentials/agents-cloud-node.service/node.json
+```
+
+Preparation writes its durable recovery journal in the original state directory;
+it is not a read-only probe. Redeem with a new exclusive unit using the same
+mapping, adding `LoadCredential=recovery-ticket:/path/to/protected/ticket.json`
+and `--ticket-file /run/credentials/agents-cloud-node.service/recovery-ticket`.
+Only the ticket file path, never its token, belongs in argv or unit properties.
+For `checkpoint-recovery-deliver`, retain the same mapping and bind the explicit
+phase, admitted operation and command hash. Certificate recovery and delivery are
+separate operations; no automatic transition to ordinary reconciliation follows.
+
+Systemd's documentation defines per-unit credential paths and namespace-local
+bind mounts. Its v255 source calls credential setup before mount-namespace setup,
+supporting this ordering; the deployed systemd version and actual mapping still
+require the metadata probe. Sources: [systemd 255 execution settings](https://www.freedesktop.org/software/systemd/man/255/systemd.exec.html),
+[v255 execution ordering](https://github.com/systemd/systemd/blob/v255/src/core/exec-invoke.c).
