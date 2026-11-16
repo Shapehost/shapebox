@@ -98,3 +98,15 @@ allocation provenance, no release on partial/forged result, exact replay and no
 double release. Host tests must show sibling/source/checkpoint preservation and
 normal cleanup eligibility only after all retirements are disposed. Actual lab
 execution remains separate and root-owned after composed review.
+
+
+## Implementation evidence
+
+At composed source `ba784dc`, actual PostgreSQL
+`TestResumeDisposalProvenanceAndExactlyOnceAccounting` passed in3.69s
+(package4.144s). It covers initial and retry allocation sources, no early or
+forged/partial release, exact completion replay, queue removal and the retained
+two-copy checkpoint/source hold. Log:
+`/Users/cristian/.local/share/agents-cloud-tools/checkpoint-disposal-ba784dc-pg.log`.
+This is control-plane acceptance only; no quarantined lab copy was deleted.
+Host executor, node/helper/API delivery and complete cleanup remain in progress.
