@@ -137,3 +137,33 @@ machine request` before route execution; a diagnostic rerun passed without a
 production change. The original log remains `checkpoint-disposal-http-pg.log` in
 the protected local tools directory; no confirmed root cause is claimed.
 Host executor composition, complete cleanup and final source review remain open.
+## Control-plane implementation and validation boundary
+
+The separate disposal queue and allocation accounting were implemented at
+`a0333ea`. Root's actual PostgreSQL run at composed `ba784dc` passed
+`TestResumeDisposalProvenanceAndExactlyOnceAccounting` in 3.69 seconds (package
+4.144 seconds); the private log is
+`~/.local/share/agents-cloud-tools/checkpoint-disposal-ba784dc-pg.log`.
+That run predates the cleanup/collection additions below and does not establish
+installed filesystem disposal or final cleanup.
+
+`5781e0c` replaces the blanket cleanup/collection refusal with a complete bounded
+chain of validated immutable retirement and terminal disposal receipts. References
+are ordered by checkpoint ID, then attempt generation. Missing, pending, partial,
+foreign or truncated chains remain refused. For cleanup after a consumed attempt
+that was never launched, the command uses the actual suspended source identity;
+it never invents a runtime identity for the failed attempt.
+
+`5b2be5b` adds immutable successful-copy release records to the unmerged migration
+49. A successful version-2 retry has an independent copy allocation as well.
+Only terminal collection or cleanup, bound to its exact persisted successful
+resume command/receipt, can release that allocation. Failed attempts still require
+the separate terminal disposal receipt. Collection releases the remaining two
+checkpoint/source budgets plus the successful retry copy, preserving the current
+successor and all unrelated holds. History is not overwritten or deleted.
+
+Native `go test ./internal/machines ./migrations` passed after the migration
+checksum update. The expanded accounting/cleanup and historical collection
+integration tests compile locally and explicitly skip without disposable
+PostgreSQL; root must execute those updated selections. Host executor/projection,
+transport, composed review and actual installed acceptance remain separate gates.
