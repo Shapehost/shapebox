@@ -118,7 +118,7 @@ func TestQualificationProvenanceFreshCaptureAndPinnedRead(t *testing.T) {
 	}
 }
 func TestQualificationProvenanceRejectsDriftAndIncompleteEvidence(t *testing.T) {
-	for _, kind := range []string{"root-drift", "lane-drift", "receipt-generation", "missing-envelope", "renamed-lane"} {
+	for _, kind := range []string{"root-drift", "lane-drift", "receipt-generation", "receipt-id", "missing-envelope", "renamed-lane"} {
 		t.Run(kind, func(t *testing.T) {
 			root, lane, observe, execute := qualificationProvenanceFixture(t)
 			calls := 0
@@ -135,6 +135,9 @@ func TestQualificationProvenanceRejectsDriftAndIncompleteEvidence(t *testing.T) 
 			}
 			run := func(ctx context.Context) (Receipt, error) {
 				r, e := execute(ctx)
+				if kind == "receipt-id" {
+					r.OperationID = "ffffffffffffffffffffffffffffffff"
+				}
 				if kind == "receipt-generation" {
 					r.GenerationSHA256 = profileHash(Profile{})
 				}
