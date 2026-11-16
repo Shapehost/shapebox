@@ -816,8 +816,12 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	if e = nsip("route", "add", "default", "via", a.HostIP, "dev", n.net.inner); e != nil {
 		return e
 	}
-	if e = ip("route", "add", a.GuestSubnet, "via", a.PeerIP, "dev", n.net.outer); e != nil {
-		return e
+	// Linux refuses a gateway route through a DOWN device. Restores retain
+	// the closed link and no guest route until authenticated rebind activation.
+	if !restore {
+		if e = ip("route", "add", a.GuestSubnet, "via", a.PeerIP, "dev", n.net.outer); e != nil {
+			return e
+		}
 	}
 	if restore {
 		obj, e := n.restoreNamespaceIdentity()

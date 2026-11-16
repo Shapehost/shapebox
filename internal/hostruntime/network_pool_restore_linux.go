@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"golang.org/x/sys/unix"
 	"path/filepath"
+	"time"
 )
 
 func (c poolClaim) stageValid() bool {
@@ -161,7 +163,11 @@ func (n *PersistentNetwork) verifyRestoreKernel(ctx context.Context, opened bool
 			found++
 		}
 	}
-	if found != 1 {
+	want := 0
+	if opened {
+		want = 1
+	}
+	if found != want {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -197,7 +203,7 @@ func (n *PersistentNetwork) VerifyClosedForRestore(ctx context.Context, stage Pe
 	defer lock.Close()
 	return n.verifyStageLocked(ctx, stage)
 }
-func (n *PersistentNetwork) ActivateForRestore(ctx context.Context, stage PersistentNetworkStage) (PersistentNetworkActivation, error) {
+func (n *PersistentNetwork) ActivateForRestore(ctx context.Context, stage PersistentNetworkStage) (activation PersistentNetworkActivation, err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	lock, e := poolLock(ctx)
@@ -229,7 +235,23 @@ func (n *PersistentNetwork) ActivateForRestore(ctx context.Context, stage Persis
 	if e = writePool(n.workspace, ".activation-intent.json", n.claim); e != nil {
 		return PersistentNetworkActivation{}, e
 	}
-	if _, e = n.net.run(ctx, "", "/usr/sbin/ip", "link", "set", n.net.outer, "up"); e != nil {
+	// The caller has durably verified the authenticated guest ACK. Keep the
+	// activation intent even if a kernel command succeeds but its reply is lost.
+	// A failed activation must close egress again, never become replayable.
+	defer func() {
+		if err != nil {
+			bounded, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			closeErr := n.closeRestoreGate(bounded)
+			if closeErr == nil {
+				closeErr = n.verifyRestoreKernel(bounded, false)
+			}
+			if closeErr != nil {
+				err = errors.Join(err, ErrRecoveryRequired, closeErr)
+			}
+		}
+	}()
+	if e = n.openRestoreGate(ctx); e != nil {
 		return PersistentNetworkActivation{}, e
 	}
 	if e = n.verifyRestoreKernel(ctx, true); e != nil {
@@ -240,6 +262,74 @@ func (n *PersistentNetwork) ActivateForRestore(ctx context.Context, stage Persis
 	}
 	n.active = true
 	return PersistentNetworkActivation{Version: 1, Stage: stage}, nil
+}
+
+// openRestoreGate is reached only after the activation intent and authenticated
+// ACK. Route creation must follow link-up on real Linux; setup never calls this.
+func (n *PersistentNetwork) openRestoreGate(ctx context.Context) error {
+	if _, err := n.net.run(ctx, "", "/usr/sbin/ip", "link", "set", n.net.outer, "up"); err != nil {
+		return err
+	}
+	a := persistentPoolAddresses(n.claim.Slot)
+	_, err := n.net.run(ctx, "", "/usr/sbin/ip", "route", "add", a.GuestSubnet, "via", a.PeerIP, "dev", n.net.outer)
+	return err
+}
+
+// Close only the pinned owned gate, then remove only its exact guest route.
+// Unknown identity or failed observation retains the intent for explicit drain.
+func (n *PersistentNetwork) closeRestoreGate(ctx context.Context) error {
+	host, err := n.hostLink(ctx, n.net.outer)
+	if err != nil {
+		return err
+	}
+	if host == nil || host.Index != n.claim.HostIfIndex || host.Alias != "agents-cloud:"+n.claim.ID {
+		return ErrRecoveryRequired
+	}
+	_, commandErr := n.net.run(ctx, "", "/usr/sbin/ip", "link", "set", n.net.outer, "down")
+	host, err = n.hostLink(ctx, n.net.outer)
+	if err != nil || host == nil || host.Index != n.claim.HostIfIndex || host.Alias != "agents-cloud:"+n.claim.ID || linkUp(*host) {
+		return errors.Join(ErrRecoveryRequired, commandErr, err)
+	}
+	a := persistentPoolAddresses(n.claim.Slot)
+	raw, err := n.net.run(ctx, "", "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all")
+	if err != nil {
+		return err
+	}
+	var routes []poolRoute
+	if json.Unmarshal(raw, &routes) != nil {
+		return ErrRecoveryRequired
+	}
+	count := 0
+	for _, r := range routes {
+		if r.Destination == a.GuestSubnet {
+			if r.Dev != n.net.outer || r.Gateway != a.PeerIP {
+				return ErrRecoveryRequired
+			}
+			count++
+		}
+	}
+	if count > 1 {
+		return ErrRecoveryRequired
+	}
+	if count == 1 {
+		if _, err = n.net.run(ctx, "", "/usr/sbin/ip", "route", "del", a.GuestSubnet, "via", a.PeerIP, "dev", n.net.outer); err != nil {
+			return err
+		}
+	}
+	raw, err = n.net.run(ctx, "", "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all")
+	if err != nil {
+		return err
+	}
+	routes = nil
+	if json.Unmarshal(raw, &routes) != nil {
+		return ErrRecoveryRequired
+	}
+	for _, r := range routes {
+		if r.Destination == a.GuestSubnet {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
 }
 
 // VerifyReleasedPersistentNetworkHistory validates all journal phases. Kernel

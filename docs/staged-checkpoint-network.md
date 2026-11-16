@@ -88,3 +88,70 @@ Initial validation, reported by the root coordinator on 15 November 2026:
 Final implementation `bd3e32f0fdaa2478a18f46caedb148db19b231a0` passed affected Linux arm64 root suites: `TestRestoreNetwork` (0.136964 s container command) and the 17-case `TestForwardingDrainNetworkPhaseHistory` (0.110245 s). The former includes successful link-up followed by an injected command error, refusal to replay uncertain activation, and owned drain. Exact source and binary hashes, logs and container preservation are in the [evidence index](reports/evidence/staged-checkpoint-network/index.json). Linux amd64 cross-compilation and vet passed. Two source reviews of the exact implementation found no blocking issues.
 
 These tests exercised temporary journals and fake kernel commands inside Linux, not real namespace creation, packet enforcement or guest NIC restore. The new restore APIs currently have only test callers and all checkpoint no-NIC guards remain intact. Guest rebind, lifecycle wiring, real packet gating and sustained-network qualification remain required. The disk-only run and endpoint tests remain distinct; full M5 and independent-host/storage qualification remain open.
+
+## Linux restore host-route ordering correction
+
+Root's isolated Linux probes for failed run `13345ca8d8d1` confirmed that adding
+the guest-subnet gateway route while its outer veth is DOWN returns exit2
+`Nexthop has invalid gateway`. An UP control succeeds; `onlink` and an explicitly
+added connected route do not make the DOWN-device ordering valid. The retained
+network creation/release timestamps precede the observer's20-second wait, so the
+GDB error is downstream of a confirmed setup failure. Original failed reports
+and separate cleanup uncertainty remain retained.
+
+Restore setup now keeps the outer interface DOWN **and omits the guest-subnet
+host route**. Closed-stage verification requires that route absent; active
+verification requires exactly one matching route. Ordinary fresh-boot networking
+retains its existing ordering. After the existing exact authenticated guest ACK
+has been durably persisted, activation writes its typed intent, brings the owned
+outer link UP and then installs the exact guest route. No ACK or activation gate
+is bypassed.
+
+An activation error, including a successful kernel mutation with a lost reply,
+uses an independent bounded five-second cleanup context to close only the pinned
+owned interface, remove only its exact route and reverify the closed kernel
+state. The activation intent remains; the failure is not replayable or credited
+as active/released. Foreign interface identity, failed DOWN observation, route
+ambiguity or rollback failure returns recovery-required while retaining the
+intent. There is no claim that the gate closed if those checks fail; explicit
+owned drain remains mandatory. No debugger timeout changes are included.
+
+Validation prepared: existing native `TestCheckpointNetwork` tests pass,
+including ACK durability before activation. Linux compilation succeeds. The
+pool fake now rejects gateway routes through DOWN links so it reproduces the
+kernel constraint rather than concealing it. Linux contract tests additionally
+cover closed-route absence, premature-route refusal, successful activation/replay,
+route refusal, route-commit/lost-reply, DOWN refusal, foreign-link refusal and
+retained non-replayable intent with explicit cleanup.
+
+`TestRestoreRouteKernelOrdering` is an opt-in actual Linux test. With
+`AGENTS_CLOUD_ROUTE_KERNEL_TEST=1`, it launches the same test binary under
+`unshare --net`, verifies the child namespace differs from the parent, creates
+only an anonymous namespace-local veth pair and reproduces the DOWN-route failure.
+It then exercises the production link-up/route-add and close/remove helpers,
+including an actual route commit followed by an injected lost reply. It does not
+change host links, routes, firewall, sysctls or named namespaces. Missing root or
+namespace privileges fail when explicitly opted in; only an omitted opt-in skips.
+Root must run the immutable reviewed binary privately before runtime integration.
+This narrow kernel proof is not full installed microVM or two-cycle acceptance.
+
+
+Actual kernel validation: root verified the immutable LinuxAMD64 test binary
+SHA256 `30601a90f2dcb636af7f233677fa5fb37ad90e70d1e316fda2d6768971c6af68`
+from exact source `04dc4e5cf2461c930130eedcd05a7391ee76542f`, then ran
+`TestRestoreRouteKernelOrdering` in the private lab runner. QGA70466 exited0;
+the test passed in0.03s with no skip, proving actual DOWN-route refusal,
+corrected production helper activation/exact route, closure and committed-route
+lost-reply closure inside an anonymous isolated network namespace. The durable
+local QGA receipt is
+`/Users/cristian/.local/share/agents-cloud-tools/route-kernel-04dc4e5-result.json`;
+the retained lab log is
+`/opt/agents-cloud-lab/route-kernel-04dc4e5/kernel.log`.
+Root also ran `^(TestRestoreNetwork|TestCheckpointNetwork)` from that same
+immutable binary under `unshare --net`, enabling forwarding only inside the
+anonymous namespace: QGA70535 passed all13 top-level tests (six checkpoint,
+seven restore) without skips. The durable receipt is
+`/Users/cristian/.local/share/agents-cloud-tools/route-mocks-04dc4e5-result.json`;
+`contracts.log` is retained beside `kernel.log` in the lab. Root final source
+review remains separate. No fresh microVM run or two-cycle acceptance follows
+from the kernel and contract results.
