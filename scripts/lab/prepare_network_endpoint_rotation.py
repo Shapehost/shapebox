@@ -4,13 +4,14 @@ import argparse
 import os
 from pathlib import Path
 import secrets
+import re
 
 from checkpoint_network_terminal import terminal_client
 from network_endpoint_rotation import strict,validate_plan
 from network_endpoint_transition import read_file,json_bytes,digest,write_new,make_unit,protected_package_path
 
 
-def prepare(prior,controller,baseline_path,output):
+def prepare(prior,controller,baseline_path,output,*,failed_archive=None,deployment_source_manifest=None,deployment_verification=None):
     uid=os.geteuid();protected_package_path(prior,uid);protected_package_path(controller,uid)
     old=strict(read_file(prior/'plan.json',65536,uid))
     # Accept only the reviewed fresh-v1 deployment or a previous completed v2
@@ -27,6 +28,18 @@ def prepare(prior,controller,baseline_path,output):
         terminal_raw=read_file(controller/'terminal-client.json',65536,uid)
         if digest(terminal_raw)!=acceptance['terminal_client_sha256'] or strict(terminal_raw)!=terminal:raise ValueError('Terminal receipt differs')
     baseline=strict(read_file(baseline_path,65536,uid))
+    if old.get('scope')=='fresh_after_failed_witness_archive':
+        from completed_rotation_fresh_adapter import adapt
+        old=adapt(prior,old,unit,failed_archive,deployment_source_manifest,deployment_verification,baseline,terminal)
+    elif any(v is not None for v in (failed_archive,deployment_source_manifest,deployment_verification)):
+        raise ValueError('Failed archive inputs require exact fresh deployment scope')
+    # Validate all prior metadata before generating any next identity, including
+    # the legacy package path. Incomplete plans must not consume randomness.
+    for name in ('binary_sha256','new_credential_sha256','new_unit_sha256'):
+        if not isinstance(old.get(name),str) or re.fullmatch('[0-9a-f]{64}',old[name]) is None:raise ValueError('Prior deployment pin missing')
+    if old.get('binary_path')!='/usr/local/lib/ac-net-fixture/releases/'+old['binary_sha256']+'/lab-network-endpoint' or old.get('credential_path')!='/etc/agents-cloud-network-witness/runs/'+old['new_run_id']+'/credential':raise ValueError('Prior deployment paths differ')
+    if not isinstance(baseline.get('machine_id'),str) or re.fullmatch('[0-9a-f]{32}',baseline['machine_id']) is None:raise ValueError('Machine identity missing')
+    if unit!=make_unit(unit,old['new_run_id'],old['binary_path'],old['credential_path']):raise ValueError('Prior unit command differs')
     run=secrets.token_hex(16);key=(secrets.token_hex(32)+'\n').encode()
     credential='/etc/agents-cloud-network-witness/runs/'+run+'/credential'
     next_unit=make_unit(unit,run,old['binary_path'],credential)
@@ -46,7 +59,7 @@ def prepare(prior,controller,baseline_path,output):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--prior-package',type=Path,required=True);p.add_argument('--controller-directory',type=Path,required=True);p.add_argument('--deployment-baseline',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--prior-package',type=Path,required=True);p.add_argument('--controller-directory',type=Path,required=True);p.add_argument('--deployment-baseline',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--failed-archive',type=Path);p.add_argument('--deployment-source-manifest',type=Path);p.add_argument('--deployment-verification',type=Path);a=p.parse_args()
     if not all(path.is_absolute() for path in (a.prior_package,a.controller_directory,a.deployment_baseline,a.output)):raise ValueError('Absolute protected paths required')
-    print(__import__('json').dumps(prepare(a.prior_package,a.controller_directory,a.deployment_baseline,a.output)))
+    print(__import__('json').dumps(prepare(a.prior_package,a.controller_directory,a.deployment_baseline,a.output,failed_archive=a.failed_archive,deployment_source_manifest=a.deployment_source_manifest,deployment_verification=a.deployment_verification)))
 if __name__=='__main__':main()
