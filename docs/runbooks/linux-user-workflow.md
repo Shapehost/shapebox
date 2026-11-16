@@ -320,8 +320,9 @@ a machine that may still remain. Source tests do not grant runtime acceptance.
 
 ### Required browser executor contract
 
-There is no bundled browser driver that silently stands in for real browser
-acceptance. A reviewed executable must be supplied explicitly. Missing executor,
+Version 1 uses an explicitly supplied external browser executable. Version 2
+can use the bundled real-browser adapter described below. Neither mode silently
+stands in for observed browser acceptance. A reviewed executable is required. Missing executor,
 changed executable hash, a nonzero exit, timeout, missing receipt, stale binding,
 missing/extra check, or any value other than literal `true` fails acceptance.
 The runner retains a preflight-failure result without starting remote actions
@@ -378,3 +379,105 @@ by the runner's deadline and killed only by their newly created group identity o
 failure/timeout. The executor remains responsible for external browser sessions
 and must handle cancellation without touching unrelated sessions. No actual
 browser executor or installed combined-flow acceptance is credited by this change.
+
+
+### Bundled persistent browser adapter (version 2)
+
+The source-delivered `scripts/lab/persistent_workflow_browser.mjs` implements the
+browser stages above with Playwright and the shipping dashboard/noVNC assets.
+It is usable code, but the complete installed desktop workflow has **not** been
+qualified by its local tests. Use the same configuration with these changes:
+
+```json
+{
+  "version": 2,
+  "browser_protocol": "stdio-v1",
+  "browser_executor": "/ABSOLUTE/REVIEWED/CHECKOUT/scripts/lab/persistent_workflow_browser.mjs",
+  "browser_executor_sha256": "SHA256_OF_REVIEWED_ADAPTER"
+}
+```
+
+These are overrides to the complete configuration, not a standalone config.
+The script must be executable. Node.js, an installed reviewed Playwright module
+and its Chromium browser must already be available; the adapter installs nothing.
+Set the non-secret `AGENTS_CLOUD_PLAYWRIGHT_MODULE` to an absolute installed module
+entry point when it is not resolvable normally. Review the checkout, imported
+adapter modules and browser dependencies together; the configured executable
+hash binds the adapter file, not the entire dependency installation.
+
+Both Node's HTTPS session preflight and Chromium navigation retain certificate
+validation. The supplied CA validates the preflight; Chromium must independently
+trust the origin using its normal trust configuration. There are no browser
+certificate-ignore flags or HTTP fallback. A local self-signed service without
+browser trust fails acceptance. The operator configures browser trust separately;
+the adapter does not change machine-wide trust stores.
+
+The runner starts one owned `--serve` child and sends one bounded private request
+path/nonce at a time over stdin. The adapter acknowledges only after durably
+writing the exact successful phase receipt. Stdout acknowledgements and stderr
+are bounded; wrong nonce, extra output, exit, timeout or unsupported protocol
+fails. The child survives between the three phases. Live-stream barriers immediately
+before stop and delete verify the original connection and current machine
+generation; the next phase requires server closure after the barrier timestamp.
+The child then closes before overall
+success is published. The runner closes/kills only this owned process group on
+failure and retains the VM for inspection. Version 1's one-process-per-phase
+external interface remains available; the bundled adapter requires version 2.
+
+The adapter verifies all three existing authenticated profiles through normal
+HTTPS/session APIs and imports their cookies into newly owned browser contexts.
+It does not log in through the password form, provision users, change memberships,
+or claim login-form/M1 acceptance. It drives the dashboard's actual Terminal,
+Workspace files and Desktop controls. Terminal commands verify package/version
+and marker; browser downloads are hashed independently and a separate browser
+upload/download round trip must succeed. Desktop keyboard input launches an Xfce
+terminal and writes a marker that the web terminal independently checks. Firefox
+is launched through the desktop, then a nonroot content process with seccomp is
+verified through the user terminal.
+
+Viewer refusal sends a real RFB key event on an already connected view-only
+transport, bypassing only the client's view-only suppression to exercise the
+server policy. It requires unsolicited closure while the operator transport
+remains connected. Renewal keeps a real desktop stream active beyond41 seconds.
+Disconnect/reconnect uses the same desktop session; revocation calls the ordinary
+session DELETE API while connected and observes server closure. Foreign access
+requires an actual HTTP403 upgrade rejection as well as a browser WebSocket
+attempt carrying an issued ticket if the connection opens. In this product the
+foreign membership check rejects before ticket consumption; evidence states that
+boundary explicitly rather than claiming isolated ticket-parser coverage.
+
+For cold-stop and deletion proof, a separate normal-API desktop session uses the
+shipping noVNC RFB client in an owned browser page. It stays open across the outer
+runner's lifecycle calls. The page does not subscribe to dashboard machine
+inventory, so it cannot create a false pass by closing its own panel after a poll.
+A native WebSocket observer distinguishes client-requested closure from unsolicited
+server closure; it leaves the channel prototype compatible with noVNC. The next
+phase requires the original connection to close without a client close, plus
+refusal of tickets for its original desktop session. The adapter never substitutes
+a new connection for this evidence.
+
+Private phase screenshots and sanitized evidence JSON retain browser version,
+checks, screenshot hash and the cross-project rejection boundary. The exact
+receipt remains the existing strict shape. Credentials and ticket contents are
+never put in screenshots, URLs, evidence JSON or process output. On failure only
+stage/classification are retained, and owned browser contexts close; no machine
+or installation cleanup is attempted by the adapter.
+
+Validation commands:
+
+```sh
+python3 -m unittest discover -s scripts/lab -p test_persistent_user_workflow.py -v
+node --test scripts/lab/persistent_workflow_browser_test.mjs
+node --test scripts/lab/persistent_workflow_browser_integration_test.mjs
+```
+
+The local checks passed14 Python boundary tests, six JavaScript contract tests and
+two real Chromium151.0.7922.34 controlled-fixture tests. The browser tests prove
+shipped noVNC transport establishment and unsolicited closure across phases, and
+production adapter refusal of an untrusted browser certificate after successful
+supplied-CA preflight. The transport-only synthetic fixture deliberately bypasses
+its own test certificate in its test context; the production setup test and the
+adapter do not. They do not run a Linux guest, desktop application, package install,
+file persistence or complete installed workflow. Initial fixture runs exposed an
+observer subclass incompatibility with noVNC's immediate-prototype checks; using
+a Proxy that returns native WebSocket instances fixed the real transport test.
