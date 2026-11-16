@@ -1,0 +1,15 @@
+{
+  "source_revision": "77dc5a3b536eabb31ad39617a6a5f9fc0a6b6934",
+  "test_binary_sha256": "918709ac27271be36e831c70bb47091990c8cd68a45f41d8112b5e817964d710",
+  "image": "sha256:8efafb5922b98d5effdccb914f7848c556bdfe45d954a6e2b06b850a6ce52db8",
+  "platform": "linux/arm64",
+  "root": true,
+  "network": "none",
+  "read_only_container_root": true,
+  "host_privileges": false,
+  "kvm": false,
+  "test_pattern": "TestTransition(Launch|Guarded|TerminalRepair|PredecessorDisposal|Unacknowledged|NeverQuarantines|DeadExecutor)",
+  "passed_top_level_functions": 20,
+  "limits": "2 GiB memory, 2 CPUs, private /run 2 GiB and /tmp 64 MiB tmpfs; read-only test-binary directory bind only",
+  "proof_boundary": "Actual fixture filesystem and child processes; injected guest/runtime/provenance resources where stated. No actual microVM or installed-helper qualification."
+}

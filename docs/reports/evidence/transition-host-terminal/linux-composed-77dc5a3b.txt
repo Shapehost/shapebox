@@ -1,0 +1,125 @@
+=== RUN   TestTransitionGuardedChildProcess
+--- PASS: TestTransitionGuardedChildProcess (0.00s)
+=== RUN   TestTransitionGuardedStopPreservesRecoveryResources
+--- PASS: TestTransitionGuardedStopPreservesRecoveryResources (0.00s)
+=== RUN   TestTransitionGuardedRefusalNeverStartsChild
+--- PASS: TestTransitionGuardedRefusalNeverStartsChild (0.00s)
+=== RUN   TestTransitionLaunchSourceFenceExactHistory
+--- PASS: TestTransitionLaunchSourceFenceExactHistory (0.26s)
+=== RUN   TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution
+    checkpoint_transition_launch_linux_test.go:87: source fence false smoke recovery required
+--- PASS: TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution (0.77s)
+=== RUN   TestTransitionNeverQuarantinesExactCopyAndRepairs
+--- PASS: TestTransitionNeverQuarantinesExactCopyAndRepairs (1.22s)
+=== RUN   TestTransitionPredecessorDisposalProcessDeath
+=== RUN   TestTransitionPredecessorDisposalProcessDeath/intent_published
+=== RUN   TestTransitionPredecessorDisposalProcessDeath/after_unlink_root.ext4
+=== RUN   TestTransitionPredecessorDisposalProcessDeath/objects_absent
+=== RUN   TestTransitionPredecessorDisposalProcessDeath/receipt_published
+--- PASS: TestTransitionPredecessorDisposalProcessDeath (1.68s)
+    --- PASS: TestTransitionPredecessorDisposalProcessDeath/intent_published (0.41s)
+    --- PASS: TestTransitionPredecessorDisposalProcessDeath/after_unlink_root.ext4 (0.40s)
+    --- PASS: TestTransitionPredecessorDisposalProcessDeath/objects_absent (0.40s)
+    --- PASS: TestTransitionPredecessorDisposalProcessDeath/receipt_published (0.48s)
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity
+    checkpoint_transition_predecessor_disposal_test.go:41: canonical command bytes: 24640
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity/changed-retirement
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity/source-as-target
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity/before-transition
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity/old-retirement-alias
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity/old-resume-alias
+=== RUN   TestTransitionPredecessorDisposalPreservesHistoricalIdentity/target-resume-alias
+--- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity (0.10s)
+    --- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity/changed-retirement (0.00s)
+    --- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity/source-as-target (0.00s)
+    --- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity/before-transition (0.00s)
+    --- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity/old-retirement-alias (0.00s)
+    --- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity/old-resume-alias (0.00s)
+    --- PASS: TestTransitionPredecessorDisposalPreservesHistoricalIdentity/target-resume-alias (0.00s)
+=== RUN   TestTransitionPredecessorDisposalBindsInterruptedLegacyIntent
+--- PASS: TestTransitionPredecessorDisposalBindsInterruptedLegacyIntent (0.03s)
+=== RUN   TestTransitionPredecessorDisposalPhysicalReplay
+=== RUN   TestTransitionPredecessorDisposalPhysicalReplay/intent_published
+=== RUN   TestTransitionPredecessorDisposalPhysicalReplay/after_unlink_root.ext4
+=== RUN   TestTransitionPredecessorDisposalPhysicalReplay/objects_absent
+=== RUN   TestTransitionPredecessorDisposalPhysicalReplay/receipt_published
+--- PASS: TestTransitionPredecessorDisposalPhysicalReplay (2.06s)
+    --- PASS: TestTransitionPredecessorDisposalPhysicalReplay/intent_published (0.50s)
+    --- PASS: TestTransitionPredecessorDisposalPhysicalReplay/after_unlink_root.ext4 (0.51s)
+    --- PASS: TestTransitionPredecessorDisposalPhysicalReplay/objects_absent (0.48s)
+    --- PASS: TestTransitionPredecessorDisposalPhysicalReplay/receipt_published (0.56s)
+=== RUN   TestTransitionPredecessorDisposalBridgesExactLegacyIntent
+=== RUN   TestTransitionPredecessorDisposalBridgesExactLegacyIntent/issued-not-delivered
+=== RUN   TestTransitionPredecessorDisposalBridgesExactLegacyIntent/partial-with-intent
+=== RUN   TestTransitionPredecessorDisposalBridgesExactLegacyIntent/partial-without-intent
+--- PASS: TestTransitionPredecessorDisposalBridgesExactLegacyIntent (0.80s)
+    --- PASS: TestTransitionPredecessorDisposalBridgesExactLegacyIntent/issued-not-delivered (0.29s)
+    --- PASS: TestTransitionPredecessorDisposalBridgesExactLegacyIntent/partial-with-intent (0.29s)
+    --- PASS: TestTransitionPredecessorDisposalBridgesExactLegacyIntent/partial-without-intent (0.22s)
+=== RUN   TestTransitionPredecessorDisposalFeedsFullPhysicalCleanup
+--- PASS: TestTransitionPredecessorDisposalFeedsFullPhysicalCleanup (1.36s)
+=== RUN   TestTransitionPredecessorDisposalRefusesLateQuarantineReplacement
+--- PASS: TestTransitionPredecessorDisposalRefusesLateQuarantineReplacement (0.23s)
+=== RUN   TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries
+=== RUN   TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/fence_published
+=== RUN   TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/repair_route_published
+=== RUN   TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/repair_claim_published
+=== RUN   TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/repair_intent_published
+--- PASS: TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries (8.43s)
+    --- PASS: TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/fence_published (2.05s)
+    --- PASS: TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/repair_route_published (2.08s)
+    --- PASS: TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/repair_claim_published (2.15s)
+    --- PASS: TestTransitionTerminalRepairNeverLaunchesAndReplaysBoundaries/repair_intent_published (2.16s)
+=== RUN   TestTransitionTerminalRepairProcessDeath
+=== RUN   TestTransitionTerminalRepairProcessDeath/fence_published
+=== RUN   TestTransitionTerminalRepairProcessDeath/repair_route_published
+=== RUN   TestTransitionTerminalRepairProcessDeath/repair_claim_published
+=== RUN   TestTransitionTerminalRepairProcessDeath/repair_intent_published
+=== RUN   TestTransitionTerminalRepairProcessDeath/plan_published
+=== RUN   TestTransitionTerminalRepairProcessDeath/quarantine_renamed
+=== RUN   TestTransitionTerminalRepairProcessDeath/receipt_published
+=== RUN   TestTransitionTerminalRepairProcessDeath/ownership_committed
+--- PASS: TestTransitionTerminalRepairProcessDeath (19.29s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/fence_published (2.10s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/repair_route_published (2.14s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/repair_claim_published (2.30s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/repair_intent_published (2.25s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/plan_published (2.25s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/quarantine_renamed (2.32s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/receipt_published (2.86s)
+    --- PASS: TestTransitionTerminalRepairProcessDeath/ownership_committed (3.05s)
+=== RUN   TestTransitionTerminalRepairRechecksAuthorityBeforeMutation
+--- PASS: TestTransitionTerminalRepairRechecksAuthorityBeforeMutation (0.63s)
+=== RUN   TestTransitionDeadExecutorRecordsExactExitAndReplays
+--- PASS: TestTransitionDeadExecutorRecordsExactExitAndReplays (0.75s)
+=== RUN   TestTransitionDeadExecutorRefusesBeforeMutation
+=== RUN   TestTransitionDeadExecutorRefusesBeforeMutation/wrong-inventory
+=== RUN   TestTransitionDeadExecutorRefusesBeforeMutation/resource-refused
+=== RUN   TestTransitionDeadExecutorRefusesBeforeMutation/cancellation
+=== RUN   TestTransitionDeadExecutorRefusesBeforeMutation/shutdown
+--- PASS: TestTransitionDeadExecutorRefusesBeforeMutation (0.68s)
+    --- PASS: TestTransitionDeadExecutorRefusesBeforeMutation/wrong-inventory (0.17s)
+    --- PASS: TestTransitionDeadExecutorRefusesBeforeMutation/resource-refused (0.17s)
+    --- PASS: TestTransitionDeadExecutorRefusesBeforeMutation/cancellation (0.17s)
+    --- PASS: TestTransitionDeadExecutorRefusesBeforeMutation/shutdown (0.17s)
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/missing
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/pid
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/command
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/boot
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/prepared-hash
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/launched-hash
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/running
+=== RUN   TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/never
+--- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity (0.02s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/missing (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/pid (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/command (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/boot (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/prepared-hash (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/launched-hash (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/running (0.00s)
+    --- PASS: TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity/never (0.00s)
+=== RUN   TestTransitionUnacknowledgedExitAndCleanupPreserveActualHistory
+--- PASS: TestTransitionUnacknowledgedExitAndCleanupPreserveActualHistory (1.00s)
+PASS
