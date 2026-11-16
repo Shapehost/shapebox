@@ -38,12 +38,6 @@ type checkpointResumeRetirementSession struct {
 	cancel                               context.CancelFunc
 	done                                 func()
 }
-type resumeRetirementPlan struct {
-	Version         int                               `json:"version"`
-	Command         CheckpointResumeRetirementCommand `json:"command"`
-	Objects         []resumeRetirementObject          `json:"objects"`
-	RetainedDiskMiB int64                             `json:"retained_disk_mib"`
-}
 
 func (s *checkpointResumeRetirementSession) closeLocked() {
 	if s.closed {
@@ -524,7 +518,7 @@ func retirementWriteExact(root int, dir, name string, v any) error {
 	return retirementAtomicPublish(root, dst, name, v)
 }
 func retirementEnsureDirectory(root int, name string) (int, error) {
-	if name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" {
+	if name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
 		return -1, ErrInvalid
 	}
 	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {

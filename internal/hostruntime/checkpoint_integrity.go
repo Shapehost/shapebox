@@ -15,6 +15,23 @@ func checkpointCleanupIntegrity(c CheckpointCleanupCommand, pin CheckpointPin) *
 	return a.Refusal.Integrity
 }
 func checkpointCollectionIntegrityMatches(c CheckpointCleanupCommand, pin CheckpointPin, r checkpoint.CollectionReceipt) bool {
+	var refs []checkpoint.ResumeRetirementDisposalReference
+	for _, retired := range r.Ownership.RetiredAttempts {
+		found := false
+		for _, ref := range c.ResumeDisposals {
+			if ref.RetirementSHA256 == retired.SHA256() {
+				refs = append(refs, ref)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	if !sameDisposalReferences(refs, r.ResumeDisposals) {
+		return false
+	}
 	expected := checkpointCleanupIntegrity(c, pin)
 	if expected == nil {
 		return r.Integrity == nil

@@ -13,11 +13,6 @@ import (
 // Collection authority describes a historical edge, never the current machine.
 // Both exact terminal receipts must exist in the protected local lineage.
 func checkpointCollectMatches(c CheckpointCollectCommand, profile string, g checkpointProjection) bool {
-	for _, o := range g.owners {
-		if len(o.RetiredAttempts) > 0 {
-			return false
-		}
-	}
 	if !c.Valid() || c.ProfileSHA256 != profile {
 		return false
 	}
@@ -35,7 +30,8 @@ func checkpointCollectMatches(c CheckpointCollectCommand, profile string, g chec
 	}
 	exit, ok := g.exited[c.Resume.Command.Identity.OperationID]
 	owner := g.owners[c.Target.Command.Source.SuspendOperationID]
-	return ok && exit == c.Successor.SourceExit && owner.ResumeExit != nil && *owner.ResumeExit == exit
+	refs, complete := checkpointOwnerDisposalRefs(g, owner)
+	return complete && sameDisposalReferences(refs, c.ResumeDisposals) && ok && exit == c.Successor.SourceExit && owner.ResumeExit != nil && *owner.ResumeExit == exit
 }
 
 func checkpointCollectPaths(workspace, id string) (string, string) {
@@ -135,16 +131,27 @@ func (m *PersistentManager) CollectCheckpoint(ctx context.Context, c CheckpointC
 		return z, err
 	}
 	defer store.Close()
-	if _, err = store.Retire(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256()); err != nil {
+	if len(c.ResumeDisposals) > 0 {
+		_, err = store.RetireAfterResumeDisposals(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256(), c.ResumeDisposals)
+	} else {
+		_, err = store.Retire(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256())
+	}
+	if err != nil {
 		_, owner, e := store.ReadOwnershipMetadata(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256())
 		if e != nil || owner.Phase != "retired" {
 			return z, ErrRecoveryRequired
 		}
 	}
-	collection, err := store.Collect(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256())
+	var collection checkpoint.CollectionReceipt
+	if len(c.ResumeDisposals) > 0 {
+		collection, err = store.CollectAfterResumeDisposals(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256(), c.ResumeDisposals)
+	} else {
+		collection, err = store.Collect(ctx, c.Target.Manifest.CheckpointID, c.Target.Manifest.SHA256())
+	}
 	if err != nil {
 		return z, err
 	}
+
 	if err = checkpointRemoveCapture(ctx, m.p, c.Target.Manifest); err != nil {
 		return z, err
 	}
