@@ -12,9 +12,9 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
 
-func transitionProjectionFixture(t *testing.T) (Profile, SuspendResult, checkpoint.TransitionOwnership, func(checkpoint.TransitionOwnership)) {
+func transitionProjectionFixture(t *testing.T, requested ...string) (Profile, SuspendResult, checkpoint.TransitionOwnership, func(checkpoint.TransitionOwnership)) {
 	t.Helper()
-	p, s, resume, _ := checkpointProjectionFixture(t)
+	p, s, resume, _ := checkpointProjectionFixture(t, requested...)
 	c, r := retirementFixture(resume, s.SourceExit)
 	prior, err := c.ExpectedOwnership.WithUnlaunchedRetirement(s.Manifest, r.StoreRetirement())
 	if err != nil {
