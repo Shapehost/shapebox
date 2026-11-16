@@ -8,17 +8,23 @@ import (
 // TransitionPredecessorDisposalCommand only disposes the quarantined copy from one
 // exact terminal retirement; it cannot remove source or checkpoint artifacts.
 type TransitionPredecessorDisposalCommand struct {
-	Transition  TransitionResumeCommand          `json:"transition"`
-	Version     int                              `json:"version"`
-	OperationID string                           `json:"operation_id"`
-	Retirement  CheckpointResumeRetirementResult `json:"retirement"`
-	IssuedAt    time.Time                        `json:"issued_at"`
+	PreviousDisposal *CheckpointResumeDisposalCommand `json:"previous_disposal,omitempty"`
+	Transition       TransitionResumeCommand          `json:"transition"`
+	Version          int                              `json:"version"`
+	OperationID      string                           `json:"operation_id"`
+	Retirement       CheckpointResumeRetirementResult `json:"retirement"`
+	IssuedAt         time.Time                        `json:"issued_at"`
 }
 
 func (c TransitionPredecessorDisposalCommand) Valid() bool {
 	r, t := c.Retirement, c.Transition
 	if c.Version != 1 || !t.Valid() || !r.ValidFor(r.Command) || r.Command.Resume.ManifestSHA256 != t.ManifestSHA256 || r.Command.Resume.Manifest.SHA256() != t.ManifestSHA256 || c.OperationID == r.Command.OperationID || !transitionOperationDistinct(c.OperationID, t, checkpoint.TransitionOwnership{PriorOwnership: t.PriorOwnership}) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(t.IssuedAt) || c.IssuedAt.Before(r.CompletedAt) || !checkpointPrelaunchBounded(c) {
 		return false
+	}
+	if previous := c.PreviousDisposal; previous != nil {
+		if !previous.Valid() || previous.Retirement.SHA256() != r.SHA256() || previous.OperationID == c.OperationID || !transitionOperationDistinct(previous.OperationID, t, checkpoint.TransitionOwnership{PriorOwnership: t.PriorOwnership}) || previous.IssuedAt.After(c.IssuedAt) {
+			return false
+		}
 	}
 	prior := t.PriorOwnership
 	for i, old := range prior.RetiredAttempts {
