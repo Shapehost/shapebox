@@ -22,10 +22,15 @@ esac
 check_sha() { [[ $(sha256sum -- "$1" | cut -d ' ' -f1) == "$2" ]] || fail "Pinned input mismatch: $1"; }
 private_dir() { [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' "$1") == 0:700 ]] || fail 'Unsafe builder directory'; }
 if [[ ${1:-} != --worker ]]; then
-  [[ $# == 1 || ( $# == 2 && ( $2 == --preview || $2 == --network-rebind ) ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh STATIC_GUEST_AGENT [--network-rebind | --preview [--preview-fixture STATIC_FIXTURE]]'
+  package_cache=""
+  if [[ ${1:-} == --package-cache ]]; then
+    [[ $# -ge 3 ]] || fail 'Missing protected package cache or guest agent'
+    package_cache=$2; shift 2
+  fi
+  [[ $# == 1 || ( $# == 2 && ( $2 == --preview || $2 == --network-rebind ) ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh [--package-cache ROOT_PRIVATE_DIRECTORY] STATIC_GUEST_AGENT [--network-rebind | --preview [--preview-fixture STATIC_FIXTURE]]'
   preview_mode=${2:-}
   preview_fixture=${4:-}
-  for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query findmnt; do command -v "$tool" >/dev/null; done
+  for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query dpkg-deb findmnt; do command -v "$tool" >/dev/null; done
   [[ -f $1 && ! -L $1 ]] || fail 'Guest agent must be a regular static executable'
   readelf -h "$1" | grep -q 'Advanced Micro Devices X86-64'
   ! readelf -l "$1" | grep -q INTERP || fail 'Guest agent must be statically linked'
@@ -44,8 +49,13 @@ if [[ ${1:-} != --worker ]]; then
   run=$(mktemp -d "$base/candidate-XXXXXXXX")
   source_dir=$(dirname -- "$(readlink -f "$0")")
   [[ -f $source_dir/normalize-linux-ext4.py && ! -L $source_dir/normalize-linux-ext4.py ]] || fail 'Normalizer source required'
+  [[ -f $source_dir/verified_package_cache.py && ! -L $source_dir/verified_package_cache.py ]] || fail 'Package cache verifier source required'
   cp -- "$(readlink -f "$0")" "$run/build-script.sh"
   cp -- "$source_dir/normalize-linux-ext4.py" "$run/normalize-linux-ext4.py"
+  cp -- "$source_dir/verified_package_cache.py" "$run/verified_package_cache.py"
+  if [[ -n $package_cache ]]; then
+    python3 "$run/verified_package_cache.py" stage "$package_cache" "$run/package-seed" > "$run/package-seed-staging.json"
+  fi
   cp -- "$1" "$run/guest-agent"
   if [[ -n $preview_fixture ]]; then
     fixture_sha=$(sha256sum -- "$preview_fixture" | cut -d ' ' -f1)
@@ -97,7 +107,7 @@ mke2fs -V 2> mke2fs-version.txt
 grep -q '^mke2fs 1\.47\.0 ' mke2fs-version.txt || fail 'Unexpected mke2fs version'
 cp /etc/mke2fs.conf mke2fs.conf
 cp /usr/bin/busybox busybox
-sha256sum build-script.sh normalize-linux-ext4.py guest-agent busybox mke2fs.conf > build-inputs.sha256
+sha256sum build-script.sh normalize-linux-ext4.py verified_package_cache.py guest-agent busybox mke2fs.conf > build-inputs.sha256
 sha256sum "$(readlink -f "$(command -v mke2fs)")" >> build-inputs.sha256
 if [[ -e preview-http-fixture || -e preview-fixture.sha256 ]]; then
   [[ $preview_mode == --preview && -f preview-http-fixture && ! -L preview-http-fixture && -f preview-fixture.sha256 && ! -L preview-fixture.sha256 ]] || fail 'Unexpected preview fixture input'
@@ -230,6 +240,16 @@ for package in "${packages[@]}"; do
   [[ -n $version && $version != '(none)' && $version != *$'\n'* ]] || fail 'Snapshot package unavailable'
   pins+=("$package=$version"); printf '%s=%s\n' "$package" "$version" >> requested-package-pins.txt
 done
+if [[ -d "$run/package-seed" ]]; then
+  python3 "$run/verified_package_cache.py" verify "$run/package-seed" "$run/verified-package-seed" "$root" > "$run/package-cache-provenance.json"
+  for seed in "$run/verified-package-seed/"*.deb; do
+    destination="$root/var/cache/apt/archives/${seed##*/}"
+    [[ ! -e $destination && ! -L $destination ]] || fail 'APT cache destination already exists'
+    cp --no-clobber -- "$seed" "$destination"
+    chmod 0644 "$destination"
+  done
+  sha256sum package-cache-provenance.json package-seed/manifest.json >> build-inputs.sha256
+fi
 chroot "$root" apt-get install -y --no-install-recommends "${pins[@]}"
 # Rebuild the CA bundle from the installed, version-pinned package.
 rm -f "$root/etc/ssl/certs/ca-certificates.crt"
