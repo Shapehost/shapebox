@@ -148,3 +148,29 @@ func TestLogcatTypedBoundsAndIdentity(t *testing.T) {
 		t.Fatal("log on legacy action accepted")
 	}
 }
+
+func TestUninstallPackageIdentity(t *testing.T) {
+	b := binding()
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "uninstall", Binding: &b, Package: "org.example.app"}
+	op := strings.Repeat("b", 32)
+	r := Result{Version: 1, OperationID: op, DeviceID: q.DeviceID, Action: q.Action, Binding: b, Package: q.Package}
+	if !q.Valid() || !r.ValidFor(q, op) {
+		t.Fatal("valid uninstall rejected")
+	}
+	for _, p := range []string{"", "--user", "org.example.app;id"} {
+		bad := q
+		bad.Package = p
+		if bad.Valid() {
+			t.Fatal("unsafe package", p)
+		}
+	}
+	r.Package = "org.other.app"
+	if r.ValidFor(q, op) {
+		t.Fatal("foreign package proof")
+	}
+	r.Package = q.Package
+	r.Activity = "org.example.app/.Main"
+	if r.ValidFor(q, op) {
+		t.Fatal("foreign result fields")
+	}
+}
