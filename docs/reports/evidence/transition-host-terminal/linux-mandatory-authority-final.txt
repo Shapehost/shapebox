@@ -1,0 +1,28 @@
+=== RUN   TestTransitionAmbiguousDisposalThenFullCleanupUsesHistoricalAnchor
+    checkpoint_transition_ambiguous_disposal_linux_test.go:120: complete cleanup command bytes 73183
+--- PASS: TestTransitionAmbiguousDisposalThenFullCleanupUsesHistoricalAnchor (10.68s)
+=== RUN   TestTransitionAmbiguousQuarantineRepairsWithoutExit
+=== RUN   TestTransitionAmbiguousQuarantineRepairsWithoutExit/none
+=== RUN   TestTransitionAmbiguousQuarantineRepairsWithoutExit/plan_published
+=== RUN   TestTransitionAmbiguousQuarantineRepairsWithoutExit/quarantine_renamed
+=== RUN   TestTransitionAmbiguousQuarantineRepairsWithoutExit/receipt_published
+=== RUN   TestTransitionAmbiguousQuarantineRepairsWithoutExit/ownership_committed
+--- PASS: TestTransitionAmbiguousQuarantineRepairsWithoutExit (11.39s)
+    --- PASS: TestTransitionAmbiguousQuarantineRepairsWithoutExit/none (1.77s)
+    --- PASS: TestTransitionAmbiguousQuarantineRepairsWithoutExit/plan_published (2.28s)
+    --- PASS: TestTransitionAmbiguousQuarantineRepairsWithoutExit/quarantine_renamed (2.26s)
+    --- PASS: TestTransitionAmbiguousQuarantineRepairsWithoutExit/receipt_published (2.40s)
+    --- PASS: TestTransitionAmbiguousQuarantineRepairsWithoutExit/ownership_committed (2.68s)
+=== RUN   TestTransitionAuthorizationProjectionPreservesDebt
+--- PASS: TestTransitionAuthorizationProjectionPreservesDebt (0.27s)
+=== RUN   TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge
+--- PASS: TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge (1.17s)
+=== RUN   TestTransitionFullCleanupCollectsAndReplaysExactLineage
+--- PASS: TestTransitionFullCleanupCollectsAndReplaysExactLineage (1.30s)
+=== RUN   TestTransitionNeverQuarantinesExactCopyAndRepairs
+--- PASS: TestTransitionNeverQuarantinesExactCopyAndRepairs (1.32s)
+=== RUN   TestTransitionDeadExecutorRecordsExactExitAndReplays
+--- PASS: TestTransitionDeadExecutorRecordsExactExitAndReplays (0.83s)
+=== RUN   TestTransitionGracefulStopBindsExactRuntimeAndReplays
+--- PASS: TestTransitionGracefulStopBindsExactRuntimeAndReplays (0.39s)
+PASS

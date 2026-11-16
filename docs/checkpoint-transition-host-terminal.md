@@ -1,6 +1,6 @@
 # Transition host terminal, disposal and cleanup source validation
 
-This is source and local Linux fixture evidence through `93eacee132a354cb8cdb3443543c2d745e9a131f`, not installed guest acceptance. It extends the typed store lifecycle with separate privileged executor protocols. CP admission, grants, helper routes and node dispatch must be composed and reviewed before exposing execution. No remote host, application, service or lab database was changed by this work.
+This is source and local Linux fixture evidence through `a0fd9b28ac8f8362bbd848cbd79bdc162b9749af`, not installed guest acceptance. It extends the typed store lifecycle with separate privileged executor protocols. CP admission, grants, helper routes and node dispatch must be composed and reviewed before exposing execution. No remote host, application, service or lab database was changed by this work.
 
 ## Exact terminal paths
 
@@ -25,6 +25,7 @@ Linux tests used a static ARM64 test binary, diagnostic image `sha256:8efafb5922
 | Never-launched process death | Child `os.Exit(93)` at five quarantine and four disposal boundaries; reopened repair and exact receipt lookup passed in 8.73 s |
 | Ambiguous authority substitution | Changed grant signature, prepared record, launched journal and canceled call all refused before quarantine mutation; 2.14 s |
 | Ambiguous process death | Child `os.Exit(93)` at five quarantine and six disposal boundaries, including resource-drain publication and partial unlink; repair passed in 40.95 s |
+| Mandatory execution journal | Eight affected Linux lifecycle paths passed, including missing-journal and payload-substitution refusal, dead exit, graceful stop, successor collection and full cleanup |
 | Final thread inventory and full ambiguous cleanup | Ten inventory cases including a different task UID, malformed/oversized metadata and cancellation passed; historical-anchor physical cleanup passed in 10.51 s |
 | Native focused typed/warm/projection tests | Focused typed/warm/projection command passed in 1.950 s; Linux/root fixture cases skip on native macOS |
 
@@ -40,6 +41,6 @@ Earlier development failures were investigated: a typed directory was initially 
 
 ## Remaining acceptance gates
 
-Require the immutable execution-authorization journal for every running v3 receipt before enabling dispatch; some older synthetic fixture builders still predate that journal. Complete composed CP/grant/helper/node tests and peer review remain necessary. Actual privileged cgroup/namespace/resource observation and drain, real same-RAM restore, successor capture, service restart, terminal reconciliation and cleanup must pass on an authorized fresh supported installation. These tests do not close M0–M7, independent second-host recovery, Android cycles or long-running reliability gates.
+The immutable execution-authorization journal is now mandatory for every durable v3 running receipt; actual disk fixtures persist signed exact-session grants. Eight affected Linux lifecycle tests passed, including missing-journal and substituted-payload refusal. Accounting validates exact metadata bindings; execution authority still requires configured-key cryptographic verification at mutation boundaries. Complete composed CP/grant/helper/node tests and peer review remain necessary. Actual privileged cgroup/namespace/resource observation and drain, real same-RAM restore, successor capture, service restart, terminal reconciliation and cleanup must pass on an authorized fresh supported installation. These tests do not close M0–M7, independent second-host recovery, Android cycles or long-running reliability gates.
 
 The original retained `13345` checkpoint lacks required historical resource-envelope/protected-generation evidence and remains unsupported for transition. Nothing here supplies missing historical provenance, authorizes reseeding or re-enrollment, or claims that old checkpoint was resumed.
