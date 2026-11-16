@@ -134,3 +134,36 @@ mode, hardlink, symlink, nonempty replacement, directory and foreign owner
 refusals. The actual ten-file protected operator bundle was read locally without
 mocking protections: all pinned hashes and typed guest cleanup passed, including
 zero-byte stderr. No fresh host observation or rerun is credited by that check.
+
+
+## Preserved legacy transition directories
+
+The first archive invocation safely refused before service stop or creation of
+its transition directory because the guard recognized only the two failed-run
+archives. The endpoint also legitimately retains initial deployment
+`5ad656aafa6c8b5a0960ae1d41f24a7a` (active historical receipt) and earlier attempt
+`68a7787ae9a77155f9b1de5a9e41810f` (rolled-back receipt). The original invocation
+remains failed; its endpoint observation confirmed unchanged active service and
+sequence1265 journal after refusal.
+
+The scoped reader now verifies exact SHA256 pins for eight historical files,
+terminal phases, plan/run/machine bindings, old unit hashes and matching baseline
+state. It uses the original zero-sequence reader only for that exact legacy
+max100000 state; current consumed journals retain their HMAC checks. Original
+state and lock identities are checked, including linkage from the initial active
+receipt to the later consumed e604 archive. Both existing failed-chain validators
+remain required. Unknown directories, extra entries, nonterminal receipts,
+symlinks and altered state or lineage refuse before service stop. The same legacy
+verification remains required during later prepare/activate archive checks.
+
+Before another mutation attempt, the operator can instantiate the reviewed
+`UnacceptedHost` on the endpoint and call
+`host.no_pending_transition(host.path(TRANSITIONS))` read-only. This generates no
+identity, writes no intent and does not stop a service. Only after that check and
+review should fresh guest terminal and endpoint observations be collected.
+
+Local validation: eleven focused tests passed, including the exact four-directory
+shape and negative cases. All eight actual protected historical exports passed
+hash and semantic validation; exported original-state inode/lock/journal metadata
+matched the historical baseline. That is retained-byte validation, not live
+endpoint verification or archive success.

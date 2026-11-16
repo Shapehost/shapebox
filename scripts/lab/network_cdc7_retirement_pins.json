@@ -16,5 +16,19 @@
     "archive-phase.json": "8c1cff425e834b64ff59aaa62fbac4929da5c13eaf117002dadf15861719d04c",
     "fresh-phase.json": "bb1aba7aaf9e26f5da0e9be0397d7b1b52a1257207d751f02492d48a76062855",
     "new.service": "5db0365b3b44e669f01f84c2ff88c53fc05b466e5111d080ee5524d17d424dcf"
+  },
+  "legacy_history_sha256": {
+    "5ad656aafa6c8b5a0960ae1d41f24a7a": {
+      "phase.json": "a78169fcd3d6cea1d8297fadd567a6f751922640be759fd2adf346127c73de85",
+      "plan.json": "7f5d1edbba6ef471affb5451c2e7518e35ceb06a9292ffc17374bfc1d79f6fd8",
+      "baseline.json": "20c9572308d9b717afe714f34ae7a46fc3429a30bbd40054d522eb50c65ae319",
+      "old.service": "05fb831e2712bd6b60182d5ed51aaa9dc061137b177a853b7b93be78f22a602e"
+    },
+    "68a7787ae9a77155f9b1de5a9e41810f": {
+      "phase.json": "82354028638506fff675f919875d7f113b85c95e5d884ffef40c4e3dac0825fd",
+      "plan.json": "7fded46eebca42462d62756831ea04a72ee870d03432fffb30aca8544b6899ec",
+      "baseline.json": "03807b5f3c7752b43439cdd40268ab408939aef14961ec330f7ee83a1dba4d4c",
+      "old.service": "05fb831e2712bd6b60182d5ed51aaa9dc061137b177a853b7b93be78f22a602e"
+    }
   }
 }

@@ -15,6 +15,24 @@ from network_endpoint_transition import (TRANSITIONS,check,read_file,read_creden
     protected_package_path,json_bytes,make_unit)
 
 
+def legacy_pins():
+    return strict(Path(__file__).with_name('network_cdc7_retirement_pins.json').read_bytes())['legacy_history_sha256']
+
+
+def legacy_documents(run,raw,machine,expected_phase):
+    from network_endpoint_transition import OLD_RUN
+    phase,plan,baseline=(strict(raw[name+'.json']) for name in ('phase','plan','baseline'))
+    check(phase['phase']==expected_phase)
+    check(plan['version']==1 and plan['new_run_id']==run and plan['old_run_id']==OLD_RUN)
+    check(baseline['version']==1 and baseline['machine_id']==machine and baseline['plan_sha256']==digest(json_bytes(plan)))
+    check(digest(raw['old.service'])==plan['old_unit_sha256'])
+    check(baseline['state']['run_id']==OLD_RUN and baseline['state']['sequence']==0 and baseline['state']['max_sequence']==100000)
+    if expected_phase=='active':
+        check(phase['state']['run_id']==run and phase['state']['sequence']==0 and phase['state']['max_sequence']==200000)
+    else:check(expected_phase=='rolled_back' and phase['state']==baseline['state'])
+    return phase,baseline
+
+
 class UnacceptedHost(FreshHost):
     planner=profile
     def transition_name(self):return 'unaccepted-'+self.planner.RUN
@@ -50,14 +68,49 @@ class UnacceptedHost(FreshHost):
         # Validate e604 -> 741 using its existing historical reader as well.
         host.historical_fresh_chain(self.path(TRANSITIONS)/('failed-'+__import__('plan_failed_network_witness_retirement').RUN))
 
+    def legacy_history(self,parent):
+        from network_endpoint_transition import Host,OLD_RUN
+        pins=legacy_pins()
+        active=__import__('plan_failed_network_witness_retirement').RUN
+        rolled='68a7787ae9a77155f9b1de5a9e41810f'
+        check(set(pins)=={active,rolled})
+        observed={}
+        machine=read_file(self.path('/etc/machine-id'),128,0).decode().strip()
+        for run in (active,rolled):
+            directory=parent/run;protected_package_path(directory,os.geteuid())
+            check(set(pins[run])=={'phase.json','plan.json','baseline.json','old.service'})
+            expected=set(pins[run]) | ({'old-state'} if run==active else set())
+            entries=list(directory.iterdir());check(len(entries)==len(expected) and {p.name for p in entries}==expected)
+            raw={name:read_file(directory/name,65536,os.geteuid()) for name in pins[run]}
+            check(all(digest(raw[name])==pin for name,pin in pins[run].items()))
+            phase,baseline=legacy_documents(run,raw,machine,'active' if run==active else 'rolled_back')
+            if run==active:
+                # Original zero-sequence reader remains narrowly scoped to the
+                # exact pinned legacy archive, never the consumed current run.
+                check(Host.state(self,directory/'old-state')==baseline['state'])
+            observed[run]=(phase,baseline)
+        check(observed[active][1]['state']==observed[rolled][1]['state'])
+        # The later consumed e604 archive must be the very state/lock that was
+        # created by the successful original deployment, not another lineage.
+        failed=parent/('failed-'+active)
+        key=read_credential(failed/'old.credential',os.geteuid())
+        current=self.state_for(failed/'old-state',key)
+        old=observed[active][0]['state']
+        check(current['run_id']==active)
+        check((current['directory_device'],current['directory_inode'],current['lock_device'],current['lock_inode'])==
+              (old['state_device'],old['state_inode'],old['lock_device'],old['lock_inode']))
+        return {active,rolled}
+
     def no_pending_transition(self,parent):
         self.prior_chain()
+        legacy=self.legacy_history(parent)
         entries=list(parent.iterdir());check(len(entries)<=64)
-        allowed={'failed-'+prior.RUN,'failed-'+__import__('plan_failed_network_witness_retirement').RUN}
+        allowed={'failed-'+prior.RUN,'failed-'+__import__('plan_failed_network_witness_retirement').RUN} | legacy
         check({p.name for p in entries}==allowed)
 
     def archive_proof(self,expected_machine):
         self.prior_chain()
+        self.legacy_history(self.path(TRANSITIONS))
         proof=super().archive_proof(expected_machine)
         p=proof['plan'];check(p['scope']==profile.SCOPE)
         check(all(type(p[k]) is bool and p[k] is v for k,v in profile.OUTCOME.items()))
