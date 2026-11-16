@@ -71,9 +71,34 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 		if !bytes.Equal(hash[:], previous) {
 			return empty, false, ErrConflict
 		}
-		r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE resume_operation_id=$1`, op))
+		r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=(SELECT checkpoint_id FROM checkpoint_resume_attempts WHERE operation_id=$1)`, op))
 		if e != nil {
 			return empty, false, e
+		}
+		var historicalCommand, historicalReceipt []byte
+		if e = tx.QueryRowContext(ctx, `SELECT command,resume_receipt FROM checkpoint_resume_attempts WHERE operation_id=$1`, op).Scan(&historicalCommand, &historicalReceipt); e != nil {
+			return empty, false, e
+		}
+		r.ResumeCommand = nil
+		r.ResumeReceipt = nil
+		r.ResumeRetirementCommand = nil
+		r.ResumeRetirementReceipt = nil
+		r.RetryOwnership = nil
+		if json.Unmarshal(historicalCommand, &r.ResumeCommand) != nil || r.ResumeCommand == nil || !r.ResumeCommand.Valid() {
+			return empty, false, ErrConflict
+		}
+		if len(historicalReceipt) > 0 && json.Unmarshal(historicalReceipt, &r.ResumeReceipt) != nil {
+			return empty, false, ErrConflict
+		}
+		var retirementID string
+		err := tx.QueryRowContext(ctx, `SELECT operation_id FROM checkpoint_resume_retirements WHERE resume_operation_id=$1`, op).Scan(&retirementID)
+		if err == nil {
+			r, e = retirementOperation(ctx, tx, retirementID)
+			if e != nil {
+				return empty, false, e
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return empty, false, err
 		}
 		return r, true, nil
 	}
@@ -105,11 +130,18 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	if m.DesiredState != "suspended" || m.ObservedState != "suspended" || m.Generation >= 1024 {
 		return empty, false, ErrConflict
 	}
-	r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND state='suspended' FOR UPDATE`, machine))
+	r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('suspended','resume_retryable') FOR UPDATE`, machine))
 	if e != nil {
 		return empty, false, e
 	}
-	if r.SuspendReceipt == nil || r.SuspendCommand == nil || !r.SuspendReceipt.ValidFor(*r.SuspendCommand) || r.Discovery.Source.StartOperationID != m.CurrentOperationID {
+	if r.SuspendReceipt == nil || r.SuspendCommand == nil || !r.SuspendReceipt.ValidFor(*r.SuspendCommand) {
+		return empty, false, ErrConflict
+	}
+	retry := r.State == "resume_retryable"
+	if !retry && r.Discovery.Source.StartOperationID != m.CurrentOperationID {
+		return empty, false, ErrConflict
+	}
+	if retry && (r.RetryOwnership == nil || r.ResumeRetirementReceipt == nil || r.ResumeCommand == nil || r.ResumeCommand.OperationID != m.CurrentOperationID || !r.RetryOwnership.ValidFor(r.SuspendReceipt.Manifest) || r.RetryOwnership.Phase != "resume_retryable") {
 		return empty, false, ErrConflict
 	}
 	old, e := loadCommand(ctx, tx, node, m.CurrentOperationID)
@@ -137,6 +169,16 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	if cap.Maintenance || old.ReservedVCPUs > cap.VCPUs-nu.VCPUs || old.ReservedMemoryMiB > cap.MemoryMiB-nu.MemoryMiB {
 		return empty, false, ErrNoCapacity
 	}
+	additionalDisk := int64(0)
+	if retry {
+		additionalDisk = old.Template.MemoryMiB + old.Template.DiskMiB + 64
+		if additionalDisk > q.DiskMiB-pu.DiskMiB {
+			return empty, false, ErrQuotaExceeded
+		}
+		if additionalDisk > cap.DiskMiB-nu.DiskMiB {
+			return empty, false, ErrNoCapacity
+		}
+	}
 	operation, e := id()
 	if e != nil {
 		return empty, false, e
@@ -163,6 +205,15 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	c.DiskOwnerOperationID = r.Discovery.Source.DiskOwnerOperationID
 	manifest := r.SuspendReceipt.Manifest
 	resume := hostruntime.ResumeCommand{Version: 1, ProfileSHA256: r.Discovery.Source.ProfileSHA256, Manifest: manifest, ManifestSHA256: manifest.SHA256(), Identity: checkpoint.ResumeIdentity{OperationID: operation, AssignmentID: assignment, AssignmentEpoch: 1, MachineGeneration: c.Generation, NodeGenerationSHA256: c.NodeGeneration}, CurrentCompatibility: manifest.Compatibility, IssuedAt: now}
+	if retry {
+		resume.Version = 2
+		resume.RetryOwnership = r.RetryOwnership
+		history := r.RetryOwnership.RetiredAttempts
+		if len(history) == 0 {
+			return empty, false, ErrConflict
+		}
+		resume.Identity.PreviousRetirementSHA256 = history[len(history)-1].SHA256()
+	}
 	c.CheckpointResume = &resume
 	resume.MachineCommandSHA256 = c.MachineCommandPreimageSHA256()
 	if !c.Valid() {
@@ -184,12 +235,19 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 		return empty, false, e
 	}
 	command, _ := json.Marshal(c)
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='resuming',resume_operation_id=$2,resume_command=$3,resume_issuer_id=$4 WHERE id=$1`, r.ID, operation, string(command), actor); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='resuming',resume_operation_id=$2,resume_command=$3,resume_issuer_id=$4,resume_receipt=NULL,refusal_probe=NULL,refusal_observation=NULL WHERE id=$1`, r.ID, operation, string(command), actor); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,additional_disk_mib) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, operation, r.ID, project, machine, node, actor, string(command), additionalDisk); e != nil {
 		return empty, false, e
 	}
 	if e = observationEvent(ctx, tx, operation, "operation.requested", 0, command); e != nil {
 		return empty, false, e
 	}
+	r.ResumeRetirementCommand = nil
+	r.ResumeRetirementReceipt = nil
+	r.RetryOwnership = nil
+	r.ResumeReceipt = nil
 	r.State = "resuming"
 	r.ResumeCommand = &c
 	return r, false, nil

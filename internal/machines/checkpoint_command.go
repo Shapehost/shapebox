@@ -30,5 +30,11 @@ func (c Command) validCheckpointResume() bool {
 	if json.Unmarshal(c.Artifacts, &a) != nil {
 		return false
 	}
-	return c.MachineID == s.MachineID && c.NodeID == s.NodeID && c.OperationID == i.OperationID && c.AssignmentID == i.AssignmentID && c.Epoch == i.AssignmentEpoch && c.Generation == i.MachineGeneration && c.NodeGeneration == i.NodeGenerationSHA256 && c.PreviousOperationID == s.StartOperationID && c.PreviousCommandSHA256 == s.StartCommandSHA256 && c.DiskOwnerOperationID == s.DiskOwnerOperationID && c.Template.ArtifactPolicyID == s.ArtifactPolicyID && c.Template.EffectiveNetworkMode() == s.NetworkMode && c.Template.EffectiveRuntimeProfile() == r.Manifest.Resources && a.Kernel == s.KernelSHA256 && a.RootFS == s.RootFSSHA256 && a.DataDisk == s.DataDiskSHA256 && a.Initrd == s.InitrdSHA256 && a.Firecracker == s.FirecrackerSHA256 && a.Jailer == s.JailerSHA256
+	previousOperation, previousHash := s.StartOperationID, s.StartCommandSHA256
+	if r.Version == 2 {
+		history := r.RetryOwnership.RetiredAttempts
+		previousOperation = history[len(history)-1].Resume.OperationID
+		previousHash = history[len(history)-1].Resume.CommandSHA256
+	}
+	return c.MachineID == s.MachineID && c.NodeID == s.NodeID && c.OperationID == i.OperationID && c.AssignmentID == i.AssignmentID && c.Epoch == i.AssignmentEpoch && c.Generation == i.MachineGeneration && c.NodeGeneration == i.NodeGenerationSHA256 && c.PreviousOperationID == previousOperation && c.PreviousCommandSHA256 == previousHash && c.DiskOwnerOperationID == s.DiskOwnerOperationID && c.Template.ArtifactPolicyID == s.ArtifactPolicyID && c.Template.EffectiveNetworkMode() == s.NetworkMode && c.Template.EffectiveRuntimeProfile() == r.Manifest.Resources && a.Kernel == s.KernelSHA256 && a.RootFS == s.RootFSSHA256 && a.DataDisk == s.DataDiskSHA256 && a.Initrd == s.InitrdSHA256 && a.Firecracker == s.FirecrackerSHA256 && a.Jailer == s.JailerSHA256
 }

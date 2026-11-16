@@ -48,4 +48,53 @@ func TestCheckpointMachineCommandBindsEntireOuterEnvelope(t *testing.T) {
 	if strings.Contains(string(raw), "checkpoint_resume") {
 		t.Fatal("legacy JSON changed")
 	}
+	t.Run("retry requires exact predecessor chain", func(t *testing.T) {
+		identity := r.ResumeIdentity()
+		exit := checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: m.Source.StartOperationID, CommandSHA256: m.Source.StartCommandSHA256, HostBootID: compat.HostBootID, PID: 123, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, ReceiptSHA256: h, ExitedAt: now}
+		owner := checkpoint.Ownership{Version: 1, CheckpointID: m.CheckpointID, ManifestSHA256: m.SHA256(), Revision: 2, Phase: "resume_claimed", SourceExit: &exit, Resume: &identity}
+		record := checkpoint.UnlaunchedResumeRetirement{Version: 1, Resume: identity, ManifestSHA256: m.SHA256(), ReceiptSHA256: h, QuarantineSHA256: h, RetainedDiskMiB: 1, RetiredAt: now.Add(2 * time.Second)}
+		retryOwner, err := owner.WithUnlaunchedRetirement(m, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := c
+		nr := r
+		next.PreviousOperationID = c.OperationID
+		next.PreviousCommandSHA256 = c.SHA256()
+		next.OperationID = strings.Repeat("6", 32)
+		next.AssignmentID = strings.Repeat("7", 32)
+		next.Generation++
+		nr.Version = 2
+		nr.RetryOwnership = &retryOwner
+		nr.IssuedAt = now.Add(3 * time.Second)
+		nr.Identity = checkpoint.ResumeIdentity{OperationID: next.OperationID, AssignmentID: next.AssignmentID, AssignmentEpoch: 1, MachineGeneration: next.Generation, NodeGenerationSHA256: next.NodeGeneration, PreviousRetirementSHA256: record.SHA256()}
+		next.CheckpointResume = &nr
+		nr.MachineCommandSHA256 = next.MachineCommandPreimageSHA256()
+		if !next.Valid() {
+			t.Fatal("complete retry chain rejected")
+		}
+		for _, kind := range []string{"source predecessor", "wrong hash", "generation gap", "missing history"} {
+			t.Run(kind, func(t *testing.T) {
+				bad := next
+				br := nr
+				bad.CheckpointResume = &br
+				switch kind {
+				case "source predecessor":
+					bad.PreviousOperationID = m.Source.StartOperationID
+				case "wrong hash":
+					bad.PreviousCommandSHA256 = strings.Repeat("0", 64)
+				case "generation gap":
+					bad.Generation++
+					br.Identity.MachineGeneration++
+				case "missing history":
+					br.RetryOwnership = nil
+				}
+				br.MachineCommandSHA256 = bad.MachineCommandPreimageSHA256()
+				if bad.Valid() {
+					t.Fatal("invalid retry accepted")
+				}
+			})
+		}
+	})
+
 }
