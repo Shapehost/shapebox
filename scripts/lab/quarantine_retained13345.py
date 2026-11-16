@@ -107,7 +107,10 @@ class Host:
             raw=self.command('systemctl','show',name,'--property='+','.join(fields));v=dict(line.split('=',1) for line in raw.splitlines())
             check(set(v)==set(fields) and v['Id']==name and v['MainPID']=='0' and v['ActiveState']=='inactive' and not any(v[k] for k in ('ControlGroup','TriggeredBy','DropInPaths')))
             if name in RECOVERY:check(v['LoadState']=='not-found' and v['FragmentPath']=='' and v['UnitFileState']=='')
-            elif masked:check(v['LoadState']=='masked' and v['UnitFileState']=='masked' and v['FragmentPath']=='/dev/null')
+            elif masked:
+                expected='/etc/systemd/system/'+name;path=self.path(expected)
+                check(v['LoadState']=='masked' and v['UnitFileState']=='masked' and v['FragmentPath'] in ('/dev/null',expected))
+                check(stat.S_ISLNK(path.lstat().st_mode) and os.readlink(path)=='/dev/null')
             else:check(v['LoadState']=='loaded' and v['UnitFileState']=='disabled' and v['FragmentPath']=='/etc/systemd/system/'+name)
             result[name]=v
         # No activation aliases or enablement links may silently restore access.
@@ -191,6 +194,31 @@ class Host:
         # Exclusive numbered durable steps preserve failures instead of overwriting.
         count=len(list(journal.glob('step-*.json')))
         write_new(journal/('step-%02d.json'%count),json_bytes(value),0o600);sync_directory(journal)
+    def postconditions(self,plan):
+        self.target();self.units(masked=True);self.absent();check(self.sources()==plan['sources'])
+        for p in PATHS:
+            check(self.tree(self.archive_path(p))==plan['trees'][p])
+            if p in PATHS[:2]:check(not os.path.lexists(self.path(p)))
+        groups={}
+        for p in PATHS:groups.setdefault(self.archive_path(p).parent,set()).add(Path(p).name)
+        for parent,names in groups.items():
+            s=parent.lstat();check(stat.S_ISDIR(s.st_mode) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o700)
+            check({p.name for p in parent.iterdir()}==names)
+    def verify(self,plan):
+        # Read-only reconciliation of the exact interrupted seven-step journal.
+        # No event(), service reload, lock creation, rename or mask operation.
+        journal=self.path(JOURNAL);self.parents(journal)
+        s=journal.lstat();check(stat.S_ISDIR(s.st_mode) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o700)
+        before=self.tree(journal)
+        check(set(before)=={'.','manifest.json',*('step-%02d.json'%i for i in range(7))})
+        check(strict(private_input(journal/'manifest.json',1<<20))==plan)
+        expected=[dict(phase='prepared')]
+        expected.extend(dict(phase='preserved',original=p,archive=str(self.archive_path(p).relative_to(self.root))) for p in PATHS)
+        expected.extend(dict(phase='masked',unit=u) for u in UNITS)
+        for i,value in enumerate(expected):check(strict(private_input(journal/('step-%02d.json'%i),65536))==value)
+        self.postconditions(plan)
+        check(self.tree(journal)==before)
+        return dict(verified=True,scope='retained13345_quarantine_postconditions_only',original_apply_completed=False,journal_unchanged=True,manifest_sha256=sha(json_bytes(plan)),boot_id=BOOT,vm_uuid=VM,source_files_preserved=True,specials_preserved=True,archives_preserved=True,installation_unbound=True,services_masked=True,no_mutation_performed=True)
     def apply(self,plan):
         check(self.snapshot()==plan)
         journal=self.path(JOURNAL);self.parents(journal)
@@ -207,13 +235,12 @@ class Host:
         for unit in UNITS:
             p=self.path('/etc/systemd/system/'+unit);check(not os.path.lexists(p));os.symlink('/dev/null',p);sync_directory(p.parent)
             self.event(journal,dict(phase='masked',unit=unit))
-        self.command('systemctl','daemon-reload');self.target();self.units(masked=True);self.absent();check(self.sources()==plan['sources'])
-        for p in PATHS:check(self.tree(self.archive_path(p))==plan['trees'][p])
+        self.command('systemctl','daemon-reload');self.postconditions(plan)
         result=dict(completed=True,scope=plan['scope'],boot_id=BOOT,vm_uuid=VM,source_files_preserved=True,database_dump_preserved=True,installation_unbound=True,services_masked=True,storage_release_performed=False,checkpoint_resume_performed=False)
         self.event(journal,dict(phase='quarantined',**result));return result
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=('inspect','apply'));parser.add_argument('--manifest',type=Path,required=True);parser.add_argument('--expected-manifest-sha256');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=('inspect','apply','verify'));parser.add_argument('--manifest',type=Path,required=True);parser.add_argument('--expected-manifest-sha256');args=parser.parse_args()
     host=Host();host.target();check(args.manifest.is_absolute());host.parents(args.manifest)
     if args.action=='inspect':
         check(args.expected_manifest_sha256 is None);raw=json_bytes(host.snapshot());write_new(args.manifest,raw,0o600);sync_directory(args.manifest.parent)
@@ -221,10 +248,10 @@ def main():
     raw=private_input(args.manifest,1<<20)
     check(args.expected_manifest_sha256 is not None and sha(raw)==args.expected_manifest_sha256)
     s=identity(args.manifest);check(s['uid']==0 and s['mode']==0o600);plan=strict(raw)
-    fd=os.open('/run/lock/ac13345-execution-quarantine.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    fd=os.open('/run/lock/ac13345-execution-quarantine.lock',(os.O_RDONLY if args.action=='verify' else os.O_CREAT|os.O_RDWR)|os.O_NOFOLLOW,0o600)
     try:
-        s=os.fstat(fd);check(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600);fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        print(json.dumps(host.apply(plan)))
+        s=os.fstat(fd);check(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600);fcntl.flock(fd,(fcntl.LOCK_SH if args.action=='verify' else fcntl.LOCK_EX)|fcntl.LOCK_NB)
+        print(json.dumps(host.verify(plan) if args.action=='verify' else host.apply(plan)))
     finally:os.close(fd)
 
 if __name__=='__main__':
