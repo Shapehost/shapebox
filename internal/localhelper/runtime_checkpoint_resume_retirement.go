@@ -1,8 +1,10 @@
 package localhelper
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -88,6 +90,12 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 			http.Error(w, "invalid preparation authority", 403)
 			return
 		}
+		// Only preparation may outlive the server's ordinary write timeout.
+		// Its signed expiry still bounds the handler and response connection.
+		if e := http.NewResponseController(w).SetWriteDeadline(q.ExpiresAt); e != nil && !errors.Is(e, http.ErrNotSupported) {
+			http.Error(w, "preparation deadline unavailable", 409)
+			return
+		}
 		ctx, cancel := context.WithDeadline(r.Context(), q.ExpiresAt)
 		defer cancel()
 		result, e := manager.PrepareCheckpointResumeRetirement(ctx, q)
@@ -132,7 +140,15 @@ func PrepareCheckpointResumeRetirement(ctx context.Context, socket string, q hos
 	if !q.ValidAt(time.Now().UTC()) {
 		return out, hostruntime.ErrInvalid
 	}
-	err := checkpointRequest(ctx, socket, "resume-retirement-prepare", checkpointResumeRetirementPrepareRequest{q, g}, &out)
+	raw, err := json.Marshal(checkpointResumeRetirementPrepareRequest{q, g})
+	if err != nil {
+		return out, err
+	}
+	// Preparation hashes and flushes retained payloads. Its signed deadline,
+	// not the ordinary 95-second mutation transport bound, limits this call.
+	ctx, cancel := context.WithDeadline(ctx, q.ExpiresAt)
+	defer cancel()
+	err = helperRequest(ctx, socket, 0, executiongrant.CheckpointResumeRetirementPrepareMaxLifetime, http.MethodPost, checkpointPrefix+"resume-retirement-prepare", bytes.NewReader(raw), &out)
 	if err == nil && (!out.ValidFor(q.Command) || out.RequestSHA256 != q.SHA256() || !out.ExpiresAt.Equal(q.ExpiresAt) || out.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(out.ExpiresAt)) {
 		err = hostruntime.ErrInvalid
 	}

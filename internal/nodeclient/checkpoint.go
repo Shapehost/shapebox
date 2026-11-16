@@ -708,6 +708,17 @@ func sameCheckpointJSON(a, b any) bool {
 	return string(x) == string(y)
 }
 func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
+	// Normal reconciliation retains its original budget. Only a validated
+	// retirement phase receives the worker's longer preparation budget.
+	retirementCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	defer cancel()
+	flush := func(s checkpointState) error {
+		if s.Phase == "resume-retirement" && s.valid() {
+			return c.flushCheckpoint(retirementCtx, s)
+		}
+		return c.flushCheckpoint(ctx, s)
+	}
 	c.checkpointMu.Lock()
 	defer c.checkpointMu.Unlock()
 	c.mu.Lock()
@@ -749,7 +760,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	for _, k := range keys {
 		s, exists := records[k]
 		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
-			pendingErr = c.flushCheckpoint(ctx, s)
+			pendingErr = flush(s)
 			if pendingErr == nil {
 				return nil
 			}
@@ -809,7 +820,7 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 		return nil
 	}
 	if old, ok := records[s.key()]; ok {
-		return c.flushCheckpoint(ctx, old)
+		return flush(old)
 	}
 	regular, regularBytes, cleanupCount := 0, 0, 0
 	for _, record := range records {
@@ -827,11 +838,11 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	if e = c.saveCheckpoint(s); e != nil {
 		return e
 	}
-	return c.flushCheckpoint(ctx, s)
+	return flush(s)
 }
 func (c *Client) RunCheckpointWorker(ctx context.Context, onError func()) {
 	for ctx.Err() == nil {
-		work, cancel := context.WithTimeout(ctx, 100*time.Second)
+		work, cancel := context.WithTimeout(ctx, executiongrant.CheckpointResumeRetirementPrepareMaxLifetime+100*time.Second)
 		e := c.ReconcileCheckpoints(work)
 		cancel()
 		if e != nil && ctx.Err() == nil && onError != nil {

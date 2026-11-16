@@ -87,3 +87,23 @@ The subprocess-only child is intentionally skipped when directly selected and
 executes through the five parent crash cases. Log:
 `/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-fsync/linux-6b1ff82.log`.
 This exercises process termination and replay, not simulated physical power loss.
+
+
+Integrated delivery review additionally found that the ten-minute preparation
+contract was truncated by the generic 95-second helper client, 100-second node
+worker and 130-second server response deadline. The preparation client now uses
+the signed expiry within its ten-minute maximum; only the authorized preparation
+handler changes the response deadline. The worker reserves preparation time while
+ordinary reconciliation retains its 100-second bound. Mutation grants remain
+30 seconds. Focused race tests passed node 7.843s/helper 2.419s, including lost
+helper reply recovery, expired-session replacement preserving mutation intent,
+wrong-scope refusal, signed response deadlines and the real worker's preparation
+budget. These tests do not constitute long-duration lab preparation acceptance.
+
+Before that transport-only correction, full node/helper/grant/user-client/vmctl
+package tests passed (75.751s/1.530s/0.490s/10.828s/0.970s). The actual PostgreSQL
+checkpoint/resume/warm-cleanup regression selection passed in 113.674s, covering
+existing cold recovery, cleanup races, collection, ordinary suspend/resume,
+authorization refresh and retained resource holds. Logs:
+`/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retirement-delivery-regression.log`
+and `/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retirement-pg-regression.log`.

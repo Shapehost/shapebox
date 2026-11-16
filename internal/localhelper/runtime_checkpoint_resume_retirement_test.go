@@ -14,6 +14,16 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
+type retirementDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *retirementDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
+}
+
 func retirementHelperCommand() hostruntime.CheckpointResumeRetirementCommand {
 	_, abort := helperPrelaunchFixture()
 	resume := abort.Resume.ResumeIdentity()
@@ -100,8 +110,15 @@ func TestResumeRetirementHelperSeparatesInventoryAndMutationAuthority(t *testing
 				h := runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Resume.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}}
 				request := httptest.NewRequest("POST", checkpointPrefix+action, bytes.NewReader(raw))
 				request.Header.Set("Content-Type", "application/json")
-				response := httptest.NewRecorder()
+				response := &retirementDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 				h.ServeHTTP(response, request)
+				if action == "resume-retirement-prepare" && (kind == "valid" || kind == "invalid_result") {
+					if !response.deadline.Equal(q.ExpiresAt) {
+						t.Fatal("preparation response deadline is not signed expiry")
+					}
+				} else if !response.deadline.IsZero() {
+					t.Fatal("ordinary or unauthorized request extended deadline")
+				}
 				if kind == "valid" {
 					if response.Code != 200 || fake.calls != 1 {
 						t.Fatalf("%d %s calls=%d", response.Code, response.Body.String(), fake.calls)
