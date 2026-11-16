@@ -91,43 +91,79 @@ func (s *Store) RevokeCheckpointTransitionPolicy(ctx context.Context, actor, id 
 
 // transitionPreparationFresh must run again at future admission/signing. Merely
 // reading an old accepted preparation can never grant authority.
-func transitionPreparationFresh(ctx context.Context, tx *sql.Tx, r TransitionPreparation) error {
+func transitionPolicyFresh(ctx context.Context, tx *sql.Tx, r TransitionPreparation) (string, error) {
 	if e := admin(ctx, tx, r.IssuerID); e != nil {
-		return e
+		return "", e
 	}
 	if e := member(ctx, tx, r.IssuerID, r.ProjectID, true); e != nil {
-		return e
+		return "", e
 	}
 	var raw []byte
 	var pool, issuer, hash string
 	var revoked bool
 	e := tx.QueryRowContext(ctx, `SELECT p.policy,p.pool,p.issuer_id,p.policy_sha256,EXISTS(SELECT 1 FROM checkpoint_transition_policy_revocations v WHERE v.policy_id=p.id) FROM checkpoint_transition_policies p WHERE p.id=$1 FOR SHARE OF p`, r.PolicyID).Scan(&raw, &pool, &issuer, &hash, &revoked)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if revoked {
-		return ErrConflict
+		return "", ErrConflict
 	}
 	if e = admin(ctx, tx, issuer); e != nil {
-		return e
+		return "", e
 	}
 	var policy hostruntime.CheckpointTransitionPolicy
 	if json.Unmarshal(raw, &policy) != nil || policy.PolicyID != r.PolicyID || policy.SHA256() != hash || hostruntime.ValidateCheckpointTransitionDiff(policy, r.Evidence) != nil {
-		return ErrConflict
+		return "", ErrConflict
 	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
-		return e
+		return "", e
 	}
 	if !policy.ValidAt(now) || !now.Before(r.ExpiresAt) {
-		return ErrConflict
+		return "", ErrConflict
 	}
 	// Node lock serializes qualification/generation changes. Policy locks serialize
 	// revocation; machine/checkpoint locks serialize retirement and normal resume.
 	var node string
 	if e = tx.QueryRowContext(ctx, `SELECT n.id FROM nodes n JOIN project_quotas q ON q.project_id=$2 WHERE n.id=$1 AND n.pool=$3 AND q.pool=$3 FOR UPDATE OF n`, r.Evidence.NodeID, r.ProjectID, pool).Scan(&node); e != nil {
+		return "", ErrNoCapacity
+	}
+	return pool, nil
+}
+
+func transitionQualificationsFresh(ctx context.Context, tx *sql.Tx, r TransitionPreparation, pool string) error {
+	var artifactID string
+	source, _ := json.Marshal(r.Evidence.Source.Qualification)
+	target, _ := json.Marshal(r.Evidence.Target.Qualification)
+	artifacts, _ := json.Marshal(r.Evidence.Target.Qualification.Artifacts)
+	var valid bool
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, string(source)).Scan(&valid)
+	if e != nil {
+		return e
+	}
+	if !valid {
+		return ErrConflict
+	}
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_capacities c ON c.node_id=n.id JOIN node_artifact_policies a ON a.id=$3 WHERE n.id=$1 AND n.reported_generation=$2 AND q.generation_sha256=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND NOT c.maintenance AND q.receipt->'host_generation'=$4::jsonb AND a.pool=$5 AND a.revoked_at IS NULL AND a.manifest=$6::jsonb)`, r.Evidence.NodeID, r.Evidence.TargetNodeGenerationSHA256, r.ArtifactPolicyID, string(target), pool, string(artifacts)).Scan(&valid)
+	if e != nil {
+		return e
+	}
+	if !valid {
 		return ErrNoCapacity
 	}
+	// Lock the approved artifact row through commit, matching ordinary admission.
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM node_artifact_policies WHERE id=$1 AND revoked_at IS NULL FOR SHARE`, r.ArtifactPolicyID).Scan(&artifactID); e != nil {
+		return ErrNoCapacity
+	}
+	return nil
+}
+
+func transitionPreparationFresh(ctx context.Context, tx *sql.Tx, r TransitionPreparation) error {
+	pool, e := transitionPolicyFresh(ctx, tx, r)
+	if e != nil {
+		return e
+	}
+	node := r.Evidence.NodeID
 	var machine, currentOperation string
 	if e = tx.QueryRowContext(ctx, `SELECT id,current_operation_id FROM machines WHERE id=$1 AND project_id=$2 AND node_id=$3 AND desired_state='suspended' AND observed_state='suspended' FOR UPDATE`, r.MachineID, r.ProjectID, node).Scan(&machine, &currentOperation); e != nil {
 		return ErrConflict
@@ -156,29 +192,7 @@ func transitionPreparationFresh(ctx context.Context, tx *sql.Tx, r TransitionPre
 	if pending {
 		return ErrConflict
 	}
-	source, _ := json.Marshal(r.Evidence.Source.Qualification)
-	target, _ := json.Marshal(r.Evidence.Target.Qualification)
-	artifacts, _ := json.Marshal(r.Evidence.Target.Qualification.Artifacts)
-	var valid bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, node, r.Evidence.SourceNodeGenerationSHA256, string(source)).Scan(&valid)
-	if e != nil {
-		return e
-	}
-	if !valid {
-		return ErrConflict
-	}
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_capacities c ON c.node_id=n.id JOIN node_artifact_policies a ON a.id=$3 WHERE n.id=$1 AND n.reported_generation=$2 AND q.generation_sha256=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND NOT c.maintenance AND q.receipt->'host_generation'=$4::jsonb AND a.pool=$5 AND a.revoked_at IS NULL AND a.manifest=$6::jsonb)`, node, r.Evidence.TargetNodeGenerationSHA256, r.ArtifactPolicyID, string(target), pool, string(artifacts)).Scan(&valid)
-	if e != nil {
-		return e
-	}
-	if !valid {
-		return ErrNoCapacity
-	}
-	// Lock the approved artifact row through commit, matching ordinary admission.
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM node_artifact_policies WHERE id=$1 AND revoked_at IS NULL FOR SHARE`, r.ArtifactPolicyID).Scan(&hash); e != nil {
-		return ErrNoCapacity
-	}
-	return nil
+	return transitionQualificationsFresh(ctx, tx, r, pool)
 }
 
 // PrepareCheckpointTransition records an explicit admin+project-writer
