@@ -1,0 +1,97 @@
+{
+  "source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "binaries": {
+    "control-plane": {
+      "sha256": "6ac5b2468a38dd37ee6fba337d88258d9f6c6e742898217d69b2bd067526c132",
+      "bytes": 24878686,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "guest-agent": {
+      "sha256": "7dc41da9c14cc884d7d67288d2f1c89e98d83489c2d4bd409fa51827ca220c8a",
+      "bytes": 6689646,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "guest-bootstrap": {
+      "sha256": "17f8786e60a6c582e161532cb77eee8533c19510cc901f6449ed8458f9db4a57",
+      "bytes": 6436426,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "lab-network-gate-symbol": {
+      "sha256": "37b9635f2d7dbbf61ea47c96864f615a6eb7e51fd440ff8affcb983a39a6aac7",
+      "bytes": 5123386,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "lab-network-io": {
+      "sha256": "fa0e6b3e6739b2702d9d05a1958b8ad351ab2b270eaf2f297bc50ed87cb7f7ed",
+      "bytes": 10138888,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "node-agent": {
+      "sha256": "db7d114c610465525c597ca1a9a5f72e77ad095fa36d73bdfc07485ead180580",
+      "bytes": 22866439,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "qualification-provenance-observer": {
+      "sha256": "04b587c1b62d7bcbf035a40966fde96b2e56dec5e8e14e622e41ecf9aab16722",
+      "bytes": 7558216,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    },
+    "vmctl": {
+      "sha256": "6c20cebebad0b67f516b4196e2beaf3cb2d1ab3bc6d0c88bbe3493e7782f4115",
+      "bytes": 20504827,
+      "elf": "static Linux amd64 ET_EXEC; no PT_INTERP"
+    }
+  },
+  "initrd": {
+    "sha256": "b64eb80cb521b20b4b32deb68c7a644a78a25be2a0ebc0867d89e2ae311613a4",
+    "bytes": 6437376,
+    "two_builds_equal": true
+  },
+  "gate_symbol": {
+    "version": 1,
+    "symbol": "github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork",
+    "entry": 8353248,
+    "end": 8354848,
+    "sha256": "db7d114c610465525c597ca1a9a5f72e77ad095fa36d73bdfc07485ead180580",
+    "architecture": "amd64"
+  },
+  "build_commands": {
+    "environment": {
+      "CGO_ENABLED": "0",
+      "GOOS": "linux",
+      "GOARCH": "amd64",
+      "TMPDIR": "/tmp"
+    },
+    "go_toolchain": "go1.27.3",
+    "flags": [
+      "-trimpath",
+      "-buildvcs=false"
+    ],
+    "packages": {
+      "control-plane": "./cmd/control-plane",
+      "guest-agent": "./cmd/guest-agent",
+      "guest-bootstrap": "./cmd/guest-bootstrap",
+      "lab-network-gate-symbol": "./cmd/lab-network-gate-symbol",
+      "lab-network-io": "./cmd/lab-network-io",
+      "node-agent": "./cmd/node-agent",
+      "qualification-provenance-observer": "./scripts/lab/qualification-provenance-observer",
+      "vmctl": "./cmd/vmctl"
+    },
+    "initrd": "python3 scripts/lab/build-guest-initramfs.py bin/guest-bootstrap artifacts/guest-initramfs-v2.cpio",
+    "gate_check": "native go run ./cmd/lab-network-gate-symbol --binary <Linux-node-agent> --sha256 <pin>"
+  },
+  "runtime_qualified": false,
+  "delivered": false,
+  "inventory": {
+    "files": 4059,
+    "bytes": 160360230,
+    "manifest_sha256": "4d1b5de25c1759c587c176bb7dba09f7612954c34aa7b8b68f3c6661dc785901",
+    "manifest_bytes": 577058,
+    "verified": true
+  },
+  "archive": {
+    "name": "fresh02-delivery-e6c21ba.tar.gz",
+    "bytes": 79405245,
+    "sha256": "d6451bb2bd2b9748cf4729fb400dc2e7eff6df81d5ece259547efd8db93f68bb"
+  }
+}
