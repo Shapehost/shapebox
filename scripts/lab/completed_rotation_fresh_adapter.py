@@ -22,34 +22,38 @@ def require(value):
 def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal,*,profile="e604",reviewed_source_commit=None):
     import plan_failed_network_witness_retirement as selected
     source_commit,source_pins=SOURCE_COMMIT,SOURCE_PINS
-    require(profile in ("e604","741"))
-    if profile=="741":
-        import plan_network741_witness_retirement as selected
+    require(profile in ("e604","741","cdc7"))
+    if profile in ("741","cdc7"):
+        if profile=="741": import plan_network741_witness_retirement as selected
+        else: import plan_network_cdc7_retirement as selected
         require(type(reviewed_source_commit) is str and re.fullmatch("[0-9a-f]{40}",reviewed_source_commit) is not None)
         source_commit=reviewed_source_commit
         names=(*SOURCE_PINS,"plan_network741_witness_retirement.py")
+        if profile=="cdc7": names=(*names,"plan_network_cdc7_retirement.py","collect_network_cdc7_terminal.py","collect_network741_terminal.py","retire_unaccepted_network_witness.py","network_cdc7_retirement_pins.json")
         source_pins={name:digest(read_file(Path(__file__).with_name(name),65536,os.geteuid())) for name in names}
     else: require(reviewed_source_commit is None)
     RUN,REPORT_SHA,ENDPOINT_BINARY,ENDPOINT_UNIT=((globals()[k] if profile=="e604" else getattr(selected,k)) for k in ("RUN","REPORT_SHA","ENDPOINT_BINARY","ENDPOINT_UNIT"))
+    outcome=dict(scope=selected.SCOPE,**selected.OUTCOME) if profile=="cdc7" else dict(original_run_passed=False)
+    scope="fresh_after_unaccepted_external_witness_archive" if profile=="cdc7" else "fresh_after_failed_witness_archive"
     require(archive is not None and source_manifest is not None and verification is not None)
     require(all(Path(path).is_absolute() for path in (prior,archive,source_manifest,verification)))
     uid=os.geteuid();archive=Path(archive);protected_package_path(archive,uid)
     require(Path(prior)==archive/'fresh')
     def raw(name,limit=65536):return read_file(archive/name,limit,uid)
     require(type(old) is dict and set(old)=={'version','scope','old_run_id','new_run_id','machine_id','archive_receipt_sha256','new_unit_sha256','new_credential_sha256'})
-    require(type(old['version']) is int and old['version']==1 and old['scope']=='fresh_after_failed_witness_archive' and old['old_run_id']==RUN)
+    require(type(old['version']) is int and old['version']==1 and old['scope']==scope and old['old_run_id']==RUN)
     require(terminal['requested_cycles']==2 and terminal['run_id']==old['new_run_id'] and old['new_run_id']!=RUN)
     require(old['machine_id']==baseline['machine_id'] and re.fullmatch('[0-9a-f]{32}',old['machine_id']) is not None)
     source=strict(read_file(source_manifest,65536,uid))
     require(type(source) is dict and set(source)=={'source_commit','implementation_sha256'} and source['source_commit']==source_commit and source['implementation_sha256']==source_pins)
     archived_raw=raw('phase.json');archived=strict(archived_raw)
     require(digest(archived_raw)==old['archive_receipt_sha256'])
-    require(type(archived) is dict and set(archived)=={'version','phase','old_run_id','original_run_passed','report_sha256','terminal_evidence_sha256','endpoint_evidence_sha256','journal_sha256','sequence','archive_identity_preserved','original_credential_preserved','endpoint_stopped','new_run_id','credential_generated'})
+    require(type(archived) is dict and set(archived)=={'version','phase','old_run_id','report_sha256','terminal_evidence_sha256','endpoint_evidence_sha256','journal_sha256','sequence','archive_identity_preserved','original_credential_preserved','endpoint_stopped','new_run_id','credential_generated'} | set(outcome))
     require(type(archived['version']) is int and archived['version']==1 and archived['phase']=='archived' and archived['old_run_id']==RUN and archived['report_sha256']==REPORT_SHA)
-    require(archived['original_run_passed'] is False and archived['new_run_id'] is None and archived['credential_generated'] is False)
+    require(all(type(archived[k]) is type(v) and archived[k]==v for k,v in outcome.items()) and archived['new_run_id'] is None and archived['credential_generated'] is False)
     require(all(archived[k] is True for k in ('archive_identity_preserved','original_credential_preserved','endpoint_stopped')))
     require(type(archived['sequence']) is int and selected.MIN_SEQUENCE<=archived['sequence']<=200000 and re.fullmatch('[0-9a-f]{64}',archived['journal_sha256']) is not None)
-    require(digest(raw('failed-report.json',32<<20))==REPORT_SHA)
+    require(digest(raw('guest-report.json' if profile=='cdc7' else 'failed-report.json',32<<20))==REPORT_SHA)
     plan=strict(raw('plan.json'));base=strict(raw('baseline.json'))
     require(plan['old_run_id']==RUN and plan['report_sha256']==REPORT_SHA and plan['endpoint']['machine_id']==old['machine_id']==base['machine_id'])
     require(plan['endpoint']['binary_sha256']==ENDPOINT_BINARY and plan['endpoint']['unit_sha256']==ENDPOINT_UNIT)
@@ -61,8 +65,8 @@ def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal,
     credential='/etc/agents-cloud-network-witness/runs/'+old['new_run_id']+'/credential'
     require(unit==make_unit(oldunit,old['new_run_id'],binary,credential) and digest(unit)==old['new_unit_sha256'])
     active=strict(raw('fresh/phase.json'))
-    expected=dict(version=1,phase='active',old_run_id=RUN,new_run_id=old['new_run_id'],sequence=0,archive_receipt_sha256=digest(archived_raw),new_unit_sha256=digest(unit),original_run_passed=False,archive_preserved=True)
-    require(active==expected and type(active['version']) is int and type(active['sequence']) is int and active['original_run_passed'] is False and active['archive_preserved'] is True)
+    expected=dict(version=1,phase='active',old_run_id=RUN,new_run_id=old['new_run_id'],sequence=0,archive_receipt_sha256=digest(archived_raw),new_unit_sha256=digest(unit),**outcome,archive_preserved=True)
+    require(active==expected and type(active['version']) is int and type(active['sequence']) is int and all(type(active[k]) is type(v) and active[k]==v for k,v in outcome.items()) and active['archive_preserved'] is True)
     proof=strict(read_file(verification,65536,uid))
     require(type(proof) is dict and set(proof)=={'receipt','observed_state','runtime','archive_preserved'} and proof['receipt']==active and proof['archive_preserved'] is True)
     observed=proof['observed_state'];runtime=proof['runtime']

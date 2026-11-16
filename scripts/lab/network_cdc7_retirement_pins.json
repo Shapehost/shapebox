@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "artifact_sha256": {
+    "report.json": "f50f4c11e164a10ea0e985ab18741342d17131c7fc793f7f1fa9fa77eaa5ee60",
+    "gate.json": "e1e27de8c92f6aaedb7760ca9c6deeb27bc5bc471f950d34b7313405a5c572e3",
+    "failure.json": "8752a9130a1709186331da9d18401270f3d8e74ab3a0ba2d7b1bba1f445f6f8c",
+    "launcher-terminal.json": "d7b8e5ddd812e2c43d0bbdcf9c6c0667b725f637529b91afa8ef13e259b1fe9a",
+    "launcher-handle.json": "09f7e6c6bf59b712770d08d84ed4994dc116697ce49f67032ab15d074303d4a7",
+    "clocks-before.json": "834f64effca54eee7437208cc07540ac5c9493682f2b24c51319eaf0e4db2dc4",
+    "clocks-after.json": "4235f03166bc5e60fbac1e1c398e2feb69d147ad6c1dc4adc5f492ec4a9a725c",
+    "run-stdout.log": "899d1f1ac3957231bc322c071d1616aaf988d5ea50a07aadbd20a659d2629465",
+    "run-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "witness-samples.jsonl": "7b936d80f8bc0d7c0118c9606ff434b7bcfbe75fe1d1178e8f8dda5134b22572"
+  },
+  "prior_sha256": {
+    "archive-phase.json": "8c1cff425e834b64ff59aaa62fbac4929da5c13eaf117002dadf15861719d04c",
+    "fresh-phase.json": "bb1aba7aaf9e26f5da0e9be0397d7b1b52a1257207d751f02492d48a76062855",
+    "new.service": "5db0365b3b44e669f01f84c2ff88c53fc05b466e5111d080ee5524d17d424dcf"
+  }
+}

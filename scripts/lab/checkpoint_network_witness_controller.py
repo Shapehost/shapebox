@@ -21,6 +21,7 @@ import sys
 import time
 
 from checkpoint_network_witness_observer import REMOTE, measure_clock, stable_clock_bounds, validate_gate
+from checkpoint_network_clock_window import capture_clock_window, bounds_near_gate, MAX_WINDOWS
 
 MAX_SAMPLES = MAX_WITNESS_SAMPLE_BYTES
 MAX_REPORT = 32 << 20
@@ -92,13 +93,23 @@ def validate_acceptance(*, report_raw, gate_raw, samples_raw, summary, run_id, c
     require(0 < len(samples_raw) <= MAX_SAMPLES and samples_raw.endswith(b'\n'), 'Witness samples missing, oversized or partial')
     rows = [document(line, 4096) for line in samples_raw.splitlines()]
     require(len(rows) <= MAX_WITNESS_SAMPLE_ROWS, 'Witness sample count exceeds bound')
-    witness = stable_clock_bounds(clocks['before']['witness'], clocks['after']['witness'])
-    lab = stable_clock_bounds(clocks['before']['lab'], clocks['after']['lab'])
+    selected = None
+    if 'windows' in clocks:
+        selected = bounds_near_gate(clocks['windows'], gate)
+        witness, lab = selected['witness'], selected['lab']
+        left, right = (clocks['windows'][selected[k]] for k in ('before_index', 'after_index'))
+        retained_clocks = {name: {key: row[key] for key in ('witness', 'lab')}
+                           for name, row in (('before', left), ('after', right))}
+        retained_clocks['gate_window'] = dict(before=left, after=right)
+    else:
+        witness = stable_clock_bounds(clocks['before']['witness'], clocks['after']['witness'])
+        lab = stable_clock_bounds(clocks['before']['lab'], clocks['after']['lab'])
+        retained_clocks = clocks
     proof = validate_gate(rows, gate, run_id=run_id, operation_id=operation, witness_offset=witness, lab_offset=lab)
     return dict(version=1, completed=True, requested_cycles=expected_cycles, observed_cycles=expected_cycles, report_id=summary['id'], operation_id=operation,
                 command_sha256=gate['command_sha256'], **proof,
                 report_sha256=hashlib.sha256(report_raw).hexdigest(), released_marker_sha256=hashlib.sha256(gate_raw).hexdigest(),
-                samples_sha256=hashlib.sha256(samples_raw).hexdigest(), clock_bounds=clocks)
+                samples_sha256=hashlib.sha256(samples_raw).hexdigest(), clock_bounds=retained_clocks)
 
 
 class SSHReader:
@@ -195,25 +206,58 @@ def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_fa
                 finally:stream.close()
         if errors:raise errors[0]
     try:
-        clocks = {'before': dict(witness=measure_clock(witness.clock), lab=measure_clock(lab.clock))}
+        initial = capture_clock_window(witness, lab, measure_clock)
+        clocks = {'before': {key: initial[key] for key in ('witness', 'lab')}, 'windows': [initial]}
         write_json(directory/'clocks-before.json', clocks['before'])
         def output(name):
             fd=os.open(directory/name, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600)
             handle=os.fdopen(fd,'wb');handles.append(handle);return handle
         sample_path=directory/'witness-samples.jsonl'
+        clock_stream=output('clock-windows.jsonl')
+        clock_digest=hashlib.sha256()
+        def retain_clock(row):
+            raw=json.dumps(row,separators=(',',':')).encode()+b'\n'
+            require(len(raw)<=1024 and len(clocks['windows'])<=MAX_WINDOWS,'Clock evidence budget exceeded')
+            clock_stream.write(raw);clock_stream.flush();os.fsync(clock_stream.fileno());clock_digest.update(raw)
+        retain_clock(initial)
         sampler=process_factory(witness.command(REMOTE,(run_id,timeout+120)), stdout=output(sample_path.name), stderr=output('witness-stderr.log'), stdin=subprocess.DEVNULL,start_new_session=True)
         first_sample(sample_path,sampler,run_id)
         runner=process_factory(command,stdout=output('run-stdout.log'),stderr=output('run-stderr.log'),stdin=subprocess.DEVNULL,start_new_session=True)
         write_json(directory/'run-process.json',dict(pid=runner.pid,completed=False))
-        try: code=runner.wait(timeout=timeout)
+        clock_error = None
+        deadline = time.monotonic()+timeout
+        try:
+            while True:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise subprocess.TimeoutExpired(command,timeout)
+                try:
+                    code=runner.wait(timeout=min(10,remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic()>=deadline:raise
+                    if clock_error is None:
+                        try:
+                            row=capture_clock_window(witness,lab,measure_clock)
+                            clocks['windows'].append(row);retain_clock(row)
+                        except Exception as error:
+                            # A failed observer invalidates acceptance, but must
+                            # not interrupt the owned workload or its cleanup.
+                            clock_error=type(error).__name__
+                            write_json(directory/'clock-error.json',dict(error_type=clock_error))
         except subprocess.TimeoutExpired:
             # Killing an SSH wrapper could bypass the lab's owned cleanup. Keep
             # its PID and logs, fail acceptance, and require operator recovery.
             raise ValueError('Run timed out; command retained for operator recovery')
         require(code==0, 'Run command failed')
         require(sampler.poll() is None, 'Witness sampler exited before run completion')
-        clocks['after']=dict(witness=measure_clock(witness.clock),lab=measure_clock(lab.clock))
-        write_json(directory/'clocks-after.json',clocks['after'])
+        try:
+            final = capture_clock_window(witness,lab,measure_clock)
+            clocks['windows'].append(final);retain_clock(final)
+            clocks['after']={key:final[key] for key in ('witness','lab')}
+            write_json(directory/'clocks-after.json',clocks['after'])
+        except Exception as error:
+            clock_error=type(error).__name__
+            write_json(directory/'clock-final-error.json',dict(error_type=clock_error))
         with open(directory/'run-stdout.log','rb') as stream: run_output=stream.read(MAX_REPORT+1)
         summary=final_summary(run_output)
         report_raw=lab.report_file(summary['id'],'result.json',MAX_REPORT)
@@ -224,9 +268,13 @@ def orchestrate(*, witness, lab, run_id, directory, command, timeout, process_fa
         require(len(raw)<=MAX_SAMPLES,'Witness sample budget exceeded')
         end=raw.rfind(b'\n'); samples_raw=raw[:end+1]
         require(sampler.poll() is None, 'Witness sampler failed during evidence collection')
-        proof=validate_acceptance(report_raw=report_raw,gate_raw=gate_raw,samples_raw=samples_raw,summary=summary,run_id=run_id,clocks=clocks,expected_cycles=expected_cycles)
-        for name,data in (('lab-result.json',report_raw),('gate-released.json',gate_raw),('validated-witness-samples.jsonl',samples_raw)):
+        # Preserve exact fetched artifacts even if independent validation fails.
+        for name,data in (('lab-result.json',report_raw),('gate-released.json',gate_raw),('collected-witness-samples.jsonl',samples_raw)):
             with output(name) as stream: stream.write(data);stream.flush();os.fsync(stream.fileno())
+        require(clock_error is None,'Periodic clock observation failed')
+        proof=validate_acceptance(report_raw=report_raw,gate_raw=gate_raw,samples_raw=samples_raw,summary=summary,run_id=run_id,clocks=clocks,expected_cycles=expected_cycles)
+        proof['clock_windows_sha256']=clock_digest.hexdigest()
+        with output('validated-witness-samples.jsonl') as stream:stream.write(samples_raw);stream.flush();os.fsync(stream.fileno())
         from checkpoint_network_terminal import terminal_client
         terminal = terminal_client(report_raw, proof)
         cleanup(require_live=True)

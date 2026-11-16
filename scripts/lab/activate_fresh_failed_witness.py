@@ -22,21 +22,24 @@ def destination(run):return '/etc/agents-cloud-network-witness/runs/'+run+'/cred
 
 
 class FreshHost(FailedArchiveHost):
-    def transition(self):return self.path(TRANSITIONS)/('failed-'+self.planner.RUN)
+    def transition(self):return self.path(TRANSITIONS)/self.transition_name()
+
+    def fresh_scope(self): return 'fresh_after_failed_witness_archive'
 
     def private(self,path,limit):return self.planner.private_input(Path(path),limit)
 
     def archive_proof(self,expected_machine):
         transition=self.transition();protected_package_path(transition,os.geteuid())
         raw=self.private(transition/'phase.json',65536);phase=strict(raw)
-        required={'version','phase','old_run_id','original_run_passed','report_sha256','terminal_evidence_sha256','endpoint_evidence_sha256','journal_sha256','sequence','archive_identity_preserved','original_credential_preserved','endpoint_stopped','new_run_id','credential_generated'}
+        required={'version','phase','old_run_id','report_sha256','terminal_evidence_sha256','endpoint_evidence_sha256','journal_sha256','sequence','archive_identity_preserved','original_credential_preserved','endpoint_stopped','new_run_id','credential_generated'}
+        required |= set(self.outcome())
         check(type(phase) is dict and set(phase)==required and type(phase['version']) is int and phase['version']==1)
-        check(phase['phase']=='archived' and phase['old_run_id']==self.planner.RUN and phase['original_run_passed'] is False and phase['report_sha256']==self.planner.REPORT_SHA)
+        check(phase['phase']=='archived' and phase['old_run_id']==self.planner.RUN and all(type(phase[k]) is type(v) and phase[k]==v for k,v in self.outcome().items()) and phase['report_sha256']==self.planner.REPORT_SHA)
         check(all(phase[k] is True for k in ('archive_identity_preserved','original_credential_preserved','endpoint_stopped')) and phase['new_run_id'] is None and phase['credential_generated'] is False)
         p=strict(self.private(transition/'plan.json',65536));baseline=strict(self.private(transition/'baseline.json',65536))
         check(p['old_run_id']==self.planner.RUN and p['report_sha256']==self.planner.REPORT_SHA and p['endpoint']['machine_id']==expected_machine==baseline['machine_id'])
         check(p['endpoint']['binary_sha256']==self.planner.ENDPOINT_BINARY and p['endpoint']['unit_sha256']==self.planner.ENDPOINT_UNIT)
-        check(digest(self.private(transition/'failed-report.json',32<<20))==self.planner.REPORT_SHA)
+        check(digest(self.private(transition/self.report_name(),32<<20))==self.planner.REPORT_SHA)
         for filename,field in (('terminal.json','terminal_evidence_sha256'),('endpoint.json','endpoint_evidence_sha256')):
             check(digest(self.private(transition/filename,65536))==phase[field]==p[field])
         check(read_file(self.path('/etc/machine-id'),128,0).decode().strip()==expected_machine)
@@ -48,7 +51,7 @@ class FreshHost(FailedArchiveHost):
         check(digest(unit)==self.planner.ENDPOINT_UNIT and make_unit(unit,self.planner.RUN,self.binary,self.credential)==unit)
         if self.planner.EXTRA_TERMINAL_FIELDS:
             check(isinstance(getattr(self,'containment_raw',None),bytes))
-            self.planner.continuing_containment(self.private(transition/'failed-report.json',32<<20),self.private(transition/'terminal.json',65536),self.containment_raw)
+            self.planner.continuing_containment(self.private(transition/self.report_name(),32<<20),self.private(transition/'terminal.json',65536),self.containment_raw)
         return dict(receipt_sha256=digest(raw),plan=p,unit=unit,key=key,state=state)
 
     def protected_active_parent(self):
@@ -70,7 +73,7 @@ class FreshHost(FailedArchiveHost):
         check(run!=self.planner.RUN and key.strip()!=proof['key'].strip())
         check(not os.path.lexists(self.path(destination(run)).parent))
         unit=make_unit(proof['unit'],run,self.binary,destination(run))
-        p=dict(version=1,scope='fresh_after_failed_witness_archive',old_run_id=self.planner.RUN,new_run_id=run,
+        p=dict(version=1,scope=self.fresh_scope(),old_run_id=self.planner.RUN,new_run_id=run,
                machine_id=expected_machine,archive_receipt_sha256=proof['receipt_sha256'],
                new_unit_sha256=digest(unit),new_credential_sha256=digest(key))
         write_new(fresh/'credential',key,0o400);write_new(fresh/'new.service',unit,0o400)
@@ -83,7 +86,7 @@ class FreshHost(FailedArchiveHost):
         protected_package_path(fresh,os.geteuid())
         p=strict(self.private(fresh/'plan.json',65536))
         check(type(p) is dict and set(p)=={'version','scope','old_run_id','new_run_id','machine_id','archive_receipt_sha256','new_unit_sha256','new_credential_sha256'})
-        check(type(p['version']) is int and p['version']==1 and p['scope']=='fresh_after_failed_witness_archive' and p['old_run_id']==self.planner.RUN)
+        check(type(p['version']) is int and p['version']==1 and p['scope']==self.fresh_scope() and p['old_run_id']==self.planner.RUN)
         check(type(expected_run) is str and re.fullmatch('[0-9a-f]{32}',expected_run) is not None and p['new_run_id']==expected_run!=self.planner.RUN)
         check(p['machine_id']==expected_machine and p['archive_receipt_sha256']==proof['receipt_sha256'])
         key=read_credential(fresh/'credential',os.geteuid());unit=self.private(fresh/'new.service',16384)
@@ -130,7 +133,7 @@ class FreshHost(FailedArchiveHost):
                 time.sleep(.2)
         receipt=dict(version=1,phase='active',old_run_id=self.planner.RUN,new_run_id=expected_run,
                      sequence=0,archive_receipt_sha256=proof['receipt_sha256'],new_unit_sha256=expected_unit,
-                     original_run_passed=False,archive_preserved=True)
+                     **self.outcome(),archive_preserved=True)
         atomic(fresh/'phase.json',json_bytes(receipt))
         return receipt
 
