@@ -275,6 +275,9 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 			checkpointOwners[v.Owner] = graph
 			if graph.present {
 				_, completed, err := checkpointCleanupCompleted(m.p, graph)
+				if err == nil && !completed {
+					_, completed, err = transitionCleanupCompleted(m.p, graph)
+				}
 				if err != nil {
 					return 0, 0, fleetResources{}, err
 				}

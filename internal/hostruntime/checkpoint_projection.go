@@ -304,7 +304,8 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 			// Store hashes do not prove privileged exit/disposal completion.
 			// Preserve compute and a complete target copy even after collection
 			// until the host terminal protocol verifies those receipts.
-			g.active = true
+			// Typed activity is resolved only after the separate protected
+			// terminal collection reader at the end of this projection.
 			g.diskMiB += c.Resources.MemoryMiB + c.Resources.DiskMiB + 64
 		} else {
 			g.owners[id] = owner
@@ -361,7 +362,10 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		}
 	}
 	for _, c := range g.suspends {
-		if transitionIDs[c.Source.StartOperationID] || transitionIDs[c.Source.SuspendOperationID] || transitionIDs[c.Source.DiskOwnerOperationID] {
+		if transitionIDs[c.Source.SuspendOperationID] || transitionIDs[c.Source.DiskOwnerOperationID] {
+			return g, ErrRecoveryRequired
+		}
+		if transitionIDs[c.Source.StartOperationID] && !transitionSuccessorJournalMatches(g, c) {
 			return g, ErrRecoveryRequired
 		}
 	}
@@ -631,7 +635,16 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 	if err != nil || released > g.diskMiB {
 		return g, ErrRecoveryRequired
 	}
-	g.diskMiB -= released
+	typedReleased, collected, err := transitionCollectedDisk(ctx, workspace, profile, g)
+	if err != nil || released+typedReleased > g.diskMiB {
+		return g, ErrRecoveryRequired
+	}
+	g.diskMiB -= released + typedReleased
+	for _, owner := range g.transitionOwners {
+		if !collected[owner.CheckpointID] {
+			g.active = true
+		}
+	}
 
 	return g, nil
 }

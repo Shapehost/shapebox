@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -163,4 +164,58 @@ func (m *PersistentManager) CollectTransitionCheckpoint(ctx context.Context, c T
 		return z, err
 	}
 	return z, nil
+}
+
+func transitionCollectedDisk(ctx context.Context, workspace, profile string, g checkpointProjection) (int64, map[string]bool, error) {
+	collected := map[string]bool{}
+	dir := filepath.Join(workspace, "checkpoint-transition-collections")
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return 0, collected, nil
+	}
+	if err := trusted(dir, true); err != nil {
+		return 0, nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) > 2048 {
+		return 0, nil, ErrRecoveryRequired
+	}
+	var released int64
+	for _, entry := range entries {
+		name := entry.Name()
+		completed := strings.HasSuffix(name, ".completed.json")
+		suffix := ".intent.json"
+		if completed {
+			suffix = ".completed.json"
+		}
+		id := strings.TrimSuffix(name, suffix)
+		if !strings.HasSuffix(name, suffix) || !operationPattern.MatchString(id) {
+			return 0, nil, ErrRecoveryRequired
+		}
+		raw, err := readCheckpointCleanupFile(filepath.Join(dir, name))
+		if err != nil {
+			return 0, nil, err
+		}
+		var command TransitionCollectCommand
+		if completed {
+			var result TransitionCollectResult
+			if decode(raw, &result) != nil || !result.ValidFor(result.Command) {
+				return 0, nil, ErrRecoveryRequired
+			}
+			command = result.Command
+		} else if decode(raw, &command) != nil {
+			return 0, nil, ErrRecoveryRequired
+		}
+		if command.Resume.Command.Manifest.CheckpointID != id || !transitionCollectMatches(command, profile, g) {
+			return 0, nil, ErrRecoveryRequired
+		}
+		if completed {
+			if _, found, err := readTransitionCollected(ctx, Profile{Workspace: workspace}, command); err != nil || !found {
+				return 0, nil, ErrRecoveryRequired
+			}
+			shape := command.Resume.Command.Manifest.Resources
+			released += 3 * (shape.MemoryMiB + shape.DiskMiB + 64)
+			collected[id] = true
+		}
+	}
+	return released, collected, nil
 }

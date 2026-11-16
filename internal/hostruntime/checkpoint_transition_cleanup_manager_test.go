@@ -57,6 +57,22 @@ func TestTransitionFullCleanupCollectsAndReplaysExactLineage(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(m.p.Workspace, "checkpoint-artifacts", c.Checkpoints[0].CheckpointID)); !os.IsNotExist(err) {
 		t.Fatal("payload retained")
 	}
+	fleet := &PersistentFleet{ctx: context.Background(), p: m.p, dir: m.p.Workspace, managers: map[string]*PersistentManager{c.DiskOwnerOperationID: m}}
+	entries := map[string]fleetEntry{c.StartOperationID: {OperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, Owner: c.DiskOwnerOperationID, RuntimeProfile: m.p.RuntimeProfile, RuntimeProfileSHA256: m.p.RuntimeProfileSHA256}}
+	active, retained, resources, err := fleet.resourceUsage(entries)
+	if err != nil || active != 0 || retained != 0 || resources != (fleetResources{}) {
+		t.Fatal("completed storage still accounted", active, retained, resources, err)
+	}
+	unexpected := filepath.Join(m.p.Workspace, "persistent-disks", strings.Repeat("4", 32))
+	if err = os.Mkdir(unexpected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.CleanupTransitionCheckpoint(context.Background(), c); err == nil {
+		t.Fatal("unknown runtime tree hidden by completion")
+	}
+	if err = os.Remove(unexpected); err != nil {
+		t.Fatal(err)
+	}
 	// Completed replay must not hide a substituted/reintroduced runtime tree.
 	if err = os.Mkdir(filepath.Join(m.p.Workspace, "persistent-disks"), 0700); err != nil && !os.IsExist(err) {
 		t.Fatal(err)
