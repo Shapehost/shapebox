@@ -598,7 +598,7 @@ func transitionNeverExecutor(ctx context.Context, c TransitionResumeCommand) (tr
 }
 
 func transitionEnsureDirectory(root int, name string) (int, error) {
-	if name != "checkpoint-transition-ambiguous-disposals" && name != "checkpoint-transition-ambiguous-retirements" && name != "checkpoint-transition-ambiguous-quarantine" && name != "checkpoint-transition-retirements" && name != "checkpoint-transition-quarantine" && name != "checkpoint-transition-disposals" {
+	if name != "checkpoint-transition-predecessor-disposals" && name != "checkpoint-transition-ambiguous-disposals" && name != "checkpoint-transition-ambiguous-retirements" && name != "checkpoint-transition-ambiguous-quarantine" && name != "checkpoint-transition-retirements" && name != "checkpoint-transition-quarantine" && name != "checkpoint-transition-disposals" {
 		return -1, ErrInvalid
 	}
 	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {

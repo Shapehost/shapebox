@@ -15,41 +15,42 @@ import (
 // checkpointProjection is accounting/recovery metadata, never artifact readiness.
 // A missing completion retains compute and the maximum reserved disk charge.
 type checkpointProjection struct {
-	transitionAmbiguousDisposed map[string]TransitionAmbiguousDisposalResult
-	transitionAuthorizations    map[string]TransitionExecutionAuthorization
-	transitionAmbiguousIntents  map[string]TransitionAmbiguousCommand
-	transitionAmbiguousResults  map[string]TransitionAmbiguousResult
-	transitionDisposed          map[string]TransitionDisposalResult
-	transitionResumes           map[string]TransitionResumeCommand
-	transitionResumed           map[string]TransitionResumeResult
-	transitionTerminals         map[string]TransitionTerminalCommand
-	transitionTerminated        map[string]TransitionTerminalResult
-	resumeDisposed              map[string]CheckpointResumeDisposalResult
-	resumeRetirements           map[string]CheckpointResumeRetirementCommand
-	resumeRetired               map[string]CheckpointResumeRetirementResult
-	coldContainedRecoveries     map[string]CheckpointColdContainedRecoveryCommand
-	coldContainedRecovered      map[string]CheckpointColdContainedRecoveryResult
-	coldLaunchRecoveries        map[string]CheckpointColdLaunchRecoveryCommand
-	coldLaunchRecovered         map[string]CheckpointColdLaunchRecoveryResult
-	coldDisposals               map[string]CheckpointColdDisposalCommand
-	coldDisposed                map[string]CheckpointColdDisposalResult
-	coldClaims                  map[string]CheckpointColdRecoveryCommand
-	coldCompleted               map[string]CheckpointColdRecoveryResult
-	aborts                      map[string]CheckpointAbortCommand
-	aborted                     map[string]CheckpointAbortResult
-	recovered                   map[string]checkpointRecoveredExit
-	stopped                     map[string]PersistentStatus
-	stops                       map[string]checkpointStopIntent
-	present                     bool
-	active                      bool
-	diskMiB                     int64
-	suspends                    map[string]SuspendCommand
-	suspended                   map[string]SuspendResult
-	resumes                     map[string]ResumeCommand
-	resumed                     map[string]ResumeResult
-	exited                      map[string]checkpoint.ExitProof
-	owners                      map[string]checkpoint.Ownership
-	transitionOwners            map[string]checkpoint.TransitionOwnership
+	transitionPredecessorDisposed map[string]TransitionPredecessorDisposalResult
+	transitionAmbiguousDisposed   map[string]TransitionAmbiguousDisposalResult
+	transitionAuthorizations      map[string]TransitionExecutionAuthorization
+	transitionAmbiguousIntents    map[string]TransitionAmbiguousCommand
+	transitionAmbiguousResults    map[string]TransitionAmbiguousResult
+	transitionDisposed            map[string]TransitionDisposalResult
+	transitionResumes             map[string]TransitionResumeCommand
+	transitionResumed             map[string]TransitionResumeResult
+	transitionTerminals           map[string]TransitionTerminalCommand
+	transitionTerminated          map[string]TransitionTerminalResult
+	resumeDisposed                map[string]CheckpointResumeDisposalResult
+	resumeRetirements             map[string]CheckpointResumeRetirementCommand
+	resumeRetired                 map[string]CheckpointResumeRetirementResult
+	coldContainedRecoveries       map[string]CheckpointColdContainedRecoveryCommand
+	coldContainedRecovered        map[string]CheckpointColdContainedRecoveryResult
+	coldLaunchRecoveries          map[string]CheckpointColdLaunchRecoveryCommand
+	coldLaunchRecovered           map[string]CheckpointColdLaunchRecoveryResult
+	coldDisposals                 map[string]CheckpointColdDisposalCommand
+	coldDisposed                  map[string]CheckpointColdDisposalResult
+	coldClaims                    map[string]CheckpointColdRecoveryCommand
+	coldCompleted                 map[string]CheckpointColdRecoveryResult
+	aborts                        map[string]CheckpointAbortCommand
+	aborted                       map[string]CheckpointAbortResult
+	recovered                     map[string]checkpointRecoveredExit
+	stopped                       map[string]PersistentStatus
+	stops                         map[string]checkpointStopIntent
+	present                       bool
+	active                        bool
+	diskMiB                       int64
+	suspends                      map[string]SuspendCommand
+	suspended                     map[string]SuspendResult
+	resumes                       map[string]ResumeCommand
+	resumed                       map[string]ResumeResult
+	exited                        map[string]checkpoint.ExitProof
+	owners                        map[string]checkpoint.Ownership
+	transitionOwners              map[string]checkpoint.TransitionOwnership
 }
 
 // historicalOwner is only for validating already-recorded predecessor journals.
@@ -68,7 +69,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 // Legacy mutation/recovery consumers remain closed until they explicitly support v3.
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
 	g, err := readCheckpointAccountingProjectionBound(ctx, workspace, profile, shape)
-	if err == nil && (len(g.transitionOwners) != 0 || len(g.transitionAuthorizations) != 0) {
+	if err == nil && (len(g.transitionOwners) != 0 || len(g.transitionAuthorizations) != 0 || len(g.transitionPredecessorDisposed) != 0) {
 		return g, ErrRecoveryRequired
 	}
 	return g, err
@@ -79,7 +80,7 @@ func readCheckpointAccountingProjection(ctx context.Context, p Profile) (checkpo
 }
 
 func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{transitionPredecessorDisposed: map[string]TransitionPredecessorDisposalResult{}, transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -209,6 +210,15 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 				return g, ErrRecoveryRequired
 			}
 			g.suspended[r.Command.Source.SuspendOperationID] = r
+		case strings.HasSuffix(name, ".transition-predecessor-disposed.json"):
+			var result TransitionPredecessorDisposalResult
+			if decode(raw, &result) != nil || !result.ValidFor(result.Command) || name != result.Command.Retirement.Command.Resume.Identity.OperationID+".transition-predecessor-disposed.json" || result.Command.Transition.ProfileSHA256 != profile || result.Command.Transition.Manifest.Resources != shape {
+				return g, ErrRecoveryRequired
+			}
+			if err := verifyTransitionPredecessorDisposalHistory(workspace, result); err != nil {
+				return g, err
+			}
+			g.transitionPredecessorDisposed[result.Command.Retirement.Command.Resume.Identity.OperationID] = result
 		case strings.HasSuffix(name, ".transition-disposed.json"):
 			var r TransitionDisposalResult
 			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Retirement.Command.Resume.Identity.OperationID+".transition-disposed.json" || verifyTransitionDisposalHistory(workspace, r) != nil {
@@ -373,9 +383,14 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 			}
 			// Preserve the entire reserved target-copy budget even when the
 			// interrupted clone is sparse or smaller than that maximum.
-			if disposed, ok := g.resumeDisposed[retired.Resume.OperationID]; !ok {
+			legacy, old := g.resumeDisposed[retired.Resume.OperationID]
+			typed, current := g.transitionPredecessorDisposed[retired.Resume.OperationID]
+			if old && current {
+				return g, ErrRecoveryRequired
+			}
+			if !old && !current {
 				g.diskMiB += c.Resources.MemoryMiB + c.Resources.DiskMiB + 64
-			} else if disposed.Command.Retirement.StoreRetirement() != retired {
+			} else if old && legacy.Command.Retirement.StoreRetirement() != retired || current && typed.Command.Retirement.StoreRetirement() != retired {
 				return g, ErrRecoveryRequired
 			}
 		}
@@ -518,6 +533,11 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		}
 		if err := verifyResumeDisposalHistory(workspace, disposed); err != nil {
 			return g, err
+		}
+	}
+	for _, result := range g.transitionPredecessorDisposed {
+		if !transitionPredecessorDisposalLocalAuthority(g, result.Command) || transitionIDs[result.Command.OperationID] {
+			return g, ErrRecoveryRequired
 		}
 	}
 	for id, r := range g.recovered {

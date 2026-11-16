@@ -95,6 +95,14 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	retirement, retired := retirementFixture(old, s.SourceExit)
 	var disposal *CheckpointResumeDisposalResult
 	var plan *resumeRetirementPlan
+	retainedPredecessor := len(disposedPredecessor) > 2 && disposedPredecessor[2]
+	if retainedPredecessor {
+		objects, bytes := transitionPredecessorTreeFixture(t, p, old.Identity.OperationID)
+		plan = &resumeRetirementPlan{Version: 1, Command: retirement, Objects: objects, RetainedDiskMiB: (bytes + (1 << 20) - 1) >> 20}
+		retired.QuarantineSHA256 = snapshotHash(*plan)
+		retired.RetainedDiskMiB = plan.RetainedDiskMiB
+		retired.Preparation.InventorySHA256 = retired.QuarantineSHA256
+	}
 	if len(disposedPredecessor) > 0 && disposedPredecessor[0] {
 		plan = &resumeRetirementPlan{Version: 1, Command: retirement, Objects: []resumeRetirementObject{}, RetainedDiskMiB: 0}
 		retired.QuarantineSHA256 = snapshotHash(*plan)
@@ -188,7 +196,7 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 			t.Fatal(e)
 		}
 	}
-	if disposal != nil {
+	if plan != nil {
 		for _, name := range []string{"checkpoint-resume-retirements", "checkpoint-resume-disposals", "checkpoint-resume-quarantine"} {
 			if _, err := checkpointDirectory(p.Workspace, name); err != nil {
 				t.Fatal(err)
@@ -197,6 +205,8 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 		if err := writeExclusive(filepath.Join(p.Workspace, "checkpoint-resume-retirements"), old.Identity.OperationID+".json", *plan); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if disposal != nil {
 		intent := resumeDisposalIntent{Version: 1, Command: disposal.Command, QuarantineSHA256: disposal.QuarantineSHA256}
 		if err := writeExclusive(filepath.Join(p.Workspace, "checkpoint-resume-disposals"), old.Identity.OperationID+".json", intent); err != nil {
 			t.Fatal(err)
@@ -213,7 +223,7 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	prepared.RuntimeGID = p.GID
 	prepared.BootID = runtime.HostBootID
 	prepared.Cgroup = ObjectIdentity{runtime.CgroupDevice, runtime.CgroupInode}
-	if disposal != nil {
+	if disposal != nil || retainedPredecessor {
 		capture := filepath.Join(p.Workspace, "checkpoint-captures", c.Manifest.CheckpointID)
 		if err := os.MkdirAll(capture, 0700); err != nil {
 			t.Fatal(err)
@@ -231,7 +241,7 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 	if e := writePersistentLaunched(p.Workspace, prepared, launch); e != nil {
 		t.Fatal(e)
 	}
-	if disposal != nil {
+	if disposal != nil || retainedPredecessor {
 		sourcePrepared := prepared
 		sourcePrepared.OperationID = s.Manifest.Source.StartOperationID
 		sourcePrepared.CommandSHA256 = s.Manifest.Source.StartCommandSHA256
