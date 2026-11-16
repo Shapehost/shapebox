@@ -1,0 +1,162 @@
+package hostruntime
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func transitionProbeFixture(t *testing.T) (*PersistentManager, CheckpointTransitionProbe) {
+	t.Helper()
+	_, prepared := ownershipFixture(t)
+	p, s, o, put := transitionProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
+	runtime := checkpointRuntimeFixture(o.Resume.OperationID, o.Resume.CommandSHA256, s.Manifest.Compatibility.HostBootID)
+	o.Phase = "transition_running"
+	o.Revision++
+	o.Runtime = &runtime
+	put(o)
+	prepared.OperationID = o.Resume.OperationID
+	prepared.CommandSHA256 = o.Resume.CommandSHA256
+	prepared.ProfileSHA256 = profileHash(p)
+	prepared.RuntimeProfileSHA256 = p.RuntimeShape().SHA256()
+	prepared.RuntimeUID = p.UID
+	prepared.RuntimeGID = p.GID
+	prepared.BootID = runtime.HostBootID
+	prepared.Cgroup = ObjectIdentity{runtime.CgroupDevice, runtime.CgroupInode}
+	if err := writePersistentPrepared(p.Workspace, prepared); err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := prepared.SHA256()
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: prepared.OperationID, PreparedSHA256: hash, Process: ProcessIdentity{runtime.PID, runtime.StartTicks}, Executable: ObjectIdentity{1, 9}, LaunchedAt: prepared.PreparedAtUTC.Add(time.Second)}
+	if err := writePersistentLaunched(p.Workspace, prepared, launch); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	q := CheckpointTransitionProbe{Version: 1, ChallengeID: strings.Repeat("0", 32), Manifest: s.Manifest, Ownership: o, IssuedAt: now, ExpiresAt: now.Add(25 * time.Second)}
+	if !q.Valid() {
+		t.Fatal("invalid probe fixture")
+	}
+	return &PersistentManager{ctx: context.Background(), p: p}, q
+}
+func TestTransitionProbeExactReadOnlyObservation(t *testing.T) {
+	m, q := transitionProbeFixture(t)
+	before := probeTree(t, m.p.Workspace)
+	g, err := readCheckpointAccountingProjection(context.Background(), m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	result, err := m.probeCheckpointTransitionRecovery(context.Background(), q, func(_ context.Context, _ Profile, p PersistentOwnership, l LaunchedOwnership) error {
+		calls++
+		if p.OperationID != q.Ownership.Resume.OperationID || l.Process.PID != q.Ownership.Runtime.PID {
+			t.Fatal("wrong runtime")
+		}
+		return nil
+	})
+	if err != nil || !result.ValidFor(q) || calls != 1 {
+		t.Fatal("probe", err, calls)
+	}
+	if !reflect.DeepEqual(before, probeTree(t, m.p.Workspace)) {
+		t.Fatal("probe changed files")
+	}
+	after, err := readCheckpointAccountingProjection(context.Background(), m.p)
+	if err != nil || !after.active || after.diskMiB != g.diskMiB {
+		t.Fatal("observation released debt", err)
+	}
+	if _, err := readCheckpointProjection(context.Background(), m.p); err == nil {
+		t.Fatal("probe enabled legacy execution")
+	}
+	altered := q
+	altered.Ownership.Transition.EvidenceSHA256 = strings.Repeat("f", 64)
+	if result.ValidFor(altered) {
+		t.Fatal("result accepted different evidence")
+	}
+}
+func TestTransitionProbeRefusesUncertainRuntime(t *testing.T) {
+	for _, kind := range []string{"live-or-reused-pid", "missing-cgroup", "old-boot", "start-ticks", "expired", "cancel", "shutdown", "changed-owner", "prepared-profile", "unlaunched"} {
+		t.Run(kind, func(t *testing.T) {
+			m, q := transitionProbeFixture(t)
+			ctx := context.Background()
+			validate := func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error { return nil }
+			switch kind {
+			case "live-or-reused-pid", "missing-cgroup":
+				validate = func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error {
+					return ErrRecoveryRequired
+				}
+			case "old-boot":
+				q.Ownership.Runtime.HostBootID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+			case "start-ticks":
+				q.Ownership.Runtime.StartTicks++
+			case "expired":
+				q.IssuedAt = time.Now().UTC().Add(-time.Minute)
+				q.ExpiresAt = q.IssuedAt.Add(25 * time.Second)
+			case "cancel":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				validate = func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error { cancel(); return nil }
+			case "shutdown":
+				dir := filepath.Join(m.p.Workspace, "persistent-shutdown")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, q.Ownership.Resume.OperationID+".intent.json"), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "changed-owner":
+				q.Ownership.Transition.EvidenceSHA256 = strings.Repeat("f", 64)
+			case "prepared-profile":
+				m.p.RuntimeProfileSHA256 = strings.Repeat("f", 64)
+			case "unlaunched":
+				q.Ownership.Runtime = nil
+				q.Ownership.Phase = "transition_claimed"
+				q.Ownership.Revision--
+			}
+			before := probeTree(t, m.p.Workspace)
+			if _, err := m.probeCheckpointTransitionRecovery(ctx, q, validate); err == nil {
+				t.Fatal("unsafe observation accepted")
+			}
+			if !reflect.DeepEqual(before, probeTree(t, m.p.Workspace)) {
+				t.Fatal("refusal changed files")
+			}
+		})
+	}
+}
+
+func TestTransitionProbeRechecksOwnerAfterSlowVerification(t *testing.T) {
+	m, q := transitionProbeFixture(t)
+	validate := func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error {
+		changed := q.Ownership
+		changed.Transition.EvidenceSHA256 = strings.Repeat("f", 64)
+		raw, err := json.Marshal(changed)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(m.p.Workspace, "checkpoint-artifacts", q.Manifest.CheckpointID+".ownership.json"), append(raw, '\n'), 0600)
+	}
+	if _, err := m.probeCheckpointTransitionRecovery(context.Background(), q, validate); err == nil {
+		t.Fatal("accepted owner changed during verification")
+	}
+}
+
+func TestTransitionProbeBoundsSlowInspectorByExpiry(t *testing.T) {
+	m, q := transitionProbeFixture(t)
+	q.IssuedAt = time.Now().UTC()
+	q.ExpiresAt = q.IssuedAt.Add(150 * time.Millisecond)
+	entered := false
+	_, err := m.probeCheckpointTransitionRecovery(context.Background(), q, func(ctx context.Context, _ Profile, _ PersistentOwnership, _ LaunchedOwnership) error {
+		entered = true
+		if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(q.ExpiresAt) {
+			t.Fatal("missing request deadline")
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !entered || err == nil {
+		t.Fatal("unbounded inspector", entered, err)
+	}
+}
