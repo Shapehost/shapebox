@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """One owned disk-idle full checkpoint/restore experiment; not a recovery service."""
+from lab_identity import require_lab
 import argparse
 import base64
 import fcntl
@@ -270,7 +271,7 @@ def main():
     parser.add_argument('--skip-corruption-negatives', action='store_true', help='Cycle runner: negatives already proved in first cycle')
     parser.add_argument('--sync-clock', action='store_true', help='Skew source clock then verify restored skew and host correction')
     options = parser.parse_args()
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host or user')
+    require_lab()
     require(run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() == 'xfs', 'XFS required')
     require(shutil.disk_usage(BASE).free >= 4 * 1024**3, 'Insufficient checkpoint headroom')
     lock = open(BASE / 'boot-smoke.lock', 'a')

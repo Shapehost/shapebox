@@ -1,6 +1,7 @@
 """Opt-in isolated-VM forwarding acceptance across a root-orchestrated reboot.
 Private checkpoints are credentials, never public reports. No production API.
 """
+from lab_identity import require_lab
 import base64
 import copy
 import hashlib
@@ -223,7 +224,7 @@ def before_cleanup(ctx):
 
 
 def resume(path, binary_directory):
-    require(os.geteuid() == 0 and socket.gethostname() == 'agents-cloud-m0-01', 'Wrong host/user')
+    require_lab()
     path = Path(path).absolute()
     require(path.name == 'forwarding-checkpoint.json' and path.parent.parent == Path('/opt/agents-cloud-lab') and
             re.fullmatch(r'service-split-[a-f0-9]{12}', path.parent.name), 'Unexpected checkpoint path')

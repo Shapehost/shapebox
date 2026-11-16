@@ -3,6 +3,7 @@
 
 Import RestrictedNetwork; run --self-test for non-mutating policy tests.
 """
+from lab_identity import require_lab
 import fcntl
 import hashlib
 import ipaddress
@@ -81,8 +82,7 @@ class RestrictedNetwork:
         return command('ip', 'netns', 'exec', self.namespace, *args, data=data)
 
     def _preflight(self):
-        if os.geteuid() != 0 or socket.gethostname() != 'agents-cloud-m0-01':
-            raise RuntimeError('Network setup allowed only as root in isolated lab VM')
+        require_lab()
         lock_path = Path('/var/lib/agents-cloud/boot-smoke.lock')
         stat = os.fstat(self.lock_file.fileno())
         expected = lock_path.stat()

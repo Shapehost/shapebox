@@ -13,7 +13,12 @@ mke2fs_sha=07cd24ce58a410cc9cee93c55ae5ac95986df016c5907dc7a49b55389bd41ed2
 mke2fs_conf_sha=def9e1d4dbf51f44c51303349338086cf23d60c3cc7e9e99442ee554eb9f5de6
 export SOURCE_DATE_EPOCH=1794355200 TZ=UTC LC_ALL=C
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-[[ $EUID == 0 && $(hostname -s) == agents-cloud-m0-01 && $(uname -m) == x86_64 ]] || fail 'Requires root inside agents-cloud-m0-01 x86_64'
+[[ $EUID == 0 && $(uname -m) == x86_64 ]] || fail 'Requires isolated lab root x86_64'
+lab_identity="$(hostname):$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid)"
+case "$lab_identity" in
+  agents-cloud-m0-01:7d884427-4524-4109-a73b-fc847229a72d|agents-cloud-m0-02:cb9d447f-5fc1-4e42-9358-4db0d7925d83) ;;
+  *) fail 'Wrong isolated lab hostname/SMBIOS UUID' ;;
+esac
 check_sha() { [[ $(sha256sum -- "$1" | cut -d ' ' -f1) == "$2" ]] || fail "Pinned input mismatch: $1"; }
 private_dir() { [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' "$1") == 0:700 ]] || fail 'Unsafe builder directory'; }
 if [[ ${1:-} != --worker ]]; then

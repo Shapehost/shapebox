@@ -73,6 +73,12 @@ fields with current values is not an implementation of this protocol.
 
 ## Required evidence and permitted differences
 
+The [retained13345 audit](reports/retained-13345-transition-gate-2026-11-16.md)
+found an actual accepted legacy qualification without the required resource
+envelope. That checkpoint must fail this contract; successful retirement does
+not make its historical evidence complete. Fresh supported acceptance must capture
+the full original observations before execution, not reconstruct them afterward.
+
 Capture both full generation preimages and their existing hashes; a pair of
 opaque hashes cannot establish an allowed difference. Historical input must be
 root-protected accepted CP/helper evidence, not a user-supplied reconstruction.

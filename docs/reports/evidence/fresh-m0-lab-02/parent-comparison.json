@@ -1,0 +1,8 @@
+{
+  "containers_unchanged": true,
+  "running_services_unchanged": true,
+  "firewall_unchanged": true,
+  "old_vm_uuid_unchanged": true,
+  "before_at": "2026-11-16T08:10:08.057080+00:00",
+  "after_at": "2026-11-16T08:18:21.363318+00:00"
+}

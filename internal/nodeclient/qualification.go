@@ -56,15 +56,17 @@ type qualificationAccepted struct {
 	Ready            bool      `json:"ready"`
 }
 type qualificationProgress struct {
-	Fence         *hostruntime.FenceReceipt `json:"fence,omitempty"`
-	RetirementKey string                    `json:"retirement_key,omitempty"`
-	Retirement    *qualificationStatus      `json:"retirement,omitempty"`
-	Key           string                    `json:"key"`
-	Generation    string                    `json:"generation"`
-	Challenge     *qualificationChallenge   `json:"challenge,omitempty"`
-	Started       bool                      `json:"started"`
-	Receipt       *hostruntime.Receipt      `json:"receipt,omitempty"`
-	Accepted      *qualificationAccepted    `json:"accepted,omitempty"`
+	ProvenanceSHA256      string                    `json:"provenance_sha256,omitempty"`
+	ProvenanceUnavailable bool                      `json:"provenance_unavailable,omitempty"`
+	Fence                 *hostruntime.FenceReceipt `json:"fence,omitempty"`
+	RetirementKey         string                    `json:"retirement_key,omitempty"`
+	Retirement            *qualificationStatus      `json:"retirement,omitempty"`
+	Key                   string                    `json:"key"`
+	Generation            string                    `json:"generation"`
+	Challenge             *qualificationChallenge   `json:"challenge,omitempty"`
+	Started               bool                      `json:"started"`
+	Receipt               *hostruntime.Receipt      `json:"receipt,omitempty"`
+	Accepted              *qualificationAccepted    `json:"accepted,omitempty"`
 }
 
 var qualificationHex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -87,6 +89,9 @@ func (c *Client) validateQualification() error {
 		return nil
 	}
 	bad := errors.New("invalid persisted qualification progress")
+	if (p.ProvenanceSHA256 != "" && (!qualificationHex64.MatchString(p.ProvenanceSHA256) || p.ProvenanceUnavailable)) || ((p.ProvenanceSHA256 != "" || p.ProvenanceUnavailable) && p.Accepted == nil) {
+		return bad
+	}
 	if !qualificationHex32.MatchString(p.Key) || !qualificationHex64.MatchString(p.Generation) {
 		return bad
 	}
@@ -150,7 +155,7 @@ func (c *Client) qualifyLocked(ctx context.Context, generation string, current b
 			p = nil
 		} else if p.Accepted != nil {
 			if current && time.Now().Add(time.Minute).Before(p.Accepted.ValidUntil) {
-				return nil
+				return c.bindQualificationProvenanceLocked(ctx, p)
 			}
 			if e := c.archiveQualification(p, "accepted_renewal"); e != nil {
 				return e
@@ -219,5 +224,8 @@ func (c *Client) qualifyLocked(ctx context.Context, generation string, current b
 	if e := c.validateQualification(); e != nil {
 		return e
 	}
-	return c.save()
+	if e := c.save(); e != nil {
+		return e
+	}
+	return c.bindQualificationProvenanceLocked(ctx, p)
 }

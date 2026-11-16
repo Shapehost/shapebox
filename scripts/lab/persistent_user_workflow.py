@@ -61,7 +61,11 @@ def load_config(path):
     keys = {'version', 'origin', 'ca_file', 'vmctl', 'vmctl_sha256', 'browser_executor',
             'browser_executor_sha256', 'profiles', 'project_id', 'foreign_project_id',
             'template_id', 'package', 'package_version', 'deadline_seconds'}
-    require(isinstance(c, dict) and set(c) == keys and c['version'] == 1, 'Invalid workflow config')
+    require(isinstance(c, dict) and c.get('version') in (1, 2), 'Invalid workflow config')
+    if c['version'] == 2:
+        keys.add('browser_protocol')
+        require(c.get('browser_protocol') == 'stdio-v1', 'Unsupported browser protocol')
+    require(set(c) == keys, 'Invalid workflow config fields')
     u = urlsplit(c['origin'])
     require(u.scheme == 'https' and u.hostname and not u.username and not u.password and not u.path and not u.query and not u.fragment, 'Exact HTTPS origin required')
     for field in ('project_id', 'foreign_project_id', 'template_id'):
@@ -167,6 +171,70 @@ def decode_cli(action, raw, args):
     return terminal
 
 
+class BrowserWorker:
+    """One owned child across phases; all output and lifetime stay bounded."""
+    def __init__(self, executable, deadline):
+        self.child = subprocess.Popen([executable, '--serve'], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.end, self.buffer, self.stderr_bytes = deadline, bytearray(), 0
+        self.selector = selectors.DefaultSelector()
+        for pipe, name in ((self.child.stdout, 'out'), (self.child.stderr, 'err')):
+            os.set_blocking(pipe.fileno(), False); self.selector.register(pipe, selectors.EVENT_READ, name)
+
+    def phase(self, request_path, nonce, timeout):
+        return self.exchange({'request': str(request_path), 'receipt_id': nonce}, nonce, timeout)
+
+    def barrier(self, action, nonce, timeout):
+        require(action in ('stop', 'delete'), 'Invalid browser lifecycle barrier')
+        return self.exchange({'barrier': action, 'receipt_id': nonce}, nonce, timeout)
+
+    def exchange(self, frame, nonce, timeout):
+        require(self.child.poll() is None and not self.buffer, 'Browser worker unavailable or unsolicited output')
+        # Input is one bounded local pathname/nonce, never credentials or JS code.
+        raw = (json.dumps(frame) + '\n').encode()
+        require(len(raw) < 4096, 'Browser request frame exceeds bound')
+        self.child.stdin.write(raw); self.child.stdin.flush()
+        end = min(self.end, time.monotonic() + timeout)
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0: raise subprocess.TimeoutExpired('browser worker', timeout)
+            events = self.selector.select(min(remaining, .1))
+            for key, _ in events:
+                chunk = os.read(key.fd, 8193)
+                require(chunk, 'Browser worker ended without acknowledgement')
+                if key.data == 'err':
+                    self.stderr_bytes += len(chunk)
+                    require(self.stderr_bytes <= 8192, 'Browser stderr exceeds bound')
+                else:
+                    self.buffer.extend(chunk); require(len(self.buffer) <= 8192, 'Browser acknowledgement exceeds bound')
+                    if b'\n' in self.buffer:
+                        line, trailing = bytes(self.buffer).split(b'\n', 1)
+                        require(not trailing, 'Unexpected browser output after acknowledgement')
+                        self.buffer.clear()
+                        answer = json.loads(line)
+                        require(answer == {'receipt_id': nonce, 'completed': True}, 'Browser phase did not complete')
+                        return
+            require(self.child.poll() is None or events, 'Browser worker exited')
+
+    def close(self, force=False):
+        timed_out = False
+        try:
+            if force and self.child.poll() is None:
+                try: os.killpg(self.child.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+            if self.child.stdin: self.child.stdin.close()
+            try: self.child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try: os.killpg(self.child.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                self.child.wait(timeout=5)
+        finally:
+            self.selector.close()
+            for p in (self.child.stdout, self.child.stderr): p.close()
+        if not force: require(not timed_out and self.child.returncode == 0, 'Browser worker shutdown unverified')
+
+
 class Workflow:
     def __init__(self, config, work):
         self.c, self.work = config, protected(str(work), True)
@@ -180,6 +248,7 @@ class Workflow:
         require(not self.path.exists(), 'Existing workflow result must not be overwritten')
         self.end = time.monotonic() + config['deadline_seconds']
         self.machine = None
+        self.browser_worker = None
 
     def seconds(self, maximum=120):
         remaining = int(self.end - time.monotonic())
@@ -250,8 +319,13 @@ class Workflow:
         require(not request_path.exists() and not receipt_path.exists(), 'Browser proof path already exists')
         save(request_path, dict(binding, origin=self.c['origin'], ca_file=self.c['ca_file'], profiles=self.c['profiles'], foreign_project_id=self.c['foreign_project_id'], package=self.c['package'], package_version=self.c['package_version'], marker=self.report['run_id'], data_path=self.report['data_path'], file_name='workflow-' + self.report['run_id'], file_sha256=self.report['file_sha256'], file_bytes=65536, required_checks=sorted(required), receipt_path=str(receipt_path)))
         binary(self.c['browser_executor'], self.c['browser_executor_sha256'])
-        code, _, _ = process([self.c['browser_executor'], '--request', str(request_path)], None, self.seconds(900))
-        require(code == 0, 'Browser executor failed')
+        if self.c['version'] == 2:
+            if self.browser_worker is None:
+                self.browser_worker = BrowserWorker(self.c['browser_executor'], self.end)
+            self.browser_worker.phase(request_path, binding['receipt_id'], self.seconds(900))
+        else:
+            code, _, _ = process([self.c['browser_executor'], '--request', str(request_path)], None, self.seconds(900))
+            require(code == 0, 'Browser executor failed')
         receipt = read_json(str(receipt_path))
         validate_receipt(receipt, binding, required)
         self.report.setdefault('browser', {})[phase] = receipt
@@ -292,6 +366,9 @@ class Workflow:
             self.cli('machines', self.scope(), role='foreign', denied=True)
             self.browser('initial', first['generation'])
             self.stage('cold_restart')
+            if self.browser_worker is not None:
+                self.browser_worker.barrier('stop', secrets.token_hex(16), self.seconds(30))
+                self.report['browser_live_before_stop'] = True; save(self.path, self.report)
             stopped = self.cli('stop', self.machine_args() + ['--request', self.request('stop')])['stop']
             self.wait_operation(stopped['operation_id']); self.wait_machine('stopped')
             started = self.cli('start', self.machine_args() + ['--request', self.request('start')])['machine']
@@ -300,12 +377,18 @@ class Workflow:
             require(self.execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], 'boot-cold').strip() != first_boot, 'Cold boot identity unchanged')
             self.check_persistence('cold'); self.browser('cold_restart', second['generation'])
             self.stage('owned_cleanup')
+            if self.browser_worker is not None:
+                self.browser_worker.barrier('delete', secrets.token_hex(16), self.seconds(30))
+                self.report['browser_live_before_delete'] = True; save(self.path, self.report)
             # This target only comes from the fresh create response. No inventory
             # sweep and no cleanup on uncertain or failed acceptance.
             deleted = self.cli('delete', self.machine_args() + ['--request', self.request('delete')])['deletion']
             self.wait_operation(deleted['operation_id']); self.wait_machine('deleted')
             self.report['machine_deletion_observed'] = True; save(self.path, self.report)
             self.browser('deleted', second['generation'])
+            if self.browser_worker is not None:
+                worker, self.browser_worker = self.browser_worker, None
+                worker.close()
             final_user = self.cli('session')['user']
             require(final_user.get('id') == self.c['profiles']['operator']['user_id'] and final_user.get('platform_admin') is False, 'Persistent user session lost after cleanup')
             self.report['installation_session_verified_after_cleanup'] = True
@@ -316,6 +399,9 @@ class Workflow:
             self.report['failure_reason'] = str(exc)[:256] if isinstance(exc, RuntimeError) else type(exc).__name__
             save(self.path, self.report)
             raise
+        finally:
+            if self.browser_worker is not None:
+                self.browser_worker.close(force=True)
 
     def check_persistence(self, phase):
         actual = self.execute(['/usr/bin/dpkg-query', '-W', '-f=${Version}', self.c['package']], 'package-' + phase)

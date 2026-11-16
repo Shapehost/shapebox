@@ -1,0 +1,58 @@
+#0 building with "colima" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 3.27kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0
+#2 DONE 0.9s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 525B done
+#3 DONE 0.0s
+
+#4 [build 1/9] FROM docker.io/library/golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0
+#4 resolve docker.io/library/golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 done
+#4 DONE 0.0s
+
+#5 [build 2/9] WORKDIR /src
+#5 CACHED
+
+#6 [internal] load build context
+#6 transferring context: 4.91MB 0.1s done
+#6 DONE 0.1s
+
+#7 [build 3/9] RUN printf '%s\n' "golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0" | grep -Eq '^.+@sha256:[0-9a-f]{64}$'  && printf '%s\n' "0b36d2a9a249236648ac29d365eeed0a82ae3263" | grep -Eq '^[0-9a-f]{40}$'  && case "arm64" in amd64|arm64) ;; *) exit 1 ;; esac  && test "$(go env GOVERSION)" = go1.27.3
+#7 DONE 0.1s
+
+#8 [build 4/9] COPY go.mod go.sum ./
+#8 DONE 0.0s
+
+#9 [build 5/9] RUN grep -Eq '^go 1\.27\.3$' go.mod && go mod download
+#9 DONE 2.7s
+
+#10 [build 6/9] COPY cmd/ ./cmd/
+#10 DONE 0.0s
+
+#11 [build 7/9] COPY internal/ ./internal/
+#11 DONE 0.0s
+
+#12 [build 8/9] COPY migrations/ ./migrations/
+#12 DONE 0.0s
+
+#13 [build 9/9] RUN go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/control-plane ./cmd/control-plane  && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/vmctl ./cmd/vmctl  && go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o /out/dev-compose-init ./cmd/dev-compose-init  && case "arm64" in amd64) elf_machine=3e00 ;; arm64) elf_machine=b700 ;; *) exit 1 ;; esac  && for binary in /out/control-plane /out/vmctl /out/dev-compose-init; do       test "$(od -An -tx1 -N6 "$binary" | tr -d ' \n')" = 7f454c460201       && test "$(od -An -tx1 -j18 -N2 "$binary" | tr -d ' \n')" = "$elf_machine" || exit 1;     done  && chmod 0555 /out/control-plane /out/vmctl /out/dev-compose-init  && test -s /etc/ssl/certs/ca-certificates.crt  && install -d -m 0755 /rootfs /rootfs/usr /rootfs/usr/local /rootfs/usr/local/bin /rootfs/etc /rootfs/etc/ssl /rootfs/etc/ssl/certs  && install -m 0555 /out/control-plane /out/vmctl /out/dev-compose-init /rootfs/usr/local/bin/  && install -m 0444 /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/ca-certificates.crt
+#13 DONE 13.0s
+
+#14 [stage-1 1/2] COPY --from=build /rootfs/ /
+#14 DONE 0.0s
+
+#15 exporting to image
+#15 exporting layers
+#15 exporting layers 0.8s done
+#15 exporting manifest sha256:00c8da9c32b09d0331b0a77f34a8e78db64f682672214033a79da385a19f89c5 done
+#15 exporting config sha256:0fc1ac80a8ac64375e88c690cb3f9efcca469197fbe39dad377c324b244cff71 done
+#15 exporting attestation manifest sha256:57d83d3e6bdefbc905571e71b08bc6ac0be79fa619ffc5ac2f3657acf4ce9962 done
+#15 exporting manifest list sha256:21abc755cba49a3b5dfa0f4c19712009ee681988988129fc19a27287b0e6cd13 done
+#15 naming to docker.io/library/agents-cloud-control-plane:accept-0b36d2a-arm64 done
+#15 unpacking to docker.io/library/agents-cloud-control-plane:accept-0b36d2a-arm64 0.1s done
+#15 DONE 0.9s

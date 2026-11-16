@@ -137,7 +137,7 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	transport.TLSClientConfig.Certificates = []tls.Certificate{pair}
 	defer transport.CloseIdleConnections()
 	nodeClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	for _, endpoint := range []string{"/v1/nodes/qualification/challenge", "/v1/nodes/qualification/result", transitionAcceptPath} {
+	for _, endpoint := range []string{"/v1/nodes/qualification/challenge", "/v1/nodes/qualification/result", transitionAcceptPath, qualificationProvenanceAuthorizePath} {
 		if status, _ := request(client, endpoint, map[string]any{}, false); status != 401 {
 			t.Fatal("qualification without mTLS", endpoint, status)
 		}
