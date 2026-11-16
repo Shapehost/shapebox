@@ -210,7 +210,7 @@ func (m *PersistentManager) fileStreamWarmCleanup(ctx context.Context, op string
 		return zero, ErrInvalid
 	}
 	actual, e := runtimeBackend.CheckpointRuntimeIdentity(ctx)
-	if e != nil || actual != graph.resumed[w.Target.StartOperationID].Runtime {
+	if e != nil || !warmRuntimeMatches(graph, w.Target.StartOperationID, actual) {
 		return zero, ErrRecoveryRequired
 	}
 	return exchangeWarmCleanup(ctx, m.ctx, backend, op, w, g, public)
@@ -291,4 +291,12 @@ func transitionWarmHop(w guestfilestream.WarmCleanup, g checkpointProjection, s 
 	target.StartCommandSHA256 = o.Resume.CommandSHA256
 	target.NodeGenerationSHA256 = o.Resume.NodeGenerationSHA256
 	return guestfilestream.WarmCleanupHop{Transition: &guestfilestream.WarmTransition{Manifest: s.Manifest, Ownership: o}, RetiredAttempts: o.PriorOwnership.RetiredAttempts, Source: warmSource(s.Manifest.Source, w.Command.AgentEpoch), Target: target, CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256()}, nil
+}
+
+func warmRuntimeMatches(g checkpointProjection, id string, actual checkpoint.RuntimeIdentity) bool {
+	if r, typed := g.transitionResumed[id]; typed {
+		return r.ValidFor(r.Command) && r.Command.Identity.OperationID == id && r.Runtime == actual
+	}
+	r, ok := g.resumed[id]
+	return ok && r.ValidFor(r.Command) && r.Command.Identity.OperationID == id && r.Runtime == actual
 }
