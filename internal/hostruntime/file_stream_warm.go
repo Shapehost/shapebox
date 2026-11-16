@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/guestfilestreambridge"
+	"reflect"
 	"time"
 )
 
@@ -28,12 +29,13 @@ func warmTarget(c ResumeCommand, epoch string) guestfilestream.Runtime {
 // validateWarmGraph uses only protected durable ownership metadata. It does not
 // establish artifact readiness or authorize any transfer data operation.
 func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, owner string) error {
-	if w.Validate() != nil || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed) || len(g.suspends) != len(g.resumes) || len(g.stops) != 0 || len(g.stopped) != 0 || len(g.recovered) != 0 {
+	if w.Validate() != nil || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed)+len(g.resumeRetired) || len(g.resumeRetirements) != len(g.resumeRetired) || len(g.suspends) != len(g.resumed) || len(g.stops) != 0 || len(g.stopped) != 0 || len(g.recovered) != 0 {
 		return ErrRecoveryRequired
 	}
 	edges := map[string]guestfilestream.WarmCleanupHop{}
 	targets := map[string]bool{}
 	sourceExits := map[string]checkpoint.ExitProof{}
+	accounted := map[string]bool{}
 	for id, r := range g.suspended {
 		o := g.owners[id]
 		if r.Manifest.Source.DiskOwnerOperationID != owner || o.SourceExit == nil || *o.SourceExit != r.SourceExit || o.Resume == nil || o.Runtime == nil {
@@ -42,6 +44,24 @@ func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, ow
 		resumed, ok := g.resumed[o.Resume.OperationID]
 		if !ok || !resumed.ValidFor(resumed.Command) || resumed.Command.ResumeIdentity() != *o.Resume || resumed.Runtime != *o.Runtime || resumed.Command.ManifestSHA256 != r.Manifest.SHA256() {
 			return ErrRecoveryRequired
+		}
+		if intent, exists := g.resumes[o.Resume.OperationID]; !exists || intent.SHA256() != resumed.Command.SHA256() || accounted[o.Resume.OperationID] {
+			return ErrRecoveryRequired
+		}
+		accounted[o.Resume.OperationID] = true
+		if len(o.RetiredAttempts) > 0 && (!o.ValidFor(r.Manifest) || resumed.Command.RetryOwnership == nil || !reflect.DeepEqual(o.RetiredAttempts, resumed.Command.RetryOwnership.RetiredAttempts)) {
+			return ErrRecoveryRequired
+		}
+		for _, prior := range o.RetiredAttempts {
+			id := prior.Resume.OperationID
+			proof, ok := g.resumeRetired[id]
+			intent, hasIntent := g.resumeRetirements[id]
+			resume, hasResume := g.resumes[id]
+			_, launched := g.resumed[id]
+			if !ok || !hasIntent || !hasResume || launched || accounted[id] || !proof.ValidFor(intent) || proof.StoreRetirement() != prior || resume.SHA256() != proof.Command.Resume.SHA256() || proof.Command.Resume.ManifestSHA256 != r.Manifest.SHA256() {
+				return ErrRecoveryRequired
+			}
+			accounted[id] = true
 		}
 		if resumed.Runtime.OperationID == w.Target.StartOperationID {
 			if o.ResumeExit != nil || o.Phase != "resume_running" {
@@ -53,13 +73,16 @@ func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, ow
 				return ErrRecoveryRequired
 			}
 		}
-		hop := guestfilestream.WarmCleanupHop{Source: warmSource(r.Manifest.Source, w.Command.AgentEpoch), Target: warmTarget(resumed.Command, w.Command.AgentEpoch), CheckpointID: r.Manifest.CheckpointID, ManifestSHA256: r.Manifest.SHA256()}
+		hop := guestfilestream.WarmCleanupHop{RetiredAttempts: o.RetiredAttempts, Source: warmSource(r.Manifest.Source, w.Command.AgentEpoch), Target: warmTarget(resumed.Command, w.Command.AgentEpoch), CheckpointID: r.Manifest.CheckpointID, ManifestSHA256: r.Manifest.SHA256()}
 		if _, ok := edges[hop.Source.StartOperationID]; ok || targets[hop.Target.StartOperationID] {
 			return ErrRecoveryRequired
 		}
 		sourceExits[hop.Source.StartOperationID] = r.SourceExit
 		edges[hop.Source.StartOperationID] = hop
 		targets[hop.Target.StartOperationID] = true
+	}
+	if len(accounted) != len(g.resumes) {
+		return ErrRecoveryRequired
 	}
 	// Every retained edge must belong to this single warm lineage, including any
 	// predecessors before the transfer's original generation. No cold ancestry.
@@ -83,7 +106,7 @@ func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, ow
 	}
 	for _, want := range w.Chain {
 		got, ok := edges[want.Source.StartOperationID]
-		if !ok || got != want {
+		if !ok || !reflect.DeepEqual(got, want) {
 			return ErrProfileConflict
 		}
 	}
