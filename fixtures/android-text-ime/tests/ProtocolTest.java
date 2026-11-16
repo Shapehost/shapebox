@@ -1,5 +1,6 @@
 import com.agentscloud.textime.Protocol;
 import com.agentscloud.textime.Dispatch;
+import com.agentscloud.textime.Peer;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 public class ProtocolTest {
@@ -21,6 +22,9 @@ public class ProtocolTest {
         final String[] received=new String[1];Dispatch.Target target=new Dispatch.Target(){public boolean commit(String text){received[0]=text;return true;}};
         Dispatch canceled=new Dispatch();canceled.cancel();if(canceled.commit(target,"x")||received[0]!=null)throw new AssertionError("late injection");
         Dispatch once=new Dispatch();if(!once.commit(target,"literal %s 😀")||!received[0].equals("literal %s 😀")||once.commit(target,"second"))throw new AssertionError("duplicate or changed text");
+        if(!Peer.root(0)||Peer.root(2000)||Peer.root(10001)||!Peer.helper(10001,10001)||Peer.helper(10002,10001)||Peer.helper(0,0))throw new AssertionError("peer identity");
+        ByteArrayOutputStream reply=new ByteArrayOutputStream();DataOutputStream rd=new DataOutputStream(reply);rd.writeInt(Protocol.MAGIC);rd.writeByte(1);rd.write(id.getBytes(StandardCharsets.US_ASCII));Protocol.readReply(new ByteArrayInputStream(reply.toByteArray()),id);
+        try{Protocol.readReply(new ByteArrayInputStream(reply.toByteArray()),"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");throw new AssertionError("foreign result");}catch(IOException expected){}
         System.out.println("ProtocolTest PASS: literal Unicode/percent, bounds, malformed UTF8 and every truncation");
     }
 }

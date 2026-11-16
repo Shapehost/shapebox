@@ -17,7 +17,7 @@ const ContainerAPK = "/data/agents-cloud-managed/text-ime.apk"
 const MaxTextBytes = 4096
 
 // Exact reviewed offline artifact. No signing secret is stored in source.
-const APKHash = "PENDING_FINAL_ARTIFACT"
+const APKHash = "cde75db7b12f66261c1da076a87831d3284058c12f4818353e50c7c6087196c6"
 
 var ErrUnconfirmed = errors.New("Android text unconfirmed")
 var identifier = regexp.MustCompile(`^[0-9a-f]{32}$`)

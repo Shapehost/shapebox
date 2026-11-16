@@ -12,6 +12,19 @@ import (
 
 // Send never puts text in argv, environment, stdout, stderr or diagnostic errors.
 func Send(ctx context.Context, run Runner, container, operation, text string, check func() error) error {
+	return send(ctx, run, runClient, container, operation, text, check)
+}
+func runClient(ctx context.Context, args []string, raw []byte) (string, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/docker", args...)
+	cmd.Stdin = bytes.NewReader(raw)
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = time.Second
+	out := &smallOutput{}
+	cmd.Stdout = out
+	err := cmd.Run()
+	return out.String(), err
+}
+func send(ctx context.Context, run Runner, client func(context.Context, []string, []byte) (string, error), container, operation, text string, check func() error) error {
 	raw, err := Frame(operation, text)
 	if err != nil {
 		return err
@@ -29,13 +42,8 @@ func Send(ctx context.Context, run Runner, container, operation, text string, ch
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	args := []string{"exec", "--user", "0", "-i", "-e", "CLASSPATH=" + ContainerAPK, container, "/system/bin/app_process", "/system/bin", "com.agentscloud.textime.Client", uid}
-	cmd := exec.CommandContext(ctx, "/usr/bin/docker", args...)
-	cmd.Stdin = bytes.NewReader(raw)
-	cmd.Stderr = io.Discard
-	cmd.WaitDelay = time.Second
-	out := &smallOutput{}
-	cmd.Stdout = out
-	if cmd.Run() != nil || out.String() != "AC_TEXT_COMMITTED\n" || ctx.Err() != nil {
+	out, err := client(ctx, args, raw)
+	if err != nil || out != "AC_TEXT_COMMITTED\n" || ctx.Err() != nil {
 		return ErrUnconfirmed
 	}
 	if err = check(); err != nil {

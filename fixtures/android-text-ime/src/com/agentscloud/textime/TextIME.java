@@ -27,7 +27,7 @@ public final class TextIME extends InputMethodService {
         while (!closed) {
             try (LocalSocket socket = server.accept()) {
                 client = socket; socket.setSoTimeout(2000);
-                if (socket.getPeerCredentials().getUid() != 0) continue;
+                if (!Peer.root(socket.getPeerCredentials().getUid())) continue;
                 final Protocol.Request request = Protocol.read(socket.getInputStream());
                 // Persist an operation marker before touching input. A lost ACK must
                 // never allow the same operation to inject twice across IME restart.
@@ -44,12 +44,13 @@ public final class TextIME extends InputMethodService {
                 final boolean[] accepted = new boolean[1];
                 final Dispatch dispatch = new Dispatch();
                 main.post(new Runnable() { public void run() {
-                    if (!closed) {
+                    try { if (!closed) {
                         final InputConnection connection = getCurrentInputConnection();
                         accepted[0] = dispatch.commit(connection == null ? null : new Dispatch.Target() {
                             public boolean commit(String text) { return connection.commitText(text, 1); }
                         }, request.text);
                     }
+                    } catch (Exception ignored) { accepted[0] = false; }
                     done.countDown();
                 }});
                 if (!done.await(3000, TimeUnit.MILLISECONDS)) {

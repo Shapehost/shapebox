@@ -49,7 +49,7 @@ def build(source,sdk,jdk,out):
         with tempfile.TemporaryDirectory(prefix='.build-',dir=out) as scratch:
             work=Path(scratch);classes=work/'classes';classes.mkdir();tests=work/'tests';tests.mkdir();dex=work/'dex';dex.mkdir()
             run(jdk/'bin/javac','-source','8','-target','8','-bootclasspath',platform,'-d',classes,*sorted((source/'src').rglob('*.java')))
-            run(jdk/'bin/javac','-d',tests,source/'src/com/agentscloud/textime/Protocol.java',source/'src/com/agentscloud/textime/Dispatch.java',source/'tests/ProtocolTest.java')
+            run(jdk/'bin/javac','-d',tests,source/'src/com/agentscloud/textime/Protocol.java',source/'src/com/agentscloud/textime/Dispatch.java',source/'src/com/agentscloud/textime/Peer.java',source/'tests/ProtocolTest.java')
             test_output=run(jdk/'bin/java','-cp',tests,'ProtocolTest')
             run(tools/'d8','--min-api','26','--lib',platform,'--output',dex,*sorted(classes.rglob('*.class')))
             unsigned=work/'unsigned.apk'

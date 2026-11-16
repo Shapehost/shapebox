@@ -20,7 +20,8 @@ from boot_smoke import BASE, RUNTIME, PINS, run
 from checkpoint_smoke import UID, require, clone
 
 BUSYBOX_SHA = 'dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14'
-PROFILE_FILES = {'android-profile.json', 'android-startup.service', 'android-adb.service', 'android-file-stream.service', 'android-desktop.service'}
+TEXT_IME_SHA = 'cde75db7b12f66261c1da076a87831d3284058c12f4818353e50c7c6087196c6'
+PROFILE_FILES = {'android-text-ime.apk', 'android-profile.json', 'android-startup.service', 'android-adb.service', 'android-file-stream.service', 'android-desktop.service'}
 GIB = 1024**3
 GEOMETRY = {'root.ext4': 4*GIB, 'data.ext4': 8*GIB}
 PROFILE = {'version': 1, 'image_id': IMAGE_ID, 'container': 'agents-cloud-android',
@@ -120,6 +121,7 @@ def validate_manifest(raw):
         require(name in FILES | PROFILE_FILES | {'busybox'} and name not in rows, 'Unexpected/duplicate candidate file')
         rows[name] = checksum
     require(set(rows) in (FILES | PROFILE_FILES, FILES | PROFILE_FILES | {'busybox'}), 'Persistent profile manifest required')
+    require(rows['android-text-ime.apk'] == TEXT_IME_SHA, 'Unpinned managed text IME input')
     if 'busybox' in rows:
         require(rows['busybox'] == BUSYBOX_SHA, 'Unpinned managed BusyBox input')
     return rows

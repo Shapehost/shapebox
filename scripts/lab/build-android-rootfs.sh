@@ -7,12 +7,13 @@ base_sha=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
 busybox_sha=dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14
 key_sha=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
 docker_version='5:29.9.3-1~ubuntu.24.04~noble'
+text_ime_sha=cde75db7b12f66261c1da076a87831d3284058c12f4818353e50c7c6087196c6
 containerd_version='2.4.2-3~ubuntu.24.04~noble'
 [[ $(hostname -s) == agents-cloud-m0-01 && $(uname -m) == x86_64 && $EUID == 0 ]] || { echo 'Requires root inside agents-cloud-m0-01 x86_64' >&2; exit 1; }
 if [[ ${1:-} != --worker ]]; then
   persistent_android=0
   if [[ ${1:-} == --persistent-android ]]; then persistent_android=1; shift; fi
-  [[ $# == 1 || $# == 3 ]] || { echo 'Usage: build-android-rootfs.sh [--persistent-android] GUEST_AGENT [DOCKER_ARCHIVE SHA256]' >&2; exit 1; }
+  [[ $# == 1 || $# == 3 || $# == 5 ]] || { echo 'Usage: build-android-rootfs.sh [--persistent-android] GUEST_AGENT [DOCKER_ARCHIVE SHA256 [TEXT_IME_APK SHA256]]' >&2; exit 1; }
   for tool in systemd-run curl sha256sum tar mount umount chroot mkfs.ext4 python3 readelf gpgv; do command -v "$tool" >/dev/null; done
   [[ -f $1 ]] && readelf -h "$1" | grep -q 'Advanced Micro Devices X86-64'
   [[ $(findmnt -n -o TARGET -T /var/lib/agents-cloud) == /var/lib/agents-cloud ]]
@@ -23,14 +24,16 @@ if [[ ${1:-} != --worker ]]; then
   cp -- "$(readlink -f "$0")" "$run/build-script.sh"
   cp -- "$1" "$run/guest-agent"
   chmod 0755 "$run/guest-agent"
-  if [[ $# == 3 ]]; then
+  if [[ $# -ge 3 ]]; then
     [[ $3 =~ ^[a-f0-9]{64}$ && -f $2 ]]
     [[ $(stat -c %s "$2") -le 3221225472 ]] || { echo 'Archive exceeds 3GiB budget'; exit 1; }
     [[ $(sha256sum "$2" | cut -d ' ' -f1) == "$3" ]]
     cp --reflink=auto -- "$2" "$run/redroid.tar"
     printf '%s  redroid.tar\n' "$3" > "$run/archive.sha256"
   fi
-  if [[ $persistent_android == 1 ]]; then [[ $# == 3 ]] || { echo "Persistent Android requires the pinned offline archive" >&2; exit 1; }; [[ $3 == caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8 ]]; touch "$run/persistent-android";
+  if [[ $persistent_android == 1 ]]; then [[ $# == 5 ]] || { echo "Persistent Android requires pinned offline archive and managed text IME" >&2; exit 1; }; [[ $3 == caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8 ]]; touch "$run/persistent-android";
+    [[ -f $4 && ! -L $4 && $5 == "$text_ime_sha" && $(stat -c %s "$4") -le 1048576 && $(sha256sum "$4" | cut -d ' ' -f1) == "$text_ime_sha" ]]
+    cp -- "$4" "$run/android-text-ime.apk"
     [[ -f /usr/bin/busybox && ! -L /usr/bin/busybox && $(stat -c %u /usr/bin/busybox) == 0 ]]
     [[ $(( 8#$(stat -c %a /usr/bin/busybox) & 8#22 )) == 0 ]] || { echo 'Writable BusyBox input' >&2; exit 1; }
     [[ $(sha256sum /usr/bin/busybox | cut -d ' ' -f1) == "$busybox_sha" ]]
@@ -155,6 +158,9 @@ fi
 # Explicit product-startup candidate; historical smoke mode remains unchanged.
 if [[ -f persistent-android ]]; then
   [[ $(sha256sum busybox | cut -d ' ' -f1) == "$busybox_sha" ]]
+  mkdir -p "$root/usr/local/share/agents-cloud"
+  [[ $(sha256sum android-text-ime.apk | cut -d ' ' -f1) == "$text_ime_sha" ]]
+  install -m 0644 android-text-ime.apk "$root/usr/local/share/agents-cloud/android-text-ime.apk"
   install -m 0755 busybox "$root/usr/bin/busybox"
   [[ $(chroot "$root" /bin/busybox sha256sum /bin/busybox | cut -d ' ' -f1) == "$busybox_sha" ]]
   cat > "$root/etc/docker/daemon.json" <<'JSON'
@@ -259,6 +265,6 @@ truncate -s 8G data.ext4
 mkfs.ext4 -q -F -d "$root" root.ext4
 mkfs.ext4 -q -F -d "$data" data.ext4
 sha256sum base.tar.gz docker.asc guest-agent packages.tsv build-script.sh root.ext4 data.ext4 > SHA256SUMS
-if [[ -f persistent-android ]]; then cat android-profile.sha256 >> SHA256SUMS; sha256sum busybox >> SHA256SUMS; fi
+if [[ -f persistent-android ]]; then cat android-profile.sha256 >> SHA256SUMS; sha256sum busybox android-text-ime.apk >> SHA256SUMS; fi
 printf 'UNQUALIFIED: first boot, Docker, offline import, Android and checkpoints remain untested.\n' > QUALIFICATION.txt
 echo "Candidate images prepared at $run; no containers started or images promoted."

@@ -32,5 +32,11 @@ public final class Protocol {
         out.writeInt(MAGIC); out.write(request.operation.getBytes(StandardCharsets.US_ASCII));
         out.writeInt(raw.length); out.write(raw); out.flush();
     }
+    public static void readReply(InputStream input, String operation) throws IOException {
+        DataInputStream reply = new DataInputStream(input);
+        if (reply.readInt() != MAGIC || reply.readByte() != 1) throw new IOException("unconfirmed");
+        byte[] id = new byte[32]; reply.readFully(id);
+        if (!operation.equals(new String(id, StandardCharsets.US_ASCII))) throw new IOException("operation");
+    }
     private Protocol() {}
 }

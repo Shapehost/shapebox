@@ -21,11 +21,11 @@ class AcceptanceContracts(unittest.TestCase):
         return ready, a.readiness_binding(ready, 'c'*64)
 
     def test_exact_manifest_rejects_historical_and_path_escape(self):
-        raw = ''.join('a'*64+'  '+n+'\n' for n in sorted(a.FILES | a.PROFILE_FILES)).encode()
+        raw = ''.join((a.TEXT_IME_SHA if n=='android-text-ime.apk' else 'a'*64)+'  '+n+'\n' for n in sorted(a.FILES | a.PROFILE_FILES)).encode()
         self.assertEqual(set(a.validate_manifest(raw)), a.FILES | a.PROFILE_FILES)
         self.assertEqual(a.validate_manifest(raw+(a.BUSYBOX_SHA+'  busybox\n').encode())['busybox'], a.BUSYBOX_SHA)
         with self.assertRaises(RuntimeError): a.validate_manifest(raw+b'0'*64+b'  busybox\n')
-        for invalid in [raw+raw.splitlines()[0]+b'\n', raw.replace(b'android-profile.json', b'../profile.json'),
+        for invalid in [raw.replace(a.TEXT_IME_SHA.encode(), b'0'*64), b'\n'.join(line for line in raw.splitlines() if b'android-text-ime.apk' not in line), raw+raw.splitlines()[0]+b'\n', raw.replace(b'android-profile.json', b'../profile.json'),
                         b'\n'.join(line for line in raw.splitlines() if b'android-file-stream.service' not in line),
                         b'\n'.join(line for line in raw.splitlines() if b'android-desktop.service' not in line),
                         b'\n'.join(line for line in raw.splitlines() if b'android-' not in line)]:
