@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -106,7 +107,7 @@ func (f *PersistentFleet) EnableQualificationLane(reserve QualificationReserve) 
 	return p, nil
 }
 func qualificationArtifactsFit(p Profile, diskMiB int64) error {
-	total := int64(160 << 20) // bounded journal (128MiB), probe files and metadata.
+	total := int64((160 + qualificationProvenanceBudgetMiB) << 20) // bounded journal, probe metadata, and immutable provenance sidecars.
 	for _, a := range append(profileArtifacts(p), p.Firecracker) {
 		st, e := os.Stat(a.Path)
 		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > artifactLimit(p, a) {
@@ -152,7 +153,20 @@ func (f *PersistentFleet) RunQualification(ctx context.Context, id string, polic
 		return Receipt{}, ErrInvalid
 	}
 	return f.runQualification(ctx, id, policy, func(ctx context.Context, p Profile, id string, policy PolicyObserver) (Receipt, error) {
-		return RunWithPolicy(ctx, p, id, policy)
+		// Legacy profiles without a complete resource envelope cannot create
+		// historical transition provenance. Their normal smoke behavior stays intact.
+		if _, ok := ctx.Value(resourceEnvelopeKey{}).(resourceEnvelopeConfig); !ok || f.p.RuntimeProfile == nil || p.RuntimeProfile == nil {
+			return RunWithPolicy(ctx, p, id, policy)
+		}
+		observe := func(ctx context.Context, profile Profile) (HostGeneration, checkpoint.Compatibility, error) {
+			g, e := policyGeneration(policy)(ctx, profile)
+			if e != nil {
+				return g, checkpoint.Compatibility{}, e
+			}
+			compatibility, e := CurrentCheckpointCompatibility(ctx, profile)
+			return g, compatibility, e
+		}
+		return captureQualification(ctx, f.p, p, id, observe, func(ctx context.Context) (Receipt, error) { return RunWithPolicy(ctx, p, id, policy) })
 	})
 }
 func (f *PersistentFleet) runQualification(ctx context.Context, id string, policy PolicyObserver, execute func(context.Context, Profile, string, PolicyObserver) (Receipt, error)) (Receipt, error) {
