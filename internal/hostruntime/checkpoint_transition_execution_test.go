@@ -42,7 +42,7 @@ func transitionExecutionAndRetirementFixture(t *testing.T) (TransitionResumeComm
 	identity.NodeGenerationSHA256 = evidence.TargetNodeGenerationSHA256
 	identity.PreviousRetirementSHA256 = result.StoreRetirement().SHA256()
 	proof := checkpoint.ResumeTransitionProof{Version: 1, TransitionID: strings.Repeat("9", 32), ManifestSHA256: manifest.SHA256(), PriorOwnershipSHA256: checkpoint.OwnershipSHA256(prior), PriorRevision: prior.Revision, SourceNodeGenerationSHA256: evidence.SourceNodeGenerationSHA256, TargetNodeGenerationSHA256: evidence.TargetNodeGenerationSHA256, PolicySHA256: policy.SHA256(), EvidenceSHA256: evidence.SHA256(), OperationID: identity.OperationID, AssignmentID: identity.AssignmentID, AssignmentEpoch: identity.AssignmentEpoch, MachineGeneration: identity.MachineGeneration}
-	c := TransitionResumeCommand{Version: 1, MachineCommandSHA256: strings.Repeat("7", 64), PreparationID: strings.Repeat("0", 32), ProfileSHA256: manifest.Source.ProfileSHA256, Manifest: manifest, ManifestSHA256: manifest.SHA256(), Identity: identity, PriorOwnership: prior, Proof: proof, Policy: policy, Evidence: evidence, CurrentCompatibility: manifest.Compatibility, IssuedAt: result.CompletedAt.Add(time.Second)}
+	c := TransitionResumeCommand{Version: 1, TargetArtifactPolicyID: "target-policy", MachineCommandSHA256: strings.Repeat("7", 64), PreparationID: strings.Repeat("0", 32), ProfileSHA256: manifest.Source.ProfileSHA256, Manifest: manifest, ManifestSHA256: manifest.SHA256(), Identity: identity, PriorOwnership: prior, Proof: proof, Policy: policy, Evidence: evidence, CurrentCompatibility: manifest.Compatibility, IssuedAt: result.CompletedAt.Add(time.Second)}
 	if !c.Valid() {
 		t.Fatal("invalid transition execution fixture")
 	}
