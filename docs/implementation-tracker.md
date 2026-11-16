@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-16 cdc7 collector empty-log source fix: installed QGA13491 refused the original zero-byte stderr before collecting evidence. A narrowly pinned empty-file reader preserves all ownership/link/mode/race checks; structured inputs remain nonempty. Ten focused tests and the actual protected ten-file bundle passed locally. Original failed delivery retained; no fresh collection/archive credited. [Correction boundary](runbooks/unaccepted-external-witness-retirement.md#exact-empty-stderr-artifact-correction).
+
 2026-11-16 consumed cdc7 retirement source: a distinct scoped path preserves guest cleanup success and failed external acceptance, binds exact original artifacts to fresh same-boot absence observations, and reuses authenticated archive/activation mechanics. Historical e604/741 semantics and actual completed-acceptance gates remain unchanged. Controlled source tests only; no fresh collection, archive, activation or acceptance credited. [Operator stages and evidence boundaries](runbooks/unaccepted-external-witness-retirement.md).
 
 2026-11-16 lab02 guest-side two-cycle run passed with cleanup, but independent controller acceptance failed on non-overlapping clock intervals. Witness cdc7 is consumed at observed sequence1265. Parent baseline matched and independent cleanup checks passed; no full M0/network acceptance is credited. A bounded per-gate clock-window correction is prepared for future runs, with original failure preserved. [Evidence and scope](reports/network-cdc7-clock-rejection-2026-11-16.md).

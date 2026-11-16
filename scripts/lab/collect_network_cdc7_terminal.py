@@ -16,13 +16,35 @@ from plan_failed_network_witness_retirement import require,private_input,digest
 from collect_network741_terminal import read_bounded,process_ticks
 
 
+EMPTY_SHA256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+
+
+def artifact_input(path,pin):
+    # Only this historically pinned log may be empty. All structured evidence
+    # continues through the unchanged nonempty private_input reader.
+    if path.name!='run-stderr.log' or pin!=EMPTY_SHA256:
+        return private_input(path,32<<20)
+    require(path.is_absolute())
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        before=os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode) and before.st_uid==os.geteuid() and
+                stat.S_IMODE(before.st_mode) in (0o400,0o600) and before.st_nlink==1 and before.st_size==0)
+        raw=os.read(fd,1)
+        after=os.fstat(fd)
+        fields=('st_dev','st_ino','st_mode','st_uid','st_nlink','st_size','st_mtime_ns','st_ctime_ns')
+        require(raw==b'' and all(getattr(before,k)==getattr(after,k) for k in fields))
+        return raw
+    finally:os.close(fd)
+
+
 def artifacts(directory):
     protected_package_path(directory,os.geteuid())
     expected=profile.pins()
     require(set(p.name for p in directory.iterdir())==set(expected))
     values={}
     for name,pin in expected.items():
-        raw=private_input(directory/name,32<<20)
+        raw=artifact_input(directory/name,pin)
         require(digest(raw)==pin);values[name]=raw
     report=values['report.json'];profile.cleanup(report)
     require(strict(values['failure.json'])==dict(completed=False,error_type='ValueError',command_pid=67316,command_running=False))
