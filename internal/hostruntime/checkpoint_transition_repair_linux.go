@@ -1,0 +1,115 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"path/filepath"
+	"time"
+)
+
+func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c TransitionTerminalCommand, publicKey string) error {
+	if !c.Valid() || c.RepairAuthorization == nil {
+		return ErrInvalid
+	}
+	a := *c.RepairAuthorization
+	if !a.Valid(publicKey) || time.Now().UTC().Before(a.Grant.Payload.ExpiresAt) {
+		return ErrRecoveryRequired
+	}
+	raw, err := readJournalMode(filepath.Join(p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json"), true)
+	var recorded TransitionExecutionAuthorization
+	if err != nil || decode(raw, &recorded) != nil || snapshotHash(recorded) != snapshotHash(a) {
+		return ErrRecoveryRequired
+	}
+	g, err := readCheckpointAccountingProjection(ctx, p)
+	if err != nil {
+		return err
+	}
+	owner, claimed := g.transitionOwners[c.Resume.Manifest.Source.SuspendOperationID]
+	if claimed && owner.SHA256() != c.ExpectedOwnership.SHA256() {
+		result, found := g.transitionTerminated[c.Resume.Identity.OperationID]
+		if !found || !result.ValidFor(c) || owner.UnlaunchedRetirement == nil || *owner.UnlaunchedRetirement != result.StoreRetirement() {
+			return ErrRecoveryRequired
+		}
+		if err = transitionSourceResourcesAbsent(ctx, p, c.Resume); err != nil {
+			return err
+		}
+	} else if err = transitionLaunchSourceFence(ctx, p, c.Resume, claimed); err != nil {
+		return err
+	}
+	if err = transitionNeverAbsent(p.Workspace, c.Resume.Identity.OperationID); err != nil {
+		return err
+	}
+	return transitionNeverNetworkAbsent(ctx, p, c.Resume)
+}
+
+// A fresh terminal grant already verified by the helper is required before this
+// function. The caller has durably written the exact terminal intent first.
+func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s *checkpointTransitionNeverSession, c TransitionTerminalCommand, hook func(string) error) error {
+	if err := verifyTransitionRepairAuthority(ctx, s.manager.p, c, s.publicKey); err != nil {
+		return err
+	}
+	raw, err := readJournalMode(filepath.Join(s.manager.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-terminal-intent.json"), true)
+	var intent TransitionTerminalCommand
+	if err != nil || decode(raw, &intent) != nil || intent.SHA256() != c.SHA256() {
+		return ErrRecoveryRequired
+	}
+	f.mu.Lock()
+	entries, err := f.entries()
+	source, exists := entries[c.Resume.Manifest.Source.StartOperationID]
+	if err == nil && (!exists || source.Owner != c.Resume.Manifest.Source.DiskOwnerOperationID || source.CommandSHA256 != c.Resume.Manifest.Source.StartCommandSHA256) {
+		err = ErrRecoveryRequired
+	}
+	target := source
+	target.OperationID = c.Resume.Identity.OperationID
+	target.CommandSHA256 = c.Resume.SHA256()
+	target.RestoreManifestSHA256 = ""
+	if err == nil {
+		if old, exists := entries[target.OperationID]; exists {
+			if !sameFleetEntry(old, target) {
+				err = ErrProfileConflict
+			}
+		} else {
+			err = writeExclusive(f.dir, target.OperationID+".json", target)
+		}
+	}
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if hook != nil {
+		if err = hook("repair_route_published"); err != nil {
+			return err
+		}
+	}
+	if err = verifyTransitionRepairAuthority(ctx, s.manager.p, c, s.publicKey); err != nil {
+		return err
+	}
+	owner, found, err := s.store.LookupTransitionOwnership(ctx, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256)
+	if err != nil {
+		return err
+	}
+	if !found {
+		owner, _, err = s.store.ClaimTransitionResume(ctx, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256, c.Resume.Proof, c.Resume.ResumeIdentity(), c.Resume.CurrentCompatibility)
+		if err != nil {
+			return err
+		}
+	}
+	if owner.ClaimSHA256() != c.ExpectedOwnership.ClaimSHA256() {
+		return ErrRecoveryRequired
+	}
+	if hook != nil {
+		if err = hook("repair_claim_published"); err != nil {
+			return err
+		}
+	}
+	if err = retirementWriteExact(s.root, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-resume-intent.json", c.Resume); err != nil {
+		return err
+	}
+	if hook != nil {
+		if err = hook("repair_intent_published"); err != nil {
+			return err
+		}
+	}
+	return verifyTransitionRepairAuthority(ctx, s.manager.p, c, s.publicKey)
+}

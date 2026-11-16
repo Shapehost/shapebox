@@ -19,6 +19,7 @@ import (
 )
 
 type checkpointTransitionNeverSession struct {
+	publicKey                            string
 	helperPath                           string
 	mu                                   sync.Mutex
 	closed                               bool
@@ -112,6 +113,9 @@ func transitionNeverAbsent(workspace, id string) error {
 	return persistentDeleteResourcesAbsent(id)
 }
 func (f *PersistentFleet) prepareTransitionNeverTerminal(ctx context.Context, q TransitionTerminalPreparationRequest, audit func(context.Context, TransitionResumeCommand) (transitionNeverExecutorEvidence, error), observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (out TransitionTerminalPreparation, failure error) {
+	return f.prepareTransitionNeverTerminalAuthority(ctx, q, audit, observe, "")
+}
+func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Context, q TransitionTerminalPreparationRequest, audit func(context.Context, TransitionResumeCommand) (transitionNeverExecutorEvidence, error), observe func(context.Context, Profile) (checkpoint.Compatibility, error), publicKey string) (out TransitionTerminalPreparation, failure error) {
 	stage := "policy"
 	defer func() {
 		if failure != nil {
@@ -131,13 +135,13 @@ func (f *PersistentFleet) prepareTransitionNeverTerminal(ctx context.Context, q 
 	stopRequest := context.AfterFunc(ctx, cancel)
 	defer stopRequest()
 	stage = "fleet_activity"
-	m, done, call, e := f.transitionTerminalManager(work, q.Command.Resume)
+	m, done, call, e := f.transitionTerminalManagerForRepair(work, q.Command.Resume, q.Command.RepairAuthorization != nil)
 	if e != nil {
 		cancel()
 		return z, e
 	}
 	m.mu.Lock()
-	s := &checkpointTransitionNeverSession{manager: m, command: q.Command, helperPath: helperPath, cancel: cancel, context: work, root: -1, sourceParent: -1, quarantineParent: -1, done: func() { done(); m.releasePrelaunchBorrowedLock(f) }}
+	s := &checkpointTransitionNeverSession{publicKey: publicKey, manager: m, command: q.Command, helperPath: helperPath, cancel: cancel, context: work, root: -1, sourceParent: -1, quarantineParent: -1, done: func() { done(); m.releasePrelaunchBorrowedLock(f) }}
 	failed := true
 	defer func() {
 		if failed {
@@ -151,7 +155,14 @@ func (f *PersistentFleet) prepareTransitionNeverTerminal(ctx context.Context, q 
 		return z, ErrRecoveryRequired
 	}
 	graph, err := readCheckpointAccountingProjection(call, m.p)
-	if err != nil || graph.transitionResumes[q.Command.Resume.Identity.OperationID].SHA256() != q.Command.Resume.SHA256() {
+	if err != nil {
+		return z, err
+	}
+	if q.Command.RepairAuthorization != nil {
+		if err = verifyTransitionRepairAuthority(call, m.p, q.Command, publicKey); err != nil {
+			return z, err
+		}
+	} else if graph.transitionResumes[q.Command.Resume.Identity.OperationID].SHA256() != q.Command.Resume.SHA256() {
 		return z, ErrRecoveryRequired
 	}
 	stage = "absence"
@@ -274,10 +285,18 @@ func (f *PersistentFleet) prepareTransitionNeverTerminal(ctx context.Context, q 
 		return z, e
 	}
 	owner, found, e := s.store.LookupTransitionOwnership(call, q.Command.Resume.Manifest.CheckpointID, q.Command.Resume.ManifestSHA256)
-	if e != nil || !found || owner.ClaimSHA256() != q.Command.ExpectedOwnership.ClaimSHA256() {
+	if e != nil {
+		return z, e
+	}
+	if !found && q.Command.RepairAuthorization != nil {
+		prior, err := s.store.Ownership(call, q.Command.Resume.Manifest.CheckpointID, q.Command.Resume.ManifestSHA256)
+		if err != nil || checkpoint.OwnershipSHA256(prior) != checkpoint.OwnershipSHA256(q.Command.Resume.PriorOwnership) {
+			return z, ErrRecoveryRequired
+		}
+	} else if !found || owner.ClaimSHA256() != q.Command.ExpectedOwnership.ClaimSHA256() {
 		return z, ErrRecoveryRequired
 	}
-	if s.existing == nil && owner.SHA256() != q.Command.ExpectedOwnership.SHA256() {
+	if found && s.existing == nil && owner.SHA256() != q.Command.ExpectedOwnership.SHA256() {
 		return z, ErrRecoveryRequired
 	}
 	if s.existing != nil && owner.SHA256() != q.Command.ExpectedOwnership.SHA256() && (owner.UnlaunchedRetirement == nil || *owner.UnlaunchedRetirement != s.existing.StoreRetirement()) {
@@ -341,6 +360,11 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 	if s.closed || s.command.SHA256() != e.Command.SHA256() || s.preparation != e.Preparation || !time.Now().Before(e.Preparation.ExpiresAt) || ctx.Err() != nil {
 		return z, ErrRecoveryRequired
 	}
+	if e.Command.RepairAuthorization != nil {
+		if err := verifyTransitionRepairAuthority(ctx, s.manager.p, e.Command, s.publicKey); err != nil {
+			return z, err
+		}
+	}
 	if err := s.revalidateNames(); err != nil {
 		return z, err
 	}
@@ -388,6 +412,11 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 	}
 	if hook != nil {
 		if err := hook("fence_published"); err != nil {
+			return z, err
+		}
+	}
+	if e.Command.RepairAuthorization != nil {
+		if err := f.publishTransitionTerminalClaim(ctx, s, e.Command, hook); err != nil {
 			return z, err
 		}
 	}
