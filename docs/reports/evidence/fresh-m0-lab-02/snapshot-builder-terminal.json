@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "builder_source_commit": "594182090bae83e35505514d2207ded3070db43f",
+  "builder_directory": "/opt/agents-cloud-lab/builder-5941820-20261116",
+  "builder_source_hashes": {
+    "build-linux-rootfs.sh": "572104edc6c9ae25b337f4fa829d46c31a25e901f0f796b6ff98731402daf250",
+    "verified_package_cache.py": "3c9e7ff93563e6f238923d6af7a9ea2a894334ebd88ab9a5b93aa02cf80eb91e",
+    "normalize-linux-ext4.py": "a4ac25cbcf1b2fe79d8fad833b1a7214b1e86507608777556fb459bbd06b3bf1",
+    "verified_snapshot_cache.py": "a0d86ede0f08ff4d959601fa26cdf16db39415da187882d34797fb043aaca74a",
+    "linux_snapshot_pins.json": "88e93f6a32f112a8af99ca1d570f55a9d57296256bb712c1602541b087989a2e"
+  },
+  "runtime_bundle_source_unchanged": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "qga_pid": 5723,
+  "exited": true,
+  "exitcode": 0,
+  "source_hash_checks_passed": true,
+  "runtime_qualified": false,
+  "private_evidence": "fresh-m0-02-33oqxraz/network-candidate-build-snapshot/qga.json",
+  "image_manifest_verified": true,
+  "image_verification_qga_pid": 9802
+}

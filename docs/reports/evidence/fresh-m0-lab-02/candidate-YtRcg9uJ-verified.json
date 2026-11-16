@@ -1,0 +1,27 @@
+{
+  "directory": "/var/lib/agents-cloud/linux-images/candidate-YtRcg9uJ",
+  "manifest_sha256": "2cc80428cdb8bbf25f95ea5163d5d6a08b2e9d1da760bb52467f9bcfecc7ae57",
+  "root_sha256": "dad6480b4da1642d2cfa710650cc369bd521893a98ccca382e224fec17a5280a",
+  "data_sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+  "shape": {
+    "version": 1,
+    "vcpus": 1,
+    "memory_mib": 1024,
+    "overhead_mib": 512,
+    "disk_mib": 3072,
+    "snapshot_mib": 3072,
+    "pids_max": 64
+  },
+  "shape_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+  "builder_exit_code": 0,
+  "signed_local_metadata_admitted": true,
+  "authenticated_packages": 40,
+  "data_free_bytes": 98899525632,
+  "qualification_completed": false,
+  "log_sha256": "36941f6400e327ea92de81189096ce6fb0ae7b15783add7fb705c8cdc6a5fe32",
+  "qga_pid": 9802,
+  "verifier": "delivered e6c21ba linux_product_fixture.prepare",
+  "worker_runtime_seconds": 24.089,
+  "inner_microvm_boot_performed": false,
+  "private_evidence": "fresh-m0-02-33oqxraz/snapshot-candidate-verify/output.txt"
+}
