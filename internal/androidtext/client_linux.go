@@ -16,6 +16,7 @@ func Send(ctx context.Context, run Runner, container, operation, text string, ch
 }
 func runClient(ctx context.Context, args []string, raw []byte) (string, error) {
 	cmd := exec.CommandContext(ctx, "/usr/bin/docker", args...)
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	cmd.Stdin = bytes.NewReader(raw)
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = time.Second
