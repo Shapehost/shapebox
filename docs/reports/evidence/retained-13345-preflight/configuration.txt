@@ -14,4 +14,3 @@ Id=agents-cloud-helper.service
 ActiveState=inactive
 SubState=dead
 FragmentPath=/etc/systemd/system/agents-cloud-helper.service
-
