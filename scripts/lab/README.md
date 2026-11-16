@@ -89,3 +89,48 @@ fetches; the cache does not permit alternate repositories, snapshots or versions
 `package-cache-provenance.json` retains the admitted package records and manifest
 digest; it and the staged manifest are bound into `build-inputs.sha256`. The verifier
 source is also pinned there. Cache validation is not candidate qualification.
+
+### Pinned local snapshot metadata
+
+For the exact20261111T000000Z snapshot, optionally add
+`--snapshot-cache /absolute/private-snapshot-cache` together with
+`--package-cache /absolute/private-package-cache` before the guest-agent argument.
+The default network path remains unchanged. This is a new candidate build, not
+an in-place resume. Ubuntu Base acquisition still uses its existing online,
+digest/signature-verified path.
+
+The metadata directory must be root0700 with root0400/0600 single-link regular
+files and protected real ancestors. It contains only `manifest.json` (exact JSON
+value of `linux_snapshot_pins.json`) and its nine declared files: three
+`suite.InRelease` and six `suite.component.Packages` files. The source pins bind
+113,559,026bytes selected from the preserved successful metadata downloads;
+all three historical copies were independently observed byte-identical (QGA5693).
+QGA5619 verified the signed Release-to-index chain, and QGA5635 verified the pinned
+Ubuntu archive signer. The keyring digest and fingerprint are fixed in the helper,
+not supplied by cache users. A release date need not equal the snapshot date.
+
+The helper checks all exact content pins, runs gpgv against the pinned distribution
+archive keyring, and checks expected Release identity plus signed SHA256/size
+bindings for both indexes in each suite. It then constructs a fresh local file
+repository. APT performs a new signed update with translations disabled and plain
+Packages acquisition/storage forced; neither trusted=yes nor insecure repositories
+are enabled. Historical Check-Valid-Until:no remains unchanged. PR253's package
+control-field/hash/size verification then runs against the fresh local APT indexes.
+Installation uses --no-download: missing packages fail without network fallback.
+
+The build preserves three *_InRelease and six *_Packages inputs for existing
+candidate verification. `snapshot-cache-provenance.json` and the verifier/pin
+sources are bound through build-inputs.sha256; build-manifest.json also records
+snapshot_acquisition mode and provenance digest. Its snapshot_url remains the
+original upstream identity. Before image creation the temporary repository is
+removed and the guest's original upstream sources restored. Local acquisition is
+not described as a fresh network download, reproducibility proof or qualification.
+
+Validation: `python3 scripts/lab/test_verified_snapshot_cache.py` covers parser and
+fail-closed input boundaries. `test_local_snapshot_apt.py` requires an isolated
+Linux container with no network, APT/gpg/gpgv/python3/dpkg-deb; it uses a generated
+fixture-only key and injected test pins, never production trust. It actually updates
+from signed file metadata, installs one cached package with an epoch, refuses a
+missing archive and tampered index/signature, and checks the retained filename
+shape. Native architecture is irrelevant to this no-code Architecture:all fixture;
+production metadata remains pinned amd64. Tests do not qualify the real lab image.

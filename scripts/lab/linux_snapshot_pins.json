@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "snapshot": "20261111T000000Z",
+  "files": {
+    "noble.InRelease": {
+      "sha256": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+      "bytes": 255850
+    },
+    "noble.main.Packages": {
+      "sha256": "8f6f71ae839c8cba390a7643fcbbdacddb0bc7d12c1583a2dd80a1f8443a30e5",
+      "bytes": 7165069
+    },
+    "noble.universe.Packages": {
+      "sha256": "687ffc969e7700137677b9cfe2f614ee2d638052a91a7c9bf31f3f6a3040a99a",
+      "bytes": 73379142
+    },
+    "noble-updates.InRelease": {
+      "sha256": "5fb78114d83a8eea950b03aa3144989a42df4159c91a89279a846e13db767db9",
+      "bytes": 126125
+    },
+    "noble-updates.main.Packages": {
+      "sha256": "187a12131dce1899671d49faaa3a231168eb8b3db9996896c8c8f74e00cd8cdb",
+      "bytes": 7820729
+    },
+    "noble-updates.universe.Packages": {
+      "sha256": "325f5bfc3ac4a6a413f92e39e0ecb34631981c6e8beeff32a24403bb9c35e747",
+      "bytes": 10662632
+    },
+    "noble-security.InRelease": {
+      "sha256": "4ea93d6b5c0cc5d3a2d824a12cd85d5f23a64697bd318fc06bf62719990b026f",
+      "bytes": 126127
+    },
+    "noble-security.main.Packages": {
+      "sha256": "2b87ab88a603086f3d83e03ad9a2d41bb35774975726242ffdfc7f7f668dc0f6",
+      "bytes": 6317350
+    },
+    "noble-security.universe.Packages": {
+      "sha256": "7594f6b0f189c7406170b840663ae22a5f206cca6f4e27d23a5d1a9f5cde77f5",
+      "bytes": 7706002
+    }
+  }
+}
