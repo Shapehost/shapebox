@@ -39,8 +39,8 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 	if err != nil {
 		return zero, err
 	}
-	runtime := *c.ExpectedOwnership.Runtime
-	if launched.Validate(prepared) != nil || prepared.CommandSHA256 != c.Resume.SHA256() || prepared.ProfileSHA256 != c.Resume.ProfileSHA256 || prepared.RuntimeProfileSHA256 != m.p.RuntimeShape().SHA256() || prepared.RuntimeUID != m.p.UID || prepared.RuntimeGID != m.p.GID || prepared.BootID != runtime.HostBootID || launched.Process.PID != runtime.PID || launched.Process.StartTicks != runtime.StartTicks || prepared.Cgroup.Device != runtime.CgroupDevice || prepared.Cgroup.Inode != runtime.CgroupInode {
+	runtime := c.deadRuntime()
+	if !transitionDeadJournalsMatch(c, m.p, prepared, launched) {
 		return zero, ErrRecoveryRequired
 	}
 	hash, err := prepared.SHA256()

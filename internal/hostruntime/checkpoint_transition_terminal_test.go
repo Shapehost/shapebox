@@ -147,3 +147,51 @@ func TestTransitionTerminalProjectionRequiresTypedIntentAndExactExit(t *testing.
 		t.Fatal("legacy identity collision accepted")
 	}
 }
+
+func TestTransitionUnacknowledgedContractBindsRealLaunchedIdentity(t *testing.T) {
+	c, r := transitionTerminalFixture(t, "dead_exit")
+	runtime := *c.ExpectedOwnership.Runtime
+	c.ExpectedOwnership.Phase = "transition_claimed"
+	c.ExpectedOwnership.Revision--
+	c.ExpectedOwnership.Runtime = nil
+	c.Unacknowledged = &TransitionLaunchedIdentity{Runtime: runtime, PreparedSHA256: r.PreparedSHA256, LaunchedSHA256: r.LaunchedSHA256}
+	if !c.Valid() {
+		t.Fatal("claimed actual launch refused")
+	}
+	r.Command = c
+	r.Preparation.CommandSHA256 = c.SHA256()
+	r.Exit.ReceiptSHA256 = r.exitReceiptSHA256()
+	if !r.ValidFor(c) {
+		t.Fatal("real exit receipt refused")
+	}
+	for _, kind := range []string{"missing", "pid", "command", "boot", "prepared-hash", "launched-hash", "running", "never"} {
+		t.Run(kind, func(t *testing.T) {
+			altered := c
+			copy := *c.Unacknowledged
+			altered.Unacknowledged = &copy
+			switch kind {
+			case "missing":
+				altered.Unacknowledged = nil
+			case "pid":
+				copy.Runtime.PID = 0
+			case "command":
+				copy.Runtime.CommandSHA256 = strings.Repeat("f", 64)
+			case "boot":
+				copy.Runtime.HostBootID = "01234567-89ab-cdef-0123-456789abcdaa"
+			case "prepared-hash":
+				copy.PreparedSHA256 = ""
+			case "launched-hash":
+				copy.LaunchedSHA256 = ""
+			case "running":
+				altered.ExpectedOwnership.Phase = "transition_running"
+				altered.ExpectedOwnership.Revision++
+				altered.ExpectedOwnership.Runtime = &runtime
+			case "never":
+				altered.Kind = "never_launched"
+			}
+			if altered.Valid() {
+				t.Fatal("invalid unacknowledged command accepted")
+			}
+		})
+	}
+}
