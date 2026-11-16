@@ -1,0 +1,19 @@
+=== RUN   TestTransitionPreparationRetainsProtectedPinsWithoutClaim
+--- PASS: TestTransitionPreparationRetainsProtectedPinsWithoutClaim (0.39s)
+=== RUN   TestTransitionPreparationRefusesUntrustedOrChangedEvidence
+=== RUN   TestTransitionPreparationRefusesUntrustedOrChangedEvidence/missing-envelope
+=== RUN   TestTransitionPreparationRefusesUntrustedOrChangedEvidence/wrong-key
+=== RUN   TestTransitionPreparationRefusesUntrustedOrChangedEvidence/changed-observed-root
+=== RUN   TestTransitionPreparationRefusesUntrustedOrChangedEvidence/missing-target-receipt
+--- PASS: TestTransitionPreparationRefusesUntrustedOrChangedEvidence (0.80s)
+    --- PASS: TestTransitionPreparationRefusesUntrustedOrChangedEvidence/missing-envelope (0.20s)
+    --- PASS: TestTransitionPreparationRefusesUntrustedOrChangedEvidence/wrong-key (0.20s)
+    --- PASS: TestTransitionPreparationRefusesUntrustedOrChangedEvidence/changed-observed-root (0.20s)
+    --- PASS: TestTransitionPreparationRefusesUntrustedOrChangedEvidence/missing-target-receipt (0.20s)
+=== RUN   TestTransitionPreparationExpiryAndFleetShutdownReleasePins
+=== RUN   TestTransitionPreparationExpiryAndFleetShutdownReleasePins/expiry
+=== RUN   TestTransitionPreparationExpiryAndFleetShutdownReleasePins/fleet-shutdown
+--- PASS: TestTransitionPreparationExpiryAndFleetShutdownReleasePins (1.56s)
+    --- PASS: TestTransitionPreparationExpiryAndFleetShutdownReleasePins/expiry (1.20s)
+    --- PASS: TestTransitionPreparationExpiryAndFleetShutdownReleasePins/fleet-shutdown (0.36s)
+PASS

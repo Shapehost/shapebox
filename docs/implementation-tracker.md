@@ -709,3 +709,10 @@ Parent after-certificate-recovery inventory matches original before baseline exc
 16 November: [Retained fleet pins and transition preparation verification](reports/recovery-fleet-pins-2026-11-16.md) records actual root/fleet inode/profile bindings and final PR225 PostgreSQL pass (machines5.587s, migration1.048s), reviewed fb308b4 merged76423a7. Lab remains last-observed schema49; recovery-helper startup and v3 lifecycle remain unverified. No transition execution/admission or resource release.
 
 16 November: PR #243 [protected qualification provenance capture](qualification-provenance.md) records full root/lane observations around a fresh successful qualification, with immutable local receipt binding, descriptor pins, bounded storage and no historical backfill. Root reviewed source `93b69d3` without blockers; native focused tests0.442s and isolated Linux ARM64 three top-level/five negative cases passed without skips. Observers/smoke were injected and protected filesystem behavior was real. CP-signed acceptance binding and transition execution remain open; original13345 cannot gain missing historical provenance from current observations.
+
+
+### Protected transition preparation fixture follow-up
+
+- Source `947dc0f0`: actual Linux/root protected source/target provenance files, signed synthetic acceptances, real payload pins and retained preparation session passed. Positive case 0.39 s; four refusal cases 0.80 s; expiry/fleet cancellation cleanup 1.56 s. Native typed/projection suite 2.481 s (Linux fixture bodies excluded on macOS).
+- Observed scope is protected filesystem/session behavior with injected host-generation observation and synthetic qualification evidence. No installed helper, actual cgroup/network containment or microVM restore is claimed. Public preparation retains the real configured observer; no dispatch path is enabled.
+- The prior positive preparation/session gap is covered at that fixture boundary; actual guarded-launch state, composed full lifecycle, same-RAM guest and M0–M7 acceptance remain open. [Evidence](reports/evidence/transition-host-terminal/linux-protected-preparation-947dc0f0.txt).
