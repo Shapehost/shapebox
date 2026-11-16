@@ -82,22 +82,27 @@ func (p ResumeTransitionProof) ValidFor(m Manifest, prior Ownership, r ResumeIde
 }
 
 // TransitionOwnership is a distinct version-3 claim/fence record. The immutable
-// prior chain and transition proof survive every replay. This slice supports no
-// running, exit, retirement, collection or later transition of a v3 record.
+// prior chain and transition proof survive every lifecycle update and replay.
+// Typed lifecycle methods are required; ordinary legacy readers reject this schema.
 // Legacy readers reject this schema; a claim is not permission to launch twice.
 type TransitionOwnership struct {
-	Version        int                   `json:"version"`
-	CheckpointID   string                `json:"checkpoint_id"`
-	ManifestSHA256 string                `json:"manifest_sha256"`
-	Revision       int                   `json:"revision"`
-	Phase          string                `json:"phase"`
-	PriorOwnership Ownership             `json:"prior_ownership"`
-	Transition     ResumeTransitionProof `json:"transition"`
-	Resume         ResumeIdentity        `json:"resume"`
+	Version              int                                 `json:"version"`
+	CheckpointID         string                              `json:"checkpoint_id"`
+	ManifestSHA256       string                              `json:"manifest_sha256"`
+	Revision             int                                 `json:"revision"`
+	Phase                string                              `json:"phase"`
+	PriorOwnership       Ownership                           `json:"prior_ownership"`
+	Transition           ResumeTransitionProof               `json:"transition"`
+	Resume               ResumeIdentity                      `json:"resume"`
+	Runtime              *RuntimeIdentity                    `json:"runtime,omitempty"`
+	ResumeExit           *ExitProof                          `json:"resume_exit,omitempty"`
+	UnlaunchedRetirement *TransitionResumeRetirement         `json:"unlaunched_retirement,omitempty"`
+	PriorDisposals       []ResumeRetirementDisposalReference `json:"prior_disposals,omitempty"`
+	TransitionDisposal   *ResumeRetirementDisposalReference  `json:"transition_disposal,omitempty"`
 }
 
 func (o TransitionOwnership) ValidFor(m Manifest) bool {
-	return o.Version == 3 && o.CheckpointID == m.CheckpointID && o.ManifestSHA256 == m.SHA256() && o.Revision == o.PriorOwnership.Revision+1 && o.Phase == "transition_claimed" && o.Transition.ValidFor(m, o.PriorOwnership, o.Resume)
+	return o.validTransitionLifecycle(m)
 }
 func (o TransitionOwnership) SHA256() string {
 	return transitionHash("agents-cloud/checkpoint-transition-ownership/v3", o)
