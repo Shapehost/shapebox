@@ -110,3 +110,11 @@ serialization locks. The actual PostgreSQL disposal test holds the quota lock,
 waits for all six completion callers to block after their initial read, then
 releases them. All six succeed, exactly one writes, and five return immutable
 replay; the single copy release and retained source disk checks pass (2.843s).
+
+Fresh execution authorization is also checked after preparation: actual PostgreSQL
+cases for revoked administrator status, removed project membership, changed pool,
+and changed reported target generation passed (each under one second). A machine
+generation change likewise refused without persisting a grant (1.073s focused run).
+An initial test attempt to assign an invented assignment ID was rejected by the
+database foreign key before reaching authorization; it was replaced with the
+valid generation-change mutation, without weakening schema constraints.

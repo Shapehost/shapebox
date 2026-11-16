@@ -224,3 +224,36 @@ func TestTransitionTerminalRefusesUnissuedActualLaunchIdentity(t *testing.T) {
 		t.Fatal("unissued launch identity authorized terminal")
 	}
 }
+
+func TestTransitionTerminalRechecksAuthorityBeforeGrant(t *testing.T) {
+	for _, tc := range []struct{ name, sql string }{
+		{"administrator-revoked", `UPDATE auth_users SET platform_admin=false WHERE id='admin'`},
+		{"membership-revoked", `DELETE FROM project_memberships WHERE user_id='admin'`},
+		{"pool-changed", `UPDATE project_quotas SET pool='different'`},
+		{"target-generation-changed", `UPDATE nodes SET reported_generation=repeat('f',64)`},
+		{"machine-generation-changed", `UPDATE machines SET generation=generation+1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db, ctx, cert, r := terminalTransitionFixture(t)
+			op, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, r.Command.MachineID, "terminal", "never_launched", transitionExpectedOwner(r))
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, _, err := s.prepareTransitionTerminal(ctx, cert, op.Command.OperationID, op.Command.SHA256())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := hostruntime.TransitionTerminalPreparation{Version: 1, CommandSHA256: op.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("7", 32), InventorySHA256: strings.Repeat("8", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+			if _, err = db.ExecContext(ctx, tc.sql); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.authorizeTransitionTerminal(ctx, cert, hostruntime.TransitionTerminalExecution{Command: op.Command, Preparation: p}); err == nil {
+				t.Fatal("changed authority still signed execution")
+			}
+			var count int
+			if err = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_transition_execution_grants WHERE operation_id=$1`, op.Command.OperationID).Scan(&count); err != nil || count != 0 {
+				t.Fatal("refusal persisted authority", err, count)
+			}
+		})
+	}
+}
