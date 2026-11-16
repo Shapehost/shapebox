@@ -42,6 +42,14 @@ func expect(r io.Reader, want []byte) error {
 // Serve owns one attachment. Input is emitted only on a complete typed gesture;
 // canceled or partially received gestures are discarded, never replayed.
 func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend Backend) error {
+	return ServePolicy(ctx, conn, mode, backend, guestdesktop.AndroidPolicy())
+}
+func ServePolicy(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend Backend, policy guestdesktop.Policy) error {
+	if !policy.IsAndroid() {
+		conn.Close()
+		return ErrInvalid
+	}
+	width, height := int(policy.Width), int(policy.Height)
 	defer conn.Close()
 	if backend == nil || (mode != guestdesktop.ModeView && mode != guestdesktop.ModeControl) {
 		return ErrInvalid
@@ -61,8 +69,8 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 	}
 	name := []byte("Managed Android")
 	header := make([]byte, 24+len(name))
-	binary.BigEndian.PutUint16(header, Width)
-	binary.BigEndian.PutUint16(header[2:], Height)
+	binary.BigEndian.PutUint16(header, uint16(width))
+	binary.BigEndian.PutUint16(header[2:], uint16(height))
 	copy(header[4:], bgr)
 	binary.BigEndian.PutUint32(header[20:], uint32(len(name)))
 	copy(header[24:], name)
@@ -88,7 +96,7 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 			}
 		}
 		lastInput = time.Now()
-		return apply(ctx, backend, q)
+		return applyFor(ctx, backend, q, width, height)
 	}
 	for {
 		var msg [20]byte
@@ -143,11 +151,11 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 			}
 		case 3:
 			x, y, w, h := int(binary.BigEndian.Uint16(msg[2:])), int(binary.BigEndian.Uint16(msg[4:])), int(binary.BigEndian.Uint16(msg[6:])), int(binary.BigEndian.Uint16(msg[8:]))
-			if msg[1] > 1 || w < 1 || h < 1 || x+w > Width || y+h > Height {
+			if msg[1] > 1 || w < 1 || h < 1 || x+w > width || y+h > height {
 				return ErrInvalid
 			}
 			// Emit a complete native frame so screenshot export never combines partial updates.
-			x, y, w, h = 0, 0, Width, Height
+			x, y, w, h = 0, 0, width, height
 			if delay := time.Until(lastFrame.Add(FrameInterval)); delay > 0 {
 				timer := time.NewTimer(delay)
 				select {
@@ -163,7 +171,7 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 			if e != nil {
 				return e
 			}
-			image, e := Decode(raw)
+			image, e := DecodeFor(raw, width, height)
 			if e != nil {
 				return e
 			}
@@ -216,7 +224,7 @@ func Serve(ctx context.Context, conn net.Conn, mode guestdesktop.Mode, backend B
 				return ErrInvalid
 			}
 			x, y := int(binary.BigEndian.Uint16(msg[2:])), int(binary.BigEndian.Uint16(msg[4:]))
-			if x >= Width || y >= Height {
+			if x >= width || y >= height {
 				return ErrInvalid
 			}
 			if msg[1] == 1 {
@@ -253,8 +261,9 @@ func abs(n int) int {
 	}
 	return n
 }
-func apply(ctx context.Context, b Backend, q Input) error {
-	if !q.Valid() {
+func apply(ctx context.Context, b Backend, q Input) error { return applyFor(ctx, b, q, Width, Height) }
+func applyFor(ctx context.Context, b Backend, q Input, width, height int) error {
+	if !q.ValidFor(width, height) {
 		return ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

@@ -22,8 +22,13 @@ type Input struct {
 	X, Y, EndX, EndY, DurationMS, KeyCode int
 }
 
-func (q Input) Valid() bool {
-	point := func(x, y int) bool { return x >= 0 && x < Width && y >= 0 && y < Height }
+func Geometry(w, h int) bool { return w == Width && h == Height || w == Height && h == Width }
+func (q Input) Valid() bool  { return q.ValidFor(Width, Height) }
+func (q Input) ValidFor(width, height int) bool {
+	if !Geometry(width, height) {
+		return false
+	}
+	point := func(x, y int) bool { return x >= 0 && x < width && y >= 0 && y < height }
 	switch q.Action {
 	case "tap":
 		return point(q.X, q.Y) && q.EndX == 0 && q.EndY == 0 && q.DurationMS == 0 && q.KeyCode == 0
@@ -48,12 +53,16 @@ type Backend interface {
 
 // Decode checks dimensions before allocating pixels and accepts only the fixed
 // native image, retaining the existing desktop's smaller-than-4MiB pixel budget.
-func Decode(raw []byte) (image.Image, error) {
+func Decode(raw []byte) (image.Image, error) { return DecodeFor(raw, Width, Height) }
+func DecodeFor(raw []byte, width, height int) (image.Image, error) {
+	if !Geometry(width, height) {
+		return nil, ErrInvalid
+	}
 	if len(raw) == 0 || len(raw) > MaxPNG {
 		return nil, ErrInvalid
 	}
 	c, e := png.DecodeConfig(bytes.NewReader(raw))
-	if e != nil || c.Width != Width || c.Height != Height {
+	if e != nil || c.Width != width || c.Height != height {
 		return nil, ErrInvalid
 	}
 	image, e := png.Decode(bytes.NewReader(raw))

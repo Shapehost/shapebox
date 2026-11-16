@@ -350,7 +350,7 @@ func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q A
 		return r, nil
 	}
 	cfg, e := png.DecodeConfig(bytes.NewReader(shot))
-	if e != nil || cfg.Width != w || cfg.Height != h {
+	if e != nil || w != 720 || h != 1280 || !((cfg.Width == 720 && cfg.Height == 1280) || (cfg.Width == 1280 && cfg.Height == 720)) {
 		return r, nil
 	}
 	if _, e = png.Decode(bytes.NewReader(shot)); e != nil {
@@ -361,8 +361,8 @@ func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q A
 	if e != nil || after.State.Pid != c.State.Pid {
 		return r, errAndroid
 	}
-	r.Width = w
-	r.Height = h
+	r.Width = cfg.Width
+	r.Height = cfg.Height
 	r.Stage = "ready"
 	r.Ready = true
 	return r, nil

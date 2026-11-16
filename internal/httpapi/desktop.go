@@ -47,13 +47,14 @@ func (h *Handler) desktopRequest(w http.ResponseWriter, r *http.Request, p auth.
 	project, machine := parts[0], parts[2]
 	if len(parts) == 4 && r.Method == http.MethodPost {
 		var in struct {
-			Key  string `json:"key"`
-			Mode string `json:"mode"`
+			Key         string `json:"key"`
+			Mode        string `json:"mode"`
+			Orientation string `json:"orientation,omitempty"`
 		}
 		if !decode(w, r, &in) {
 			return true
 		}
-		rec, replay, e := h.machines.CreateDesktop(r.Context(), p, project, machine, in.Key, in.Mode)
+		rec, replay, e := h.machines.CreateDesktop(r.Context(), p, project, machine, in.Key, in.Mode, in.Orientation)
 		if e != nil {
 			machineError(w, e)
 		} else {
