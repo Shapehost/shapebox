@@ -30,6 +30,7 @@ func (o TransitionOwnership) ClaimSHA256() string {
 	o.Runtime = nil
 	o.ResumeExit = nil
 	o.UnlaunchedRetirement = nil
+	o.AmbiguousRetirement = nil
 	o.PriorDisposals = nil
 	o.TransitionDisposal = nil
 	return o.SHA256()
@@ -48,7 +49,9 @@ func (o TransitionOwnership) validTransitionLifecycle(m Manifest) bool {
 		if !transitionDisposalsValid(m, o, o.PriorDisposals, o.TransitionDisposal) {
 			return false
 		}
-		if o.UnlaunchedRetirement != nil {
+		if o.AmbiguousRetirement != nil {
+			phase = "transition_ambiguous_quarantined"
+		} else if o.UnlaunchedRetirement != nil {
 			phase = "transition_quarantined"
 		} else {
 			phase = "transition_exited"
@@ -62,11 +65,11 @@ func (o TransitionOwnership) validTransitionLifecycle(m Manifest) bool {
 	}
 	switch phase {
 	case "transition_claimed":
-		return o.Revision == base && o.Runtime == nil && o.ResumeExit == nil && o.UnlaunchedRetirement == nil
+		return o.Revision == base && o.Runtime == nil && o.ResumeExit == nil && o.UnlaunchedRetirement == nil && o.AmbiguousRetirement == nil
 	case "transition_running":
-		return o.Revision == base+1 && o.Runtime != nil && o.ResumeExit == nil && o.UnlaunchedRetirement == nil
+		return o.Revision == base+1 && o.Runtime != nil && o.ResumeExit == nil && o.UnlaunchedRetirement == nil && o.AmbiguousRetirement == nil
 	case "transition_exited":
-		if o.UnlaunchedRetirement != nil || !exitValid(o.ResumeExit, m, o.Resume.OperationID, o.Resume.CommandSHA256) || (o.ResumeExit.ExitedAt.Before(o.PriorOwnership.SourceExit.ExitedAt) || o.ResumeExit.ExitedAt.Before(o.PriorOwnership.RetiredAttempts[len(o.PriorOwnership.RetiredAttempts)-1].RetiredAt)) {
+		if o.AmbiguousRetirement != nil || o.UnlaunchedRetirement != nil || !exitValid(o.ResumeExit, m, o.Resume.OperationID, o.Resume.CommandSHA256) || (o.ResumeExit.ExitedAt.Before(o.PriorOwnership.SourceExit.ExitedAt) || o.ResumeExit.ExitedAt.Before(o.PriorOwnership.RetiredAttempts[len(o.PriorOwnership.RetiredAttempts)-1].RetiredAt)) {
 			return false
 		}
 		if o.Runtime != nil {
@@ -77,7 +80,9 @@ func (o TransitionOwnership) validTransitionLifecycle(m Manifest) bool {
 		}
 		return o.Revision == base+1
 	case "transition_quarantined":
-		return o.Revision == base+1 && o.Runtime == nil && o.ResumeExit == nil && o.UnlaunchedRetirement != nil && o.UnlaunchedRetirement.validFor(m, o)
+		return o.Revision == base+1 && o.Runtime == nil && o.ResumeExit == nil && o.AmbiguousRetirement == nil && o.UnlaunchedRetirement != nil && o.UnlaunchedRetirement.validFor(m, o)
+	case "transition_ambiguous_quarantined":
+		return o.Revision == base+1 && o.Runtime == nil && o.ResumeExit == nil && o.UnlaunchedRetirement == nil && o.AmbiguousRetirement != nil && o.AmbiguousRetirement.validFor(m, o)
 	}
 	return false
 }
@@ -90,10 +95,18 @@ func transitionDisposalsValid(m Manifest, o TransitionOwnership, prior []ResumeR
 			return false
 		}
 	}
-	if o.UnlaunchedRetirement == nil {
+	var hash string
+	var retiredAt time.Time
+	if o.AmbiguousRetirement != nil {
+		hash = o.AmbiguousRetirement.SHA256()
+		retiredAt = o.AmbiguousRetirement.RetiredAt
+	} else if o.UnlaunchedRetirement != nil {
+		hash = o.UnlaunchedRetirement.SHA256()
+		retiredAt = o.UnlaunchedRetirement.RetiredAt
+	} else {
 		return current == nil && o.ResumeExit != nil
 	}
-	if current == nil || !current.Valid() || current.RetirementSHA256 != o.UnlaunchedRetirement.SHA256() || current.DisposedAt.Before(o.UnlaunchedRetirement.RetiredAt) {
+	if current == nil || !current.Valid() || current.RetirementSHA256 != hash || current.DisposedAt.Before(retiredAt) {
 		return false
 	}
 	if current.OperationID == o.Resume.OperationID || current.OperationID == o.Transition.TransitionID || current.OperationID == m.Source.StartOperationID || current.OperationID == m.Source.SuspendOperationID || current.OperationID == m.Source.DiskOwnerOperationID {
@@ -233,7 +246,7 @@ func (s *Store) RetireTransition(ctx context.Context, id, pin string, identity R
 			}
 			return false, nil
 		}
-		if o.Phase != "transition_exited" && o.Phase != "transition_quarantined" {
+		if o.Phase != "transition_exited" && o.Phase != "transition_quarantined" && o.Phase != "transition_ambiguous_quarantined" {
 			return false, ErrBusy
 		}
 		o.PriorDisposals = append([]ResumeRetirementDisposalReference(nil), prior...)
