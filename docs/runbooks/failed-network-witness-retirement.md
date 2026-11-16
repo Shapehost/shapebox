@@ -730,3 +730,9 @@ wrong launcher/VM/boot/PID identities, stale/change-between-observation refusal,
 actual temporary proc/cgroup/journal fixtures, and PostgreSQL URL/environment
 boundaries. No remote collector execution or new witness archival is credited by
 these source tests.
+
+
+Installed741 collection, archival and fresh activation subsequently completed;
+the old failed result remains unchanged and no new network cycle is credited.
+See the [observed rotation report](../reports/witness741-rotation-2026-11-16.md)
+for exact receipts, initial safe refusals and remaining acceptance gates.
