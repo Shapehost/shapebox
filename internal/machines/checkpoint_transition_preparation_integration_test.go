@@ -53,10 +53,13 @@ func transitionPreparationFixture(t *testing.T) (*Store, *sql.DB, context.Contex
 	if e := s.ConfigureQuota(ctx, "admin", execProject, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}); e != nil {
 		t.Fatal(e)
 	}
-	template := admissionTemplate(t, s, ctx, artifact)
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id='node-a'`, sourceSHA, shape.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	template := admissionTemplate(t, s, ctx, artifact, TemplateSpec{Name: "transition", Pool: "lab", ArtifactPolicyID: artifact, VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: 512, RuntimeProfile: &shape})
 	cert := deliveryCert(t, db, ctx, "node-a")
 	key, _ := executiongrant.GenerateKey()
 	signer, _ := executiongrant.NewSigner(key)
