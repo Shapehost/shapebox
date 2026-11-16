@@ -129,6 +129,8 @@ class Host:
                 key=str(p.relative_to(self.path(SOURCE)));s=identity(p);total+=s['bytes'];check(total<=32<<30)
                 actual[key]=dict(device=s['device'],inode=s['inode'],bytes=s['bytes'],sha256=file_hash(p,16<<30))
         check(actual==rows and file_hash(self.path(DUMP),2<<20)==DUMP_SHA)
+        retired_path=self.path(SOURCE+'/persistent-checkpoints/'+OPERATIONS[2]+'.resume-retired.json')
+        check(file_hash(retired_path,65536)=='4114b3a0b921e4e30d9db7733e977acfdf355887b74f7c732d82ed3d8fca2600')
         ownership=strict(private_input(self.path(SOURCE+'/checkpoint-artifacts/c27d13fa378facb5ab4788df4e27bc27.ownership.json'),65536))
         check(ownership.get('phase')=='resume_retryable' and ownership.get('version')==2 and ownership.get('revision')==3)
         retired=ownership.get('retired_attempts',[]);check(len(retired)==1)

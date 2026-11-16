@@ -582,3 +582,5 @@ unsafe file reads, original-boot refusal and active/triggered-unit refusal. No
 live quarantine, CP hold equality or runtime acceptance is established.
 
 Quarantine process refusal includes versioned Firecracker/jailer and recovery node/helper/CP executable prefixes, plus original source69093/start4123994 and peer69183/start4128754 identities. The partial resume never recorded a runtime PID: it is bound by operation5d170a95714ccae24b6d384354903f36, exact command hash and retirement receipt32fcb4f6…225d5f in unchanged v2/revision3 ownership, not an invented process identity. Namespaces/cgroups and executable scans supplement these exact pins.
+
+The separate `persistent-checkpoints/5d170a95714ccae24b6d384354903f36.resume-retired.json` record is also pinned to SHA256 `4114b3a0b921e4e30d9db7733e977acfdf355887b74f7c732d82ed3d8fca2600` before and after quarantine; its only recorded PID is the original source exit.
