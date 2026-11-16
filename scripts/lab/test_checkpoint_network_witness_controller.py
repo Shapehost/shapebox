@@ -1,5 +1,6 @@
 import copy
 import contextlib
+import subprocess
 import signal
 import hashlib
 import json
@@ -91,9 +92,28 @@ class ControllerTests(unittest.TestCase):
                 process=Process(101,1 if fault=='run-failed' else 0)
                 if fault=='terminated':
                     process.wait=lambda timeout: (_ for _ in ()).throw(RuntimeError('Controller terminated'))
+                if fault=='periodic-clock':
+                    calls=[]
+                    def wait(timeout):
+                        calls.append(timeout)
+                        if len(calls)==1:raise subprocess.TimeoutExpired(argv,timeout)
+                        return 0
+                    process.wait=wait
             processes.append(process);return process
         def probe(call):events.append('clock');return (0,0)
-        with patch('checkpoint_network_witness_controller.measure_clock',side_effect=probe),patch('checkpoint_network_witness_controller.os.killpg',side_effect=OSError('cleanup failed') if fault=='cleanup' else None):
+        from checkpoint_network_witness_observer import utc
+        gate=json.loads(values['gate_raw']); captures=[]
+        def capture(witness,lab,measure):
+            if fault=='periodic-clock' and len(captures)==1:
+                captures.append(None)
+                raise ValueError('Invalid periodic clock')
+            start=utc(gate['held_start_utc'])-5 if not captures else utc(gate['released_utc'])+5
+            row=dict(version=1,started=start,completed=start+.1,mono_started=start-100,mono_completed=start-99.9,
+                     witness=measure(witness.clock),lab=measure(lab.clock))
+            captures.append(row)
+            if fault=='clock-drift' and len(captures)==2:row['lab']=(.08,.1)
+            return row
+        with patch('checkpoint_network_witness_controller.capture_clock_window',side_effect=capture),patch('checkpoint_network_witness_controller.measure_clock',side_effect=probe),patch('checkpoint_network_witness_controller.os.killpg',side_effect=OSError('cleanup failed') if fault=='cleanup' else None):
             proof=orchestrate(witness=Reader(values),lab=Reader(values),run_id=values['run_id'],directory=directory,command=['operator-command'],timeout=30,process_factory=factory)
         self.assertEqual(events[:4],['clock','clock','sampler','run'])
         self.assertEqual(events[4:],['clock','clock'])
@@ -106,6 +126,8 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(json.loads((out/'acceptance.json').read_text())['operation_id'],'b'*32)
             self.assertEqual((out/'acceptance.json').stat().st_mode&0o777,0o600)
             self.assertTrue((out/'validated-witness-samples.jsonl').is_file())
+            self.assertTrue((out/'clock-windows.jsonl').is_file())
+            self.assertEqual(proof['clock_windows_sha256'],hashlib.sha256((out/'clock-windows.jsonl').read_bytes()).hexdigest())
 
     def test_missing_marker_nonzero_command_sampler_failure_fail_closed(self):
         for fault in ('missing-marker','run-failed','sampler-failed','terminated','cleanup'):
@@ -114,6 +136,17 @@ class ControllerTests(unittest.TestCase):
                 with self.assertRaises((ValueError,FileNotFoundError,RuntimeError,OSError)):self.run_controller(out,fault)
                 self.assertFalse((out/'acceptance.json').exists())
                 self.assertIs(json.loads((out/'failure.json').read_text())['completed'],False)
+
+    def test_clock_failures_preserve_terminal_workload_evidence(self):
+        for fault in ('periodic-clock','clock-drift'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as d:
+                out=Path(d)/'result'
+                with self.assertRaises(ValueError):self.run_controller(out,fault)
+                self.assertFalse((out/'acceptance.json').exists())
+                self.assertIs(json.loads((out/'failure.json').read_text())['command_running'],False)
+                self.assertEqual((out/'lab-result.json').read_bytes(),fixture()['report_raw'])
+                self.assertEqual((out/'gate-released.json').read_bytes(),fixture()['gate_raw'])
+                self.assertTrue((out/'collected-witness-samples.jsonl').exists())
 
     def test_sigterm_handler_records_failure_and_restores_handler(self):
         from checkpoint_network_witness_controller import main
