@@ -99,3 +99,28 @@ Both commands passed against the composed source. The database test uses a priva
 isolated local database configuration, not the lab or a live control plane.
 No remote host, installed helper, real qualification or transition execution was
 changed or tested by this source slice.
+
+### Frozen Linux acceptance tests
+
+Root reviewed source `a645cf87226628bac116e131ca1526c92200fc33` without
+blocking findings. The unchanged ARM64 hostruntime test binary SHA256
+`6dcd214f77b28c5ee5fbd0b995076317ef9cfcac95d74f8f7ec7ae66e223da48`
+passed all five top-level provenance tests and thirteen subcases, with no skips
+and exit zero, using this bounded isolated local command:
+
+```sh
+docker --context colima run --rm --init --user 0:0 --read-only --network none \
+  --cap-drop ALL --security-opt no-new-privileges --memory 1g --cpus 1 \
+  --pids-limit 128 --tmpfs /run:rw,nosuid,nodev,mode=0700,size=64m \
+  -e HOME=/run -e TMPDIR=/run \
+  --mount type=bind,src=/Users/cristian/.local/share/agents-cloud-tools/qualification-provenance-acceptance-linux-arm64.test,dst=/test,readonly \
+  --entrypoint /test sha256:8efafb5922b98d5effdccb914f7848c556bdfe45d954a6e2b06b850a6ce52db8 \
+  -test.run '^TestQualificationProvenance' -test.v
+```
+
+Output is retained in the root tool transcript, chunk `38c121`; no standalone
+log file was created. Capture observers and smoke execution were injected;
+protected filesystem records and Ed25519 verification were real. This is unit
+and filesystem integration evidence, not an installed qualification or microVM
+transition. The authority transaction holds the node row's `FOR UPDATE` lock
+through signing and commit, serializing generation/qualification replacement.

@@ -507,3 +507,232 @@ state, autostart, managed-save residue or uncertain QEMU lineage refuse. This
 schema does not itself shut down a domain or authorize retained-data mutation.
 
 Root reviewed final source `a0209f215ed1ad3f50639d90b2de5d9a2ea75c7a` with no remaining blocking findings and independently reran all29 profile/historical tests successfully. These are controlled fixtures, not live741 archival, containment, activation or workload acceptance. Integration `3560def` was subsequently merged with only additive tracker conflict resolution; executable741 source stayed unchanged.
+
+
+## Same-boot retained13345 execution quarantine
+
+`scripts/lab/quarantine_retained13345.py` is an exact-run source executor, not a
+live containment receipt. It preserves original boot
+`b0a6125a-cb90-4700-a5a9-fcc03f5e1243` and the01 SMBIOS UUID. It never stops,
+starts or reboots the VM/services, executes SQL, resumes a checkpoint or releases
+storage. Root owns fresh inspection, reviewed manifest selection and any apply.
+
+The immutable anchors are the independently observed node/helper unit hashes,
+original `/etc/agents-cloud-services` device64769/inode87215/mode0700 and
+`/opt/agents-cloud-services` device64769/inode42327/mode0755. Fresh inspection
+captures every protected tree entry's identity, mode and file hash. It requires
+both ordinary units inactivePID0, disabled, exact fragments, no drop-ins/triggers/
+control groups or enablement aliases; both scoped temporary recovery units must
+be not-found/inactivePID0. Matching execution processes, owned namespaces or
+populated operation cgroups refuse. Refusal never kills a process.
+
+Before and after apply, it rehashes all15 source disks and checkpoint files and
+compares device/inode/length/content against the pinned original inventory
+`pre-disposal-source-inventory.json` SHA256
+`29da318930d41eebc8917f45da69294cc1fac910b46d79bc505eb98d5f561b44`.
+The pinned post-disposal database dump is also preserved and rehashed. Preserving
+that dump is not fresh SQL hold verification or restore testing: root must retain
+independent before/after CP hold observations. The tool issues no CP mutation.
+
+Stage this module with `network_endpoint_rotation.py`,
+`network_endpoint_transition.py`, `checkpoint_network_terminal.py` and
+`plan_failed_network_witness_retirement.py` from the reviewed source manifest.
+Do not supply a guessed manifest or replace a failing pin. Inside only original01:
+
+```sh
+python3 quarantine_retained13345.py inspect --manifest NEW_PRIVATE_MANIFEST
+# Review exact manifest digest, all source/config/unit pins and live containment.
+python3 quarantine_retained13345.py apply --manifest NEW_PRIVATE_MANIFEST \
+  --expected-manifest-sha256 INDEPENDENTLY_REVIEWED_SHA256
+```
+
+Inspection writes an exclusive private manifest and performs no service mutation.
+Apply holds an exclusive root lock, repeats all checks and requires exact manifest
+equality. It creates a durable journal under the existing recovery backup:
+`/var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/execution-quarantine`.
+Only these four paths move, by same-filesystem rename preserving inode/content:
+
+- `/etc/agents-cloud-services` → `/etc/.ac13345-execution-quarantine/agents-cloud-services`
+- `/opt/agents-cloud-services` → `/opt/.ac13345-execution-quarantine/agents-cloud-services`
+- Both `/etc/systemd/system/agents-cloud-{node,helper}.service` files → the
+  corresponding files under `/etc/systemd/system/.ac13345-execution-quarantine/`.
+
+Archive parents are root0700. Service configuration, credentials and executables
+remain preserved behind those private parents. The original two unit paths become
+persistent `/dev/null` masks. Only `systemctl daemon-reload` is called; final checks
+require masked/inactive units, unchanged boot, absent owned execution and unchanged
+source inventory/dump/archive contents. No runtime, account, service-agent,
+service-install, checkpoint, backing file or ownership metadata is removed or
+rewritten. The fresh workload belongs in02, so01's remaining fixed paths need not
+be freed.
+
+Every step is separately fsynced. Any failure leaves the journal and preserved
+artifacts for explicit reconciliation; existing journals/archives block another
+apply. There is no automatic rollback or restore command. The returned
+`installation_unbound` describes the scoped execution quarantine, not permanent
+protection against a privileged operator intentionally undoing it. Root must
+independently verify the resulting state and issue a fresh741 terminal/containment
+observation before endpoint archival. This tool does not create that evidence on
+root's behalf.
+
+Seven local tests pass using real temporary rename/inode/hash operations and
+controlled host/systemd fixtures. They cover preserved files, only-daemon-reload
+behavior, changed inputs, existing intent refusal, interrupted retention,
+unsafe file reads, original-boot refusal and active/triggered-unit refusal. No
+live quarantine, CP hold equality or runtime acceptance is established.
+
+Quarantine process refusal includes versioned Firecracker/jailer and recovery node/helper/CP executable prefixes, plus original source69093/start4123994 and peer69183/start4128754 identities. The partial resume never recorded a runtime PID: it is bound by operation5d170a95714ccae24b6d384354903f36, exact command hash and retirement receipt32fcb4f6…225d5f in unchanged v2/revision3 ownership, not an invented process identity. Namespaces/cgroups and executable scans supplement these exact pins.
+
+The separate `persistent-checkpoints/5d170a95714ccae24b6d384354903f36.resume-retired.json` record is also pinned to SHA256 `4114b3a0b921e4e30d9db7733e977acfdf355887b74f7c732d82ed3d8fca2600` before and after quarantine; its only recorded PID is the original source exit.
+
+
+The first actual quarantine inspection safely refused before writing a manifest:
+the retained jail contains two dead Unix sockets and four character nodes, while
+the original15-file inventory intentionally contains regular files only. The
+focused correction pins exactly those six paths, file types/modes, uid/gid200000,
+device64784, inodes and device major/minor numbers from independent inspection.
+It never opens or hashes a socket/device. It requires both socket paths absent
+from the bounded `/proc/net/unix` table, rejects unknown/replaced special entries,
+and requires the complete six-entry set unchanged before/after. The15 regular
+files retain their original exact hash/inode baseline. Nine controlled local
+tests pass; actual corrected inspection/apply remain separate runtime gates.
+
+### Read-only verification after interrupted final checks
+
+The actual apply preserved all four trees/unit files, created both masks and ran
+daemon-reload, then failed its final systemd check: systemd reported the exact
+unit-file path as `FragmentPath` while both state fields were `masked`. This is
+not permission to retry apply. The original seven-step journal remains failed
+and must not be rewritten or supplied a fabricated terminal step.
+
+The focused correction accepts either `/dev/null` or the exact owned unit-file
+path as the fragment only when `lstat` proves that exact unit path is a symlink
+whose target is exactly `/dev/null`. Other fragments, regular files and other
+symlink targets refuse. Existing inactivePID0/drop-in/trigger/alias checks remain.
+
+Use the separate read-only command with the **original** reviewed manifest and
+digest, after deploying/reviewing the corrected source:
+
+```sh
+python3 quarantine_retained13345.py verify --manifest ORIGINAL_PRIVATE_MANIFEST \
+  --expected-manifest-sha256 ORIGINAL_REVIEWED_MANIFEST_SHA256
+```
+
+`verify` opens the existing transition lock read-only/shared (never creates it),
+requires the exact interrupted seven-step journal and matching manifest, and
+checks masks, configuration-path absence, private archive identity/content/set,
+source15-file and six-special-object preservation, retained retirement record,
+database dump, original boot and process/resource absence. It compares the entire
+journal's identities and hashes before/after. It never calls apply, appends an
+event, reloads systemd, renames anything or changes a mask. The returned scope is
+`retained13345_quarantine_postconditions_only`, with `original_apply_completed:false`
+and `journal_unchanged:true`. Root may preserve that separate observed outcome;
+it does not retroactively turn the failed apply into success.
+
+Eleven controlled local tests pass, including the actual systemd fragment shape,
+wrong mask targets, unchanged interrupted-journal verification, no additional
+service commands and corrupted-step refusal. No corrected live verification
+result is claimed by this source change.
+
+
+Installed postcondition verification subsequently passed at reviewed source
+`f7086116d8755a3a9cdbbe34227355765fc4c368`, executor SHA256
+`84c53b9831252655f9826f3a098f8c7fce82aacffa876fb654f8a463540d79ef`.
+QGA73906 exited0, verified the original manifest
+`564eb8907e6e8f10732b6d773baa3cb404eeeea8f89909a49aa9d3bf498da583`,
+unchanged seven-step journal, source files/specials/archives, masked services and
+unbound installation on the original boot. The result explicitly retains
+`original_apply_completed:false`: the earlier apply failure was not rewritten.
+A separate CP comparison passed unchanged holds/generation against the
+coordinator-verified baseline SHA256
+`3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b`,
+and the original failed report is unchanged. [Curated receipt and boundaries](../reports/evidence/retained-13345-retirement/quarantine-postconditions.json)
+records these separate proof layers. Subsequent parent comparison found identical running services and original VM UUID,
+and unchanged non-render container rows. Render containers were replaced/scaled
+from workers1–5 plus RTMP to workers1–20 plus RTMP; the cause is not established.
+Our quarantine actions used QGA only and performed no parent mutation. Firewall
+was not compared. This does not establish all applications unchanged, witness
+archival, checkpoint resume or any new network cycle.
+
+### Fresh read-only741 terminal collector
+
+`collect_network741_terminal.py` produces the operator terminal receipt required
+by the strict741 planner from current observations on the original lab01. It
+performs no SSH, QGA calls, service changes, archive, restart, checkpoint action,
+or database mutation. Its only writes are two new exclusive, fsynced mode0400
+evidence files in operator-selected existing private directories. If the second
+write fails, retain the first file and use new output names; it never overwrites
+or automatically retries.
+
+The collector requires root, exact lab01 SMBIOS UUID and original boot, the
+reviewed quarantine verifier at its fixed staged path/hash, and the unchanged
+quarantine manifest/seven-step journal. It holds the existing quarantine lock
+shared without creating it. Source hashes/inodes/specials and masked/unbound
+installation are verified through that verifier. The original failed report and
+retained local launcher inputs have exact compiled SHA256 pins:
+
+- `launcher/terminal.json`: `8712a65e48f64a59a6ffbabcce1939f1e9c3206af213195a841b10f731d24e47`
+- `launcher/live-handle.json`: `652548491aeff51197918dbd2e1d568faa0b76b59fcb66b1a3491ab8206ecfb8`
+
+These bind the already observed terminal QGA68666 result to lab01. They are not a
+new QGA query. Current terminal proof comes from repeated live process, resource,
+unit and control-plane checks: the two report PID/start-tick pairs and helper
+lineage are absent; both original prepared/launched journals equal the pinned
+report; no process uses either runtime UID or a recognized execution binary;
+matching cgroup names or historical inode identities are empty; and all three
+runtime namespaces are absent. The partial resume must have its exact retained
+retirement receipt/ownership and no prepared/launched journal. No target PID is
+invented for that never-launched attempt.
+
+Two read-only PostgreSQL queries must exactly match the preserved baseline
+`3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b`.
+Only the existing protected original database configuration is read. The URL must
+use loopback and exactly `search_path=node_smoke_642d7318df07&sslmode=disable`;
+inherited PostgreSQL environment overrides are removed. The collector forces
+read-only transactions, a10-second statement timeout and the exact schema.
+Neither credentials nor the URL are printed or included in evidence.
+
+The detailed observation includes the original owner metadata, current lineage
+observations, process-inventory digest, cgroup events/process lists, namespace
+absence, typed retirement ownership, units, and non-secret control-plane baseline
+comparison. Its canonical hash is embedded in both containment/recovery fields
+of the planner-compatible terminal receipt. Collection taking more than300
+seconds refuses; the downstream planner independently enforces its existing
+300-second freshness window measured from the earliest collection time, not its
+completion. The detail file separately records completion time.
+
+Stage the reviewed collector and its imports (`plan_network741_witness_retirement`,
+`plan_failed_network_witness_retirement`, `network_endpoint_rotation`,
+`network_endpoint_transition`, `checkpoint_network_terminal`) in a private
+root-owned lab01 directory. Preserve the already reviewed quarantine verifier
+and original manifest. Copy the three exact retained local inputs into that
+private staging directory without editing their bytes, with mode0400 or0600.
+After verifying source/input hashes, the coordinator may invoke, with fresh
+output names:
+
+```sh
+python3 -B /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/collect_network741_terminal.py \
+  --report /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/failed-report.json \
+  --launcher-terminal /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/launcher-terminal.json \
+  --launcher-handle /opt/agents-cloud-lab/REVIEWED-741-COLLECTOR/launcher-live-handle.json \
+  --observation-output /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/REVIEWED-FRESH-observation.json \
+  --output /var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/REVIEWED-FRESH-terminal.json
+```
+
+The capitalized path components are operator-selected reviewed staging/output
+names, not shell variables. A refusal emits only a generic error; investigate
+without weakening pins or copying old terminal booleans. A successful receipt
+permits the separate741 planner to validate fresh terminal evidence, but does
+not itself authorize witness archive or new runtime execution.
+
+Nine controlled local tests cover planner compatibility, all input hash pins,
+wrong launcher/VM/boot/PID identities, stale/change-between-observation refusal,
+actual temporary proc/cgroup/journal fixtures, and PostgreSQL URL/environment
+boundaries. No remote collector execution or new witness archival is credited by
+these source tests.
+
+
+Installed741 collection, archival and fresh activation subsequently completed;
+the old failed result remains unchanged and no new network cycle is credited.
+See the [observed rotation report](../reports/witness741-rotation-2026-11-16.md)
+for exact receipts, initial safe refusals and remaining acceptance gates.
