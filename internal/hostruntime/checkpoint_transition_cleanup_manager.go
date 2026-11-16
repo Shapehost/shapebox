@@ -130,7 +130,14 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 				return z, ErrRecoveryRequired
 			}
 			var current *checkpoint.ResumeRetirementDisposalReference
-			if owner.UnlaunchedRetirement != nil {
+			if owner.AmbiguousRetirement != nil {
+				result, found := g.transitionAmbiguousDisposed[owner.Resume.OperationID]
+				if !found {
+					return z, ErrRecoveryRequired
+				}
+				ref := result.StoreDisposal()
+				current = &ref
+			} else if owner.UnlaunchedRetirement != nil {
 				result, found := g.transitionDisposed[owner.Resume.OperationID]
 				if !found {
 					return z, ErrRecoveryRequired
