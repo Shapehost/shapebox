@@ -94,7 +94,7 @@ func transitionNeverAbsent(workspace, id string) error {
 		}
 		for _, name := range names {
 			if strings.HasPrefix(name, id+".") {
-				allowed := family.dir == "persistent-checkpoints" && (name == id+".transition-resume-intent.json" || name == id+".transition-terminal-intent.json" || name == id+".transition-terminal.json")
+				allowed := family.dir == "persistent-checkpoints" && (name == id+".transition-resume-intent.json" || name == id+".transition-execution.json" || name == id+".transition-terminal-intent.json" || name == id+".transition-terminal.json")
 				if !allowed {
 					return ErrRecoveryRequired
 				}
