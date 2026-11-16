@@ -18,7 +18,22 @@ func validateTransitionProjection(g checkpointProjection) error {
 	}
 	for id, a := range g.transitionAuthorizations {
 		c, ok := g.transitionResumes[id]
-		if !ok || a.Execution.Request.Command.SHA256() != c.SHA256() {
+		if !ok {
+			// Authorization is persisted before route/claim/intent. Its presence
+			// reserves debt but supplies no launch or terminal success.
+			c = a.Execution.Request.Command
+			source, exists := g.suspended[c.Manifest.Source.SuspendOperationID]
+			if !exists || source.Manifest.SHA256() != c.ManifestSHA256 {
+				return ErrRecoveryRequired
+			}
+			if owner, typed := g.transitionOwners[c.Manifest.Source.SuspendOperationID]; typed {
+				if owner.Phase != "transition_claimed" || owner.Resume != c.ResumeIdentity() || owner.Transition != c.Proof || checkpoint.OwnershipSHA256(owner.PriorOwnership) != checkpoint.OwnershipSHA256(c.PriorOwnership) {
+					return ErrRecoveryRequired
+				}
+			} else if checkpoint.OwnershipSHA256(g.owners[c.Manifest.Source.SuspendOperationID]) != checkpoint.OwnershipSHA256(c.PriorOwnership) {
+				return ErrRecoveryRequired
+			}
+		} else if a.Execution.Request.Command.SHA256() != c.SHA256() {
 			return ErrRecoveryRequired
 		}
 		if r, ok := g.transitionResumed[id]; ok && !r.ValidForExecution(a.Execution) {

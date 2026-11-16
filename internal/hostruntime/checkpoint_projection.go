@@ -68,7 +68,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 // Legacy mutation/recovery consumers remain closed until they explicitly support v3.
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
 	g, err := readCheckpointAccountingProjectionBound(ctx, workspace, profile, shape)
-	if err == nil && len(g.transitionOwners) != 0 {
+	if err == nil && (len(g.transitionOwners) != 0 || len(g.transitionAuthorizations) != 0) {
 		return g, ErrRecoveryRequired
 	}
 	return g, err
@@ -702,6 +702,16 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		}
 	}
 
+	for id, a := range g.transitionAuthorizations {
+		if _, intent := g.transitionResumes[id]; intent {
+			continue
+		}
+		g.active = true
+		if _, claimed := g.transitionOwners[a.Execution.Request.Command.Manifest.Source.SuspendOperationID]; !claimed {
+			resources := a.Execution.Request.Command.Manifest.Resources
+			g.diskMiB += resources.MemoryMiB + resources.DiskMiB + 64
+		}
+	}
 	return g, nil
 }
 
