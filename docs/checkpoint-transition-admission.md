@@ -77,7 +77,18 @@ They compare machines, machine holds, attempt history, operation count and outbo
 before/after to reject accidental admission. A separate 49-to-50 migration test
 preserves historical resume/retirement/disposal rows and all old checksums.
 
-Compilation and migration unit tests pass locally. Tests tagged `integration`
-skip without an isolated PostgreSQL DSN; database execution remains a separate
-required check. Installed helper verification, admission, runtime transition and
-same-RAM acceptance remain open.
+Compilation and migration unit tests pass locally. Actual isolated PostgreSQL
+execution passed both preparation tests and seven authority subcases: 0.72 seconds
+for authority/replay/no-admission, 4.25 seconds for freshness/refusal cases, package
+5.142 seconds. The 49-to-50 preservation test passed in the coordinator's earlier
+run in 1.20 seconds (migration package 1.444 seconds); its source was unchanged.
+
+Initial fixture runs failed before transition preparation: requested capacity
+exceeded the declared resource envelope, then an explicit template lacked its
+profile hash. The corrected fixture uses matching capacity, explicit template
+and capability pins, and a profile-bound runtime observation. Production checks
+were not relaxed. Original failure logs remain preserved alongside the corrected
+run (`checkpoint-transition-corrected-fixture-pg.log` in protected local tools).
+
+Installed helper verification, admission, runtime transition and same-RAM
+acceptance remain open.

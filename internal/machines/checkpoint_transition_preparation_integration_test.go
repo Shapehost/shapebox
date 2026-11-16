@@ -40,53 +40,70 @@ func transitionPreparationFixture(t *testing.T) (*Store, *sql.DB, context.Contex
 	sourceRaw, _ := json.Marshal(g)
 	sourceSHA := transitionTestHash(g)
 	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=jsonb_set(receipt,'{host_generation}',$2::jsonb) WHERE node_id='node-a'`, sourceSHA, string(sourceRaw)); e != nil {
-		t.Fatal(e)
+		t.Fatal("bind source qualification preimage", e)
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, sourceSHA); e != nil {
-		t.Fatal(e)
+		t.Fatal("bind reported source generation", e)
 	}
 	for _, q := range []string{`INSERT INTO projects(id,name) VALUES('` + execProject + `','transition')`, `INSERT INTO project_memberships(project_id,user_id,role) VALUES('` + execProject + `','operator','operator'),('` + execProject + `','admin','owner')`} {
 		if _, e := db.ExecContext(ctx, q); e != nil {
-			t.Fatal(e)
+			t.Fatal("create project and memberships", e)
 		}
 	}
 	if e := s.ConfigureQuota(ctx, "admin", execProject, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
-		t.Fatal(e)
+		t.Fatal("configure project quota", e)
 	}
 	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}); e != nil {
-		t.Fatal(e)
+		t.Fatal("configure bounded fleet capacity", e)
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id='node-a'`, sourceSHA, shape.SHA256()); e != nil {
-		t.Fatal(e)
+		t.Fatal("advertise explicit runtime profile", e)
 	}
-	template := admissionTemplate(t, s, ctx, artifact, TemplateSpec{Name: "transition", Pool: "lab", ArtifactPolicyID: artifact, VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: 512, RuntimeProfile: &shape})
+	template := admissionTemplate(t, s, ctx, artifact, TemplateSpec{Name: "transition", Pool: "lab", ArtifactPolicyID: artifact, VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: 512, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()})
 	cert := deliveryCert(t, db, ctx, "node-a")
 	key, _ := executiongrant.GenerateKey()
 	signer, _ := executiongrant.NewSigner(key)
 	s = NewStoreWithSigner(db, signer)
-	c := execStoreMachine(t, s, ctx, cert, template, "initial")
+	created, _, e := s.Create(ctx, "operator", execProject, "initial", template.ID)
+	if e != nil {
+		t.Fatal("create transition source", e)
+	}
+	pending, e := s.NextCommand(ctx, cert)
+	if e != nil || pending == nil || pending.MachineID != created.ID {
+		t.Fatal("source command", e)
+	}
+	c := *pending
+	if _, e = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal("ack source", e)
+	}
+	report := runtimeReport(c, "running", true)
+	report.Status.RuntimeProfile = &shape
+	report.Status.RuntimeProfileSHA256 = shape.SHA256()
+	if _, _, e = s.ObserveRuntime(ctx, cert, report); e != nil {
+		t.Fatal("observe explicit source profile", e)
+	}
 	cp, _, e := s.Suspend(ctx, "operator", execProject, c.MachineID, "suspend")
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("suspend source", e)
 	}
 	compat := checkpoint.Compatibility{Architecture: "amd64", HostID: g.MachineIDHash, HostBootID: g.BootID, HostKernel: g.Kernel, CPUFingerprintSHA256: g.CPUIdentitySHA256, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}
 	d := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: cp.Discovery, RequestSHA256: cp.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: cp.Discovery.Source.ProfileSHA256, GuestBootID: cp.Discovery.Source.GuestBootID, ObservedAt: cp.Discovery.IssuedAt}
 	cp, _, e = s.CompleteCheckpointDiscovery(ctx, cert, d)
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("complete source discovery", e)
 	}
 	sc := *cp.SuspendCommand
 	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: cp.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
 	if _, e = s.AuthorizeSuspend(ctx, cert, cp.ID, sc.SHA256()); e != nil {
-		t.Fatal(e)
+		t.Fatal("authorize source suspension", e)
 	}
 	suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: sc.IssuedAt}, CompletedAt: sc.IssuedAt}
 	if _, _, e = s.CompleteSuspend(ctx, cert, suspended); e != nil {
-		t.Fatal(e)
+		t.Fatal("complete source suspension", e)
 	}
 	cp, _, e = s.Resume(ctx, "operator", execProject, c.MachineID, "resume")
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("admit original resume attempt", e)
 	}
 	c = *cp.ResumeCommand
 	cp = disposalRetireAttempt(t, s, db, ctx, cert, c, "retire")
@@ -113,13 +130,13 @@ func transitionPreparationFixture(t *testing.T) (*Store, *sql.DB, context.Contex
 	arts, _ := json.Marshal(target.Qualification.Artifacts)
 	targetPolicy := strings.Repeat("9", 32)
 	if _, e = db.ExecContext(ctx, `INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,'admin',$1,'lab',$2,$3)`, targetPolicy, string(arts), transitionTestHash(target.Qualification.Artifacts)); e != nil {
-		t.Fatal(e)
+		t.Fatal("approve target artifacts", e)
 	}
 	if _, e = db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) SELECT repeat('b',32),node_id,repeat('b',32),2,$1,repeat('e',64),jsonb_set(receipt,'{host_generation}',$2::jsonb),clock_timestamp(),clock_timestamp()+interval '15 minutes' FROM node_qualifications WHERE id=repeat('a',32)`, ev.TargetNodeGenerationSHA256, string(targetRaw)); e != nil {
-		t.Fatal(e)
+		t.Fatal("record target qualification", e)
 	}
 	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1,qualification_id=repeat('b',32),qualification_epoch=2,qualification_valid_until=clock_timestamp()+interval '15 minutes' WHERE id='node-a'`, ev.TargetNodeGenerationSHA256); e != nil {
-		t.Fatal(e)
+		t.Fatal("activate target qualification", e)
 	}
 	return s, db, ctx, cert, c, p, ev, targetPolicy
 }
