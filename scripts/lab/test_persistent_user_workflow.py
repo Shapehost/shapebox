@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -87,6 +88,27 @@ class Fixture(unittest.TestCase):
     def test_process_output_limit_is_enforced(self):
         with self.assertRaises(RuntimeError):
             f.process([os.sys.executable, '-c', 'import sys; sys.stdout.write("x" * (2*1024*1024+1))'], None, 5)
+
+    def test_live_output_quota_kills_owned_process_group_without_spooling(self):
+        for stream in ('stdout', 'stderr'):
+            pidfile = self.root / ('child-' + stream)
+            code = ('import subprocess,os,sys; '
+                    'p=subprocess.Popen([sys.executable,"-c","import time; time.sleep(60)"]); '
+                    'open(sys.argv[1],"w").write(str(p.pid)); '
+                    'b=b"x"*65536; '
+                    'exec("while True: os.write("+sys.argv[2]+",b)")')
+            started=time.monotonic()
+            with self.subTest(stream=stream), self.assertRaises(RuntimeError):
+                f.process([os.sys.executable,'-c',code,str(pidfile),'1' if stream=='stdout' else '2'], None, 20)
+            self.assertLess(time.monotonic()-started,5)
+            pid=int(pidfile.read_text())
+            # A killed orphan may briefly remain a zombie until init reaps it.
+            end=time.monotonic()+2
+            while time.monotonic()<end:
+                result=subprocess.run(['ps','-o','stat=','-p',str(pid)],capture_output=True,text=True)
+                if result.returncode or not result.stdout.strip() or result.stdout.strip().startswith('Z'): break
+                time.sleep(.05)
+            else: self.fail('owned child process survived output-quota termination')
 
     def test_actual_style_transfer_records(self):
         for action, kind, phase in [('file-upload','put','committed'),('file-download','get','released')]:

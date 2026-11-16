@@ -13,9 +13,9 @@ from pathlib import Path
 import re
 import secrets
 import signal
+import selectors
 import stat
 import subprocess
-import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -100,20 +100,46 @@ def save(path, value):
 
 
 def process(argv, payload, timeout):
-    # Child output stays private, never goes into the report or terminal.
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        child = subprocess.Popen(argv, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+    require(payload is None or len(payload) <= 32768, 'Command input exceeds bound')
+    child = subprocess.Popen(argv, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    buffers = {'out': bytearray(), 'err': bytearray()}
+    limits = {'out': 2 * 1024 * 1024, 'err': 8192}
+    end = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        for pipe, name in ((child.stdout, 'out'), (child.stderr, 'err')):
+            os.set_blocking(pipe.fileno(), False); selector.register(pipe, selectors.EVENT_READ, name)
+        pending = memoryview(payload or b'')
+        if child.stdin is not None:
+            if pending:
+                os.set_blocking(child.stdin.fileno(), False); selector.register(child.stdin, selectors.EVENT_WRITE, 'in')
+            else: child.stdin.close()
         try:
-            child.communicate(payload, timeout=timeout)
+            while selector.get_map():
+                remaining = end - time.monotonic()
+                if remaining <= 0: raise subprocess.TimeoutExpired(argv[0], timeout)
+                for key, _ in selector.select(min(remaining, .1)):
+                    if key.data == 'in':
+                        try: pending = pending[os.write(key.fd, pending):]
+                        except BrokenPipeError: pending = memoryview(b'')
+                        if not pending: selector.unregister(key.fileobj); key.fileobj.close()
+                        continue
+                    chunk = os.read(key.fd, min(65536, limits[key.data] - len(buffers[key.data]) + 1))
+                    if not chunk:
+                        selector.unregister(key.fileobj); key.fileobj.close(); continue
+                    require(len(buffers[key.data]) + len(chunk) <= limits[key.data], 'Command output exceeds bound')
+                    buffers[key.data].extend(chunk)
+            child.wait(timeout=max(.001, end - time.monotonic()))
+            return child.returncode, bytes(buffers['out']), bytes(buffers['err'])
         except BaseException:
-            # Only this newly created process group, never a discovered PID/name.
+            # Only this newly created group. No unbounded file spools or drains.
             try: os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError: pass
             child.wait(timeout=5)
             raise
-        require(out.tell() <= 2 * 1024 * 1024 and err.tell() <= 8192, 'Command output exceeds bound')
-        out.seek(0); err.seek(0)
-        return child.returncode, out.read(), err.read()
+        finally:
+            for pipe in (child.stdin, child.stdout, child.stderr):
+                if pipe is not None: pipe.close()
 
 
 def decode_cli(action, raw, args):
