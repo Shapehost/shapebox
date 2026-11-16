@@ -29,10 +29,11 @@ const manifestFileName = "manifest.json"
 
 type Sources struct{ Root, Data, Memory, State io.Reader }
 type Store struct {
-	fd      int
-	gate    chan struct{}
-	closeMu sync.Mutex
-	closed  bool
+	rootPath string
+	fd       int
+	gate     chan struct{}
+	closeMu  sync.Mutex
+	closed   bool
 }
 
 func Open(root string) (*Store, error) {
@@ -65,7 +66,7 @@ func Open(root string) (*Store, error) {
 		unix.Close(fd)
 		return nil, e
 	}
-	return &Store{fd: fd, gate: make(chan struct{}, 1)}, nil
+	return &Store{rootPath: root, fd: fd, gate: make(chan struct{}, 1)}, nil
 }
 func (s *Store) Close() error {
 	s.gate <- struct{}{}

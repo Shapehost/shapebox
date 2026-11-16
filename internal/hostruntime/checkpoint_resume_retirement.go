@@ -58,17 +58,18 @@ func (q CheckpointResumeRetirementPreparationRequest) SHA256() string {
 }
 
 type CheckpointResumeRetirementPreparation struct {
-	Version         int       `json:"version"`
-	CommandSHA256   string    `json:"command_sha256"`
-	RequestSHA256   string    `json:"request_sha256"`
-	SessionID       string    `json:"session_id"`
-	InventorySHA256 string    `json:"inventory_sha256"`
-	PreparedAt      time.Time `json:"prepared_at"`
-	ExpiresAt       time.Time `json:"expires_at"`
+	ExistingResultSHA256 string    `json:"existing_result_sha256,omitempty"`
+	Version              int       `json:"version"`
+	CommandSHA256        string    `json:"command_sha256"`
+	RequestSHA256        string    `json:"request_sha256"`
+	SessionID            string    `json:"session_id"`
+	InventorySHA256      string    `json:"inventory_sha256"`
+	PreparedAt           time.Time `json:"prepared_at"`
+	ExpiresAt            time.Time `json:"expires_at"`
 }
 
 func (p CheckpointResumeRetirementPreparation) ValidFor(c CheckpointResumeRetirementCommand) bool {
-	return p.Version == 1 && c.Valid() && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
+	return (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && p.Version == 1 && c.Valid() && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
 }
 
 type CheckpointResumeRetirementExecution struct {

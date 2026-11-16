@@ -161,3 +161,9 @@ func (o Ownership) WithUnlaunchedRetirement(m Manifest, receipt UnlaunchedResume
 	}
 	return o, nil
 }
+
+func sameOwnership(a, b Ownership) bool {
+	x, e := json.Marshal(a)
+	y, f := json.Marshal(b)
+	return e == nil && f == nil && string(x) == string(y)
+}
