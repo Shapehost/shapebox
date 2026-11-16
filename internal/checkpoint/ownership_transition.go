@@ -96,6 +96,7 @@ type TransitionOwnership struct {
 	Resume               ResumeIdentity                      `json:"resume"`
 	Runtime              *RuntimeIdentity                    `json:"runtime,omitempty"`
 	ResumeExit           *ExitProof                          `json:"resume_exit,omitempty"`
+	AmbiguousRetirement  *TransitionAmbiguousRetirement      `json:"ambiguous_retirement,omitempty"`
 	UnlaunchedRetirement *TransitionResumeRetirement         `json:"unlaunched_retirement,omitempty"`
 	PriorDisposals       []ResumeRetirementDisposalReference `json:"prior_disposals,omitempty"`
 	TransitionDisposal   *ResumeRetirementDisposalReference  `json:"transition_disposal,omitempty"`
