@@ -1,0 +1,4 @@
+=== RUN   TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution
+    checkpoint_transition_launch_linux_test.go:103: source fence false smoke recovery required
+--- PASS: TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution (0.79s)
+PASS
