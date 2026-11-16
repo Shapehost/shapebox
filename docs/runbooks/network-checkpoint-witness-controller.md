@@ -205,3 +205,64 @@ The launcher is imported on the operator side and embeds guest code. A reviewed
 retry must use the corrected launcher, a fresh exact-source inventory/configuration
 pin and verified delivery; do not edit or relabel the previous immutable bundle.
 No retry or remote changes were performed by this source correction.
+
+## Fresh qualification provenance prerequisite
+
+Fresh checkpoint-network fixtures now enable the helper resource envelope during
+installation independently of `--resource-envelope`. That latter option remains
+the separate mutually exclusive fault/restart qualification mode. The normal
+network run must retain its original node-process replay guarantees; it does not
+borrow an intentional restart or drift mutation from the envelope fixture.
+Preinstalled-runtime verification now expects the actual configured policy.
+
+Build `./scripts/lab/qualification-provenance-observer` for Linux amd64 and deliver
+it as `bin/qualification-provenance-observer` in the new immutable source bundle.
+Add this non-secret pin to the protected network configuration, retaining all
+existing five production binary pins and closed-gate configuration:
+
+```json
+"qualification_observer": {
+  "path": "/opt/agents-cloud-lab/REVIEWED_BUNDLE/bin/qualification-provenance-observer",
+  "binary_sha256": "INDEPENDENTLY_VERIFIED_BINARY_SHA256"
+}
+```
+
+The observer must be exactly in the selected bundle's bin directory. Its binary,
+`qualification_provenance_fixture.py` and observer Go source must be present in the
+verified source inventory. Deliver the full reviewed Python dependency tree,
+including the existing bounded-process utility in `persistent_user_workflow.py`;
+no new unbounded output spool or remote executor is introduced. Missing or foreign
+observer pins refuse during service-split preflight before installation. Historical
+configuration decoding remains supported, but cannot launch this fresh acceptance
+without the new observer pin.
+
+After ordinary node qualification is accepted, and before artifact approval,
+capacity/template mutation or tenant workload creation, the harness writes a
+private expected-evidence file containing node ID, accepted challenge/epoch,
+generation, unchanged receipt and acceptance metadata. The read-only observer
+opens the actual root workspace's
+`qualification-provenance/CHALLENGE.capture.json` with protected ancestor walking,
+no-follow file opens, root0600/single-link checks and a64KiB limit. It rejects
+unknown/duplicate JSON fields and replacement or metadata drift. Both root and
+lane directories must match their recorded device/inode, owner and private mode,
+including a second named-path check.
+
+The observer uses production `QualificationProvenance.Valid()`, `SHA256()` and
+`RootToLaneBindingSHA256()`; Python does not reconstruct their canonical hashes.
+It matches the capture's unchanged receipt and generation against the accepted
+challenge/epoch/receipt hash and bounded acceptance times. The harness also checks
+both resource envelopes against the installed policy, fleet and qualification
+reserve. A missing historical capture fails; no capture is synthesized, normalized
+or backfilled. The observer never changes services, runtime state or CP metadata.
+
+The report retains the full capture, both Go digests and accepted metadata under
+`linux_product_candidate.qualification_provenance`, explicitly `authority:false`.
+This is fresh root observation evidence only. It is not the separately signed
+`QualificationProvenanceAcceptance`, helper acceptance journal, transition
+permission or proof of installed network lifecycle success.
+
+Validation:20 focused Python configuration/launcher/proof checks pass. Three Go
+observer checks cover strict input, protected-file refusal and accepted-binding
+mismatch; existing positive fresh-capture/no-backfill production contract tests
+also pass. Linux amd64 observer cross-build succeeds. These local checks do not
+credit an installed fresh capture or two/100-cycle acceptance.
