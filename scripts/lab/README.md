@@ -58,3 +58,34 @@ These guards authorize only the named isolated lab, not a particular workload or
 retained-state mutation. Existing fixture ownership, absent-installation, capacity,
 source pin and cleanup checks remain required. Source tests and Linux cross-builds
 do not establish any installed02 acceptance result.
+
+### Verified package seeds for pinned Linux candidates
+
+`build-linux-rootfs.sh [--package-cache /absolute/private-cache] STATIC_GUEST_AGENT --network-rebind`
+starts a new candidate; it never resumes or modifies failed candidates. The optional
+cache is a root-owned0700 directory with only `manifest.json` and the declared
+regular, single-link, root-owned0400/0600 `.deb` files. All ancestors must be real
+root-owned directories without group/world write permission. The manifest is:
+
+```json
+{"version":1,"packages":[{"file":"libbpf1_1%3a1.3.0-2build2_amd64.deb","package":"libbpf1","version":"1:1.3.0-2build2","architecture":"amd64","bytes":123,"sha256":"<exact 64 lowercase hex digest>"}]}
+```
+
+The example size/digest are placeholders, not valid inputs. Obtain Package,
+Version and Architecture using `dpkg-deb -f`; do not split filenames to infer
+epochs. Build a separate cache from copies, preserving failed candidates and logs.
+Limits are512 packages,128MiB each,512MiB total and1MiB manifest. Unknown entries,
+symlinks/hardlinks, malformed records and changed contents fail closed.
+
+Staging copies are not trusted installation inputs. Every new candidate still
+runs the unchanged signed APT update against snapshot20261111T000000Z. Before
+seeding APT archives, the verifier checks every file's size/hash and actual deb
+control fields, then requires matching Package/Version/Architecture/SHA256/Size
+from that candidate's fresh APT metadata. Every seed must validate before any is
+published. APT then installs the same requested version pins and performs its own
+archive verification. Missing cache packages remain ordinary authenticated APT
+fetches; the cache does not permit alternate repositories, snapshots or versions.
+
+`package-cache-provenance.json` retains the admitted package records and manifest
+digest; it and the staged manifest are bound into `build-inputs.sha256`. The verifier
+source is also pinned there. Cache validation is not candidate qualification.
