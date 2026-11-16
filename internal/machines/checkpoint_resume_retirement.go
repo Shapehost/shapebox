@@ -198,6 +198,9 @@ func (s *Store) CompleteCheckpointResumeRetirement(ctx context.Context, leaf *x5
 	}
 	var requestRaw, executionRaw []byte
 	if e = tx.QueryRowContext(ctx, `SELECT request,execution FROM checkpoint_resume_retirement_executions WHERE retirement_operation_id=$1 AND execution_sha256=$2`, input.Command.OperationID, (hostruntime.CheckpointResumeRetirementExecution{Command: input.Command, Preparation: input.Preparation}).SHA256()).Scan(&requestRaw, &executionRaw); e != nil {
+		if errors.Is(e, sql.ErrNoRows) {
+			return zero, false, ErrConflict
+		}
 		return zero, false, e
 	}
 	var request hostruntime.CheckpointResumeRetirementPreparationRequest

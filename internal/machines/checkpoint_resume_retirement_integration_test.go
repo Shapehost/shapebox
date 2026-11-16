@@ -79,6 +79,31 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL AND released_at IS NULL AND disk_released_at IS NULL FROM machine_reservations WHERE machine_id=$1`, current.MachineID).Scan(&computeHeld); e != nil || !computeHeld {
 		t.Fatal("storage released or compute retained", e)
 	}
+
+	// A fresh copy must be charged before assigning another incarnation.
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	u, e := usage(ctx, tx, "project_id", execProject)
+	if e != nil {
+		tx.Rollback()
+		t.Fatal(e)
+	}
+	tx.Rollback()
+	var quotaDisk int64
+	if e = db.QueryRowContext(ctx, `SELECT disk_mib FROM project_quotas WHERE project_id=$1`, execProject).Scan(&quotaDisk); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE project_quotas SET disk_mib=$2 WHERE project_id=$1`, execProject, u.DiskMiB); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Resume(ctx, "operator", execProject, current.MachineID, "quota-denied"); !errors.Is(e, ErrQuotaExceeded) {
+		t.Fatal("retry omitted retained-copy quota", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE project_quotas SET disk_mib=$2 WHERE project_id=$1`, execProject, quotaDisk); e != nil {
+		t.Fatal(e)
+	}
 	next, _, e := s.Resume(ctx, "operator", execProject, current.MachineID, "fresh-retry")
 	if e != nil {
 		t.Fatal(e)
