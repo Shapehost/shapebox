@@ -21,6 +21,7 @@
     "protected-package-cache-created.json": "e55e6152bf14c44e78ed4e529766dce92417050731d65b7ce62306520b6c00fc",
     "cache-builder-metadata-failed.json": "987a86381f1f55683ed1fa4f2e0948e9895cf7a17d383d8ddcaa49f837a53d95",
     "snapshot-builder-terminal.json": "da2f663c9a5fda6e840b1102aa4ae132d1bd5431ff2753d07a669c1cad5a79be",
-    "candidate-YtRcg9uJ-verified.json": "b6a8a7d999a6bd6566a7916ed404ea329b088d4b51cc5d1daa4c545980aa9faa"
+    "candidate-YtRcg9uJ-verified.json": "b6a8a7d999a6bd6566a7916ed404ea329b088d4b51cc5d1daa4c545980aa9faa",
+    "harness-storage-preflight-failures.json": "d5980079541db0063c93a741f0c732dc5329b7a2d3439c70eed2d8694b2540a5"
   }
 }

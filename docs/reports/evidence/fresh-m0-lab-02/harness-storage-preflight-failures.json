@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "runtime_bundle_source": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "attempts": [
+    {
+      "qga_pid": 9832,
+      "exitcode": 1,
+      "error": "FileNotFoundError: reports parent absent",
+      "work_id": "service-split-a8ee44f4c4e9",
+      "work_empty": true,
+      "node_helper_units": "not-found",
+      "launcher_pid_absent": true,
+      "witness_sequence": 0,
+      "diagnosis_qga_pid": 9860,
+      "explicit_directory_preparation_qga_pid": 9874,
+      "directory": "/var/lib/agents-cloud/reports"
+    },
+    {
+      "qga_pid": 9886,
+      "exitcode": 1,
+      "report_id": "service-split-25dffb0dbec8",
+      "passed": false,
+      "cleanup_verified": true,
+      "error": "FileNotFoundError: /var/lib/agents-cloud/runs",
+      "microvm_started": false,
+      "witness_sequence": 0,
+      "diagnosis_qga_pid": 9977,
+      "explicit_directory_preparation_qga_pid": 9988,
+      "directory": "/var/lib/agents-cloud/runs"
+    }
+  ],
+  "prepared_directory_uid": 0,
+  "prepared_directory_gid": 0,
+  "prepared_directory_mode": "0700",
+  "prior_attempts_preserved": true,
+  "network_cycle_acceptance": false,
+  "private_evidence": [
+    "fresh-m0-02-33oqxraz/network-launch-failure-paths/output.txt",
+    "fresh-m0-02-33oqxraz/network-second-failure-readonly/output.txt"
+  ]
+}

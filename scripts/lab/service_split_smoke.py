@@ -56,6 +56,21 @@ def require(value, message):
         raise RuntimeError(message)
 
 
+def require_lab_storage(path):
+    """Pre-existing protected harness storage is an explicit lab prerequisite."""
+    path = Path(path)
+    require(path.is_absolute() and '..' not in path.parts, 'Lab storage directory path must be canonical and absolute')
+    try:
+        for parent in (path, *path.parents):
+            metadata = parent.lstat()
+            require(stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == 0 and metadata.st_gid == 0 and
+                    not metadata.st_mode & 0o022, 'Unsafe lab storage directory or ancestor; lab setup must prepare protected storage')
+            if parent == path:
+                require(stat.S_IMODE(metadata.st_mode) == 0o700, 'Lab storage directory must be root:root mode0700')
+    except FileNotFoundError:
+        raise RuntimeError('Lab storage directory prerequisite missing: ' + str(path) + '; lab setup must create root:root mode0700 storage') from None
+
+
 def require_no_persistent_namespaces(path=Path('/run/netns')):
     """An absent namespace directory is empty; unexpected objects fail closed."""
     try:
@@ -481,6 +496,8 @@ def main():
     persistent_helper_config=None
     persistent_helper_original=None
     require_lab()
+    require_lab_storage(REPORTS)
+    require_lab_storage(Path('/var/lib/agents-cloud/runs'))
     if options.managed_checkpoint:
         if options.idle_wake:
             from idle_wake_fixture import preflight_storage
