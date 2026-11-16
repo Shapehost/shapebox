@@ -8,10 +8,14 @@ import (
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"io"
 	"regexp"
+	"unicode/utf8"
 )
 
 const Capability = "android-actions-v2"
 const MaxPackages = 128
+
+// MaxLogBytes keeps worst-case JSON escaping below the existing 16KiB result bound.
+const MaxLogBytes = 1024
 
 var ErrInvalid = errors.New("invalid Android operation")
 var id = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -64,7 +68,7 @@ func (r Request) Valid() bool {
 		return false
 	}
 	switch r.Action {
-	case "list":
+	case "list", "logcat":
 		return r.Upload == nil && r.Package == ""
 	case "launch":
 		return r.Upload == nil && ValidPackage(r.Package)
@@ -76,6 +80,8 @@ func (r Request) Valid() bool {
 }
 
 type Result struct {
+	Log             string   `json:"log,omitempty"`
+	LogTruncated    bool     `json:"log_truncated,omitempty"`
 	Version         int      `json:"version"`
 	OperationID     string   `json:"operation_id"`
 	DeviceID        string   `json:"device_id"`
@@ -91,6 +97,9 @@ func (r Result) ValidFor(q Request, operation string) bool {
 	if !q.Valid() || r.Version != 1 || r.OperationID != operation || !id.MatchString(operation) || r.DeviceID != q.DeviceID || r.Action != q.Action || !r.Binding.Valid() || (q.Binding != nil && *q.Binding != r.Binding) {
 		return false
 	}
+	if (q.Action != "logcat" && (r.Log != "" || r.LogTruncated)) || len(r.Log) > MaxLogBytes || !utf8.ValidString(r.Log) {
+		return false
+	}
 	if len(r.Packages) > MaxPackages {
 		return false
 	}
@@ -100,6 +109,8 @@ func (r Result) ValidFor(q Request, operation string) bool {
 		}
 	}
 	switch q.Action {
+	case "logcat":
+		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "describe":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "list":

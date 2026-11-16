@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
@@ -77,6 +78,11 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return out, nil
 	}
 	switch q.Action {
+	case "logcat":
+		result.Log, result.LogTruncated, err = readAndroidLog(ctx, b.run, binding.ContainerID, checkIncarnation)
+		if err != nil {
+			return result, err
+		}
 	case "describe":
 	case "list":
 		raw, err = android("pm", "list", "packages", "-3")
@@ -245,4 +251,38 @@ func androidContainerEpoch(c androidContainer) (string, error) {
 	raw := c.ID + "\n" + strconv.Itoa(c.State.Pid) + "\n" + c.State.StartedAt
 	h := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(h[:]), nil
+}
+
+// Return a UTF-8 suffix only; never reinterpret invalid bytes or split a rune.
+func boundedAndroidLog(raw []byte) (string, bool, error) {
+	if !utf8.Valid(raw) {
+		return "", false, errAndroid
+	}
+	truncated := len(raw) > androidops.MaxLogBytes
+	if truncated {
+		raw = raw[len(raw)-androidops.MaxLogBytes:]
+		for len(raw) > 0 && !utf8.RuneStart(raw[0]) {
+			raw = raw[1:]
+		}
+	}
+	return string(raw), truncated, nil
+}
+
+func readAndroidLog(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), container string, check func() error) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := check(); err != nil {
+		return "", false, err
+	}
+	raw, err := run(ctx, "/usr/bin/docker", "exec", container, "/system/bin/logcat", "-b", "main", "-d", "-t", "64", "-v", "brief")
+	if err != nil {
+		return "", false, err
+	}
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
+	if err = check(); err != nil {
+		return "", false, err
+	}
+	return boundedAndroidLog(raw)
 }
