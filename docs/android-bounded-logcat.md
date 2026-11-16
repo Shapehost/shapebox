@@ -42,10 +42,50 @@ compile for ARM64, including fixed command/timeout, changed incarnation,
 cancellation, command failure and UTF-8-tail cases. Compilation with integration
 tags succeeded; the `-run '^$'` invocation executed no tests and is not database
 acceptance. The expanded integration test covers logcat viewer, foreign project
-and foreign session denial and awaits coordinator PostgreSQL execution.
+and foreign session denial; subsequent coordinator execution is recorded below.
 
-Actual Linux execution, PostgreSQL authorization execution and a real Android
-logcat/browser result remain open. The prior immutable Android acceptance bundle
+A real Android logcat/browser result remains open. The prior immutable Android acceptance bundle
 is unchanged and does not include this action. A new reviewed source/binary bundle
 is needed before testing it. Uninstall, text input, orientation, Android fork and
 full managed checkpoint acceptance remain separate requirements.
+
+
+## Coordinator Linux and PostgreSQL validation
+
+At reviewed source `782ebff` (executable code `d4830d9`), the coordinator reported
+both selected tests passing on native Linux ARM64 in an isolated diagnostic
+container with networking disabled, a read-only root and scoped tmpfs:
+
+```sh
+/tests/androidops.test -test.run '^TestLogcatTypedBoundsAndIdentity$' -test.v
+/tests/guestprotocol.test -test.run '^TestAndroidLogFixedCommandBoundsAndRestart$' -test.v
+```
+
+The exact binary pins in
+`/Users/cristian/.local/share/agents-cloud-android-logcat-tests` were:
+
+- `androidops.test`: `0a7b7997f1dee634cb35901cf4c47512457a5d21adf93b4ae09fb4ff77ce2c29`.
+- `guestprotocol.test`: `946139c14007f2dd5cd1a1a03de8ba7e1211f723638aface194128001ff123f5`.
+
+The coordinator reported both containers completed and were removed by `--rm`.
+These are historical coordinator-observed results; no separate saved Linux log
+was available to the documentation agent. They do not establish Android hardware
+or device-command execution.
+
+The coordinator then ran the actual isolated PostgreSQL selection:
+
+```sh
+go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer|TestAndroidQueueSessionBindingAndLateRevocation'
+```
+
+Both top-level tests passed, with no skips; package time was 3.779 seconds.
+The documentation agent read the retained log at
+`/Users/cristian/.local/share/agents-cloud-android-logcat-tests/pg-review.log`
+and verified its SHA-256: `93354e58264c4d7a22321bcf0c7d023c8a8ff8f4ff68c0ad86b94e6bb6db211c`.
+The authority test exercised foreign project, viewer and foreign session denial;
+the queue test exercised session binding and late revocation. This supersedes
+the earlier compile-only status without crediting that zero-test invocation.
+
+No new runtime mutation or source change accompanied this evidence update.
+Real managed Android log output and browser acceptance, and the remaining M6
+product requirements, remain open.
