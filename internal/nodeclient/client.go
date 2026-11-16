@@ -154,9 +154,20 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
-func Open(c Config) (*Client, error) {
+func Open(c Config) (*Client, error) { return openClient(c, false) }
+
+// OpenHistoricalRecovery never generates a new identity or redeems a ticket.
+// The installed identity and all ordinary configuration remain unchanged.
+func OpenHistoricalRecovery(c Config) (*Client, error) { return openClient(c, true) }
+
+func openClient(c Config, existingOnly bool) (*Client, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
+	}
+	if existingOnly {
+		if _, err := os.Lstat(c.StateDirectory); err != nil {
+			return nil, errors.New("existing node state directory required")
+		}
 	}
 	if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
 		return nil, err
@@ -206,6 +217,9 @@ func Open(c Config) (*Client, error) {
 	nodeHash := sha256.Sum256(client.nodeCA)
 	data, err := config.ReadSecret(filepath.Join(c.StateDirectory, "identity.json"))
 	if errors.Is(err, os.ErrNotExist) {
+		if existingOnly {
+			return nil, errors.New("installed identity required for historical recovery")
+		}
 		key, csr, e := nodepki.GenerateKeyCSR()
 		if e != nil {
 			return nil, e
@@ -257,6 +271,14 @@ func Open(c Config) (*Client, error) {
 	}
 	if err = client.validatePending(); err != nil {
 		return nil, err
+	}
+	if existingOnly {
+		if len(client.state.NodeID) != 32 || len(client.state.CertificatePEM) == 0 {
+			return nil, errors.New("installed certificate required for historical recovery")
+		}
+		if err = client.validateIssued(issuedIdentity{NodeID: client.state.NodeID, CertificatePEM: string(client.state.CertificatePEM), CAPEM: string(client.nodeCA)}, client.state.KeyPEM); err != nil {
+			return nil, err
+		}
 	}
 	success = true
 	return client, nil

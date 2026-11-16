@@ -367,6 +367,9 @@ func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
 }
 
 func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkpointState, error) {
+	return c.readCheckpointInventoryMode(pruneCompleted, true)
+}
+func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool) (map[string]checkpointState, error) {
 	out := map[string]checkpointState{}
 	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
 	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
@@ -394,6 +397,9 @@ func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkp
 			return nil, e
 		}
 		if strings.HasPrefix(entry.Name(), ".pending-") {
+			if !removePending {
+				return nil, errors.New("incomplete checkpoint journal requires explicit reconciliation")
+			}
 			if e = os.Remove(path); e != nil {
 				return nil, e
 			}
