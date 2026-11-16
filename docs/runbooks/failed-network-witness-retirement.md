@@ -596,3 +596,60 @@ from the bounded `/proc/net/unix` table, rejects unknown/replaced special entrie
 and requires the complete six-entry set unchanged before/after. The15 regular
 files retain their original exact hash/inode baseline. Nine controlled local
 tests pass; actual corrected inspection/apply remain separate runtime gates.
+
+### Read-only verification after interrupted final checks
+
+The actual apply preserved all four trees/unit files, created both masks and ran
+daemon-reload, then failed its final systemd check: systemd reported the exact
+unit-file path as `FragmentPath` while both state fields were `masked`. This is
+not permission to retry apply. The original seven-step journal remains failed
+and must not be rewritten or supplied a fabricated terminal step.
+
+The focused correction accepts either `/dev/null` or the exact owned unit-file
+path as the fragment only when `lstat` proves that exact unit path is a symlink
+whose target is exactly `/dev/null`. Other fragments, regular files and other
+symlink targets refuse. Existing inactivePID0/drop-in/trigger/alias checks remain.
+
+Use the separate read-only command with the **original** reviewed manifest and
+digest, after deploying/reviewing the corrected source:
+
+```sh
+python3 quarantine_retained13345.py verify --manifest ORIGINAL_PRIVATE_MANIFEST \
+  --expected-manifest-sha256 ORIGINAL_REVIEWED_MANIFEST_SHA256
+```
+
+`verify` opens the existing transition lock read-only/shared (never creates it),
+requires the exact interrupted seven-step journal and matching manifest, and
+checks masks, configuration-path absence, private archive identity/content/set,
+source15-file and six-special-object preservation, retained retirement record,
+database dump, original boot and process/resource absence. It compares the entire
+journal's identities and hashes before/after. It never calls apply, appends an
+event, reloads systemd, renames anything or changes a mask. The returned scope is
+`retained13345_quarantine_postconditions_only`, with `original_apply_completed:false`
+and `journal_unchanged:true`. Root may preserve that separate observed outcome;
+it does not retroactively turn the failed apply into success.
+
+Eleven controlled local tests pass, including the actual systemd fragment shape,
+wrong mask targets, unchanged interrupted-journal verification, no additional
+service commands and corrupted-step refusal. No corrected live verification
+result is claimed by this source change.
+
+
+Installed postcondition verification subsequently passed at reviewed source
+`f7086116d8755a3a9cdbbe34227355765fc4c368`, executor SHA256
+`84c53b9831252655f9826f3a098f8c7fce82aacffa876fb654f8a463540d79ef`.
+QGA73906 exited0, verified the original manifest
+`564eb8907e6e8f10732b6d773baa3cb404eeeea8f89909a49aa9d3bf498da583`,
+unchanged seven-step journal, source files/specials/archives, masked services and
+unbound installation on the original boot. The result explicitly retains
+`original_apply_completed:false`: the earlier apply failure was not rewritten.
+A separate CP comparison passed unchanged holds/generation against the
+coordinator-verified baseline SHA256
+`3f40ebabb02f7139b1a76ebeb5b41d8b022b6e26b70c7d7f16805041b52cf71b`,
+and the original failed report is unchanged. [Curated receipt and boundaries](../reports/evidence/retained-13345-retirement/quarantine-postconditions.json)
+records these separate proof layers. Subsequent parent comparison found identical running services and original VM UUID,
+and unchanged non-render container rows. Render containers were replaced/scaled
+from workers1–5 plus RTMP to workers1–20 plus RTMP; the cause is not established.
+Our quarantine actions used QGA only and performed no parent mutation. Firewall
+was not compared. This does not establish all applications unchanged, witness
+archival, checkpoint resume or any new network cycle.

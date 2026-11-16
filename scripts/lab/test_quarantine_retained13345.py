@@ -122,6 +122,33 @@ class QuarantineTests(unittest.TestCase):
         for bad in (b'not a proc table',b'Num header\nshort',b'x'*(1+(1<<20))):
             with self.assertRaises(RuntimeError):q.unix_bindings(bad)
 
+    def test_actual_mask_fragment_shape_requires_exact_symlink(self):
+        with tempfile.TemporaryDirectory() as d:
+            host=q.Host(Path(d));unitdir=host.path('/etc/systemd/system');unitdir.mkdir(parents=True)
+            for unit in q.UNITS:(unitdir/unit).symlink_to('/dev/null')
+            def response(*args):
+                name=args[2];recovery=name in q.RECOVERY
+                v=dict(Id=name,MainPID='0',ControlGroup='',TriggeredBy='',LoadState='not-found' if recovery else 'masked',ActiveState='inactive',FragmentPath='' if recovery else '/etc/systemd/system/'+name,DropInPaths='',UnitFileState='' if recovery else 'masked')
+                return '\n'.join(k+'='+value for k,value in v.items())
+            with patch.object(host,'command',side_effect=response):
+                host.units(masked=True)
+                p=unitdir/q.UNITS[0];p.unlink();p.write_text('not a mask')
+                with self.assertRaises(RuntimeError):host.units(masked=True)
+                p.unlink();p.symlink_to('/wrong')
+                with self.assertRaises(RuntimeError):host.units(masked=True)
+
+    def test_readonly_verify_preserves_interrupted_journal_and_never_applies(self):
+        with tempfile.TemporaryDirectory() as d:
+            host=self.fixture(Path(d));plan=host.snapshot();host.failed=True
+            with self.assertRaises(RuntimeError):host.apply(plan)
+            host.failed=False;before=host.tree(host.path(q.JOURNAL));calls=list(host.calls)
+            result=host.verify(plan)
+            self.assertTrue(result['verified']);self.assertFalse(result['original_apply_completed']);self.assertEqual(host.calls,calls)
+            self.assertEqual(host.tree(host.path(q.JOURNAL)),before)
+            record=host.path(q.JOURNAL)/'step-06.json';record.write_text('{}')
+            with self.assertRaises(RuntimeError):host.verify(plan)
+            self.assertEqual(host.calls,calls)
+
     def test_file_reader_rejects_links_multilinks_and_bounds(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'file';p.write_bytes(b'abc');self.assertEqual(q.file_hash(p,3),q.sha(b'abc'))
