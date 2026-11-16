@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in native development Compose acceptance; never adopts a deployment.
 
-Uses local, explicitly selected images and a new random project. Failures retain
-the project and private evidence. Successful runs stop containers and retain
+Uses local, explicitly selected images and a new random project. Failures preserve
+private evidence and attempt no automatic cleanup. Successful runs stop containers and retain
 volumes unless --destroy-on-success explicitly requests owned-volume removal.
 No browser, KVM, upgrade, production-trust or clean-host qualification is implied.
 """
@@ -284,7 +284,7 @@ def main():
     try:
         run.run()
     except Exception:
-        print("Compose acceptance failed; inspect the private result.json and retained project.")
+        print("Compose acceptance failed; inspect private result.json and any remaining project resources.")
         return 1
     print(json.dumps(run.report, indent=2))
     return 0
