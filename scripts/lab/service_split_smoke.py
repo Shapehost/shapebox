@@ -496,6 +496,7 @@ def main():
     persistent_helper_config=None
     persistent_helper_original=None
     require_lab()
+    require_lab_storage(Path('/var/lib/agents-cloud'))
     require_lab_storage(REPORTS)
     require_lab_storage(Path('/var/lib/agents-cloud/runs'))
     if options.managed_checkpoint:

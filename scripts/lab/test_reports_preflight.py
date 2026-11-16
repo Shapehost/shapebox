@@ -32,6 +32,12 @@ class ReportsPreflightTests(unittest.TestCase):
         with patch.object(Path,'lstat',lambda path:self.root_stat(path)),self.assertRaisesRegex(RuntimeError,'mode0700'):
             require_lab_storage(self.path)
 
+    def test_data_root_mode0755_refused(self):
+        data=self.path.parent/'data';data.mkdir(mode=0o755)
+        with patch.object(Path,'lstat',lambda path:self.root_stat(path)),self.assertRaisesRegex(RuntimeError,'mode0700'):
+            require_lab_storage(data)
+        self.assertEqual(data.stat().st_mode & 0o777,0o755)
+
     def test_file_and_symlink_refused(self):
         self.path.touch()
         with patch.object(Path,'lstat',lambda path:self.root_stat(path)),self.assertRaisesRegex(RuntimeError,'Unsafe lab storage'):
