@@ -87,7 +87,7 @@ func TestResumeRetirementLostCompletionDoesNotRepeatHelperMutation(t *testing.T)
 	now := time.Now().UTC()
 	request := hostruntime.CheckpointResumeRetirementPreparationRequest{Version: 1, Command: q, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
 	prep := hostruntime.CheckpointResumeRetirementPreparation{Version: 1, CommandSHA256: q.SHA256(), RequestSHA256: request.SHA256(), SessionID: strings.Repeat("b", 32), InventorySHA256: strings.Repeat("a", 64), PreparedAt: now, ExpiresAt: request.ExpiresAt}
-	result := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q, FenceSHA256: q.FenceSHA256(), Preparation: prep, QuarantineSHA256: strings.Repeat("c", 64), RetainedDiskMiB: 4096, CompletedAt: now}
+	result := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q, FenceSHA256: q.FenceSHA256(), Preparation: prep, QuarantineSHA256: strings.Repeat("c", 64), RetainedDiskMiB: 64, CompletedAt: now}
 	if !result.ValidFor(q) {
 		t.Fatal("invalid receipt fixture")
 	}
