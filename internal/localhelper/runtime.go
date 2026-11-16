@@ -38,9 +38,14 @@ type profiledRuntime interface {
 }
 
 type runtimeHandler struct {
-	manager    persistentRuntime
-	trust      RuntimeTrust
-	generation generationOperation
+	historicalGeneration string
+	manager              persistentRuntime
+	trust                RuntimeTrust
+	generation           generationOperation
+}
+
+func (h *runtimeHandler) historicalGenerationAllowed(generation string) bool {
+	return h.historicalGeneration == "" || h.historicalGeneration == generation
 }
 
 func loadRuntimeTrust(path string) (RuntimeTrust, error) {

@@ -46,7 +46,7 @@ func run(args []string) error {
 		return serviceinstall.PrepareIPv4Forwarding(ctx, args[2])
 	}
 
-	if len(args) > 0 && (args[0] == "helper" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
+	if len(args) > 0 && (args[0] == "helper" || args[0] == "helper-recovery" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
 		return helperCommand(args, os.Stdout)
 	}
 	if len(args) == 0 || (args[0] != "enroll" && args[0] != "heartbeat" && args[0] != "run" && args[0] != "rotate" && args[0] != "qualification-recover" && args[0] != "receive-command" && args[0] != "runtime-start" && args[0] != "runtime-inspect" && args[0] != "runtime-stop" && args[0] != "runtime-reconcile" && args[0] != "runtime-delete" && args[0] != "lifecycle-reconcile") {

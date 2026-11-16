@@ -1,0 +1,19 @@
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/valid
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/absent_fleet
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/absent_binding
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_profile
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_workspace_inode
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_fleet_inode
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_generation_shape
+=== RUN   TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/foreign_entry
+--- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/valid (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/absent_fleet (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/absent_binding (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_profile (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_workspace_inode (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_fleet_inode (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/wrong_generation_shape (0.00s)
+    --- PASS: TestRetainedRecoveryFleetNeverBootstrapsOrRebinds/foreign_entry (0.00s)
+PASS

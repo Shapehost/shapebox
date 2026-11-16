@@ -35,6 +35,9 @@ func (l credentialListener) Accept() (net.Conn, error) {
 
 // Serve exposes bounded operations from a fixed, trusted configuration.
 func Serve(ctx context.Context, c Config) (resultErr error) {
+	if c.HistoricalRecovery != nil {
+		return errors.New("historical recovery configuration requires helper-recovery command")
+	}
 	if os.Geteuid() != 0 {
 		return errors.New("local helper must run as root")
 	}
@@ -200,6 +203,10 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		admission.Unlock()
 		defer handlers.Done()
 		w.Header().Set("Cache-Control", "no-store")
+		if c.HistoricalRecovery != nil && !historicalHelperRoute(r) {
+			http.Error(w, "route unavailable in historical helper recovery", http.StatusForbidden)
+			return
+		}
 		if r.URL.Path == generationMetricsPath {
 			serveGenerationMetrics(w, r, metrics)
 			return
@@ -341,7 +348,7 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 		json.NewEncoder(w).Encode(ProbeResponse{Version: ProtocolVersion, Scope: ProbeScope, Ready: false, Snapshot: snapshot})
 	})
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 130 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return serveCtx }}
-	if len(runtimes) > 0 && runtimes[0] != nil {
+	if c.HistoricalRecovery == nil && len(runtimes) > 0 && runtimes[0] != nil {
 		if recovery, ok := runtimes[0].manager.(operatorRecoveryRuntime); ok {
 			stopRecovery, e := startOperatorRecovery(serveCtx, c, recovery, func() (func(), bool) {
 				admission.Lock()

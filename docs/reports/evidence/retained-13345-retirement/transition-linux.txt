@@ -1,0 +1,77 @@
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/running-exit
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/unobserved-exit
+=== RUN   TestTransitionLifecycleTerminalPathsAndImmutableHistory/never-launched
+--- PASS: TestTransitionLifecycleTerminalPathsAndImmutableHistory (2.08s)
+    --- PASS: TestTransitionLifecycleTerminalPathsAndImmutableHistory/running-exit (0.74s)
+    --- PASS: TestTransitionLifecycleTerminalPathsAndImmutableHistory/unobserved-exit (0.63s)
+    --- PASS: TestTransitionLifecycleTerminalPathsAndImmutableHistory/never-launched (0.71s)
+=== RUN   TestTransitionLifecycleMonotonicIdentityRefusals
+--- PASS: TestTransitionLifecycleMonotonicIdentityRefusals (0.93s)
+=== RUN   TestTransitionCollectionProcessCrashReplay
+=== RUN   TestTransitionCollectionProcessCrashReplay/intent-durable
+=== RUN   TestTransitionCollectionProcessCrashReplay/after-unlink-memory.bin
+=== RUN   TestTransitionCollectionProcessCrashReplay/before-rmdir
+=== RUN   TestTransitionCollectionProcessCrashReplay/directory-absent
+--- PASS: TestTransitionCollectionProcessCrashReplay (2.35s)
+    --- PASS: TestTransitionCollectionProcessCrashReplay/intent-durable (0.58s)
+    --- PASS: TestTransitionCollectionProcessCrashReplay/after-unlink-memory.bin (0.60s)
+    --- PASS: TestTransitionCollectionProcessCrashReplay/before-rmdir (0.59s)
+    --- PASS: TestTransitionCollectionProcessCrashReplay/directory-absent (0.58s)
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/file
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/directory
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/unknown
+=== RUN   TestTransitionCollectionSubstitutionAndCancellation/canceled
+--- PASS: TestTransitionCollectionSubstitutionAndCancellation (2.35s)
+    --- PASS: TestTransitionCollectionSubstitutionAndCancellation/file (0.59s)
+    --- PASS: TestTransitionCollectionSubstitutionAndCancellation/directory (0.58s)
+    --- PASS: TestTransitionCollectionSubstitutionAndCancellation/unknown (0.58s)
+    --- PASS: TestTransitionCollectionSubstitutionAndCancellation/canceled (0.60s)
+=== RUN   TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness
+--- PASS: TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness (0.34s)
+=== RUN   TestTransitionClaimDurableFenceReplayAndLegacyRefusal
+--- PASS: TestTransitionClaimDurableFenceReplayAndLegacyRefusal (0.68s)
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/epoch
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/predecessor
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/policy
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/evidence
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/proofversion
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/revision
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/target
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/operation
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/assignment
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/skip
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/bound
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/priorhash
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/manifest
+=== RUN   TestTransitionClaimInvalidBindingsPreserveV2/source
+--- PASS: TestTransitionClaimInvalidBindingsPreserveV2 (4.60s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/epoch (0.31s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/predecessor (0.32s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/policy (0.34s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/evidence (0.34s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/proofversion (0.33s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/revision (0.34s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/target (0.33s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/operation (0.34s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/assignment (0.34s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/skip (0.33s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/bound (0.32s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/priorhash (0.31s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/manifest (0.32s)
+    --- PASS: TestTransitionClaimInvalidBindingsPreserveV2/source (0.32s)
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/before_rename
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_rename
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_directory_sync
+=== RUN   TestTransitionClaimAtomicBoundariesAndConcurrentClaims/concurrent
+--- PASS: TestTransitionClaimAtomicBoundariesAndConcurrentClaims (1.53s)
+    --- PASS: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/before_rename (0.39s)
+    --- PASS: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_rename (0.39s)
+    --- PASS: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/after_directory_sync (0.38s)
+    --- PASS: TestTransitionClaimAtomicBoundariesAndConcurrentClaims/concurrent (0.37s)
+=== RUN   TestTransitionClaimCompetingIdentityAndStrictRead
+--- PASS: TestTransitionClaimCompetingIdentityAndStrictRead (0.43s)
+PASS

@@ -1,0 +1,20 @@
+MainPID=0
+Result=success
+Id=ac13345-retirement-cp-520f80a573.service
+ActiveState=inactive
+
+MainPID=0
+Result=success
+Id=ac13345-recovery-helper-993ae7a04f.service
+ActiveState=inactive
+
+MainPID=0
+Result=success
+Id=agents-cloud-node.service
+ActiveState=inactive
+
+MainPID=0
+Result=success
+Id=agents-cloud-helper.service
+ActiveState=inactive
+original_failed_report_unchanged True
