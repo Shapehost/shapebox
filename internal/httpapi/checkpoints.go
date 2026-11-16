@@ -105,6 +105,8 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
+	case transitionAcceptPath:
+		return true
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
 		return true
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete":
@@ -123,6 +125,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	if h.machines == nil {
 		failure(w, 404, "not_found")
+		return true
+	}
+	if h.checkpointTransitionAccept(w, r) {
 		return true
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/resume-disposal-") {
