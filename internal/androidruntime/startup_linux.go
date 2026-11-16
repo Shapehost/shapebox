@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	"github.com/ccycv/agents-cloud/internal/androidtext"
 	"golang.org/x/sys/unix"
 	"io"
@@ -234,5 +235,8 @@ func setupTextHelper(ctx context.Context, r localRunner) error {
 		case <-time.After(time.Second):
 		}
 	}
-	return androidtext.Setup(ctx, run, id)
+	if err = androidtext.Setup(ctx, run, id); err != nil {
+		return err
+	}
+	return androidorientation.Configure(ctx, run, id, "portrait")
 }

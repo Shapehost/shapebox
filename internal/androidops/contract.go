@@ -66,7 +66,7 @@ func ValidPackage(p string) bool  { return len(p) <= 255 && pkg.MatchString(p) }
 func TenantPackage(p string) bool { return ValidPackage(p) && p != androidtext.Package }
 func ValidText(s string) bool     { return androidtext.ValidText(s) }
 func (r Request) Valid() bool {
-	if r.Action != "orientation" && (r.Orientation != "" || r.DisplayEpoch != "") {
+	if (r.Action != "orientation" && r.Orientation != "") || (r.Action != "orientation" && r.Action != "text" && r.DisplayEpoch != "") {
 		return false
 	}
 	if r.Action != "text" && r.Text != "" {
@@ -86,7 +86,7 @@ func (r Request) Valid() bool {
 		w, _ := androidorientation.Dimensions(r.Orientation)
 		return w != 0 && androidorientation.ValidEpoch(r.DisplayEpoch) && r.Upload == nil && r.Package == ""
 	case "text":
-		return r.Upload == nil && r.Package == "" && ValidText(r.Text)
+		return r.Upload == nil && r.Package == "" && ValidText(r.Text) && androidorientation.ValidEpoch(r.DisplayEpoch)
 	case "list", "logcat":
 		return r.Upload == nil && r.Package == ""
 	case "launch", "uninstall":

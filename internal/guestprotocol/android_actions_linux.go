@@ -81,7 +81,15 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 	}
 	switch q.Action {
 	case "text":
-		if err = androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation); err != nil {
+		store := androidorientation.System()
+		owner := orientationOwner(binding.GuestBootID, binding.ContainerEpoch)
+		state, e := store.Init(ctx, owner, ready.Width, ready.Height)
+		if e != nil || state.Epoch != q.DisplayEpoch {
+			return result, errAndroid
+		}
+		if err = store.Lease(ctx, owner, state, func() error {
+			return androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation)
+		}); err != nil {
 			return result, err
 		}
 	case "logcat":

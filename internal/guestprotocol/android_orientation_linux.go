@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	"image/png"
 	"time"
 )
@@ -16,22 +17,24 @@ func orientationOwner(boot, incarnation string) string {
 	return hex.EncodeToString(sum[:])
 }
 func (b *linuxAndroidBackend) rotateDisplay(ctx context.Context, container, orientation string, width, height int, check func() error) error {
+	w, h := androidorientation.Dimensions(orientation)
+	if w == 0 || width != w || height != h {
+		return errAndroid
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	rotation := "0"
-	if orientation == "landscape" {
-		rotation = "1"
+	fenced := func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if check() != nil {
+			return nil, errAndroid
+		}
+		raw, e := b.run(ctx, binary, args...)
+		if e != nil || check() != nil {
+			return nil, errAndroid
+		}
+		return raw, nil
 	}
-	for _, args := range [][]string{{"/system/bin/wm", "set-ignore-orientation-request", "true"}, {"/system/bin/wm", "user-rotation", "lock", rotation}} {
-		if check() != nil {
-			return errAndroid
-		}
-		if _, e := b.run(ctx, "/usr/bin/docker", append([]string{"exec", "--user", "0", container}, args...)...); e != nil {
-			return errAndroid
-		}
-		if check() != nil {
-			return errAndroid
-		}
+	if androidorientation.Configure(ctx, fenced, container, orientation) != nil {
+		return errAndroid
 	}
 	for {
 		if b.screen == nil {

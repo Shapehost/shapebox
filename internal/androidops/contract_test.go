@@ -2,6 +2,7 @@ package androidops
 
 import (
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"strings"
 	"testing"
@@ -177,7 +178,7 @@ func TestUninstallPackageIdentity(t *testing.T) {
 
 func TestTextLiteralBoundsAndExclusivePayload(t *testing.T) {
 	b := binding()
-	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "text", Binding: &b, Text: " hello ; $(id) "}
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "text", Binding: &b, DisplayEpoch: strings.Repeat("e", 32), Text: " hello ; $(id) "}
 	if !q.Valid() {
 		t.Fatal("literal punctuation rejected")
 	}
@@ -213,5 +214,38 @@ func TestManagedTextPackageCannotBeTenantTarget(t *testing.T) {
 		if q.Valid() {
 			t.Fatal("managed helper targeted", action)
 		}
+	}
+}
+
+func TestOrientationRequiresCurrentDisplayEpochAndBoundResult(t *testing.T) {
+	b := binding()
+	q := Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "orientation", Binding: &b, DisplayEpoch: strings.Repeat("e", 32), Orientation: "landscape"}
+	op := strings.Repeat("b", 32)
+	r := Result{Version: 1, OperationID: op, DeviceID: q.DeviceID, Action: q.Action, Binding: b, Display: &androidorientation.Snapshot{Epoch: strings.Repeat("f", 32), Orientation: "landscape", Width: 1280, Height: 720, Ready: true}}
+	if !q.Valid() || !r.ValidFor(q, op) {
+		t.Fatal("valid orientation rejected")
+	}
+	r.Display.Epoch = q.DisplayEpoch
+	if r.ValidFor(q, op) {
+		t.Fatal("old display epoch accepted")
+	}
+	r.Display.Epoch = strings.Repeat("f", 32)
+	r.Display.Ready = false
+	if r.ValidFor(q, op) {
+		t.Fatal("pending rotation accepted")
+	}
+	q.Orientation = "upside-down"
+	if q.Valid() {
+		t.Fatal("unbounded orientation")
+	}
+	q.Orientation = "landscape"
+	q.DisplayEpoch = ""
+	if q.Valid() {
+		t.Fatal("unbound orientation")
+	}
+	q.Action = "list"
+	q.DisplayEpoch = strings.Repeat("e", 32)
+	if q.Valid() {
+		t.Fatal("extra orientation payload")
 	}
 }

@@ -150,6 +150,9 @@ func (d *AndroidDisplay) Capture(ctx context.Context) ([]byte, error) {
 }
 
 func (d *AndroidDisplay) capture(ctx context.Context) ([]byte, error) {
+	if androidorientation.Verify(ctx, d.backend.run, d.identity.ID, d.snapshot.Orientation) != nil {
+		return nil, errAndroid
+	}
 	if _, _, e := d.Binding(ctx); e != nil {
 		return nil, e
 	}
@@ -183,6 +186,22 @@ func (d *AndroidDisplay) input(ctx context.Context, q androiddisplay.Input) erro
 	if _, _, e := d.Binding(ctx); e != nil {
 		return e
 	}
+	if androidorientation.Verify(ctx, d.backend.run, d.identity.ID, d.snapshot.Orientation) != nil {
+		return errAndroid
+	}
+	if d.backend.screen == nil {
+		return errAndroid
+	}
+	raw, e := d.backend.screen(ctx)
+	if e != nil {
+		return errAndroid
+	}
+	if _, e = androiddisplay.DecodeFor(raw, d.snapshot.Width, d.snapshot.Height); e != nil {
+		return errAndroid
+	}
+	if _, _, e = d.Binding(ctx); e != nil {
+		return e
+	}
 	args := []string{"exec", d.identity.ID, "/system/bin/input"}
 	switch q.Action {
 	case "tap":
@@ -194,10 +213,13 @@ func (d *AndroidDisplay) input(ctx context.Context, q androiddisplay.Input) erro
 	default:
 		return errAndroid
 	}
-	_, e := d.backend.run(ctx, "/usr/bin/docker", args...)
+	_, e = d.backend.run(ctx, "/usr/bin/docker", args...)
 	if e != nil {
 		return e
 	}
 	_, _, e = d.Binding(ctx)
+	if e == nil {
+		e = androidorientation.Verify(ctx, d.backend.run, d.identity.ID, d.snapshot.Orientation)
+	}
 	return e
 }

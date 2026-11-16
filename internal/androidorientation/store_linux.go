@@ -43,6 +43,9 @@ func (s Store) guard() error {
 	return nil
 }
 func (s Store) lock(ctx context.Context, exclusive bool) (func(), error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if s.guard() != nil {
 		return nil, ErrInvalid
 	}
@@ -60,6 +63,10 @@ func (s Store) lock(ctx context.Context, exclusive bool) (func(), error) {
 		op = syscall.LOCK_EX
 	}
 	for {
+		if ctx.Err() != nil {
+			f.Close()
+			return nil, ctx.Err()
+		}
 		if e = syscall.Flock(int(f.Fd()), op|syscall.LOCK_NB); e == nil {
 			return func() { f.Close() }, nil
 		}

@@ -45,7 +45,7 @@ export class AndroidUI {
     this.list.disabled ||= !this.binding || !!this.pending;
     this.portrait.disabled ||= !this.binding || !this.display || !!this.pending;
     this.landscape.disabled ||= !this.binding || !this.display || !!this.pending;
-    this.sendText.disabled ||= !this.binding || !!this.pending;
+    this.sendText.disabled ||= !this.binding || !this.display?.ready || !!this.pending;
     this.uninstall.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
     this.connect.disabled ||= !!this.pending;
@@ -109,9 +109,9 @@ export class AndroidUI {
   async submitText() {
     const text = this.text.value;
     if (!text || new TextEncoder().encode(text).length > 4096 || text.includes("\0") || text !== new TextDecoder("utf-8", {fatal:true}).decode(new TextEncoder().encode(text))) throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
-    if (this.pending || !this.binding) throw Error("Connect and resolve the current operation first");
+    if (this.pending || !this.binding || !this.display?.ready) throw Error("Connect and resolve the current operation first");
     this.text.value = "";
-    await this.submit("text", {text});
+    await this.submit("text", {text,display_epoch:this.display.epoch});
   }
   async upload() {
     const file = this.file.files?.[0]; if (!file || file.size < 1 || file.size > LIMIT) throw Error("Select an APK between 1 byte and 64 MiB");
