@@ -36,7 +36,7 @@ func (f *retirementHelperFake) PrepareCheckpointResumeRetirement(_ context.Conte
 }
 func (f *retirementHelperFake) RetireCheckpointResume(_ context.Context, q hostruntime.CheckpointResumeRetirementExecution) (hostruntime.CheckpointResumeRetirementResult, error) {
 	f.calls++
-	r := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q.Command, FenceSHA256: q.Command.FenceSHA256(), Preparation: q.Preparation, QuarantineSHA256: strings.Repeat("b", 64), RetainedDiskMiB: 64, CompletedAt: time.Now().UTC()}
+	r := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: q.Command, FenceSHA256: q.Command.FenceSHA256(), Preparation: q.Preparation, QuarantineSHA256: q.Preparation.InventorySHA256, RetainedDiskMiB: 64, CompletedAt: time.Now().UTC()}
 	if f.bad {
 		r.Preparation.InventorySHA256 = strings.Repeat("c", 64)
 	}

@@ -167,15 +167,17 @@ func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) e
 	if ack.Checkpoint == nil || ack.Checkpoint.ID != s.CheckpointID || ack.Checkpoint.NodeID != node || !sameCheckpointJSON(ack.Checkpoint.ResumeRetirementReceipt, state.Result) {
 		return errors.New("invalid retirement completion acknowledgement")
 	}
-	s.Completed = true
-	if err := save(); err != nil {
-		return err
-	}
+	// Keep the durable receipt retryable until the superseded resume journal
+	// is durably removed. A crash here must replay acknowledgement and cleanup.
 	records, err := c.readCheckpoints()
 	if err != nil {
 		return err
 	}
-	return c.compactCheckpointRecords(records, func(old checkpointState) bool {
+	if err := c.compactCheckpointRecords(records, func(old checkpointState) bool {
 		return old.Phase == "resume" && old.Resume != nil && old.Resume.CheckpointResume != nil && old.Resume.CheckpointResume.SHA256() == q.Resume.SHA256() && old.ResumeResult == nil
-	})
+	}); err != nil {
+		return err
+	}
+	s.Completed = true
+	return save()
 }
