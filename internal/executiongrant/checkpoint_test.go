@@ -21,7 +21,7 @@ func TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry(t *testing.T) {
 	h, gen, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
 	scopes := []string{CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope}
 	for _, scope := range scopes {
-		g, err := signer.SignCheckpoint(scope, h, "node", gen, op, now, now.Add(CheckpointMaxLifetime))
+		g, err := signer.SignCheckpoint(scope, h, "node", gen, op, now, now.Add(checkpointLifetime(scope)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +45,7 @@ func TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry(t *testing.T) {
 			t.Fatal("expired grant")
 		}
 		// Even correctly signed oversized or mixed capabilities must fail policy.
-		for _, change := range []func(*Payload){func(p *Payload) { p.ExpiresAt = now.Add(CheckpointMaxLifetime + time.Second) }, func(p *Payload) { p.ExecOperationID = op }, func(p *Payload) { p.PreviewRouteID = op }} {
+		for _, change := range []func(*Payload){func(p *Payload) { p.ExpiresAt = now.Add(checkpointLifetime(scope) + time.Second) }, func(p *Payload) { p.ExecOperationID = op }, func(p *Payload) { p.PreviewRouteID = op }} {
 			bad := g
 			change(&bad.Payload)
 			bad.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer.key, signingBytes(bad.Payload)))

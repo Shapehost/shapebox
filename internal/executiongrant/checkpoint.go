@@ -21,6 +21,14 @@ const CheckpointColdDisposalScope = "linux_checkpoint_cold_disposal"
 const CheckpointColdLaunchRecoveryScope = "linux_checkpoint_cold_launch_recovery"
 const CheckpointColdContainedRecoveryScope = "linux_checkpoint_cold_contained_recovery"
 const CheckpointMaxLifetime = 30 * time.Second
+const CheckpointResumeRetirementPrepareMaxLifetime = 10 * time.Minute
+
+func checkpointLifetime(scope string) time.Duration {
+	if scope == CheckpointResumeRetirementPrepareScope {
+		return CheckpointResumeRetirementPrepareMaxLifetime
+	}
+	return CheckpointMaxLifetime
+}
 
 func checkpointScope(scope string) bool {
 	return scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
@@ -30,7 +38,7 @@ func checkpointScope(scope string) bool {
 // validate their DTO before signing; the primitive boundary avoids a dependency
 // cycle with the privileged runtime, which also verifies these grants.
 func (s *Signer) SignCheckpoint(scope, hash, node, generation, operation string, now, until time.Time) (Grant, error) {
-	if !checkpointScope(scope) || now.IsZero() || !until.After(now) || until.Sub(now) > CheckpointMaxLifetime {
+	if !checkpointScope(scope) || now.IsZero() || !until.After(now) || until.Sub(now) > checkpointLifetime(scope) {
 		return Grant{}, ErrInvalid
 	}
 	g, err := s.Sign(hash, node, generation, operation, now)

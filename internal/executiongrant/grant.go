@@ -158,10 +158,14 @@ func validPayload(p Payload) bool {
 	} else if p.ExpiresAt.Sub(p.IssuedAt) > PreviewMaxLifetime {
 		scoped = false
 	}
-	if checkpointScope(p.Scope) && p.ExpiresAt.Sub(p.IssuedAt) > CheckpointMaxLifetime {
+	if checkpointScope(p.Scope) && p.ExpiresAt.Sub(p.IssuedAt) > checkpointLifetime(p.Scope) {
 		scoped = false
 	}
-	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= MaxLifetime
+	maximum := MaxLifetime
+	if p.Scope == CheckpointResumeRetirementPrepareScope {
+		maximum = CheckpointResumeRetirementPrepareMaxLifetime
+	}
+	return p.Version == 1 && scoped && hex64.MatchString(p.KeyID) && hex64.MatchString(p.CommandSHA256) && nodePattern.MatchString(p.NodeID) && hex64.MatchString(p.NodeGenerationSHA256) && hex32.MatchString(p.OperationID) && !p.IssuedAt.IsZero() && p.ExpiresAt.After(p.IssuedAt) && p.ExpiresAt.Sub(p.IssuedAt) <= maximum
 }
 func (s *Signer) Sign(commandHash, node, nodeGeneration, operation string, now time.Time) (Grant, error) {
 	var empty Grant
