@@ -46,7 +46,12 @@ func claimedRetirementFleetFixture(t *testing.T) (*PersistentFleet, CheckpointRe
 	c, _ := retirementFixture(abort.Resume, *owner.SourceExit)
 	c.ExpectedOwnership = owner
 	c.IssuedAt = time.Now().UTC()
-	helper := filepath.Join(dir, "historical-node-agent")
+	helperDir, e := os.MkdirTemp(parent, ".retirement-helper-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(helperDir) })
+	helper := filepath.Join(helperDir, "historical-node-agent")
 	bytes := []byte("audited fixture helper")
 	hash := sha256.Sum256(bytes)
 	c.HistoricalHelperSHA256 = hex.EncodeToString(hash[:])

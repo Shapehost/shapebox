@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -127,7 +128,13 @@ func auditedRetirementHelper(p CheckpointResumeRetirementPolicy) bool {
 func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest) (CheckpointResumeRetirementPreparation, error) {
 	return f.prepareCheckpointResumeRetirement(ctx, q, auditedRetirementHelper, CurrentCheckpointCompatibility)
 }
-func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CheckpointResumeRetirementPreparation, error) {
+func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (out CheckpointResumeRetirementPreparation, failure error) {
+	stage := "policy"
+	defer func() {
+		if failure != nil {
+			failure = fmt.Errorf("checkpoint retirement preparation %s: %w", stage, failure)
+		}
+	}()
 	var z CheckpointResumeRetirementPreparation
 	if !q.ValidAt(time.Now().UTC()) {
 		return z, ErrInvalid
@@ -141,6 +148,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	work, cancel := context.WithDeadline(f.ctx, q.ExpiresAt)
 	stopRequest := context.AfterFunc(ctx, cancel)
 	defer stopRequest()
+	stage = "fleet_activity"
 	m, done, call, e := f.checkpointPrelaunchManager(work, q.Command.Resume)
 	if e != nil {
 		cancel()
@@ -160,12 +168,15 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if m.session != nil {
 		return z, ErrRecoveryRequired
 	}
+	stage = "absence"
 	if e = retirementAbsent(m.p.Workspace, q.Command.Resume.Identity.OperationID); e != nil {
 		return z, e
 	}
+	stage = "network_absence"
 	if e = retirementNetworkAbsent(call, m.p, q.Command.Resume); e != nil {
 		return z, e
 	}
+	stage = "compatibility"
 	current, e := observe(call, m.p)
 	if e != nil || current != q.Command.Resume.CurrentCompatibility {
 		return z, ErrRecoveryRequired
@@ -175,6 +186,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if e = trusted(filepath.Dir(policy.HistoricalHelperPath), true); e != nil {
 		return z, e
 	}
+	stage = "historical_helper"
 	parent, e := unix.Open(filepath.Dir(policy.HistoricalHelperPath), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return z, e
@@ -190,6 +202,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if e = trusted(m.p.Workspace, true); e != nil {
 		return z, e
 	}
+	stage = "workspace"
 	s.root, e = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return z, e
@@ -207,6 +220,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	} else if !os.IsNotExist(err) {
 		return z, err
 	}
+	stage = "prior_plan"
 	raw, readErr := readJournalMode(filepath.Join(planDir, id+".json"), true)
 	if readErr == nil {
 		if decode(raw, &s.plan) != nil || s.plan.Version != 1 || s.plan.Command.SHA256() != q.Command.SHA256() {
@@ -215,6 +229,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	} else if !os.IsNotExist(readErr) {
 		return z, readErr
 	}
+	stage = "quarantine_inventory"
 	quarantine := filepath.Join(m.p.Workspace, "checkpoint-resume-quarantine")
 	s.quarantineParent, e = deleteOpen(s.root, "checkpoint-resume-quarantine")
 	if e != nil && e != unix.ENOENT {
@@ -262,6 +277,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if s.plan.RetainedDiskMiB < 0 || s.plan.RetainedDiskMiB > q.Command.Resume.Manifest.Resources.MemoryMiB+q.Command.Resume.Manifest.Resources.DiskMiB+64 {
 		return z, ErrRecoveryRequired
 	}
+	stage = "prior_receipt"
 	receiptRaw, re := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".resume-retired.json"), true)
 	if re == nil {
 		var r CheckpointResumeRetirementResult
@@ -272,10 +288,12 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	} else if !os.IsNotExist(re) {
 		return z, re
 	}
+	stage = "artifact_store"
 	s.store, e = checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if e != nil {
 		return z, e
 	}
+	stage = "artifact_prepare"
 	s.prepared, e = s.store.PrepareUnlaunchedRetirement(call, q.Command.Resume.Manifest, q.Command.ExpectedOwnership)
 	if e != nil {
 		return z, e
@@ -283,6 +301,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if e = call.Err(); e != nil {
 		return z, e
 	}
+	stage = "session"
 	var nonce [16]byte
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return z, e
