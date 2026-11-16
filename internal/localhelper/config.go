@@ -13,6 +13,7 @@ import (
 )
 
 type Config struct {
+	HistoricalRecovery     *hostruntime.RetainedRecoveryBinding          `json:"historical_recovery,omitempty"`
 	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
 	ResourcePolicy         *resourcepolicy.Policy                        `json:"resource_policy,omitempty"`
 	QualificationReserve   *hostruntime.QualificationReserve             `json:"qualification_reserve,omitempty"`
@@ -45,6 +46,9 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
+	if c.HistoricalRecovery != nil && (!c.HistoricalRecovery.Valid() || c.ResumeRetirementPolicy == nil || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
+		return errors.New("historical recovery requires exact retained binding, trust and provenance policy")
+	}
 	if c.ResumeRetirementPolicy != nil && (!c.ResumeRetirementPolicy.Valid() || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("resume retirement requires trusted provenance and initialized fleet")
 	}

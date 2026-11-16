@@ -49,7 +49,7 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
 	verify := func(c hostruntime.CheckpointResumeRetirementCommand, g executiongrant.Grant, scope, hash string) error {
-		if c.Resume.Manifest.Source.NodeID != h.trust.NodeID {
+		if c.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
 		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
@@ -62,7 +62,7 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 			http.Error(w, "invalid retirement command", 400)
 			return
 		}
-		if in.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID {
+		if in.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(in.Command.Resume.Identity.NodeGenerationSHA256) {
 			http.Error(w, "invalid retirement node", 403)
 			return
 		}
