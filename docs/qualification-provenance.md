@@ -65,6 +65,7 @@ The node persists completion only after the helper acknowledges the binding.
 Lost acknowledgements retry the same capture; already completed bindings avoid
 repeated HTTP/helper work. Missing legacy capture is recorded as unavailable and
 does not fabricate provenance or prevent ordinary same-stack qualification.
+
 ## Frozen validation
 
 Source `93b69d38ce6993c7b829eb3d0414ba4ba6ed133d` passed root source review
@@ -76,3 +77,25 @@ all passed, with no skips. The log is retained locally as
 Observers and smoke execution were injected; filesystem permissions, descriptor
 pins, canonical capture writes/reads and historical refusal were real. This is
 not actual qualification, CP acceptance, or restored-microVM evidence.
+
+
+## Signed acceptance validation
+
+Focused native tests cover capture/acceptance contracts, helper signature and
+scope boundaries, node retry after a lost helper acknowledgement, unavailable
+legacy capture, and existing checkpoint grants. Root-owned filesystem cases skip
+on macOS and require the separate Linux test run; native success is not Linux
+positive-path evidence.
+
+Actual isolated local PostgreSQL checks cover exact accepted-receipt authority,
+stale epoch and altered-receipt refusal, plus mTLS/browser/strict-body HTTP guards:
+
+```
+go test ./internal/hostruntime ./internal/localhelper ./internal/nodeclient ./internal/executiongrant -run 'TestQualification|TestHistoricalAcceptedProgress|TestCheckpoint' -count=1
+go test -tags integration ./internal/machines ./internal/httpapi -run 'TestQualificationProvenanceAuthority|TestEnrollmentHTTPRequiresMTLSAndRevocation' -count=1
+```
+
+Both commands passed against the composed source. The database test uses a private
+isolated local database configuration, not the lab or a live control plane.
+No remote host, installed helper, real qualification or transition execution was
+changed or tested by this source slice.
