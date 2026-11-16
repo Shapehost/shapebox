@@ -97,3 +97,9 @@ The ordinary node and helper services remain inactive with MainPID0. The scoped
 recovery control plane was stopped and reports inactive, MainPID0 and success.
 This closes the bounded certificate-recovery/startup/shutdown check only. No
 retirement, quarantine disposal, resource-hold release or warm resume occurred.
+
+The [parent after certificate recovery](evidence/retained-13345-certificate-preparation/parent-after.json)
+matches the [original parent baseline](evidence/recovery-8136090/parent-before.json)
+after excluding only `observed_at`: running containers, running services,
+normalized firewall digest and VM UUID are identical. This is bounded preservation
+evidence for those inventories and rules, not application-level functional testing.
