@@ -11,7 +11,14 @@ import (
 )
 
 func pinCheckpointRecoveryBacking(ctx context.Context, p Profile, prepared PersistentOwnership, m checkpoint.Manifest) (func(), error) {
-	jail, _, err := recoveryOpen(filepath.Join(p.Workspace, "persistent-disks", prepared.OperationID, "jails", "firecracker", prepared.OperationID, "root"), prepared.Jail, true, false)
+	return pinCheckpointRecoveryBackingLocation(ctx, p, prepared, m, false)
+}
+func pinCheckpointRecoveryBackingLocation(ctx context.Context, p Profile, prepared PersistentOwnership, m checkpoint.Manifest, ambiguousQuarantine bool) (func(), error) {
+	work, err := transitionRecoveryWorkRoot(p, prepared, ambiguousQuarantine)
+	if err != nil {
+		return nil, err
+	}
+	jail, _, err := recoveryOpen(filepath.Join(work, "jails", "firecracker", prepared.OperationID, "root"), prepared.Jail, true, false)
 	if err != nil {
 		return nil, err
 	}

@@ -53,3 +53,39 @@ func TestTransitionAmbiguousOwnedProcessInventory(t *testing.T) {
 		})
 	}
 }
+
+func TestTransitionAmbiguousQuarantineBackingKeepsPreparedPins(t *testing.T) {
+	m, result, _ := transitionExecutionOnDiskFixture(t, true)
+	id := result.Command.Identity.OperationID
+	prepared, err := readPersistentPrepared(m.p.Workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := pinCheckpointRecoveryBackingLocation(context.Background(), m.p, prepared, result.Command.Manifest, false)
+	if err != nil {
+		t.Fatal("original backing", err)
+	}
+	release()
+	parent := filepath.Join(m.p.Workspace, "checkpoint-transition-ambiguous-quarantine")
+	if err = os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(filepath.Join(m.p.Workspace, "persistent-disks", id), filepath.Join(parent, id)); err != nil {
+		t.Fatal(err)
+	}
+	if release, err = pinCheckpointRecoveryBacking(context.Background(), m.p, prepared, result.Command.Manifest); err == nil {
+		release()
+		t.Fatal("original location silently followed quarantine")
+	}
+	release, err = pinCheckpointRecoveryBackingLocation(context.Background(), m.p, prepared, result.Command.Manifest, true)
+	if err != nil {
+		t.Fatal("pinned quarantine backing", err)
+	}
+	release()
+	changed := prepared
+	changed.Jail.Inode++
+	if release, err = pinCheckpointRecoveryBackingLocation(context.Background(), m.p, changed, result.Command.Manifest, true); err == nil {
+		release()
+		t.Fatal("changed prepared inode accepted")
+	}
+}
