@@ -37,7 +37,7 @@ func transitionExecutionFixture(t *testing.T) TransitionResumeCommand {
 	identity.NodeGenerationSHA256 = evidence.TargetNodeGenerationSHA256
 	identity.PreviousRetirementSHA256 = result.StoreRetirement().SHA256()
 	proof := checkpoint.ResumeTransitionProof{Version: 1, TransitionID: strings.Repeat("9", 32), ManifestSHA256: manifest.SHA256(), PriorOwnershipSHA256: checkpoint.OwnershipSHA256(prior), PriorRevision: prior.Revision, SourceNodeGenerationSHA256: evidence.SourceNodeGenerationSHA256, TargetNodeGenerationSHA256: evidence.TargetNodeGenerationSHA256, PolicySHA256: policy.SHA256(), EvidenceSHA256: evidence.SHA256(), OperationID: identity.OperationID, AssignmentID: identity.AssignmentID, AssignmentEpoch: identity.AssignmentEpoch, MachineGeneration: identity.MachineGeneration}
-	c := TransitionResumeCommand{Version: 1, PreparationID: strings.Repeat("0", 32), ProfileSHA256: manifest.Source.ProfileSHA256, Manifest: manifest, ManifestSHA256: manifest.SHA256(), Identity: identity, PriorOwnership: prior, Proof: proof, Policy: policy, Evidence: evidence, CurrentCompatibility: manifest.Compatibility, IssuedAt: result.CompletedAt.Add(time.Second)}
+	c := TransitionResumeCommand{Version: 1, MachineCommandSHA256: strings.Repeat("7", 64), PreparationID: strings.Repeat("0", 32), ProfileSHA256: manifest.Source.ProfileSHA256, Manifest: manifest, ManifestSHA256: manifest.SHA256(), Identity: identity, PriorOwnership: prior, Proof: proof, Policy: policy, Evidence: evidence, CurrentCompatibility: manifest.Compatibility, IssuedAt: result.CompletedAt.Add(time.Second)}
 	if !c.Valid() {
 		t.Fatal("invalid transition execution fixture")
 	}
@@ -61,5 +61,44 @@ func TestTransitionExecutionDistinctIdentity(t *testing.T) {
 		if copy.Valid() || copy.SHA256() != "" {
 			t.Fatal("invalid substituted command accepted")
 		}
+	}
+}
+
+func transitionPreparedExecutionFixture(c TransitionResumeCommand) TransitionResumeExecution {
+	q := TransitionResumePreparationRequest{Version: 1, Command: c, IssuedAt: c.IssuedAt, ExpiresAt: c.IssuedAt.Add(time.Minute)}
+	p := TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("1", 32), SourceProvenanceSHA256: c.Evidence.Source.ProvenanceSHA256, TargetProvenanceSHA256: c.Evidence.Target.ProvenanceSHA256, CurrentRootSHA256: c.Evidence.Target.Root.hash(), CurrentLaneSHA256: c.Evidence.Target.Qualification.hash(), PayloadInventorySHA256: strings.Repeat("2", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+	return TransitionResumeExecution{Version: 1, Request: q, Preparation: p}
+}
+func TestTransitionPreparedExecutionBindsSessionAndProvenance(t *testing.T) {
+	c := transitionExecutionFixture(t)
+	e := transitionPreparedExecutionFixture(c)
+	if !e.Valid() || !e.ValidAt(c.IssuedAt) {
+		t.Fatal("invalid prepared execution")
+	}
+	for _, kind := range []string{"source", "target", "root", "lane", "command", "request", "session", "expiry"} {
+		t.Run(kind, func(t *testing.T) {
+			bad := e
+			switch kind {
+			case "source":
+				bad.Preparation.SourceProvenanceSHA256 = strings.Repeat("f", 64)
+			case "target":
+				bad.Preparation.TargetProvenanceSHA256 = strings.Repeat("f", 64)
+			case "root":
+				bad.Preparation.CurrentRootSHA256 = strings.Repeat("f", 64)
+			case "lane":
+				bad.Preparation.CurrentLaneSHA256 = strings.Repeat("f", 64)
+			case "command":
+				bad.Preparation.CommandSHA256 = strings.Repeat("f", 64)
+			case "request":
+				bad.Preparation.RequestSHA256 = strings.Repeat("f", 64)
+			case "session":
+				bad.Preparation.SessionID = ""
+			case "expiry":
+				bad.Preparation.ExpiresAt = bad.Preparation.ExpiresAt.Add(time.Second)
+			}
+			if bad.Valid() {
+				t.Fatal("unbound session accepted")
+			}
+		})
 	}
 }
