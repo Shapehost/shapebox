@@ -124,6 +124,7 @@ class RetirementTests(unittest.TestCase):
             def no_pending_transition(self,parent):pass  # fixture has no historical installation
         class ScopeFresh(ft.Fake,UnacceptedHost):
             def prior_chain(self):pass  # separate historical validation remains required in production
+            def legacy_history(self,parent):return set()  # fixture has no legacy transitions
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);helper=at.ArchiveTests();host,plan,key=helper.fixture(root);host.__class__=ScopeArchive
             with patch.object(p,'RUN',archive.planner.RUN),patch.object(p,'MIN_SEQUENCE',141),patch.object(p,'plan',return_value=plan),helper.protections(plan):
