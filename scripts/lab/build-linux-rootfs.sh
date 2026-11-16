@@ -30,7 +30,7 @@ if [[ ${1:-} != --worker ]]; then
   [[ $# == 1 || ( $# == 2 && ( $2 == --preview || $2 == --network-rebind ) ) || ( $# == 4 && $2 == --preview && $3 == --preview-fixture ) ]] || fail 'Usage: build-linux-rootfs.sh [--package-cache ROOT_PRIVATE_DIRECTORY] STATIC_GUEST_AGENT [--network-rebind | --preview [--preview-fixture STATIC_FIXTURE]]'
   preview_mode=${2:-}
   preview_fixture=${4:-}
-  for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query findmnt; do command -v "$tool" >/dev/null; done
+  for tool in systemd-run unshare curl sha256sum tar mount umount chroot python3 readelf gpgv mke2fs debugfs e2fsck ldd dpkg-query dpkg-deb findmnt; do command -v "$tool" >/dev/null; done
   [[ -f $1 && ! -L $1 ]] || fail 'Guest agent must be a regular static executable'
   readelf -h "$1" | grep -q 'Advanced Micro Devices X86-64'
   ! readelf -l "$1" | grep -q INTERP || fail 'Guest agent must be statically linked'
@@ -49,6 +49,7 @@ if [[ ${1:-} != --worker ]]; then
   run=$(mktemp -d "$base/candidate-XXXXXXXX")
   source_dir=$(dirname -- "$(readlink -f "$0")")
   [[ -f $source_dir/normalize-linux-ext4.py && ! -L $source_dir/normalize-linux-ext4.py ]] || fail 'Normalizer source required'
+  [[ -f $source_dir/verified_package_cache.py && ! -L $source_dir/verified_package_cache.py ]] || fail 'Package cache verifier source required'
   cp -- "$(readlink -f "$0")" "$run/build-script.sh"
   cp -- "$source_dir/normalize-linux-ext4.py" "$run/normalize-linux-ext4.py"
   cp -- "$source_dir/verified_package_cache.py" "$run/verified_package_cache.py"
