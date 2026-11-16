@@ -52,7 +52,23 @@ func (s *checkpointTransitionResumeSession) closeLocked() {
 // PrepareTransitionResume retains exact source/payload/provenance pins. It does
 // not create a target route, claim a checkpoint, or authorize a runnable child.
 func (f *PersistentFleet) PrepareTransitionResume(ctx context.Context, q TransitionResumePreparationRequest, publicKey string, policy PolicyObserver) (out TransitionResumePreparation, failure error) {
-	if ctx.Err() != nil || !q.ValidAt(time.Now().UTC()) || policy == nil || publicKey == "" {
+	if policy == nil {
+		return out, ErrInvalid
+	}
+	observe := func(ctx context.Context, p Profile) (HostGeneration, checkpoint.Compatibility, error) {
+		g, err := policyGeneration(policy)(ctx, p)
+		if err != nil {
+			return g, checkpoint.Compatibility{}, err
+		}
+		c, err := CurrentCheckpointCompatibility(ctx, p)
+		return g, c, err
+	}
+	return f.prepareTransitionResumeObserved(ctx, q, publicKey, observe)
+}
+
+// The observer is helper-owned; only package tests substitute host observation.
+func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q TransitionResumePreparationRequest, publicKey string, observe qualificationProvenanceObserver) (out TransitionResumePreparation, failure error) {
+	if ctx.Err() != nil || !q.ValidAt(time.Now().UTC()) || observe == nil || publicKey == "" {
 		return out, ErrInvalid
 	}
 	if _, ok := ctx.Value(resourceEnvelopeKey{}).(resourceEnvelopeConfig); !ok {
@@ -92,14 +108,6 @@ func (f *PersistentFleet) PrepareTransitionResume(ctx context.Context, q Transit
 		p.PersistentNetworkMode = entry.NetworkMode
 		p.networkWorkspace = f.p.Workspace
 		m = &PersistentManager{ctx: f.ctx, p: p}
-	}
-	observe := func(ctx context.Context, p Profile) (HostGeneration, checkpoint.Compatibility, error) {
-		g, err := policyGeneration(policy)(ctx, p)
-		if err != nil {
-			return g, checkpoint.Compatibility{}, err
-		}
-		c, err := CurrentCheckpointCompatibility(ctx, p)
-		return g, c, err
 	}
 	provenance, err := f.resolveTransitionProvenanceLocked(call, q.Command, publicKey, observe)
 	root, lane := f.p, f.qualification.profile
