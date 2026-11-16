@@ -6,16 +6,16 @@
   "transition_merge_commit": "a06eb532380c927bd04bc17e193eb3347ed42855",
   "files": {
     "admission-preflight.txt": {
-      "sha256": "2a2f2e5f0a067155ee3d55b6a213cfdfb229001bd13ddd26b0a117a05ca5b898",
-      "bytes": 346
+      "sha256": "12c9e9d7c58ea49808de98557ed3c6654dcfe531ce86f7ac94be1b213e6670bc",
+      "bytes": 344
     },
     "admitted-command.json": {
       "sha256": "80e85ad9f167066c04547c6de2d3e7b119d14be49b6dad1ea07c033363473dfb",
       "bytes": 174
     },
     "delivery-launch.txt": {
-      "sha256": "fe4b491e3d4c531dd16ceae1cb27e6353c2e6613896d0991f18693536e94b529",
-      "bytes": 164
+      "sha256": "a8c56da716be05262cd31cbc46becfdb568211a1bb7b9441dfbb23c7f6b505d9",
+      "bytes": 163
     },
     "delivery-terminal.txt": {
       "sha256": "2f45dc9fd6a2ffb5ddee14d72a1b761e3692aadc307bb9b397a3026a170d9757",
@@ -30,8 +30,8 @@
       "bytes": 150
     },
     "disposal-launch.txt": {
-      "sha256": "e75732f2ea18aea2b61d576323de3b3d60b27807634de8698a3a337ac88eef03",
-      "bytes": 160
+      "sha256": "0f9646d64bb805d4c3397471be71619b7312f02b9547c41759f7219dd9f00550",
+      "bytes": 159
     },
     "disposal-terminal.txt": {
       "sha256": "a56175320fd2807a564517c589eabf01699c3810efad3a301cedf0adf2f6c7e0",
@@ -69,6 +69,10 @@
       "sha256": "bec39c9f492dac5bcf67c7084ce2d6540fa3783d0fcb970e99a66ca3f464d0a6",
       "bytes": 552
     },
+    "parent-render-observation.txt": {
+      "sha256": "2a0cd078ab3a8cdf080f595bdfe79d9f4d3a1f2d0cb5990385e87a704a1fcaa6",
+      "bytes": 326
+    },
     "recovery-stop.txt": {
       "sha256": "0f599688f40391429fb053e78b063009c2cbffb95386f821d2d0df98209106fd",
       "bytes": 375
@@ -76,6 +80,10 @@
     "source-baseline.txt": {
       "sha256": "7bcdbe32e44c2e24e5e81219eccca94fdedc5521a5c433954af5d494eaa01c5b",
       "bytes": 97
+    },
+    "terminal-backup.txt": {
+      "sha256": "2bdaf27511d73a6c583578176a2d053b99af88850b80ef6e3780ba62d9d5227c",
+      "bytes": 318
     },
     "transition-fixture-home-failure.txt": {
       "sha256": "e9696dfcafd37836d5631e27822264fe0a7a52bb324483fbc857147554ea403e",
@@ -89,22 +97,19 @@
       "sha256": "19699bc49e27d189b7712a761a93445d6da76e93a06378592884b442c11c2a10",
       "bytes": 5559
     },
+    "transition-projection-linux.txt": {
+      "sha256": "5169dc52bbcbee2c90993d6108f74548b5a91a5c222aa17c3f84a3e60670a96e",
+      "bytes": 3247
+    },
     "verification-query-failure.txt": {
-      "sha256": "055c7b78f0c34ef9562c1b0989487e9ad9737d91a7d4885e30911c39e4a1f964",
-      "bytes": 1063
+      "sha256": "3685b4828cacc7401144e40abe469d28fb6522581bd2f73662e47a3f7cf38b4d",
+      "bytes": 1062
     },
     "verification-success.txt": {
       "sha256": "090054f1556503643404a1685417b88419acd1c6ddb10195c986b37a62145376",
       "bytes": 2654
-    },
-    "parent-render-observation.txt": {
-      "sha256": "2a0cd078ab3a8cdf080f595bdfe79d9f4d3a1f2d0cb5990385e87a704a1fcaa6",
-      "bytes": 326
-    },
-    "terminal-backup.txt": {
-      "sha256": "9b85b58e65a9fa1fbc9a76efc92756677a7c1cf37ba9c0180742551b68507085",
-      "bytes": 319
     }
   },
-  "disposal_operation_id": "b5905750504dce07b44696f970e1f74b"
+  "disposal_operation_id": "b5905750504dce07b44696f970e1f74b",
+  "curation": "Terminal blank lines trimmed from text logs; content otherwise retained. Original raw logs remain in protected operator evidence."
 }

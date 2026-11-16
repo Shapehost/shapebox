@@ -112,6 +112,6 @@ helper startup, signed exact-attempt retirement and original-node one-shot deliv
 Control-plane retirement completion independently confirmed compute-only release
 while disk holds remained. Subsequent exact-copy disposal completed through the
 same scoped helper and one-shot node identity, releasing only the selected copy
-budget while preserving source checkpoint files and remaining reservations. See the [installed evidence](../reports/retained-13345-retirement-2026-11-16.md).
+budget while preserving source disks and checkpoint files and remaining reservations. See the [installed evidence](../reports/retained-13345-retirement-2026-11-16.md).
 This later observation supersedes the pending-retirement boundary of the frozen
 constructor tests above; it does not credit cross-generation warm restore or full source cleanup.

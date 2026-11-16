@@ -8,4 +8,3 @@ ERROR:  column "state" does not exist
 LINE 5: ...n_build_object('kind','operation','id',id,'state',state) FRO...
                                                              ^
 HINT:  Perhaps you meant to reference the column "operations.status".
-
