@@ -265,17 +265,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 
-	if beforeSpawn != nil {
-		if e = beforeSpawn(ctx); e != nil {
-			cgFile.Close()
-			return nil, e
-		}
-	}
-	if e = ctx.Err(); e != nil {
-		cgFile.Close()
-		return nil, e
-	}
-	e = s.command.Start()
+	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn)
 	cgFile.Close()
 	if e != nil {
 		return nil, e
@@ -566,4 +556,16 @@ func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
 		return errors.New("unsafe retained disk")
 	}
 	return f.Sync()
+}
+
+func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error) error {
+	if beforeSpawn != nil {
+		if err := beforeSpawn(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return command.Start()
 }
