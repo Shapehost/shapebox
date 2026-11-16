@@ -575,8 +575,10 @@ independently verify the resulting state and issue a fresh741 terminal/containme
 observation before endpoint archival. This tool does not create that evidence on
 root's behalf.
 
-Six local tests pass using real temporary rename/inode/hash operations and
+Seven local tests pass using real temporary rename/inode/hash operations and
 controlled host/systemd fixtures. They cover preserved files, only-daemon-reload
 behavior, changed inputs, existing intent refusal, interrupted retention,
 unsafe file reads, original-boot refusal and active/triggered-unit refusal. No
 live quarantine, CP hold equality or runtime acceptance is established.
+
+Quarantine process refusal includes versioned Firecracker/jailer and recovery node/helper/CP executable prefixes, plus original source69093/start4123994 and peer69183/start4128754 identities. The partial resume never recorded a runtime PID: it is bound by operation5d170a95714ccae24b6d384354903f36, exact command hash and retirement receipt32fcb4f6…225d5f in unchanged v2/revision3 ownership, not an invented process identity. Namespaces/cgroups and executable scans supplement these exact pins.

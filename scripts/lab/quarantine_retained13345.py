@@ -30,6 +30,9 @@ UNIT_HASHES=('8a4c67568d6efbee53d843ad43715e0f0e27443fcc0928cd806a2f286ca7f636',
 PATHS=('/etc/agents-cloud-services','/opt/agents-cloud-services',*('/etc/systemd/system/'+x for x in UNITS))
 DIRECTORIES=((64769,87215,0o700),(64769,42327,0o755))
 JOURNAL='/var/lib/agents-cloud/recovery-backup-13345-88cv3v8k/execution-quarantine'
+ORIGINAL_PROCESSES={69093:4123994,69183:4128754}
+RESUME_COMMAND='cfc20535719ea1aabedb7747c74c44e3a979f85f8b004b84cb5a7e6b5d0f7a82'
+RETIREMENT_RECEIPT='32fcb4f69ebe07f2e06fe3ceea08380a31ecb4bea08192ffd31438b432122d5f'
 OPERATIONS=('f9fb3de5bbc09ede98c8de9de5b10976','fd3f5439b630ad7b2e89a032f336a38b','5d170a95714ccae24b6d384354903f36')
 
 
@@ -93,6 +96,11 @@ class Host:
                     elif p.is_symlink():check(not any(u in os.readlink(p) for u in UNITS))
         return result
     def absent(self):
+        for pid,ticks in ORIGINAL_PROCESSES.items():
+            try:raw=self.path('/proc/'+str(pid)+'/stat').read_text()
+            except FileNotFoundError:continue
+            check(len(raw)<=4096 and ')' in raw)
+            fields=raw.rsplit(')',1)[1].split();check(len(fields)>19 and fields[19].isdigit() and int(fields[19])!=ticks)
         count=0
         for p in self.path('/proc').iterdir():
             if not p.name.isdigit():continue
@@ -101,7 +109,9 @@ class Host:
             except FileNotFoundError:continue
             # This original dedicated lab must have no execution process capable
             # of using the retained lineage. Do not kill any process on refusal.
-            check(not exe.startswith('/opt/agents-cloud-services/') and Path(exe).name not in ('firecracker','jailer','node-agent','control-plane','privileged-helper','vmctl'))
+            name=Path(exe).name.removesuffix(' (deleted)')
+            prefixes=('firecracker','jailer','node-agent','control-plane','privileged-helper','vmctl')
+            check(not exe.startswith('/opt/agents-cloud-services/') and not any(name==x or name.startswith(x+'-') for x in prefixes))
         for op in OPERATIONS:check(not os.path.lexists(self.path('/run/netns/ac-persistent-'+op)))
         count=0
         for directory,dirs,files in os.walk(self.path('/sys/fs/cgroup'),followlinks=False):
@@ -119,6 +129,11 @@ class Host:
                 key=str(p.relative_to(self.path(SOURCE)));s=identity(p);total+=s['bytes'];check(total<=32<<30)
                 actual[key]=dict(device=s['device'],inode=s['inode'],bytes=s['bytes'],sha256=file_hash(p,16<<30))
         check(actual==rows and file_hash(self.path(DUMP),2<<20)==DUMP_SHA)
+        ownership=strict(private_input(self.path(SOURCE+'/checkpoint-artifacts/c27d13fa378facb5ab4788df4e27bc27.ownership.json'),65536))
+        check(ownership.get('phase')=='resume_retryable' and ownership.get('version')==2 and ownership.get('revision')==3)
+        retired=ownership.get('retired_attempts',[]);check(len(retired)==1)
+        check(retired[0]['resume']['operation_id']==OPERATIONS[2] and retired[0]['resume']['command_sha256']==RESUME_COMMAND and retired[0]['receipt_sha256']==RETIREMENT_RECEIPT)
+        check(ownership['source_exit']['runtime']['pid']==69093 and ownership['source_exit']['runtime']['start_ticks']==ORIGINAL_PROCESSES[69093])
         return dict(baseline_sha256=BASELINE_SHA,files=rows,database_dump_sha256=DUMP_SHA)
     def tree(self,path):
         self.parents(path);s=identity(path);check(s['uid']==0 and not s['mode']&0o022)

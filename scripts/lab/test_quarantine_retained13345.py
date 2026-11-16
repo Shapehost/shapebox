@@ -88,6 +88,20 @@ class QuarantineTests(unittest.TestCase):
             for before,after in [('MainPID=0','MainPID=123'),('TriggeredBy=','TriggeredBy=other.socket'),('DropInPaths=','DropInPaths=/foreign'),('UnitFileState=disabled','UnitFileState=enabled')]:
                 with self.subTest(fault=before),patch.object(host,'command',side_effect=lambda *args:response(*args).replace(before,after)),self.assertRaises(RuntimeError):host.units()
 
+    def test_versioned_recovery_and_original_process_lineage_refuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            host=q.Host(Path(d));proc=host.path('/proc');proc.mkdir();p=proc/'999';p.mkdir()
+            for exe in ('/opt/agents-cloud-lab/recovery-8136090-bdd88136/bin/node-agent-recovery-9143ec9','/opt/release/firecracker-v1.16.0-x86_64','/opt/other/jailer-v1.16.0-x86_64','/opt/other/control-plane-ack','/opt/other/vmctl-recovery'):
+                with self.subTest(exe=exe):
+                    (p/'exe').symlink_to(exe)
+                    with self.assertRaises(RuntimeError):host.absent()
+                    (p/'exe').unlink()
+            for pid,ticks in q.ORIGINAL_PROCESSES.items():
+                path=proc/str(pid);path.mkdir();fields=['S']+['0']*18+[str(ticks)]
+                (path/'stat').write_text(str(pid)+' (renamed process) '+' '.join(fields))
+                with self.assertRaises(RuntimeError):host.absent()
+                (path/'stat').unlink();path.rmdir()
+
     def test_file_reader_rejects_links_multilinks_and_bounds(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'file';p.write_bytes(b'abc');self.assertEqual(q.file_hash(p,3),q.sha(b'abc'))
