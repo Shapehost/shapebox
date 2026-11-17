@@ -149,6 +149,8 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-complete":
 		return true
+	case "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-complete":
+		return true
 	case "/v1/nodes/checkpoints/ordinary-resume-recovery-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-complete":
 		return true
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete":

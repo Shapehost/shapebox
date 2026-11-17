@@ -45,7 +45,7 @@ func TestOrdinaryResumeCleanupRepairHTTPAuthority(t *testing.T) {
 		})
 	}
 	var count int
-	if e := f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM operations WHERE action='machine.checkpoint.ordinary-disposal-repair'`).Scan(&count); e != nil || count != 0 {
+	if e := f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM operations WHERE action='machine.checkpoint.ordinary-cleanup-repair'`).Scan(&count); e != nil || count != 0 {
 		t.Fatal("denied request mutated authority", count, e)
 	}
 }
