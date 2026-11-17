@@ -103,12 +103,6 @@ func (h *Handler) operationEvents(w http.ResponseWriter, r *http.Request, projec
 		failure(w, 400, "invalid_event_cursor")
 		return
 	}
-	if !h.acquireOperationStream(token) {
-		w.Header().Set("Retry-After", "2")
-		failure(w, 429, "too_many_streams")
-		return
-	}
-	defer h.releaseOperationStream(token)
 	ctx, cancel := context.WithTimeout(r.Context(), operationStreamLifetime)
 	defer cancel()
 	load := func() (auth.OperationEventBatch, error) {
@@ -116,11 +110,19 @@ func (h *Handler) operationEvents(w http.ResponseWriter, r *http.Request, projec
 		defer stop()
 		return h.service.OperationEvents(poll, token, project, operation, after)
 	}
+	// Authenticate and authorize before taking a slot: forged or foreign
+	// requests must never occupy the shared stream pool, even transiently.
 	batch, e := load()
 	if e != nil {
 		eventStreamError(w, e)
 		return
 	}
+	if !h.acquireOperationStream(token) {
+		w.Header().Set("Retry-After", "2")
+		failure(w, 429, "too_many_streams")
+		return
+	}
+	defer h.releaseOperationStream(token)
 	controller := http.NewResponseController(w)
 	if e = controller.SetWriteDeadline(time.Now().Add(operationStreamWrite)); e != nil {
 		failure(w, 503, "stream_unavailable")
