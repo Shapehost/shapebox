@@ -102,6 +102,12 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	if path == checkpointPrefix+"transition-collect" || path == checkpointPrefix+"transition-collect-lookup" {
 		limit = 512 << 10
 	}
+	// Source cleanup carries a bounded full lineage plus its typed receipt.
+	// Keep the larger envelope restricted to these exact routes.
+	switch path {
+	case checkpointPrefix + "ordinary-resume-cleanup", checkpointPrefix + "ordinary-resume-cleanup-prepare", checkpointPrefix + "ordinary-resume-cleanup-lookup", checkpointPrefix + "ordinary-resume-cleanup-progress":
+		limit = 1 << 20
+	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err != nil || len(b) > limit {
 		return errors.New("helper response exceeds bound or was interrupted")
