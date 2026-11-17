@@ -16,6 +16,10 @@ import (
 )
 
 type CheckpointRuntime struct {
+	OrdinaryRecoveryRepairPrepare func(context.Context, string, hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest, executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryRepairPreparation, error)
+	OrdinaryRecoveryRepairExecute func(context.Context, string, hostruntime.OrdinaryResumeRecoveryRepairExecution, executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryRepairResult, error)
+	OrdinaryRecoveryRepairLookup  func(context.Context, string, hostruntime.OrdinaryResumeRecoveryRepairCommand) (hostruntime.OrdinaryResumeRecoveryRepairResult, bool, error)
+
 	OrdinaryResumeDisposalInspect func(context.Context, string, hostruntime.OrdinaryResumeDisposalCommand) (hostruntime.OrdinaryResumeDisposalProgress, error)
 	OrdinaryResumeDisposalPrepare func(context.Context, string, hostruntime.OrdinaryResumeDisposalPreparationRequest, executiongrant.Grant) (hostruntime.OrdinaryResumeDisposalPreparation, error)
 	OrdinaryResumeRecoveryPrepare func(context.Context, string, hostruntime.OrdinaryResumeRecoveryPreparationRequest, executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryPreparation, error)
@@ -90,6 +94,8 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	OrdinaryRecoveryRepair *ordinaryRecoveryRepairState `json:"ordinary_recovery_repair,omitempty"`
+
 	OrdinaryResumeDisposal *ordinaryResumeDisposalState `json:"ordinary_resume_disposal,omitempty"`
 	OrdinaryResumeRecovery *ordinaryResumeRecoveryState `json:"ordinary_resume_recovery,omitempty"`
 
@@ -141,6 +147,14 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "ordinary-resume-recovery-repair" && s.OrdinaryRecoveryRepair != nil {
+		if s.OrdinaryRecoveryRepair.Result != nil {
+			return s.OrdinaryRecoveryRepair.Result
+		}
+		if s.OrdinaryRecoveryRepair.Resolved != nil {
+			return s.OrdinaryRecoveryRepair.Resolved
+		}
+	}
 	if s.Phase == "ordinary-resume-disposal" && s.OrdinaryResumeDisposal != nil && s.OrdinaryResumeDisposal.Result != nil {
 		return s.OrdinaryResumeDisposal.Result
 	}
@@ -223,6 +237,10 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "ordinary-resume-recovery-repair" && s.OrdinaryRecoveryRepair != nil {
+		q := s.OrdinaryRecoveryRepair.Command
+		return q.Command.Resume.Manifest.Source.NodeID, q.Command.Resume.Identity.NodeGenerationSHA256, q.RepairID, q.SHA256()
+	}
 	if s.Phase == "ordinary-resume-disposal" && s.OrdinaryResumeDisposal != nil {
 		q := s.OrdinaryResumeDisposal.Command
 		return q.Recovery.Command.Resume.Manifest.Source.NodeID, q.Recovery.Command.Resume.Identity.NodeGenerationSHA256, q.OperationID, q.SHA256()
@@ -327,6 +345,12 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "ordinary-resume-recovery-repair" {
+		return s.validOrdinaryRecoveryRepair()
+	}
+	if s.OrdinaryRecoveryRepair != nil {
+		return false
+	}
 	if s.Phase == "ordinary-resume-disposal" {
 		return s.validOrdinaryResumeDisposal()
 	}
@@ -678,6 +702,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "ordinary-resume-recovery-repair" {
+		return errors.New("repair requires explicit selected delivery")
+	}
 	if s.Phase == "ordinary-resume-disposal" {
 		return errors.New("ordinary resume disposal requires explicit selected delivery")
 	}
