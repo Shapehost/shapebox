@@ -106,6 +106,10 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		h.serveCheckpointResumeDisposal(w, r)
 		return
 	}
+	if r.URL.Path == checkpointPrefix+"ordinary-resume-recovery" || r.URL.Path == checkpointPrefix+"ordinary-resume-recovery-prepare" || r.URL.Path == checkpointPrefix+"ordinary-resume-recovery-lookup" {
+		h.serveOrdinaryResumeRecovery(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"resume-retirement" || r.URL.Path == checkpointPrefix+"resume-retirement-prepare" || r.URL.Path == checkpointPrefix+"resume-retirement-lookup" {
 		h.serveCheckpointResumeRetirement(w, r)
 		return
