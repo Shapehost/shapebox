@@ -163,6 +163,17 @@ func TestPartitionedNodeRuntimeStaysAmbiguousAndBound(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_incarnations WHERE machine_id=$1`, c.MachineID).Scan(&copies); e != nil || copies != 1 {
 		t.Fatal("partition created another incarnation", copies, e)
 	}
+	// A node that has never heartbeated is assessed, not an error.
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=NULL WHERE id='node-b'`); e != nil {
+		t.Fatal(e)
+	}
+	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-b"); e != nil || p.HeartbeatCurrent || p.LastHeartbeat != nil || p.Upgrade.Allowed {
+		t.Fatal("never-heartbeated node", p.HeartbeatCurrent, e)
+	}
+	// The dispatched-but-unacknowledged placement may already be starting.
+	if m = planMachine(t, p, other.ID); m.ObservedState != "pending" || !slices.Equal(m.Refusals, []string{RefuseAmbiguousRuntime}) {
+		t.Fatal("unobserved placement on silent node", m)
+	}
 }
 
 // M7-02 certificate-rotation drill, CP half: rotating the node's mTLS

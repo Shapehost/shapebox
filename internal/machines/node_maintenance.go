@@ -111,6 +111,11 @@ type NodeMaintenancePlan struct {
 // restored checkpoint and is assessed as a running machine.
 var terminalCheckpointStates = map[string]bool{"retired": true, "aborted": true, "running": true}
 
+// ordinaryObservedStates are the lifecycle states handled by ordinary
+// controls. Every other observed state (recovery_required, resume_refused,
+// cold_*, reboot_*) belongs to an explicit recovery workflow.
+var ordinaryObservedStates = map[string]bool{"pending": true, "running": true, "stopped": true, "suspended": true, "resuming": true}
+
 // NodeMaintenancePlan assesses draining and upgrading node. Only platform
 // administrators may read it. Cordon is a separate explicit capacity change
 // (maintenance=true); the plan reports whether it is in effect.
@@ -130,7 +135,7 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	var heartbeat sql.NullTime
 	var generation sql.NullString
 	var cordoned sql.NullBool
-	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,c.maintenance,clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &plan.GeneratedAt)
+	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &plan.GeneratedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return plan, ErrInvalid
 	} else if e != nil {
@@ -206,8 +211,9 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		m.Choices, m.Refusals = []string{}, []string{}
 		m.BlocksRuntimeDrain, m.BlocksUpgrade, m.RetainsDisk = false, false, false
 		active := m.Checkpoint != nil && !terminalCheckpointStates[m.Checkpoint.State]
+		explicit := !ordinaryObservedStates[m.ObservedState]
 		switch {
-		case active && m.Checkpoint.State == "suspended":
+		case active && !explicit && m.ObservedState == "suspended" && (m.Checkpoint.State == "suspended" || m.Checkpoint.State == "resume_retryable"):
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
 			m.Refusals = append(m.Refusals, RefuseRAMCheckpointRelocation)
 			if m.Checkpoint.Stranded {
@@ -219,6 +225,12 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 				}
 				m.Choices = append(m.Choices, ChoiceResumeSameHostThenStop, ChoiceWait)
 			}
+		case active && explicit:
+			// resume_refused, recovery_required and similar: the checkpoint
+			// still pins state on this host but only typed recovery may act.
+			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
+			m.Refusals = append(m.Refusals, RefuseRAMCheckpointRelocation, RefuseRecoveryPending)
+			m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceWait)
 		case active:
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
 			m.Refusals = append(m.Refusals, RefuseCheckpointInProgress)

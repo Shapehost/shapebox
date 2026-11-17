@@ -19,6 +19,8 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 		maintenanceMachine("restored", "running", true, &NodeMaintenanceCheckpoint{ID: "d", State: "running"}),
 		maintenanceMachine("stopped", "stopped", true, nil),
 		maintenanceMachine("refused", "resume_refused", false, nil),
+		maintenanceMachine("retryable", "suspended", false, &NodeMaintenanceCheckpoint{ID: "e", State: "resume_retryable"}),
+		maintenanceMachine("refused-checkpoint", "resume_refused", false, &NodeMaintenanceCheckpoint{ID: "f", State: "suspended"}),
 	}}
 	assessNodeMaintenance(&plan)
 	by := map[string]NodeMaintenanceMachine{}
@@ -40,6 +42,8 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 	expect("restored", []string{ChoiceStop, ChoiceSuspendSameHost, ChoiceWait}, []string{}, true)
 	expect("stopped", []string{ChoiceSnapshotPublishRestore, ChoiceDelete, ChoiceWait}, []string{}, false)
 	expect("refused", []string{ChoiceExplicitRecovery, ChoiceWait}, []string{RefuseRecoveryPending}, true)
+	expect("retryable", []string{ChoiceResumeSameHostThenStop, ChoiceWait}, []string{RefuseRAMCheckpointRelocation}, true)
+	expect("refused-checkpoint", []string{ChoiceExplicitRecovery, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, RefuseRecoveryPending}, true)
 	if plan.RuntimeDrained || plan.RetainedDisks != 1 || plan.Upgrade.Allowed {
 		t.Fatal("drain/upgrade summary", plan.RuntimeDrained, plan.RetainedDisks, plan.Upgrade)
 	}
@@ -48,7 +52,7 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 			t.Fatal("missing upgrade reason", reason, plan.Upgrade.Reasons)
 		}
 	}
-	if !slices.IsSorted(plan.Upgrade.Reasons) || len(plan.Upgrade.Blockers) != 7 {
+	if !slices.IsSorted(plan.Upgrade.Reasons) || len(plan.Upgrade.Blockers) != 9 {
 		t.Fatal("blockers", plan.Upgrade)
 	}
 
