@@ -1,0 +1,434 @@
+package soak
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/metrics"
+)
+
+// fakeCluster is an in-memory API whose metrics endpoints reflect its state.
+type fakeCluster struct {
+	mu        sync.Mutex
+	machines  map[string]*MachineState
+	snapshots map[string]string
+	seq       int
+	execs     atomic.Int64
+	// leak knobs
+	leakFDsPerAction  float64
+	leakHoldOnDelete  bool
+	failSuspend       bool
+	actions           atomic.Int64
+	strandedSnapshots int
+}
+
+func newFakeCluster() *fakeCluster {
+	return &fakeCluster{machines: map[string]*MachineState{}, snapshots: map[string]string{}}
+}
+
+func (f *fakeCluster) id(prefix string) string {
+	f.seq++
+	return fmt.Sprintf("%s%04d", prefix, f.seq)
+}
+
+func (f *fakeCluster) Create(ctx context.Context) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions.Add(1)
+	id := f.id("m")
+	f.machines[id] = &MachineState{ID: id, Observed: "running", Desired: "running"}
+	return id, "0123456789abcdef0123456789abcdef", nil
+}
+
+func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions.Add(1)
+	m := f.machines[machine]
+	if m == nil {
+		return "", errors.New("not found")
+	}
+	switch action {
+	case "start", "resume":
+		m.Observed = "running"
+	case "stop":
+		m.Observed = "stopped"
+	case "suspend":
+		if f.failSuspend {
+			m.Observed = "recovery_required"
+		} else {
+			m.Observed = "suspended"
+		}
+	case "delete":
+		if !f.leakHoldOnDelete {
+			delete(f.machines, machine)
+		} else {
+			m.Observed = "deleted"
+		}
+	}
+	return "", nil
+}
+
+func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.machines[machine] == nil || f.machines[machine].Observed != "stopped" {
+		return "", "", errors.New("conflict")
+	}
+	id := f.id("s")
+	f.snapshots[id] = "ready"
+	return id, "", nil
+}
+
+func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.snapshots[id] = "deleted"
+	return "", nil
+}
+
+func (f *fakeCluster) SnapshotState(ctx context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snapshots[id], nil
+}
+
+func (f *fakeCluster) Machines(ctx context.Context) (map[string]MachineState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]MachineState{}
+	for k, v := range f.machines {
+		out[k] = *v
+	}
+	return out, nil
+}
+
+func (f *fakeCluster) Exec(ctx context.Context, machine string, argv []string, timeout time.Duration) (int, error) {
+	f.execs.Add(1)
+	return 0, nil
+}
+
+// exposition renders CP-like metrics from the fake state.
+func (f *fakeCluster) cpMetrics() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reserved, running, holds := 0, 0, 0
+	for _, m := range f.machines {
+		reserved++
+		if m.Observed == "running" {
+			running++
+		}
+	}
+	for _, s := range f.snapshots {
+		if s == "ready" {
+			holds++
+		}
+	}
+	r := metrics.NewRegistry(64)
+	g := func(name string, labels []string, values []string, v float64) {
+		vec, err := r.NewGauge(metrics.Opts{Name: name, Help: "h", Labels: labels})
+		if err != nil {
+			vec = nil
+		}
+		if vec != nil {
+			vec.With(values...).Set(v)
+		}
+	}
+	g("agents_cloud_capacity_reserved_machines", nil, nil, float64(reserved))
+	g("agents_cloud_machines", []string{"state"}, []string{"running"}, float64(running))
+	g("agents_cloud_storage_holds", []string{"kind"}, []string{"snapshot"}, float64(holds))
+	g("agents_cloud_process_open_fds", nil, nil, 20+f.leakFDsPerAction*float64(f.actions.Load()))
+	g("agents_cloud_go_goroutines", nil, nil, 30)
+	h := r.MustHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "h", Labels: []string{"op_class", "step", "outcome"}}, []float64{1, 10, 60})
+	for i := int64(0); i < f.actions.Load(); i++ {
+		h.With("create", "total", "succeeded").Observe(5)
+	}
+	var b strings.Builder
+	r.WriteTo(&b)
+	return b.String()
+}
+
+func testConfig(t *testing.T, targets ...Target) Config {
+	t.Helper()
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	os.WriteFile(pw, []byte("x"), 0o600)
+	c := Config{Origin: "https://cp.example.test", StateDirectory: filepath.Join(dir, "state"), Email: "soak@example.test", PasswordFile: pw, Project: "p1", Template: "t1",
+		OutputDirectory: filepath.Join(dir, "run"), Duration: Duration{300 * time.Millisecond}, Workers: 3, MaxMachines: 4, SessionWorkers: 2,
+		ThinkTime: Duration{time.Millisecond}, PollInterval: Duration{time.Second}, SampleInterval: Duration{time.Second}, Settle: Duration{time.Millisecond},
+		Mix: Mix{Create: 3, StopStart: 2, Delete: 2, Snapshot: 1, CheckpointCycle: 1, StoragePressure: 1}, Targets: targets}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// Tests run sub-second loops; Validate's 1s minimums apply to real runs.
+	c.PollInterval, c.SampleInterval = Duration{5 * time.Millisecond}, Duration{50 * time.Millisecond}
+	return c
+}
+
+func runFake(t *testing.T, f *fakeCluster, mutate func(*Config)) Report {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(f.cpMetrics()))
+	}))
+	defer srv.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	down.Close()
+	c := testConfig(t, Target{Name: "control-plane", URL: srv.URL + "/metrics"})
+	if mutate != nil {
+		mutate(&c)
+	}
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Cfg: c, API: f, Rec: rec, Scraper: NewScraper(c.KeepBucketsFor)}
+	rep, err := r.Run(context.Background(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The report is reproducible from recorded files alone.
+	again, err := BuildReport(c.OutputDirectory)
+	if err != nil || again.Pass != rep.Pass || len(again.Checks) != len(rep.Checks) {
+		t.Fatalf("report not reproducible: %v", err)
+	}
+	for _, name := range []string{ReportJSON, ReportMD, SamplesFile, EventsFile, RunFile} {
+		if _, err := os.Stat(filepath.Join(c.OutputDirectory, name)); err != nil {
+			t.Fatalf("missing %s", name)
+		}
+	}
+	return rep
+}
+
+func check(rep Report, name string) *Check {
+	for i := range rep.Checks {
+		if rep.Checks[i].Name == name {
+			return &rep.Checks[i]
+		}
+	}
+	return nil
+}
+
+func TestCleanRunPassesAndDrains(t *testing.T) {
+	f := newFakeCluster()
+	rep := runFake(t, f, nil)
+	if !rep.Pass {
+		t.Fatalf("clean run failed:\n%s", Markdown(rep))
+	}
+	if len(f.machines) != 0 {
+		t.Fatalf("drain left %d machines", len(f.machines))
+	}
+	if f.execs.Load() == 0 {
+		t.Fatal("no sessions or storage pressure executed")
+	}
+	seen := map[string]bool{}
+	for _, a := range rep.Actions {
+		seen[a.Action] = true
+	}
+	for _, want := range []string{"create", "drain_delete"} {
+		if !seen[want] {
+			t.Fatalf("action %s never ran: %+v", want, rep.Actions)
+		}
+	}
+	var step *LatencyStats
+	for i := range rep.Latencies {
+		if rep.Latencies[i].Family == "agents_cloud_operation_step_duration_seconds" {
+			step = &rep.Latencies[i]
+		}
+	}
+	if step == nil || step.P50 != 10 || step.Mean != 5 {
+		t.Fatalf("server latency summary wrong: %+v", rep.Latencies)
+	}
+	md := Markdown(rep)
+	if !strings.Contains(md, "PASS") || strings.Contains(md, "0123456789abcdef0123456789abcdef") {
+		t.Fatalf("markdown must carry verdict and no operation IDs:\n%s", md)
+	}
+}
+
+func TestLeaksAndFailuresFailTheRun(t *testing.T) {
+	f := newFakeCluster()
+	f.leakFDsPerAction = 5
+	f.leakHoldOnDelete = true
+	f.failSuspend = true
+	rep := runFake(t, f, func(c *Config) {
+		c.Mix = Mix{Create: 2, CheckpointCycle: 3, Delete: 1}
+		c.DrainTimeout = Duration{200 * time.Millisecond}
+	})
+	if rep.Pass {
+		t.Fatalf("leaking run passed:\n%s", Markdown(rep))
+	}
+	for _, name := range []string{"open_fds", "reserved_machines", "action_failure_ratio"} {
+		c := check(rep, name)
+		if c == nil || c.Status != "fail" {
+			t.Fatalf("check %s should fail: %+v\n%s", name, c, Markdown(rep))
+		}
+	}
+}
+
+func TestScrapeFailuresAreCategorised(t *testing.T) {
+	dir := t.TempDir()
+	s := NewScraper(nil)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := down.URL
+	down.Close()
+	if got := s.Scrape(context.Background(), Target{Name: "x", URL: url}, PhaseSteady); got.OK || got.Error != "unreachable" {
+		t.Fatalf("%+v", got)
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("not metrics {\n")) }))
+	defer bad.Close()
+	if got := s.Scrape(context.Background(), Target{Name: "x", URL: bad.URL}, PhaseSteady); got.OK || got.Error != "parse" {
+		t.Fatalf("%+v", got)
+	}
+	// Buckets are kept only for configured families.
+	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("a_bucket{le=\"1\"} 1\nb_bucket{le=\"1\"} 1\nb_count 1\nc NaN\n"))
+	}))
+	defer ok.Close()
+	got := NewScraper([]string{"a"}).Scrape(context.Background(), Target{Name: "x", URL: ok.URL}, PhaseSteady)
+	if _, has := got.Values[`a_bucket{le="1"}`]; !has || len(got.Values) != 2 {
+		t.Fatalf("bucket filtering: %v", got.Values)
+	}
+	// A truncated trailing line from a killed run is tolerated.
+	rec, err := OpenRecorder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Sample(got)
+	rec.Close()
+	fh, _ := os.OpenFile(filepath.Join(dir, SamplesFile), os.O_APPEND|os.O_WRONLY, 0)
+	fh.WriteString(`{"t":"2026-`)
+	fh.Close()
+	if samples, err := ReadSamples(dir); err != nil || len(samples) != 1 {
+		t.Fatalf("truncated tail: %v %d", err, len(samples))
+	}
+	if _, err := OpenRecorder(dir); err == nil {
+		t.Fatal("recorder must refuse an existing run directory")
+	}
+}
+
+func TestConfigValidation(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := filepath.Join(dir, fmt.Sprintf("c%d.json", time.Now().UnixNano()))
+		os.WriteFile(p, []byte(body), 0o600)
+		return p
+	}
+	good := `{"origin":"https://cp.example.test","state_directory":"/tmp/s","email":"a@b","password_file":"/tmp/pw","project":"p","template":"t","output_directory":"/tmp/o","duration":"1h","workers":2,"max_machines":4,"mix":{"create":1},"targets":[{"name":"cp","url":"http://127.0.0.1:9464/metrics"}]}`
+	c, err := LoadConfig(write(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SampleInterval.Duration != time.Minute || c.Tolerances.OpenFDs != 16 || len(c.KeepBucketsFor) == 0 {
+		t.Fatalf("defaults not applied: %+v", c)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, `"duration":"1h"`, `"duration":3600`, 1),
+		strings.Replace(good, `"mix":{"create":1}`, `"mix":{"create":0}`, 1),
+		strings.Replace(good, `https://cp.example.test`, `http://cp.example.test`, 1),
+		strings.Replace(good, `"workers":2`, `"workers":2,"unknown":1`, 1),
+		strings.Replace(good, `http://127.0.0.1:9464/metrics`, `http://user:pw@127.0.0.1:9464/metrics`, 1),
+		strings.Replace(good, `"project":"p"`, `"project":"../p"`, 1),
+	} {
+		if _, err := LoadConfig(write(bad)); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}
+
+func TestParseKeyAndSlope(t *testing.T) {
+	s := parseKey(`x_bucket{a="q\"b",le="+Inf"}`)
+	if s.name != "x_bucket" || s.labels["a"] != `q"b` || s.labels["le"] != "+Inf" {
+		t.Fatalf("%+v", s)
+	}
+	if v := slope([]float64{0, 1, 2}, []float64{1, 3, 5}); v != 2 {
+		t.Fatal(v)
+	}
+}
+
+func TestInterruptedRunStillDrainsAndFails(t *testing.T) {
+	f := newFakeCluster()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(f.cpMetrics()))
+	}))
+	defer srv.Close()
+	c := testConfig(t, Target{Name: "control-plane", URL: srv.URL + "/metrics"})
+	c.Duration = Duration{time.Hour}
+	c.Mix = Mix{Create: 1}
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		// Interrupt once the steady phase has created machines.
+		for {
+			f.mu.Lock()
+			n := len(f.machines)
+			f.mu.Unlock()
+			if n >= 2 {
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	r := &Runner{Cfg: c, API: f, Rec: rec, Scraper: NewScraper(c.KeepBucketsFor)}
+	rep, err := r.Run(ctx, "interrupted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	left := len(f.machines)
+	f.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("interrupted run left %d machines", left)
+	}
+	if rep.Pass {
+		t.Fatalf("interrupted run passed:\n%s", Markdown(rep))
+	}
+	if c := check(rep, "run_complete"); c == nil || c.Status != "fail" {
+		t.Fatalf("run_complete must fail: %+v", c)
+	}
+	if c := check(rep, "drain_complete"); c == nil || c.Status != "pass" {
+		t.Fatalf("drain must complete after interruption: %+v", c)
+	}
+	if rep.Samples[PhaseFinal] == 0 {
+		t.Fatal("final sample skipped after interruption")
+	}
+}
+
+func TestMissingLeakEvidenceFails(t *testing.T) {
+	now := time.Now().UTC()
+	info := RunInfo{RunID: "r", Started: now, Tolerances: Tolerances{OpenFDs: 1, Goroutines: 1, ActionFailure: 0.5, ScrapeFailure: 0.5}}
+	events := []Event{{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
+	cp := map[string]float64{"agents_cloud_capacity_reserved_machines": 0}
+	sample := func(target, phase string, ok bool, v map[string]float64) Sample {
+		return Sample{Time: now, Target: target, Phase: phase, OK: ok, Values: v}
+	}
+	// Every phase recorded and scrape failures within tolerance, but the
+	// final scrape failed: no leak can be ruled out.
+	rep := Evaluate(info, []Sample{sample("cp", PhaseBaseline, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseFinal, false, nil)}, events)
+	if c := check(rep, "leak_checks"); rep.Pass || c == nil || c.Status != "fail" {
+		t.Fatalf("missing final sample must fail: %+v\n%s", c, Markdown(rep))
+	}
+	// A run whose targets never export control-plane accounting cannot pass.
+	node := map[string]float64{"agents_cloud_process_open_fds": 10}
+	rep = Evaluate(info, []Sample{sample("node", PhaseBaseline, true, node), sample("node", PhaseSteady, true, node), sample("node", PhaseFinal, true, node)}, events)
+	if c := check(rep, "control_plane_accounting"); rep.Pass || c == nil || c.Status != "fail" {
+		t.Fatalf("missing accounting must fail: %+v\n%s", c, Markdown(rep))
+	}
+	rep = Evaluate(info, []Sample{sample("cp", PhaseBaseline, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseFinal, true, cp)}, events)
+	if !rep.Pass {
+		t.Fatalf("clean evidence must pass:\n%s", Markdown(rep))
+	}
+}

@@ -33,6 +33,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewgateway"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -56,6 +57,9 @@ func run() error {
 		return errors.New("use --config with a configuration file")
 	}
 	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled, *desktopEnabled, *terminalEnabled); err != nil {
+		return err
+	}
+	if err := telemetry.ConfigureLogging("control-plane", os.Stderr); err != nil {
 		return err
 	}
 	cfg, err := config.Load(*path)
@@ -210,6 +214,7 @@ func run() error {
 		}
 		handler = observability.http.Wrap(handler)
 	}
+	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
 		server.TLSConfig.ClientCAs = nodeRoots

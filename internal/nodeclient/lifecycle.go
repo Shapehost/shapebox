@@ -147,6 +147,7 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 	return c.reconcileAssignmentMode(ctx, command, false)
 }
 func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.Command, cleanupOnly bool) error {
+	ctx = commandContext(ctx, command)
 	var desired machines.DesiredState
 	c.mu.Lock()
 	e := c.post(ctx, "/v1/nodes/commands/desired", map[string]string{"operation_id": command.OperationID, "command_sha256": command.SHA256()}, &desired, true)
@@ -188,6 +189,7 @@ func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.C
 }
 
 func (c *Client) reconcileLifecycleAssignment(ctx context.Context, command machines.Command) error {
+	ctx = commandContext(ctx, command)
 	// Each selected assignment gets a short actual-state reconciliation budget.
 	// A stalled helper cannot consume the whole tick before unrelated cleanup.
 	observeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
