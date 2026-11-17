@@ -27,6 +27,11 @@ Source: [signed release archives](../signed-release-archives.md),
    entries. The verifier does not *require* them to be present, so check the
    authenticated manifest for them if your policy needs them.
 
+The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recovery`,
+`bin/guest-agent`, `bin/node-agent`, `bin/vmctl`), one SBOM per binary, the
+notices, and two reviewed text files under `share/`: the control-plane unit and
+its optional `sysusers.d` account file. Extraction installs nothing.
+
 The verifier has no freshness or anti-rollback check. It accepts any validly
 signed version that you name explicitly. Keep the manifest and verification
 output as provenance.
@@ -35,7 +40,8 @@ output as provenance.
 
 Source: [control-plane setup](../control-plane-local-setup.md),
 [node issuer setup](../node-enrollment-setup.md),
-`cmd/control-plane/main.go`, `cmd/vmctl/main.go`, `cmd/vmctl/nodeca.go`.
+`cmd/control-plane/main.go`, `cmd/vmctl/main.go`, `cmd/vmctl/nodeca.go`,
+`cmd/vmctl/execution_key.go`, `packaging/systemd/`, `packaging/sysusers.d/`.
 
 - Write a strict JSON configuration. Unknown fields are rejected. Put the
   PostgreSQL URL in a separate owner-only `database_url_file`. TLS mode needs
@@ -44,8 +50,7 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
   PEM private key ([M3 preparation](../runbooks/m3-persistent-workflow-preparation.md)).
-  No product command generates this key outside development Compose; see
-  [known gaps](known-gaps.md#trust-and-keys).
+  Create it with `vmctl execution-key-init` ([below](#execution-signing-key)).
 - Issue the single-use administrator bootstrap token with
   `vmctl bootstrap --config FILE --token-file NEW_FILE [--ttl 15m]`. This command
   applies the embedded migrations. Start `control-plane --config FILE`. The
@@ -53,6 +58,76 @@ Source: [control-plane setup](../control-plane-local-setup.md),
 - The control plane applies the embedded, checksum-verified migrations at startup
   (`migrations.Apply`). See [upgrade](upgrade.md#control-plane) for what that
   means for later releases.
+
+### Execution signing key
+
+```sh
+vmctl execution-key-init --key-file /ABSOLUTE/PRIVATE/execution.key
+vmctl execution-key-public --key-file /ABSOLUTE/PRIVATE/execution.key
+```
+
+`execution-key-init` writes a new Ed25519 PKCS#8 PEM private key, the exact
+format `execution_signing_key_file` loads. The file is created with
+`O_CREAT|O_EXCL|O_NOFOLLOW` and mode `0600`, and is never replaced. The command
+refuses a relative or unclean path, a parent that is a symlink, group- or
+world-writable, or owned by anyone other than you or root, and any location
+inside a Git work tree (lexical or resolved ancestry). It prints only
+`{"public_key":…,"key_id":…}`. `public_key` is the canonical unpadded base64url
+value for each node's runtime trust document
+([trust bootstrap](#trust-bootstrap-for-a-node)). `key_id` is the SHA-256 of the
+raw public key, the `key_id` every grant signed by this key carries.
+
+The control plane reads the key with `config.ReadSecret`, which requires the
+**effective user to own the file**. Run `execution-key-init` as the service
+account (for example `sudo -u agents-cloud-cp vmctl execution-key-init …` into a
+directory that account owns), or run it as root and `chown` the file to the
+service account afterwards. `execution-key-public` re-derives the identity of an
+existing key under the same ownership and permission checks. Never reuse the TLS
+or node-CA key: the control plane refuses an execution key equal to the node-CA
+key. Key rotation is still a gap ([known gaps](known-gaps.md#trust-and-keys)).
+
+### Control-plane service unit
+
+The signed archive ships a reviewed unit,
+`share/systemd/agents-cloud-control-plane.service`, and an optional account
+file, `share/sysusers.d/agents-cloud-control-plane.conf`. Nothing installs,
+enables or starts either one, and nothing creates an account for you. To use them:
+
+1. Optional, explicit account creation. Review the file, then as root:
+   `systemd-sysusers ./share/sysusers.d/agents-cloud-control-plane.conf`. It
+   creates the system user and group `agents-cloud-cp` (UID/GID 61003 when free,
+   matching development Compose; otherwise another system ID), home
+   `/nonexistent`, shell `/usr/sbin/nologin`. Check the result with
+   `id agents-cloud-cp`. You can create the same account with your own tooling
+   instead.
+2. Copy the verified `bin/control-plane` to `/opt/agents-cloud/bin/control-plane`
+   (root-owned, `0755`) and write the configuration to
+   `/etc/agents-cloud/control-plane.json`, readable by `agents-cloud-cp`. Every
+   protected file the configuration names (database URL, TLS and node-CA keys,
+   execution key, OIDC client secret, recovery receipt) must be owned by
+   `agents-cloud-cp` with no group or other access: the control plane checks
+   ownership against its effective user.
+3. Copy the unit to `/etc/systemd/system/`, run `systemd-analyze verify` on it,
+   then `systemctl daemon-reload` and `systemctl enable --now
+   agents-cloud-control-plane.service` in your change window.
+
+The unit runs as `agents-cloud-cp` with no capabilities, `NoNewPrivileges=yes`,
+`ProtectSystem=strict` and no `ReadWritePaths=`: the control plane writes nothing
+to disk (logs go to the journal, state to PostgreSQL). It also sets
+`ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateIPC`, kernel, clock,
+hostname and control-group protection, `RestrictNamespaces`,
+`MemoryDenyWriteExecute`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, a
+`@system-service` system-call filter without `@privileged`, and hides the node
+installer's configuration and state paths. `ExecStart` passes
+`--terminal-relay --desktop-relay --file-stream-relay` as in the
+[persistent workflow](../runbooks/linux-user-workflow.md). Because no
+capability is granted, `listen`, `metrics.listen` and `preview.listen` must use
+ports 1024 or higher. Change paths, flags or `AGENTS_CLOUD_LOG_FORMAT` only
+with a reviewed drop-in (`systemctl edit`); a port below 1024 needs both
+`CapabilityBoundingSet=CAP_NET_BIND_SERVICE` and
+`AmbientCapabilities=CAP_NET_BIND_SERVICE` there. Do not loosen the sandbox in
+the shipped file. There is no upgrade procedure for the binary
+([upgrade](upgrade.md#control-plane)).
 
 [Development Compose](../control-plane-compose.md) is an alternative for
 development only. Its initializer creates random credentials, the node CA, the
@@ -114,7 +189,8 @@ product checks the account but does not create or delete it.
 - For a runtime-enabled node, set `expected_node_id` to the ticket's
   `reserved_node_id`. Supply a root `0600` runtime trust document with the same
   `node_id`. Its `public_key` is the control plane's execution-signing public key
-  as canonical unpadded base64url. The installer refuses a missing or mismatched
+  as canonical unpadded base64url: the `public_key` printed by
+  `vmctl execution-key-init` or `vmctl execution-key-public`. The installer refuses a missing or mismatched
   expected ID ([runtime installation](../runtime-installation.md)).
 
 ### What apply does

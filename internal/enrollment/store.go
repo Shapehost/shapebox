@@ -166,12 +166,16 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 		return Identity{}, err
 	}
 	var pool string
-	var consumed, expired bool
+	var consumed, expired, cancelled bool
 	var nodeID, reservedNodeID sql.NullString
 	var previous, certPEM, caPEM []byte
-	err = tx.QueryRowContext(ctx, `SELECT pool,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),node_id,csr_sha256,certificate_pem,ca_pem,reserved_node_id FROM enrollment_tickets WHERE id=$1`, id).Scan(&pool, &consumed, &expired, &nodeID, &previous, &certPEM, &caPEM, &reservedNodeID)
+	err = tx.QueryRowContext(ctx, `SELECT pool,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),cancelled_at IS NOT NULL,node_id,csr_sha256,certificate_pem,ca_pem,reserved_node_id FROM enrollment_tickets WHERE id=$1`, id).Scan(&pool, &consumed, &expired, &cancelled, &nodeID, &previous, &certPEM, &caPEM, &reservedNodeID)
 	if err != nil {
 		return Identity{}, err
+	}
+	// A cancelled ticket is indistinguishable from an expired one to the redeemer.
+	if cancelled {
+		return Identity{}, ErrUnavailable
 	}
 	if consumed {
 		if !bytes.Equal(previous, csrHash[:]) {
@@ -242,7 +246,7 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 		return Identity{}, err
 	}
 	var consumedID string
-	err = tx.QueryRowContext(ctx, `UPDATE enrollment_tickets SET consumed_at=clock_timestamp(),node_id=$2,csr_sha256=$3,certificate_pem=$4,ca_pem=$5,certificate_der=$6 WHERE id=$1 AND expires_at>clock_timestamp() AND consumed_at IS NULL RETURNING id`, id, newID, csrHash[:], certPEM, caPEM, leaf.Raw).Scan(&consumedID)
+	err = tx.QueryRowContext(ctx, `UPDATE enrollment_tickets SET consumed_at=clock_timestamp(),node_id=$2,csr_sha256=$3,certificate_pem=$4,ca_pem=$5,certificate_der=$6 WHERE id=$1 AND expires_at>clock_timestamp() AND consumed_at IS NULL AND cancelled_at IS NULL RETURNING id`, id, newID, csrHash[:], certPEM, caPEM, leaf.Raw).Scan(&consumedID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Identity{}, ErrUnavailable
 	}
@@ -308,47 +312,16 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	}
 	return n, nil
 }
+
+// List returns the whole inventory when it has at most MaxNodePage nodes and is
+// unavailable otherwise; larger inventories must use ListPage.
 func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	nodes, more, err := s.listNodes(ctx, actor, "", MaxNodePage)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	if err = admin(ctx, tx, actor); err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,linux_smoke_current,artifact_policy_approved,readiness_scope FROM node_inventory ORDER BY id LIMIT 1001")
-	if err != nil {
-		return nil, err
-	}
-	var nodes []Node
-	for rows.Next() {
-		var n Node
-		var caps []byte
-		var heartbeat sql.NullTime
-		if err = rows.Scan(&n.ID, &n.Pool, &n.State, &n.Sequence, &caps, &heartbeat, &n.ExpiresAt, &n.LinuxSmokeCurrent, &n.ArtifactPolicyApproved, &n.ReadinessScope); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		n.Capabilities = caps
-		if heartbeat.Valid {
-			n.LastHeartbeat = &heartbeat.Time
-		}
-		nodes = append(nodes, n)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	if len(nodes) > 1000 {
+	if more {
 		return nil, ErrUnavailable
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	if nodes == nil {
-		nodes = []Node{}
 	}
 	return nodes, nil
 }

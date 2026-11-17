@@ -89,7 +89,7 @@ class GenerationCaptureBoundaryTests(unittest.TestCase):
             return json.dumps({'node_id': 'node'}) if str(path).endswith('identity.json') else '{}'
         with patch.object(Path, 'read_text', read), patch.object(Path, 'write_text'), patch.object(Path, 'chmod'), patch('linux_product_fixture.subprocess.check_output', return_value=b'a' * 44):
             with self.assertRaises(ReachedBaseline):
-                linux_product_fixture.run(work=Path('/private-fixture'), fixture=None, provenance={}, request=lambda *args: self.fail('runtime request before baseline'), command=command, vmctl=None, origin=None, password=None, ca_file=None, sql=None, progress={}, after_initial_helper_restart=baseline)
+                linux_product_fixture.run(work=Path('/private-fixture'), fixture=None, provenance={'shape': {}, 'shape_sha256': 'a' * 64}, request=lambda *args: self.fail('runtime request before baseline'), command=command, vmctl=None, origin=None, password=None, ca_file=None, sql=None, progress={}, after_initial_helper_restart=baseline)
         self.assertEqual(events[-1], ('baseline',))
 
 class GenerationConnectTests(unittest.TestCase):

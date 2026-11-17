@@ -207,3 +207,57 @@ func TestContractMultipartCleanupOwnedOnlyOnRealS3(t *testing.T) {
 		t.Fatal("wrong uploads aborted", remaining)
 	}
 }
+
+// Sweep collection of a canceled upload whose chunk keys are unknown: only
+// project chunk keys that no present manifest references are deleted, and the
+// listing never crosses into a sibling installation prefix or another project.
+func TestContractSweepCollectsCanceledUploadDebtOnRealS3(t *testing.T) {
+	env := contract(t)
+	ctx := context.Background()
+	engine, e := snapshotpublication.New(env.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	shared := bytes.Repeat([]byte{5}, 4096)
+	dataA, partial := []byte("sweep-data-a"), []byte("sweep-partial-c")
+	sa := contractSource(strings.Repeat("1", 32), shared, dataA)
+	idA, idC := strings.Repeat("a", 32), strings.Repeat("c", 32)
+	pa, e := engine.Publish(ctx, sa, idA, bytes.NewReader(shared), bytes.NewReader(dataA))
+	if e != nil {
+		t.Fatal(e)
+	}
+	put := func(key string, body []byte) {
+		t.Helper()
+		if _, e := env.raw.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(env.bucket), Key: aws.String(key), Body: bytes.NewReader(body)}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// The canceled upload wrote one unique chunk and re-wrote the shared one.
+	unique := "projects/project/chunks/raw/" + hash(partial)
+	put(env.root+unique, partial)
+	// Never swept: another project's orphan, a sibling installation's chunk with
+	// an identical relative key, and an unknown key shape under the chunk prefix.
+	put(env.root+"projects/project2/chunks/raw/"+hash(partial), partial)
+	sibling := strings.TrimSuffix(env.root, "/") + "-sibling/" + unique
+	put(sibling, partial)
+	put(env.root+"projects/project/chunks/raw/notes", []byte("x"))
+	sc := contractSource(strings.Repeat("3", 32), shared, partial)
+	plan := snapshotpublication.CollectionPlan{Target: snapshotpublication.ManifestRef{ID: idC, Version: 1, Source: sc}, Protectors: []snapshotpublication.ManifestRef{{ID: idA, Version: 1, Source: sa, ManifestSHA256: pa.ManifestSHA256}}, Sweep: true}
+	report, e := engine.Collect(ctx, env.store, plan)
+	if e != nil || !report.Sweep || !report.ManifestAbsentBefore || report.DeletedChunks != 1 || report.RetainedSharedChunks != 2 || report.ProtectorsRead != 1 {
+		t.Fatalf("sweep %+v %v", report, e)
+	}
+	keys := map[string]bool{}
+	for _, k := range env.list(t, env.root) {
+		keys[k] = true
+	}
+	if keys[unique] || !keys["projects/project2/chunks/raw/"+hash(partial)] || !keys["projects/project/chunks/raw/notes"] || len(env.list(t, sibling)) != 1 {
+		t.Fatal("sweep scope", keys)
+	}
+	if _, e = engine.Verify(ctx, sa, idA); e != nil {
+		t.Fatal("protector no longer restores", e)
+	}
+	if report, e = engine.Collect(ctx, env.store, plan); e != nil || report.DeletedChunks != 0 {
+		t.Fatal("replay", report, e)
+	}
+}

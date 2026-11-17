@@ -159,7 +159,7 @@ func (c *Client) OperatorInventory(ctx context.Context, resource string) (json.R
 	path := ""
 	switch resource {
 	case "nodes":
-		path = "/v1/nodes"
+		return c.allNodes(ctx)
 	case "artifact-policies":
 		path = "/v1/node-artifact-policies"
 	default:
@@ -224,6 +224,11 @@ func (c *Client) IssueEnrollment(ctx context.Context, name, pool string, ttl int
 		Available bool   `json:"token_available"`
 	}
 	if json.Unmarshal(raw, &response) != nil || !recoveryNode.MatchString(response.ID) || (response.ReservedNodeID != "" && !recoveryNode.MatchString(response.ReservedNodeID)) || response.Pool != pool || !response.ExpiresAt.After(time.Now()) || !response.Available || len(response.Token) < 16 || len(response.Token) > 4096 {
+		if recoveryNode.MatchString(response.ID) && !response.Available {
+			// The ticket ID is not a credential. Naming it lets the operator cancel
+			// the ticket whose one-time token reply was lost.
+			return zero, errors.New("enrollment ticket " + response.ID + " token unavailable (first reply lost?); cancel it with `vmctl user enrollment-ticket-cancel --ticket " + response.ID + " --reason issuance_reply_lost`, then issue a fresh request")
+		}
 		return zero, errors.New("enrollment ticket unavailable; preserve state and explicitly issue a fresh request if the first reply was lost")
 	}
 	tokenBytes, tokenErr := base64.RawURLEncoding.DecodeString(response.Token)

@@ -49,6 +49,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) > 0 && provisioningCommand(args[0]) {
 		return userProvisioningCommand(args, input, out)
 	}
+	if len(args) > 0 && (args[0] == "node-revoke" || args[0] == "enrollment-ticket-cancel") {
+		return userNodeAdminCommand(args, out)
+	}
 	if len(args) > 0 && operatorCommand(args[0]) {
 		return userOnboardingCommand(args, input, out)
 	}
@@ -56,7 +59,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|project-create|member-set|member-remove|nodes|node-maintenance-plan|artifact-policies|enrollment-ticket|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort [flags]")
+		return errors.New("usage: vmctl user checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-revoke|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -69,7 +72,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userFileCommand(args, out)
 	}
 	switch action {
-	case "checkpoint-collect", "checkpoint-cancel", "checkpoint-cold-recover-contained", "checkpoint-cold-recover-uncertain", "checkpoint-cold-dispose", "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort":
+	case "checkpoint-collect", "checkpoint-cancel", "checkpoint-cold-recover-contained", "checkpoint-cold-recover-uncertain", "checkpoint-cold-dispose", "checkpoint-cold-recover", "checkpoint-cold-status", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "checkpoint", "checkpoint-refresh", "login", "logout", "session", "projects", "templates", "machines", "create", "start", "stop", "delete", "operation", "watch", "exec", "exec-result", "snapshot-recovery", "snapshots", "snapshot", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publications", "publication", "publication-cancel", "publication-restore", "publication-restore-abort", "publication-delete", "publication-delete-revoke", "publication-retention", "publication-collection-reassign":
 	default:
 		return errors.New("unknown user command")
 	}
@@ -90,6 +93,8 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	checkpoint := flags.String("checkpoint", "", "checkpoint ID")
 	discoveryHash := flags.String("discovery-sha256", "", "exact discovery hash for compare-and-swap refresh")
 	publication := flags.String("publication", "", "publication ID")
+	toNode := flags.String("to-node", "", "node that takes over remote collection (publication-collection-reassign)")
+	disposition := flags.String("source-disposition", "", "source_revoked or source_declared_lost (publication-collection-reassign)")
 	snapshot := flags.String("snapshot", "", "snapshot ID")
 	operation := flags.String("operation", "", "operation ID")
 	request := flags.String("request", "", "stable local request name; reuse for exact retries")
@@ -126,6 +131,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	}
 	if *timeout < time.Second || *timeout > 30*time.Minute {
 		return errors.New("timeout must be 1s..30m")
+	}
+	if (*toNode != "" || *disposition != "") != (action == "publication-collection-reassign") {
+		return errors.New("publication-collection-reassign requires --to-node and --source-disposition, which apply to no other command")
+	}
+	if action == "publication-collection-reassign" && (*toNode == "" || (*disposition != "source_revoked" && *disposition != "source_declared_lost")) {
+		return errors.New("--source-disposition must be source_revoked or source_declared_lost")
 	}
 	if *jsonOutput && action != "snapshot-recovery" {
 		return errors.New("--json only applies to snapshot-recovery; other commands already return JSON")
@@ -240,7 +251,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		_, e = fmt.Fprintln(out, "Signed out. Local session cleared.")
 		return e
-	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication":
+	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication", "publication-retention":
 		id := *operation
 		if action == "checkpoint-cold-status" {
 			id = *machine
@@ -248,7 +259,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		if action == "checkpoint" {
 			id = *checkpoint
 		}
-		if action == "publication" {
+		if action == "publication" || action == "publication-retention" {
 			id = *publication
 		}
 		if action == "snapshot" {
@@ -292,6 +303,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 			return e
 		}
 		return print(data)
+	case "publication-collection-reassign":
+		data, e := c.ReassignPublicationCollection(ctx, *request, *project, *publication, *toNode, *disposition)
+		if e != nil {
+			return e
+		}
+		return print(data)
 	case "watch":
 		return c.Watch(ctx, *project, *operation, *interval, print)
 	default:
@@ -301,7 +318,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		} else if action == "snapshot-delete" || action == "snapshot-restore" || action == "snapshot-publish" {
 			target = *snapshot
 		}
-		if action == "publication-cancel" || action == "publication-restore" {
+		if action == "publication-cancel" || action == "publication-restore" || action == "publication-delete" || action == "publication-delete-revoke" {
 			target = *publication
 		}
 		data, e := c.Mutate(ctx, *request, *project, action, target)

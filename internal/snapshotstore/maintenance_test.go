@@ -38,6 +38,9 @@ type maintenanceFixture struct {
 	pageSize int
 	failList bool
 	hugeList bool
+	// listForeign makes object listing return a key outside the requested
+	// prefix, as a misbehaving provider might.
+	listForeign bool
 }
 
 func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +48,42 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	const bucket = "/snapshot-test/"
 	switch {
+	case r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2":
+		if f.failList {
+			errorXML(w, 503, "SlowDown")
+			return
+		}
+		if f.hugeList {
+			w.Header().Set("Content-Type", "application/xml")
+			w.Write(bytes.Repeat([]byte(" "), maxListingResponseLen+10))
+			return
+		}
+		q := r.URL.Query()
+		prefix, after := q.Get("prefix"), q.Get("start-after")
+		limit := f.pageSize
+		if n, e := fmt.Sscan(q.Get("max-keys"), &limit); n != 1 || e != nil || limit > f.pageSize {
+			limit = f.pageSize
+		}
+		var keys []string
+		for key := range f.objects {
+			if strings.HasPrefix(key, prefix) && key > after {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		truncated := len(keys) > limit
+		if truncated {
+			keys = keys[:limit]
+		}
+		if f.listForeign {
+			keys = append(keys, "lab/other/"+strings.Repeat("z", 8))
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprintf(w, `<ListBucketResult><Name>snapshot-test</Name><IsTruncated>%t</IsTruncated><KeyCount>%d</KeyCount>`, truncated, len(keys))
+		for _, key := range keys {
+			fmt.Fprintf(w, `<Contents><Key>%s</Key><Size>1</Size></Contents>`, key)
+		}
+		fmt.Fprint(w, `</ListBucketResult>`)
 	case r.Method == http.MethodGet && r.URL.Query().Has("uploads"):
 		if f.failList {
 			errorXML(w, 503, "SlowDown")
@@ -142,6 +181,59 @@ func TestDeleteExactOwnedKeyIdempotent(t *testing.T) {
 	}
 	if len(f.deleted) != 2 {
 		t.Fatal("invalid key reached provider")
+	}
+}
+
+func TestListProjectPrefixBoundedAndOrdered(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	f.pageSize = 2
+	chunks := []string{"projects/p/chunks/raw/" + strings.Repeat("a", 64), "projects/p/chunks/raw/" + strings.Repeat("b", 64), "projects/p/chunks/gzip/" + strings.Repeat("c", 64)}
+	for _, k := range chunks {
+		f.objects["lab/snapshots/"+k] = []byte("x")
+	}
+	// Neither another project nor another installation prefix is listed.
+	f.objects["lab/snapshots/projects/p2/chunks/raw/"+strings.Repeat("d", 64)] = []byte("x")
+	f.objects["lab/other/projects/p/chunks/raw/"+strings.Repeat("e", 64)] = []byte("x")
+	var got []string
+	after := ""
+	for i := 0; ; i++ {
+		keys, more, e := s.List(context.Background(), "projects/p/chunks/", after, 2)
+		if e != nil {
+			t.Fatal(e)
+		}
+		got = append(got, keys...)
+		if !more {
+			break
+		}
+		after = keys[len(keys)-1]
+		if i > 3 {
+			t.Fatal("listing did not advance")
+		}
+	}
+	want := append([]string(nil), chunks...)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("listed %v want %v", got, want)
+	}
+	for _, bad := range []struct {
+		prefix, after string
+		limit         int
+	}{{"", "", 1}, {"projects/", "", 1}, {"projects/p/chunks", "", 1}, {"projects/p/other/", "", 1}, {"projects/p/chunks/", "projects/q/chunks/x", 1}, {"projects/p/chunks/", "", 0}, {"projects/p/chunks/", "", 1001}, {"../projects/p/chunks/", "", 1}} {
+		if _, _, e := s.List(context.Background(), bad.prefix, bad.after, bad.limit); !errors.Is(e, ErrInvalid) {
+			t.Fatalf("%+v reached listing: %v", bad, e)
+		}
+	}
+	f.listForeign = true
+	if _, _, e := s.List(context.Background(), "projects/p/chunks/", "", 10); !errors.Is(e, ErrUnavailable) {
+		t.Fatal("foreign listed key accepted", e)
+	}
+	f.listForeign, f.hugeList = false, true
+	if _, _, e := s.List(context.Background(), "projects/p/chunks/", "", 10); e == nil {
+		t.Fatal("oversized listing accepted")
+	}
+	f.hugeList, f.failList = false, true
+	if _, _, e := s.List(context.Background(), "projects/p/chunks/", "", 10); !errors.Is(e, ErrUnavailable) {
+		t.Fatal("listing failure not unavailable", e)
 	}
 }
 

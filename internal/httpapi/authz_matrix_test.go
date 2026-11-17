@@ -111,6 +111,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: "/v1/node-artifact-policies", Class: authzAdmin, Body: `{"pool":"lab","key":"55555555555555555555555555555555","artifacts":{"architecture":"amd64","helper":"` + hex64a + `","firecracker":"` + hex64a + `","jailer":"` + hex64a + `","kernel":"` + hex64a + `","rootfs":"` + hex64a + `","data_disk":"` + hex64a + `"}}`},
 	{Method: "POST", Path: "/v1/node-artifact-policies/{policy}/revoke", Class: authzAdmin, Body: authzEmpty},
 	{Method: "POST", Path: "/v1/node-enrollments", Class: authzAdmin, Body: `{"pool":"lab","key":"authz-matrix-enrollment","ttl_seconds":600}`},
+	{Method: "POST", Path: "/v1/node-enrollments/{id}/cancel", Class: authzAdmin, Body: `{"reason":"withdrawn"}`, Resource: "ticket"},
 	{Method: "GET", Path: "/v1/nodes", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/nodes/{node}/certificate-recovery", Class: authzAdmin, Body: `{"key":"66666666666666666666666666666666","prior_fingerprint":"{fingerprint}","csr_sha256":"` + hex64a + `","ttl_seconds":300}`},
 	// Probed after certificate recovery: revocation retires the fixture node.
@@ -173,6 +174,7 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}/retention", Class: authzProject},
 	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete", Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete-revoke", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/collection-reassign", Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","to_node_id":"node-matrix","disposition":"source_declared_lost"}`},
 	{Method: "POST", Path: authzMachine("publication-restore-abort"), Class: authzProject, Body: authzKey},
 	{Method: "GET", Path: "/v1/projects/{project}/snapshot-recovery", Class: authzProject},
 	// Idle policy, activity, wake and keepalive (idle.go).
@@ -239,9 +241,11 @@ var authzNodeSockets = map[string]string{
 // authzNonRouteTokens are lowercase literals compared against identifiers in
 // the dispatcher sources that are not path segments. Each must be justified.
 var authzNonRouteTokens = map[string]string{
+	"after": "node inventory page query parameter (nodes.go), not a path segment",
 	"code":  "OIDC callback query parameter (oidc.go), not a path segment",
 	"error": "OIDC callback query parameter (oidc.go), not a path segment",
 	"iss":   "OIDC callback query parameter (oidc.go), not a path segment",
+	"limit": "node inventory page query parameter (nodes.go), not a path segment",
 	"state": "OIDC callback query parameter (oidc.go), not a path segment",
 	"write": "file stream relay attachment action (file_stream.go), not a path segment",
 }

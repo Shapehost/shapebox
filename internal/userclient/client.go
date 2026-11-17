@@ -279,6 +279,11 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 				return nil, errors.New("publication ID required")
 			}
 			path += "publications/" + url.PathEscape(id)
+		case "publication-retention":
+			if !identifier.MatchString(id) {
+				return nil, errors.New("publication ID required")
+			}
+			path += "publications/" + url.PathEscape(id) + "/retention"
 		case "snapshot-recovery":
 			path += "snapshot-recovery"
 		case "snapshots":
@@ -346,14 +351,30 @@ func (c *Client) RecoverContainedColdCheckpoint(ctx context.Context, name, proje
 	}
 	return c.mutate(ctx, name, project, "checkpoint-cold-recover-contained", machine, true)
 }
+
+// ReassignPublicationCollection asks a platform administrator's control plane to
+// move a deletion tombstone's remote collection to another node after the
+// current collector was revoked or declared lost.
+func (c *Client) ReassignPublicationCollection(ctx context.Context, name, project, publication, toNode, disposition string) (json.RawMessage, error) {
+	if !identifier.MatchString(toNode) || (disposition != "source_revoked" && disposition != "source_declared_lost") {
+		return nil, errors.New("target node and source disposition source_revoked or source_declared_lost required")
+	}
+	return c.mutateWith(ctx, name, project, "publication-collection-reassign", publication, false, map[string]string{"to_node_id": toNode, "disposition": disposition})
+}
 func (c *Client) mutate(ctx context.Context, name, project, action, target string, acknowledge bool) (json.RawMessage, error) {
+	return c.mutateWith(ctx, name, project, action, target, acknowledge, nil)
+}
+func (c *Client) mutateWith(ctx context.Context, name, project, action, target string, acknowledge bool, extra map[string]string) (json.RawMessage, error) {
 	if e := c.authenticated(); e != nil {
 		return nil, e
 	}
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-collect" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" {
+	if (action == "publication-collection-reassign") != (len(extra) == 2 && extra["to_node_id"] != "" && extra["disposition"] != "") {
+		return nil, errors.New("unsupported mutation")
+	}
+	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-collect" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" && action != "publication-delete" && action != "publication-delete-revoke" && action != "publication-collection-reassign" {
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
@@ -381,6 +402,9 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		if action == "create" {
 			body["template_id"] = target
 		}
+		for k, v := range extra {
+			body[k] = v
+		}
 		encoded, _ := json.Marshal(body)
 		p = pendingRequest{Version: 1, Origin: c.cfg.Origin, UserID: c.session.UserID, Project: project, Action: action, Target: target, Body: encoded}
 		if e = c.store.write(file, p); e != nil {
@@ -397,7 +421,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		return nil, errors.New("invalid retained request")
 	}
 	key, ok := body["key"].(string)
-	validBody := action == "checkpoint-cold-recover-contained" && acknowledge && len(body) == 3 && body["acknowledge_target_data_loss"] == true && body["acknowledge_termination"] == true || action == "create" && len(body) == 2 && body["template_id"] == target || action == "checkpoint-cold-recover" && acknowledge && len(body) == 2 && body["acknowledge_process_loss"] == true || action == "checkpoint-cold-recover-uncertain" && acknowledge && len(body) == 2 && body["acknowledge_target_data_loss"] == true || action != "create" && action != "checkpoint-cold-recover" && action != "checkpoint-cold-recover-uncertain" && action != "checkpoint-cold-recover-contained" && len(body) == 1
+	validBody := action == "checkpoint-cold-recover-contained" && acknowledge && len(body) == 3 && body["acknowledge_target_data_loss"] == true && body["acknowledge_termination"] == true || action == "create" && len(body) == 2 && body["template_id"] == target || action == "checkpoint-cold-recover" && acknowledge && len(body) == 2 && body["acknowledge_process_loss"] == true || action == "checkpoint-cold-recover-uncertain" && acknowledge && len(body) == 2 && body["acknowledge_target_data_loss"] == true || action == "publication-collection-reassign" && len(body) == 3 && body["to_node_id"] == extra["to_node_id"] && body["disposition"] == extra["disposition"] || action != "create" && action != "checkpoint-cold-recover" && action != "checkpoint-cold-recover-uncertain" && action != "checkpoint-cold-recover-contained" && action != "publication-collection-reassign" && len(body) == 1
 	if !ok || len(key) != 64 || !validBody {
 		return nil, errors.New("invalid retained request")
 	}
@@ -430,7 +454,7 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 		path = "/v1/projects/" + project + "/checkpoints/" + target + "/cancel"
 	} else if action == "snapshot-publish" {
 		path = "/v1/projects/" + url.PathEscape(project) + "/snapshots/" + url.PathEscape(target) + "/publications"
-	} else if action == "publication-cancel" || action == "publication-restore" {
+	} else if action == "publication-cancel" || action == "publication-restore" || action == "publication-delete" || action == "publication-delete-revoke" || action == "publication-collection-reassign" {
 		path = "/v1/projects/" + url.PathEscape(project) + "/publications/" + url.PathEscape(target) + "/" + strings.TrimPrefix(action, "publication-")
 	} else if action == "snapshot-create" {
 		path += "/" + target + "/snapshots"

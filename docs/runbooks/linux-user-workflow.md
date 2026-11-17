@@ -36,7 +36,9 @@ The persistent control-plane service must enable the product transports used her
 ```
 
 Use that command in the installation's reviewed service definition, retaining the
-owning account and secret-file permissions. A process that answers health requests
+owning account and secret-file permissions. The signed archive ships one such
+definition, `share/systemd/agents-cloud-control-plane.service`
+([install](../operator/install.md#control-plane-service-unit)). A process that answers health requests
 without these flags does not provide terminal/desktop/file transport. Separate
 preview-domain configuration is optional and is not required for this workflow.
 [Development Compose](../control-plane-compose.md) is an alternative development
