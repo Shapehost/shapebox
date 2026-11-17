@@ -10,14 +10,18 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 )
 
 const operationStreamLifetime = 60 * time.Second
 const operationStreamPoll = time.Second
 const operationStreamWrite = 5 * time.Second
+const operationStreamCapacity = 32
+const operationStreamsPerSession = 2
 
 func eventCursor(project, operation string, revision int64) string {
 	return "v1:" + base64.RawURLEncoding.EncodeToString([]byte(project)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(operation)) + ":" + strconv.FormatInt(revision, 10)
@@ -46,27 +50,40 @@ func operationEventRoute(path string) (string, string, bool) {
 	}
 	return parts[0], parts[2], true
 }
-func (h *Handler) acquireOperationStream(token string) bool {
+
+// acquireOperationStream enforces two streams per auth session, then the
+// shared pool's global, per-project and per-user bounds. The release function
+// is idempotent and returns both the session and the pool slot.
+func (h *Handler) acquireOperationStream(token, user, project string) (func(), streamlimit.Scope, bool) {
 	key := sha256.Sum256([]byte(token))
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.eventStreams >= 32 || h.eventSessions[key] >= 2 {
-		return false
+	if h.eventSessions[key] >= operationStreamsPerSession {
+		h.mu.Unlock()
+		return nil, scopeSession, false
 	}
 	if h.eventSessions == nil {
 		h.eventSessions = make(map[[32]byte]int)
 	}
 	h.eventSessions[key]++
-	h.eventStreams++
-	return true
+	h.mu.Unlock()
+	release, scope, ok := h.eventPool.Acquire(user, project)
+	if !ok {
+		h.releaseOperationSession(key)
+		return nil, scope, false
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			release()
+			h.releaseOperationSession(key)
+		})
+	}, "", true
 }
-func (h *Handler) releaseOperationStream(token string) {
-	key := sha256.Sum256([]byte(token))
+func (h *Handler) releaseOperationSession(key [32]byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.eventStreams--
 	h.eventSessions[key]--
-	if h.eventSessions[key] == 0 {
+	if h.eventSessions[key] <= 0 {
 		delete(h.eventSessions, key)
 	}
 }
@@ -117,12 +134,12 @@ func (h *Handler) operationEvents(w http.ResponseWriter, r *http.Request, projec
 		eventStreamError(w, e)
 		return
 	}
-	if !h.acquireOperationStream(token) {
-		w.Header().Set("Retry-After", "2")
-		failure(w, 429, "too_many_streams")
+	release, scope, ok := h.acquireOperationStream(token, batch.UserID, project)
+	if !ok {
+		poolRefused(w, "too_many_streams", scope)
 		return
 	}
-	defer h.releaseOperationStream(token)
+	defer release()
 	controller := http.NewResponseController(w)
 	if e = controller.SetWriteDeadline(time.Now().Add(operationStreamWrite)); e != nil {
 		failure(w, 503, "stream_unavailable")

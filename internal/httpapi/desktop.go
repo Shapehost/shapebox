@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/desktoprfb"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"log/slog"
 	"net/http"
@@ -22,9 +23,10 @@ func EnableDesktopRelay(handler http.Handler, b *desktoprelay.Broker, ctx contex
 	}
 	h.desktopBroker = b
 	h.desktopContext = ctx
-	h.desktopSlots = make(chan struct{}, 8)
+	h.desktopSlots = streamlimit.New(desktopStreamCapacity, h.shares)
 	h.desktopDataSlots = make(chan struct{}, 16)
 	h.desktopControlSlots = make(chan struct{}, 64)
+	h.startNodeRevocations(ctx)
 	return nil
 }
 func desktopPath(path string) ([]string, bool) {
@@ -154,7 +156,7 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 	stop := context.AfterFunc(h.desktopContext, cancel)
 	defer stop()
 	if node || data {
-		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 || h.refusedNode(r.TLS.PeerCertificates[0]) {
 			failure(w, 401, "node_identity_required")
 			return true
 		}
@@ -265,13 +267,12 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 403, "desktop_denied")
 		return true
 	}
-	select {
-	case h.desktopSlots <- struct{}{}:
-		defer func() { <-h.desktopSlots }()
-	default:
-		failure(w, 429, "desktop_capacity")
+	release, scope, ok := h.desktopSlots.Acquire(p.User.ID, parts[0])
+	if !ok {
+		poolRefused(w, "desktop_capacity", scope)
 		return true
 	}
+	defer release()
 	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return true

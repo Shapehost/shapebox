@@ -7,6 +7,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"net/http"
 	"strings"
@@ -23,7 +24,8 @@ func EnablePreviewRelay(handler http.Handler, b *previewrelay.Broker, ctx contex
 	h.previewPolicy = policy
 	h.previewControlSlots = make(chan struct{}, 64)
 	h.previewDataSlots = make(chan struct{}, 16)
-	h.previewManagementSlots = make(chan struct{}, 16)
+	h.previewManagementSlots = streamlimit.New(previewManagementCapacity, h.shares)
+	h.startNodeRevocations(ctx)
 	return nil
 }
 func previewPath(path string) ([]string, bool) {
@@ -56,13 +58,16 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 		failure(w, 404, "not_found")
 		return true
 	}
-	select {
-	case h.previewManagementSlots <- struct{}{}:
-		defer func() { <-h.previewManagementSlots }()
-	default:
-		failure(w, 429, "preview_capacity")
+	// Management requests are short and the project path segment is authorized
+	// only later, inside the store. Keying the project share by that unverified
+	// segment would let any authenticated user drain a foreign project's share,
+	// so this pool applies the global and per-user bounds only.
+	release, scope, ok := h.previewManagementSlots.Acquire(p.User.ID, "user:"+p.User.ID)
+	if !ok {
+		poolRefused(w, "preview_capacity", scope)
 		return true
 	}
+	defer release()
 	project, machine := parts[0], parts[2]
 	if len(parts) == 4 && r.Method == http.MethodPost {
 		var in struct {
@@ -177,7 +182,7 @@ func (h *Handler) previewSocket(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 400, "invalid_request")
 		return true
 	}
-	if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+	if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 || h.refusedNode(r.TLS.PeerCertificates[0]) {
 		failure(w, 401, "node_identity_required")
 		return true
 	}

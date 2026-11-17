@@ -15,6 +15,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/coder/websocket"
 )
@@ -32,7 +33,8 @@ func NewWithTerminalRelay(service *auth.Service, cfg config.Config, nodes *enrol
 	v := h.(*Handler)
 	v.terminalBroker = broker
 	v.terminalContext = ctx
-	v.terminalSlots = make(chan struct{}, 64)
+	v.terminalSlots = streamlimit.New(terminalStreamCapacity, v.shares)
+	v.startNodeRevocations(ctx)
 	return v, nil
 }
 func terminalPath(path string) ([]string, bool) {
@@ -234,7 +236,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 	stop := context.AfterFunc(h.terminalContext, cancel)
 	defer stop()
 	if node {
-		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 || h.refusedNode(r.TLS.PeerCertificates[0]) {
 			failure(w, 401, "node_identity_required")
 			return true
 		}
@@ -279,13 +281,12 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 403, "terminal_denied")
 		return true
 	}
-	select {
-	case h.terminalSlots <- struct{}{}:
-		defer func() { <-h.terminalSlots }()
-	default:
-		failure(w, 429, "terminal_capacity")
+	release, scope, ok := h.terminalSlots.Acquire(p.User.ID, parts[0])
+	if !ok {
+		poolRefused(w, "terminal_capacity", scope)
 		return true
 	}
+	defer release()
 	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return true

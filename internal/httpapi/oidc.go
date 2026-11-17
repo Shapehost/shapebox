@@ -91,8 +91,8 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 			failure(w, 415, "json_required")
 			return true
 		}
-		if !h.admitLogin() {
-			failure(w, 429, "try_later")
+		if !h.login.admitClient(r) {
+			throttled(w)
 			return true
 		}
 		var input struct{}
