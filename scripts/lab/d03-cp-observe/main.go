@@ -294,7 +294,7 @@ func privateInput(path string, bound int64) ([]byte, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("absolute clean input path required")
 	}
-	if err := protectedAncestry(filepath.Dir(path)); err != nil {
+	if err := ancestry(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -321,6 +321,9 @@ func privateInput(path string, bound int64) ([]byte, error) {
 	}
 	return raw, nil
 }
+
+// ancestry is replaced only by tests that run in shared temporary directories.
+var ancestry = protectedAncestry
 
 // protectedAncestry requires every ancestor to be a real directory owned by the
 // caller or root and not writable by group or others.
@@ -441,7 +444,7 @@ func run(ctx context.Context, dsnFile, receiptsFile, outputDir string, stdout io
 	if !filepath.IsAbs(outputDir) || filepath.Clean(outputDir) != outputDir {
 		return errors.New("absolute clean output directory required")
 	}
-	if err := protectedAncestry(filepath.Dir(outputDir)); err != nil {
+	if err := ancestry(filepath.Dir(outputDir)); err != nil {
 		return err
 	}
 	receiptRaw, err := privateInput(receiptsFile, maxReceiptsBytes)

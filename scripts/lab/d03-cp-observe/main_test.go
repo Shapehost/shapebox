@@ -177,15 +177,26 @@ func TestConnectAcceptsOnlyRetainedLoopbackDatabase(t *testing.T) {
 }
 
 func TestPrivateInputRefusesUnsafeFiles(t *testing.T) {
-	cwd, _ := os.Getwd()
-	dir, err := os.MkdirTemp(cwd, ".private-")
-	if err != nil {
+	dir := t.TempDir()
+	if protectedAncestry("/") != nil || protectedAncestry(filepath.Join(dir, "missing")) == nil {
+		t.Fatal("ancestry check")
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if err = protectedAncestry(dir); err != nil {
-		t.Skip("checkout ancestry is group/world writable here")
+	if protectedAncestry(dir) == nil {
+		t.Fatal("world-writable ancestor accepted")
 	}
+	if _, err := privateInput(filepath.Join(dir, "x"), 16); err == nil {
+		t.Fatal("input under world-writable ancestor accepted")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The remaining checks concern the file itself; shared temp roots are 1777.
+	ancestry = func(string) error { return nil }
+	t.Cleanup(func() { ancestry = protectedAncestry })
+	var err error
 	good := filepath.Join(dir, "good")
 	if err = os.WriteFile(good, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
