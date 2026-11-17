@@ -18,6 +18,10 @@ passed:
 
 **Execution-order step 1 is done. Lab02 is released for step 2 (M3).**
 
+The original d03 run stays **failed**. The receipt records
+`original_run_passed: false`. Archiving it confers no 100-cycle, M5 or other
+acceptance, and the failed report `8a17711d…` is unchanged.
+
 All times are UTC on 17 November 2026. Every step ran once, in order, each with a
 new record directory under the operator's private run directory
 (`labop-witness-3-{precheck,restage,window}-20261117-{2,3}/`).
@@ -52,7 +56,7 @@ driver checked every other pin itself. Each subcommand printed `CHECK_OK local`.
 | Step | Started | Exit | Output |
 | --- | --- | --- | --- |
 | 1 `precheck` | 20:13:08 | 0 | `STATE lab02 lab02_outdir absent`, `STATE endpoint archive_window attempt1_stale`, `STATE endpoint attempt1 absent`, `PRECHECK_OK` |
-| 2 `restage --lab02-outdir archive-window-2` | 20:13:18 | 0 | `MARK restage_start 20:13:20.065`, `MARK restage_done 20:13:22.831`, `RESTAGE_OK` |
+| 2 `restage --report-copy <phase 2b result.json copy> --lab02-outdir archive-window-2` | 20:13:18 | 0 | `MARK restage_start 20:13:20.065`, `MARK restage_done 20:13:22.831`, `RESTAGE_OK` |
 | 3 `precheck` | 20:13:28 | 0 | `STATE lab02 lab02_outdir empty`, `STATE endpoint archive_window staged`, `STATE endpoint attempt1 preserved`, `PRECHECK_OK` |
 
 Each step printed exactly the states the procedure requires.
@@ -176,8 +180,12 @@ manifest content.
 - **The endpoint unit stays `enabled`.** The archive stops the service but, by
   design, does not disable it. Its state directory is gone and its identity is
   archived. A future fresh run on the endpoint is a separate reviewed
-  configuration and activation action. Until then, avoid rebooting the endpoint
-  without first reviewing how the unit behaves at boot.
+  configuration and activation action. The
+  [boot-behaviour review](../runbooks/failed-d03-witness-retirement.md#endpoint-boot-behaviour-after-the-archive-17-november-2026)
+  found that at boot the unit fails closed in a restart loop. It recommends
+  disabling the unit as a
+  [pending reviewed action](../runbooks/failed-d03-witness-retirement.md#pending-action-disable-the-endpoint-unit-not-executed).
+  Do not reboot the endpoint until that action is done.
 - `archive-window-attempt-1/` and lab02 `archive-window-1/` are kept as evidence
   of attempt 1.
 - The archived d03 identity must never restart.

@@ -89,7 +89,11 @@ schema does not make concurrent installations safe.
    (`62eeabff…`), and the read-only post-check passed. The service is stopped,
    the state has moved into the archive, the credential is preserved and no
    identity was generated. Lab02 stayed on boot `d7a1d856…` with nothing
-   installed. It is **released** for step 2 (M3).
+   installed. It is **released** for step 2 (M3). The original d03 run stays
+   failed and earns no acceptance. The endpoint unit is still enabled for boot,
+   and disabling it is a
+   [pending reviewed action](failed-d03-witness-retirement.md#pending-action-disable-the-endpoint-unit-not-executed).
+   It does not block M3, which does not use the endpoint.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
