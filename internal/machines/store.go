@@ -45,36 +45,42 @@ func capacityValid(c Capacity) bool {
 	return c.VCPUs > 0 && c.VCPUs <= 1000000 && c.MemoryMiB > 0 && c.MemoryMiB <= 1<<40 && c.DiskMiB > 0 && c.DiskMiB <= 1<<40
 }
 func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
+	return usageWhere(ctx, tx, column+`=$1`, key)
+}
+
+// usageWhere is the single definition of reserved capacity. where is a
+// constant SQL predicate supplied by this package, never caller input.
+func usageWhere(ctx context.Context, tx *sql.Tx, where string, args ...any) (Quota, error) {
 	var q Quota
-	e := tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(vcpus) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(memory_mib) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(disk_mib) FILTER (WHERE disk_released_at IS NULL),0) FROM machine_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB)
+	e := tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(vcpus) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(memory_mib) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(disk_mib) FILTER (WHERE disk_released_at IS NULL),0) FROM machine_reservations WHERE `+where+` AND released_at IS NULL`, args...).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB)
 	if e == nil {
 		var snapshots int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(disk_mib),0) FROM snapshot_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&snapshots)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(disk_mib),0) FROM snapshot_reservations WHERE `+where+` AND released_at IS NULL`, args...).Scan(&snapshots)
 		q.DiskMiB += snapshots
 	}
 	if e == nil {
 		var staging int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(staging_mib),0) FROM snapshot_publication_reservations WHERE `+column+`=$1 AND staging_released_at IS NULL`, key).Scan(&staging)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(staging_mib),0) FROM snapshot_publication_reservations WHERE `+where+` AND staging_released_at IS NULL`, args...).Scan(&staging)
 		q.DiskMiB += staging
 	}
 	if e == nil {
 		var staging int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(staging_mib),0) FROM publication_restore_references WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&staging)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(staging_mib),0) FROM publication_restore_references WHERE `+where+` AND released_at IS NULL`, args...).Scan(&staging)
 		q.DiskMiB += staging
 	}
 	if e == nil {
 		var held int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(disk_mib),0) FROM machine_checkpoint_reservations WHERE `+column+`=$1 AND released_at IS NULL`, key).Scan(&held)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(disk_mib),0) FROM machine_checkpoint_reservations WHERE `+where+` AND released_at IS NULL`, args...).Scan(&held)
 		q.DiskMiB += held
 	}
 	if e == nil {
 		var held int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(source_disk_mib),0) FROM machine_checkpoint_cold_recoveries WHERE `+column+`=$1 AND source_disk_released_at IS NULL`, key).Scan(&held)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(source_disk_mib),0) FROM machine_checkpoint_cold_recoveries WHERE `+where+` AND source_disk_released_at IS NULL`, args...).Scan(&held)
 		q.DiskMiB += held
 	}
 	if e == nil {
 		var held int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE `+column+`=$1 AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id)`, key).Scan(&held)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE `+where+` AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id)`, args...).Scan(&held)
 		q.DiskMiB += held
 	}
 	return q, e
