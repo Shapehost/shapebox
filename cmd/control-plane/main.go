@@ -21,6 +21,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/cprecovery"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
@@ -73,8 +74,25 @@ func run() error {
 	db.SetMaxOpenConns(16)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(30 * time.Minute)
+	var restored *cprecovery.Receipt
+	if cfg.RecoveryReceiptFile != "" {
+		receipt, e := cprecovery.LoadReceipt(cfg.RecoveryReceiptFile)
+		if e == nil {
+			e = receipt.CheckConfig(cfg)
+		}
+		if e != nil {
+			return errors.New("restored installation receipt is missing, incomplete or does not match configuration")
+		}
+		restored = &receipt
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err = db.PingContext(ctx); err == nil {
+	if err = db.PingContext(ctx); err == nil && restored != nil {
+		if restored.CheckDatabase(ctx, db) != nil {
+			cancel()
+			return errors.New("restored installation database does not match its receipt")
+		}
+	}
+	if err == nil {
 		err = migrations.Apply(ctx, db)
 	}
 	cancel()
@@ -84,11 +102,13 @@ func run() error {
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string
+	var nodeCAPEM []byte
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
 			return errors.New("invalid node CA certificate")
 		}
+		nodeCAPEM = caPEM
 		keyPEM, readErr := config.ReadSecret(cfg.NodeCAKeyFile)
 		if readErr != nil {
 			return errors.New("invalid protected node CA key")
@@ -114,6 +134,15 @@ func run() error {
 		}
 		if executionSigner.PublicKey() == nodeSigningPublic {
 			return errors.New("execution signing key must not reuse node CA key")
+		}
+	}
+	if restored != nil {
+		signerPublic := ""
+		if executionSigner != nil {
+			signerPublic = executionSigner.PublicKey()
+		}
+		if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
+			return errors.New("restored installation keys are missing or do not match the restored metadata")
 		}
 	}
 	relayCtx, cancelRelay := context.WithCancel(context.Background())

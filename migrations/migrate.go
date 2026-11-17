@@ -346,3 +346,21 @@ func apply(ctx context.Context, db *sql.DB, plan []migration) error {
 }
 
 const SHA256 = "be2de5651589be02d37d63feec32e90864ca38ecf7d46f89c106168fb62b4c99"
+
+// Identity is the public, checksum-bound identity of one embedded migration.
+// Recovery tooling compares restored schema_migrations rows against it.
+type Identity struct {
+	Version int64  `json:"version"`
+	Name    string `json:"name"`
+	SHA256  string `json:"sha256"`
+}
+
+// Embedded returns the embedded migration identities in version order.
+func Embedded() []Identity {
+	plan := migrationPlan()
+	out := make([]Identity, len(plan))
+	for i, m := range plan {
+		out[i] = Identity{Version: m.version, Name: m.name, SHA256: m.checksum}
+	}
+	return out
+}

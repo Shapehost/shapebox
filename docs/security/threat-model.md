@@ -73,6 +73,8 @@ Node worker ──TLS + credentials──▶ Object store (immutable objects, ma
 | B7 | Guest → network | nftables table per VM (ingress guard, egress allowlist, anti-spoof, IPv6 drop) | `internal/hostruntime/network_policy.go`, `network_linux.go`, `network_pool_linux.go` |
 | B8 | Browser → preview domain | Separate registrable domain, deterministic route host, one-shot bootstrap ticket, `__Host-` preview cookie, per-request grant | `internal/previeworigin/policy.go`, `internal/previewgateway/gateway.go` |
 | B9 | Node worker → object store | Credentials outside helper/DB; immutable put-if-absent with SHA-256; manifest last and read back | `internal/snapshotstore/s3.go`, `internal/snapshotpublication`, `docs/bounded-snapshot-publication-plan.md` |
+| B10 | Android guest ADB (inside the guest) | None for ADB itself: ADB is confined to guest loopback; browsers reach Android only through bounded actions, the viewer and APK file streaming | `internal/androidruntime/exposure.go`, `internal/machines/android.go` (`refuseRawAndroid`), `docs/android-limitations-and-fork.md` |
+| B11 | Scraper → opt-in metrics listener | None (plain HTTP, no authentication, by design); loopback by default | `internal/metrics/http.go` (`ValidateListen`), `docs/observability.md` |
 
 ## 4. Threats per boundary (STRIDE) and existing mitigations
 
@@ -92,7 +94,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 | I | Existence oracle across projects | M | Matrix compares (real project/ids) vs (random ids) and (own project + foreign machine id) vs (own project + random id); answers are byte-identical for every route and both actors |
 | I | Error leakage | P | Generic error codes; however some store paths map a missing row to `503 temporarily_unavailable` (consistent, but see finding F1) |
 | D | Login/password/redeem throttling | U | One process-global token bucket (`admitLogin`, burst 10, 1/s) shared by `/v1/login`, `/v1/bootstrap`, `/v1/account/password`, OIDC start (`internal/httpapi/oidc.go`) and node redeem: an anonymous client can starve all logins and node enrollment. Argon2 concurrency cap of 2 fails busy |
-| D | Body/stream exhaustion | P | Bodies capped (16 KiB `decode`, 1 MiB transition decode), 15 s request deadline, SSE 32 global / 2 per session, relay slot channels. No per-IP or per-user request rate limit; no load test |
+| D | Body/stream exhaustion | P | Bodies capped (16 KiB `decode`, 64 KiB exec/file, 256 KiB checkpoint cleanup, 1 MiB transition decode; preview gateway 8 MiB), 15 s request deadline, SSE 32 global / 2 per session, relay slot channels. `TestEveryRequestBodyReadIsBounded` (native source guard) fails if any handler in `internal/httpapi` or `internal/previewgateway` reads a request body before `http.MaxBytesReader` or with a limit above 8 MiB; `TestOversizedBodiesNeverReadPastBound` (PostgreSQL) sends an endless 64 MiB body to every browser mutation and node POST route and proves 209 readers stop within their bound, refuse with 400/413 and leave every table unchanged. SSE slots are now taken only after authentication (F6). No per-IP or per-user request rate limit; no load test |
 | E | New route added without authorization | M | `TestAuthzMatrixCoversEveryDispatcherRoute` parses the dispatcher sources and fails on any `/v1/` literal, compared path segment or `HasSuffix` literal not represented in the matrix |
 
 ### B2 Browser WebSocket / SSE
@@ -102,6 +104,8 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 | S | Cross-site WebSocket hijacking | M | Attach requires exact Origin, rejects cross-site fetch metadata, then cookie + resource authorization before upgrade, then a one-shot ticket (`terminal.go`, `desktop.go`, `file_stream.go`). Matrix covers missing/hostile Origin and cross-site for all three attach routes |
 | T | Viewer obtaining control | P | Desktop mode enforced at the store (`internal/machines/desktop.go` `member(..., mode == control)`); terminal tickets require `mode == control`. A viewer may intentionally create **view** desktops; not exercised in the matrix |
 | I | Ticket leakage via URL/logs | M | Tickets are sent in the first WebSocket frame, not the URL; query strings rejected globally |
+| S/E | Ticket replay, cross-project reuse, cross-kind reuse, use after revocation | M | Tickets are single use, stored as domain-separated hashes and bound to the issuing user, auth session and resource. Existing per-feature tests cover concurrent single use and wrong-session refusal. `internal/machines/ticket_adversarial_integration_test.go` adds, for terminal, desktop and file-transfer tickets: a writer of **both** projects replays a project A ticket under five URL scopes mixing project B project/machine/resource ids (all refused, ticket still redeemable exactly once afterwards); each kind's token presented as each other kind (refused without consumption); and redemption after session revocation or membership removal by both the revoked and a fresh session of the same user (refused). Preview bootstrap tickets keep their existing host-bound tests |
+| D | Stream pool exhaustion by unauthenticated clients | M | **F6 fixed**: the operation-event SSE handler took a global slot before authenticating the cookie, so forged-cookie requests held slots for the duration of their authentication query and legitimate subscribers received 429. Slots are now acquired after the first authorized read and released by `defer` on every exit: terminal batch, authorization loss on a later poll, the 60 s lifetime, a failed write (5 s write deadline) and client disconnect (request context). Each unauthenticated request still costs one authentication query (5 s timeout), as on every authenticated route; this is bounded by the database pool, not by the stream pool. `TestOperationSSEUnauthenticatedRequestsNeverHoldStreamSlots` holds 40 forged requests inside authentication and asserts zero slots held (failed with 32 held before the fix). Terminal, desktop and file-stream browser pools already authenticate first; node relay pools require a CA-verified client certificate before taking a slot (see §5 item 14) |
 | E | Stream survives permission loss | P | File-stream attachments reauthorize every 5 s (`file_stream.go` `fileStreamAttached`); desktop/terminal/preview revalidation was not reviewed in this slice; `internal/auth/README.md` states operation-event reads are statement-time snapshots without long-lived stream revocation |
 
 ### B3 Control plane ↔ node (mTLS)
@@ -121,7 +125,8 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 |---|---|---|---|
 | S | Unprivileged local process talks to the helper | M | Root-owned socket path, `SO_PEERCRED` exact UID check including root callers (`internal/localhelper/peer_linux.go`, `docs/local-helper-boundary.md`) |
 | T | Compromised node agent requests unauthorized root actions | M | Each mutating helper call needs an Ed25519 grant bound to scope, command SHA-256, node, node generation and operation; generic grants ≤ 90 s (`internal/executiongrant/grant.go`), checkpoint preparation grants that authorize root-helper work up to 5–10 min (`internal/executiongrant/checkpoint.go`), verified against `RuntimeTrust.PublicKey`; root journals enforce one-shot execution |
-| T | Path traversal / symlink into host resources | P | Root-owned, symlink-free ancestors for config; descriptor-relative snapshot access (`docs/bounded-snapshot-publication-plan.md`). No dedicated adversarial path fuzzing suite |
+| T | Path traversal / symlink into host resources | P | Root-owned, symlink-free ancestors for config; descriptor-relative snapshot access (`docs/bounded-snapshot-publication-plan.md`). Host-side helper paths are built from 32-hex identifiers; no dedicated adversarial suite exists for the ~545 host `filepath.Join` sites |
+| T | Path attacks on guest file transfer (guest-side engine, shared name gate) | M | `guestfile.ValidName` is the single name gate for the guest contract, file-stream contract, CLI/browser client and store: `TestValidNameRejectsTraversalAndAmbiguousNames` (traversal, separators, NUL/control, dot-leading, Unicode look-alikes, over-length) and `FuzzValidNameIsOneDirectChild`. Linux engine tests (`internal/guestfilestream/engine_adversarial_linux_test.go`) plant a symlinked workspace or journal, a dangling symlink, symlink, hard link, directory or FIFO at the put target, and directories/internal links at get sources: no read through a link, no publish, no write outside the root, planted objects unchanged (`openat2` `RESOLVE_BENEATH|NO_SYMLINKS|NO_XDEV`, `RENAME_NOREPLACE`, `Nlink == 1`) |
 | E | Signer key compromise or rotation | U | Helper trusts exactly one public key; there is no key-ID list, overlap window or revocation path. Rotation is untested and requires coordinated reconfiguration of every helper |
 
 ### B5 Helper → jailer/Firecracker
@@ -143,9 +148,9 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
-| S | IPv4/MAC spoofing | P | `ingress_guard` drops non-allocated source IP/MAC; lab smoke counts `ip_spoof_drops`/`mac_spoof_drops` (`internal/hostruntime/network_linux.go`) |
-| I | Access to host, metadata, RFC1918, other VMs | P | `denied4` set, `input_guard` host drop, egress allowlist (DNS to 1.1.1.1, TCP 80/443). Lab smoke checks private/metadata/gateway/port denial |
-| I/E | **Hostile-guest IPv6** | P/U | All IPv6 from the TAP is dropped at prerouting (`network_policy.go`) and `disable_ipv6` is set host-side; the lab smoke only proves one guest `ping6` to a documentation address increments `ipv6_drops`. Router advertisements, NDP/MLD, link-local to host services, ICMPv6 to the host and IPv6 egress via the pool profile are not adversarially tested |
+| S | IPv4/MAC spoofing | M (rules + kernel), P (lab) | `ingress_guard` drops non-allocated source IP/MAC; lab smoke counts `ip_spoof_drops`/`mac_spoof_drops` (`internal/hostruntime/network_linux.go`). Rule level: `internal/hostruntime/network_policy_adversarial_test.go` parses the generated tables for the smoke profile and all 32 pool slots and evaluates them with a fail-closed interpreter (unknown syntax fails the test): every forged source (other tenants, gateway, host transit, public, `0.0.0.0`) and forged MAC is refused, and the counted prerouting guard refuses them on its own. Kernel: `TestPoolPolicyKernelHostileGuest` loads the real tables into private namespaces and shows spoofed-IP and spoofed-MAC TCP is dropped and counted |
+| I | Access to host, metadata, RFC1918, other VMs | M (rules + kernel), P (lab) | `denied4` set, `input_guard` host drop, egress allowlist (DNS to 1.1.1.1, TCP 80/443). Rule level for all 33 profiles with every slot's host table loaded at once: own gateway, host transit addresses, every other tenant's guest/gateway/host address, routed metadata (169.254.169.254, 100.100.100.200), loopback, RFC1918, multicast, broadcast, other resolvers, non-web ports, UDP 443 and ICMP are refused; intended DNS/HTTP/HTTPS is admitted; unsolicited inbound and inter-tenant packets (even claiming `established`) are refused. Kernel test proves the same end to end for two tenants with a routed metadata stand-in. No mutation suite is committed. In an independent review spot check (hand-written mutants of `network_policy.go`/`network_pool.go`, not committed), 15 of 17 mutants failed the rule-level tests, for example removing `10.0.0.0/8`, `169.254.0.0/16` or `100.64.0.0/10` from `denied4`, accepting spoofed MACs or IPv4 sources, accepting any DNS, adding port 22, or accepting new inbound connections. Two survived because another layer still refuses the traffic: removing `224.0.0.0/4` from `denied4` (the egress allowlist admits only TCP 80/443 and DNS to 1.1.1.1), and removing the pool's generic MAC-spoof rule while keeping its IPv4 one (all IPv6 is dropped). These tests therefore do not show that each `denied4` element is needed on its own. Lab smoke checks private/metadata/gateway/port denial |
+| I/E | **Hostile-guest IPv6** | M (rules + kernel), P (lab) | All IPv6 from the TAP is dropped at prerouting (`network_policy.go`) and `disable_ipv6` is set host-side. Rule level for every profile/slot: guest IPv6 to link-local, all-nodes/all-routers/MLDv2/solicited-node multicast (NDP, RS/rogue RA, MLD), interface-local multicast, loopback, IPv6 metadata (`fd00:ec2::254`), global, IPv4-mapped, NAT64 and 6to4 destinations, from unspecified/link-local/global sources, TCP/UDP/ICMPv6, with correct and forged MACs, is refused; the host table independently refuses IPv6 from the guest veth; and **each layer** (counted prerouting drop, input guard, forward guard, egress allowlist) refuses IPv6 on its own. Kernel test: guest IPv6 to a global address, to the VM namespace link-local address and to `ff02::2` gets no answer and increments `ipv6_drops`. A real Firecracker guest image on a lab host (dual-stack kernel, RA acceptance) is still not exercised |
 | D | Egress abuse, connection floods, bandwidth | U | No bandwidth or connection-count limits are enforced (plan §7 requires them) |
 
 ### B8 Preview domain
@@ -165,11 +170,32 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 | T | Cross-project object reuse | P | Keys derive from project scope; cross-project dedup avoided. Not adversarially tested |
 | D | Deletion/rollback by bucket writer | U | Detection only at restore time; no versioning/object-lock requirement documented |
 
+
+### B10 Android ADB surface (source and local-test evidence only)
+
+Source and local-test evidence from PR #324 (M6-05/M6-03). Nothing here has run on a managed Android node; see `docs/android-limitations-and-fork.md`.
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| E/I | ADB reachable from outside the guest | P | The profile publishes exactly one port, container `5555/tcp` on guest `127.0.0.1:5555`; the guest ADB server listens on `127.0.0.1:5037`. Startup and readiness refuse any other binding, `PublishAllPorts`, non-bridge networking, and `ss` listeners on 5555/5037 that are not exactly `127.0.0.1` (wildcard, `[::]`, `[::1]`, mapped and scoped addresses included). Startup also requires the existing iptables/ip6tables `INPUT` and IPv4 `DOCKER-USER` drops before any container work; readiness does not re-check iptables. Tests: `TestPublicationAllowsOnlyLoopbackADB`, `TestADBListenersRequireExactLoopback`, `TestStartRequiresADBFirewallBeforeContainerWork` (`internal/androidruntime`), `TestAndroidADBExposureRefusesNonLoopback` (`internal/guestprotocol`, Linux). Not verified on a managed node (live `docker inspect`/`ss`, external IPv4/IPv6 reachability) |
+| E | Raw ADB/root through generic guest routes at the control role | P | No route forwards ADB (`TestADBReferencesAreGuestSideOnly` source scan). Generic exec, guest files, PTY terminals and HTTP previews are refused for Android runtimes with `ErrRawAndroidAccess` → 403 `raw_android_access_not_offered` (`TestRawAndroidAccessRefusalIsDistinct`; PostgreSQL tests show no durable row). The check runs only when a terminal or preview is **created** (`CreateTerminal`, `CreatePreview`); ticket issuance and attach do not re-check it. A terminal or preview session on an Android machine that existed before this gate was deployed is therefore not refused. No migration or test covers such sessions |
+| E | Future raw-ADB capability | U (decision) | Not offered. Decision recorded: any future raw ADB must be a separate, private, session-scoped capability requiring a role stronger than control, never the generic routes |
+
+### B11 Metrics listener (opt-in, source and local-test evidence only)
+
+Source and local-test evidence from PR #322 (M7-04).
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S/I | Unauthenticated scrape of `/metrics` | P (by design) | Disabled unless configured. Plain HTTP with **no authentication, by design**; serves only `GET`/`HEAD /metrics` (no pprof, debug endpoints or cookies; no session state read). The control-plane listener must be a literal loopback IP unless `allow_non_loopback` is set explicitly; the node-agent listener is loopback only with no override (`ValidateListen`, `TestValidateListen`, `TestMetricsConfigurationOptionalLoopbackAndDistinct`, `TestNodeMetricsListenerServesLoopback`). Any local process on the host, and any network peer when `allow_non_loopback` is set, can read aggregate operation, node and capacity values |
+| I | Secrets or tenant identifiers in metrics | P | Labels come from fixed enumerations; no IDs, paths, DSNs or payloads. Secret-exclusion tests use sentinel values in secret/path config fields, the DSN, payloads and identifiers (PR #322). Not independently reviewed |
+| D | Scrape flood reaches PostgreSQL | M | Database values come from a 30 s read-only background snapshot; scrapes never query PostgreSQL. Listener timeouts and an 8 KiB header limit bound requests. No scrape rate limit |
+
 ## 5. Unmitigated or untested threats (explicit list)
 
-1. **Hostile-guest IPv6** beyond a single `ping6` probe: RA/NDP/MLD, link-local to host services, ICMPv6 to host, IPv6 on the pool network profile, and future dual-stack images. No production-host hostile-guest suite exists.
-2. **Hostile-guest IPv4 completeness**: ARP poisoning of the gateway, fragmented/malformed packets, DNS tunnelling via the allowed resolver, and TCP 80/443 egress to arbitrary Internet hosts (data exfiltration and abuse) are accepted or untested.
-3. **Resource exhaustion**: no per-IP/per-user API rate limit; global login bucket enables a lockout DoS; no guest bandwidth/connection limits; disk/IO/inode exhaustion untested; SSE and relay slots are global pools that a single tenant can occupy.
+1. **Hostile-guest IPv6 on real hosts**: rule-level and container-kernel tests now cover RA/NDP/MLD, link-local, multicast, metadata and global IPv6 for the smoke and pool profiles. Still open: a real Firecracker guest on a lab host, future dual-stack images (which would require new allow rules and new tests), and host-originated IPv6 into the TAP.
+2. **Hostile-guest IPv4 completeness**: ARP (not visible to the `inet` family) poisoning of the gateway inside the /30, fragmented/malformed packets, DNS tunnelling via the allowed resolver, and TCP 80/443 egress to arbitrary Internet hosts (data exfiltration and abuse) are accepted or untested. Spoofing, metadata, host and inter-tenant denial are now tested at rule and container-kernel level, not on a lab host.
+3. **Resource exhaustion**: no per-IP/per-user API rate limit; global login bucket enables a lockout DoS; no guest bandwidth/connection limits; disk/IO/inode exhaustion untested; SSE (32) and relay slots are global pools that one tenant with several sessions can occupy (no per-user or per-project share). Request bodies are now proven bounded per route, and unauthenticated requests no longer hold SSE slots.
 4. **Execution-signer key rotation and compromise**: single trusted public key per helper, no overlap or revocation; rotation procedure absent and untested. Node CA key rotation likewise undocumented.
 5. **Preview public DNS**: wildcard DNS, certificate issuance, subdomain takeover and preview-domain cookie scoping are unqualified.
 6. **Snapshot confidentiality at rest**: no encryption of published snapshot objects; RAM checkpoints are as sensitive as disks.
@@ -180,6 +206,10 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 11. **Audit**: no tamper-evident audit log for permission changes, exec/session creation or snapshot access (plan §14).
 12. **Routes validated before authorization**: `checkpoint-transition-prepare`, `checkpoint-transition-ambiguous`, `checkpoint-ordinary-resume-recover` and `POST /v1/checkpoint-transition-policies` reject the matrix body at structural validation, so their role checks are exercised only by the refusal of a non-admin owner and by existing feature tests, not by a fully valid body from a viewer/foreign actor.
 13. **Matrix guard limits**: the guard catches new path literals and segments; a new method on an existing path, or a route assembled from existing segments in a new combination, is not detected automatically.
+14. **Node relay slot occupancy**: desktop/file-stream/preview node control and data pools (16–64 slots) are taken after TLS chain verification but before the database identity check, by design. A revoked but unexpired node certificate (≤ 1 h) can therefore occupy a slot for up to the 4 s validation bound per attempt. Not tested adversarially.
+15. **Preview bootstrap tickets** were not added to the cross-project ticket suite; they remain covered by their host-bound integration tests only.
+16. **Android raw-access gate is creation-only**: terminal and preview sessions on Android machines are refused only at creation; sessions created before the gate was deployed are not refused at ticket issuance or attach. ADB loopback confinement has no managed-node evidence (B10).
+17. **Metrics listeners are unauthenticated**: safe only while bound to loopback; `allow_non_loopback` relies on a protected scrape network. Authenticated or TLS scraping is not implemented (B11).
 
 ## 6. Findings from the authorization matrix (this change)
 
@@ -194,8 +224,27 @@ route literals; one run issues about 3,000 requests.
 - **F3 (info):** browser attach routes answer `403 *_denied` for an invalid session (not 401); intended collapse of authentication and resource failures.
 - **F4 (design):** 20 checkpoint recovery/transition routes require platform admin **and** write membership; a project owner who is not a platform admin cannot use them.
 - **F5 (DoS):** the login/redeem token bucket is process-global (see §5 item 3).
+- **F6 (DoS, fixed in the M7-03 adversarial slice):** `GET /v1/projects/{project}/operations/{op}/events` acquired one of the 32 global stream slots before authenticating the cookie. Forged-cookie requests could hold every slot while their authentication query ran and legitimate subscribers received `429 too_many_streams`. The handler now authorizes the first read before taking a slot; regression test in §7.
 
-## 7. Review checklist for the human reviewer
+## 7. Adversarial coverage added for M7-03 (source and local tests only)
+
+| Threat | Test | Platform / how to run |
+|---|---|---|
+| Ticket replay across projects, kinds, revocation and membership loss | `TestTicketCrossProjectScopeNeverConsumes`, `TestTicketKindsAreDomainSeparated`, `TestTicketRefusedAfterRevocationAndMembershipLoss` (`internal/machines`) | `-tags integration`, disposable PostgreSQL |
+| Unauthenticated SSE slot occupancy (F6, fixed) | `TestOperationSSEUnauthenticatedRequestsNeverHoldStreamSlots` (`internal/httpapi`) | `-tags integration`, disposable PostgreSQL |
+| Unbounded request bodies | `TestEveryRequestBodyReadIsBounded` (native); `TestOversizedBodiesNeverReadPastBound` (`-tags integration`) | any platform / PostgreSQL |
+| Guest file name traversal | `TestValidNameRejectsTraversalAndAmbiguousNames`, `FuzzValidNameIsOneDirectChild` (`internal/guestfile`) | any platform |
+| Guest file symlink/hardlink/special-file attacks | `internal/guestfilestream/engine_adversarial_linux_test.go` | Linux (ran as root in a disposable container) |
+| Hostile-guest IPv4/IPv6 rules, anti-spoofing, metadata/host denial, inter-tenant isolation | `internal/hostruntime/network_policy_adversarial_test.go` (smoke + 32 pool slots, fail-closed interpreter, per-layer checks) | any platform |
+| Kernel enforcement of the generated pool policy | `TestPoolPolicyKernelHostileGuest` (`internal/hostruntime`) | Linux, root, `nft`/`ip`, `AGENTS_CLOUD_NFT_KERNEL_TEST=1`; re-executes in private mount+network namespaces; run only in a disposable privileged container |
+
+Related source/local-test evidence from other slices (not added by M7-03, not re-run here): Android ADB loopback confinement and raw-access refusal (B10, PR #324); metrics listener loopback validation (B11, PR #322).
+
+Pre-existing coverage that already addressed M7-03 items (not repeated here): WebSocket frame limits for desktop/preview relays (`TestBinaryStreamRejectsTextAndOversizedMessages`), terminal/desktop/file/preview single-use and revocation tests, the authorization matrix (§6).
+
+These tests verify source behavior and container-kernel rule enforcement. They are not lab-host or production evidence, and they do not close M7-03.
+
+## 8. Review checklist for the human reviewer
 
 - Confirm the actor list and trust assumptions (especially "platform admin is trusted but scoped by membership").
 - Decide whether F1 should be fixed before beta and whether 503 is acceptable anywhere for authorization-adjacent lookups.

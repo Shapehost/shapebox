@@ -289,16 +289,6 @@ func writePool(workspace, suffix string, c poolClaim) error {
 	}
 	return writeExclusive(dir, name, c)
 }
-func poolPolicy(table, ingress, egress string, outer bool, a poolAddresses) string {
-	policy := strings.NewReplacer("10.250.0.2", a.GuestIP, "06:00:0a:fa:00:02", a.MAC).Replace(networkPolicy(table, ingress, egress, outer))
-	if !outer {
-		policy = strings.Replace(policy, "counter mac_spoof_drops { }", "counter mac_spoof_drops { }\n counter mac_spoof_ipv4_drops { }", 1)
-		generic := fmt.Sprintf("iifname \"tap0\" ether saddr != %s counter name mac_spoof_drops drop", a.MAC)
-		ipv4 := fmt.Sprintf("iifname \"tap0\" meta nfproto ipv4 ether saddr != %s counter name mac_spoof_drops counter name mac_spoof_ipv4_drops drop", a.MAC)
-		policy = strings.Replace(policy, generic, ipv4+"\n "+generic, 1)
-	}
-	return policy
-}
 
 // canonicalPoolTable removes only volatile observation fields. Every policy
 // expression, chain hook/policy, set, interface, and address remains bound.
