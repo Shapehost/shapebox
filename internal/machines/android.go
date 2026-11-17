@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
@@ -116,4 +119,61 @@ func androidCommandAuthority(ctx context.Context, tx *sql.Tx, actor string, c gu
 func androidRuntime(c Command) bool {
 	var a hostruntime.RuntimeArtifacts
 	return json.Unmarshal(c.Artifacts, &a) == nil && c.Template.RuntimeProfile != nil && *c.Template.RuntimeProfile == hostruntime.AndroidRuntimeShape() && a.Kernel == hostruntime.AndroidKernelSHA256
+}
+
+// ErrRawAndroidAccess refuses generic guest exec, guest files, PTY terminals and
+// HTTP previews on Android runtimes. Inside the guest each of these reaches
+// root, the loopback ADB server and Docker, so any of them would be raw ADB at
+// the ordinary control role. Raw ADB is not offered: if it is ever added it must
+// be a separate, private, session-scoped capability requiring a role stronger
+// than control (owner/admin/operator), never these generic routes. Bounded
+// Android actions, the Android viewer and APK file streaming remain available.
+var ErrRawAndroidAccess = fmt.Errorf("%w: raw guest access is not offered for Android runtimes", ErrUnauthorized)
+
+// AndroidTemplate is the machine-readable Android block on template discovery.
+type AndroidTemplate struct {
+	Limitations    androidruntime.Limitations     `json:"limitations"`
+	SnapshotDisks  []string                       `json:"snapshot_disks"`
+	WritableMounts []androidruntime.WritableMount `json:"writable_mounts"`
+	ForkDisclosure androidruntime.ForkDisclosure  `json:"fork_disclosure"`
+}
+
+func androidTemplateInfo() *AndroidTemplate {
+	return &AndroidTemplate{Limitations: androidruntime.TemplateLimitations(), SnapshotDisks: androidruntime.SnapshotDisks(), WritableMounts: androidruntime.WritableMounts(), ForkDisclosure: androidruntime.AndroidForkDisclosure()}
+}
+
+// androidSpec identifies Android templates by their immutable runtime shape.
+func androidSpec(spec TemplateSpec) bool {
+	return spec.RuntimeProfile != nil && *spec.RuntimeProfile == hostruntime.AndroidRuntimeShape()
+}
+
+// refuseRawAndroid fails closed on either the Android shape or the Android
+// kernel, so a partially matching command still cannot reach generic access.
+func refuseRawAndroid(c Command) error {
+	var a hostruntime.RuntimeArtifacts
+	if androidSpec(c.Template) || (json.Unmarshal(c.Artifacts, &a) == nil && a.Kernel == hostruntime.AndroidKernelSHA256) {
+		return ErrRawAndroidAccess
+	}
+	return nil
+}
+
+// ForkDisclosure returns the Android fork disclosure for a machine's immutable
+// template, or nil for non-Android templates. Callers use it only after an
+// authorized restore admission has returned that machine.
+func (s *Store) ForkDisclosure(ctx context.Context, templateID string) (*androidruntime.ForkDisclosure, error) {
+	if !text(templateID, 128) {
+		return nil, ErrInvalid
+	}
+	t, e := scanTemplate(s.db.QueryRowContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE id=$1`, templateID))
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, ErrConflict
+	}
+	if e != nil {
+		return nil, e
+	}
+	if !androidSpec(t.Spec) {
+		return nil, nil
+	}
+	d := androidruntime.AndroidForkDisclosure()
+	return &d, nil
 }

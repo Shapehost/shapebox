@@ -81,10 +81,10 @@ func (localRunner) VerifyArchive() error {
 }
 func (localRunner) VerifyStorage() error {
 	var device uint64
-	for _, p := range []string{"/data", "/data/android", "/data/runtime", "/data/runtime/docker", "/data/runtime/containerd", "/data/import"} {
+	for _, p := range StoragePaths() {
 		resolved, e := filepath.EvalSymlinks(p)
 		st, se := os.Stat(p)
-		if e != nil || se != nil || resolved != p || !st.IsDir() || ((p != "/data/android" && (st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&0022 != 0)) || (p == "/data/android" && (st.Sys().(*syscall.Stat_t).Uid != 0 && st.Sys().(*syscall.Stat_t).Uid != 1000 || st.Mode().Perm()&0002 != 0))) {
+		if e != nil || se != nil || resolved != p || !st.IsDir() || ((p != ContainerBind.Path && (st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&0022 != 0)) || (p == ContainerBind.Path && (st.Sys().(*syscall.Stat_t).Uid != 0 && st.Sys().(*syscall.Stat_t).Uid != 1000 || st.Mode().Perm()&0002 != 0))) {
 			return ErrUnconfirmed
 		}
 		d := uint64(st.Sys().(*syscall.Stat_t).Dev)
@@ -124,11 +124,11 @@ func VerifyStorageMounts(raw []byte) error {
 	if rootDevice == device {
 		return ErrUnconfirmed
 	}
-	rootID, e := blockDeviceIdentity("/dev/vda", rootDevice)
+	rootID, e := blockDeviceIdentity(RootDevice, rootDevice)
 	if e != nil {
 		return e
 	}
-	dataID, e := blockDeviceIdentity("/dev/vdb", device)
+	dataID, e := blockDeviceIdentity(DataDevice, device)
 	if e != nil {
 		return e
 	}

@@ -33,6 +33,7 @@ func fixedContainer() container {
 	c.HostConfig.LogConfig.Type = "local"
 	c.HostConfig.LogConfig.Config = map[string]string{"max-size": "8m", "max-file": "2"}
 	json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.HostConfig.PortBindings)
+	json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.NetworkSettings.Ports)
 	json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","Propagation":"rprivate","RW":true}]`), &c.Mounts)
 	return c
 }
