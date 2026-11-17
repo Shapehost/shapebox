@@ -59,8 +59,10 @@ Independent verification compares database encoding/collation, relation and
 column definitions, constraints, indexes, functions, triggers, sequence parameters
 and sequence state, plus each table's row count and SHA-256 of sorted canonical
 row JSON. No row payload leaves PostgreSQL. This avoids dump-byte comparisons
-whose archive OIDs or timestamps can differ. Only ordinary tables, indexes and
-sequences are supported; unsupported relation kinds or excessive inventory refuse.
+whose archive OIDs or timestamps can differ. Normal views are verified by `pg_get_viewdef`, output-column metadata and sorted
+relation options, including security barrier/invoker and check options. View rows
+are never queried or hashed: runtime inventory views may use `clock_timestamp()`.
+Only ordinary tables, indexes, sequences and normal views are supported; unsupported relation kinds or excessive inventory refuse.
 Sequence state is not MVCC, so keep writers closed; a changed sequence fails
 comparison rather than being represented as a coherent snapshot.
 
@@ -139,3 +141,16 @@ the exact owner is retained in the receipt, and role privileges remain unchanged
 The test passed in 0.217 seconds; owned container removed. Raw
 `backslash-fixture.log` SHA-256
 `b34dabfbc7704cfde784c6ed08f4fea1e88b5fb3fbe258723586064f6e77368d`.
+
+
+The first installed attempt refused safely at `original_inventory` because the
+retained schema contains 76 tables, 198 indexes and two normal views. Its failed
+receipt and original files remain preserved; it created no validation database.
+The explicit normal-view extension has actual PostgreSQL restoration proof for
+both a security/check-option view and a volatile `clock_timestamp()` view. Separate
+restored-target definition, security-invoker and check-option mutations all refuse
+validation and still remove only the owned validation DB; original inventory is
+unchanged. Two focused tests passed in 0.533 seconds; owned container removed.
+Raw `view-fixture.log` SHA-256:
+`f14bb003ccabc85259caa57bd7a1bdb3a7938bc1ecb60a195e9002bbe69b459e`.
+The corrected installed backup remains a separate execution gate.

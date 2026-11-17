@@ -125,6 +125,43 @@ class PostgreSQLTests(unittest.TestCase):
             self.driver.sql('REASSIGN OWNED BY '+quoted+' TO postgres;')
             self.driver.sql('DROP ROLE '+quoted+';', 'postgres')
 
+    def create_view(self):
+        self.driver.sql('CREATE VIEW '+backup.SCHEMA+'.visible WITH (security_barrier=true,security_invoker=true) AS SELECT id,body FROM '+backup.SCHEMA+'.items WHERE id>0 WITH LOCAL CHECK OPTION;')
+
+        self.driver.sql('CREATE VIEW '+backup.SCHEMA+'.runtime_clock AS SELECT clock_timestamp() AS observed_at;')
+
+    def test_actual_view_restore(self):
+        self.create_view()
+        d = backup.Backup(self.config,self.root/'views',self.tools)
+        r = d.execute()
+        self.assertTrue(r['validated']); self.assertTrue(r['restore_removed'])
+        self.assertEqual(d.sql('SELECT count(*) FROM '+backup.SCHEMA+'.visible;').strip(),b'2')
+
+    def test_changed_view_definition_and_options_refused(self):
+        self.create_view()
+        original = backup.canonical_inventory(self.driver.sql(backup.inventory_sql()))
+        for mode in ('definition','security','check_option'):
+            with self.subTest(mode=mode):
+                class ChangedView(backup.Backup):
+                    def run(this, tool, args, data=None, database=None):
+                        result = super().run(tool,args,data,database)
+                        if tool == 'pg_restore':
+                            if mode == 'definition':
+                                sql = 'CREATE OR REPLACE VIEW '+backup.SCHEMA+'.visible WITH (security_barrier=true,security_invoker=true) AS SELECT id,body FROM '+backup.SCHEMA+'.items WHERE id>1 WITH LOCAL CHECK OPTION;'
+                            elif mode == 'security':
+                                sql = 'ALTER VIEW '+backup.SCHEMA+'.visible SET (security_invoker=false);'
+                            else:
+                                sql = 'ALTER VIEW '+backup.SCHEMA+'.visible SET (check_option=cascaded);'
+                            this.sql(sql,database)
+                        return result
+                d = ChangedView(self.config,self.root/('view-'+mode),self.tools)
+                with self.assertRaisesRegex(RuntimeError,'restored catalog or data differs'):
+                    d.execute()
+                r=json.loads((d.output/'receipt.json').read_text())
+                self.assertFalse(r['validated']); self.assertTrue(r['restore_removed'])
+                self.assertEqual(r['stage'],'verify_restore')
+                self.assertEqual(backup.canonical_inventory(self.driver.sql(backup.inventory_sql())), original)
+
     def test_unsafe_parent_refused(self):
         p = self.root/'unsafe'; p.mkdir(); p.chmod(0o777)
         with self.assertRaises(RuntimeError): backup.Backup(self.config,p/'attempt',self.tools)
