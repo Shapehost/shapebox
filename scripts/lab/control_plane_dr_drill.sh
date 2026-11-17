@@ -112,9 +112,10 @@ docker exec --env-file "$work/secrets/test.env" -e AGENTS_DR_DRILL_DIR=/drill -w
 # the whole source server so nothing can be read from the original.
 docker rm -f -v "$src" >/dev/null
 note "source server removed; restoring into the separate target server"
-docker cp "$repo/scripts/lab/control_plane_dr_drill_inner.sh" "$run:/drill/inner.sh"
+# docker cp cannot address tmpfs mounts; stream through exec instead.
+docker exec -i "$run" sh -c 'cat > /drill/inner.sh' < "$repo/scripts/lab/control_plane_dr_drill_inner.sh"
 docker exec --env-file "$work/secrets/test.env" "$run" bash /drill/inner.sh 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
-docker cp "$run:/drill/results.json" "$work/results.json" 2>/dev/null || true
+docker exec "$run" cat /drill/results.json > "$work/results.json" 2>/dev/null || rm -f "$work/results.json"
 [ -f "$work/results.json" ] && cat "$work/results.json"
 exit "$status"
