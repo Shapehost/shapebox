@@ -69,3 +69,16 @@ installed acceptance. The accepted-predecessor fixture explicitly seeds valid
 historical terminal/disposal receipts to test cleanup rather than requalifying
 those earlier operations. Installed recovery, final accounting and teardown need
 the separately reviewed composed delivery and service-inspection paths.
+
+## Publication interruption limit
+
+The checkpoint store retains its existing immutable metadata publisher, which
+writes a random `.checkpoint-collection-*` staging file and then links the final
+name. Process death inside this publication window can leave an unrecognized
+staging file or a two-link published inode. Parent inventory and metadata readers
+refuse such state; the ordinary repair path neither ignores nor deletes it.
+The tested subprocess boundaries occur after complete intent/receipt publication
+or after a payload unlink. They do not establish recovery from arbitrary
+instruction-level process death or power loss inside store publication. Typed
+staging recovery and storage durability qualification remain an open M7 task;
+retain the state and accounting holds if this refusal occurs.
