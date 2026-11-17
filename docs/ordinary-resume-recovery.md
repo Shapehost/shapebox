@@ -158,3 +158,13 @@ not disposal or accounting. It preserves original resume journals, looks up the
 helper's durable receipt first, and refuses uncertain reexecution when a retained
 execution intent has no matching receipt. Even a CP-known result must match the
 protected helper receipt. This command is not credited as installed or executed.
+
+Explicit interruption repair remains a required product gate. Automatic delivery
+continues to refuse a retained execution intent without a terminal receipt, but
+that refusal is not the final recovery workflow. A separate selected-command
+repair path must obtain fresh bounded preparation/execution authority for the
+same immutable recovery command and fence, while the helper holds exclusive
+lifecycle locks and establishes fresh exact executor absence and resource proof.
+It must never issue original resume authority. Compose and test interruption
+repair end to end after the core helper/node delivery; do not substitute an
+unbounded manual-cleanup instruction or drop this gate before disposal.
