@@ -41,10 +41,13 @@ class D03Tests(unittest.TestCase):
             if change=='future':t['typed_receipts']['cleanup_completed_at']=(n+timedelta(seconds=1)).isoformat()
             if change=='extra':t['credential']='forbidden'
             with self.subTest(change=change),self.assertRaises(ValueError):self.plan(r,t,e,n)
+    def test_go_nanoseconds_preserved_on_python39(self):
+        self.assertLess(p.receipt_time('2026-11-17T12:59:59.123456789Z'),p.receipt_time('2026-11-17T13:00:00+00:00'))
+        self.assertGreater(p.receipt_time('2026-11-17T13:00:00.000000001Z'),p.receipt_time('2026-11-17T13:00:00Z'))
+        with self.assertRaises(ValueError):p.receipt_time('2026-11-17T13:00:00.1234567890Z')
     def test_real_report_pin_not_replaceable(self):
         r,t,e,n=self.fixture()
         with self.assertRaises(ValueError):p.plan(r,json.dumps(t).encode(),json.dumps(e).encode(),n)
-if __name__=='__main__':unittest.main()
 
 class HistoryTests(unittest.TestCase):
     def fixture(self):
@@ -68,3 +71,63 @@ class HistoryTests(unittest.TestCase):
             if mode=='changed':docs[next(iter(docs))]['phase.json']+=b' '
             if mode=='missing':entries.pop(next(iter(entries)))
             with self.subTest(mode=mode),self.assertRaises(RuntimeError):a.validate_history(entries,docs,pins)
+
+class ArchiveCompositionTests(unittest.TestCase):
+    def test_d03_archive_uses_existing_locked_preservation_engine(self):
+        import hashlib,hmac,tempfile
+        from pathlib import Path
+        import archive_network_d03_witness as a
+        import archive_failed_network_witness as old
+        import test_archive_failed_network_witness as oldtest
+        from network_endpoint_transition import STATE,TRANSITIONS,digest
+        class Host(oldtest.Fake,a.D03Host):
+            planner=p
+            # Exact history reader has independent pinned-byte/identity tests.
+            def no_pending_transition(self,parent):pass
+        with tempfile.TemporaryDirectory() as d:
+            fixture=oldtest.ArchiveTests();host,plan,key=fixture.fixture(Path(d));host.__class__=Host
+            original_key=host.path(old.CREDENTIAL)
+            destination=host.path(host.credential);destination.parent.mkdir(parents=True);original_key.rename(destination)
+            state=host.path(STATE);journal=state/'state.json';value=json.loads(journal.read_bytes());value.update(run_id=p.RUN,sequence=8249,payload_sha256=old.payload_hash(p.RUN,8249,'request'),response_sha256=old.payload_hash(p.RUN,8249,'response'),mac='')
+            value['mac']=hmac.new(bytes.fromhex(key.decode().strip()),b'agents-cloud-lab-network-journal-v1\n'+json.dumps(value,separators=(',',':')).encode(),hashlib.sha256).hexdigest()
+            journal.write_bytes(json.dumps(value,separators=(',',':')).encode())
+            plan['endpoint'].update(journal_sha256=digest(journal.read_bytes()),sequence=8249)
+            inode=state.stat().st_ino;lock=(state/'owner.lock').stat().st_ino
+            with fixture.protections(plan),patch.object(p,'plan',return_value=dict(plan,created_at='new timestamp')):
+                receipt=host.archive(plan,b'unchanged-failed-report',b'terminal',b'endpoint')
+            archived=host.path(TRANSITIONS)/('failed-'+p.RUN)
+            self.assertEqual(host.calls,['stop']);self.assertEqual(receipt['sequence'],8249)
+            self.assertFalse(receipt['original_run_passed']);self.assertIsNone(receipt['new_run_id'])
+            self.assertEqual((archived/'old-state').stat().st_ino,inode)
+            self.assertEqual((archived/'old-state/owner.lock').stat().st_ino,lock)
+            self.assertEqual((archived/'failed-report.json').read_bytes(),b'unchanged-failed-report')
+            self.assertEqual((archived/'old.credential').read_bytes(),key)
+            self.assertFalse(state.exists())
+
+class AssemblyTests(unittest.TestCase):
+    def test_supplied_receipts_and_observations_remain_separate(self):
+        from pathlib import Path
+        import collect_network_d03_terminal as collector
+        r,t,e,n=D03Tests().fixture()
+        observation={k:t[k] for k in ('observed_at','vm_uuid','vm_boot_id','cp_acceptance','absence')}
+        with patch.object(p,'REPORT_SHA',p.digest(r)),patch.object(collector,'receipt_proof',return_value=t['typed_receipts']):
+            result=collector.assemble(r,b'fixture receipt bytes',json.dumps(observation).encode(),Path('/reviewed/validator'),'2'*64,n)
+            self.assertEqual(result['receipt_input_sha256'],p.digest(b'fixture receipt bytes'))
+            observation['absence']['services_absent']=False
+            with self.assertRaises(ValueError):collector.assemble(r,b'fixture receipt bytes',json.dumps(observation).encode(),Path('/reviewed/validator'),'2'*64,n)
+
+
+class NestedHistoryTests(unittest.TestCase):
+    def test_nested_generation_cannot_change_or_appear(self):
+        import archive_network_d03_witness as a
+        pins=a.nested_pins()
+        observed={x['path']:{k:copy.deepcopy(v) for k,v in x.items() if k!='path'} for x in pins}
+        a.validate_nested(observed,pins)
+        for mode in ('changed','missing','extra'):
+            bad=copy.deepcopy(observed)
+            if mode=='changed':bad[next(iter(bad))]['files']['phase.json']['sha256']='f'*64
+            if mode=='missing':bad.pop(next(iter(bad)))
+            if mode=='extra':bad['rotation-'+p.RUN+'/fresh']={}
+            with self.subTest(mode=mode),self.assertRaises(RuntimeError):a.validate_nested(bad,pins)
+
+if __name__=='__main__':unittest.main()

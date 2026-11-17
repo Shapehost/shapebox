@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Failed d03 terminal evidence adapter. Supplied observations are not attestation."""
 import sys
+import re
 from datetime import datetime, timezone
 import plan_failed_network_witness_retirement as legacy
 from plan_failed_network_witness_retirement import require, digest, hexvalue, fresh
@@ -19,6 +20,16 @@ SCOPE='failed_d03_witness_retirement'
 PINS=dict(resume_operation_id='b06461c93e1c8b27d5e69da2dc46b7c3',checkpoint_id='2e508772ddd7aca23775e6485bb725ac',start_operation_id='57a8ea4e208c50ef49133fb5d66a1c73',peer_original_operation_id='5a393fc9b4f83e409cb76a8d6f4d8746',peer_command_sha256='64b5978f02251d7d20c733cc9a20271b45054f0a2e90e6cd4065984085b9ad4e')
 ABSENCE={'controller_exited','all_owned_lineages_absent','owned_cgroups_absent','owned_namespaces_absent','services_absent','install_paths_absent','account_absent','forwarding_removed','parent_baseline_preserved'}
 
+def receipt_time(value):
+    # Go marshals nanoseconds; the operator's Python 3.9 accepts only microseconds.
+    require(type(value) is str)
+    match=re.fullmatch(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})',value)
+    require(match is not None)
+    base,fraction,zone=match.groups()
+    fraction=(fraction or '').ljust(9,'0')
+    parsed=datetime.fromisoformat(base+'.'+fraction[:6]+zone.replace('Z','+00:00'))
+    return parsed,int(fraction[6:])
+
 def validate_terminal(report_raw,t,now):
     require(type(report_raw) is bytes and 0<len(report_raw)<=32<<20 and digest(report_raw)==REPORT_SHA)
     report=strict(report_raw)
@@ -35,8 +46,7 @@ def validate_terminal(report_raw,t,now):
     require(type(r['version']) is int and r['version']==1 and r['scope']=='failed_d03_typed_receipts' and all(r[k]==v for k,v in PINS.items()))
     require(all(hexvalue(r[k],64) for k in hashes) and all(hexvalue(r[k],32) for k in ids))
     for key in ('cleanup_completed_at','peer_deleted_at'):
-        when=datetime.fromisoformat(r[key].replace('Z','+00:00'))
-        require(when.tzinfo is not None and when<=datetime.fromisoformat(t['observed_at'].replace('Z','+00:00')))
+        require(receipt_time(r[key])<=receipt_time(t['observed_at']))
     cp=t['cp_acceptance']
     require(type(cp) is dict and set(cp)=={'observation_sha256','cleanup_operation_id','cleanup_sha256','peer_delete_operation_id','peer_delete_sha256','primary_deleted','peer_deleted','remaining_machine_holds','remaining_checkpoint_holds'})
     require(hexvalue(cp['observation_sha256'],64) and all(cp[k]==r[k] for k in ids|{'cleanup_sha256','peer_delete_sha256'}))

@@ -57,7 +57,8 @@ same-filesystem rename, preserved credential and durable archive receipt.
 It never generates an identity, starts a service, retries or rolls back.
 
 The dedicated history reader pins all seven existing transition directories and
-phase/plan/baseline bytes from root's read-only 17 November inventory. It verifies
+phase/plan/baseline bytes, plus all four nested fresh phase/plan identities and
+bytes from root's read-only 17 November inventories. It verifies
 the completed 4b53-to-d03 rotation, authenticated old sequence-1045 archive, and
 current state directory/ownership-lock lineage. Journal inode may change with
 atomic commits; directory/lock identity may not. Unknown/pending transitions or
