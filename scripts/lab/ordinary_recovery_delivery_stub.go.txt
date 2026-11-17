@@ -6,12 +6,13 @@ func main(){
  switch os.Args[1] {
  case "helper-recovery": for {time.Sleep(time.Second)}
  case "run": os.WriteFile("/run/ordinary-daemon-unexpected",[]byte("started"),0600);os.Exit(99)
- case "ordinary-resume-recovery-deliver", "ordinary-resume-recovery-repair-deliver":
-  f:=flag.NewFlagSet("fixture",flag.ExitOnError);cfg:=f.String("config","","");op:=f.String("operation","","");repair:=f.String("repair","","");hash:=f.String("command-sha256","","");f.Parse(os.Args[2:])
+ case "ordinary-resume-recovery-deliver", "ordinary-resume-recovery-repair-deliver", "ordinary-resume-disposal-deliver", "ordinary-resume-disposal-progress", "ordinary-resume-disposal-repair-deliver":
+  f:=flag.NewFlagSet("fixture",flag.ExitOnError);cfg:=f.String("config","","");op:=f.String("operation","","");repair:=f.String("repair","","");hash:=f.String("command-sha256","","");repairOp:=f.String("repair-operation","","");f.Parse(os.Args[2:])
   raw,e:=os.ReadFile(*cfg);if e!=nil {fmt.Fprintln(os.Stderr,e,"credential_directory",os.Getenv("CREDENTIALS_DIRECTORY"));entries,_:=os.ReadDir("/run/credentials");for _,entry:=range entries{fmt.Fprintln(os.Stderr,"credential_entry",entry.Name())};os.Exit(91)}
   var c map[string]bool;if json.Unmarshal(raw,&c)!=nil||!c["fixture"]{os.Exit(92)}
   marker,e:=os.ReadFile("/var/lib/agents-cloud-node/marker");if e!=nil||string(marker)!="installed-state" {os.Exit(93)}
   if os.Geteuid()!=61002||os.Getegid()!=61002 {os.Exit(94)}
+  if os.Args[1]=="ordinary-resume-disposal-repair-deliver" && len(*repairOp)!=32 {os.Exit(97)}
   selected:=*op;if selected=="" {selected=*repair};if len(selected)!=32||len(*hash)!=64{os.Exit(95)}
   json.NewEncoder(os.Stdout).Encode(map[string]any{"fixture":true,"credential_read":true,"state_binding_read":true,"uid":os.Geteuid(),"selector":selected})
   if strings.HasPrefix(selected,"f"){os.Exit(17)}

@@ -51,12 +51,21 @@ def arguments(c):
     q = c['arguments']
     d.require(type(q) is dict, 'Exact recovery selectors required')
     selector = {'ordinary-resume-recovery-deliver': 'operation',
-                'ordinary-resume-recovery-repair-deliver': 'repair'}.get(c['command'])
-    d.require(selector is not None and set(q) == {selector, 'command_sha256'} and
+                'ordinary-resume-recovery-repair-deliver': 'repair',
+                'ordinary-resume-disposal-deliver': 'operation',
+                'ordinary-resume-disposal-progress': 'operation',
+                'ordinary-resume-disposal-repair-deliver': 'operation'}.get(c['command'])
+    repair = c['command'] == 'ordinary-resume-disposal-repair-deliver'
+    expected = {selector, 'command_sha256'} | ({'repair_operation'} if repair else set())
+    d.require(selector is not None and set(q) == expected and
               type(q[selector]) is str and d.HEX.fullmatch(q[selector]) and
               type(q['command_sha256']) is str and d.SHA.fullmatch(q['command_sha256']),
               'Unsupported recovery command or selectors')
-    return ['--' + selector, q[selector], '--command-sha256', q['command_sha256']]
+    args = ['--' + selector, q[selector], '--command-sha256', q['command_sha256']]
+    if repair:
+        d.require(type(q['repair_operation']) is str and d.HEX.fullmatch(q['repair_operation']), 'Exact disposal repair operation required')
+        args.extend(['--repair-operation', q['repair_operation']])
+    return args
 
 
 def load_config(path):
