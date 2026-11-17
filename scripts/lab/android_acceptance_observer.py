@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Read-only node observer for cmd/android-acceptance.
+
+Runs as root on the enrolled Android node. Each invocation prints exactly one
+JSON object on standard output and never changes guest or host state: it reads
+durable helper ownership records, verifies the live runtime against them
+(runtime_ownership_fixture.verify), and sends fixed read-only argv over the
+owned guest-agent vsock. It never launches, stops, installs or resets anything
+and never contacts the control plane. Raw identifier values stay on the node;
+only SHA-256 digests are printed.
+
+Usage (all identities are the control plane's machine row fields):
+  android_acceptance_observer.py --workspace DIR readiness|exposure|clock|identity \
+      --machine ID --owner-operation OP --current-operation OP
+  android_acceptance_observer.py --workspace DIR leaks --operation OP [--operation OP ...]
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+OPERATION = re.compile(r'[0-9a-f]{32}')
+MACHINE = re.compile(r'[A-Za-z0-9_-]{1,128}')
+CONTAINER = 'agents-cloud-android'
+HELPER_CGROUP = Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent')
+ADB_PORTS = (5555, 5037)
+
+
+def digest(value):
+    value = value.strip()
+    return hashlib.sha256(value.encode()).hexdigest() if value else ''
+
+
+def runtime(workspace, owner, current):
+    """Bind to the live owned runtime exactly as the managed sampler does."""
+    from runtime_ownership_fixture import verify, read_record
+    from android_persistent_acceptance import PersistentRuntime, private_read, unique_object
+    machine = {'operation_id': owner, 'current_operation_id': current}
+    root = Path(workspace) / 'fleet' / owner
+    try:
+        started, _ = read_record(root / 'persistent' / (current + '.started.json'))
+    except FileNotFoundError:
+        resumed = json.loads(private_read(root / 'persistent-checkpoints' / (current + '.resumed.json'), 65536),
+                             object_pairs_hook=unique_object)
+        if resumed.get('runtime', {}).get('operation_id') != current:
+            raise RuntimeError('Foreign resume receipt')
+        started = resumed['status']
+    proof = verify(workspace, machine, started)
+    rt = object.__new__(PersistentRuntime)
+    rt.proc = SimpleNamespace(pid=proof['launched']['process']['pid'])
+    rt.alive = lambda: verify(workspace, machine, started)
+    return rt, proof
+
+
+def out(rt, *argv, allow_failure=False):
+    result = rt.command(*argv, allow_failure=allow_failure)
+    return result['stdout'] if result['exit_code'] == 0 else ''
+
+
+def container_id(rt):
+    result = rt.command('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{{.Id}}', CONTAINER,
+                        allow_failure=True, allow_timeout=True)
+    if result['timed_out'] or result['exit_code'] != 0:
+        return ''
+    return result['stdout'].strip()
+
+
+def readiness(rt):
+    """First incomplete typed stage; 'agent' while agent/container is unobservable."""
+    from android_persistent_acceptance import readiness_binding, validate_observation
+    try:
+        ready = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
+    except (OSError, RuntimeError, ValueError):
+        return {'stage': 'agent', 'guest_boot_id': '', 'container_id': ''}
+    container = container_id(rt)
+    if not container:
+        return {'stage': 'agent', 'guest_boot_id': ready.get('android_boot_id', ''), 'container_id': ''}
+    binding = readiness_binding(ready, container)
+    reply = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe', 'android': binding})
+    if reply.get('error') == 'android_observation_unconfirmed':
+        return {'stage': 'agent', 'guest_boot_id': binding['guest_boot_id'], 'container_id': container}
+    value = reply.get('android')
+    validate_observation(value, binding)
+    return {'stage': value['stage'], 'guest_boot_id': binding['guest_boot_id'], 'container_id': container}
+
+
+def inspect_json(rt, template):
+    raw = out(rt, '/usr/bin/docker', 'inspect', '--format', template, CONTAINER)
+    return json.loads(raw) if raw.strip() else None
+
+
+def host_listeners():
+    return subprocess.run(['ss', '-H', '-ltn'], check=True, capture_output=True, text=True, timeout=10).stdout
+
+
+def exposure(rt, proof):
+    return {
+        'guest_listeners': out(rt, '/usr/bin/ss', '-H', '-ltn'),
+        'container_ports': inspect_json(rt, '{{json .NetworkSettings.Ports}}') or {},
+        'port_bindings': inspect_json(rt, '{{json .HostConfig.PortBindings}}') or {},
+        'publish_all_ports': inspect_json(rt, '{{json .HostConfig.PublishAllPorts}}') is True,
+        'network_mode': inspect_json(rt, '{{json .HostConfig.NetworkMode}}') or '',
+        'firewall_input_v4': out(rt, '/usr/sbin/iptables', '-S', 'INPUT'),
+        'firewall_input_v6': out(rt, '/usr/sbin/ip6tables', '-S', 'INPUT'),
+        'firewall_docker_user': out(rt, '/usr/sbin/iptables', '-S', 'DOCKER-USER'),
+        'guest_interfaces': sorted(out(rt, '/usr/bin/ls', '/sys/class/net').split()),
+        'runtime_network_mode': proof['prepared'].get('network_mode', ''),
+        'host_listeners': host_listeners(),
+    }
+
+
+def clock(rt):
+    before = time.time_ns() // 1_000_000
+    guest = int(out(rt, '/bin/busybox', 'date', '+%s').strip())
+    after = time.time_ns() // 1_000_000
+    return {'host_before_unix_ms': before, 'guest_unix_s': guest, 'host_after_unix_ms': after}
+
+
+def identity(rt):
+    container = container_id(rt)
+    android = ''
+    adb_keys = ''
+    if container:
+        android = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/settings', 'get', 'secure', 'android_id',
+                      allow_failure=True)
+        adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
+                       allow_failure=True)
+    return {
+        'os_machine_id_sha256': digest(out(rt, '/usr/bin/cat', '/etc/machine-id')),
+        'hostname_sha256': digest(out(rt, '/usr/bin/cat', '/etc/hostname')),
+        'ssh_host_keys_sha256': digest(out(rt, '/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true')),
+        'android_id_sha256': digest(android),
+        'adb_keys_sha256': digest(adb_keys),
+        'container_id': container,
+    }
+
+
+def adb_listeners(raw):
+    found = []
+    for line in raw.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and ':' in fields[3]:
+            port = fields[3].rsplit(':', 1)[1]
+            if port.isdigit() and int(port) in ADB_PORTS:
+                found.append(fields[3])
+    return found
+
+
+def leaks(workspace, operations, *, proc=Path('/proc'), cgroups=HELPER_CGROUP, netns=Path('/run/netns'), listeners=None):
+    """Node resources still owned by any of the given operations."""
+    live, paths, groups, spaces = [], [], [], []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+        except OSError:
+            continue
+        if any(op in cmdline for op in operations):
+            live.append(entry.name + ' ' + cmdline.strip()[:200])
+    fleet = Path(workspace) / 'fleet'
+    owners = [p for p in fleet.iterdir()] if fleet.is_dir() else []
+    for op in operations:
+        for owner in owners:
+            work = owner / 'persistent-disks' / op
+            if work.exists():
+                paths.append(str(work))
+        if (cgroups / op).exists():
+            groups.append(str(cgroups / op))
+        if (netns / ('ac-persistent-' + op)).exists():
+            spaces.append(str(netns / ('ac-persistent-' + op)))
+    return {'live_processes': sorted(live), 'work_paths': sorted(paths), 'cgroups': sorted(groups),
+            'namespaces': sorted(spaces), 'host_adb_listeners': adb_listeners(host_listeners() if listeners is None else listeners)}
+
+
+def parse(argv):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument('--workspace', required=True)
+    p.add_argument('verb', choices=('readiness', 'exposure', 'clock', 'identity', 'leaks'))
+    p.add_argument('--machine')
+    p.add_argument('--owner-operation')
+    p.add_argument('--current-operation')
+    p.add_argument('--operation', action='append', default=[])
+    a = p.parse_args(argv)
+    if not os.path.isabs(a.workspace) or os.path.normpath(a.workspace) != a.workspace:
+        p.error('--workspace must be a clean absolute path')
+    if a.verb == 'leaks':
+        if a.machine or a.owner_operation or a.current_operation or not a.operation:
+            p.error('leaks takes only --operation values')
+        if not all(OPERATION.fullmatch(op) for op in a.operation):
+            p.error('invalid operation identity')
+    else:
+        if a.operation or not (a.machine and MACHINE.fullmatch(a.machine)):
+            p.error('--machine required')
+        if not all(v and OPERATION.fullmatch(v) for v in (a.owner_operation, a.current_operation)):
+            p.error('--owner-operation and --current-operation identities required')
+    return a
+
+
+def main(argv=None):
+    a = parse(sys.argv[1:] if argv is None else argv)
+    if os.geteuid() != 0:
+        raise SystemExit('observer must run as root on the node')
+    if a.verb == 'leaks':
+        body = {'version': 1, 'verb': 'leaks', 'operations': a.operation, **leaks(a.workspace, a.operation)}
+    else:
+        rt, proof = runtime(a.workspace, a.owner_operation, a.current_operation)
+        values = {'readiness': lambda: readiness(rt), 'exposure': lambda: exposure(rt, proof),
+                  'clock': lambda: clock(rt), 'identity': lambda: identity(rt)}[a.verb]()
+        body = {'version': 1, 'verb': a.verb, 'machine_id': a.machine, **values}
+    sys.stdout.write(json.dumps(body, separators=(',', ':')) + '\n')
+
+
+if __name__ == '__main__':
+    main()
