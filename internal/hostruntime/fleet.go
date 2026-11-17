@@ -40,6 +40,7 @@ type fleetEntry struct {
 }
 type PersistentFleet struct {
 	ordinaryDisposalSessions              map[string]*ordinaryResumeDisposalSession
+	ordinaryCleanupSessions               map[string]*ordinaryResumeCleanupSession
 	transitionPredecessorDisposalSessions map[string]*checkpointTransitionPredecessorDisposalSession
 	transitionResumeSessions              map[string]*checkpointTransitionResumeSession
 	transitionAmbiguousDisposalSessions   map[string]*checkpointTransitionAmbiguousDisposalSession
@@ -287,6 +288,9 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 				_, completed, err := checkpointCleanupCompleted(m.p, graph)
 				if err == nil && !completed {
 					_, completed, err = transitionCleanupCompleted(m.p, graph)
+				}
+				if err == nil && !completed {
+					_, completed, err = ordinaryCleanupCompleted(f.ctx, m.p, graph)
 				}
 				if err != nil {
 					return 0, 0, fleetResources{}, err

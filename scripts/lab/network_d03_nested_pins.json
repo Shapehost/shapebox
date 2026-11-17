@@ -1,0 +1,78 @@
+[
+  {
+    "path": "failed-5ad656aafa6c8b5a0960ae1d41f24a7a/fresh",
+    "device": 2049,
+    "inode": 129866,
+    "files": {
+      "phase.json": {
+        "sha256": "0cb33db677918dc237863b9bac4f3f4dea4934ff8b8e1591bb06ac9efe807c77",
+        "size": 370,
+        "device": 2049,
+        "inode": 129906
+      },
+      "plan.json": {
+        "sha256": "306ab07dccbe1c71d37baf8c77d61ea1854962ee7db4725833f4979ae73c9408",
+        "size": 471,
+        "device": 2049,
+        "inode": 129895
+      }
+    }
+  },
+  {
+    "path": "failed-741cc689bc222f651edf76e8d7c9d2c7/fresh",
+    "device": 2049,
+    "inode": 129903,
+    "files": {
+      "phase.json": {
+        "sha256": "bb1aba7aaf9e26f5da0e9be0397d7b1b52a1257207d751f02492d48a76062855",
+        "size": 370,
+        "device": 2049,
+        "inode": 133514
+      },
+      "plan.json": {
+        "sha256": "25855b3cb5a0753f0158b07b55b8a1e6e174bbd513ae7792c5f563e637c5a961",
+        "size": 471,
+        "device": 2049,
+        "inode": 133501
+      }
+    }
+  },
+  {
+    "path": "unaccepted-7d0b22c60caafaeaa90b10bfe13e5778/fresh",
+    "device": 2049,
+    "inode": 133570,
+    "files": {
+      "phase.json": {
+        "sha256": "7940722e42bdd5877d109bde59486806d75eb2072e88d408c843e2cf202bdd43",
+        "size": 531,
+        "device": 2049,
+        "inode": 133618
+      },
+      "plan.json": {
+        "sha256": "3941b5052b70d28a47136b58f0b339298331681d5b003f0ae6f01cefec993683",
+        "size": 484,
+        "device": 2049,
+        "inode": 133605
+      }
+    }
+  },
+  {
+    "path": "unaccepted-cdc7ad8a8cb103a578760c6c00bf1eb1/fresh",
+    "device": 2049,
+    "inode": 133511,
+    "files": {
+      "phase.json": {
+        "sha256": "af8b2175949f02f5e18a1b7efacc435dbde09de3bdb6d64d841fbf96329f9662",
+        "size": 480,
+        "device": 2049,
+        "inode": 133573
+      },
+      "plan.json": {
+        "sha256": "2dcb65077f038cc5d4b327bbff7c501221a434072156a60a904b29452a80374a",
+        "size": 484,
+        "device": 2049,
+        "inode": 133560
+      }
+    }
+  }
+]
