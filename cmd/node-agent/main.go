@@ -40,6 +40,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "checkpoint-transition-deliver" {
 		return checkpointTransitionDeliveryCommand(args[1:], os.Stdout)
 	}
+	if len(args) > 0 && (args[0] == "ordinary-resume-disposal-deliver" || args[0] == "ordinary-resume-disposal-repair-deliver" || args[0] == "ordinary-resume-disposal-progress") {
+		return ordinaryResumeDisposalCommand(args[0], args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "ordinary-resume-recovery-deliver" {
 		return ordinaryResumeRecoveryDeliveryCommand(args[1:], os.Stdout)
 	}

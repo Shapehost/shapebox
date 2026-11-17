@@ -162,5 +162,84 @@ operation binding. These tests do not claim real KVM or installed disposal.
 
 The first fixture run encountered an already-present source tree and was corrected
 to preserve that existing source fixture. No failed run is credited as acceptance.
-Node/CP repair composition, installed delivery, independent predecessor/source
-cleanup and final accounting/service teardown remain separate gates.
+The selected node/CP repair composition is described below. Installed delivery,
+independent predecessor/source cleanup and final accounting/service teardown
+remain separate gates.
+
+## Selected node delivery and explicit repair
+
+The node exposes three bounded commands using the original protected node
+configuration and an exact admitted disposal operation/hash:
+
+- `node-agent ordinary-resume-disposal-deliver --config <path> --operation <id> --command-sha256 <sha256>`
+- `node-agent ordinary-resume-disposal-progress --config <path> --operation <id> --command-sha256 <sha256>`
+- `node-agent ordinary-resume-disposal-repair-deliver --config <path> --operation <id> --command-sha256 <sha256> --repair-operation <repair-id>`
+
+These commands open the historical node identity without enrollment, heartbeat or
+ordinary worker reconciliation. Delivery looks up protected completion first,
+records execution intent before sending it, and persists the exact receipt before
+control-plane acknowledgment. Uncertain ordinary delivery refuses new mutation.
+The original resume and recovery journals remain retained.
+
+An operator explicitly admits repair through
+`vmctl user checkpoint-ordinary-resume-disposal-repair`, with the disposal operation
+and an actually issued prior execution hash in its protected input. The progress
+command suggests the latest protected helper execution when present; otherwise it
+reports the latest issued execution as a possible admission anchor. Issuance is
+not evidence that the helper received or executed it. Each repair is a distinct
+administrative operation whose generation and prior hash enter the signed request
+and execution preimage. New authorization requires current administrative and
+project authority. A later generation fences fresh grants for earlier generations.
+
+The node appends previous execution intents rather than erasing them. The helper
+independently verifies the latest durable anchor under exclusive locks. An issued
+but undelivered generation can therefore be skipped without inventing delivery.
+A valid earlier terminal receipt wins over pending repairs: the control plane
+accepts its original signed interval, cancels superseded repair operations, and
+releases the one failed-copy budget exactly once. Historical receipt acceptance
+survives issuer revocation; fresh authorization does not.
+
+Validation includes actual PostgreSQL admission, immutable repair generations,
+skipped generation 2, rejection of late generation-2 grants, earlier terminal
+precedence, revocation and one-copy accounting. Node tests exercise partial and
+undelivered attempts, lost replies, exact helper receipt lookup, preserved intent
+history, progress selection and refusal of stale repair selection. These are
+source and local fixture results. Installed lab delivery, complete predecessor and
+original-source cleanup, final machine accounting and service teardown remain open.
+
+Final affected PostgreSQL repair tests passed: skipped-generation and earlier
+terminal precedence (74.373 seconds together). The broader run also passed
+one-copy accounting, migration upgrade and HTTP authorization. An earlier run
+failed before disposal while constructing a synthetic recovery preparation; the
+fixture now derives observation times from the database-issued interval instead
+of assuming the Mac and database clocks agree below a millisecond. The isolated
+earlier-terminal case also passed before that fixture correction. Node repair
+and helper transport subsets passed in the composed tree (7.029 and 0.840
+seconds); selected node-agent/vmctl CLI checks passed (0.269 and 0.179 seconds).
+
+### Overlapping issued authority
+
+Disposal repair has no control-plane grant-drain delay. The 35-second delay in
+ordinary recovery applies to the original resume authority, not to disposal
+repairs. Repair admission prevents fresh authorization of older generations; it
+does not revoke a previously signed preparation or execution grant.
+
+The protected helper serializes all disposal generations for the original owner.
+A retained preparation holds exclusive lifecycle/workspace locks, so a newer
+repair preparation is busy until that session completes, closes or expires.
+Execution requires its exact still-live session and unchanged protected prior
+progress before it publishes a new execution intent. A closed session or newer
+durable generation cannot be replaced by a late older execution. If an earlier
+authorized execution completes first, its exact receipt takes precedence. This
+is the intended overlap contract, not an assumption that every older grant has
+expired. The PostgreSQL repair regression explicitly checks that the initial
+disposal grant and preparation are still valid when a later repair is authorized.
+
+Focused overlap evidence: actual PostgreSQL earlier-terminal precedence passed
+in 37.703 seconds while asserting the initial disposal grant and preparation
+were still valid. An isolated Linux filesystem/process test passed in 1.03
+seconds: a newer preparation is busy while the old session lives; after a durable
+old-intent interruption, explicit repair succeeds; the old execution refuses both
+before and after repair completion. Fixture setup required inert-device creation
+and an executable on the same tmpfs as its hard-linked source fixture. Earlier
+container setup failures are retained as setup failures, not product acceptance.
