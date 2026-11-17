@@ -192,7 +192,9 @@ func (s *Store) CompleteOrdinaryResumeDisposal(ctx context.Context, leaf *x509.C
 			return zero, false, err
 		}
 
-		if repairBound && s.signer != nil && ordinaryDisposalIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, gRaw, input) {
+		if repairBound && s.signer != nil && s.verifyRetainedGrant(func(key string) bool {
+			return ordinaryDisposalIssuedResult(key, o.Command, qRaw, eRaw, gRaw, input)
+		}) {
 			authorized = true
 		}
 

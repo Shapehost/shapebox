@@ -15,7 +15,7 @@ import (
 
 func operatorCommand(action string) bool {
 	switch action {
-	case "nodes", "artifact-policies", "enrollment-ticket", "artifact-policy-register", "template-register", "node-capacity-set", "project-quota-set":
+	case "nodes", "node-maintenance-plan", "artifact-policies", "enrollment-ticket", "artifact-policy-register", "template-register", "node-capacity-set", "project-quota-set":
 		return true
 	}
 	return false
@@ -41,10 +41,15 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 		return errors.New("invalid operator command flags")
 	}
 	read := action == "nodes" || action == "artifact-policies"
+	plan := action == "node-maintenance-plan"
 	ticket := action == "enrollment-ticket"
 	if read && (*name != "" || *node != "" || *project != "" || *pool != "" || *output != "" || *stdin) {
 		return errors.New("inventory accepts only connection flags")
 	}
+	if plan && (*node == "" || *name != "" || *project != "" || *pool != "" || *output != "" || *stdin) {
+		return errors.New("node-maintenance-plan requires only --node and connection flags")
+	}
+	read = read || plan
 	if !read && *name == "" {
 		return errors.New("operator mutation requires --request")
 	}
@@ -54,7 +59,7 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 	if !read && !ticket && (!*stdin || *pool != "" || *output != "") {
 		return errors.New("operator configuration requires --spec-stdin")
 	}
-	if action != "node-capacity-set" && *node != "" || action != "project-quota-set" && *project != "" {
+	if action != "node-capacity-set" && !plan && *node != "" || action != "project-quota-set" && *project != "" {
 		return errors.New("target flag does not match command")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -81,7 +86,9 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 		return json.NewEncoder(out).Encode(result)
 	}
 	var result json.RawMessage
-	if read {
+	if plan {
+		result, e = c.NodeMaintenancePlan(ctx, *node)
+	} else if read {
 		result, e = c.OperatorInventory(ctx, action)
 	} else {
 		target := *node

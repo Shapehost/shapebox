@@ -44,6 +44,7 @@ type Handler struct {
 	desktopDataSlots                            chan struct{}
 	desktopControlSlots                         chan struct{}
 	publicationBackend                          machines.PublicationBackend
+	publicationRetentionGrace                   time.Duration
 	terminalBroker                              *terminalrelay.Broker
 	terminalContext                             context.Context
 	terminalSlots                               *streamlimit.Pool
@@ -52,6 +53,7 @@ type Handler struct {
 	eventSessions                               map[[32]byte]int
 	revocations                                 *nodeRevocations
 	machines                                    *machines.Store
+	readiness                                   *readinessState
 	service                                     *auth.Service
 	enrollment                                  *enrollment.Store
 	origin, host, cookie                        string
@@ -76,7 +78,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 		return nil, err
 	}
 	shares := cfg.StreamShares()
-	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle()}
+	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -105,6 +107,10 @@ func NewWithMachines(service *auth.Service, cfg config.Config, nodes *enrollment
 	}
 	handler.(*Handler).machines = store
 	handler.(*Handler).publicationBackend = machines.PublicationBackend{ID: cfg.PublicationBackendID, ConfigSHA256: cfg.PublicationBackendSHA256, Scope: cfg.PublicationBackendScope, Enabled: cfg.PublicationBackendID != ""}
+	handler.(*Handler).publicationRetentionGrace = machines.DefaultPublicationRetentionGrace
+	if cfg.PublicationRetentionGraceSeconds != 0 {
+		handler.(*Handler).publicationRetentionGrace = time.Duration(cfg.PublicationRetentionGraceSeconds) * time.Second
+	}
 	return handler, nil
 }
 
@@ -182,6 +188,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/healthz":
 			writeJSON(w, 200, map[string]string{"status": "serving"})
+			return
+		case "/readyz":
+			h.readyz(w, r)
 			return
 		case "/", "/login", "/setup":
 			if h.previewBroker != nil && h.previewPolicy != nil {
@@ -276,7 +285,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {

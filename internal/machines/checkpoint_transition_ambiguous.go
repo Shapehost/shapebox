@@ -171,7 +171,7 @@ func (s *Store) requestTransitionAmbiguous(ctx context.Context, actor, project, 
 // immutable issuance ledger exactly. Expiry permits recovery admission only;
 // physical absence remains a separate privileged proof.
 func (s *Store) transitionRecordedLaunchAuthority(ctx context.Context, tx *sql.Tx, operation string, authority hostruntime.TransitionExecutionAuthorization) error {
-	if s.signer == nil || !authority.Valid(s.signer.PublicKey()) || authority.Execution.Request.Command.Identity.OperationID != operation {
+	if s.signer == nil || !s.verifyRetainedGrant(authority.Valid) || authority.Execution.Request.Command.Identity.OperationID != operation {
 		return ErrConflict
 	}
 	var raw []byte

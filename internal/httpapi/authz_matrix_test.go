@@ -115,6 +115,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: "/v1/nodes/{node}/certificate-recovery", Class: authzAdmin, Body: `{"key":"66666666666666666666666666666666","prior_fingerprint":"{fingerprint}","csr_sha256":"` + hex64a + `","ttl_seconds":300}`},
 	// Probed after certificate recovery: revocation retires the fixture node.
 	{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty},
+	{Method: "GET", Path: "/v1/nodes/{node}/maintenance-plan", Class: authzAdmin},
 	// Machine admission (machines.go).
 	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
 	{Method: "GET", Path: "/v1/projects/{project}/machines", Class: authzProject},
@@ -169,6 +170,9 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}", Class: authzProject},
 	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/restore", Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/cancel", Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}/retention", Class: authzProject},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete-revoke", Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("publication-restore-abort"), Class: authzProject, Body: authzKey},
 	{Method: "GET", Path: "/v1/projects/{project}/snapshot-recovery", Class: authzProject},
 	// Idle policy, activity, wake and keepalive (idle.go).

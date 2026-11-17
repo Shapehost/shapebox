@@ -13,7 +13,7 @@ func TestServicePairIdentityAndCredentialSeparation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	raw, _ := json.Marshal(File{d, servicecredentials.PublicationCredentialsPath})
+	raw, _ := json.Marshal(File{Destination: d, CredentialsFile: servicecredentials.PublicationCredentialsPath})
 	f, id, e := ParseFile(raw)
 	if e != nil || id != before || f.CredentialsFile != servicecredentials.PublicationCredentialsPath {
 		t.Fatal("parse needs no secret", e)

@@ -1,0 +1,274 @@
+package snapshotstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+type multipartUpload struct {
+	key, id   string
+	initiated time.Time
+}
+type maintenanceFixture struct {
+	mu       sync.Mutex
+	objects  map[string][]byte
+	uploads  []multipartUpload
+	aborted  []string
+	deleted  []string
+	pageSize int
+	failList bool
+	hugeList bool
+}
+
+func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	const bucket = "/snapshot-test/"
+	switch {
+	case r.Method == http.MethodGet && r.URL.Query().Has("uploads"):
+		if f.failList {
+			errorXML(w, 503, "SlowDown")
+			return
+		}
+		if f.hugeList {
+			w.Header().Set("Content-Type", "application/xml")
+			w.Write(bytes.Repeat([]byte(" "), maxListingResponseLen+10))
+			return
+		}
+		prefix, marker := r.URL.Query().Get("prefix"), r.URL.Query().Get("key-marker")
+		var page []multipartUpload
+		truncated := false
+		sorted := append([]multipartUpload(nil), f.uploads...)
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i].key < sorted[j].key })
+		for _, u := range sorted {
+			if !strings.HasPrefix(u.key, prefix) || (marker != "" && u.key <= marker) {
+				continue
+			}
+			if len(page) == f.pageSize {
+				truncated = true
+				break
+			}
+			page = append(page, u)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprintf(w, `<ListMultipartUploadsResult><Bucket>snapshot-test</Bucket><IsTruncated>%t</IsTruncated>`, truncated)
+		if truncated {
+			fmt.Fprintf(w, `<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>`, page[len(page)-1].key, page[len(page)-1].id)
+		}
+		for _, u := range page {
+			fmt.Fprintf(w, `<Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>%s</Initiated></Upload>`, u.key, u.id, u.initiated.UTC().Format(time.RFC3339))
+		}
+		fmt.Fprint(w, `</ListMultipartUploadsResult>`)
+	case r.Method == http.MethodDelete && r.URL.Query().Has("uploadId"):
+		key := strings.TrimPrefix(r.URL.Path, bucket)
+		for i, u := range f.uploads {
+			if u.key == key && u.id == r.URL.Query().Get("uploadId") {
+				f.uploads = append(f.uploads[:i], f.uploads[i+1:]...)
+				f.aborted = append(f.aborted, key)
+				w.WriteHeader(204)
+				return
+			}
+		}
+		errorXML(w, 404, "NoSuchUpload")
+	case r.Method == http.MethodDelete:
+		key := strings.TrimPrefix(r.URL.Path, bucket)
+		delete(f.objects, key)
+		f.deleted = append(f.deleted, key)
+		w.WriteHeader(204)
+	case r.Method == http.MethodGet:
+		raw, ok := f.objects[strings.TrimPrefix(r.URL.Path, bucket)]
+		if !ok {
+			errorXML(w, 404, "NoSuchKey")
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(raw)))
+		w.Write(raw)
+	default:
+		errorXML(w, 405, "MethodNotAllowed")
+	}
+}
+func newMaintenanceFixture(t *testing.T) (*Store, *maintenanceFixture) {
+	t.Helper()
+	f := &maintenanceFixture{objects: map[string][]byte{}, pageSize: 1000}
+	server := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(server.Close)
+	s, e := New(config(server.URL), credentials())
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(s.Close)
+	return s, f
+}
+
+func TestDeleteExactOwnedKeyIdempotent(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	chunk := key([]byte("x"))
+	f.objects["lab/snapshots/"+chunk] = []byte("x")
+	for i := 0; i < 2; i++ {
+		if e := s.Delete(context.Background(), chunk); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, ok := f.objects["lab/snapshots/"+chunk]; ok || len(f.deleted) != 2 || f.deleted[0] != "lab/snapshots/"+chunk {
+		t.Fatalf("delete %v", f.deleted)
+	}
+	if _, e := s.Open(context.Background(), chunk); !errors.Is(e, snapshotpublication.ErrNotFound) {
+		t.Fatal(e)
+	}
+	for _, bad := range []string{"", "projects/p/chunks/raw/short", "projects/p/", "../projects/p/chunks/raw/" + strings.Repeat("a", 64), "projects/p/publications/" + strings.Repeat("a", 32) + "/other.json"} {
+		if e := s.Delete(context.Background(), bad); !errors.Is(e, ErrInvalid) {
+			t.Fatalf("%q reached delete: %v", bad, e)
+		}
+	}
+	if len(f.deleted) != 2 {
+		t.Fatal("invalid key reached provider")
+	}
+}
+
+func TestAbortStaleMultipartOnlyOwnedOldUploads(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	old, recent := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Minute)
+	chunk := "lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("a", 64)
+	manifest := "lab/snapshots/projects/p/publications/" + strings.Repeat("b", 32) + "/manifest-v1.json"
+	f.uploads = []multipartUpload{
+		{chunk, "u1", old},
+		{manifest, "u2", old},
+		{"lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("c", 64), "u3", recent},
+		{"lab/snapshots/projects/p/other/file", "u4", old},        // owned prefix, foreign shape
+		{"lab/snapshots-other/projects/p/x", "u5", old},           // sibling prefix
+		{"other-installation/projects/p/chunks/raw/x", "u6", old}, // foreign installation
+	}
+	f.pageSize = 1
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if report.Aborted != 2 || report.SkippedRecent != 1 || report.SkippedForeign != 1 || report.Listed != 4 || report.Truncated {
+		t.Fatalf("%+v", report)
+	}
+	if len(f.aborted) != 2 || f.aborted[0] != chunk || f.aborted[1] != manifest || len(f.uploads) != 4 {
+		t.Fatalf("aborted %v remaining %v", f.aborted, f.uploads)
+	}
+	if _, e = s.AbortStaleMultipartUploads(context.Background(), time.Minute); !errors.Is(e, ErrInvalid) {
+		t.Fatal("too-short minimum age accepted")
+	}
+	f.failList = true
+	if _, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour); !errors.Is(e, ErrUnavailable) {
+		t.Fatal(e)
+	}
+	f.failList, f.hugeList = false, true
+	if _, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("unbounded listing accepted: %v", e)
+	}
+}
+
+func TestAbortStaleMultipartPageBound(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	f.pageSize = 1
+	for i := 0; i < maxMultipartPages+2; i++ {
+		f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("lab/snapshots/projects/p/chunks/raw/%064x", i), fmt.Sprint("u", i), time.Now().Add(-recentBoundary())})
+	}
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || !report.Truncated || report.Aborted != 0 || report.SkippedRecent != maxMultipartPages {
+		t.Fatalf("%+v %v", report, e)
+	}
+}
+func recentBoundary() time.Duration { return time.Hour }
+
+func pinnedPEM(server *httptest.Server) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+}
+func unrelatedCAPEM(t *testing.T) []byte {
+	t.Helper()
+	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "unrelated test CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+	raw, e := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw})
+}
+func TestPinnedCATLS(t *testing.T) {
+	f := &maintenanceFixture{objects: map[string][]byte{}}
+	chunk := key([]byte("tls"))
+	f.objects["lab/snapshots/"+chunk] = []byte("tls")
+	server := httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	defer server.Close()
+	open := func(c Config) error {
+		s, e := New(c, credentials())
+		if e != nil {
+			return e
+		}
+		defer s.Close()
+		r, e := s.Open(context.Background(), chunk)
+		if e != nil {
+			return e
+		}
+		raw, e := io.ReadAll(r)
+		r.Close()
+		if e == nil && string(raw) != "tls" {
+			e = errors.New("wrong bytes")
+		}
+		return e
+	}
+	c := config(server.URL)
+	c.AllowLoopbackHTTP = false
+	if e := open(c); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("system roots accepted a private test CA: %v", e)
+	}
+	c.RootCAPEM = unrelatedCAPEM(t)
+	if e := open(c); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("wrong pinned CA accepted: %v", e)
+	}
+	c.RootCAPEM = pinnedPEM(server)
+	if e := open(c); e != nil {
+		t.Fatalf("pinned CA rejected: %v", e)
+	}
+	for name, raw := range map[string][]byte{
+		"garbage":   []byte("not pem"),
+		"key":       pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1}}),
+		"bad-cert":  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{1, 2}}),
+		"trailing":  append(pinnedPEM(server), []byte("junk")...),
+		"too-large": bytes.Repeat([]byte("A"), 65537),
+	} {
+		c.RootCAPEM = raw
+		if _, e := New(c, credentials()); !errors.Is(e, ErrInvalid) {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	// Pinned trust never enables plaintext, even on loopback.
+	h := config("http://127.0.0.1:9")
+	h.RootCAPEM = pinnedPEM(server)
+	if _, e := New(h, credentials()); !errors.Is(e, ErrInvalid) {
+		t.Fatal("pinned CA accepted with plaintext endpoint")
+	}
+	// Plaintext remains refused for non-loopback endpoints regardless of opt-in.
+	for _, endpoint := range []string{"http://storage.example", "http://10.0.0.1:8333", "http://[::ffff:10.0.0.1]:8333"} {
+		if _, e := New(config(endpoint), credentials()); !errors.Is(e, ErrInvalid) {
+			t.Fatalf("%s accepted", endpoint)
+		}
+	}
+}

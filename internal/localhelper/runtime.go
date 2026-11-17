@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"log"
 	"mime"
@@ -280,7 +281,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e != nil {
-		log.Printf("local runtime %s failed: %v", r.URL.Path, e)
+		log.Printf("local runtime %s failed%s: %v", r.URL.Path, telemetry.LogSuffix(r.Context()), e)
 		http.Error(w, "runtime unavailable; inspect owned journal", 409)
 		return
 	}

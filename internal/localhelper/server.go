@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"net"
 	"net/http"
 	"os"
@@ -216,7 +217,7 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			serveGenerationMetrics(w, r, metrics)
 			return
 		}
-		r = r.WithContext(context.WithValue(r.Context(), generationOperationKey{}, generationMetricOperation(r.URL.Path)))
+		r = r.WithContext(context.WithValue(telemetry.FromRequest(r), generationOperationKey{}, generationMetricOperation(r.URL.Path)))
 
 		if strings.HasPrefix(r.URL.Path, "/v1/linux-runtime/") {
 			var runtime *runtimeHandler

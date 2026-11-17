@@ -130,12 +130,15 @@ func writeCollectionJSON(root int, name string, v any) error {
 	if e = f.Sync(); e != nil {
 		return e
 	}
+	boundaryFault("metadata-temp-synced:" + name)
 	if e = unix.Linkat(root, temp, root, name, 0); e != nil {
 		return e
 	}
+	boundaryFault("metadata-linked:" + name)
 	if e = unix.Unlinkat(root, temp, 0); e != nil {
 		return e
 	}
+	boundaryFault("metadata-temp-unlinked:" + name)
 	return unix.Fsync(root)
 }
 func collectionStat(fd int) (collectionInode, error) {
