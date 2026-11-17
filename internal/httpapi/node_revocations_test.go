@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
@@ -94,5 +96,50 @@ func TestRevokedNodeCertificateRefusedBeforeRelaySlots(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A periodic refresh whose load started before a revocation committed must not
+// overwrite the snapshot taken by the refresh that follows the revocation.
+func TestNodeRevocationRefreshesNeverApplyStaleLoads(t *testing.T) {
+	revoked := &x509.Certificate{Raw: []byte("revoked-during-periodic-load")}
+	staleStarted, releaseStale := make(chan struct{}), make(chan struct{})
+	calls := 0
+	var callsMu sync.Mutex
+	n := &nodeRevocations{load: func(context.Context) ([][32]byte, bool, error) {
+		callsMu.Lock()
+		calls++
+		first := calls == 1
+		callsMu.Unlock()
+		if first {
+			close(staleStarted)
+			<-releaseStale
+			return nil, true, nil // read before the revocation committed
+		}
+		return [][32]byte{sha256.Sum256(revoked.Raw)}, true, nil
+	}}
+	periodic := make(chan error, 1)
+	go func() { periodic <- n.refresh(context.Background()) }()
+	<-staleStarted
+	afterRevoke := make(chan error, 1)
+	go func() { afterRevoke <- n.refresh(context.Background()) }()
+	select {
+	case e := <-afterRevoke:
+		// Unserialized refreshes finish here, before the stale load returns.
+		if e != nil {
+			t.Fatal(e)
+		}
+		afterRevoke <- nil
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(releaseStale)
+	if e := <-periodic; e != nil {
+		t.Fatal(e)
+	}
+	if e := <-afterRevoke; e != nil {
+		t.Fatal(e)
+	}
+	if !n.contains(revoked) {
+		t.Fatal("stale periodic load overwrote the post-revocation snapshot")
 	}
 }

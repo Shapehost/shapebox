@@ -21,10 +21,14 @@ const revocationRefresh = 10 * time.Second
 // revocation after the last refresh) still reaches the authoritative
 // LockIdentity check, exactly as before.
 type nodeRevocations struct {
-	load    func(context.Context) ([][32]byte, bool, error)
-	mu      sync.RWMutex
-	refused map[[32]byte]struct{}
-	start   sync.Once
+	load func(context.Context) ([][32]byte, bool, error)
+	// refreshing serializes load and replace, so a slower periodic load that
+	// started before a revocation committed can never overwrite the snapshot
+	// taken by the refresh that follows the revocation.
+	refreshing sync.Mutex
+	mu         sync.RWMutex
+	refused    map[[32]byte]struct{}
+	start      sync.Once
 }
 
 func (n *nodeRevocations) contains(leaf *x509.Certificate) bool {
@@ -42,6 +46,8 @@ func (n *nodeRevocations) contains(leaf *x509.Certificate) bool {
 // of the old and new entries: refused states are terminal, so no entry can
 // become valid again before its certificate expires.
 func (n *nodeRevocations) refresh(ctx context.Context) error {
+	n.refreshing.Lock()
+	defer n.refreshing.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	list, complete, e := n.load(ctx)
