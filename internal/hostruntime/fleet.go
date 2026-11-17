@@ -39,6 +39,7 @@ type fleetEntry struct {
 	ProfileSHA256         string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
+	ordinaryDisposalSessions              map[string]*ordinaryResumeDisposalSession
 	transitionPredecessorDisposalSessions map[string]*checkpointTransitionPredecessorDisposalSession
 	transitionResumeSessions              map[string]*checkpointTransitionResumeSession
 	transitionAmbiguousDisposalSessions   map[string]*checkpointTransitionAmbiguousDisposalSession
