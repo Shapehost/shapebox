@@ -226,6 +226,7 @@ func fence(ctx context.Context, tx *sql.Tx, schema string, revokeNodes bool) (Fe
 		{`UPDATE ` + q("auth_sessions") + ` SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL`, &r.RevokedSessions},
 		{`UPDATE ` + q("preview_browser_sessions") + ` SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL`, &r.RevokedPreviewSession},
 		{`DELETE FROM ` + q("auth_oidc_flows"), &r.DiscardedOIDCFlows},
+		{`UPDATE ` + q("auth_bootstrap") + ` SET expires_at=clock_timestamp() WHERE consumed_at IS NULL AND expires_at>clock_timestamp()`, &r.ExpiredBootstrap},
 		{`UPDATE ` + q("enrollment_tickets") + ` SET expires_at=clock_timestamp() WHERE consumed_at IS NULL AND expires_at>clock_timestamp()`, &r.ExpiredEnrollment},
 		{`UPDATE ` + q("node_certificate_recoveries") + ` SET expires_at=clock_timestamp() WHERE consumed_at IS NULL AND expires_at>clock_timestamp()`, &r.ExpiredCertRecovery},
 	}

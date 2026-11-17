@@ -57,6 +57,7 @@ type FencingResult struct {
 	RevokedSessions       int64 `json:"revoked_auth_sessions"`
 	RevokedPreviewSession int64 `json:"revoked_preview_sessions"`
 	DiscardedOIDCFlows    int64 `json:"discarded_oidc_flows"`
+	ExpiredBootstrap      int64 `json:"expired_bootstrap_tokens"`
 	ExpiredEnrollment     int64 `json:"expired_enrollment_tickets"`
 	ExpiredCertRecovery   int64 `json:"expired_certificate_recoveries"`
 }

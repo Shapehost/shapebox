@@ -292,6 +292,10 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	if _, err = db.ExecContext(ctx, `INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES('dr-session','operator',$1,now()+interval '1 hour')`, bytes.Repeat([]byte{7}, 32)); err != nil {
 		t.Fatal(err)
 	}
+	// A live, unconsumed administrator bootstrap token must not stay usable.
+	if _, err = db.ExecContext(ctx, `INSERT INTO auth_bootstrap(singleton,token_hash,expires_at) VALUES(true,$1,now()+interval '1 hour') ON CONFLICT (singleton) DO UPDATE SET token_hash=EXCLUDED.token_hash,expires_at=EXCLUDED.expires_at,consumed_at=NULL`, bytes.Repeat([]byte{9}, 32)); err != nil {
+		t.Fatal(err)
+	}
 	var schema string
 	if err = db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
 		t.Fatal(err)
@@ -416,13 +420,13 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("restore", err)
 		}
 		t.Logf("restore stages %+v total=%dms fencing=%+v", receipt.Stages, receipt.TotalMillis, *receipt.Fencing)
-		if !receipt.Completed || receipt.Artifacts.Verified != 1 || receipt.Fencing.RevokedNodes < 1 || receipt.Fencing.RetiredCertificates < 1 || receipt.Fencing.RevokedSessions < 1 {
+		if !receipt.Completed || receipt.Artifacts.Verified != 1 || receipt.Fencing.RevokedNodes < 1 || receipt.Fencing.RetiredCertificates < 1 || receipt.Fencing.RevokedSessions < 1 || receipt.Fencing.ExpiredBootstrap != 1 {
 			t.Fatal("receipt", receipt)
 		}
 		tdb := openTarget(t, target.dsn)
-		var active, sessions int
-		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL)`).Scan(&active, &sessions); err != nil || active != 0 || sessions != 0 {
-			t.Fatal("fencing incomplete", active, sessions, err)
+		var active, sessions, bootstrap int
+		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),(SELECT count(*) FROM auth_bootstrap WHERE consumed_at IS NULL AND expires_at>clock_timestamp())`).Scan(&active, &sessions, &bootstrap); err != nil || active != 0 || sessions != 0 || bootstrap != 0 {
+			t.Fatal("fencing incomplete", active, sessions, bootstrap, err)
 		}
 		var srcActive int
 		if err = db.QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&srcActive); err != nil || srcActive < 1 {
