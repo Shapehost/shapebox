@@ -956,3 +956,227 @@ at the first failure.
 
 Execution-order step 1 stays open until that report records a successful,
 verified archive.
+
+## Status, 17 November 2026 20:15 UTC: phase 3 retry archived
+
+The [phase 3 retry report](../reports/failed-d03-witness-retirement-phase3-retry-2026-11-17.md)
+covers this run. It followed the retry procedure above exactly, once:
+
+- **Step 0.** The driver at `2d8e2a00` and the executed copy both hash to
+  `301e9820…`. The QGA runner is `47478b0b…`.
+- **Steps 1 to 3.** `precheck`, `restage` (`RESTAGE_OK`) and `precheck` each
+  printed exactly the required states.
+- **Step 4.** `window` exited 0 with `ARCHIVE_DONE`. The archive started about
+  6.1 s after the earliest observation.
+
+The receipt says `phase: archived`, sequence 8249, `new_run_id: null` and
+`credential_generated: false`. It hashes to `62eeabff…`, and so does the durable
+`phase.json`.
+
+The read-only post-check passed:
+
+- the service is stopped;
+- the state directory is now `failed-d03ddde7…/old-state`;
+- the credential is preserved and byte-equal to `old.credential`;
+- no new identity exists.
+
+**Execution-order step 1 is DONE.** Lab02 is released for step 2 (M3). The
+original d03 run stays failed (`original_run_passed: false`), and the archive
+confers no acceptance. The endpoint unit remains enabled but stopped, and the
+archived d03 identity must never restart. See the
+[boot-behaviour review](#endpoint-boot-behaviour-after-the-archive-17-november-2026)
+below.
+
+## Endpoint boot behaviour after the archive, 17 November 2026
+
+This is a read-only review of the repository source and documents. The reviewer
+did not access the endpoint, the lab hosts or the private records. It answers
+one question: what does `agents-cloud-network-endpoint.service` do at the next
+endpoint boot, given the archived layout?
+
+**The layout after the archive.**
+
+- The unit is `6c5be204…`. It is `enabled` (`WantedBy=multi-user.target`) but
+  stopped.
+- `/var/lib/ac-net-fixture/state` is absent. It now lives at
+  `failed-d03ddde7…/old-state`, inside the root 0700 transitions directory.
+- `/var/lib/ac-net-fixture` is `root:ac-net-fixture` 0750.
+- There is no `fresh/` directory.
+- The d03 credential is still at its run path.
+
+### What happens at boot
+
+The unit has `ExecStart=<release binary> --listen 0.0.0.0:80 --state-dir
+/var/lib/ac-net-fixture/state --credential-file <d03 run credential> --run-id
+d03ddde7…`. It also has `Restart=on-failure` and `RestartSec=3`. It has no
+`StateDirectory=`, `ExecStartPre=`, `StartLimit*` or tmpfiles entry. Its
+template is
+[`service.unit`](../reports/evidence/hetzner-network-endpoint/service.unit), and
+`make_unit` changes only `ExecStart=`.
+
+1. systemd starts the unit as `ac-net-fixture`. `ReadWritePaths=/var/lib/ac-net-fixture`
+   still exists, so the namespace setup succeeds.
+2. `lab-network-endpoint` calls `labnetwork.NewServer`
+   (`internal/labnetwork/server.go`). The run ID is valid. `ReadSecret` succeeds,
+   because the d03 credential is still in place.
+3. `canonicalPath(StateDirectory)` calls `filepath.EvalSymlinks` on a missing
+   path. That fails, and `NewServer` returns `ErrPrivateFile` before any `Lstat`,
+   `OpenRoot`, lock or journal access.
+4. `main` prints only `lab network endpoint failed; inspect owned configuration
+   and journal` and exits 1. `net.Listen` runs only after `NewServer` succeeds,
+   so nothing ever listens on port 80.
+5. `Restart=on-failure` restarts it 3 s later. Assume systemd's default start
+   limit of 10 s and 5 starts, which the unit does not override. Then at most 4
+   starts fit in any 10 s window, so the limit is never reached. The unit loops
+   indefinitely, failing closed about every 3 s. It shows as `activating
+   (auto-restart)`/`failed` with `NRestarts` growing, and it adds a log line
+   each time. This assumes the endpoint's `system.conf` has not changed the
+   default, which this review could not observe.
+
+**What does not happen.**
+
+- **No recreated state.** The binary never creates its state directory. Only
+  root can create entries in the root-owned 0750 parent. No `StateDirectory=` or
+  tmpfiles rule would create it either.
+- **No new identity.** The binary has no code that generates a run ID or key.
+  Only `activate_fresh_failed_witness.py` does that, and only as root after its
+  own checks.
+- **No stale data served.** No listener opens. The archived journal is in a root
+  0700 directory that the service user cannot reach.
+
+**Safety.** On its own, a boot is fail-closed and safe for the archive. Two side
+effects matter, though:
+
+- **The post-check baseline is lost.** After a boot, the service is no longer
+  `inactive`/`dead` with `NRestarts=0`. Every later read-only check must then
+  explain the loop.
+- **It races a future fresh activation.** `FailedArchiveHost.stopped()` accepts
+  `ActiveState` other than `active` with `MainPID=0`. That includes the gap
+  between `auto-restart` attempts. `activate()` then creates the empty 0700
+  `ac-net-fixture` state directory *before* it replaces the unit and runs
+  `daemon-reload`. If the old d03 unit is looping, a restart in that gap would
+  find an empty owned state directory and the d03 credential. It would then
+  initialise a fresh journal for the archived run `d03ddde7…` and listen on
+  port 80, which **restarts the archived identity**. The following `start` would
+  be a no-op, and activation would fail after its 20 s deadline, leaving
+  `phase: configured`.
+
+**Options considered.**
+
+- **(a) Leave as is.** Rejected. A boot alone is safe, but an unplanned reboot
+  (for example provider maintenance) leaves a loop that a future activation can
+  race.
+- **(b) Disable the unit.** **Recommended.** `systemctl disable` removes only
+  the `multi-user.target.wants` symlink. It leaves the unit bytes (`6c5be204…`),
+  `FragmentPath` and the empty `DropInPaths` unchanged, so every existing
+  `unit_and_binary` and `runtime()` check still holds. It is reversible with
+  `systemctl enable`.
+- **Masking: rejected.** The fragment is itself
+  `/etc/systemd/system/agents-cloud-network-endpoint.service`, so
+  `systemctl mask` fails because that file already exists. Moving the fragment
+  or adding a drop-in such as `Restart=no` would break the unit hash and the
+  `FragmentPath`/`DropInPaths` checks.
+- **(c) A source change.** Not needed now. Any future fresh-activation review
+  must, however, require `UnitFileState=disabled` and `SubState=dead` with
+  `NRestarts=0` before `activate()`. It must also decide whether the fresh unit
+  is enabled after activation, because `activate()` only runs `start`.
+
+<a id="pending-action-disable-the-endpoint-unit-not-executed"></a>
+
+### Action: disable the endpoint unit (executed 17 November 2026)
+
+**Status: executed.** This reviewed action ran once on 17 November 2026 at
+20:22:35 UTC, as a separate step. Every precondition and post-check passed. See
+the [status record](#status-endpoint-unit-disabled-17-november-2026). The unit is
+now `disabled`, so a reboot of the endpoint no longer starts the archived d03
+unit. The procedure below is kept as reviewed.
+
+**Preconditions.** Check these read-only, as root over the documented alias
+`agents-cloud-network-test`. Stop and change nothing if any of them differs:
+
+- `/etc/machine-id` is `049e085666244635bd3195e5bf230590`;
+- `systemctl show agents-cloud-network-endpoint.service -p ActiveState -p
+  SubState -p MainPID -p NRestarts -p UnitFileState -p FragmentPath -p
+  DropInPaths` prints exactly:
+  - `inactive`, `dead`, `0`, `0`, `enabled`;
+  - `/etc/systemd/system/agents-cloud-network-endpoint.service`;
+  - an empty `DropInPaths`.
+
+  If `NRestarts` is non-zero or the unit is `activating` or `failed`, the
+  endpoint has rebooted. Stop for a new review: the loop then needs a reviewed
+  `systemctl stop` first;
+- the unit file hashes to
+  `6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9`, and no
+  `.pending` file exists;
+- `/var/lib/ac-net-fixture/state` is absent;
+- `failed-d03ddde7a37f4c9e528131d0dde59bf1/phase.json` hashes to
+  `62eeabffd47cde88b22a89ef334e63325644417ce2d092650a31ac237b4f6f90`, and has no
+  `fresh/` child;
+- there are exactly 8 transition directories;
+- no other transition operation is running.
+
+**Command.** Run it once:
+
+```sh
+ssh agents-cloud-network-test 'systemctl disable agents-cloud-network-endpoint.service'
+```
+
+Do not add `--now`, `mask`, a drop-in or a unit edit.
+
+**Post-check (read-only).** All of these must hold:
+
+- `UnitFileState=disabled`;
+- `/etc/systemd/system/multi-user.target.wants/agents-cloud-network-endpoint.service`
+  is absent;
+- `ActiveState=inactive`, `SubState=dead`, `MainPID=0` and `NRestarts=0`;
+- the unit still hashes to `6c5be204…`, with an empty `DropInPaths`;
+- `phase.json` still hashes to `62eeabff…`;
+- the state directory is still absent;
+- nothing listens on port 80.
+
+Record the result as a status section in this runbook. A later fresh activation
+decides, in its own review, whether to enable the new unit.
+
+#### Status: endpoint unit disabled (17 November 2026)
+
+All times are UTC. Every check ran as root over the documented alias
+`agents-cloud-network-test`. Only the one command below changed anything.
+
+**Preconditions (read-only, 20:22:32).** All matched:
+
+- machine ID `049e085666244635bd3195e5bf230590`;
+- `ActiveState=inactive`, `SubState=dead`, `MainPID=0`, `NRestarts=0`,
+  `UnitFileState=enabled`;
+- `FragmentPath=/etc/systemd/system/agents-cloud-network-endpoint.service` and an
+  empty `DropInPaths`;
+- the unit hashes to `6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9`,
+  and no `.pending` file exists;
+- the `multi-user.target.wants` symlink was present;
+- `/var/lib/ac-net-fixture/state` is absent;
+- `phase.json` hashes to
+  `62eeabffd47cde88b22a89ef334e63325644417ce2d092650a31ac237b4f6f90`, and there is
+  no `fresh/` child;
+- there are exactly 8 transition directories;
+- no transition, witness, activation, archive or endpoint process was running,
+  and nothing listened on port 80.
+
+**Command (20:22:35, once).** `systemctl disable agents-cloud-network-endpoint.service`
+exited 0. It printed only `Removed
+"/etc/systemd/system/multi-user.target.wants/agents-cloud-network-endpoint.service"`.
+No `--now`, `mask`, drop-in, unit edit, start, stop or reboot was used.
+
+**Post-check (read-only, 20:22:41).** All held:
+
+- `UnitFileState=disabled`;
+- the `multi-user.target.wants` symlink is absent;
+- `ActiveState=inactive`, `SubState=dead`, `MainPID=0`, `NRestarts=0`;
+- the unit still hashes to `6c5be204…`, with the same `FragmentPath`, an empty
+  `DropInPaths` and no `.pending` file;
+- `phase.json` still hashes to `62eeabff…`, with no `fresh/` child;
+- the state directory is still absent;
+- there are still 8 transition directories;
+- nothing listens on port 80.
+
+The archive is unchanged and the archived d03 identity stays stopped. A reboot
+is now safe for the archive. The fresh-activation preconditions in option (c)
+still apply.
