@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -18,14 +19,33 @@ func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c Transitio
 	}
 	raw, err := readJournalMode(filepath.Join(p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json"), true)
 	var recorded TransitionExecutionAuthorization
-	if err != nil || decode(raw, &recorded) != nil || snapshotHash(recorded) != snapshotHash(a) {
+	missing := os.IsNotExist(err)
+	if !(missing && c.NoDelivery) && (err != nil || decode(raw, &recorded) != nil || snapshotHash(recorded) != snapshotHash(a)) {
 		return ErrRecoveryRequired
+	}
+	if c.NoDelivery && !missing {
+		fence, fenceErr := readJournalMode(filepath.Join(p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-terminal-intent.json"), true)
+		var terminal TransitionTerminalCommand
+		if fenceErr != nil || decode(fence, &terminal) != nil || terminal.SHA256() != c.SHA256() {
+			return ErrRecoveryRequired
+		}
 	}
 	g, err := readCheckpointAccountingProjection(ctx, p)
 	if err != nil {
 		return err
 	}
 	owner, claimed := g.transitionOwners[c.Resume.Manifest.Source.SuspendOperationID]
+	if missing {
+		for _, directory := range []string{"persistent-disks", "checkpoint-transition-quarantine"} {
+			if _, err := os.Lstat(filepath.Join(p.Workspace, directory, c.Resume.Identity.OperationID)); !os.IsNotExist(err) {
+				return ErrRecoveryRequired
+			}
+		}
+		id := c.Resume.Identity.OperationID
+		if claimed || g.transitionResumes[id].SHA256() != "" || g.transitionResumed[id].SHA256() != "" {
+			return ErrRecoveryRequired
+		}
+	}
 	if claimed && owner.SHA256() != c.ExpectedOwnership.SHA256() {
 		result, found := g.transitionTerminated[c.Resume.Identity.OperationID]
 		if !found || !result.ValidFor(c) || owner.UnlaunchedRetirement == nil || *owner.UnlaunchedRetirement != result.StoreRetirement() {
@@ -53,6 +73,18 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 	var intent TransitionTerminalCommand
 	if err != nil || decode(raw, &intent) != nil || intent.SHA256() != c.SHA256() {
 		return ErrRecoveryRequired
+	}
+	if c.NoDelivery {
+		// Persist only the exact expired control-plane issuance, after the
+		// terminal fence. This never records a launch or an exit proof.
+		if err = retirementWriteExact(s.root, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json", *c.RepairAuthorization); err != nil {
+			return err
+		}
+		if hook != nil {
+			if err = hook("repair_authority_recorded"); err != nil {
+				return err
+			}
+		}
 	}
 	f.mu.Lock()
 	entries, err := f.entries()

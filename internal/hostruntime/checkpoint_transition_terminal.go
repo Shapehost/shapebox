@@ -15,6 +15,7 @@ type TransitionLaunchedIdentity struct {
 }
 
 type TransitionTerminalCommand struct {
+	NoDelivery          bool                              `json:"no_delivery,omitempty"`
 	RepairAuthorization *TransitionExecutionAuthorization `json:"repair_authorization,omitempty"`
 	Unacknowledged      *TransitionLaunchedIdentity       `json:"unacknowledged,omitempty"`
 	Version             int                               `json:"version"`
@@ -27,6 +28,9 @@ type TransitionTerminalCommand struct {
 
 func (c TransitionTerminalCommand) Valid() bool {
 	o, r := c.ExpectedOwnership, c.Resume
+	if c.NoDelivery && c.RepairAuthorization == nil {
+		return false
+	}
 	if c.Version != 1 || !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.ResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) || !transitionOperationDistinct(c.OperationID, r, o) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(r.IssuedAt) || !checkpointPrelaunchBounded(c) {
 		return false
 	}

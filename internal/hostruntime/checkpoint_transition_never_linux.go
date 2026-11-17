@@ -162,6 +162,18 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 		if err = verifyTransitionRepairAuthority(call, m.p, q.Command, publicKey); err != nil {
 			return z, err
 		}
+		if q.Command.NoDelivery {
+			_, authErr := os.Lstat(filepath.Join(m.p.Workspace, "persistent-checkpoints", q.Command.Resume.Identity.OperationID+".transition-execution.json"))
+			if os.IsNotExist(authErr) {
+				f.mu.Lock()
+				entries, entryErr := f.entries()
+				_, exists := entries[q.Command.Resume.Identity.OperationID]
+				f.mu.Unlock()
+				if entryErr != nil || exists {
+					return z, ErrRecoveryRequired
+				}
+			}
+		}
 	} else if graph.transitionResumes[q.Command.Resume.Identity.OperationID].SHA256() != q.Command.Resume.SHA256() {
 		return z, ErrRecoveryRequired
 	}
