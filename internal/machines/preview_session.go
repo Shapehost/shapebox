@@ -46,6 +46,9 @@ type PreviewSession struct {
 type PreviewAttachment struct {
 	Identity  guestpreview.Identity `json:"identity"`
 	ExpiresAt time.Time             `json:"expires_at"`
+	// UserID is the route's issuing user; the gateway charges its per-user
+	// stream share. It is set only by AttachPreview and never serialized.
+	UserID string `json:"-"`
 }
 
 func previewTokenHash(token, purpose string) ([]byte, error) {
@@ -250,7 +253,7 @@ func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewA
 	if e != nil {
 		return out, e
 	}
-	return PreviewAttachment{identity, until}, tx.Commit()
+	return PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID}, tx.Commit()
 }
 func (s *Store) CheckPreviewAttachment(ctx context.Context, token, host, attachment string) (PreviewAttachment, error) {
 	return s.previewAttachment(ctx, token, host, attachment, false)

@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"net"
 	"net/http"
@@ -27,7 +28,7 @@ func TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit(t *testing.T) {
 	broker := filestreamrelay.New(ctx)
 	f.handler.fileStreamBroker = broker
 	f.handler.fileStreamContext = ctx
-	f.handler.fileStreamSlots = make(chan struct{}, 8)
+	f.handler.fileStreamSlots = streamlimit.New(fileStreamCapacity, streamlimit.DefaultShares())
 	var der []byte
 	if e := f.db.QueryRowContext(f.ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
 		t.Fatal(e)

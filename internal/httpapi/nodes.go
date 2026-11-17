@@ -34,8 +34,8 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/node-certificate-recoveries/redeem" {
-		if !h.admitLogin() {
-			failure(w, 429, "try_later")
+		if !h.redeem.admitClient(r) {
+			throttled(w)
 			return
 		}
 		var input struct {
@@ -404,6 +404,11 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 		if err := h.enrollment.Revoke(r.Context(), actor, parts[0]); err != nil {
 			nodeError(w, err)
 			return true
+		}
+		// Refresh this process's relay refusal snapshot now; other control-plane
+		// processes converge within revocationRefresh.
+		if h.revocations != nil {
+			h.revocations.refresh(r.Context())
 		}
 		w.WriteHeader(204)
 	default:

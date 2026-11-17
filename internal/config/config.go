@@ -17,21 +17,22 @@ import (
 )
 
 type Config struct {
-	OIDC                     *OIDCConfig    `json:"oidc,omitempty"`
-	Preview                  *PreviewConfig `json:"preview,omitempty"`
-	Metrics                  *MetricsConfig `json:"metrics,omitempty"`
-	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
-	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
-	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
-	ExecutionSigningKeyFile  string         `json:"execution_signing_key_file,omitempty"`
-	Listen                   string         `json:"listen"`
-	ExternalOrigin           string         `json:"external_origin"`
-	DatabaseURLFile          string         `json:"database_url_file"`
-	TLSCertFile              string         `json:"tls_cert_file"`
-	TLSKeyFile               string         `json:"tls_key_file"`
-	DevLoopback              bool           `json:"dev_loopback"`
-	NodeCACertFile           string         `json:"node_ca_cert_file"`
-	NodeCAKeyFile            string         `json:"node_ca_key_file"`
+	OIDC                     *OIDCConfig         `json:"oidc,omitempty"`
+	Preview                  *PreviewConfig      `json:"preview,omitempty"`
+	Metrics                  *MetricsConfig      `json:"metrics,omitempty"`
+	Streams                  *StreamSharesConfig `json:"stream_shares,omitempty"`
+	PublicationBackendID     string              `json:"publication_backend_id,omitempty"`
+	PublicationBackendSHA256 string              `json:"publication_backend_sha256,omitempty"`
+	PublicationBackendScope  string              `json:"publication_backend_scope,omitempty"`
+	ExecutionSigningKeyFile  string              `json:"execution_signing_key_file,omitempty"`
+	Listen                   string              `json:"listen"`
+	ExternalOrigin           string              `json:"external_origin"`
+	DatabaseURLFile          string              `json:"database_url_file"`
+	TLSCertFile              string              `json:"tls_cert_file"`
+	TLSKeyFile               string              `json:"tls_key_file"`
+	DevLoopback              bool                `json:"dev_loopback"`
+	NodeCACertFile           string              `json:"node_ca_cert_file"`
+	NodeCAKeyFile            string              `json:"node_ca_key_file"`
 	// RecoveryReceiptFile marks an installation created by a control-plane
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
@@ -71,6 +72,9 @@ func (c Config) Validate() error {
 		return e
 	}
 	if e := c.validateMetrics(); e != nil {
+		return e
+	}
+	if e := c.validateStreams(); e != nil {
 		return e
 	}
 	if c.RecoveryReceiptFile != "" {

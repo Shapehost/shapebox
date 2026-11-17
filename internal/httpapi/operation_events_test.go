@@ -1,8 +1,12 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 )
 
 func TestOperationCursorExactScopeAndCanonicalRevision(t *testing.T) {
@@ -20,28 +24,64 @@ func TestOperationCursorExactScopeAndCanonicalRevision(t *testing.T) {
 	}
 }
 func TestOperationStreamLimitsAndRelease(t *testing.T) {
-	h := &Handler{}
-	if !h.acquireOperationStream("a") || !h.acquireOperationStream("a") || h.acquireOperationStream("a") {
-		t.Fatal("session limit not enforced")
+	h := &Handler{eventPool: streamlimit.New(operationStreamCapacity, streamlimit.DefaultShares())}
+	a1, _, ok1 := h.acquireOperationStream("a", "user-a", "project-a")
+	a2, _, ok2 := h.acquireOperationStream("a", "user-a", "project-a")
+	_, scope, ok3 := h.acquireOperationStream("a", "user-a", "project-a")
+	if !ok1 || !ok2 || ok3 || scope != scopeSession {
+		t.Fatal("session limit not enforced", scope)
 	}
-	h.releaseOperationStream("a")
-	if !h.acquireOperationStream("a") {
+	a1()
+	a1() // idempotent release
+	if a3, _, ok := h.acquireOperationStream("a", "user-a", "project-a"); !ok {
 		t.Fatal("slot not released")
+	} else {
+		a1 = a3
 	}
-	for i := 0; i < 30; i++ {
-		if !h.acquireOperationStream(string(rune(i + 100))) {
-			t.Fatal("global capacity early")
+	// One user is capped at a quarter of the pool across sessions and projects.
+	var held []func()
+	for i := 0; i < 6; i++ {
+		release, scope, ok := h.acquireOperationStream(fmt.Sprint("ua", i), "user-a", fmt.Sprint("project-", i))
+		if !ok {
+			t.Fatal("user share early", i, scope)
 		}
+		held = append(held, release)
 	}
-	if h.acquireOperationStream("overflow") {
-		t.Fatal("global limit missing")
+	if _, scope, ok := h.acquireOperationStream("ua-extra", "user-a", "project-z"); ok || scope != streamlimit.ScopeUser {
+		t.Fatal("user share missing", scope)
 	}
-	h.releaseOperationStream("a")
-	h.releaseOperationStream("a")
-	if _, found := h.eventSessions[[32]byte{}]; found {
-		t.Fatal("unexpected empty session")
+	// One project is capped at half of the pool across users.
+	for i := 0; i < 16; i++ {
+		release, scope, ok := h.acquireOperationStream(fmt.Sprint("pb", i), fmt.Sprint("user-b", i/2), "project-b")
+		if !ok {
+			t.Fatal("project share early", i, scope)
+		}
+		held = append(held, release)
 	}
-	if !h.acquireOperationStream("overflow") {
-		t.Fatal("global slot leaked")
+	if _, scope, ok := h.acquireOperationStream("pb-extra", "user-c", "project-b"); ok || scope != streamlimit.ScopeProject {
+		t.Fatal("project share missing", scope)
+	}
+	// 2 + 6 + 16 = 24 held; fill the global pool with distinct principals.
+	for i := 0; i < 8; i++ {
+		release, scope, ok := h.acquireOperationStream(fmt.Sprint("g", i), fmt.Sprint("user-g", i), fmt.Sprint("project-g", i))
+		if !ok {
+			t.Fatal("global capacity early", i, scope)
+		}
+		held = append(held, release)
+	}
+	if _, scope, ok := h.acquireOperationStream("overflow", "user-o", "project-o"); ok || scope != streamlimit.ScopeGlobal {
+		t.Fatal("global limit missing", scope)
+	}
+	// A refused acquisition must not leave a session count behind.
+	if _, found := h.eventSessions[sha256.Sum256([]byte("overflow"))]; found {
+		t.Fatal("refused acquisition leaked a session count")
+	}
+	a1()
+	a2()
+	for _, release := range held {
+		release()
+	}
+	if slots, users, projects := h.eventPool.InUse(); slots != 0 || users != 0 || projects != 0 || len(h.eventSessions) != 0 {
+		t.Fatal("leak", slots, users, projects, len(h.eventSessions))
 	}
 }
