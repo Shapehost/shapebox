@@ -50,13 +50,14 @@ def service_bindings():
 def arguments(c):
     q = c['arguments']
     d.require(type(q) is dict, 'Exact recovery selectors required')
-    selector = {'retained-stop-reconcile': 'operation', 'retained-delete-deliver': 'operation',
+    selector = {'ordinary-resume-cleanup-deliver':'operation', 'ordinary-resume-cleanup-progress':'operation', 'ordinary-resume-cleanup-repair-deliver':'operation',
+                'retained-stop-reconcile': 'operation', 'retained-delete-deliver': 'operation',
                 'ordinary-resume-recovery-deliver': 'operation',
                 'ordinary-resume-recovery-repair-deliver': 'repair',
                 'ordinary-resume-disposal-deliver': 'operation',
                 'ordinary-resume-disposal-progress': 'operation',
                 'ordinary-resume-disposal-repair-deliver': 'operation'}.get(c['command'])
-    repair = c['command'] == 'ordinary-resume-disposal-repair-deliver'
+    repair = c['command'] in ('ordinary-resume-disposal-repair-deliver', 'ordinary-resume-cleanup-repair-deliver')
     peer = c['command'] in ('retained-stop-reconcile', 'retained-delete-deliver')
     expected = {selector, 'command_sha256'} | ({'repair_operation'} if repair else set()) | ({'admission'} if peer else set())
     d.require(selector is not None and set(q) == expected and

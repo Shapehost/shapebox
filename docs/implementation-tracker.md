@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 stopped-node source-cleanup selectors implemented: exact delivery/progress and explicit repair arguments preserve the original credential/state bindings and closed normal node. Fifteen adapter tests and an actual-systemd three-selector synthetic test pass; owned container removed. Product composition and installed cleanup remain separate gates. [Selector contract](runbooks/ordinary-recovery-delivery.md#ordinary-source-cleanup-selectors).
+
 2026-11-17 selected peer normal-stop/deletion delivery implemented: exact original assignment and CP admission IDs now reconcile a genuine retained normal stop through existing observation/completion APIs, then deliver typed deletion while normal admission stays closed. Protected same-boot/owner/UID checks, durable replay and focused native/Linux tests pass. No installed stop replay, deletion or reservation release occurred. [Scope and operator contract](runbooks/retained-peer-cleanup.md).
 
 2026-11-17 ordinary source-cleanup helper transport: exact signed preparation/mutation scopes and repair-operation binding, read-only lookup/progress, and route-specific 1 MiB envelopes support the bounded 1024-checkpoint lineage. Native authority checks and actual Linux Unix-socket maximum-lineage/envelope tests pass with fake backend; all owned containers removed. Protected backend, CP accounting, selected node delivery and installed cleanup remain separate gates. [Helper contract](ordinary-resume-cleanup-helper.md).
