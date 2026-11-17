@@ -1,0 +1,96 @@
+{
+  "cleanup_verified": true,
+  "command_failures": [
+    {
+      "exit_code": 1,
+      "program": "vmctl",
+      "stderr": "apply planning requires passed preflight, node config and systemd-safe data path\n"
+    }
+  ],
+  "controller": {
+    "exited": true,
+    "observed_at": "2026-11-17T07:38:46.990582+00:00",
+    "pid": 888,
+    "returncode": 1,
+    "supervisor_pid": 886
+  },
+  "cp_final_counts": {
+    "checkpoint_holds": {
+      "disk_held": 0,
+      "total": 0
+    },
+    "checkpoints": {
+      "total": 0
+    },
+    "cold_source_holds": {
+      "source_disk_held": 0,
+      "total": 0
+    },
+    "deletions": {
+      "total": 0
+    },
+    "machine_holds": {
+      "compute_held": 0,
+      "disk_held": 0,
+      "reservation_held": 0,
+      "total": 0
+    },
+    "machines": {
+      "total": 0
+    },
+    "stops": {
+      "total": 0
+    }
+  },
+  "diagnostic_preflight_exitcode": 1,
+  "diagnostic_qga_exitcode": 0,
+  "diagnostic_qga_pid": 29765,
+  "guest_passed": false,
+  "guest_total_seconds": 5.127142,
+  "later_diagnostic": {
+    "clock_synchronized": true,
+    "cpu_virtualization": true,
+    "disk_available_bytes": 98888298496,
+    "filesystem": "xfs",
+    "findings": [
+      {
+        "code": "storage.reflink_unverified",
+        "detail": "Read-only inspection does not prove reflink or full-copy behavior",
+        "status": "Observed"
+      },
+      {
+        "code": "kernel.reboot_required",
+        "detail": "Host reports a pending reboot; this tool never reboots",
+        "status": "NeedsReboot"
+      },
+      {
+        "code": "qualification.pending",
+        "detail": "No VM boot, isolation, network, installation or Ready-state qualification performed",
+        "status": "Observed"
+      }
+    ],
+    "kernel": "6.8.0-147-generic",
+    "kvm_accessible": true,
+    "observed_at": "2026-11-17T07:42:18.500417678Z",
+    "reboot_required": true,
+    "status": "NeedsReboot"
+  },
+  "launcher_exitcode": 1,
+  "launcher_qga_pid": 29617,
+  "managed_runtime_attempt_empty": true,
+  "new_workload_acceptance_completed": false,
+  "original_preflight_snapshot_retained": false,
+  "pending_kernel": "6.8.0-149-generic",
+  "receipt_sha256": {
+    "controller-exit.json": "fc6d9a59b629a35b92c471d616e8124f7c78a9d0d7a9c9c45566c3adb1476c8d",
+    "guest-result.json": "3b4da7cd617203be0dd17e3907d47c18c7c97cffe92be41978e484cb0e11de4e",
+    "installer-preflight/output.txt": "9f7f9840dd8cd8e30bebaaad5fe62b68bda5f06cc0114f9a92ddcb6b2f0e6411",
+    "installer-preflight/qga.json": "b214a4ee4265a4e0ba56cc4d2c991cc0f5810a2b4a60507f79e105aff6c40f8f",
+    "launcher/terminal.json": "8712a65e48f64a59a6ffbabcce1939f1e9c3206af213195a841b10f731d24e47",
+    "preflight-diagnostics/output.txt": "2deee28100c4bd19bb39c1f5657db7b34249fa10d110007fd0acb3a3e1ef2824",
+    "preflight-diagnostics/qga.json": "fb6d8073dbaa9add30cbdac18822259a4e8f83d66cf6672f07840c25dcd9d71e"
+  },
+  "report_id": "service-split-9eb629ef99d4",
+  "run_id": "4b534e90c09725ac9d48abd60aaee859",
+  "version": 1
+}
