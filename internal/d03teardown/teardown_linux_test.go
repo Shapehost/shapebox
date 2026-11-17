@@ -321,6 +321,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	var list []rec
 	for p, s := range files {
+		if p == ConfigRoot+"/ticket" {
+			s = "" // the installer journals secret inputs without a hash
+		}
 		list = append(list, rec{p, s})
 	}
 	complete, _ := json.Marshal(map[string]any{"version": 1, "plan_sha256": planSHA, "files": list, "state": rec{Path: NodeState}, "mount_target": rec{Path: MountTarget}})
@@ -440,6 +443,9 @@ func TestPlanApplyCompletesAndReplays(t *testing.T) {
 	}
 	if !reflect.DeepEqual(m.InstallFileDrift, []string{UnitDir + "/" + HelperUnit}) {
 		t.Fatal("expected only the recovery helper unit drift", m.InstallFileDrift)
+	}
+	if !reflect.DeepEqual(m.InstallSecretInputs, []string{ConfigRoot + "/ticket"}) {
+		t.Fatal("expected the ticket as the only unhashed secret input", m.InstallSecretInputs)
 	}
 	if f.host.stops[HelperUnit] != 0 || f.host.recovers != 0 {
 		t.Fatal("plan mutated host")
@@ -1058,5 +1064,74 @@ func TestReadNamesRefusesDirectoryLink(t *testing.T) {
 	}
 	if names, err := readNames(dir + "/link"); err == nil {
 		t.Fatalf("listed %v through a directory link", names)
+	}
+}
+
+// TestInstallJournalSecretInputs proves the unhashed-secret exception is exact:
+// only the named secret inputs may lack a hash, they must be unhashed and
+// present, and any other unhashed journal entry refuses.
+func TestInstallJournalSecretInputs(t *testing.T) {
+	rewrite := func(f *fixture, edit func(files []map[string]any) []map[string]any) {
+		var done map[string]any
+		b, err := os.ReadFile(f.env.path(InstallJournal + "/complete.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(b, &done); err != nil {
+			t.Fatal(err)
+		}
+		var files []map[string]any
+		for _, x := range done["files"].([]any) {
+			files = append(files, x.(map[string]any))
+		}
+		done["files"] = edit(files)
+		out, _ := json.Marshal(done)
+		f.file(InstallJournal+"/complete.json", string(out), 0o600)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*fixture)
+		reason string
+	}{
+		{"ticket hashed in journal", func(f *fixture) {
+			rewrite(f, func(fs []map[string]any) []map[string]any {
+				for _, x := range fs {
+					if x["path"] == ConfigRoot+"/ticket" {
+						x["sha256"] = strings.Repeat("a", 64)
+					}
+				}
+				return fs
+			})
+		}, "secret input unexpectedly hashed"},
+		{"ticket missing", func(f *fixture) { os.Remove(f.env.path(ConfigRoot + "/ticket")) }, "secret input missing"},
+		{"ticket replaced by a directory", func(f *fixture) {
+			os.Remove(f.env.path(ConfigRoot + "/ticket"))
+			if err := os.Mkdir(f.env.path(ConfigRoot+"/ticket"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, "secret input missing from installation: " + ConfigRoot + "/ticket"},
+		{"other file unhashed", func(f *fixture) {
+			rewrite(f, func(fs []map[string]any) []map[string]any {
+				for _, x := range fs {
+					if x["path"] == ConfigRoot+"/node.json" {
+						delete(x, "sha256")
+					}
+				}
+				return fs
+			})
+		}, "installed file has no recorded sha256: " + ConfigRoot + "/node.json"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			c.mutate(f)
+			_, _, err := f.env.Plan(context.Background(), BootID)
+			if err == nil || !strings.Contains(err.Error(), c.reason) {
+				t.Fatalf("want refusal containing %q, got %v", c.reason, err)
+			}
+			if ok, _ := exists(f.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("manifest written on refusal")
+			}
+		})
 	}
 }
