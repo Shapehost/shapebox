@@ -186,9 +186,13 @@ func (e *Env) inventory(logical string, policy ownerPolicy, link bool) (Inventor
 			if len(out) >= maxInventory {
 				return errors.New("inventory exceeds bound")
 			}
-			r, err := e.record(filepath.Join(logical, child), policy, false)
+			wantTarget, fixtureLink := fixtureLinkTarget(logical, child)
+			r, err := e.record(filepath.Join(logical, child), policy, fixtureLink)
 			if err != nil {
 				return err
+			}
+			if r.Kind == "symlink" && (r.UID != 0 || r.GID != 0 || r.Target != wantTarget) {
+				return fmt.Errorf("refusing fixture symlink %s: want root:root -> %q, got %d:%d -> %q", filepath.Join(logical, child), wantTarget, r.UID, r.GID, r.Target)
 			}
 			if r.Device != root.Device {
 				return fmt.Errorf("refusing nested filesystem at %s", filepath.Join(logical, child))

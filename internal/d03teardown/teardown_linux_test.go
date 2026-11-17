@@ -335,6 +335,14 @@ func newFixture(t *testing.T) *fixture {
 	f.file(ManagedRun+"/runtime/fleet/owner/history.json", `{"history":[1,2]}`, 0o600)
 	f.file(ManagedRun+"/runtime/fleet/owner/tombstone.json", `{"deleted":true}`, 0o600)
 	f.chown(ManagedRun+"/runtime/fleet/owner/tombstone.json", RuntimeUIDBase+3, RuntimeUIDBase+3)
+	// Fixture root tree as observed on lab02: busybox plus three applet links.
+	f.dir(ManagedRun+"/tree/bin", 0o755)
+	f.file(ManagedRun+"/tree/bin/busybox", "busybox-binary", 0o755)
+	for _, applet := range []string{"mount", "sh", "sleep"} {
+		if err := os.Symlink("busybox", f.env.path(ManagedRun+"/tree/bin/"+applet)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	f.dir(ReportDir, 0o755)
 	setPin(t, &FailedReportSHA256, f.file(FailedReport, `{"passed":false}`, 0o644))
@@ -895,5 +903,50 @@ func TestMountIDIsStableWithinOneMount(t *testing.T) {
 	}
 	if p == a {
 		t.Fatal("procfs reported the same mount identity as the temporary directory")
+	}
+}
+
+// TestFixtureLinkRefusals proves only the three exact root-owned busybox
+// applet links inside the managed run are accepted, each for its own reason.
+func TestFixtureLinkRefusals(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*fixture)
+		reason string
+	}{
+		{"wrong target", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/sh"))
+			os.Symlink("/bin/bash", f.env.path(ManagedRun+"/tree/bin/sh"))
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sh"},
+		{"non-root owner", func(f *fixture) {
+			f.chown(ManagedRun+"/tree/bin/mount", ServiceUID, ServiceGID)
+		}, "/tree/bin/mount"},
+		{"extra link in fixture tree", func(f *fixture) {
+			os.Symlink("busybox", f.env.path(ManagedRun+"/tree/bin/cat"))
+		}, "refusing symlink " + ManagedRun + "/tree/bin/cat"},
+		{"same name outside managed run", func(f *fixture) {
+			f.dir(WorkDir+"/tree/bin", 0o755)
+			os.Symlink("busybox", f.env.path(WorkDir+"/tree/bin/sh"))
+		}, "refusing symlink " + WorkDir + "/tree/bin/sh"},
+		{"applet replaced by directory link", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/sleep"))
+			os.Symlink("../", f.env.path(ManagedRun+"/tree/bin/sleep"))
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sleep"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			c.mutate(f)
+			_, _, err := f.env.Plan(context.Background(), BootID)
+			if err == nil || !strings.Contains(err.Error(), c.reason) {
+				t.Fatalf("want refusal containing %q, got %v", c.reason, err)
+			}
+			if ok, _ := exists(f.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("manifest written on refusal")
+			}
+			if len(f.host.stops) != 0 || f.host.recovers != 0 || f.host.reloads != 0 {
+				t.Fatal("refused plan mutated the host")
+			}
+		})
 	}
 }
