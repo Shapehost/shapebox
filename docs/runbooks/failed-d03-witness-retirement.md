@@ -623,7 +623,7 @@ listed at the end.
 
 | File | Merge commit | SHA-256 |
 | --- | --- | --- |
-| `witness_d03_phase3_driver.py` | `<fill at merge>` | `<fill at merge>` |
+| `witness_d03_phase3_driver.py` | `2d8e2a00f80b0211d00ed589ee7c2bbfe942c22d` (PR #370; bytes last changed in `fbbb49aa`) | `301e9820d628c7d4281437dee86db2e888fff039227d75adcc3101358cf5b52f` |
 
 **The driver's bytes are part of the execution review.** The private
 orchestration files used in the first window are retired. Before each
@@ -790,3 +790,169 @@ If `restage` stops partway, run `precheck` and stop for review. Do not rerun
   keeps the session umask, as the approved archive template did.
 - **Remote stderr.** CP and collector stderr stay on lab02. Only their byte
   counts are reported, so no DSN fragment can reach the operator output.
+
+## Execution review 2, 17 November 2026
+
+**Decision: APPROVE** the phase 3 retry, with the driver pinned below and the
+procedure in this section. Nothing has been run by this review. The archive has
+not run, and the witness service is unchanged.
+
+**Signed off:** independent execution-review agent (Claude Opus 5.5),
+17 November 2026. The reviewer did not access lab02, the LAN parent or the
+endpoint. It worked from the repository and from the operator's private,
+read-only records of the first windows (`labop-witness-2b-window-20261117-1/`,
+`labop-witness-3-window-20261117-1/`, `labop-witness-3-window-lab02-20261117-1/`
+and `agents-cloud-tools/witness-d03-phase3-20261117/`).
+
+### Pinned hashes
+
+| Item | Value |
+| --- | --- |
+| `witness_d03_phase3_driver.py` at merge `2d8e2a00f80b0211d00ed589ee7c2bbfe942c22d` | `301e9820d628c7d4281437dee86db2e888fff039227d75adcc3101358cf5b52f` |
+| `test_witness_d03_phase3_driver.py` at the same merge | `1383a5cbbf4f408076a7da192c53612f8f948edab044606d9905f7088a859c17` |
+| QGA runner `fresh-m0-02-33oqxraz/qga.py` | `47478b0b1a1f531a4f986e6ffceff6d56bb840a9c582fe12f03df1176f48860e`, **confirmed**: the operator's copy hashes to it |
+| Every other pin | Unchanged: see [Pins the driver enforces](#driver) and [Phase 3 conditions](#phase-3-conditions) |
+
+### What the review verified
+
+- **PR #362 report.** Accurate. It checks out against the private attempt-1
+  records: the times and offsets, every fresh-output and payload hash, and the
+  stop cause. Running the old pipeline,
+  `grep 'archive-window/endpoint.json$' | cut -c1-64`, on the real
+  `endpoint-call.out` yields the hash plus
+  `600 root:root 1 783 /opt/agents-cloud-witness-d03-f5db89f9088d/a`. The
+  report contains no secrets, and its links resolve. Merged at `af27152d`.
+- **The 15 audited defects are fixed.** Each row of the
+  [extraction audit](#extraction-audit) was checked in the code:
+  - Remote output is never parsed with `grep`, `cut` or `awk`.
+  - Every line must match one of the fixed forms. A `STOP` line, a non-zero
+    exit, or a missing or non-final `PAYLOAD_OK <kind>` stops the run.
+  - Each value comes from exactly one line, and every hash must be 64
+    lowercase hex digits.
+  - Every file is checked three ways: the helper's hash, its `sha256sum` line
+    and the decoded bytes. Each tool's own reported hash must also match.
+  - Every remote call is `bash -s` on stdin, and no command inside the script
+    reads that stdin.
+  - The helper is single-quoted and contains no `'`. Paths are validated
+    against `SAFE_PATH` and double-quoted.
+  - `/proc/<pid>/stat` is split at the last `") "`, so field 22 is `rest[19]`.
+  - Time is bounded on both sides: 0–240 s locally before dispatch, and 0–270 s
+    on the endpoint. The endpoint takes `observed_at` from the staged
+    `terminal.json`, whose hash it checks in the same call.
+  - Every create is exclusive and does not follow links.
+    `renameat2(RENAME_NOREPLACE)` is used for the rename.
+  - The archive text equals phase 3 condition 5 byte for byte, including
+    `python3 -B`. It is dispatched once per process, behind a guard. The
+    `archive-dispatched` file is written before dispatch.
+- **No false stop on real data.** Run offline under Python 3.9.6, the driver's
+  own gates accept every real input:
+  - `gate_lab02`, `gate_endpoint` and `gate_times` accept attempt 1's real
+    lab02 raw files, `operator-observation.json` and `endpoint.json`;
+  - the tool-summary checks accept attempt 1's real `cp`, `observe`,
+    `observation` and collector stdout lines;
+  - `gate_plan` accepts the real phase 2b plan, terminal and endpoint.
+
+  The lab02 window payload is about 24 KB. That is well under the QGA argument
+  limit, even after JSON and shell escaping.
+- **Tests.** Run as
+  `python3 -B -m unittest discover -s scripts/lab -p test_witness_d03_phase3_driver.py`
+  on macOS Python 3.9.6: 112 tests pass. The regression fixture now uses lines
+  1–5 of attempt 1's real `endpoint-call.out` verbatim. Line 6 carried
+  `endpoint.json` as base64, so a stand-in replaces it to keep that content out
+  of Git.
+- **No secrets in the output.** CP and collector stderr stay on lab02, and only
+  their sizes are printed. Tool stdout is the tools' summary JSON. Remote
+  stderr goes only to the private record directory.
+
+**Fixes made by this review** (commit `fbbb49aa`, merged with PR #370):
+
+1. **Interrupts after dispatch.** Ctrl-C, SIGTERM or SIGHUP after dispatch used
+   to end in a traceback, with an exit status that was neither 1 nor 4. It now
+   exits 4 with `ARCHIVE_OUTCOME_UNKNOWN`. Before dispatch, it exits 1 with
+   `STOP interrupted`.
+2. **The local check.** The local helper check appended a synthetic
+   `PAYLOAD_OK`. An empty exit-0 helper run would therefore have passed. The
+   check now also requires the helper's own `CHECK_OK local`.
+3. **New tests** cover:
+   - an interrupt before dispatch and after dispatch;
+   - a rerun after exit 4: it stops at the lab02 pins (`outdir_not_empty`)
+     and never dispatches again;
+   - the `CHECK_OK local` requirement.
+
+### Rulings on the behaviour changes
+
+None of these weakens a stop condition or changes what the archive receives.
+The archive still reads the same three fixed paths, with the same argv, under
+the same session umask.
+
+| Change | Ruling |
+| --- | --- |
+| Endpoint staging of `terminal.json` and the observer in one call | **Approved.** The order is unchanged: stage, then observe. The staging is still an exclusive 0400 create, re-verified for hash, owner and link count, into an `archive-window/` that must hold only the report copy |
+| `SubState=running` and sequence exactly 8249 | **Approved.** Both are strictly stronger. A changed sequence was already a stop |
+| Remote time check reads `observed_at` from the staged `terminal.json` | **Approved.** This is the T0 that condition 4 defines. Its bytes are hash-checked in the same helper call, and a lower bound is added. The pinned archive tool still checks −30 to 300 s freshness of both observations itself |
+| Attempt-1 directory made read-only (0500/0400) | **Approved.** Modes only. Every hash is re-verified after the change, and the directory is not an archive input |
+| Archive keeps the session umask | **Approved.** This is identical to the approved template (`f7c1a372…`) |
+| CP and collector stderr kept on lab02, byte counts reported | **Approved.** Strictly less output. A non-zero count is not a stop condition, but the operator must record it in the report |
+
+### Residual limits (accepted, fail closed or procedural)
+
+- **Connection loss.** The archive runs in the SSH session, as the approved
+  template did. A lost connection can interrupt it. The driver exits 4, and the
+  archive's durable phases govern. Use a stable operator connection.
+- **QGA uses a login shell.** The runner runs `bash -lc`. Any profile output
+  breaks the grammar and stops the run. `precheck` would show this first, as a
+  read-only run.
+- **`precheck` does not enforce states.** It prints them, and the operator must
+  check them as below. `window` itself enforces every state the archive
+  depends on.
+- **Any stop after the endpoint call needs a new review.** By then
+  `archive-window/` and `archive-window-2/` hold that attempt's files. A retry
+  therefore needs restaging that this review does not approve, and that
+  includes a stop caused only by timing.
+
+### Retry procedure
+
+Run each step once, in order. Use a new `--record-dir` for each step, and stop
+at the first failure.
+
+0. **Pin check.** Confirm both of these:
+   - `git show 2d8e2a00f80b0211d00ed589ee7c2bbfe942c22d:scripts/lab/witness_d03_phase3_driver.py | sha256sum`
+     prints `301e9820…`;
+   - the copy being run has the same hash.
+
+   Record both in the phase 3 report. The driver checks the QGA runner
+   (`47478b0b…`), `parent-observe.py`, the manifest and every other pin
+   itself.
+1. **`precheck`** must exit 0 with `PRECHECK_OK`, and must print exactly these
+   states:
+   - `STATE lab02 lab02_outdir absent`;
+   - `STATE endpoint archive_window attempt1_stale`;
+   - `STATE endpoint attempt1 absent`.
+2. **`restage --report-copy <phase 2b result.json copy> --lab02-outdir archive-window-2`**
+   must exit 0 with `RESTAGE_OK`. If it stops, run `precheck`, record both
+   outputs and stop for review. Never rerun `restage`.
+3. **`precheck`** must exit 0, and must print exactly these states:
+   - `STATE lab02 lab02_outdir empty`;
+   - `STATE endpoint archive_window staged`;
+   - `STATE endpoint attempt1 preserved`.
+4. **`window --lab02-outdir archive-window-2 --phase2b-window <phase 2b window dir>`**,
+   started promptly after step 3, under the
+   [phase 3 conditions](#phase-3-conditions). Read the result by exit status:
+   - **Exit 0** with `ARCHIVE_DONE`: record the full archive stdout as the
+     receipt, with every hash the driver printed. Then do the read-only
+     post-check and write the phase 3 report. M3 may start only after that
+     report.
+   - **Exit 1** (`STOP … (archive NOT run)`): change nothing. Record the
+     refusal, run `precheck` and stop for review. Do not rerun `window` or
+     `restage`, and never edit code or loosen a check in the field.
+   - **Exit 4**, or any interrupt or unexpected end after
+     `MARK archive_dispatch` or the `archive-dispatched` file: **never rerun.**
+     Do not start the service, restore state or generate an identity. Read the
+     durable phase under
+     `/var/lib/agents-cloud-endpoint-transitions/failed-d03ddde7a37f4c9e528131d0dde59bf1/`
+     read-only, and stop for review.
+   - **Exit 2** is a usage error, and nothing ran. Correct the arguments
+     against this section and repeat the step.
+
+Execution-order step 1 stays open until that report records a successful,
+verified archive.
