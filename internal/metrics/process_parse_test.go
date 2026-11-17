@@ -113,7 +113,11 @@ func TestHTTPInstrumentCountsActiveStreams(t *testing.T) {
 			<-release
 		}
 	}))
-	go h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/events", nil))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/events", nil))
+	}()
 	<-entered
 	var b bytes.Buffer
 	r.WriteTo(&b)
@@ -121,6 +125,7 @@ func TestHTTPInstrumentCountsActiveStreams(t *testing.T) {
 		t.Fatalf("active stream not counted:\n%s", b.String())
 	}
 	close(release)
+	<-done
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api", nil))
 	b.Reset()
 	r.WriteTo(&b)
