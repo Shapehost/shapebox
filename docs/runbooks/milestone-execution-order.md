@@ -1,6 +1,6 @@
 # Current milestone execution order
 
-Coordination snapshot: 17 November 2026, integration `e296ba79`. This index
+Coordination snapshot: 17 November 2026, integration `c9a2e880`. This index
 separates the next execution order from the historical progress entries in the
 [tracker](../implementation-tracker.md) and [build log](../build-execution.md).
 It does not replace the original M0–M7 requirements or establish live process
@@ -32,9 +32,14 @@ status. Recheck the original owned handles and exact revisions before acting.
   adds sanitized resume diagnostics; [PR #288](https://github.com/ccycv/agents-cloud/pull/288)
   adds current-helper never-launched retirement, reaching `e296ba79`. The actual
   failed attempt has prepared/launched records and is outside that retirement
-  contract. Ordinary launched-without-completion recovery admission, protected
-  terminal execution, transport and receipt-backed disposal/accounting remain
-  prerequisites, not an installed acceptance claim.
+  contract. Reviewed source now includes ordinary launched-without-completion
+  recovery and explicit repair, failed-copy disposal, source-cleanup CP/node
+  delivery (PR #305), selected peer stop/delete, and closed CP routing (PR #306).
+  Protected source-cleanup backend and installation teardown composition remain
+  required before installed execution. The separate
+  [failed-d03 witness retirement adapter](failed-d03-witness-retirement.md)
+  preserves the failed report and consumed journal after exact terminal proof.
+  None of these source changes is an installed acceptance claim.
   Historical grant lookup uses the configured signer and original issuance
   interval; preservation of the original signer across key replacement and the
   M7 key-rotation drill remain unproved.

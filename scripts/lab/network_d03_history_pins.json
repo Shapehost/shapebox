@@ -1,0 +1,149 @@
+[
+  {
+    "name": "5ad656aafa6c8b5a0960ae1d41f24a7a",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 129857,
+    "files": {
+      "phase.json": {
+        "sha256": "a78169fcd3d6cea1d8297fadd567a6f751922640be759fd2adf346127c73de85",
+        "size": 557
+      },
+      "plan.json": {
+        "sha256": "7f5d1edbba6ef471affb5451c2e7518e35ceb06a9292ffc17374bfc1d79f6fd8",
+        "size": 1494
+      },
+      "baseline.json": {
+        "sha256": "20c9572308d9b717afe714f34ae7a46fc3429a30bbd40054d522eb50c65ae319",
+        "size": 592
+      }
+    }
+  },
+  {
+    "name": "68a7787ae9a77155f9b1de5a9e41810f",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 129839,
+    "files": {
+      "phase.json": {
+        "sha256": "82354028638506fff675f919875d7f113b85c95e5d884ffef40c4e3dac0825fd",
+        "size": 473
+      },
+      "plan.json": {
+        "sha256": "7fded46eebca42462d62756831ea04a72ee870d03432fffb30aca8544b6899ec",
+        "size": 1480
+      },
+      "baseline.json": {
+        "sha256": "03807b5f3c7752b43439cdd40268ab408939aef14961ec330f7ee83a1dba4d4c",
+        "size": 590
+      }
+    }
+  },
+  {
+    "name": "failed-5ad656aafa6c8b5a0960ae1d41f24a7a",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 129886,
+    "files": {
+      "phase.json": {
+        "sha256": "e5424cecfd7703cc1e1f32b36a6c82eb145ee9b325e6d96aa11b3f3beaa2bf95",
+        "size": 621
+      },
+      "plan.json": {
+        "sha256": "0844a3bfddb49f6e6f48157810df9f4e30196195725fe0b732efebe8a3c975f1",
+        "size": 2055
+      },
+      "baseline.json": {
+        "sha256": "7ad8180b22eaa5a58e77f3a0adeadf8be5ae20db21270554bccf896ccb54e859",
+        "size": 709
+      }
+    }
+  },
+  {
+    "name": "failed-741cc689bc222f651edf76e8d7c9d2c7",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 133491,
+    "files": {
+      "phase.json": {
+        "sha256": "8c1cff425e834b64ff59aaa62fbac4929da5c13eaf117002dadf15861719d04c",
+        "size": 621
+      },
+      "plan.json": {
+        "sha256": "0b89bffe0ea4fa3a891c6318d20b556384e67453939bab0adadad632dc1b613b",
+        "size": 2055
+      },
+      "baseline.json": {
+        "sha256": "f9537e73091d98de59180e155731bd4c1a6d53505495d6d924b41e7f021fb0f2",
+        "size": 707
+      }
+    }
+  },
+  {
+    "name": "rotation-d03ddde7a37f4c9e528131d0dde59bf1",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 133630,
+    "files": {
+      "phase.json": {
+        "sha256": "d9e40c8e2eec81016109900284768f739e82908efca80d5bc73f43021ac874e7",
+        "size": 590
+      },
+      "plan.json": {
+        "sha256": "844e7986f0019ba7e3feb893245e2dddf97216cf344cd5e083bfe576211f4542",
+        "size": 1564
+      },
+      "baseline.json": {
+        "sha256": "1c152a8f67ae4957cee24132baecd1d6f159eb2e7cfea1b7dd6c0e9258180f52",
+        "size": 669
+      }
+    }
+  },
+  {
+    "name": "unaccepted-7d0b22c60caafaeaa90b10bfe13e5778",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 133595,
+    "files": {
+      "phase.json": {
+        "sha256": "15582f6d014c5649203d658dd7b08a466b976f965209fad7850d3ec2e2665771",
+        "size": 783
+      },
+      "plan.json": {
+        "sha256": "9ca09dfb77886b251cc4a0cb07646e5a29e771f21403fa5924043123e0289095",
+        "size": 1670
+      },
+      "baseline.json": {
+        "sha256": "44e4e41366dacc3a0f86f2ee3fbd11845a501cb01d97e95f45f43dda95d79c31",
+        "size": 709
+      }
+    }
+  },
+  {
+    "name": "unaccepted-cdc7ad8a8cb103a578760c6c00bf1eb1",
+    "mode": "0o700",
+    "directory": true,
+    "device": 2049,
+    "inode": 133550,
+    "files": {
+      "phase.json": {
+        "sha256": "451c1f5e5497493ac02ff623a9454c0039f570b03b48ac80c14558ac9f30733a",
+        "size": 732
+      },
+      "plan.json": {
+        "sha256": "648369d510ed19d424d8a0278f5e1f84b582b4fe5bd68d7b3bc67f8c73b2c8f3",
+        "size": 1535
+      },
+      "baseline.json": {
+        "sha256": "8d85c45a002f821bd3ef3d74601668aa9c400c1ac4189e10485b3825ac306c0a",
+        "size": 709
+      }
+    }
+  }
+]
