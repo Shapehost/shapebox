@@ -47,6 +47,9 @@ func (s *Store) requestTransitionOwnershipObservation(ctx context.Context, actor
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
 		return q, grant, err
 	}
+	if err = rebootUnfenced(ctx, tx, machine); err != nil {
+		return q, grant, err
+	}
 	cp, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, checkpointID))
 	if err != nil {
 		return q, grant, err

@@ -155,6 +155,10 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 		return empty, e
 	}
 	in, original, e := loadRebootRegistration(ctx, tx, registrationID)
+	if errors.Is(e, sql.ErrNoRows) {
+		// Absence gives a project caller no node-registry existence signal.
+		return empty, ErrUnauthorized
+	}
 	if e != nil {
 		return empty, e
 	}
@@ -210,7 +214,17 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	}
 
 	var busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)`, machine, project).Scan(&busy); e != nil {
+	// Unfinished checkpoint resume retirement/disposal and ordinary
+	// recovery/disposal/cleanup authority (migrations 0048-0057) may be attached
+	// to a checkpoint whose own state is already running or retired. Refuse the
+	// fence until each has a durable result rather than stranding it behind
+	// the fence.
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)
+ OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_cleanups x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)`, machine, project).Scan(&busy); e != nil {
 		return empty, e
 	}
 	if busy {

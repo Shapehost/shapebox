@@ -10,8 +10,13 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
+// rebootBodyLimit is the repository-wide request body ceiling. The gateway
+// already enforces it, so a registration whose canonical graph approaches
+// hostruntime.MaxRebootContractBytes is refused at ingress and stays held.
+const rebootBodyLimit = 8 << 20
+
 func decodeReboot(w http.ResponseWriter, r *http.Request, out any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 2*hostruntime.MaxRebootContractBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, rebootBodyLimit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(out) != nil || d.Decode(&struct{}{}) != io.EOF {

@@ -64,7 +64,7 @@ func (m *PersistentManager) probeCheckpointTransitionRecovery(ctx context.Contex
 	// Directory flock acquisition changes no filesystem object. Release a borrowed
 	// observation lock when finished; normal cleanup acquires its own lock again.
 	if m.lock == nil {
-		lock, err := persistentLock(m.p.Workspace)
+		lock, err := persistentProfileLock(m.p)
 		if err != nil {
 			return zero, err
 		}

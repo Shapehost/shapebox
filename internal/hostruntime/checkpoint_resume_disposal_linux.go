@@ -125,7 +125,7 @@ func (f *PersistentFleet) PrepareCheckpointResumeDisposal(ctx context.Context, q
 		return out, ErrRecoveryRequired
 	}
 	if m.lock == nil {
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return out, err
 		}
@@ -435,7 +435,7 @@ func (f *PersistentFleet) LookupCheckpointResumeDisposal(ctx context.Context, c 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lock == nil {
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return z, false, err
 		}
