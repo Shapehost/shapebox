@@ -30,7 +30,9 @@ func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 	if e := apply(ctx, db, migrationPlan()[:44]); e != nil {
 		t.Fatal(e)
 	}
-	_, e := db.ExecContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,status,request_window_unix) VALUES(repeat('e',32),'project','machine','admin','legacy',decode(repeat('b',64),'hex'),'node','operation','assignment',repeat('c',64),clock_timestamp(),clock_timestamp()+interval '1 minute',clock_timestamp()+interval '16 minutes','pending',0)`)
+	// now() is statement-stable; separate clock_timestamp() calls can differ by a
+	// microsecond and break 0016's private_until=expires_at+15 minutes check.
+	_, e := db.ExecContext(ctx, `INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,status,request_window_unix) VALUES(repeat('e',32),'project','machine','admin','legacy',decode(repeat('b',64),'hex'),'node','operation','assignment',repeat('c',64),now(),now()+interval '1 minute',now()+interval '16 minutes','pending',0)`)
 	if e != nil {
 		t.Fatal(e)
 	}

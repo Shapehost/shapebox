@@ -94,7 +94,8 @@ func (s *Store) completeTransitionOwnershipObservation(ctx context.Context, leaf
 	if s.signer == nil {
 		return false, ErrNoCapacity
 	}
-	if !result.ValidForIssuer(q, s.signer.PublicKey()) {
+	// The request is compared with the CP-retained preparation below.
+	if !s.verifyRetainedGrant(func(key string) bool { return result.ValidForIssuer(q, key) }) {
 		return false, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -225,7 +225,9 @@ func (s *Store) CompleteOrdinaryResumeRecovery(ctx context.Context, leaf *x509.C
 			rows.Close()
 			return zero, false, err
 		}
-		if s.signer != nil && ordinaryRecoveryIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, gRaw, input) {
+		if s.signer != nil && s.verifyRetainedGrant(func(key string) bool {
+			return ordinaryRecoveryIssuedResult(key, o.Command, qRaw, eRaw, gRaw, input)
+		}) {
 			authorized = true
 		}
 

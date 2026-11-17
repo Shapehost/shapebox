@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -167,6 +168,18 @@ func (c *Client) OperatorInventory(ctx context.Context, resource string) (json.R
 	raw, _, e := c.request(ctx, path, "GET", nil, true)
 	return raw, e
 }
+
+// NodeMaintenancePlan reads the administrator-only drain/upgrade assessment
+// for one node. It never mutates CP or node state.
+func (c *Client) NodeMaintenancePlan(ctx context.Context, node string) (json.RawMessage, error) {
+	if !maintenanceNodeID.MatchString(node) {
+		return nil, errors.New("invalid node ID")
+	}
+	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/maintenance-plan", "GET", nil, true)
+	return raw, e
+}
+
+var maintenanceNodeID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
 type EnrollmentTicket struct {
 	ID             string    `json:"id"`
