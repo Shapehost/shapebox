@@ -13,7 +13,7 @@ func ordinaryRecoveryFixture() (OrdinaryResumeRecoveryCommand, OrdinaryResumeRec
 	r.MachineCommandSHA256 = strings.Repeat("9", 64)
 	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(m.Source.StartOperationID, m.Source.StartCommandSHA256, m.Compatibility.HostBootID), ReceiptSHA256: strings.Repeat("8", 64), ExitedAt: m.CreatedAt.Add(time.Second)}
 	retired, _ := retirementFixture(r, exit)
-	p := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: r.Identity.OperationID, CommandSHA256: r.SHA256(), ProfileSHA256: r.ProfileSHA256, RuntimeProfileSHA256: r.Manifest.Resources.SHA256(), NetworkMode: r.Manifest.Source.NetworkMode, RuntimeUID: 61001, RuntimeGID: 61001, BootID: m.Compatibility.HostBootID, Helper: ProcessIdentity{123, 42}, Work: ObjectIdentity{1, 1}, Jail: ObjectIdentity{1, 2}, RootDisk: ObjectIdentity{1, 3}, DataDisk: ObjectIdentity{1, 4}, Cgroup: ObjectIdentity{2, 5}, Namespace: ObjectIdentity{3, 6}, RootSize: 1024, DataSize: 1024, PreparedAtUTC: r.IssuedAt.Add(time.Second)}
+	p := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: r.Identity.OperationID, CommandSHA256: r.SHA256(), ProfileSHA256: r.ProfileSHA256, RuntimeProfileSHA256: r.Manifest.Resources.SHA256(), NetworkMode: r.Manifest.Source.NetworkMode, RuntimeUID: 61001, RuntimeGID: 61001, BootID: m.Compatibility.HostBootID, Helper: ProcessIdentity{123, 42}, Work: ObjectIdentity{1, 1}, Jail: ObjectIdentity{1, 2}, RootDisk: ObjectIdentity{1, 3}, DataDisk: ObjectIdentity{1, 4}, Cgroup: ObjectIdentity{2, 5}, Namespace: ObjectIdentity{3, 6}, RootSize: r.Manifest.Artifacts.Root.Bytes, DataSize: r.Manifest.Artifacts.Data.Bytes, PreparedAtUTC: r.IssuedAt.Add(time.Second)}
 	hash, _ := p.SHA256()
 	l := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: hash, OperationID: p.OperationID, Process: ProcessIdentity{124, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: p.PreparedAtUTC.Add(time.Second)}
 	issued := l.LaunchedAt.Add(time.Second)
@@ -34,10 +34,14 @@ func TestOrdinaryResumeRecoveryContracts(t *testing.T) {
 		"caller long drain": func(c *OrdinaryResumeRecoveryCommand) { c.NotBefore = c.NotBefore.Add(time.Second) },
 
 		"missing machine command": func(c *OrdinaryResumeRecoveryCommand) { c.Resume.MachineCommandSHA256 = "" },
-		"other launched":          func(c *OrdinaryResumeRecoveryCommand) { c.Launched.PreparedSHA256 = strings.Repeat("f", 64) },
-		"same pid":                func(c *OrdinaryResumeRecoveryCommand) { c.Launched.Process = c.Prepared.Helper },
-		"running owner":           func(c *OrdinaryResumeRecoveryCommand) { c.ExpectedOwnership.Phase = "resume_running" },
-		"operation collision":     func(c *OrdinaryResumeRecoveryCommand) { c.OperationID = c.Resume.Identity.OperationID },
+		"wrong disk sizes": func(c *OrdinaryResumeRecoveryCommand) {
+			c.Prepared.RootSize++
+			c.Launched.PreparedSHA256, _ = c.Prepared.SHA256()
+		},
+		"other launched":      func(c *OrdinaryResumeRecoveryCommand) { c.Launched.PreparedSHA256 = strings.Repeat("f", 64) },
+		"same pid":            func(c *OrdinaryResumeRecoveryCommand) { c.Launched.Process = c.Prepared.Helper },
+		"running owner":       func(c *OrdinaryResumeRecoveryCommand) { c.ExpectedOwnership.Phase = "resume_running" },
+		"operation collision": func(c *OrdinaryResumeRecoveryCommand) { c.OperationID = c.Resume.Identity.OperationID },
 	} {
 		t.Run(name, func(t *testing.T) {
 			raw, _ := json.Marshal(c)

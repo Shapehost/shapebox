@@ -39,7 +39,7 @@ func (c OrdinaryResumeRecoveryCommand) Valid() bool {
 			return false
 		}
 	}
-	return p.OperationID == r.Identity.OperationID && p.CommandSHA256 == r.SHA256() && p.ProfileSHA256 == r.ProfileSHA256 && p.RuntimeProfileSHA256 == r.Manifest.Resources.SHA256() && p.BootID == r.CurrentCompatibility.HostBootID && p.NetworkMode == s.NetworkMode && !p.PreparedAtUTC.Before(r.IssuedAt) && p.Helper.PID != l.Process.PID
+	return p.RootSize == r.Manifest.Artifacts.Root.Bytes && p.DataSize == r.Manifest.Artifacts.Data.Bytes && p.OperationID == r.Identity.OperationID && p.CommandSHA256 == r.SHA256() && p.ProfileSHA256 == r.ProfileSHA256 && p.RuntimeProfileSHA256 == r.Manifest.Resources.SHA256() && p.BootID == r.CurrentCompatibility.HostBootID && p.NetworkMode == s.NetworkMode && !p.PreparedAtUTC.Before(r.IssuedAt) && p.Helper.PID != l.Process.PID
 }
 func (c OrdinaryResumeRecoveryCommand) SHA256() string {
 	if !c.Valid() {
