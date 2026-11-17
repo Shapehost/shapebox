@@ -54,6 +54,10 @@ func readOrdinaryCleanupChainBound(ctx context.Context, workspace, profile strin
 		if !ok || s.Manifest.SHA256() != pin.ManifestSHA256 {
 			return fail()
 		}
+		if s.Manifest.Resources != failed.Manifest.Resources || s.Manifest.Compatibility != failed.Manifest.Compatibility || !ordinaryCleanupSameSourceEnvelope(s.Manifest.Source, failed.Manifest.Source) {
+			return fail()
+		}
+
 		r, ok := byManifest[pin.CheckpointID]
 		if !ok {
 			return fail()
@@ -132,4 +136,17 @@ func readOrdinaryCleanupChainBound(ctx context.Context, workspace, profile strin
 		current = previous.Command.Manifest
 	}
 	return out, ctx.Err()
+}
+
+// Only the operation/assignment chronology may change within this ordinary chain.
+// Immutable source environment, tenant, profile and guest-boot bindings must agree.
+func ordinaryCleanupSameSourceEnvelope(a, b checkpoint.Source) bool {
+	a.Generation = b.Generation
+	a.AssignmentID = b.AssignmentID
+	a.AssignmentEpoch = b.AssignmentEpoch
+	a.StartOperationID = b.StartOperationID
+	a.StartCommandSHA256 = b.StartCommandSHA256
+	a.SuspendOperationID = b.SuspendOperationID
+	a.SuspendCommandSHA256 = b.SuspendCommandSHA256
+	return a == b
 }
