@@ -146,8 +146,10 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 			rows.Close()
 			return zero, false, err
 		}
-		execution, _, valid := ordinaryCleanupGrantValid(s.signer.PublicKey(), d.Command, q, e, g)
-		if valid && execution.SHA256() == in.PriorExecutionSHA256 {
+		if s.verifyRetainedGrant(func(key string) bool {
+			execution, _, valid := ordinaryCleanupGrantValid(key, d.Command, q, e, g)
+			return valid && execution.SHA256() == in.PriorExecutionSHA256
+		}) {
 			issued = true
 		}
 	}

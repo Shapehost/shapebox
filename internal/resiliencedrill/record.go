@@ -1,0 +1,165 @@
+package resiliencedrill
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// MaxRecordBytes bounds one evidence record. Large artifacts (logs, plan
+// dumps) belong in restricted storage and are referenced by value here.
+const MaxRecordBytes = 1 << 20
+
+const maxObservationBytes = 16384
+
+// Verdicts an installed run may record.
+const (
+	VerdictPassed  = "passed"
+	VerdictFailed  = "failed"
+	VerdictAborted = "aborted"
+)
+
+// Record is the sanitized evidence of one installed drill run. Observations
+// map each required evidence key to a short sanitized value or a non-secret
+// artifact identifier (for example a SHA-256 of a stored log).
+type Record struct {
+	Version         int               `json:"version"`
+	DrillID         string            `json:"drill_id"`
+	Revision        string            `json:"revision"`
+	Environment     string            `json:"environment"`
+	StartedAt       time.Time         `json:"started_at"`
+	FaultInjectedAt time.Time         `json:"fault_injected_at"`
+	FaultClearedAt  time.Time         `json:"fault_cleared_at"`
+	FinishedAt      time.Time         `json:"finished_at"`
+	Observations    map[string]string `json:"observations"`
+	Verdict         string            `json:"verdict"`
+	// Deviations lists every expected safe behaviour that did not hold. A
+	// passed record has none.
+	Deviations      []string `json:"deviations"`
+	CleanupVerified bool     `json:"cleanup_verified"`
+}
+
+var revisionPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// secretPatterns reject values that look like credentials, private keys or
+// access-bearing URLs. Records are tracked in Git; secrets never belong here.
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^@\s]+@`),
+	regexp.MustCompile(`(?i)\b(password|passwd|secret|token|api[_-]?key|authorization|cookie)\s*[:=]`),
+	regexp.MustCompile(`(?i)\bbearer\s+[a-z0-9._~+/-]{8,}`),
+	regexp.MustCompile(`(?i)[?&](x-amz-signature|x-amz-credential|signature|sig|token)=`),
+}
+
+var ErrInvalidRecord = errors.New("invalid resilience drill record")
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidRecord, fmt.Sprintf(format, args...))
+}
+
+// DecodeRecord strictly decodes one bounded JSON record.
+func DecodeRecord(r io.Reader) (Record, error) {
+	var rec Record
+	raw, e := io.ReadAll(io.LimitReader(r, MaxRecordBytes+1))
+	if e != nil {
+		return rec, e
+	}
+	if len(raw) > MaxRecordBytes {
+		return rec, invalid("record exceeds %d bytes", MaxRecordBytes)
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if e = d.Decode(&rec); e != nil {
+		return rec, invalid("malformed JSON")
+	}
+	if d.More() {
+		return rec, invalid("trailing data")
+	}
+	return rec, nil
+}
+
+// ValidateRecord checks a record against its drill definition. It proves the
+// record is complete, ordered and free of obvious secrets; it cannot prove
+// the observations are true.
+func ValidateRecord(rec Record) error {
+	if rec.Version != 1 {
+		return invalid("unsupported version")
+	}
+	d, ok := Lookup(rec.DrillID)
+	if !ok {
+		return invalid("unknown drill %q", rec.DrillID)
+	}
+	if !revisionPattern.MatchString(rec.Revision) {
+		return invalid("revision must be a 40-hex Git SHA")
+	}
+	if e := safeText("environment", rec.Environment, 512); e != nil {
+		return e
+	}
+	times := []time.Time{rec.StartedAt, rec.FaultInjectedAt, rec.FaultClearedAt, rec.FinishedAt}
+	for i, t := range times {
+		if t.IsZero() {
+			return invalid("missing timestamp")
+		}
+		if i > 0 && t.Before(times[i-1]) {
+			return invalid("timestamps out of order")
+		}
+	}
+	required := map[string]bool{}
+	for _, item := range d.RequiredEvidence() {
+		required[item.Key] = true
+		if _, ok := rec.Observations[item.Key]; !ok && rec.Verdict != VerdictAborted {
+			return invalid("missing evidence %q", item.Key)
+		}
+	}
+	if len(rec.Observations) > 64 {
+		return invalid("too many observations")
+	}
+	for k, v := range rec.Observations {
+		if !required[k] {
+			return invalid("unexpected evidence key %q", k)
+		}
+		if e := safeText("observation "+k, v, maxObservationBytes); e != nil {
+			return e
+		}
+	}
+	if len(rec.Deviations) > 64 {
+		return invalid("too many deviations")
+	}
+	for _, v := range rec.Deviations {
+		if e := safeText("deviation", v, 2048); e != nil {
+			return e
+		}
+	}
+	switch rec.Verdict {
+	case VerdictPassed:
+		if len(rec.Deviations) != 0 || !rec.CleanupVerified {
+			return invalid("a passed record requires no deviations and verified cleanup")
+		}
+	case VerdictFailed:
+		if len(rec.Deviations) == 0 {
+			return invalid("a failed record must list its deviations")
+		}
+	case VerdictAborted:
+	default:
+		return invalid("unknown verdict")
+	}
+	return nil
+}
+
+func safeText(field, v string, max int) error {
+	if v == "" || len(v) > max || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+		return invalid("%s must be non-empty bounded UTF-8", field)
+	}
+	for _, p := range secretPatterns {
+		if p.MatchString(v) {
+			return invalid("%s looks like it contains a secret; store a sanitized value or artifact digest", field)
+		}
+	}
+	return nil
+}

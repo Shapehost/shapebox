@@ -28,7 +28,7 @@ func TestCommandDeliveryUpgradePreservesPendingAdmissions(t *testing.T) {
 		t.Helper()
 		var result [4]string
 		for i, table := range []string{"machines", "operations", "outbox_events", "machine_reservations"} {
-			if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'current_operation_id'-'compute_released_at'-'disk_released_at'-'desired_revision'-'observed_at'-'observed_revision'-'runtime_started_at'-'runtime_stopped_at')::text FROM `+table+` r`).Scan(&result[i]); e != nil {
+			if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'current_operation_id'-'compute_released_at'-'disk_released_at'-'reboot_compute_release_receipt'-'desired_revision'-'observed_at'-'observed_revision'-'runtime_started_at'-'runtime_stopped_at')::text FROM `+table+` r`).Scan(&result[i]); e != nil {
 				t.Fatal(e)
 			}
 		}
@@ -39,6 +39,7 @@ func TestCommandDeliveryUpgradePreservesPendingAdmissions(t *testing.T) {
 		if e := Apply(ctx, db); e != nil {
 			t.Fatal(e)
 		}
+		requireUpgradeRebootReceiptsAbsent(t, ctx, db)
 		if after := snapshot(); after != before {
 			t.Fatal("upgrade/replay changed pending assignment, reservation, operation or outbox")
 		}
