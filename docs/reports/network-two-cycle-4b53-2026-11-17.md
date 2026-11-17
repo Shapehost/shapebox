@@ -49,7 +49,7 @@ comparison of recorded fields, not full application-health qualification. Lab02
 identity is established independently through QGA. Existing apps are not claimed
 to have passed additional functional tests.
 
-Private evidence remains in `agents-cloud-network-run-4b534e90-attempt 2`, including
+Private evidence remains in `agents-cloud-network-run-4b534e90-attempt2`, including
 `attempt-lineage.json`, `witness-before.json`, the controller directory,
 `independent-validation.json`, `current-cleanup-observation` and parent snapshots.
 Documentation validation re-read actual receipt bytes, checked the report hash,
