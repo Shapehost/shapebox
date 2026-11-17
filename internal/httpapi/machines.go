@@ -1,11 +1,26 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"net/http"
 	"strings"
 )
+
+// annotateMachine records the admitted operation for request log correlation.
+func annotateMachine(ctx context.Context, m machines.Machine, opType string) {
+	op := m.CurrentOperationID
+	if op == "" {
+		op = m.OperationID
+	}
+	telemetry.Annotate(ctx, telemetry.Correlation{Operation: op, Machine: m.ID, Node: m.NodeID, Generation: m.Generation}, opType)
+}
+
+func annotateDeletion(ctx context.Context, d machines.Deletion, opType string) {
+	telemetry.Annotate(ctx, telemetry.Correlation{Operation: d.OperationID, Machine: d.MachineID, Node: d.NodeID}, opType)
+}
 
 func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
@@ -46,6 +61,7 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 			machineError(w, e)
 			return true
 		}
+		annotateMachine(r.Context(), m, "machine.start")
 		writeJSON(w, 202, map[string]any{"machine": m, "replayed": replayed})
 	case projectStop && r.Method == http.MethodPost:
 		var input struct {
@@ -59,6 +75,7 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 			machineError(w, e)
 			return true
 		}
+		annotateDeletion(r.Context(), d, "machine.stop")
 		writeJSON(w, 202, map[string]any{"stop": d, "replayed": replayed})
 	case projectDelete && r.Method == http.MethodPost:
 		var input struct {
@@ -72,6 +89,7 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 			machineError(w, e)
 			return true
 		}
+		annotateDeletion(r.Context(), d, "machine.delete")
 		writeJSON(w, 202, map[string]any{"deletion": d, "replayed": replayed})
 	case adminCapacity && r.Method == http.MethodPost:
 		id := strings.TrimPrefix(path, "/v1/node-capacities/")
@@ -130,6 +148,7 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 			machineError(w, err)
 			return true
 		}
+		annotateMachine(r.Context(), m, "machine.create")
 		writeJSON(w, 202, map[string]any{"machine": m, "replayed": replayed})
 	case projectMachines && r.Method == http.MethodGet:
 		list, err := h.machines.List(r.Context(), actor, parts[0])

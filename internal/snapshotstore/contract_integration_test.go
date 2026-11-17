@@ -1,0 +1,263 @@
+//go:build integration
+
+package snapshotstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+// Local S3-compatible contract. Requires an explicitly disposable loopback
+// endpoint; without AGENTS_CLOUD_TEST_S3_ENDPOINT the test skips, and a skipped
+// run is not storage acceptance. Each run uses a fresh random prefix and removes
+// everything it created, verifying absence by listing that prefix only.
+type contractEnv struct {
+	store  *Store
+	raw    *s3.Client
+	bucket string
+	root   string // installation prefix with trailing slash
+}
+
+func contract(t *testing.T) contractEnv {
+	t.Helper()
+	endpoint, bucket := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT"), os.Getenv("AGENTS_CLOUD_TEST_S3_BUCKET")
+	access, secret := os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"), os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY")
+	if endpoint == "" {
+		t.Skip("AGENTS_CLOUD_TEST_S3_ENDPOINT not set; S3 contract not exercised")
+	}
+	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") || bucket == "" || access == "" || secret == "" {
+		t.Fatal("contract requires an explicit loopback endpoint, bucket and credentials")
+	}
+	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		return aws.Credentials{AccessKeyID: access, SecretAccessKey: secret, Source: "contract-test"}, nil
+	})
+	var run [8]byte
+	rand.Read(run[:])
+	prefix := "m4-retention-contract/" + hex.EncodeToString(run[:])
+	store, e := New(Config{Bucket: bucket, Prefix: prefix, Region: "us-east-1", Endpoint: endpoint, AllowLoopbackHTTP: true}, provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(store.Close)
+	raw := s3.New(s3.Options{Region: "us-east-1", Credentials: provider, BaseEndpoint: aws.String(endpoint), UsePathStyle: true})
+	ctx := context.Background()
+	if _, e = raw.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)}); e != nil {
+		if _, e = raw.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); e != nil {
+			t.Fatal("create contract bucket", e)
+		}
+	}
+	env := contractEnv{store: store, raw: raw, bucket: bucket, root: prefix + "/"}
+	t.Cleanup(func() { env.purge(t) })
+	return env
+}
+
+// purge deletes only keys and uploads under this run's own random prefix (and
+// its explicitly created sibling) and then verifies the prefix is empty.
+func (c contractEnv) purge(t *testing.T) {
+	ctx := context.Background()
+	for _, prefix := range []string{c.root, strings.TrimSuffix(c.root, "/") + "-sibling/"} {
+		uploads, e := c.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)})
+		if e == nil {
+			for _, u := range uploads.Uploads {
+				c.raw.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String(c.bucket), Key: u.Key, UploadId: u.UploadId})
+			}
+		}
+		objects, e := c.raw.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)})
+		if e != nil {
+			t.Error("cleanup list", e)
+			continue
+		}
+		for _, o := range objects.Contents {
+			c.raw.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: o.Key})
+		}
+		if keys := c.list(t, prefix); len(keys) != 0 {
+			t.Error("cleanup left objects", keys)
+		}
+	}
+}
+func (c contractEnv) list(t *testing.T, prefix string) []string {
+	t.Helper()
+	out, e := c.raw.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	var keys []string
+	for _, o := range out.Contents {
+		keys = append(keys, strings.TrimPrefix(aws.ToString(o.Key), c.root))
+	}
+	return keys
+}
+
+func contractSource(snapshot string, root, data []byte) snapshotexport.SourceSpec {
+	return snapshotexport.SourceSpec{ProjectID: "project", SnapshotID: snapshot, SourceManifestSHA256: strings.Repeat("2", 64), Root: snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: hash(root)}, Data: snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: hash(data)}}
+}
+
+func TestContractCollectionRetainsSharedChunksOnRealS3(t *testing.T) {
+	env := contract(t)
+	ctx := context.Background()
+	engine, e := snapshotpublication.New(env.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// 8 MiB shared non-zero root chunk plus one zero chunk, and distinct data.
+	shared := append(bytes.Repeat([]byte{7}, int(snapshotexport.ChunkBytes)), make([]byte, snapshotexport.ChunkBytes)...)
+	dataA, dataB := []byte("contract-data-a"), []byte("contract-data-b")
+	sa, sb := contractSource(strings.Repeat("1", 32), shared, dataA), contractSource(strings.Repeat("4", 32), shared, dataB)
+	idA, idB := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	pa, e := engine.Publish(ctx, sa, idA, bytes.NewReader(shared), bytes.NewReader(dataA))
+	if e != nil {
+		t.Fatal(e)
+	}
+	pb, e := engine.Publish(ctx, sb, idB, bytes.NewReader(shared), bytes.NewReader(dataB))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if keys := env.list(t, env.root); len(keys) != 5 {
+		t.Fatal("expected 3 chunks + 2 manifests", keys)
+	}
+	refA := snapshotpublication.ManifestRef{ID: idA, Version: 1, Source: sa, ManifestSHA256: pa.ManifestSHA256}
+	refB := snapshotpublication.ManifestRef{ID: idB, Version: 1, Source: sb, ManifestSHA256: pb.ManifestSHA256}
+	// A wrong protector pin retains everything.
+	wrong := refB
+	wrong.ManifestSHA256 = strings.Repeat("e", 64)
+	if _, e = engine.Collect(ctx, env.store, snapshotpublication.CollectionPlan{Target: refA, Protectors: []snapshotpublication.ManifestRef{wrong}}); !errors.Is(e, snapshotpublication.ErrRetained) {
+		t.Fatal("wrong pin not retained", e)
+	}
+	if keys := env.list(t, env.root); len(keys) != 5 {
+		t.Fatal("deleted under uncertainty", keys)
+	}
+	report, e := engine.Collect(ctx, env.store, snapshotpublication.CollectionPlan{Target: refA, Protectors: []snapshotpublication.ManifestRef{refB}})
+	if e != nil || report.DeletedChunks != 1 || report.RetainedSharedChunks != 1 || !report.ManifestDeleted || !report.ManifestAbsenceChecked {
+		t.Fatalf("collect A: %+v %v", report, e)
+	}
+	if _, e = engine.Lookup(ctx, sa, idA); !errors.Is(e, snapshotpublication.ErrNotFound) {
+		t.Fatal("A manifest remains", e)
+	}
+	if _, e = engine.Verify(ctx, sb, idB); e != nil {
+		t.Fatal("protector B no longer restores", e)
+	}
+	if report, e = engine.Collect(ctx, env.store, snapshotpublication.CollectionPlan{Target: refA, Protectors: []snapshotpublication.ManifestRef{refB}}); e != nil || !report.ManifestAbsentBefore {
+		t.Fatal("replay", report, e)
+	}
+	if report, e = engine.Collect(ctx, env.store, snapshotpublication.CollectionPlan{Target: refB}); e != nil || report.DeletedChunks != 2 {
+		t.Fatal("collect B", report, e)
+	}
+	if keys := env.list(t, env.root); len(keys) != 0 {
+		t.Fatal("objects remain after final collection", keys)
+	}
+	// Deleting an absent owned key is success; unowned key shapes never reach S3.
+	if e = env.store.Delete(ctx, "projects/project/chunks/raw/"+strings.Repeat("0", 64)); e != nil {
+		t.Fatal(e)
+	}
+	if e = env.store.Delete(ctx, "projects/project/other"); !errors.Is(e, ErrInvalid) {
+		t.Fatal(e)
+	}
+}
+
+func TestContractMultipartCleanupOwnedOnlyOnRealS3(t *testing.T) {
+	env := contract(t)
+	ctx := context.Background()
+	create := func(key string) string {
+		out, e := env.raw.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(key)})
+		if e != nil {
+			t.Fatal("create multipart", e)
+		}
+		return aws.ToString(out.UploadId)
+	}
+	owned := env.root + "projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	unknown := env.root + "projects/project/scratch/file"
+	sibling := strings.TrimSuffix(env.root, "/") + "-sibling/projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	create(owned)
+	create(unknown)
+	create(sibling)
+	// Fresh uploads are never aborted at the real clock.
+	report, e := env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
+	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 1 {
+		t.Fatalf("fresh sweep %+v %v", report, e)
+	}
+	// Advance only this store's clock past the minimum age.
+	env.store.now = func() time.Time { return time.Now().Add(2 * MinMultipartAge) }
+	report, e = env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
+	if e != nil || report.Aborted != 1 || report.SkippedForeign != 1 || report.Listed != 2 {
+		t.Fatalf("stale sweep %+v %v", report, e)
+	}
+	remaining := map[string]bool{}
+	for _, prefix := range []string{env.root, strings.TrimSuffix(env.root, "/") + "-sibling/"} {
+		out, e := env.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(env.bucket), Prefix: aws.String(prefix)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, u := range out.Uploads {
+			remaining[aws.ToString(u.Key)] = true
+		}
+	}
+	if remaining[owned] || !remaining[unknown] || !remaining[sibling] {
+		t.Fatal("wrong uploads aborted", remaining)
+	}
+}
+
+// Sweep collection of a canceled upload whose chunk keys are unknown: only
+// project chunk keys that no present manifest references are deleted, and the
+// listing never crosses into a sibling installation prefix or another project.
+func TestContractSweepCollectsCanceledUploadDebtOnRealS3(t *testing.T) {
+	env := contract(t)
+	ctx := context.Background()
+	engine, e := snapshotpublication.New(env.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	shared := bytes.Repeat([]byte{5}, 4096)
+	dataA, partial := []byte("sweep-data-a"), []byte("sweep-partial-c")
+	sa := contractSource(strings.Repeat("1", 32), shared, dataA)
+	idA, idC := strings.Repeat("a", 32), strings.Repeat("c", 32)
+	pa, e := engine.Publish(ctx, sa, idA, bytes.NewReader(shared), bytes.NewReader(dataA))
+	if e != nil {
+		t.Fatal(e)
+	}
+	put := func(key string, body []byte) {
+		t.Helper()
+		if _, e := env.raw.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(env.bucket), Key: aws.String(key), Body: bytes.NewReader(body)}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// The canceled upload wrote one unique chunk and re-wrote the shared one.
+	unique := "projects/project/chunks/raw/" + hash(partial)
+	put(env.root+unique, partial)
+	// Never swept: another project's orphan, a sibling installation's chunk with
+	// an identical relative key, and an unknown key shape under the chunk prefix.
+	put(env.root+"projects/project2/chunks/raw/"+hash(partial), partial)
+	sibling := strings.TrimSuffix(env.root, "/") + "-sibling/" + unique
+	put(sibling, partial)
+	put(env.root+"projects/project/chunks/raw/notes", []byte("x"))
+	sc := contractSource(strings.Repeat("3", 32), shared, partial)
+	plan := snapshotpublication.CollectionPlan{Target: snapshotpublication.ManifestRef{ID: idC, Version: 1, Source: sc}, Protectors: []snapshotpublication.ManifestRef{{ID: idA, Version: 1, Source: sa, ManifestSHA256: pa.ManifestSHA256}}, Sweep: true}
+	report, e := engine.Collect(ctx, env.store, plan)
+	if e != nil || !report.Sweep || !report.ManifestAbsentBefore || report.DeletedChunks != 1 || report.RetainedSharedChunks != 2 || report.ProtectorsRead != 1 {
+		t.Fatalf("sweep %+v %v", report, e)
+	}
+	keys := map[string]bool{}
+	for _, k := range env.list(t, env.root) {
+		keys[k] = true
+	}
+	if keys[unique] || !keys["projects/project2/chunks/raw/"+hash(partial)] || !keys["projects/project/chunks/raw/notes"] || len(env.list(t, sibling)) != 1 {
+		t.Fatal("sweep scope", keys)
+	}
+	if _, e = engine.Verify(ctx, sa, idA); e != nil {
+		t.Fatal("protector no longer restores", e)
+	}
+	if report, e = engine.Collect(ctx, env.store, plan); e != nil || report.DeletedChunks != 0 {
+		t.Fatal("replay", report, e)
+	}
+}

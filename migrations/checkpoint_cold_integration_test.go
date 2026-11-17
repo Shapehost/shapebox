@@ -33,7 +33,7 @@ func TestCheckpointColdUpgradePreservesVersion37(t *testing.T) {
 	snapshot := func() [6]string {
 		var out [6]string
 		for i, table := range []string{"machines", "operations", "machine_incarnations", "machine_reservations", "machine_checkpoints", "machine_checkpoint_reservations"} {
-			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'collect_operation_id'-'collect_command'-'collect_receipt'-'disk_released_at' ORDER BY to_jsonb(r)::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
+			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'collect_operation_id'-'collect_command'-'collect_receipt'-'disk_released_at'-'reboot_compute_release_receipt' ORDER BY to_jsonb(r)::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
 				t.Fatal(e)
 			}
 		}
@@ -44,6 +44,7 @@ func TestCheckpointColdUpgradePreservesVersion37(t *testing.T) {
 		if e := Apply(ctx, db); e != nil {
 			t.Fatal(e)
 		}
+		requireUpgradeRebootReceiptsAbsent(t, ctx, db)
 		if snapshot() != before {
 			t.Fatal("history changed")
 		}

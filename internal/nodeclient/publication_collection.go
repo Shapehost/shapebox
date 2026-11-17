@@ -1,0 +1,183 @@
+package nodeclient
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+)
+
+// MultipartJanitor is implemented by storage adapters that can abort stale,
+// installation-owned multipart uploads. It is optional.
+type MultipartJanitor interface {
+	AbortStaleMultipartUploads(context.Context, time.Duration) (snapshotstore.MultipartCleanup, error)
+}
+
+const (
+	publicationMultipartMinAge   = 24 * time.Hour
+	publicationMultipartInterval = 6 * time.Hour
+)
+
+func samePublicationBackend(a, b machines.PublicationBackend) bool {
+	return a.ID == b.ID && a.ConfigSHA256 == b.ConfigSHA256 && a.Scope == b.Scope
+}
+
+// collectPublication executes at most one control-plane fenced collection.
+// Collection is idempotent: deletion of an absent key succeeds and the manifest
+// is deleted last, so a lost completion reply is resolved by replaying the SAME
+// plan. No node journal is needed and no local source is touched. Callers hold
+// publicationMu.
+//
+// The run is bounded by machines.PublicationCollectionRunLimit, measured from
+// before the plan is requested. The control plane holds a longer lease from
+// the hand-out, and reassigns a started collection to another node only after
+// that lease expires, so this node's run cannot overlap another collector's.
+// Deletions also stop at the same bound measured on the wall clock, which,
+// unlike context deadlines, advances while the host is suspended.
+func (c *Client) collectPublication(ctx context.Context, node string, settings publicationBackendSettings) error {
+	if !settings.Identity.Enabled || settings.Open == nil {
+		return nil
+	}
+	wallDeadline := collectionWallClock().Round(0).Add(machines.PublicationCollectionRunLimit)
+	ctx, cancel := context.WithTimeout(ctx, machines.PublicationCollectionRunLimit)
+	defer cancel()
+	var reply struct {
+		Collection *machines.PublicationCollection `json:"collection"`
+	}
+	identity := settings.Identity
+	request := struct {
+		Backend *machines.PublicationBackend `json:"backend"`
+	}{&identity}
+	if e := c.publicationPost(ctx, "collection-next", request, &reply); e != nil {
+		return e
+	}
+	if reply.Collection == nil {
+		return c.sweepPublicationMultipart(ctx, settings)
+	}
+	collection := *reply.Collection
+	if !collection.Valid() || collection.NodeID != node || !samePublicationBackend(collection.Backend, settings.Identity) {
+		return errors.New("assigned publication collection binding mismatch")
+	}
+	release, e := c.acquirePublicationTransfer(ctx)
+	if e != nil {
+		return e
+	}
+	defer release()
+	backend, closeBackend, e := settings.Open(ctx)
+	if e != nil {
+		return errors.New("publication backend unavailable; collection retained")
+	}
+	if closeBackend != nil {
+		defer closeBackend()
+	}
+	remover, ok := backend.(snapshotpublication.Remover)
+	if !ok {
+		return errors.New("publication backend cannot delete; collection retained")
+	}
+	if _, ok = backend.(snapshotpublication.Lister); collection.Plan.Sweep && !ok {
+		return errors.New("publication backend cannot list; canceled upload debt retained")
+	}
+	engine, e := snapshotpublication.New(backend)
+	if e != nil {
+		return e
+	}
+	report, e := engine.Collect(ctx, boundedCollectionRemover(remover, wallDeadline, collectionWallClock), collection.Plan)
+	if e != nil {
+		if errors.Is(e, snapshotpublication.ErrRetained) {
+			return errors.New("publication collection retained uncertain references")
+		}
+		return errors.New("publication collection incomplete; tombstone retained")
+	}
+	result := machines.PublicationCollectionResult{PublicationID: collection.PublicationID, TombstoneOperationID: collection.TombstoneOperationID, PlanSHA256: collection.PlanSHA256, Report: report}
+	if !result.ValidFor(collection) {
+		return errors.New("publication collection report invalid")
+	}
+	var ack struct {
+		Tombstone machines.PublicationTombstone `json:"tombstone"`
+		Replayed  bool                          `json:"replayed"`
+	}
+	if e = c.publicationPost(ctx, "collection-complete", result, &ack); e != nil {
+		return e
+	}
+	if ack.Tombstone.PublicationID != collection.PublicationID || ack.Tombstone.OperationID != collection.TombstoneOperationID || ack.Tombstone.CollectedAt == nil {
+		return errors.New("publication collection acknowledgement mismatch")
+	}
+	return nil
+}
+
+// collectionWallClock is replaced by tests to simulate a suspended host.
+var collectionWallClock = time.Now
+
+var errCollectionRunExpired = errors.New("publication collection run exceeded its wall-clock bound")
+
+// wallClockRemover refuses every deletion once the run's wall-clock deadline
+// has passed. Context deadlines use the monotonic clock, which on Linux does
+// not advance while the host is suspended or its VM is paused. The control
+// plane's reassignment lease runs on its own clock, so a collector that resumes
+// after a long pause could otherwise keep deleting for a plan that another
+// collector has since completed, after new uploads were admitted again. A
+// request already signed before the pause is bounded by the provider's
+// request-time skew check.
+type wallClockRemover struct {
+	remover  snapshotpublication.Remover
+	deadline time.Time // wall clock only: no monotonic reading
+	now      func() time.Time
+}
+
+func (r wallClockRemover) Delete(ctx context.Context, key string) error {
+	if !r.now().Round(0).Before(r.deadline) {
+		return errCollectionRunExpired
+	}
+	return r.remover.Delete(ctx, key)
+}
+
+// wallClockListingRemover keeps the Lister capability a sweep needs.
+type wallClockListingRemover struct {
+	wallClockRemover
+	lister snapshotpublication.Lister
+}
+
+func (r wallClockListingRemover) List(ctx context.Context, prefix, startAfter string, limit int) ([]string, bool, error) {
+	return r.lister.List(ctx, prefix, startAfter, limit)
+}
+
+func boundedCollectionRemover(remover snapshotpublication.Remover, deadline time.Time, now func() time.Time) snapshotpublication.Remover {
+	bounded := wallClockRemover{remover: remover, deadline: deadline.Round(0), now: now}
+	if lister, ok := remover.(snapshotpublication.Lister); ok {
+		return wallClockListingRemover{wallClockRemover: bounded, lister: lister}
+	}
+	return bounded
+}
+
+// sweepPublicationMultipart aborts stale owned multipart uploads at a bounded
+// cadence. Failure is retried at the next interval and never blocks publication.
+func (c *Client) sweepPublicationMultipart(ctx context.Context, settings publicationBackendSettings) error {
+	now := time.Now()
+	if !c.publicationMultipartSweep.IsZero() && now.Sub(c.publicationMultipartSweep) < publicationMultipartInterval {
+		return nil
+	}
+	c.publicationMultipartSweep = now
+	release, e := c.acquirePublicationTransfer(ctx)
+	if e != nil {
+		return e
+	}
+	defer release()
+	backend, closeBackend, e := settings.Open(ctx)
+	if e != nil {
+		return errors.New("publication backend unavailable; multipart sweep deferred")
+	}
+	if closeBackend != nil {
+		defer closeBackend()
+	}
+	janitor, ok := backend.(MultipartJanitor)
+	if !ok {
+		return nil
+	}
+	if _, e = janitor.AbortStaleMultipartUploads(ctx, publicationMultipartMinAge); e != nil {
+		return errors.New("publication multipart sweep incomplete")
+	}
+	return nil
+}

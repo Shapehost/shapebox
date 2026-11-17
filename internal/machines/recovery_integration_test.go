@@ -36,6 +36,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -328,7 +329,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal("backup", err)
 	}
-	if manifest.Artifacts.References != 1 || manifest.Inventory.Tables < 70 || manifest.Migrations.Version != 57 || manifest.Keys.NodeCACertSHA256 == "" {
+	if manifest.Artifacts.References != 1 || manifest.Inventory.Tables < 70 || manifest.Migrations.Version != migrations.Version || manifest.Keys.NodeCACertSHA256 == "" {
 		t.Fatal("backup manifest", manifest.Artifacts, manifest.Inventory, manifest.Migrations.Version)
 	}
 	t.Logf("backup stages %+v rows=%d", manifest.Stages, manifest.Inventory.Rows)

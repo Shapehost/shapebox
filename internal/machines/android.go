@@ -147,6 +147,13 @@ func androidSpec(spec TemplateSpec) bool {
 	return spec.RuntimeProfile != nil && *spec.RuntimeProfile == hostruntime.AndroidRuntimeShape()
 }
 
+// rawAndroidGate is the Android check for terminals and previews, at creation
+// and at every live operation (discovery, ticket issuance and redemption,
+// attach, dispatch, renewal). Tests replace it only while building state that
+// emulates sessions created before the gate was deployed; production code
+// never reassigns it.
+var rawAndroidGate = refuseRawAndroid
+
 // refuseRawAndroid fails closed on either the Android shape or the Android
 // kernel, so a partially matching command still cannot reach generic access.
 func refuseRawAndroid(c Command) error {

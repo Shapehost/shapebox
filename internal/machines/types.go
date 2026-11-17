@@ -18,6 +18,10 @@ var ErrNoCapacity = errors.New("no eligible node capacity")
 type Store struct {
 	db     *sql.DB
 	signer *executiongrant.Signer
+	// retiredExecutionKeys verify only CP-retained historical grant records
+	// after an execution signing key rotation. They never sign or authorize
+	// fresh work. See execution_key_rotation.go.
+	retiredExecutionKeys []string
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }

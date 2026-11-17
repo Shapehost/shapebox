@@ -2,6 +2,9 @@ package publicationconfig
 
 import (
 	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +27,7 @@ func TestProtectedDestinationBindingAndCredentialRotation(t *testing.T) {
 		}
 	}
 	write(secretPath, credentials{AccessKeyID: "first", SecretAccessKey: "private-sentinel"})
-	write(path, File{dest, secretPath})
+	write(path, File{Destination: dest, CredentialsFile: secretPath})
 	first, store, e := Load(path)
 	if e != nil {
 		t.Fatal(e)
@@ -58,7 +61,7 @@ func TestProtectedDestinationBindingAndCredentialRotation(t *testing.T) {
 	if e = os.Symlink(secretPath, alias); e != nil {
 		t.Fatal(e)
 	}
-	write(path, File{dest, alias})
+	write(path, File{Destination: dest, CredentialsFile: alias})
 	if _, _, e = Load(path); e == nil {
 		t.Fatal("symlink secret accepted")
 	}
@@ -75,7 +78,7 @@ func TestPublicationConfigRejectsUnknownFieldsAndUnsafeEndpoints(t *testing.T) {
 	d := Destination{Version: 1, ID: "lab", Scope: "local", Endpoint: "http://127.0.0.1:8333", Bucket: "ac-snapshot-lab", Prefix: "isolated", Region: "us-east-1", AllowLoopbackHTTP: true, Contract: "s3-conditional-sha256-v1"}
 	for _, endpoint := range []string{"http://example.com", "https://user:secret@example.com", "https://example.com/?token=secret"} {
 		d.Endpoint = endpoint
-		raw, _ := json.Marshal(File{d, secret})
+		raw, _ := json.Marshal(File{Destination: d, CredentialsFile: secret})
 		os.WriteFile(path, raw, 0600)
 		if _, _, e := Load(path); e == nil || strings.Contains(e.Error(), "secret") {
 			t.Fatal("unsafe endpoint accepted or leaked", e)
@@ -119,6 +122,60 @@ func TestReadIdentityDoesNotRequireCredentials(t *testing.T) {
 		write()
 		if _, err = ReadIdentity(path); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Fatal("invalid destination accepted or exposed", err)
+		}
+	}
+}
+
+func TestPinnedCAFileIsTrustNotIdentity(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	ca := filepath.Join(dir, "ca.pem")
+	path := filepath.Join(dir, "config")
+	os.WriteFile(secret, []byte(`{"access_key_id":"test","secret_access_key":"secret"}`), 0600)
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600)
+	d := Destination{Version: 1, ID: "independent", Scope: "independent_unqualified", Endpoint: "https://storage.example", Bucket: "ac-snapshot-lab", Prefix: "isolated", Region: "us-east-1", Contract: "s3-conditional-sha256-v1"}
+	write := func(f File) {
+		raw, _ := json.Marshal(f)
+		os.WriteFile(path, raw, 0600)
+	}
+	write(File{Destination: d, CredentialsFile: secret})
+	plain, store, e := Load(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	store.Close()
+	write(File{Destination: d, CredentialsFile: secret, CAFile: ca})
+	pinned, store, e := Load(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	store.Close()
+	if plain != pinned {
+		t.Fatal("pinned CA changed destination identity")
+	}
+	if id, e := ReadIdentity(path); e != nil || id != pinned {
+		t.Fatal("identity read requires or changes with CA", e)
+	}
+	os.Chmod(ca, 0644)
+	if _, _, e = Load(path); e == nil {
+		t.Fatal("unprotected CA bundle accepted")
+	}
+	os.Chmod(ca, 0600)
+	os.WriteFile(ca, []byte("not a certificate"), 0600)
+	if _, _, e = Load(path); e == nil {
+		t.Fatal("invalid CA bundle accepted")
+	}
+	for name, f := range map[string]File{
+		"relative":    {Destination: d, CredentialsFile: secret, CAFile: "ca.pem"},
+		"credentials": {Destination: d, CredentialsFile: secret, CAFile: secret},
+		"service":     {Destination: d, CredentialsFile: secret, CAFile: "/run/credentials/ca.pem"},
+		"plaintext":   {Destination: Destination{Version: 1, ID: "lab", Scope: "local", Endpoint: "http://127.0.0.1:8333", Bucket: "ac-snapshot-lab", Prefix: "isolated", Region: "us-east-1", AllowLoopbackHTTP: true, Contract: "s3-conditional-sha256-v1"}, CredentialsFile: secret, CAFile: ca},
+	} {
+		raw, _ := json.Marshal(f)
+		if _, _, e := ParseFile(raw); e == nil {
+			t.Fatalf("%s CA path accepted", name)
 		}
 	}
 }

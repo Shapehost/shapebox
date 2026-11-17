@@ -1,0 +1,332 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+)
+
+type collectingTestBackend struct {
+	*publicationTestBackend
+	deletes    []string
+	multipart  atomic.Int32
+	deleteHook func(string) error
+}
+
+func (b *collectingTestBackend) Delete(_ context.Context, key string) error {
+	if b.deleteHook != nil {
+		if e := b.deleteHook(key); e != nil {
+			return e
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.objects, key)
+	b.deletes = append(b.deletes, key)
+	return nil
+}
+func (b *collectingTestBackend) AbortStaleMultipartUploads(context.Context, time.Duration) (snapshotstore.MultipartCleanup, error) {
+	b.multipart.Add(1)
+	return snapshotstore.MultipartCleanup{}, nil
+}
+
+func collectionSource(snapshot string, root, data []byte) snapshotexport.SourceSpec {
+	return snapshotexport.SourceSpec{ProjectID: "project", SnapshotID: snapshot, SourceManifestSHA256: strings.Repeat("d", 64), Root: snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}, Data: snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: publicationHash(data)}}
+}
+
+func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
+	backend := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}}
+	engine, _ := snapshotpublication.New(backend)
+	shared := []byte("shared")
+	sa, sb := collectionSource(strings.Repeat("1", 32), shared, []byte("only-a")), collectionSource(strings.Repeat("2", 32), shared, []byte("only-b"))
+	idA, idB := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	pa, e := engine.Publish(context.Background(), sa, idA, bytes.NewReader(shared), bytes.NewReader([]byte("only-a")))
+	if e != nil {
+		t.Fatal(e)
+	}
+	pb, e := engine.Publish(context.Background(), sb, idB, bytes.NewReader(shared), bytes.NewReader([]byte("only-b")))
+	if e != nil {
+		t.Fatal(e)
+	}
+	identity := machines.PublicationBackend{ID: "test-store", ConfigSHA256: strings.Repeat("1", 64), Scope: "local", Enabled: true}
+	plan := snapshotpublication.CollectionPlan{Target: snapshotpublication.ManifestRef{ID: idA, Version: 1, Source: sa, ManifestSHA256: pa.ManifestSHA256}, Protectors: []snapshotpublication.ManifestRef{{ID: idB, Version: 1, Source: sb, ManifestSHA256: pb.ManifestSHA256}}}
+	raw, _ := json.Marshal(plan)
+	collection := machines.PublicationCollection{PublicationID: idA, TombstoneOperationID: strings.Repeat("c", 32), ProjectID: "project", NodeID: commandTestNode, Backend: identity, Plan: plan, PlanSHA256: publicationHash(raw)}
+	if !collection.Valid() {
+		t.Fatal("fixture collection invalid")
+	}
+	var mu sync.Mutex
+	var results []machines.PublicationCollectionResult
+	var assign atomic.Value
+	assign.Store(&collection)
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/publications/cancellation-next":
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+		case "/v1/nodes/publications/next":
+			json.NewEncoder(w).Encode(map[string]any{"command": nil})
+		case "/v1/nodes/publications/collection-next":
+			json.NewEncoder(w).Encode(map[string]any{"collection": assign.Load().(*machines.PublicationCollection)})
+		case "/v1/nodes/publications/collection-complete":
+			var in machines.PublicationCollectionResult
+			if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) {
+				t.Error("invalid collection result")
+				http.Error(w, "bad", 400)
+				return
+			}
+			mu.Lock()
+			results = append(results, in)
+			first := len(results) == 1
+			mu.Unlock()
+			if first {
+				http.Error(w, "committed reply lost", 503)
+				return
+			}
+			now := time.Now().UTC()
+			json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: idA, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": true})
+		default:
+			t.Error("unexpected path", r.URL.Path)
+			http.Error(w, "missing", 404)
+		}
+	}))
+	c := open()
+	defer c.Close()
+	c.mu.Lock()
+	c.cfg.PublicationReconciliation = true
+	c.mu.Unlock()
+	if e = c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) { return backend, func() {}, nil }); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.ReconcilePublications(context.Background()); e == nil {
+		t.Fatal("lost acknowledgement ignored")
+	}
+	if e = c.ReconcilePublications(context.Background()); e != nil {
+		t.Fatal("replay", e)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(results) != 2 || !results[0].Report.ManifestDeleted || !results[1].Report.ManifestAbsentBefore || results[0].Report.RetainedSharedChunks != 1 {
+		t.Fatalf("results %+v", results)
+	}
+	backend.mu.Lock()
+	remaining := len(backend.objects)
+	deletes := append([]string(nil), backend.deletes...)
+	backend.mu.Unlock()
+	// Remaining: shared chunk, B's chunk and B's manifest.
+	if remaining != 3 || len(deletes) != 2 || !strings.HasSuffix(deletes[1], idA+"/manifest-v1.json") {
+		t.Fatalf("remaining=%d deletes=%v", remaining, deletes)
+	}
+	if _, e = engine.Verify(context.Background(), sb, idB); e != nil {
+		t.Fatal("protector damaged", e)
+	}
+	// Idle: the multipart sweep runs at most once per interval.
+	assign.Store((*machines.PublicationCollection)(nil))
+	for i := 0; i < 2; i++ {
+		if e = c.ReconcilePublications(context.Background()); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if backend.multipart.Load() != 1 {
+		t.Fatal("multipart sweep cadence", backend.multipart.Load())
+	}
+}
+
+func TestPublicationCollectionWorkerRejectsForeignBinding(t *testing.T) {
+	backend := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}, deleteHook: func(string) error { t.Error("deleted under foreign binding"); return nil }}
+	source := collectionSource(strings.Repeat("1", 32), []byte("r"), []byte("d"))
+	identity := machines.PublicationBackend{ID: "test-store", ConfigSHA256: strings.Repeat("1", 64), Scope: "local", Enabled: true}
+	plan := snapshotpublication.CollectionPlan{Target: snapshotpublication.ManifestRef{ID: strings.Repeat("a", 32), Version: 1, Source: source, ManifestSHA256: strings.Repeat("e", 64)}}
+	raw, _ := json.Marshal(plan)
+	for name, mutate := range map[string]func(*machines.PublicationCollection){
+		"node":    func(c *machines.PublicationCollection) { c.NodeID = "other-node" },
+		"backend": func(c *machines.PublicationCollection) { c.Backend.ConfigSHA256 = strings.Repeat("2", 64) },
+		"digest":  func(c *machines.PublicationCollection) { c.PlanSHA256 = strings.Repeat("0", 64) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			collection := machines.PublicationCollection{PublicationID: plan.Target.ID, TombstoneOperationID: strings.Repeat("c", 32), ProjectID: "project", NodeID: commandTestNode, Backend: identity, Plan: plan, PlanSHA256: publicationHash(raw)}
+			mutate(&collection)
+			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/nodes/publications/cancellation-next":
+					json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+				case "/v1/nodes/publications/next":
+					json.NewEncoder(w).Encode(map[string]any{"command": nil})
+				case "/v1/nodes/publications/collection-next":
+					json.NewEncoder(w).Encode(map[string]any{"collection": collection})
+				default:
+					t.Error("unexpected path", r.URL.Path)
+					http.Error(w, "missing", 404)
+				}
+			}))
+			c := open()
+			defer c.Close()
+			c.mu.Lock()
+			c.cfg.PublicationReconciliation = true
+			c.mu.Unlock()
+			if e := c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) { return backend, func() {}, nil }); e != nil {
+				t.Fatal(e)
+			}
+			if e := c.ReconcilePublications(context.Background()); e == nil || !strings.Contains(e.Error(), "binding mismatch") {
+				t.Fatal("foreign collection accepted", e)
+			}
+		})
+	}
+}
+
+// listingCollectingBackend also lists, as the S3 adapter does; sweeps need it.
+type listingCollectingBackend struct{ *collectingTestBackend }
+
+func (b listingCollectingBackend) List(_ context.Context, prefix, after string, limit int) ([]string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var keys []string
+	for key := range b.objects {
+		if strings.HasPrefix(key, prefix) && key > after {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) > limit {
+		return keys[:limit], true, nil
+	}
+	return keys, false, nil
+}
+
+func TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity(t *testing.T) {
+	for _, lister := range []bool{true, false} {
+		t.Run(map[bool]string{true: "lister", false: "no-lister"}[lister], func(t *testing.T) {
+			inner := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}}
+			var backend snapshotpublication.Backend = inner
+			if lister {
+				backend = listingCollectingBackend{inner}
+			}
+			engine, _ := snapshotpublication.New(inner)
+			shared := []byte("shared")
+			sb := collectionSource(strings.Repeat("2", 32), shared, []byte("only-b"))
+			idB, idC := strings.Repeat("b", 32), strings.Repeat("c", 32)
+			pb, e := engine.Publish(context.Background(), sb, idB, bytes.NewReader(shared), bytes.NewReader([]byte("only-b")))
+			if e != nil {
+				t.Fatal(e)
+			}
+			// The canceled upload C wrote one unique chunk and the shared one, but
+			// no manifest.
+			partial := []byte("only-c-partial")
+			uniqueKey := "projects/project/chunks/raw/" + publicationHash(partial)
+			inner.mu.Lock()
+			inner.objects[uniqueKey] = partial
+			inner.mu.Unlock()
+			sc := collectionSource(strings.Repeat("3", 32), shared, partial)
+			identity := machines.PublicationBackend{ID: "test-store", ConfigSHA256: strings.Repeat("1", 64), Scope: "local", Enabled: true}
+			plan := snapshotpublication.CollectionPlan{Target: snapshotpublication.ManifestRef{ID: idC, Version: 1, Source: sc}, Protectors: []snapshotpublication.ManifestRef{{ID: idB, Version: 1, Source: sb, ManifestSHA256: pb.ManifestSHA256}}, Sweep: true}
+			raw, _ := json.Marshal(plan)
+			collection := machines.PublicationCollection{PublicationID: idC, TombstoneOperationID: strings.Repeat("d", 32), ProjectID: "project", NodeID: commandTestNode, Backend: identity, Plan: plan, PlanSHA256: publicationHash(raw)}
+			if !collection.Valid() {
+				t.Fatal("fixture collection invalid")
+			}
+			var completed atomic.Int32
+			var reported atomic.Bool
+			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/nodes/publications/cancellation-next":
+					json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+				case "/v1/nodes/publications/next":
+					json.NewEncoder(w).Encode(map[string]any{"command": nil})
+				case "/v1/nodes/publications/collection-next":
+					var in struct {
+						Backend *machines.PublicationBackend `json:"backend"`
+					}
+					d := json.NewDecoder(r.Body)
+					d.DisallowUnknownFields()
+					if d.Decode(&in) != nil || in.Backend == nil || in.Backend.ID != identity.ID || in.Backend.ConfigSHA256 != identity.ConfigSHA256 || in.Backend.Scope != identity.Scope {
+						t.Error("node did not report its destination identity")
+					} else {
+						reported.Store(true)
+					}
+					json.NewEncoder(w).Encode(map[string]any{"collection": collection})
+				case "/v1/nodes/publications/collection-complete":
+					var in machines.PublicationCollectionResult
+					if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) || !in.Report.Sweep || !in.Report.ManifestAbsentBefore || in.Report.DeletedChunks != 1 {
+						t.Errorf("invalid sweep result %+v", in.Report)
+						http.Error(w, "bad", 400)
+						return
+					}
+					completed.Add(1)
+					now := time.Now().UTC()
+					json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: idC, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": false})
+				default:
+					t.Error("unexpected path", r.URL.Path)
+					http.Error(w, "missing", 404)
+				}
+			}))
+			c := open()
+			defer c.Close()
+			c.mu.Lock()
+			c.cfg.PublicationReconciliation = true
+			c.mu.Unlock()
+			if e = c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) { return backend, func() {}, nil }); e != nil {
+				t.Fatal(e)
+			}
+			e = c.ReconcilePublications(context.Background())
+			inner.mu.Lock()
+			_, uniqueLeft := inner.objects[uniqueKey]
+			deletes := append([]string(nil), inner.deletes...)
+			inner.mu.Unlock()
+			if !reported.Load() {
+				t.Fatal("identity not reported")
+			}
+			if !lister {
+				if e == nil || !strings.Contains(e.Error(), "cannot list") || len(deletes) != 0 || !uniqueLeft || completed.Load() != 0 {
+					t.Fatal("sweep without listing", e, deletes)
+				}
+				return
+			}
+			if e != nil || completed.Load() != 1 || uniqueLeft || len(deletes) != 1 || deletes[0] != uniqueKey {
+				t.Fatal("sweep", e, deletes)
+			}
+			if _, e = engine.Verify(context.Background(), sb, idB); e != nil {
+				t.Fatal("protector damaged", e)
+			}
+		})
+	}
+}
+
+// A collector whose host was suspended (or whose VM was paused) resumes with
+// its monotonic context deadline not yet reached. The wall-clock bound must
+// still stop every further deletion, because the control plane may already
+// have reassigned and completed the collection after its lease expired.
+func TestPublicationCollectionRemoverStopsAtWallClockDeadline(t *testing.T) {
+	inner := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{"a": nil, "b": nil}}}
+	start := time.Now()
+	clock := start
+	now := func() time.Time { return clock }
+	bounded := boundedCollectionRemover(listingCollectingBackend{inner}, start.Add(machines.PublicationCollectionRunLimit), now)
+	if _, ok := bounded.(snapshotpublication.Lister); !ok {
+		t.Fatal("bounded remover lost the listing a sweep needs")
+	}
+	if e := bounded.Delete(context.Background(), "a"); e != nil {
+		t.Fatal(e)
+	}
+	clock = start.Add(2 * time.Hour)
+	if e := bounded.Delete(context.Background(), "b"); !errors.Is(e, errCollectionRunExpired) {
+		t.Fatal("deleted after the wall-clock bound", e)
+	}
+	if len(inner.deletes) != 1 || inner.deletes[0] != "a" {
+		t.Fatal("deletes", inner.deletes)
+	}
+	if _, ok := boundedCollectionRemover(inner, start, now).(snapshotpublication.Lister); ok {
+		t.Fatal("bounded remover invented a listing capability")
+	}
+}

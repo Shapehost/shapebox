@@ -106,6 +106,9 @@ func publicationFresh(ctx context.Context, tx *sql.Tx, p SnapshotPublication, ba
 	if p.State != "pending" {
 		return ErrConflict
 	}
+	if e := publicationCollectionIdle(ctx, tx, p.ProjectID); e != nil {
+		return e
+	}
 	var operationState string
 	var operationRevision int64
 	if e := tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR SHARE`, p.OperationID).Scan(&operationState, &operationRevision); e != nil {

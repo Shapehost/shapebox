@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"io"
 	"net"
@@ -27,7 +28,7 @@ func TestDesktopHTTPOriginSessionCSRFAndNodeBoundary(t *testing.T) {
 	defer cancel()
 	f.handler.desktopBroker = desktoprelay.New(ctx)
 	f.handler.desktopContext = ctx
-	f.handler.desktopSlots = make(chan struct{}, 8)
+	f.handler.desktopSlots = streamlimit.New(desktopStreamCapacity, streamlimit.DefaultShares())
 	f.handler.machines = machines.NewStore(f.db)
 	path := "/v1/projects/" + f.project + "/machines/" + strings.Repeat("a", 32) + "/desktops"
 	for _, tc := range []struct {
@@ -138,7 +139,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			broker := desktoprelay.New(ctx)
 			f.handler.desktopBroker = broker
 			f.handler.desktopContext = ctx
-			f.handler.desktopSlots = make(chan struct{}, 8)
+			f.handler.desktopSlots = streamlimit.New(desktopStreamCapacity, streamlimit.DefaultShares())
 			var der []byte
 			if e := f.db.QueryRowContext(f.ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
 				t.Fatal(e)

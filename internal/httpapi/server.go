@@ -22,39 +22,44 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
 
 type Handler struct {
-	oidc                                                         *oidcLogin
-	previewBroker                                                *previewrelay.Broker
-	previewPolicy                                                *previeworigin.Policy
-	previewContext                                               context.Context
-	previewControlSlots                                          chan struct{}
-	previewDataSlots                                             chan struct{}
-	previewManagementSlots                                       chan struct{}
-	fileStreamBroker                                             *filestreamrelay.Broker
-	fileStreamContext                                            context.Context
-	fileStreamSlots, fileStreamDataSlots, fileStreamControlSlots chan struct{}
-	desktopBroker                                                *desktoprelay.Broker
-	desktopContext                                               context.Context
-	desktopSlots                                                 chan struct{}
-	desktopDataSlots                                             chan struct{}
-	desktopControlSlots                                          chan struct{}
-	publicationBackend                                           machines.PublicationBackend
-	terminalBroker                                               *terminalrelay.Broker
-	terminalContext                                              context.Context
-	terminalSlots                                                chan struct{}
-	eventStreams                                                 int
-	eventSessions                                                map[[32]byte]int
-	machines                                                     *machines.Store
-	service                                                      *auth.Service
-	enrollment                                                   *enrollment.Store
-	origin, host, cookie                                         string
-	secure                                                       bool
-	mu                                                           sync.Mutex
-	tokens                                                       float64
-	last                                                         time.Time
+	oidc                                        *oidcLogin
+	previewBroker                               *previewrelay.Broker
+	previewPolicy                               *previeworigin.Policy
+	previewContext                              context.Context
+	previewControlSlots                         chan struct{}
+	previewDataSlots                            chan struct{}
+	previewManagementSlots                      *streamlimit.Pool
+	fileStreamBroker                            *filestreamrelay.Broker
+	fileStreamContext                           context.Context
+	fileStreamSlots                             *streamlimit.Pool
+	fileStreamDataSlots, fileStreamControlSlots chan struct{}
+	desktopBroker                               *desktoprelay.Broker
+	desktopContext                              context.Context
+	desktopSlots                                *streamlimit.Pool
+	desktopDataSlots                            chan struct{}
+	desktopControlSlots                         chan struct{}
+	publicationBackend                          machines.PublicationBackend
+	publicationRetentionGrace                   time.Duration
+	terminalBroker                              *terminalrelay.Broker
+	terminalContext                             context.Context
+	terminalSlots                               *streamlimit.Pool
+	shares                                      streamlimit.Shares
+	eventPool                                   *streamlimit.Pool
+	eventSessions                               map[[32]byte]int
+	revocations                                 *nodeRevocations
+	machines                                    *machines.Store
+	readiness                                   *readinessState
+	service                                     *auth.Service
+	enrollment                                  *enrollment.Store
+	origin, host, cookie                        string
+	secure                                      bool
+	mu                                          sync.Mutex
+	login, redeem                               *throttle
 }
 
 func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (http.Handler, error) {
@@ -72,7 +77,8 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
+	shares := cfg.StreamShares()
+	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -101,6 +107,10 @@ func NewWithMachines(service *auth.Service, cfg config.Config, nodes *enrollment
 	}
 	handler.(*Handler).machines = store
 	handler.(*Handler).publicationBackend = machines.PublicationBackend{ID: cfg.PublicationBackendID, ConfigSHA256: cfg.PublicationBackendSHA256, Scope: cfg.PublicationBackendScope, Enabled: cfg.PublicationBackendID != ""}
+	handler.(*Handler).publicationRetentionGrace = machines.DefaultPublicationRetentionGrace
+	if cfg.PublicationRetentionGraceSeconds != 0 {
+		handler.(*Handler).publicationRetentionGrace = time.Duration(cfg.PublicationRetentionGraceSeconds) * time.Second
+	}
 	return handler, nil
 }
 
@@ -179,6 +189,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/healthz":
 			writeJSON(w, 200, map[string]string{"status": "serving"})
 			return
+		case "/readyz":
+			h.readyz(w, r)
+			return
 		case "/", "/login", "/setup":
 			if h.previewBroker != nil && h.previewPolicy != nil {
 				// Cross-origin bootstrap needs the dashboard Origin, never its path or query.
@@ -216,9 +229,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodPost && (r.URL.Path == "/v1/login" || r.URL.Path == "/v1/bootstrap") {
-		if !h.admitLogin() {
-			w.Header().Set("Retry-After", "1")
-			failure(w, 429, "try_later")
+		if !h.login.admitClient(r) {
+			throttled(w)
 			return
 		}
 		var input struct {
@@ -228,6 +240,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Project  string `json:"project"`
 		}
 		if !decode(w, r, &input) {
+			return
+		}
+		// Charged for every syntactically complete attempt before any account
+		// lookup, so existing and unknown accounts are refused identically.
+		if !h.login.admitAccount(emailThrottleKey(input.Email)) {
+			throttled(w)
 			return
 		}
 		var result auth.LoginResult
@@ -267,7 +285,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
@@ -281,9 +299,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"projects": projects})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/account/password":
-		if !h.admitLogin() {
-			w.Header().Set("Retry-After", "1")
-			failure(w, 429, "try_later")
+		if !h.login.admitClient(r) || !h.login.admitAccount("user:"+principal.User.ID) {
+			throttled(w)
 			return
 		}
 		var input struct {
@@ -327,21 +344,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) admitLogin() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	now := time.Now()
-	h.tokens += now.Sub(h.last).Seconds()
-	h.last = now
-	if h.tokens > 10 {
-		h.tokens = 10
-	}
-	if h.tokens < 1 {
-		return false
-	}
-	h.tokens--
-	return true
-}
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)
 	defer r.Body.Close()

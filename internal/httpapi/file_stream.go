@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"io"
 	"net"
@@ -23,9 +24,10 @@ func EnableFileStreamRelay(handler http.Handler, b *filestreamrelay.Broker, ctx 
 	}
 	h.fileStreamBroker = b
 	h.fileStreamContext = ctx
-	h.fileStreamSlots = make(chan struct{}, 8)
+	h.fileStreamSlots = streamlimit.New(fileStreamCapacity, h.shares)
 	h.fileStreamDataSlots = make(chan struct{}, 16)
 	h.fileStreamControlSlots = make(chan struct{}, 64)
+	h.startNodeRevocations(ctx)
 	go h.fileStreamCleanup(ctx)
 	return nil
 }
@@ -191,7 +193,7 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 	stop := context.AfterFunc(h.fileStreamContext, cancel)
 	defer stop()
 	if node || data {
-		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		if !h.secure || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 || h.refusedNode(r.TLS.PeerCertificates[0]) {
 			failure(w, 401, "node_identity_required")
 			return true
 		}
@@ -302,13 +304,12 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 		failure(w, 403, "file_transfer_denied")
 		return true
 	}
-	select {
-	case h.fileStreamSlots <- struct{}{}:
-		defer func() { <-h.fileStreamSlots }()
-	default:
-		failure(w, 429, "file_stream_capacity")
+	release, scope, ok := h.fileStreamSlots.Acquire(p.User.ID, parts[0])
+	if !ok {
+		poolRefused(w, "file_stream_capacity", scope)
 		return true
 	}
+	defer release()
 	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return true

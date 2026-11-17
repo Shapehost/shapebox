@@ -1,0 +1,109 @@
+# Nodes: enrollment, revocation, certificates, cordon
+
+Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
+[runtime installation](../runtime-installation.md),
+[expired certificate recovery](../node-certificate-recovery.md),
+`internal/enrollment`, `cmd/vmctl/user_onboarding.go`, `cmd/node-agent/main.go`.
+
+Every command below that takes `--origin --ca-file --state-dir` uses an
+authenticated administrator CLI profile (`vmctl user login`). Mutations take a
+stable `--request NAME`. Keep it so you can replay the same request exactly.
+
+## Enrollment
+
+1. Issue a pool-scoped, single-use ticket into a new protected file:
+
+   ```sh
+   vmctl user enrollment-ticket --origin ORIGIN --ca-file CA --state-dir PROFILE \
+     --pool POOL --request NAME --ttl-seconds 600 --output /ABSOLUTE/PRIVATE/node.ticket
+   ```
+
+   TTL is 60–3600 seconds. The raw ticket is written only to the `0600` output.
+   Standard output carries metadata and `reserved_node_id`. A replay of the same
+   request returns metadata only, never the secret. If the first reply was lost,
+   issue a new request. The old ticket stays live until it expires, because
+   **ticket cancellation is not implemented**.
+2. Install the node with the ticket and `expected_node_id = reserved_node_id`
+   ([install](install.md#trust-bootstrap-for-a-node)). The agent generates its
+   own key and CSR. Same-CSR redemption retry returns the same certificate. The
+   issuer assigns the node ID and ignores CSR SANs.
+3. Confirm with `vmctl user nodes …`. A heartbeat is inventory evidence. It is
+   not Ready. Qualification and an approved artifact policy
+   (`vmctl user artifact-policy-register`) are separate gates.
+
+Never copy a node state directory between hosts, and never re-run enrollment
+against an installed identity.
+
+## Revocation
+
+`POST /v1/nodes/{id}/revoke` (administrator, exact Origin and CSRF), or the
+**Revoke** control in the administrator dashboard. The node becomes `Revoked`,
+and later heartbeats and redemptions fail. Expired-certificate recovery refuses
+a revoked node. **There is no `vmctl` subcommand for node revocation and no
+un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
+identity. Revocation does not stop runtimes on the host and does not release
+control-plane reservations. Do the typed workload teardown first
+([uninstall](uninstall.md#order-typed-workload-teardown-first)).
+
+A fenced control-plane restore revokes **every** node
+([backup and restore](backup-restore.md)).
+
+## Certificate rotation (renewal)
+
+Node certificates last one hour. `node-agent run` rotates within 15 minutes of
+expiry and retries with a backoff capped at 30 s. `node-agent rotate --config FILE`
+rotates immediately. The old identity overlaps for at most five minutes and is
+retired on acknowledgement. Node ID, generation, assignments and holds are
+preserved. An agent outside the overlap or expiry window fails closed.
+
+## Expired-certificate recovery
+
+When a node was down past expiry, normal mTLS refuses it, and enrollment is
+**not** a fallback:
+
+1. Stop the node service. As the node UID, run
+   `node-agent certificate-recovery-prepare --config FILE`. It prints the node
+   ID, prior certificate SHA-256 and CSR SHA-256.
+2. Administrator: `vmctl user certificate-recovery-ticket … --node ID --prior-fingerprint SHA --csr-sha256 SHA --request NAME --ttl-seconds 300 --output NEWFILE`
+   (TTL 60–600).
+3. Node UID: `node-agent certificate-recovery-redeem --config FILE --ticket-file FILE`.
+4. Delete the ticket file once you have verified the new identity.
+
+Node identity, sequence, assignments and holds are preserved. Readiness is
+invalidated, so the node needs fresh qualification before new work. Bounded
+installed same-node evidence exists. Fresh lifecycle acceptance is pending.
+
+## Cordon
+
+Set `"maintenance": true` in the node capacity spec:
+
+```sh
+vmctl user node-capacity-set … --node ID --request NAME --spec-stdin < capacity.json
+```
+
+New placements skip the node (`internal/machines/admission.go`). Suspend
+(`internal/machines/checkpoint.go`), checkpoint resume and cold checkpoint
+recovery also refuse a node in maintenance.
+**There is no drain-only mode**, so resume suspended machines *before* you
+cordon ([upgrade](upgrade.md#suspended-ram-checkpoints-restrict-host-changes)).
+`vmctl user node-maintenance-plan --node ID` reports whether the node is
+cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenance-plan)).
+Disks move between nodes only through an explicit snapshot publication and
+restore. RAM checkpoints never move. No live migration exists.
+
+## Control-plane trust inputs
+
+- Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
+  `ca-key.pem`. Only `ca.pem` goes to nodes.
+- Execution signing key: the control plane signs runtime grants with
+  `execution_signing_key_file`. Each node's runtime trust document pins exactly
+  **one** public key. After a *scheduled* replacement, list the replaced public
+  key in the control-plane field `execution_retired_public_keys` (unpadded
+  base64url Ed25519, at most four, distinct from the current key). Those keys
+  only re-verify grants the control plane retained earlier. They never authorize
+  new execution. Never list a key replaced because of suspected compromise: its
+  records then fail closed and need explicit recovery
+  (`internal/machines/execution_key_rotation.go`). The full cut-over, including
+  the helper restart, is only a drill specification
+  ([resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)).
+  No product command rotates the key ([known gaps](known-gaps.md#trust-and-keys)).

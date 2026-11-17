@@ -138,3 +138,10 @@ func (s *Store) ValidateTerminalNode(ctx context.Context, leaf *x509.Certificate
 	}
 	return node, tx.Commit()
 }
+
+// RefusedNodeCertificates returns fingerprints of unexpired node certificates
+// that are permanently refused (see enrollment.RefusedCertificateFingerprints).
+// Relay endpoints use it to refuse such certificates before taking a slot.
+func (s *Store) RefusedNodeCertificates(ctx context.Context) ([][32]byte, bool, error) {
+	return enrollment.RefusedCertificateFingerprints(ctx, s.db)
+}

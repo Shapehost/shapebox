@@ -23,16 +23,19 @@ type SnapshotRecoveryItem struct {
 	Actions            map[string]RecoveryAction `json:"actions"`
 }
 type PublicationRecoveryItem struct {
-	RemoteReleasedAt    *time.Time                `json:"remote_released_at,omitempty"`
-	StagingReleasedAt   *time.Time                `json:"staging_released_at,omitempty"`
-	Publication         SnapshotPublication       `json:"publication"`
-	StorageLabel        string                    `json:"storage_label"`
-	OffHostDurable      bool                      `json:"off_host_durable"`
-	RemoteReservedMiB   int64                     `json:"remote_reserved_mib"`
-	StagingReservedMiB  int64                     `json:"staging_reserved_mib"`
-	SourceReferenceHeld bool                      `json:"source_reference_held"`
-	RestoreReferences   int64                     `json:"restore_references"`
-	Actions             map[string]RecoveryAction `json:"actions"`
+	RemoteReleasedAt    *time.Time          `json:"remote_released_at,omitempty"`
+	StagingReleasedAt   *time.Time          `json:"staging_released_at,omitempty"`
+	Publication         SnapshotPublication `json:"publication"`
+	StorageLabel        string              `json:"storage_label"`
+	OffHostDurable      bool                `json:"off_host_durable"`
+	RemoteReservedMiB   int64               `json:"remote_reserved_mib"`
+	StagingReservedMiB  int64               `json:"staging_reserved_mib"`
+	SourceReferenceHeld bool                `json:"source_reference_held"`
+	RestoreReferences   int64               `json:"restore_references"`
+	// Retention is empty without a live tombstone, else tombstoned, collecting
+	// or collected. It is additive and does not alter existing fields.
+	Retention string                    `json:"retention,omitempty"`
+	Actions   map[string]RecoveryAction `json:"actions"`
 }
 type ImportRecoveryItem struct {
 	ReleasedAt         *time.Time                `json:"released_at,omitempty"`
@@ -136,13 +139,13 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		v := &out.Snapshots[i]
 		v.Actions = snapshotRecoveryActions(*v, backend)
 	}
-	rows, e = tx.QueryContext(ctx, `SELECT p.*,CASE WHEN q.remote_released_at IS NULL THEN q.remote_mib ELSE 0 END,CASE WHEN q.staging_released_at IS NULL THEN q.staging_mib ELSE 0 END,EXISTS(SELECT 1 FROM snapshot_transfer_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),(SELECT count(*) FROM publication_restore_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),q.remote_released_at,q.staging_released_at FROM (SELECT `+publicationColumns+` FROM snapshot_publications WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) p LEFT JOIN snapshot_publication_reservations q ON q.publication_id=p.id AND q.project_id=p.project_id ORDER BY p.created_at,p.id`, project)
+	rows, e = tx.QueryContext(ctx, `SELECT p.*,CASE WHEN q.remote_released_at IS NULL THEN q.remote_mib ELSE 0 END,CASE WHEN q.staging_released_at IS NULL THEN q.staging_mib ELSE 0 END,EXISTS(SELECT 1 FROM snapshot_transfer_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),(SELECT count(*) FROM publication_restore_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),q.remote_released_at,q.staging_released_at,COALESCE((SELECT CASE WHEN t.collected_at IS NOT NULL THEN 'collected' WHEN t.collection_started_at IS NOT NULL THEN 'collecting' ELSE 'tombstoned' END FROM snapshot_publication_tombstones t WHERE t.publication_id=p.id AND t.revoked_at IS NULL),'') FROM (SELECT `+publicationColumns+` FROM snapshot_publications WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) p LEFT JOIN snapshot_publication_reservations q ON q.publication_id=p.id AND q.project_id=p.project_id ORDER BY p.created_at,p.id`, project)
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
 		var item PublicationRecoveryItem
-		v, e := scanPublication(recoveryScan{rows, []any{&item.RemoteReservedMiB, &item.StagingReservedMiB, &item.SourceReferenceHeld, &item.RestoreReferences, &item.RemoteReleasedAt, &item.StagingReleasedAt}})
+		v, e := scanPublication(recoveryScan{rows, []any{&item.RemoteReservedMiB, &item.StagingReservedMiB, &item.SourceReferenceHeld, &item.RestoreReferences, &item.RemoteReleasedAt, &item.StagingReleasedAt, &item.Retention}})
 		if e != nil {
 			rows.Close()
 			return out, e
@@ -166,9 +169,11 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 			v.StorageLabel = "Local storage — not off-host durable"
 		}
 		matching := backend.Enabled && backend.valid() && backend.ID == p.Backend.ID && backend.ConfigSHA256 == p.Backend.ConfigSHA256 && backend.Scope == p.Backend.Scope
-		restore := (p.State == "verified" || p.State == "released") && v.RemoteReservedMiB > 0 && !p.RemoteCleanupRequired && matching && p.PublicationFormat == nil
+		restore := (p.State == "verified" || p.State == "released") && v.RemoteReservedMiB > 0 && !p.RemoteCleanupRequired && matching && p.PublicationFormat == nil && v.Retention == ""
 		reason := "The publication has not completed verification."
-		if p.PublicationFormat != nil {
+		if v.Retention != "" {
+			reason = "A deletion tombstone fences new restores."
+		} else if p.PublicationFormat != nil {
 			reason = "Compressed managed restore is not enabled."
 		} else if p.RemoteCleanupRequired {
 			reason = "Canceled publication objects require cleanup; restoration is unavailable."
@@ -177,7 +182,13 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		} else if v.RemoteReservedMiB == 0 {
 			reason = "The remote reservation has been released."
 		}
-		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled.")}
+		// Delete records a revocable tombstone; remote objects stay charged until
+		// fenced collection. A dispatched-canceled upload's remote debt is
+		// collectable the same way. Admission rechecks every condition.
+		deletable := (p.State == "verified" || p.State == "released" || p.State == "canceled_dispatched") && v.RemoteReservedMiB > 0 && v.Retention == ""
+		deleteReason := "Only a verified or dispatched-canceled publication with a remote reservation and no live tombstone can be deleted."
+		revokeReason := "Only a tombstone whose collection has not started can be revoked."
+		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled."), "delete": recoveryAction(deletable, deleteReason), "delete-revoke": recoveryAction(v.Retention == "tombstoned", revokeReason)}
 	}
 	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
 	if e != nil {

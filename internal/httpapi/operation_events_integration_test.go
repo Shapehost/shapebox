@@ -103,9 +103,7 @@ func waitStreamSlots(t *testing.T, h *Handler, want int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		h.mu.Lock()
-		got := h.eventStreams
-		h.mu.Unlock()
+		got, _, _ := h.eventPool.InUse()
 		if got == want {
 			return
 		}

@@ -33,6 +33,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewgateway"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -56,6 +57,9 @@ func run() error {
 		return errors.New("use --config with a configuration file")
 	}
 	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled, *desktopEnabled, *terminalEnabled); err != nil {
+		return err
+	}
+	if err := telemetry.ConfigureLogging("control-plane", os.Stderr); err != nil {
 		return err
 	}
 	cfg, err := config.Load(*path)
@@ -152,7 +156,10 @@ func run() error {
 		broker = terminalrelay.New(relayCtx)
 		defer broker.Close()
 	}
-	machineStore := machines.NewStoreWithSigner(db, executionSigner)
+	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, cfg.ExecutionRetiredPublicKeys)
+	if err != nil {
+		return errors.New("invalid retired execution verification keys")
+	}
 	var handler http.Handler
 	if nodeStore != nil {
 		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machineStore)
@@ -190,7 +197,7 @@ func run() error {
 		if e = httpapi.EnablePreviewRelay(handler, previewBroker, relayCtx, &policy); e != nil {
 			return e
 		}
-		gateway, e := previewgateway.New(relayCtx, policy, machineStore, previewBroker)
+		gateway, e := previewgateway.New(relayCtx, policy, machineStore, previewBroker, cfg.StreamShares())
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}
@@ -210,6 +217,7 @@ func run() error {
 		}
 		handler = observability.http.Wrap(handler)
 	}
+	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
 		server.TLSConfig.ClientCAs = nodeRoots

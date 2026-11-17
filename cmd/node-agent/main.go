@@ -17,6 +17,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/publicationconfig"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"os"
 	"os/signal"
@@ -31,6 +32,13 @@ func main() {
 	}
 }
 func run(args []string) error {
+	component := "node-agent"
+	if len(args) > 0 && (args[0] == "helper" || args[0] == "helper-recovery") {
+		component = "helper"
+	}
+	if err := telemetry.ConfigureLogging(component, os.Stderr); err != nil {
+		return err
+	}
 	if len(args) > 0 && args[0] == "diagnostics" {
 		return nodeDiagnosticsCommand(args[1:], os.Stdout)
 	}
@@ -101,6 +109,9 @@ func run(args []string) error {
 		return err
 	}
 	defer client.Close()
+	// observability is assigned before any worker starts; helper wrappers read
+	// it at call time and every nodeMetrics method is nil-safe.
+	var observability *nodeMetrics
 	client.SetHelperProbe(func(ctx context.Context, path string) (string, error) {
 		response, err := localhelper.Probe(ctx, path)
 		if err != nil {
@@ -128,16 +139,37 @@ func run(args []string) error {
 	client.SetQualificationFence(localhelper.Fence)
 	client.SetRuntimeLookup(localhelper.RuntimeLookup)
 	client.SetRuntimeHelpers(func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
-		return localhelper.RuntimeStart(ctx, path, localhelper.RuntimeStartRequest{Command: c, Grant: g})
+		s, start, d, e := helperCall(observability, ctx, "runtime_start", commandCorrelation(c), func(ctx context.Context) (hostruntime.PersistentStatus, error) {
+			return localhelper.RuntimeStart(ctx, path, localhelper.RuntimeStartRequest{Command: c, Grant: g})
+		})
+		if e == nil {
+			observability.observeStart(start, d, s)
+		}
+		return s, e
 	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
 	client.SetRuntimeAuthorizedStop(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, stopID string) (hostruntime.PersistentStatus, error) {
-		return localhelper.RuntimeAuthorizedStop(ctx, path, localhelper.RuntimeStopRequest{Command: command, Grant: grant, StopOperationID: stopID})
+		s, _, _, e := helperCall(observability, ctx, "runtime_stop", telemetry.Correlation{Operation: stopID, Machine: command.MachineID, Node: command.NodeID, Generation: command.Generation}, func(ctx context.Context) (hostruntime.PersistentStatus, error) {
+			return localhelper.RuntimeAuthorizedStop(ctx, path, localhelper.RuntimeStopRequest{Command: command, Grant: grant, StopOperationID: stopID})
+		})
+		if e == nil {
+			observability.observeExit(s)
+		}
+		return s, e
 	})
 	client.SetRuntimeDelete(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, deletion string) (hostruntime.DeleteReceipt, error) {
-		return localhelper.RuntimeDelete(ctx, path, localhelper.RuntimeDeleteRequest{Command: command, Grant: grant, DeleteOperationID: deletion})
+		r, _, _, e := helperCall(observability, ctx, "runtime_delete", telemetry.Correlation{Operation: deletion, Machine: command.MachineID, Node: command.NodeID, Generation: command.Generation}, func(ctx context.Context) (hostruntime.DeleteReceipt, error) {
+			return localhelper.RuntimeDelete(ctx, path, localhelper.RuntimeDeleteRequest{Command: command, Grant: grant, DeleteOperationID: deletion})
+		})
+		return r, e
 	})
 	client.SetRuntimeSnapshot(func(ctx context.Context, path string, command hostruntime.SnapshotCommand, grant executiongrant.Grant) (hostruntime.SnapshotResult, error) {
-		return localhelper.RuntimeSnapshot(ctx, path, localhelper.RuntimeSnapshotRequest{Command: command, Grant: grant})
+		r, _, _, e := helperCall(observability, ctx, "snapshot", telemetry.Correlation{Operation: command.OperationID, Machine: command.SourceMachineID}, func(ctx context.Context) (hostruntime.SnapshotResult, error) {
+			return localhelper.RuntimeSnapshot(ctx, path, localhelper.RuntimeSnapshotRequest{Command: command, Grant: grant})
+		})
+		if e == nil && command.Action == "create" && r.Manifest != nil {
+			observability.observeArtifact("snapshot", r.OperationID, r.Manifest.Root.Bytes+r.Manifest.Data.Bytes)
+		}
+		return r, e
 	})
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
@@ -147,7 +179,10 @@ func run(args []string) error {
 		ResumeDisposalPrepare: localhelper.PrepareCheckpointResumeDisposal, ResumeDisposalExecute: localhelper.DisposeCheckpointResume, ResumeDisposalLookup: localhelper.LookupCheckpointResumeDisposal,
 		ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement,
 		Collect: func(ctx context.Context, path string, c hostruntime.CheckpointCollectCommand, g executiongrant.Grant) (hostruntime.CheckpointCollectResult, error) {
-			return localhelper.RuntimeCheckpointCollect(ctx, path, localhelper.RuntimeCheckpointCollectRequest{Command: c, Grant: g})
+			r, _, _, e := helperCall(observability, ctx, "checkpoint_collect", telemetry.Correlation{Operation: c.OperationID, Machine: c.MachineID}, func(ctx context.Context) (hostruntime.CheckpointCollectResult, error) {
+				return localhelper.RuntimeCheckpointCollect(ctx, path, localhelper.RuntimeCheckpointCollectRequest{Command: c, Grant: g})
+			})
+			return r, e
 		}, CollectLookup: localhelper.RuntimeCheckpointCollectLookup,
 		ColdContainedRecovery: localhelper.RecoverCheckpointColdContained, ColdContainedRecoveryLookup: localhelper.LookupCheckpointColdContainedRecovery,
 		ColdLaunchRecovery: localhelper.RecoverCheckpointColdLaunch, ColdLaunchRecoveryLookup: localhelper.LookupCheckpointColdLaunchRecovery,
@@ -155,17 +190,33 @@ func run(args []string) error {
 		Cold: localhelper.ColdRecoverCheckpoint, ColdLookup: localhelper.LookupCheckpointColdRecovery,
 		Abort: localhelper.RuntimeCheckpointAbort, AbortLookup: localhelper.RuntimeCheckpointAbortLookup,
 		Cleanup: func(ctx context.Context, path string, c hostruntime.CheckpointCleanupCommand, g executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error) {
-			return localhelper.RuntimeCheckpointCleanup(ctx, path, localhelper.RuntimeCheckpointCleanupRequest{Command: c, Grant: g})
+			r, _, _, e := helperCall(observability, ctx, "checkpoint_cleanup", telemetry.Correlation{Operation: c.OperationID, Machine: c.MachineID}, func(ctx context.Context) (hostruntime.CheckpointCleanupResult, error) {
+				return localhelper.RuntimeCheckpointCleanup(ctx, path, localhelper.RuntimeCheckpointCleanupRequest{Command: c, Grant: g})
+			})
+			return r, e
 		},
 		CleanupLookup: localhelper.RuntimeCheckpointCleanupLookup,
 		Discover: func(ctx context.Context, path string, c hostruntime.CheckpointDiscovery, g executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error) {
 			return localhelper.RuntimeCheckpointDiscover(ctx, path, localhelper.RuntimeCheckpointDiscoveryRequest{Command: c, Grant: g})
 		},
 		Suspend: func(ctx context.Context, path string, c hostruntime.SuspendCommand, g executiongrant.Grant) (hostruntime.SuspendResult, error) {
-			return localhelper.RuntimeCheckpointSuspend(ctx, path, localhelper.RuntimeCheckpointSuspendRequest{Command: c, Grant: g})
+			r, _, _, e := helperCall(observability, ctx, "checkpoint_suspend", telemetry.Correlation{Operation: c.Source.SuspendOperationID, Machine: c.Source.MachineID, Node: c.Source.NodeID, Generation: c.Source.Generation}, func(ctx context.Context) (hostruntime.SuspendResult, error) {
+				return localhelper.RuntimeCheckpointSuspend(ctx, path, localhelper.RuntimeCheckpointSuspendRequest{Command: c, Grant: g})
+			})
+			if e == nil {
+				a := r.Manifest.Artifacts
+				observability.observeArtifact("checkpoint", c.CheckpointID, a.Root.Bytes+a.Data.Bytes+a.Memory.Bytes+a.State.Bytes)
+			}
+			return r, e
 		},
 		Resume: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.ResumeResult, error) {
-			return localhelper.RuntimeCheckpointResume(ctx, path, localhelper.RuntimeCheckpointResumeRequest{Command: c, Grant: g})
+			r, start, d, e := helperCall(observability, ctx, "checkpoint_resume", commandCorrelation(c), func(ctx context.Context) (hostruntime.ResumeResult, error) {
+				return localhelper.RuntimeCheckpointResume(ctx, path, localhelper.RuntimeCheckpointResumeRequest{Command: c, Grant: g})
+			})
+			if e == nil {
+				observability.observeResume(start, d, r)
+			}
+			return r, e
 		},
 		SuspendLookup: localhelper.RuntimeCheckpointSuspendLookup, ResumeLookup: localhelper.RuntimeCheckpointResumeLookup,
 	})
@@ -190,14 +241,20 @@ func run(args []string) error {
 		}
 		if e = client.SetPublicationRuntime(nodeclient.PublicationRuntime{
 			Begin: func(ctx context.Context, path string, c hostruntime.ExportCommand, g executiongrant.Grant) (hostruntime.ExportStatus, error) {
-				return localhelper.RuntimeSnapshotExportBegin(ctx, path, localhelper.RuntimeSnapshotExportRequest{Command: c, Grant: g})
+				r, _, _, e := helperCall(observability, ctx, "publication_export_begin", telemetry.Correlation{Operation: c.OperationID, Node: c.NodeID}, func(ctx context.Context) (hostruntime.ExportStatus, error) {
+					return localhelper.RuntimeSnapshotExportBegin(ctx, path, localhelper.RuntimeSnapshotExportRequest{Command: c, Grant: g})
+				})
+				return r, e
 			},
 			Lookup: localhelper.RuntimeSnapshotExportLookup,
 			Reader: func(ctx context.Context, path string, c hostruntime.ExportCommand, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error) {
 				return localhelper.NewSnapshotExportReader(ctx, path, c, role, refresh)
 			},
 			Release: func(ctx context.Context, path string, c hostruntime.ExportCommand, d hostruntime.ExportDecision, g executiongrant.Grant) (hostruntime.ExportStatus, error) {
-				return localhelper.RuntimeSnapshotExportRelease(ctx, path, localhelper.RuntimeSnapshotExportReleaseRequest{Command: c, Decision: d, Grant: g})
+				r, _, _, e := helperCall(observability, ctx, "publication_export_release", telemetry.Correlation{Operation: c.OperationID, Node: c.NodeID}, func(ctx context.Context) (hostruntime.ExportStatus, error) {
+					return localhelper.RuntimeSnapshotExportRelease(ctx, path, localhelper.RuntimeSnapshotExportReleaseRequest{Command: c, Decision: d, Grant: g})
+				})
+				return r, e
 			},
 		}); e != nil {
 			return e
@@ -211,14 +268,20 @@ func run(args []string) error {
 			},
 			AbortLookup: localhelper.RuntimePublicationRestoreAbortLookup,
 			Begin: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
-				return localhelper.RuntimePublicationRestoreBegin(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
+				r, _, _, e := helperCall(observability, ctx, "publication_restore_begin", commandCorrelation(c), func(ctx context.Context) (hostruntime.PublicationImportStatus, error) {
+					return localhelper.RuntimePublicationRestoreBegin(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
+				})
+				return r, e
 			},
 			Lookup: localhelper.RuntimePublicationRestoreLookup,
 			Writer: func(ctx context.Context, path string, c machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
 				return localhelper.NewPublicationRestoreWriter(ctx, path, c, role, refresh)
 			},
 			Seal: func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
-				return localhelper.RuntimePublicationRestoreSeal(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
+				r, _, _, e := helperCall(observability, ctx, "publication_restore_seal", commandCorrelation(c), func(ctx context.Context) (hostruntime.PublicationImportStatus, error) {
+					return localhelper.RuntimePublicationRestoreSeal(ctx, path, localhelper.RuntimePublicationRestoreRequest{Command: c, Grant: g})
+				})
+				return r, e
 			},
 		}); e != nil {
 			return e
@@ -230,10 +293,16 @@ func run(args []string) error {
 	})
 
 	client.SetRuntimeExec(func(ctx context.Context, path string, command guestexec.Command, grant executiongrant.Grant) (guestexec.Result, error) {
-		return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
+		r, _, _, e := helperCall(observability, ctx, "exec", telemetry.Correlation{Operation: command.StartOperationID, Machine: command.MachineID, Node: command.NodeID, Generation: command.MachineGeneration}, func(ctx context.Context) (guestexec.Result, error) {
+			return localhelper.RuntimeExec(ctx, path, localhelper.RuntimeExecRequest{Command: command, Grant: grant})
+		})
+		return r, e
 	})
 	client.SetRuntimeFile(func(ctx context.Context, path string, command guestfile.Command, grant executiongrant.Grant) (guestfile.Result, error) {
-		return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
+		r, _, _, e := helperCall(observability, ctx, "file", telemetry.Correlation{Operation: command.StartOperationID, Machine: command.MachineID, Node: command.NodeID}, func(ctx context.Context) (guestfile.Result, error) {
+			return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
+		})
+		return r, e
 	})
 	client.SetFileStreamHelpers(nodeclient.FileStreamHelpers{WarmCleanup: localhelper.FileStreamWarmCleanup, Discover: localhelper.FileStreamDiscover, Control: localhelper.FileStreamControl, Open: localhelper.FileStreamOpen, Renew: localhelper.FileStreamRenew})
 	client.SetPreviewHelpers(nodeclient.PreviewHelpers{Discover: localhelper.PreviewDiscover, Open: localhelper.PreviewOpen, Renew: localhelper.PreviewRenew})
@@ -246,14 +315,19 @@ func run(args []string) error {
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var observability *nodeMetrics
 	if args[0] == "run" && cfg.MetricsListen != "" {
 		var stopMetrics func()
 		var e error
-		if observability, stopMetrics, e = startNodeMetrics(cfg.MetricsListen); e != nil {
+		volumes := map[string]string{"state": cfg.StateDirectory}
+		for name, path := range cfg.MetricsFilesystems {
+			volumes[name] = path
+		}
+		if observability, stopMetrics, e = startNodeMetrics(cfg.MetricsListen, volumes); e != nil {
 			return e
 		}
 		defer stopMetrics()
+		nodeclient.SetRelayObserver(observability.relay)
+		defer nodeclient.SetRelayObserver(nil)
 	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)

@@ -26,6 +26,7 @@ var OperationTypes = []string{
 	"machine.checkpoint.ordinary-resume-cleanup", "machine.checkpoint.ordinary-resume-dispose", "machine.checkpoint.ordinary-resume-recovery",
 	"machine.checkpoint.ordinary-resume-recovery-repair", "machine.checkpoint.resume-dispose", "machine.checkpoint.resume-retire",
 	"snapshot.create", "snapshot.delete", "snapshot.publish", "snapshot.publish.cancel",
+	"snapshot.publication.delete", "snapshot.publication.delete.revoke", "snapshot.publication.collection.reassign",
 }
 
 // OperationStatuses mirrors the operations.status CHECK constraint.
@@ -95,6 +96,224 @@ type ObservabilityCounts struct {
 	ReservedMachines           int64     `json:"reserved_machines"`
 	OutboxPending              int64     `json:"outbox_pending"`
 	OutboxOldestPendingSeconds float64   `json:"outbox_oldest_pending_seconds"`
+	// Machines counts machines by bounded observed state.
+	Machines []StateCount `json:"machines"`
+	// Checkpoints counts managed checkpoints by bounded state.
+	Checkpoints []StateCount `json:"checkpoints"`
+	// Snapshots counts disk snapshots by bounded state.
+	Snapshots []StateCount `json:"snapshots"`
+	// Holds counts unreleased storage/compute holds by kind (leak detection).
+	Holds []HoldCount `json:"holds"`
+	// Sessions counts unexpired, unrevoked interactive sessions by kind.
+	Sessions []StateCount `json:"sessions"`
+}
+
+// StateCount is a count of objects in one bounded state or kind.
+type StateCount struct {
+	State string `json:"state"`
+	Count int64  `json:"count"`
+}
+
+// HoldCount is a count of unreleased holds of one kind and their disk size.
+type HoldCount struct {
+	Kind    string `json:"kind"`
+	Count   int64  `json:"count"`
+	DiskMiB int64  `json:"disk_mib"`
+}
+
+// MachineStates mirrors machines_observed_state_check.
+var MachineStates = []string{"pending", "running", "stopped", "deleted", "suspended", "resuming", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "reboot_fenced", "reboot_retired"}
+
+// CheckpointStates mirrors the machine_checkpoints.state CHECK constraint.
+var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning"}
+
+// SnapshotStates mirrors the disk_snapshots.state CHECK constraint.
+var SnapshotStates = []string{"capturing", "ready", "deleting", "deleted"}
+
+// HoldKinds is the closed set of hold kinds; it follows admission accounting
+// (usageWhere) table by table.
+var HoldKinds = []string{"machine", "snapshot", "publication_staging", "restore_staging", "checkpoint", "cold_source", "resume_copy"}
+
+// SessionKinds is the closed set of interactive session kinds counted.
+var SessionKinds = []string{"desktop", "preview", "file_transfer"}
+
+var holdQueries = []struct{ kind, query string }{
+	{"machine", `SELECT count(*),COALESCE(sum(disk_mib) FILTER (WHERE disk_released_at IS NULL),0) FROM machine_reservations WHERE released_at IS NULL`},
+	{"snapshot", `SELECT count(*),COALESCE(sum(disk_mib),0) FROM snapshot_reservations WHERE released_at IS NULL`},
+	{"publication_staging", `SELECT count(*),COALESCE(sum(staging_mib),0) FROM snapshot_publication_reservations WHERE staging_released_at IS NULL`},
+	{"restore_staging", `SELECT count(*),COALESCE(sum(staging_mib),0) FROM publication_restore_references WHERE released_at IS NULL`},
+	{"checkpoint", `SELECT count(*),COALESCE(sum(disk_mib),0) FROM machine_checkpoint_reservations WHERE released_at IS NULL`},
+	{"cold_source", `SELECT count(*),COALESCE(sum(source_disk_mib),0) FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL`},
+	{"resume_copy", `SELECT count(*),COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id)`},
+}
+
+func countStates(ctx context.Context, tx *sql.Tx, query string, allowed []string) ([]StateCount, error) {
+	rows, e := tx.QueryContext(ctx, query)
+	if e != nil {
+		return nil, e
+	}
+	counts := map[string]int64{}
+	for rows.Next() {
+		var state string
+		var n int64
+		if e = rows.Scan(&state, &n); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		counts[boundedEnum(state, allowed)] += n
+	}
+	if e = rows.Close(); e != nil {
+		return nil, e
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	out := make([]StateCount, 0, len(allowed)+1)
+	for _, st := range allowed {
+		out = append(out, StateCount{State: st, Count: counts[st]})
+	}
+	if n, ok := counts["other"]; ok {
+		out = append(out, StateCount{State: "other", Count: n})
+	}
+	return out, nil
+}
+
+// OperationClasses is the closed, coarse set of operation classes used for
+// per-step latency labels (the full OperationTypes set would multiply the
+// histogram series count beyond the registry budget).
+var OperationClasses = []string{"create", "start", "stop", "delete", "suspend", "resume", "restore", "checkpoint_transition", "checkpoint_maintenance", "snapshot_create", "snapshot_delete", "publication", "admin", "other"}
+
+// OperationClass maps a stored action to a bounded class.
+func OperationClass(action string) string {
+	switch {
+	case action == "machine.create":
+		return "create"
+	case action == "machine.start":
+		return "start"
+	case action == "machine.stop":
+		return "stop"
+	case action == "machine.delete":
+		return "delete"
+	case action == "machine.suspend":
+		return "suspend"
+	case action == "machine.resume":
+		return "resume"
+	case action == "machine.restore" || strings.HasPrefix(action, "machine.restore."):
+		return "restore"
+	case strings.HasPrefix(action, "machine.checkpoint-transition"):
+		return "checkpoint_transition"
+	case strings.HasPrefix(action, "machine.checkpoint."):
+		return "checkpoint_maintenance"
+	case action == "snapshot.create":
+		return "snapshot_create"
+	case action == "snapshot.delete":
+		return "snapshot_delete"
+	case strings.HasPrefix(action, "snapshot.publish"), strings.HasPrefix(action, "snapshot.publication."):
+		return "publication"
+	case strings.HasPrefix(action, "admin."):
+		return "admin"
+	}
+	return "other"
+}
+
+// Operation steps derived from operation_transitions. "queue" is pending →
+// running, "progress" is running → running (a further observation), "execute"
+// is running → terminal, "direct" is pending → terminal and "total" is
+// admission → terminal.
+var OperationSteps = []string{"queue", "progress", "execute", "direct", "total"}
+
+// OperationStepOutcomes are the transition target statuses.
+var OperationStepOutcomes = []string{"running", "succeeded", "failed", "canceled"}
+
+// StepSample is one tenant-free operation step duration.
+type StepSample struct {
+	Class   string
+	Step    string
+	Outcome string
+	Seconds float64
+}
+
+// StepCursor orders operation_transitions rows already observed. It is
+// process-local state and is never exported.
+type StepCursor struct {
+	At        time.Time
+	Operation string
+	Key       string
+}
+
+// StepSettle delays observation of new transitions so rows committed slightly
+// out of created_at order are not skipped. A transaction open longer than
+// this can still be missed; step histograms are approximate by design.
+const StepSettle = 10 * time.Second
+
+// OperationStepSamples returns step durations for transitions created after
+// cursor (at most limit, 1..4096) and the advanced cursor. A zero cursor is
+// initialised to the current settled time without returning samples, so a
+// restart never replays history into histograms. It runs in its own
+// read-only transaction; driver errors must not be surfaced verbatim.
+func (s *Store) OperationStepSamples(ctx context.Context, cursor StepCursor, limit int) ([]StepSample, StepCursor, error) {
+	if limit < 1 || limit > 4096 {
+		return nil, cursor, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if e != nil {
+		return nil, cursor, e
+	}
+	defer tx.Rollback()
+	if cursor.At.IsZero() {
+		var at time.Time
+		if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()-make_interval(secs=>$1)`, StepSettle.Seconds()).Scan(&at); e != nil {
+			return nil, cursor, e
+		}
+		return nil, StepCursor{At: at}, tx.Commit()
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT t.created_at,t.operation_id,t.transition_key,o.action,t.target_status,COALESCE(p.target_status,'pending'),
+ EXTRACT(EPOCH FROM t.created_at-COALESCE(p.created_at,o.created_at))::float8,EXTRACT(EPOCH FROM t.created_at-o.created_at)::float8
+ FROM operation_transitions t JOIN operations o ON o.id=t.operation_id
+ LEFT JOIN operation_transitions p ON p.operation_id=t.operation_id AND p.resulting_revision=t.expected_revision
+ WHERE (t.created_at,t.operation_id,t.transition_key)>($1,$2,$3) AND t.created_at<=clock_timestamp()-make_interval(secs=>$4)
+ ORDER BY t.created_at,t.operation_id,t.transition_key LIMIT $5`, cursor.At, cursor.Operation, cursor.Key, StepSettle.Seconds(), limit)
+	if e != nil {
+		return nil, cursor, e
+	}
+	defer rows.Close()
+	var out []StepSample
+	next := cursor
+	for rows.Next() {
+		var action, target, from string
+		var step, total float64
+		if e = rows.Scan(&next.At, &next.Operation, &next.Key, &action, &target, &from, &step, &total); e != nil {
+			return nil, cursor, e
+		}
+		class := OperationClass(action)
+		outcome := boundedEnum(target, OperationStepOutcomes)
+		if outcome == "other" {
+			continue
+		}
+		terminal := outcome != "running"
+		name := "progress"
+		switch {
+		case from == "pending" && !terminal:
+			name = "queue"
+		case from == "pending" && terminal:
+			name = "direct"
+		case terminal:
+			name = "execute"
+		}
+		if step >= 0 {
+			out = append(out, StepSample{Class: class, Step: name, Outcome: outcome, Seconds: step})
+		}
+		if terminal && total >= 0 {
+			out = append(out, StepSample{Class: class, Step: "total", Outcome: outcome, Seconds: total})
+		}
+	}
+	if e = rows.Err(); e != nil {
+		return nil, cursor, e
+	}
+	if e = rows.Close(); e != nil {
+		return nil, cursor, e
+	}
+	return out, next, tx.Commit()
 }
 
 // ObservabilitySnapshot reads aggregate counts in one read-only repeatable-read
@@ -172,6 +391,27 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 	out.Reserved = Resources{VCPUs: reserved.VCPUs, MemoryMiB: reserved.MemoryMiB, DiskMiB: reserved.DiskMiB}
 	out.ReservedMachines = reserved.Machines
 	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(created_at)),0)::float8 FROM outbox_events WHERE delivered_at IS NULL`).Scan(&out.OutboxPending, &out.OutboxOldestPendingSeconds); e != nil {
+		return out, e
+	}
+	if out.Machines, e = countStates(ctx, tx, `SELECT observed_state,count(*) FROM machines GROUP BY observed_state LIMIT 64`, MachineStates); e != nil {
+		return out, e
+	}
+	if out.Checkpoints, e = countStates(ctx, tx, `SELECT state,count(*) FROM machine_checkpoints GROUP BY state LIMIT 64`, CheckpointStates); e != nil {
+		return out, e
+	}
+	if out.Snapshots, e = countStates(ctx, tx, `SELECT state,count(*) FROM disk_snapshots GROUP BY state LIMIT 64`, SnapshotStates); e != nil {
+		return out, e
+	}
+	for _, h := range holdQueries {
+		c := HoldCount{Kind: h.kind}
+		if e = tx.QueryRowContext(ctx, h.query).Scan(&c.Count, &c.DiskMiB); e != nil {
+			return out, e
+		}
+		out.Holds = append(out.Holds, c)
+	}
+	if out.Sessions, e = countStates(ctx, tx, `SELECT 'desktop',count(*) FROM desktop_sessions WHERE revoked_at IS NULL AND expires_at>clock_timestamp()
+ UNION ALL SELECT 'preview',count(*) FROM preview_routes WHERE revoked_at IS NULL AND expires_at>clock_timestamp()
+ UNION ALL SELECT 'file_transfer',count(*) FROM file_transfers WHERE attachment_expires_at>clock_timestamp()`, SessionKinds); e != nil {
 		return out, e
 	}
 	return out, tx.Commit()
