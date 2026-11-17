@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "scope": "recovered_guest_result_without_external_acceptance",
+  "run_id": "7d0b22c60caafaeaa90b10bfe13e5778",
+  "report_id": "service-split-91b86a2bd8c4",
+  "runtime_source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "controller_source_commit": "b370b024de60a74a3e1349b437193566f75a1862",
+  "guest": {
+    "passed": true,
+    "cleanup_verified": true,
+    "cycles": 2,
+    "report_sha256": "14d02e71ead5c6a9e109ca19231b0a0c25966655359fd68b98643485a477c8eb",
+    "gate_sha256": "e21d64718f0361670a382de12054c676b75c575eecac382ecd27d2b2b953d239",
+    "retained_launcher_pid": 13679,
+    "retained_launcher_exitcode": 0
+  },
+  "external": {
+    "acceptance_present": false,
+    "failure_present": false,
+    "final_clock_present": false,
+    "original_result_missing": true,
+    "retained_clock_windows": 14,
+    "last_clock_completed_utc": "2026-11-16T11:10:23.103326+00:00",
+    "held_start_utc": "2026-11-16T11:14:50.468863Z",
+    "held_end_utc": "2026-11-16T11:14:52.548448Z",
+    "recovery_diagnostic": "Clock windows do not bracket the held gate",
+    "accepted": false,
+    "cause_established": false
+  },
+  "fresh_lab_observation": {
+    "qga_pid": 29342,
+    "exitcode": 0,
+    "vm_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+    "boot_id": "123d124c-5f90-4a2d-929c-c228b9716ad2",
+    "no_firecracker_or_jailer_in_process_scan": true,
+    "node_and_helper_inactive_mainpid_zero": true,
+    "full_typed_cleanup_collector_performed": false
+  },
+  "parent_comparison": {
+    "baseline": "parent-before.json",
+    "current": "parent-resume-20261117.json",
+    "containers_equal": true,
+    "running_services_equal": true,
+    "normalized_firewall_equal": true,
+    "original_vm_uuid_equal": true,
+    "fresh_vm_uuid_equal": true,
+    "full_application_health_not_asserted": true
+  }
+}
