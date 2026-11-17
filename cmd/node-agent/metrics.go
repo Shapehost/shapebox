@@ -1,0 +1,160 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/ccycv/agents-cloud/internal/nodeclient"
+)
+
+// Worker kinds are a closed enumeration; no machine, operation or node
+// identifier is ever a label value.
+var nodeWorkerKinds = []string{
+	"publication", "publication_restore", "snapshot", "checkpoint", "resume_disposal", "exec", "file",
+	"file_stream_relay", "preview_relay", "desktop_relay", "terminal_relay", "lifecycle_reconcile", "runtime_reconcile",
+}
+
+var heartbeatResults = []string{"success", "degraded", "failure"}
+
+const nodeSeriesCap = 256
+
+type nodeMetrics struct {
+	registry         *metrics.Registry
+	heartbeats       *metrics.CounterVec
+	heartbeatLatency *metrics.Histogram
+	workerErrors     *metrics.CounterVec
+	inbox            *metrics.GaugeVec
+	notAfter         atomic.Int64 // unix seconds; 0 when unknown
+	now              func() time.Time
+}
+
+func newNodeMetrics() (*nodeMetrics, error) {
+	r := metrics.NewRegistry(nodeSeriesCap)
+	m := &nodeMetrics{registry: r, now: time.Now}
+	var err error
+	if err = metrics.RegisterBuildInfo(r, "agents_cloud", "node-agent"); err != nil {
+		return nil, err
+	}
+	if m.heartbeats, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_heartbeats_total", Help: "Heartbeat attempts by result (degraded: accepted while qualification is unavailable).", Labels: []string{"result"}, MaxSeries: len(heartbeatResults)}); err != nil {
+		return nil, err
+	}
+	for _, result := range heartbeatResults {
+		m.heartbeats.With(result).Add(0)
+	}
+	latency, err := r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_heartbeat_duration_seconds", Help: "Heartbeat round-trip latency, including failures."}, metrics.LatencyBuckets)
+	if err != nil {
+		return nil, err
+	}
+	m.heartbeatLatency = latency.With()
+	if m.workerErrors, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_worker_errors_total", Help: "Incomplete worker or reconciliation iterations by worker kind.", Labels: []string{"worker"}, MaxSeries: len(nodeWorkerKinds)}); err != nil {
+		return nil, err
+	}
+	for _, kind := range nodeWorkerKinds {
+		m.workerErrors.With(kind).Add(0)
+	}
+	if m.inbox, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_command_inbox_records", Help: "Durable command-inbox records by kind.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+		return nil, err
+	}
+	if err = r.NewGaugeFunc("agents_cloud_node_certificate_expiry_seconds", "Seconds until the node certificate expires; negative when expired, NaN before the first read.", func() float64 {
+		n := m.notAfter.Load()
+		if n == 0 {
+			return math.NaN()
+		}
+		return float64(n) - float64(m.now().UnixNano())/1e9
+	}); err != nil {
+		return nil, err
+	}
+	if err = r.NewGaugeFunc("agents_cloud_node_certificate_not_after_timestamp_seconds", "Unix time at which the node certificate expires; 0 before the first read.", func() float64 { return float64(m.notAfter.Load()) }); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// heartbeat records one attempt. Shutdown cancellation is not a failure.
+func (m *nodeMetrics) heartbeat(ctx context.Context, start time.Time, err error) {
+	if m == nil || (err != nil && ctx.Err() != nil) {
+		return
+	}
+	result := "failure"
+	switch {
+	case err == nil:
+		result = "success"
+	case nodeclient.HeartbeatAccepted(err):
+		result = "degraded"
+	}
+	m.heartbeats.With(result).Inc()
+	m.heartbeatLatency.Observe(time.Since(start).Seconds())
+}
+
+func (m *nodeMetrics) workerError(kind string) {
+	if m != nil {
+		m.workerErrors.With(kind).Inc()
+	}
+}
+
+// onWorkerError wraps a worker's existing diagnostic callback.
+func (m *nodeMetrics) onWorkerError(kind string, report func()) func() {
+	if m == nil {
+		return report
+	}
+	return func() {
+		m.workerError(kind)
+		report()
+	}
+}
+
+type nodeObservationSource interface {
+	CertificateNotAfter() (time.Time, error)
+	CommandInboxRecords() (int, int, error)
+}
+
+// observe refreshes local values between loop iterations; failures keep the
+// previous values rather than exporting misleading zeros.
+func (m *nodeMetrics) observe(source nodeObservationSource) {
+	if m == nil {
+		return
+	}
+	if notAfter, err := source.CertificateNotAfter(); err == nil {
+		m.notAfter.Store(notAfter.Unix())
+	}
+	if commands, receipts, err := source.CommandInboxRecords(); err == nil {
+		m.inbox.Replace([]metrics.Sample{{Labels: []string{"command"}, Value: float64(commands)}, {Labels: []string{"receipt"}, Value: float64(receipts)}})
+	}
+}
+
+// startNodeMetrics opens the loopback listener before any worker starts. The
+// listener is non-critical: if it stops later, node work continues.
+func startNodeMetrics(addr string) (*nodeMetrics, func(), error) {
+	m, err := newNodeMetrics()
+	if err != nil {
+		return nil, nil, errors.New("metrics initialization failed")
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, errors.New("metrics listener initialization failed")
+	}
+	server := metrics.NewServer(m.registry)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if e := server.Serve(listener); e != nil && !errors.Is(e, http.ErrServerClosed) {
+			fmt.Fprintln(os.Stderr, "Metrics listener stopped; node work continues")
+		}
+	}()
+	return m, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if server.Shutdown(ctx) != nil {
+			server.Close()
+		}
+		<-done
+	}, nil
+}

@@ -58,7 +58,10 @@ schema does not make concurrent installations safe.
    preceding held checkpoint/source lineage, failed copy and machine holds.
    The peer has a protected normal stopped receipt; use exact ordinary stop
    reconciliation and typed deletion after fresh resource verification, not
-   owner-loss recovery. No stop/reconciliation/delete action is credited yet.
+   owner-loss recovery. As of 16:00 UTC, recovery, disposal, source cleanup and
+   peer stop/deletion are receipt-verified, CP holds are zero and the restricted
+   CP is stopped ([report](../reports/retained-d03-peer-cleanup-2026-11-17.md)).
+   Reviewed typed installation teardown and witness retirement remain open.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
