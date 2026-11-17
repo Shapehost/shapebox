@@ -4,9 +4,11 @@ package serviceinstall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +86,20 @@ func TestRootBindTargetCannotHideForeignFiles(t *testing.T) {
 	os.WriteFile(filepath.Join(target, "foreign"), nil, 0600)
 	if e = verifyRootMountTarget(r, target); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal("accepted nonempty host bind target", e)
+	}
+}
+
+func TestTicketRecordOmitsDigest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ticket")
+	if e := os.WriteFile(path, []byte("sensitive-ticket"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	r, e := recordPath(path, 0600, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, _ := json.Marshal(r)
+	if r.SHA256 != "" || strings.Contains(string(b), "sensitive-ticket") {
+		t.Fatal("ticket recorded beyond inode metadata")
 	}
 }
