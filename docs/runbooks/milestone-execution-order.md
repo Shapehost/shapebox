@@ -63,8 +63,13 @@ schema does not make concurrent installations safe.
    CP is stopped ([report](../reports/retained-d03-peer-cleanup-2026-11-17.md)).
    Reviewed typed installation teardown and witness retirement remain open.
    The first teardown run at 16:52 UTC [refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
-   on three fixture symlinks in the managed run, so nothing was applied. Step 1
-   stays open until a reviewed tool fix runs and its result is independently observed.
+   on three fixture symlinks in the managed run, so nothing was applied. PR #337
+   fixed that. The second attempt at 17:12 UTC stopped before `plan`: the survey
+   found no refusal, but the plan's `install_file_drift` would also list the
+   unhashed enrollment ticket, which the runbook does not allow. PR #341
+   (merge `ddb2bd5b`) changed the tool to report it separately. Step 1 stays
+   open until a binary rebuilt from that merge runs the teardown and its result
+   is independently observed.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
