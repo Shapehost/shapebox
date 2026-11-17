@@ -358,3 +358,20 @@ the database-issued request and produced an invalid synthetic preparation; the
 fixture now uses at least that issued timestamp without weakening runtime checks.
 No lab services, recovery operations, remote resources or accounting were changed.
 Disposal, complete source cleanup and installed composed recovery remain gates.
+
+Final composition at `48533b1a` preserves both disposal and repair projection
+fields, routes and scope registries. The actual PostgreSQL case passed again in
+106.67s; HTTP authority passed in 1.45s. Native composed node/helper checks and
+protected Linux recovery/repair checks passed. Two disposal projection regressions
+passed after adding the fixture-required MKNOD capability inside the isolated
+nodev tmpfs container; their first run failed only at inert device creation.
+No product device gate was weakened. Raw logs retained privately under
+`ordinary-recovery-delivery-tests-20261117`:
+
+- `repair-composed-postgres.log`: `e5e1ac20b5f047b6307c28264d8e1da76032a114d213925aa5f5241fa5815363`
+- `repair-composed-node-helper.log`: `826de939d1d0f89a0710f203ab0482562320abd5a02cebad2ef064840eca612b`
+- `repair-composed-linux.log`: `d06345ab01c6384530d83cd259adc64040b8a69f830cbe5ed0aafd6380fc57c6`
+- `repair-composed-disposal.log`: `1e401b0541888ac519e1d949de60edc1d375a62600693bd3108441fe5d8c7313`
+
+The combined Linux log includes those two initial fixture failures;
+`repair-composed-disposal.log` records their focused successful rerun.
