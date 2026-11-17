@@ -30,9 +30,9 @@ func TestOrdinaryResumeRecoveryContracts(t *testing.T) {
 		t.Fatal("invalid fixture")
 	}
 	for name, change := range map[string]func(*OrdinaryResumeRecoveryCommand){
-		"short drain":             func(c *OrdinaryResumeRecoveryCommand) { c.NotBefore = c.NotBefore.Add(-time.Nanosecond) },
-		"caller long drain":       func(c *OrdinaryResumeRecoveryCommand) { c.NotBefore = c.NotBefore.Add(time.Second) },
-		"same helper":             func(c *OrdinaryResumeRecoveryCommand) { c.RecoveryHelperSHA256 = c.HistoricalHelperSHA256 },
+		"short drain":       func(c *OrdinaryResumeRecoveryCommand) { c.NotBefore = c.NotBefore.Add(-time.Nanosecond) },
+		"caller long drain": func(c *OrdinaryResumeRecoveryCommand) { c.NotBefore = c.NotBefore.Add(time.Second) },
+
 		"missing machine command": func(c *OrdinaryResumeRecoveryCommand) { c.Resume.MachineCommandSHA256 = "" },
 		"other launched":          func(c *OrdinaryResumeRecoveryCommand) { c.Launched.PreparedSHA256 = strings.Repeat("f", 64) },
 		"same pid":                func(c *OrdinaryResumeRecoveryCommand) { c.Launched.Process = c.Prepared.Helper },
@@ -48,6 +48,20 @@ func TestOrdinaryResumeRecoveryContracts(t *testing.T) {
 				t.Fatal("unsafe command accepted")
 			}
 		})
+	}
+	sameBinary := c
+	sameBinary.RecoveryHelperSHA256 = sameBinary.HistoricalHelperSHA256
+	if !sameBinary.Valid() {
+		t.Fatal("same binary revision must permit distinct recovery executor")
+	}
+	executor := e.Preparation.Executor
+	executor.HelperSHA256 = sameBinary.RecoveryHelperSHA256
+	if !executor.ValidFor(sameBinary) {
+		t.Fatal("distinct process with same binary rejected")
+	}
+	executor.Process = sameBinary.Prepared.Helper
+	if executor.ValidFor(sameBinary) {
+		t.Fatal("original helper process reused")
 	}
 	q := OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: c.NotBefore, ExpiresAt: c.NotBefore.Add(time.Minute)}
 	if !q.ValidAt(c.NotBefore) || q.ValidAt(c.NotBefore.Add(-time.Nanosecond)) {
