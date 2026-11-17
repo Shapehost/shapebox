@@ -76,6 +76,9 @@ func (s *Store) PrepareOrdinaryResumeRecovery(ctx context.Context, leaf *x509.Ce
 	if err = ordinaryRecoveryCurrent(ctx, tx, o, r); err != nil {
 		return q, g, err
 	}
+	if err = ordinaryRecoveryNoRepair(ctx, tx, o.Command.OperationID); err != nil {
+		return q, g, err
+	}
 	if err = ordinaryRecoveryIssuer(ctx, tx, o, r); err != nil {
 		return q, g, err
 	}
@@ -132,6 +135,9 @@ func (s *Store) AuthorizeOrdinaryResumeRecovery(ctx context.Context, leaf *x509.
 		return g, ErrConflict
 	}
 	if err = ordinaryRecoveryCurrent(ctx, tx, o, r); err != nil {
+		return g, err
+	}
+	if err = ordinaryRecoveryNoRepair(ctx, tx, o.Command.OperationID); err != nil {
 		return g, err
 	}
 	if err = ordinaryRecoveryIssuer(ctx, tx, o, r); err != nil {
@@ -230,6 +236,12 @@ func (s *Store) CompleteOrdinaryResumeRecovery(ctx context.Context, leaf *x509.C
 		return zero, false, err
 	}
 	if !authorized {
+		authorized, err = s.ordinaryRepairAuthorizesTerminal(ctx, tx, o.Command, input)
+		if err != nil {
+			return zero, false, err
+		}
+	}
+	if !authorized {
 		return zero, false, ErrConflict
 	}
 	body, _ := json.Marshal(input)
@@ -241,6 +253,9 @@ func (s *Store) CompleteOrdinaryResumeRecovery(ctx context.Context, leaf *x509.C
 		return zero, false, err
 	}
 	if err = observationEvent(ctx, tx, o.Command.OperationID, "operation.transitioned", revision, body); err != nil {
+		return zero, false, err
+	}
+	if err = s.settleOrdinaryRecoveryRepairs(ctx, tx, input); err != nil {
 		return zero, false, err
 	}
 	return input, false, tx.Commit()

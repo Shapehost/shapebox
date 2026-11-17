@@ -23,6 +23,9 @@ type ordinaryRecoveryInventory struct {
 	Objects              []resumeRetirementObject `json:"objects"`
 }
 type ordinaryResumeRecoverySession struct {
+	repair            *OrdinaryResumeRecoveryRepairCommand
+	repairPreparation *OrdinaryResumeRecoveryRepairPreparation
+
 	mu          sync.Mutex
 	closed      bool
 	command     OrdinaryResumeRecoveryCommand
@@ -219,6 +222,9 @@ func (s *ordinaryResumeRecoverySession) revalidateBacking() error {
 	return nil
 }
 func (f *PersistentFleet) PrepareOrdinaryResumeRecovery(ctx context.Context, q OrdinaryResumeRecoveryPreparationRequest, public string) (out OrdinaryResumeRecoveryPreparation, err error) {
+	return f.prepareOrdinaryResumeRecoveryBound(ctx, q, public, nil)
+}
+func (f *PersistentFleet) prepareOrdinaryResumeRecoveryBound(ctx context.Context, q OrdinaryResumeRecoveryPreparationRequest, public string, repair *OrdinaryResumeRecoveryRepairCommand) (out OrdinaryResumeRecoveryPreparation, err error) {
 	if !q.ValidAt(time.Now().UTC()) {
 		return out, ErrInvalid
 	}
@@ -237,7 +243,7 @@ func (f *PersistentFleet) PrepareOrdinaryResumeRecovery(ctx context.Context, q O
 		return out, err
 	}
 	m.mu.Lock()
-	s := &ordinaryResumeRecoverySession{command: q.Command, manager: m, root: -1, cancel: cancel, done: func() { done(); m.releasePrelaunchBorrowedLock(f) }}
+	s := &ordinaryResumeRecoverySession{repair: repair, command: q.Command, manager: m, root: -1, cancel: cancel, done: func() { done(); m.releasePrelaunchBorrowedLock(f) }}
 	keep := false
 	defer func() {
 		if !keep {
@@ -257,6 +263,9 @@ func (f *PersistentFleet) PrepareOrdinaryResumeRecovery(ctx context.Context, q O
 	if _, terminalErr := os.Lstat(filepath.Join(m.p.Workspace, "persistent-checkpoints", q.Command.Resume.Identity.OperationID+".ordinary-terminal.json")); !os.IsNotExist(terminalErr) {
 		return out, ErrRecoveryRequired
 	} // committed receipts must use exact lookup
+	if err = ordinaryRecoveryPriorExecution(s.root, q.Command, repair); err != nil {
+		return out, err
+	}
 	s.source, err = f.pinOrdinaryRecoverySource(call, q.Command, *policy, public)
 	if err != nil {
 		return out, err
@@ -331,6 +340,9 @@ func (f *PersistentFleet) ExecuteOrdinaryResumeRecovery(ctx context.Context, e O
 	return f.executeOrdinaryResumeRecovery(ctx, e, nil)
 }
 func (f *PersistentFleet) executeOrdinaryResumeRecovery(ctx context.Context, e OrdinaryResumeRecoveryExecution, hook func(string) error) (out OrdinaryResumeRecoveryResult, err error) {
+	return f.executeOrdinaryResumeRecoveryBound(ctx, e, nil, hook)
+}
+func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context, e OrdinaryResumeRecoveryExecution, repair *OrdinaryResumeRecoveryRepairExecution, hook func(string) error) (out OrdinaryResumeRecoveryResult, err error) {
 	if !e.Valid() || time.Now().Before(e.Command.NotBefore) {
 		return out, ErrInvalid
 	}
@@ -344,6 +356,9 @@ func (f *PersistentFleet) executeOrdinaryResumeRecovery(ctx context.Context, e O
 	defer s.mu.Unlock()
 	defer s.closeLocked()
 	if s.closed || s.command.SHA256() != e.Command.SHA256() || s.preparation != e.Preparation || !time.Now().Before(e.Preparation.ExpiresAt) {
+		return out, ErrRecoveryRequired
+	}
+	if repair == nil && s.repair != nil || repair != nil && (s.repair == nil || s.repairPreparation == nil || !repair.Valid() || repair.Repair.SHA256() != s.repair.SHA256() || repair.Preparation != *s.repairPreparation || repair.OrdinaryExecution().SHA256() != e.SHA256()) {
 		return out, ErrRecoveryRequired
 	}
 	if err = s.metadata(ctx); err != nil {
@@ -378,6 +393,23 @@ func (f *PersistentFleet) executeOrdinaryResumeRecovery(ctx context.Context, e O
 	}
 	unix.Close(directory)
 	name := e.Command.Resume.Identity.OperationID
+	if err = ordinaryRecoveryPriorExecution(s.root, e.Command, s.repair); err != nil {
+		return out, err
+	}
+	executionName := name + ".ordinary-execution-intent.json"
+	var executionRecord any = e
+	if repair != nil {
+		executionName = repair.Repair.RepairID + ".ordinary-repair-intent.json"
+		executionRecord = *repair
+	}
+	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", executionName, executionRecord, "ordinary-resume-recovery"); err != nil {
+		return out, err
+	}
+	if hook != nil {
+		if err = hook("execution_intent_published"); err != nil {
+			return out, err
+		}
+	}
 	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", name+".ordinary-terminal-intent.json", e.Command, "ordinary-resume-recovery"); err != nil {
 		return out, err
 	}
@@ -447,6 +479,9 @@ func (f *PersistentFleet) executeOrdinaryResumeRecovery(ctx context.Context, e O
 // LookupOrdinaryResumeRecovery returns only a committed terminal drain receipt.
 // It does not synthesize ordinary resume success or release checkpoint ownership.
 func (f *PersistentFleet) LookupOrdinaryResumeRecovery(ctx context.Context, c OrdinaryResumeRecoveryCommand) (out OrdinaryResumeRecoveryResult, found bool, err error) {
+	return f.lookupOrdinaryResumeRecoveryBound(ctx, c, nil)
+}
+func (f *PersistentFleet) lookupOrdinaryResumeRecoveryBound(ctx context.Context, c OrdinaryResumeRecoveryCommand, validate func(int, OrdinaryResumeRecoveryResult) error) (out OrdinaryResumeRecoveryResult, found bool, err error) {
 	if !c.Valid() {
 		return out, false, ErrInvalid
 	}
@@ -523,6 +558,11 @@ func (f *PersistentFleet) LookupOrdinaryResumeRecovery(ctx context.Context, c Or
 	}
 	if err = call.Err(); err != nil {
 		return OrdinaryResumeRecoveryResult{}, false, err
+	}
+	if validate != nil {
+		if err = validate(root, out); err != nil {
+			return OrdinaryResumeRecoveryResult{}, false, err
+		}
 	}
 	return out, true, nil
 }

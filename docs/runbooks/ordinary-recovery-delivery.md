@@ -24,6 +24,84 @@ systemd and verifies the original service definition is restored but stopped.
 It does not rewrite preflight, qualification captures, installer journals,
 original node/helper configuration, checkpoint state or accounting records.
 
+## Preparing the closed helper service
+
+This is a separate operator procedure before using the delivery wrapper. It has
+not yet been executed on the retained lab. Do not use the ordinary installer or
+same-boot binary handoff to manufacture a current qualification: the recovery
+helper opens the original retained fleet and keeps its historical generation.
+
+1. Freeze the composed recovery/repair/disposal/cleanup source and record its
+   static Linux binary digest. Review the full cleanup path before installing it.
+   Recheck the exact guest UUID and boot, stopped helper and node, empty service
+   cgroups, no activation jobs/drop-ins and absence of the original helper/VMM
+   processes. A changed boot or live/uncertain process requires a new assessment.
+2. Preserve and hash both original unit files, all original service configuration,
+   preflight/qualification captures and installer journal. Stage the new binary
+   and a separate helper configuration under new root-owned protected paths;
+   keep the original files unchanged. Copy the original helper configuration,
+   adding only `historical_recovery` and `ordinary_resume_recovery_policy`.
+   Preserve its socket, peer UID, socket GID, resource policy, qualification
+   reserve, fleet limits, trust, profile and preflight references exactly.
+3. Bind `historical_recovery` to the original accepted node generation and base
+   profile digest, plus freshly verified workspace/fleet device and inode.
+   A hash of the profile JSON file is an input-integrity pin, not the runtime's
+   canonical profile digest. Bind the ordinary recovery policy to the audited
+   historical helper path/digest, exact protected source-provenance digest and
+   the new recovery binary digest. These values come from retained signed
+   evidence; never generate a substitute qualification or change payload owners.
+4. Prepare an exact helper-unit diff: change its single `ExecStart` to the pinned
+   new binary with `helper-recovery --config <separate-protected-config>`, and
+   change `Restart=on-failure` to `Restart=no` for this explicit recovery session.
+   Preserve `Type=notify`, `NotifyAccess`, root UID, GID 61002, delegated subtree,
+   runtime directory, dependencies and other unit settings. The delivery wrapper
+   requires a helper with no drop-ins. Retain the original unit bytes for later
+   restoration; do not rewrite the installer journal to claim this is an upgrade.
+5. Verify the existing network prerequisite is already `active/exited`, with its
+   original unit/executable, successful recorded exit and no pending job. Starting
+   the helper must not be used to rerun `network-prepare` as an incidental
+   dependency. Recheck the stopped node and exact pinned inputs immediately
+   before replacing the helper unit and reloading systemd. Start only the helper.
+6. Record its readiness result, PID/start ticks, executable digest, boot, effective
+   UID 0/GID 61002 and exact unit/config digests. Verify the node remains stopped,
+   the existing network prerequisite was not reexecuted, and original inputs and
+   retained payloads are unchanged. Then construct the wrapper input below from
+   these actual observations. Readiness is not terminal-recovery acceptance.
+
+A failed or interrupted helper start does not authorize an automatic retry or
+stopping an uncertain process. Retain logs, unit bytes, staged inputs and service
+state. Resolve its actual process identity first. Restore the original unit only
+after proving the recovery helper and descendants absent; reload and leave both
+ordinary services stopped. Never restart the old helper as a rollback shortcut.
+Final restoration/removal belongs to the separately verified typed teardown.
+
+### Retained lab observation, 17 November 2026
+
+Read-only QGA observations at 12:02 UTC verified guest
+`cb9d447f-5fc1-4e42-9358-4db0d7925d83` on boot
+`d7a1d856-0f6c-4926-9782-064907e41b68`. Both helper and node were inactive/dead,
+MainPID 0, with no pending jobs, activation sources or drop-ins. The network
+prerequisite was active/exited with successful original PID 4439 from 08:15:51;
+this is not permission to rerun it. No service was started or changed.
+
+| Retained input | Observed identity |
+| --- | --- |
+| Helper unit SHA256 | `27e54106279654e3558a2dbe5f75c8dee68ceb801d1b09b8b28487d606d3a2cb` |
+| Node unit SHA256 | `9db2e0807783be96573db85807dfe8cd4dfcde21f695b2eb3883e566517b7218` |
+| Network unit SHA256 | `a242f3f3343e59e71e8a9be9fbf1a81b1995b54dd3215b09991d610d17c4b7ea` |
+| Original helper configuration SHA256 | `4dab12aac84c452c14eba5a3d59770b5ea18887f695a6cf13c93c9f27fbb6636` |
+| Profile JSON file SHA256 | `7d72b9659735540d601a39d0dfc777df9dc93c3e7d1c3d5a82ad15c15ce1cd9b` |
+| Runtime workspace device/inode | `64784 / 1287696`, root:root, 0700 |
+| Fleet directory device/inode | `64784 / 67479311`, root:GID61002, 0700 |
+
+The retained configuration selects peer UID/socket GID 61002, runtime UID/GID
+base 200000, 2 vCPUs, 3072 MiB RAM and 45056 MiB disk. These are the existing
+fleet envelope, not a new allocation. Raw operator-local observations are in
+`agents-cloud-network-run-d03ddde7/recovery-service-inputs-1` (QGA 19176) and
+`recovery-network-dependency-1` (QGA 19190). Revalidate all time-sensitive state
+before execution. Source cleanup, composed-binary qualification and actual
+helper startup remain unverified.
+
 ## Protected input
 
 Supply a root-owned 0600 JSON file under a root-owned directory with no writable
