@@ -340,6 +340,9 @@ func (m *PersistentManager) releasePrelaunchBorrowedLock(f *PersistentFleet) {
 
 // Called under the workspace lock immediately before the only resume claim.
 func checkpointResumeFence(dir, id string) error {
+	if _, err := os.Lstat(filepath.Join(dir, id+".ordinary-terminal-intent.json")); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
 	if _, err := os.Lstat(filepath.Join(dir, id+".resume-retirement-intent.json")); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}

@@ -1,0 +1,188 @@
+package localhelper
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+type ordinaryResumeRecoverer interface {
+	PrepareOrdinaryResumeRecovery(context.Context, hostruntime.OrdinaryResumeRecoveryPreparationRequest, string) (hostruntime.OrdinaryResumeRecoveryPreparation, error)
+	ExecuteOrdinaryResumeRecovery(context.Context, hostruntime.OrdinaryResumeRecoveryExecution) (hostruntime.OrdinaryResumeRecoveryResult, error)
+	LookupOrdinaryResumeRecovery(context.Context, hostruntime.OrdinaryResumeRecoveryCommand) (hostruntime.OrdinaryResumeRecoveryResult, bool, error)
+}
+type ordinaryResumeRecoveryPrepareRequest struct {
+	Request hostruntime.OrdinaryResumeRecoveryPreparationRequest `json:"request"`
+	Grant   executiongrant.Grant                                 `json:"grant"`
+}
+type ordinaryResumeRecoveryExecuteRequest struct {
+	Execution hostruntime.OrdinaryResumeRecoveryExecution `json:"execution"`
+	Grant     executiongrant.Grant                        `json:"grant"`
+}
+type ordinaryResumeRecoveryLookupRequest struct {
+	Command hostruntime.OrdinaryResumeRecoveryCommand `json:"command"`
+}
+
+func (h *runtimeHandler) serveOrdinaryResumeRecovery(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.URL.ForceQuery || err != nil || media != "application/json" {
+		http.Error(w, "invalid ordinary recovery request", 400)
+		return
+	}
+	manager, ok := h.manager.(ordinaryResumeRecoverer)
+	if !ok {
+		http.Error(w, "ordinary recovery unavailable", 409)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+	defer r.Body.Close()
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
+	verify := func(c hostruntime.OrdinaryResumeRecoveryCommand, g executiongrant.Grant, scope, hash string) error {
+		if c.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Resume.Identity.NodeGenerationSHA256) {
+			return executiongrant.ErrInvalid
+		}
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+	}
+	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
+	switch r.URL.Path {
+	case checkpointPrefix + "ordinary-resume-recovery-lookup":
+		var in ordinaryResumeRecoveryLookupRequest
+		if !decode(&in) || !in.Command.Valid() {
+			http.Error(w, "invalid ordinary recovery command", 400)
+			return
+		}
+		if in.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(in.Command.Resume.Identity.NodeGenerationSHA256) {
+			http.Error(w, "invalid ordinary recovery node", 403)
+			return
+		}
+		result, found, e := manager.LookupOrdinaryResumeRecovery(r.Context(), in.Command)
+		if e != nil || found && !result.ValidFor(in.Command) {
+			http.Error(w, "ordinary recovery lookup unavailable", 409)
+			return
+		}
+		out := checkpointLookup[hostruntime.OrdinaryResumeRecoveryResult]{Version: 1, CommandSHA256: in.Command.SHA256(), Found: found}
+		if found {
+			out.Result = &result
+		}
+		write(out)
+	case checkpointPrefix + "ordinary-resume-recovery-prepare":
+		var in ordinaryResumeRecoveryPrepareRequest
+		if !decode(&in) || !in.Request.ValidAt(time.Now().UTC()) {
+			http.Error(w, "invalid ordinary recovery preparation", 400)
+			return
+		}
+		q := in.Request
+		authority := func() error {
+			return verify(q.Command, in.Grant, executiongrant.OrdinaryResumeRecoveryPrepareScope, q.SHA256())
+		}
+		if authority() != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
+			http.Error(w, "invalid preparation authority", 403)
+			return
+		}
+		// Only preparation may outlive the server's ordinary write timeout.
+		// Its signed expiry still bounds the handler and response connection.
+		if e := http.NewResponseController(w).SetWriteDeadline(q.ExpiresAt); e != nil && !errors.Is(e, http.ErrNotSupported) {
+			http.Error(w, "preparation deadline unavailable", 409)
+			return
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), q.ExpiresAt)
+		defer cancel()
+		result, e := manager.PrepareOrdinaryResumeRecovery(ctx, q, h.trust.PublicKey)
+		if e != nil || !result.ValidFor(q.Command) || result.RequestSHA256 != q.SHA256() || !result.ExpiresAt.Equal(q.ExpiresAt) || result.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(result.ExpiresAt) || authority() != nil {
+			http.Error(w, "preparation unavailable", 409)
+			return
+		}
+		write(result)
+	case checkpointPrefix + "ordinary-resume-recovery":
+		var in ordinaryResumeRecoveryExecuteRequest
+		if !decode(&in) || !in.Execution.Valid() {
+			http.Error(w, "invalid ordinary recovery execution", 400)
+			return
+		}
+		q := in.Execution
+		authority := func() error {
+			return verify(q.Command, in.Grant, executiongrant.OrdinaryResumeRecoveryScope, q.SHA256())
+		}
+		if authority() != nil || !time.Now().Before(q.Preparation.ExpiresAt) {
+			http.Error(w, "invalid ordinary recovery authority", 403)
+			return
+		}
+		until := in.Grant.Payload.ExpiresAt
+		if q.Preparation.ExpiresAt.Before(until) {
+			until = q.Preparation.ExpiresAt
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), until)
+		defer cancel()
+		if h.historicalGeneration == "" && h.transitionContext != nil {
+			ctx = h.transitionContext(ctx)
+		}
+		result, e := manager.ExecuteOrdinaryResumeRecovery(ctx, q)
+		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || authority() != nil {
+			http.Error(w, "ordinary recovery unavailable", 409)
+			return
+		}
+		write(result)
+	default:
+		http.Error(w, "not found", 404)
+	}
+}
+
+func PrepareOrdinaryResumeRecovery(ctx context.Context, socket string, q hostruntime.OrdinaryResumeRecoveryPreparationRequest, g executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryPreparation, error) {
+	var out hostruntime.OrdinaryResumeRecoveryPreparation
+	if !q.ValidAt(time.Now().UTC()) {
+		return out, hostruntime.ErrInvalid
+	}
+	raw, err := json.Marshal(ordinaryResumeRecoveryPrepareRequest{q, g})
+	if err != nil {
+		return out, err
+	}
+	// Preparation hashes and flushes retained payloads. Its signed deadline,
+	// not the ordinary 95-second mutation transport bound, limits this call.
+	ctx, cancel := context.WithDeadline(ctx, q.ExpiresAt)
+	defer cancel()
+	err = helperRequest(ctx, socket, 0, executiongrant.OrdinaryResumeRecoveryPrepareMaxLifetime, http.MethodPost, checkpointPrefix+"ordinary-resume-recovery-prepare", bytes.NewReader(raw), &out)
+	if err == nil && (!out.ValidFor(q.Command) || out.RequestSHA256 != q.SHA256() || !out.ExpiresAt.Equal(q.ExpiresAt) || out.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(out.ExpiresAt)) {
+		err = hostruntime.ErrInvalid
+	}
+	return out, err
+}
+func ExecuteOrdinaryResumeRecovery(ctx context.Context, socket string, q hostruntime.OrdinaryResumeRecoveryExecution, g executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryResult, error) {
+	var out hostruntime.OrdinaryResumeRecoveryResult
+	if !q.Valid() {
+		return out, hostruntime.ErrInvalid
+	}
+	err := checkpointRequest(ctx, socket, "ordinary-resume-recovery", ordinaryResumeRecoveryExecuteRequest{q, g}, &out)
+	if err == nil && (!q.AcceptsResult(out)) {
+		err = hostruntime.ErrInvalid
+	}
+	return out, err
+}
+func LookupOrdinaryResumeRecovery(ctx context.Context, socket string, q hostruntime.OrdinaryResumeRecoveryCommand) (hostruntime.OrdinaryResumeRecoveryResult, bool, error) {
+	var out checkpointLookup[hostruntime.OrdinaryResumeRecoveryResult]
+	var zero hostruntime.OrdinaryResumeRecoveryResult
+	if !q.Valid() {
+		return zero, false, hostruntime.ErrInvalid
+	}
+	err := checkpointRequest(ctx, socket, "ordinary-resume-recovery-lookup", ordinaryResumeRecoveryLookupRequest{q}, &out)
+	if err != nil {
+		return zero, false, err
+	}
+	if out.Version != 1 || out.CommandSHA256 != q.SHA256() || out.Found != (out.Result != nil) || out.Found && !out.Result.ValidFor(q) {
+		return zero, false, hostruntime.ErrInvalid
+	}
+	if out.Found {
+		return *out.Result, true, nil
+	}
+	return zero, false, nil
+}

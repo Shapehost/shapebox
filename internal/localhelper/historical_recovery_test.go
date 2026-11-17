@@ -13,7 +13,7 @@ import (
 )
 
 func TestHistoricalHelperExactRoutes(t *testing.T) {
-	for _, action := range []string{"transition-resume-lookup", "resume-retirement-lookup", "resume-retirement-prepare", "resume-retirement", "resume-disposal-lookup", "resume-disposal-prepare", "resume-disposal"} {
+	for _, action := range []string{"ordinary-resume-recovery-prepare", "ordinary-resume-recovery", "ordinary-resume-recovery-lookup", "transition-resume-lookup", "resume-retirement-lookup", "resume-retirement-prepare", "resume-retirement", "resume-disposal-lookup", "resume-disposal-prepare", "resume-disposal"} {
 		path := checkpointPrefix + action
 		if !historicalHelperRoute(httptest.NewRequest("POST", path, nil)) {
 			t.Fatal(path)
