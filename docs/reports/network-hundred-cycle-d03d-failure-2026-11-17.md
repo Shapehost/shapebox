@@ -23,7 +23,7 @@ Protected prepared/launched records show the actual launch, followed by guest
 network request, acknowledgement and active records. The source ownership
 remains `resume_claimed` at revision 2, with no resumed receipt.
 
-The launch record timestamp is 09:36:17.235125 UTC. Host-network active and
+The launch record filesystem timestamp is 09:36:17.235125 UTC. Host-network active and
 released records have filesystem timestamps 09:36:17.567120 and
 09:36:24.252032 UTC: release followed activation by about 6.68 seconds, before
 the harness timeout. These retained observations narrow the failure boundary;
@@ -42,6 +42,12 @@ control-plane summary retains both machine reservations and two checkpoint
 disk holds; peer state in that summary remains Running and is not a fresh live
 process claim.
 
+A fresh 09:50:03 UTC containment observation (QGA18547) scanned 171 processes
+and found no matches for the owned UIDs/runtime executables. The UID/GID61002
+service account and all six inspected installation/runtime paths remain present;
+`resource_cleanup_proven` is false. This later process observation does not
+release retained storage or accounting holds.
+
 The parent comparison matched all four recorded fields: containers, services,
 normalized firewall SHA-256 and VM UUID. This is not a comprehensive application
 health assessment. No witness reset, cold fallback, new installation or rerun
@@ -52,6 +58,7 @@ Private evidence is retained under
 `agents-cloud-network-run-d03ddde7/`: `terminal-report-collection/result.json`,
 `failure-runtime-metadata-1/decoded/`, `failure-runtime-state-1/output.txt`,
 `failure-timestamps-1/output.txt`, `failure-diagnostics-1/output.txt` and
-`parent-after-failure-comparison.json`. The parent comparison SHA-256 is
+`parent-after-failure-comparison.json` and `current-containment-1/output.txt`.
+The parent comparison SHA-256 is
 `ec86e8b958b88b968427ad20c5e6ebf33ea789396a4acca7edaaa2c64e8e4d9d`.
 Original records remain unchanged.
