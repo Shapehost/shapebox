@@ -49,7 +49,7 @@ func (s *Store) PrepareOrdinaryResumeDisposal(ctx context.Context, leaf *x509.Ce
 	if err = tx.QueryRowContext(ctx, `SELECT preparation_request FROM checkpoint_ordinary_resume_disposals WHERE operation_id=$1`, operation).Scan(&raw); err != nil {
 		return q, g, err
 	}
-	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || q.Command.SHA256() != o.Command.SHA256()) {
+	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || !q.Repair.IsZero() || q.Command.SHA256() != o.Command.SHA256()) {
 		return q, g, ErrConflict
 	}
 	if !q.ValidAt(now) {
@@ -103,7 +103,7 @@ func (s *Store) AuthorizeOrdinaryResumeDisposal(ctx context.Context, leaf *x509.
 	now = now.UTC()
 	var q hostruntime.OrdinaryResumeDisposalPreparationRequest
 	p := input.Preparation
-	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || q.Command.SHA256() != o.Command.SHA256() || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
+	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || !q.Repair.IsZero() || q.Command.SHA256() != o.Command.SHA256() || p.Repair != q.Repair || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
 		return g, ErrConflict
 	}
 	var count int
@@ -246,7 +246,7 @@ func ordinaryDisposalIssuedResult(public string, c hostruntime.OrdinaryResumeDis
 	var q hostruntime.OrdinaryResumeDisposalPreparationRequest
 	var e hostruntime.OrdinaryResumeDisposalExecution
 	var g executiongrant.Grant
-	if json.Unmarshal(qRaw, &q) != nil || json.Unmarshal(eRaw, &e) != nil || json.Unmarshal(gRaw, &g) != nil || !q.Valid() || q.Command.SHA256() != c.SHA256() || !e.AcceptsResult(result) || e.Command.SHA256() != c.SHA256() || e.Preparation.RequestSHA256 != q.SHA256() || e.Preparation.PreparedAt.Before(q.IssuedAt) || e.Preparation.ExpiresAt.After(q.ExpiresAt) || !q.ValidAt(g.Payload.IssuedAt) || e.Preparation.PreparedAt.After(g.Payload.IssuedAt.Add(5*time.Second)) || g.Payload.ExpiresAt.After(e.Preparation.ExpiresAt) || result.CompletedAt.Before(g.Payload.IssuedAt) || !result.CompletedAt.Before(g.Payload.ExpiresAt) {
+	if json.Unmarshal(qRaw, &q) != nil || json.Unmarshal(eRaw, &e) != nil || json.Unmarshal(gRaw, &g) != nil || !q.Valid() || !q.Repair.IsZero() || q.Command.SHA256() != c.SHA256() || !e.AcceptsResult(result) || e.Command.SHA256() != c.SHA256() || e.Preparation.Repair != q.Repair || e.Preparation.RequestSHA256 != q.SHA256() || e.Preparation.PreparedAt.Before(q.IssuedAt) || e.Preparation.ExpiresAt.After(q.ExpiresAt) || !q.ValidAt(g.Payload.IssuedAt) || e.Preparation.PreparedAt.After(g.Payload.IssuedAt.Add(5*time.Second)) || g.Payload.ExpiresAt.After(e.Preparation.ExpiresAt) || result.CompletedAt.Before(g.Payload.IssuedAt) || !result.CompletedAt.Before(g.Payload.ExpiresAt) {
 		return false
 	}
 	return executiongrant.VerifyCheckpointFor(public, g, executiongrant.OrdinaryResumeDisposalScope, e.SHA256(), c.Recovery.Command.Resume.Manifest.Source.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, result.CompletedAt) == nil

@@ -65,6 +65,20 @@ func TestOrdinaryResumeDisposalReleasesOnlyFailedCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal("prepare disposal", err)
 	}
+
+	forged := dq
+	forged.Repair = hostruntime.OrdinaryResumeDisposalRepair{Generation: 1, OperationID: strings.Repeat("9", 32), PriorExecutionSHA256: strings.Repeat("8", 64)}
+	forgedRaw, _ := json.Marshal(forged)
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, d.Command.OperationID, string(forgedRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.PrepareOrdinaryResumeDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256()); !errors.Is(err, ErrConflict) {
+		t.Fatal("ordinary route signed unadmitted repair", err)
+	}
+	originalQ, _ := json.Marshal(dq)
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, d.Command.OperationID, string(originalQ)); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Now().UTC()
 	executor := p.Executor
 	executor.ObservedAt = at
