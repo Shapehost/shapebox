@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "image": "sha256:dda4faedf56ab0d381e7fdc87f9bf5f0d7994dd23427537a86c9140976ba0281",
+  "scope": "local ephemeral CA plumbing; not lab TLS or M3 acceptance",
+  "files": {
+    "Dockerfile": "1b6e91ad9e297770aba5f3221e9df750804185d13fdc8783efd408e6491c1352",
+    "package-lock.json": "a9ebf5ea0029be9e6e50f1c8bebf368939882d50d210e1b0f3060a71741aa25f",
+    "trust-probe.cjs": "7dbfd23f7f4b5f578be337d303f4069796451aefb7c46e87f2e805e2504f4aac",
+    "run-trust-probe.sh": "34c23a2522f3d31df9f5a60a42e83df60f87e0cbd70c74cb79d83f6df294b48a",
+    "trust-probe-final.json": "caeabf60b32615bbee7b0b03962c22bf60d691767eae902da8eb884cf7ff94a3",
+    "nss-package-provenance.txt": "57dffb7f74a39c5df7cedc03b57fa064b584d64f87edf0357b8c823dba7166eb"
+  },
+  "result": {
+    "version": 1,
+    "scope": "local ephemeral CA plumbing only",
+    "uid": 10001,
+    "playwright": "1.60.0",
+    "before": {
+      "accepted": false,
+      "error": "page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://127.0.0.1:8443/"
+    },
+    "after": {
+      "accepted": true,
+      "title": "Scoped TLS proof"
+    },
+    "wrong": {
+      "accepted": false,
+      "error": "page.goto: net::ERR_CERT_COMMON_NAME_INVALID at https://127.0.0.2:8443/"
+    },
+    "normal_tls": true,
+    "network": "none",
+    "nss": "libnss3:arm64\t2:3.98-1ubuntu0.3\nlibnss3-tools\t2:3.98-1ubuntu0.3"
+  },
+  "uid501": {
+    "image": "sha256:75e9e26c80354094356df1fb7495b87f50e2d5c62faeb9604b0d4e5174906fbf",
+    "base_image": "sha256:dda4faedf56ab0d381e7fdc87f9bf5f0d7994dd23427537a86c9140976ba0281",
+    "result": {
+      "version": 1,
+      "scope": "local ephemeral CA plumbing only",
+      "uid": 501,
+      "playwright": "1.60.0",
+      "before": {
+        "accepted": false,
+        "error": "page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://127.0.0.1:8443/"
+      },
+      "after": {
+        "accepted": true,
+        "title": "Scoped TLS proof"
+      },
+      "wrong": {
+        "accepted": false,
+        "error": "page.goto: net::ERR_CERT_COMMON_NAME_INVALID at https://127.0.0.2:8443/"
+      },
+      "normal_tls": true,
+      "network": "none",
+      "nss": "libnss3:arm64\t2:3.98-1ubuntu0.3\nlibnss3-tools\t2:3.98-1ubuntu0.3"
+    },
+    "owner_probe": {
+      "uid": 501,
+      "file_uid": 501,
+      "mode": 384,
+      "synthetic_read": true
+    },
+    "files": {
+      "Dockerfile.uid501": "352b52cccd14c9ecdd2136a7ce89335cf2072a41e77a3190f42d05950e6f9e76",
+      "run-trust-probe-uid501.sh": "7157cf8fe1159c6bcf85c9e929cdc1720ca6713602fa347551ad7b4d6cb13c5f",
+      "trust-probe-uid501.json": "405ff6a0873f53ac40af9436c5dd6bf2ce1299f5d9d01360df98d030c9edc72f",
+      "owner-probe-result.json": "f1d7dfad7e48abd4479fbb1104d38393beba37f1c2b765c4091faad8eaf729fd"
+    }
+  },
+  "acceptance": {
+    "local_browser_trust_plumbing": true,
+    "actual_lab_origin": false,
+    "actual_session_mounts": false,
+    "m3_user_workflow": false
+  }
+}
