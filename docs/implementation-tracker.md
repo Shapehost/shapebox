@@ -1,5 +1,7 @@
 # Implementation tracker
 
+- 2026-11-17: Documented the separate stopped-helper recovery startup procedure and read-only lab service/configuration pins in `docs/runbooks/ordinary-recovery-delivery.md`. QGA 19176/19190 verified unchanged boot, inactive helper/node and already-active network prerequisite; no services or payloads changed. Startup, typed cleanup and final teardown remain unverified.
+
 2026-11-17 explicit ordinary recovery repair implemented: separately authorized signed generations, immutable prior execution references, protected execution-before-mutation records, append-only node delivery and prior-terminal supersession preserve all original payloads and holds. Actual PostgreSQL three-generation/drain tests, protected Linux interruption tests and typed HTTP/client tests pass; installed recovery and final cleanup/accounting remain pending. [Repair contract and validation](ordinary-resume-recovery.md#explicit-interrupted-execution-repair).
 
 2026-11-17 ordinary disposal delivery and explicit repair source: selected node commands retain execution intents and exact receipts, protected progress selects durable anchors, and signed repair generations can skip an issued but undelivered attempt. Earlier terminal receipts supersede pending repairs without inventing execution; only the proven failed-copy allocation is released. Source/local fixture validation remains separate from installed delivery and full predecessor/source cleanup. [Delivery and repair contract](ordinary-resume-disposal.md#selected-node-delivery-and-explicit-repair).
