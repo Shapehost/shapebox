@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +23,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/operations"
 	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -45,12 +48,14 @@ func httpDatabase(t *testing.T) (*sql.DB, context.Context) {
 		t.Fatal(err)
 	}
 	cfg.RuntimeParams["search_path"] = schema
+	// Tags this pool's backends so cleanup can find connections that outlive db.Close.
+	cfg.RuntimeParams["application_name"] = schema
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() {
 		db.Close()
 		clean, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		if _, err := admin.ExecContext(clean, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+		if err := dropHTTPTestSchema(clean, admin, schema); err != nil {
 			t.Error(err)
 		}
 		admin.Close()
@@ -61,6 +66,92 @@ func httpDatabase(t *testing.T) (*sql.DB, context.Context) {
 	}
 	return db, ctx
 }
+
+// dropHTTPTestSchema removes a schema whose pool was tagged with
+// application_name=schema. sql.DB.Close does not wait for checked-out
+// connections, and hijacked handlers outlive the test body: the terminal attach
+// handler releases its attachment on a context.Background timeout after the
+// browser socket closes. Such a transaction could hold row locks while DROP
+// SCHEMA CASCADE acquired its own, occasionally failing cleanup with a deadlock
+// (seen in TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata).
+// Terminating the pool's remaining backends first leaves DROP nothing to
+// contend with; a bounded deadlock retry covers any other session.
+func dropHTTPTestSchema(ctx context.Context, admin *sql.DB, schema string) error {
+	for {
+		var remaining int
+		if err := admin.QueryRowContext(ctx, `SELECT count(pg_terminate_backend(pid, 1000)) FROM pg_stat_activity WHERE application_name=$1 AND pid<>pg_backend_pid()`, schema).Scan(&remaining); err != nil {
+			return fmt.Errorf("terminate schema pool: %w", err)
+		}
+		if remaining == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("schema pool backends remain: %w", ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	for attempt := 1; ; attempt++ {
+		_, err := admin.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		var pgErr *pgconn.PgError
+		if err == nil || attempt == 3 || !errors.As(err, &pgErr) || pgErr.Code != "40P01" {
+			return err
+		}
+	}
+}
+
+func TestHTTPTestSchemaDropTerminatesStragglingPoolTransactions(t *testing.T) {
+	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("isolated PostgreSQL required")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid test database configuration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin := stdlib.OpenDB(*cfg)
+	defer admin.Close()
+	var id [12]byte
+	if _, err = rand.Read(id[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := "http_test_" + hex.EncodeToString(id[:])
+	if _, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema+"; CREATE TABLE "+schema+".held(id int PRIMARY KEY); INSERT INTO "+schema+".held VALUES(1)"); err != nil {
+		t.Fatal(err)
+	}
+	dropped := false
+	defer func() {
+		if !dropped {
+			admin.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+		}
+	}()
+	cfg.RuntimeParams["search_path"] = schema
+	cfg.RuntimeParams["application_name"] = schema
+	db := stdlib.OpenDB(*cfg)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// A straggler holds a row lock in an open transaction, as a late handler would.
+	if _, err = conn.ExecContext(ctx, "BEGIN; UPDATE held SET id=1"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close() // returns without waiting for the checked-out connection
+	drop, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	if err = dropHTTPTestSchema(drop, admin, schema); err != nil {
+		t.Fatal("cleanup blocked by straggling pool transaction:", err)
+	}
+	dropped = true
+	var exists bool
+	if err = admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$1)", schema).Scan(&exists); err != nil || exists {
+		t.Fatal("schema survived cleanup", err)
+	}
+}
+
 func TestBrowserBootstrapSessionAndScope(t *testing.T) {
 	db, ctx := httpDatabase(t)
 	svc := auth.NewService(db)
