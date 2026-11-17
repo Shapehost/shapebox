@@ -506,6 +506,9 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 	return z, nil
 }
 func retirementWriteExact(root int, dir, name string, v any) error {
+	return retirementWriteExactFrom(root, dir, name, v, "checkpoint-resume-retirements")
+}
+func retirementWriteExactFrom(root int, dir, name string, v any, staging string) error {
 	dst, e := deleteOpen(root, dir)
 	if e != nil {
 		return e
@@ -533,10 +536,10 @@ func retirementWriteExact(root int, dir, name string, v any) error {
 	if e != unix.ENOENT {
 		return e
 	}
-	return retirementAtomicPublish(root, dst, name, v)
+	return retirementAtomicPublishFrom(root, dst, staging, name, v)
 }
 func retirementEnsureDirectory(root int, name string) (int, error) {
-	if name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
+	if name != "ordinary-resume-recovery" && name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
 		return -1, ErrInvalid
 	}
 	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {
@@ -645,10 +648,16 @@ func (s *checkpointResumeRetirementSession) revalidateNames() error {
 // Under the exclusive workspace lock, an interrupted staging write can be
 // rewritten; only a synced no-replace publication becomes durable authority.
 func retirementAtomicPublish(root, dst int, name string, v any) error {
+	return retirementAtomicPublishFrom(root, dst, "checkpoint-resume-retirements", name, v)
+}
+func retirementAtomicPublishFrom(root, dst int, staging, name string, v any) error {
+	if staging != "checkpoint-resume-retirements" && staging != "ordinary-resume-recovery" {
+		return ErrInvalid
+	}
 	if filepath.Base(name) != name {
 		return ErrInvalid
 	}
-	src, e := deleteOpen(root, "checkpoint-resume-retirements")
+	src, e := deleteOpen(root, staging)
 	if e != nil {
 		return e
 	}

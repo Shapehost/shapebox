@@ -82,7 +82,8 @@ Private log SHA-256 values:
 
 CP preparation/authorization/terminal completion and authenticated operator admission
 are now implemented in the delivery source increment below. Protected helper
-execution and durable node delivery must still be composed and reviewed before
+execution is implemented in the terminal helper increment below; durable node
+delivery and explicit interrupted-execution repair must still be composed and reviewed before
 any installed recovery attempt. Terminal proof must preserve original claimed history
 and use a distinct recovery receipt. Any compute release must follow accepted
 exact terminal/drain evidence. Failed-copy disposal and complete source/checkpoint
@@ -168,3 +169,60 @@ lifecycle locks and establishes fresh exact executor absence and resource proof.
 It must never issue original resume authority. Compose and test interruption
 repair end to end after the core helper/node delivery; do not substitute an
 unbounded manual-cleanup instruction or drop this gate before disposal.
+
+## Protected terminal helper
+
+The helper now exposes distinct signed preparation and execution routes plus a
+read-only committed-result lookup. Preparation holds the fleet lifecycle gate,
+manager/workspace lock, network-pool lock and exact backing descriptors until its
+bounded session expires or executes. Its protected policy pins the historical
+artifact path/hash, original signed capture digest, and measured recovery binary.
+The historical writer is either the explicitly audited e6 helper artifact or this
+implementation's measured executable for later same-revision recovery. An
+arbitrary historical binary is not adopted. The original signed capture and local
+qualification journal must already exist; no acceptance is backfilled.
+
+The recovery process is independently observed through `/proc/self/exe`, current
+PID/start ticks and same-boot identity. Historical source root/lane workspace
+objects and full original generation remain bound to the capture and original
+resume; missing old cgroups are not recreated. The recovery process does not
+pretend to be that historical generation. Both original PIDs must be absent: a
+reused PID is a refusal, even when its start ticks differ. Runtime UID task scans,
+namespace references, cgroup identity and owned network resources are checked
+under the retained locks. Recovery never sends signals or adopts a process.
+
+An exact local terminal intent fences old resume replay before resource drain.
+An immutable payload inventory follows before draining only owned namespace,
+cgroup and network resources. Root/data backing, memory/state copies, checkpoint
+payloads and original ownership remain retained. A separate terminal receipt
+binds the preparation and execution; it never calls `MarkResumeRunning`, produces
+an ordinary successful resume, or releases accounting. Projection preserves all
+holds even after this terminal receipt.
+
+A request interrupted before receipt publication can obtain a new signed
+preparation/execution for the same immutable command and repair the exact retained
+intent/inventory. A committed result instead uses lookup and returns the original
+execution receipt, including its original preparation. Lookup rechecks exact
+metadata, inventory, payload objects and current absence; an intent alone is not
+completion. Mutation context is bounded by both signed grant and preparation
+expiry, and receipt time must fall inside the actually issued mutation grant.
+
+The recovery service must preserve the original explicit helper service group.
+The observed lab memory/state files are root-owned, GID61002, mode0444. A recovery
+helper running as UID0:GID61002 accepts that shape; UID0:GID0 refuses it. No path
+changes ownership to make a retained file fit. Runtime root/data retain their
+original runtime UID/GID and0600 mode. Service installation and handoff remain
+separate reviewed operations.
+
+Local validation uses synthetic signed historical records with real protected
+filesystem objects, the running executable, `/proc` process/namespace scans and
+actual Unix socket transport. Linux tests cover terminal drain and exact lookup,
+returned-error interruptions after fence/inventory/drain/receipt publication,
+replacement backing refusal, live/reused PID refusal, foreign signature authority,
+retained accounting and both service-group cases. These are not real KVM,
+systemd-crash or installed helper acceptance. The fixture initially exposed a
+regular-file revalidation error and retirement-specific staging-directory reuse;
+both were corrected before the passing run. Failed fixture runs are not credited.
+
+Failed-copy disposal, predecessor/source cleanup, explicit node interrupted-intent
+repair, final composed delivery and installed recovery remain separate gates.

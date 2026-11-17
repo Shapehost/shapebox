@@ -13,17 +13,18 @@ import (
 )
 
 type Config struct {
-	HistoricalRecovery     *hostruntime.RetainedRecoveryBinding          `json:"historical_recovery,omitempty"`
-	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
-	ResourcePolicy         *resourcepolicy.Policy                        `json:"resource_policy,omitempty"`
-	QualificationReserve   *hostruntime.QualificationReserve             `json:"qualification_reserve,omitempty"`
-	RuntimeCapacity        *hostruntime.FleetLimits                      `json:"runtime_capacity,omitempty"`
-	RuntimeTrustFile       string                                        `json:"runtime_trust_file,omitempty"`
-	SmokeProfileFile       string                                        `json:"smoke_profile_file,omitempty"`
-	SocketPath             string                                        `json:"socket_path"`
-	AllowedUID             *uint32                                       `json:"allowed_uid"`
-	SocketGID              uint32                                        `json:"socket_gid"`
-	PreflightConfigFile    string                                        `json:"preflight_config_file"`
+	OrdinaryResumeRecoveryPolicy *hostruntime.OrdinaryResumeRecoveryPolicy     `json:"ordinary_resume_recovery_policy,omitempty"`
+	HistoricalRecovery           *hostruntime.RetainedRecoveryBinding          `json:"historical_recovery,omitempty"`
+	ResumeRetirementPolicy       *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
+	ResourcePolicy               *resourcepolicy.Policy                        `json:"resource_policy,omitempty"`
+	QualificationReserve         *hostruntime.QualificationReserve             `json:"qualification_reserve,omitempty"`
+	RuntimeCapacity              *hostruntime.FleetLimits                      `json:"runtime_capacity,omitempty"`
+	RuntimeTrustFile             string                                        `json:"runtime_trust_file,omitempty"`
+	SmokeProfileFile             string                                        `json:"smoke_profile_file,omitempty"`
+	SocketPath                   string                                        `json:"socket_path"`
+	AllowedUID                   *uint32                                       `json:"allowed_uid"`
+	SocketGID                    uint32                                        `json:"socket_gid"`
+	PreflightConfigFile          string                                        `json:"preflight_config_file"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -46,7 +47,11 @@ func LoadConfig(path string) (Config, error) {
 	return c, validateConfig(c)
 }
 func validateConfig(c Config) error {
-	if c.HistoricalRecovery != nil && (!c.HistoricalRecovery.Valid() || c.ResumeRetirementPolicy == nil || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
+	if c.OrdinaryResumeRecoveryPolicy != nil && (!c.OrdinaryResumeRecoveryPolicy.Valid() || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
+		return errors.New("ordinary recovery requires trusted provenance and initialized fleet")
+	}
+
+	if c.HistoricalRecovery != nil && (!c.HistoricalRecovery.Valid() || (c.ResumeRetirementPolicy == nil && c.OrdinaryResumeRecoveryPolicy == nil) || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("historical recovery requires exact retained binding, trust and provenance policy")
 	}
 	if c.ResumeRetirementPolicy != nil && c.ResumeRetirementPolicy.Version == 2 && (c.HistoricalRecovery != nil || c.QualificationReserve == nil || c.ResourcePolicy == nil) {
