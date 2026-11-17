@@ -1,0 +1,990 @@
+package androidacceptance
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+)
+
+// Driver runs one acceptance sequence. It is single-use.
+type Driver struct {
+	API      API
+	Foreign  ForeignProbe
+	Observer Observer
+	Ports    PortProber
+	Config   Config
+	RunID    string
+	Identity map[string]string
+	Now      func() time.Time
+	Sleep    func(context.Context, time.Duration) error
+	// Evidence stores a sanitized artifact (screenshots); nil discards them.
+	Evidence func(name string, data []byte) error
+
+	r          *Report
+	start      time.Time
+	source     machines.Machine
+	binding    androidops.Binding
+	display    string
+	expected   ProbeScreen
+	operations []string
+	checkpoint string
+	cycle      int
+	admitted   time.Time
+	forkID     string
+	snapshotID string
+}
+
+var errStop = errors.New("dependent step failed")
+
+func (d *Driver) elapsed() float64 { return d.Now().Sub(d.start).Seconds() }
+
+// check records one assertion and reports whether it passed.
+func (d *Driver) check(id, scenario, expected string, ok bool, observed string) bool {
+	d.r.Assertions = append(d.r.Assertions, Assertion{ID: id, Scenario: scenario, Expected: expected, Passed: ok, Observed: observed, Cycle: d.cycle, AtSecond: d.elapsed()})
+	if !ok {
+		prefix := id
+		if d.cycle > 0 {
+			prefix = fmt.Sprintf("%s (cycle %d)", id, d.cycle)
+		}
+		d.r.Failures = append(d.r.Failures, prefix+": expected "+expected+"; observed "+observed)
+	}
+	return ok
+}
+
+func (d *Driver) fail(id, scenario string, e error) bool {
+	return d.check(id, scenario, "operation succeeds", false, e.Error())
+}
+
+func (d *Driver) skip(step, reason string) { d.r.Skipped = append(d.r.Skipped, step+": "+reason) }
+
+func (d *Driver) name(label string) string {
+	id := d.RunID
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	return "ac-" + id + "-" + label
+}
+
+func (d *Driver) track(ref string) {
+	if ref != "" && !slices.Contains(d.operations, ref) {
+		d.operations = append(d.operations, ref)
+	}
+}
+
+// wait polls probe until it reports done, its deadline passes or it errors.
+// Read errors fail closed: they are returned, never silently re-polled.
+func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func() (bool, string, error)) (string, error) {
+	end := d.Now().Add(timeout)
+	last := "not observed"
+	for {
+		done, observed, e := probe()
+		if observed != "" {
+			last = observed
+		}
+		if e != nil {
+			return last, e
+		}
+		if done {
+			return last, nil
+		}
+		if !d.Now().Before(end) {
+			return last, fmt.Errorf("deadline %s exceeded; last observed %s", timeout, last)
+		}
+		if e := d.Sleep(ctx, d.Config.PollInterval); e != nil {
+			return last, e
+		}
+	}
+}
+
+var terminalMachine = []string{"deleted", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered"}
+
+func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration) (machines.Machine, error) {
+	var m machines.Machine
+	_, e := d.wait(ctx, timeout, func() (bool, string, error) {
+		var e error
+		if m, e = d.API.Machine(ctx, id); e != nil {
+			return false, "", e
+		}
+		d.track(m.OperationID)
+		observed := m.DesiredState + "/" + m.ObservedState
+		if m.ObservedState != state && slices.Contains(terminalMachine, m.ObservedState) {
+			return false, observed, errors.New("machine reached terminal state " + m.ObservedState)
+		}
+		return m.ObservedState == state && (state != "running" || m.RuntimeCurrent), observed, nil
+	})
+	return m, e
+}
+
+var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning"}
+
+func (d *Driver) waitCheckpoint(ctx context.Context, id, state string) (machines.CheckpointOperation, error) {
+	var c machines.CheckpointOperation
+	_, e := d.wait(ctx, d.Config.CheckpointTimeout, func() (bool, string, error) {
+		var e error
+		if c, e = d.API.Checkpoint(ctx, id); e != nil {
+			return false, "", e
+		}
+		if c.ID != id {
+			return false, c.ID, errors.New("checkpoint identity differs")
+		}
+		if c.State != state && slices.Contains(badCheckpoint, c.State) && !(state == "retired" && c.State == "cleaning") {
+			return false, c.State, errors.New("checkpoint reached " + c.State)
+		}
+		return c.State == state, c.State, nil
+	})
+	return c, e
+}
+
+// stageTracker converts staged observations into first-seen/completed times.
+type stageTracker struct {
+	phase string
+	rows  map[string]*StageTiming
+	top   int
+}
+
+func newStages(phase string) *stageTracker {
+	t := &stageTracker{phase: phase, rows: map[string]*StageTiming{}, top: -1}
+	for _, s := range append([]string{"control_plane_running"}, Stages...) {
+		t.rows[s] = &StageTiming{Phase: phase, Stage: s}
+	}
+	return t
+}
+
+func (t *stageTracker) observe(stage string, at float64) {
+	idx := stageIndex(stage)
+	row := t.rows[stage]
+	if row.FirstObservedAt == nil {
+		v := at
+		row.FirstObservedAt = &v
+	}
+	if stage == "ready" && row.CompletedAt == nil {
+		v := at
+		row.CompletedAt = &v
+	}
+	for i := 0; i < idx; i++ {
+		if r := t.rows[Stages[i]]; r.CompletedAt == nil {
+			v := at
+			r.CompletedAt = &v
+		}
+	}
+	if idx > t.top {
+		t.top = idx
+	}
+}
+
+func (t *stageTracker) completed(stage string) *float64 { return t.rows[stage].CompletedAt }
+
+func (t *stageTracker) rowsInOrder() []StageTiming {
+	var out []StageTiming
+	for _, s := range append([]string{"control_plane_running"}, Stages...) {
+		out = append(out, *t.rows[s])
+	}
+	return out
+}
+
+// awaitReady polls the control plane until the machine runs, then the node
+// observer until the guest's typed staged readiness reports ready.
+func (d *Driver) awaitReady(ctx context.Context, phase, id string, since time.Time) (machines.Machine, Readiness, *stageTracker, error) {
+	t := newStages(phase)
+	var m machines.Machine
+	var r Readiness
+	at := func() float64 { return d.Now().Sub(since).Seconds() }
+	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func() (bool, string, error) {
+		var e error
+		if m, e = d.API.Machine(ctx, id); e != nil {
+			return false, "", e
+		}
+		d.track(m.OperationID)
+		if slices.Contains(terminalMachine, m.ObservedState) {
+			return false, m.ObservedState, errors.New("machine reached terminal state " + m.ObservedState)
+		}
+		if m.ObservedState != "running" || !m.RuntimeCurrent {
+			return false, "control plane " + m.ObservedState, nil
+		}
+		row := t.rows["control_plane_running"]
+		if row.CompletedAt == nil {
+			v := at()
+			row.CompletedAt = &v
+		}
+		if r, e = d.Observer.Readiness(ctx, refOf(m)); e != nil {
+			return false, "", e
+		}
+		t.observe(r.Stage, at())
+		return r.Stage == "ready", "stage " + r.Stage, nil
+	})
+	d.r.Stages = append(d.r.Stages, t.rowsInOrder()...)
+	return m, r, t, e
+}
+
+func short(s string) string {
+	if len(s) > 160 {
+		return s[:160] + "…"
+	}
+	return s
+}
+
+// android runs one typed action and returns its validated result, or nil and
+// the recorded failure detail. It never resubmits an action.
+func (d *Driver) android(ctx context.Context, machine string, q AndroidRequest) (*androidops.Result, AndroidOutcome, error) {
+	o, e := d.API.Android(ctx, machine, q)
+	if e != nil {
+		return nil, o, e
+	}
+	if o.Status != "completed" || o.Result == nil {
+		return nil, o, fmt.Errorf("Android %s operation %s ended %s %s", q.Action, o.OperationID, o.Status, short(o.Detail))
+	}
+	return o.Result, o, nil
+}
+
+func (d *Driver) describe(ctx context.Context, id string) (*androidops.Result, error) {
+	res, _, e := d.android(ctx, id, AndroidRequest{Action: "describe"})
+	if e != nil {
+		return nil, e
+	}
+	if res.Display == nil || !res.Display.Ready || res.Display.Width != 720 || res.Display.Height != 1280 {
+		return res, errors.New("describe display is not a ready 720x1280 portrait display")
+	}
+	return res, nil
+}
+
+func (d *Driver) screenshot(label string, f *Frame) (string, error) {
+	data, sum, e := f.PNG()
+	if e != nil {
+		return "", e
+	}
+	if d.r.Screenshots == nil {
+		d.r.Screenshots = map[string]string{}
+	}
+	d.r.Screenshots[label] = sum
+	if d.Evidence != nil {
+		if e = d.Evidence("screenshots/"+label+".png", data); e != nil {
+			return sum, e
+		}
+	}
+	return sum, nil
+}
+
+// waitScreen reads frames until the probe screen satisfies want.
+func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen) bool) (ProbeScreen, *Frame, error) {
+	var s ProbeScreen
+	var f *Frame
+	var previous string
+	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
+		var e error
+		if f, e = v.Frame(ctx); e != nil {
+			return false, "", e
+		}
+		located, le := LocateProbe(f)
+		if le != nil {
+			return false, le.Error(), nil
+		}
+		// Require two consecutive identical observations so a pressed or
+		// animating button is never accepted as the settled state.
+		settled := located.Swipe+located.ButtonSHA256 == previous
+		previous = located.Swipe + located.ButtonSHA256
+		s = located
+		return settled && want(located), "swipe " + located.Swipe + " button " + located.ButtonSHA256[:12], nil
+	})
+	return s, f, e
+}
+
+func (d *Driver) openViewer(ctx context.Context, machine, orientation string, w, h int, id, scenario string) (Viewer, *Frame, bool) {
+	v, e := d.API.OpenViewer(ctx, machine, orientation)
+	if e != nil {
+		d.fail(id, scenario, e)
+		return nil, nil, false
+	}
+	f, e := v.Frame(ctx)
+	if e != nil {
+		v.Close()
+		d.fail(id, scenario, e)
+		return nil, nil, false
+	}
+	ok := d.check(id, scenario, fmt.Sprintf("complete native %dx%d frame", w, h), f.valid() && f.Width == w && f.Height == h, fmt.Sprintf("%dx%d", f.Width, f.Height))
+	if !ok {
+		v.Close()
+		return nil, nil, false
+	}
+	return v, f, true
+}
+
+// establishState taps the button and swipes right, recording the expected
+// probe state that later RAM restores must preserve.
+func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bool {
+	initial, frame, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeNone })
+	if !d.check(prefix+".probe_visible", "M6-02 probe visible", "probe activity with swipe area 'none'", e == nil, errText(e, "swipe "+initial.Swipe)) {
+		return false
+	}
+	if _, e = d.screenshot(prefix+"-initial", frame); e != nil {
+		return d.fail(prefix+".screenshot", "M6-02 screenshot", e)
+	}
+	if e = v.Tap(ctx, initial.TapX, initial.TapY); e != nil {
+		return d.fail(prefix+".tap", "M6-02 tap", e)
+	}
+	tapped, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.ButtonSHA256 != initial.ButtonSHA256 })
+	if !d.check(prefix+".tap", "M6-02 tap", "button text changes after one tap", e == nil, errText(e, "button "+tapped.ButtonSHA256)) {
+		return false
+	}
+	mid := (initial.SwipeTop + initial.SwipeBottom) / 2
+	if e = v.Swipe(ctx, 540, mid, 180, mid); e != nil {
+		return d.fail(prefix+".swipe_left", "M6-02 swipe", e)
+	}
+	left, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeLeft })
+	if !d.check(prefix+".swipe_left", "M6-02 swipe", "swipe area turns 'left' (green)", e == nil, errText(e, "swipe "+left.Swipe)) {
+		return false
+	}
+	if e = v.Swipe(ctx, 180, mid, 540, mid); e != nil {
+		return d.fail(prefix+".swipe_right", "M6-02 swipe", e)
+	}
+	right, frame, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeRight })
+	if !d.check(prefix+".swipe_right", "M6-02 swipe", "swipe area turns 'right' (amber)", e == nil, errText(e, "swipe "+right.Swipe)) {
+		return false
+	}
+	sum, e := d.screenshot(prefix+"-after-input", frame)
+	if !d.check(prefix+".screenshot", "M6-02 screenshot", "native PNG of a complete 720x1280 frame", e == nil && frame.Width == 720 && frame.Height == 1280, errText(e, "png sha256 "+sum)) {
+		return false
+	}
+	d.check(prefix+".button_retained", "M6-02 input", "swipes do not change the tapped button state", right.ButtonSHA256 == tapped.ButtonSHA256, right.ButtonSHA256)
+	d.expected = right
+	return right.ButtonSHA256 == tapped.ButtonSHA256
+}
+
+func errText(e error, ok string) string {
+	if e != nil {
+		return e.Error()
+	}
+	return ok
+}
+
+// Run executes the complete sequence and always returns a finished report.
+func (d *Driver) Run(ctx context.Context) *Report {
+	d.Config.defaults()
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Sleep == nil {
+		d.Sleep = pause
+	}
+	d.start = d.Now()
+	tasks := []string{"M6-01", "M6-02", "M6-03", "M6-05", "M0-11"}
+	if d.Config.Cycles >= 100 {
+		tasks = append(tasks, "M0-10")
+	}
+	d.r = &Report{Version: 1, Kind: "android-managed-acceptance", RunID: d.RunID, TrackerTasks: tasks, StartedAt: d.start, Identity: map[string]string{}, RequestedCycle: d.Config.Cycles, Failures: []string{}, Teardown: map[string]any{}}
+	for k, v := range d.Identity {
+		d.r.Identity[k] = v
+	}
+	sum := sha256.Sum256(d.Config.APK)
+	if d.Config.Cycles < 1 || len(d.Config.APK) == 0 || hex.EncodeToString(sum[:]) != d.Config.APKSHA256 {
+		d.check("config", "configuration", "at least one cycle and the pinned probe APK bytes", false, fmt.Sprintf("cycles=%d apk_sha256=%s", d.Config.Cycles, hex.EncodeToString(sum[:])))
+		d.r.finish(d.Now())
+		return d.r
+	}
+	created := false
+	steps := []struct {
+		name string
+		fn   func(context.Context) error
+	}{
+		{"template", d.stepTemplate},
+		{"create_and_cold_readiness", func(ctx context.Context) error { e := d.stepCreate(ctx); created = d.source.ID != ""; return e }},
+		{"describe_and_first_frame", d.stepDescribe},
+		{"apk_install_launch", d.stepAPK},
+		{"orientation_logcat_text", d.stepDeviceOperations},
+		{"input_and_screenshot", d.stepInput},
+		{"negative_checks", d.stepNegatives},
+		{"stop_fork_start", d.stepStopForkStart},
+		{"checkpoint_cycles", d.stepCycles},
+	}
+	var stopped error
+	for _, s := range steps {
+		if stopped != nil {
+			d.skip(s.name, "earlier step failed: "+stopped.Error())
+			continue
+		}
+		if e := ctx.Err(); e != nil {
+			stopped = e
+			d.skip(s.name, "context ended")
+			continue
+		}
+		if e := s.fn(ctx); e != nil {
+			stopped = fmt.Errorf("%s: %w", s.name, e)
+		}
+	}
+	if created {
+		if stopped != nil && d.Config.KeepOnFailure {
+			d.skip("teardown", "retained for investigation (--keep-on-failure)")
+			d.r.Teardown["retained"] = true
+		} else {
+			d.teardown(context.WithoutCancel(ctx))
+		}
+	}
+	d.r.finish(d.Now())
+	return d.r
+}
+
+// stepResult converts recorded failures since a mark into a stop error.
+func (d *Driver) since(mark int) error {
+	if len(d.r.Failures) > mark {
+		return errStop
+	}
+	return nil
+}
+
+func (d *Driver) stepTemplate(ctx context.Context) error {
+	mark := len(d.r.Failures)
+	list, e := d.API.Templates(ctx)
+	if e != nil {
+		d.fail("M6-01.template", "template discovery", e)
+		return errStop
+	}
+	var t *machines.Template
+	for i := range list {
+		if list[i].ID == d.Config.TemplateID {
+			t = &list[i]
+		}
+	}
+	if !d.check("M6-01.template", "template discovery", "configured Android template is listed with typed Android actions", t != nil && t.AndroidActions && t.Android != nil, fmt.Sprintf("found=%t", t != nil)) {
+		return errStop
+	}
+	shape := hostruntime.AndroidRuntimeShape()
+	d.check("M6-01.template_shape", "template discovery", "pinned Android runtime shape", t.Spec.RuntimeProfile != nil && *t.Spec.RuntimeProfile == shape, fmt.Sprintf("%+v", t.Spec.RuntimeProfile))
+	l := t.Android.Limitations
+	d.check("M6-05.limitations", "ADB exposure policy", "raw_adb=false, adb_exposure=guest_loopback_only, x86_64 only, no Google services", !l.RawADB && l.ADBExposure == "guest_loopback_only" && reflect.DeepEqual(l.NativeABIs, []string{"x86_64"}) && !l.GooglePlayServices && !l.ARMTranslation, fmt.Sprintf("raw_adb=%t exposure=%s abis=%v", l.RawADB, l.ADBExposure, l.NativeABIs))
+	d.check("M6-03.template_disclosure", "fork disclosure", "fixed fork disclosure, snapshot disks and writable mounts", reflect.DeepEqual(t.Android.ForkDisclosure, androidruntime.AndroidForkDisclosure()) && reflect.DeepEqual(t.Android.SnapshotDisks, androidruntime.SnapshotDisks()) && reflect.DeepEqual(t.Android.WritableMounts, androidruntime.WritableMounts()), fmt.Sprintf("copied=%v disks=%v", t.Android.ForkDisclosure.Copied, t.Android.SnapshotDisks))
+	d.r.Identity["runtime_acceptance_label"] = l.RuntimeAcceptance
+	return d.since(mark)
+}
+
+func (d *Driver) stepCreate(ctx context.Context) error {
+	admitted := d.Now()
+	m, e := d.API.CreateMachine(ctx, d.name("create"), d.Config.TemplateID)
+	if e != nil {
+		d.fail("M6-01.create", "Android machine admission", e)
+		return errStop
+	}
+	d.source, d.admitted = m, admitted
+	d.track(m.OperationID)
+	d.r.Identity["machine_id"] = m.ID
+	m, r, t, e := d.awaitReady(ctx, "cold", m.ID, admitted)
+	if m.ID != "" {
+		d.source = m
+	}
+	d.r.Identity["node_id"] = m.NodeID
+	if !d.check("M6-01.cold_readiness", "Android boot/display/ADB/Binder", "staged readiness reaches 'ready' (container, storage, android, binder, adb, display)", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
+		return errStop
+	}
+	if v := t.completed("android"); v != nil {
+		d.r.sample("android_boot_completed", *v)
+	}
+	if v := t.completed("ready"); v != nil {
+		d.r.sample("android_ready", *v)
+	}
+	d.binding.GuestBootID, d.binding.ContainerID = r.GuestBootID, r.ContainerID
+	d.r.Identity["cold_admission_unix"] = fmt.Sprint(admitted.Unix())
+	return nil
+}
+
+func (d *Driver) stepDescribe(ctx context.Context) error {
+	mark := len(d.r.Failures)
+	nodeBoot, nodeContainer := d.binding.GuestBootID, d.binding.ContainerID
+	res, e := d.describe(ctx, d.source.ID)
+	if e != nil {
+		d.fail("M6-01.describe", "typed Android describe", e)
+		return errStop
+	}
+	d.r.sample("android_api_describe", d.Now().Sub(d.admitted).Seconds())
+	d.binding, d.display = res.Binding, res.Display.Epoch
+	d.check("M6-01.binding_matches_node", "typed Android describe", "API binding boot and container equal the node observation", res.Binding.GuestBootID == nodeBoot && res.Binding.ContainerID == nodeContainer, res.Binding.GuestBootID+" "+res.Binding.ContainerID)
+	v, f, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M6-02.first_frame", "native viewer")
+	if !ok {
+		return errStop
+	}
+	defer v.Close()
+	d.r.sample("android_first_frame", f.ReceivedAt.Sub(d.admitted).Seconds())
+	if _, e = d.screenshot("cold-first-frame", f); e != nil {
+		d.fail("M6-02.first_frame_png", "native screenshot", e)
+	}
+	return d.since(mark)
+}
+
+func (d *Driver) stepAPK(ctx context.Context) error {
+	up, e := d.API.UploadAPK(ctx, d.name("apk"), d.source.ID, d.Config.APK, d.Config.APKSHA256)
+	if e != nil {
+		d.fail("M6-02.apk_upload", "APK upload", e)
+		return errStop
+	}
+	b := d.binding
+	res, _, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "install", Binding: &b, TransferID: up.TransferID, Upload: &up.Upload})
+	if !d.check("M6-02.apk_install", "APK install", "installed base APK hash equals the pinned probe and package is "+ProbePackage, e == nil && res.InstalledSHA256 == d.Config.APKSHA256 && res.Package == ProbePackage, errText(e, func() string {
+		if res == nil {
+			return ""
+		}
+		return res.Package + " " + res.InstalledSHA256
+	}())) {
+		return errStop
+	}
+	if !d.packagePresent(ctx, d.source.ID, "M6-02.apk_list", "APK list") {
+		return errStop
+	}
+	return d.launch(ctx, d.source.ID, "M6-02.apk_launch")
+}
+
+func (d *Driver) packagePresent(ctx context.Context, machine, id, scenario string) bool {
+	b := d.binding
+	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
+	return d.check(id, scenario, "third-party package list contains "+ProbePackage, e == nil && slices.Contains(res.Packages, ProbePackage), errText(e, func() string {
+		if res == nil {
+			return ""
+		}
+		return strings.Join(res.Packages, ",")
+	}()))
+}
+
+func (d *Driver) launch(ctx context.Context, machine, id string) error {
+	b := d.binding
+	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "launch", Binding: &b, Package: ProbePackage})
+	if !d.check(id, "APK launch", "ordinary launcher activity of "+ProbePackage, e == nil && res.Package == ProbePackage, errText(e, func() string {
+		if res == nil {
+			return ""
+		}
+		return res.Activity
+	}())) {
+		return errStop
+	}
+	return nil
+}
+
+func (d *Driver) stepDeviceOperations(ctx context.Context) error {
+	b := d.binding
+	res, _, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "logcat", Binding: &b})
+	d.check("M6-02.logcat", "bounded logcat", "completed, at most 1024 bytes of valid UTF-8 bound to the current incarnation", e == nil && len(res.Log) <= androidops.MaxLogBytes, errText(e, func() string {
+		if res == nil {
+			return ""
+		}
+		return fmt.Sprintf("%d bytes truncated=%t", len(res.Log), res.LogTruncated)
+	}()))
+	// The probe has no editable field: typed text must not report delivery.
+	_, o, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
+	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is not reported as delivered", e != nil && o.Result == nil, errText(nil, o.Status+" "+short(o.Detail)))
+	initial := d.display
+	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "landscape", DisplayEpoch: initial})
+	if !d.check("M6-02.orientation_landscape", "signed orientation", "ready 1280x720 landscape with a new display epoch", e == nil && res.Display != nil && res.Display.Width == 1280 && res.Display.Height == 720 && res.Display.Epoch != initial, errText(e, fmt.Sprintf("%+v", res.Display))) {
+		return errStop
+	}
+	landscape := res.Display.Epoch
+	if v, _, ok := d.openViewer(ctx, d.source.ID, "landscape", 1280, 720, "M6-02.orientation_landscape_frame", "signed orientation"); ok {
+		v.Close()
+	}
+	_, o, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
+	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is refused", e != nil && o.Result == nil, o.Status+" "+short(o.Detail))
+	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: landscape})
+	if !d.check("M6-02.orientation_portrait", "signed orientation", "ready 720x1280 portrait with a new display epoch", e == nil && res.Display != nil && res.Display.Width == 720 && res.Display.Height == 1280 && res.Display.Epoch != landscape, errText(e, fmt.Sprintf("%+v", res.Display))) {
+		return errStop
+	}
+	d.display = res.Display.Epoch
+	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M6-02.orientation_portrait_frame", "signed orientation")
+	if !ok {
+		return errStop // display state is unknown; later frames cannot be trusted
+	}
+	v.Close()
+	// Logcat, text and stale-epoch failures are recorded but leave the device
+	// in a known portrait state, so independent later steps still run.
+	return nil
+}
+
+func (d *Driver) stepInput(ctx context.Context) error {
+	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M6-02.viewer", "native viewer")
+	if !ok {
+		return errStop
+	}
+	defer v.Close()
+	if !d.establishState(ctx, v, "M6-02.input") {
+		return errStop
+	}
+	return nil
+}
+
+func (d *Driver) exposure(ctx context.Context, m machines.Machine, id string) bool {
+	x, e := d.Observer.Exposure(ctx, refOf(m))
+	if e != nil {
+		return d.fail(id, "ADB exposure", e)
+	}
+	bad := ExposureVerdict(x)
+	return d.check(id, "ADB exposure", "ADB only on guest 127.0.0.1, firewall drops present, no guest NIC, no host ADB listener", len(bad) == 0, strings.Join(bad, "; "))
+}
+
+func (d *Driver) stepNegatives(ctx context.Context) error {
+	for _, kind := range []string{"exec", "files", "terminals", "previews"} {
+		rejected, e := d.API.RawAccess(ctx, d.source.ID, kind)
+		ok := e == nil && rejected != nil && rejected.Status == 403 && rejected.Code == "raw_android_access_not_offered"
+		if kind == "previews" && d.Config.PreviewDisabled && e == nil && rejected != nil && rejected.Status == 404 {
+			ok = true
+		}
+		observed := errText(e, "")
+		if rejected != nil {
+			observed = fmt.Sprintf("%d %s", rejected.Status, rejected.Code)
+		}
+		d.check("M6-05.raw_"+kind+"_refused", "raw ADB refused", "403 raw_android_access_not_offered for generic "+kind, ok, observed)
+	}
+	if d.Foreign == nil {
+		d.check("M6-05.other_project_denied", "other-project denial", "foreign identity configured", false, "no foreign identity configured")
+	} else {
+		read, action, e := d.Foreign.Probe(ctx, d.Config.Project, d.source.ID)
+		denied := func(status int) bool { return status == 403 || status == 404 }
+		ok := e == nil && read != nil && action != nil && denied(read.Status) && denied(action.Status)
+		observed := errText(e, "")
+		if read != nil && action != nil {
+			observed = fmt.Sprintf("read %d %s; action %d %s", read.Status, read.Code, action.Status, action.Code)
+		}
+		d.check("M6-05.other_project_denied", "other-project denial", "non-member read and typed Android action are refused (403/404)", ok, observed)
+	}
+	d.exposure(ctx, d.source, "M6-05.adb_loopback_only")
+	if len(d.Config.ExternalADBTargets) == 0 {
+		d.check("M6-05.no_public_adb", "public ADB reachability", "at least one external vantage target configured", false, "none configured")
+	}
+	for _, target := range d.Config.ExternalADBTargets {
+		e := d.Ports.Dial(ctx, target)
+		d.check("M6-05.no_public_adb", "public ADB reachability", "TCP connect to "+target+" fails", e != nil, errText(e, "connected"))
+	}
+	// Negative checks never change device state; continue regardless.
+	return nil
+}
+
+// stepStopForkStart stops cleanly, forks from a disk snapshot while the
+// source is stopped (one machine of capacity at a time), deletes the fork and
+// snapshot, then cold-starts the source and proves durable versus RAM state.
+func (d *Driver) stepStopForkStart(ctx context.Context) error {
+	sourceIdentity, e := d.Observer.Identity(ctx, refOf(d.source))
+	if e != nil {
+		d.fail("M6-03.source_identity", "fork identifiers", e)
+	}
+	if e = d.API.Lifecycle(ctx, d.name("stop-1"), "stop", d.source.ID); e != nil {
+		d.fail("M6-01.stop", "clean stop", e)
+		return errStop
+	}
+	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout)
+	if !d.check("M6-01.stop", "clean stop", "machine observed stopped", e == nil, errText(e, m.ObservedState)) {
+		return errStop
+	}
+	d.source = m
+	d.fork(ctx, sourceIdentity)
+	started := d.Now()
+	if e = d.API.Lifecycle(ctx, d.name("start-1"), "start", d.source.ID); e != nil {
+		d.fail("M6-01.start", "cold restart", e)
+		return errStop
+	}
+	m, r, t, e := d.awaitReady(ctx, "cold_restart", d.source.ID, started)
+	if !d.check("M6-01.cold_restart_readiness", "cold restart", "staged readiness reaches 'ready' after clean stop/start", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
+		return errStop
+	}
+	d.source = m
+	if v := t.completed("ready"); v != nil {
+		d.r.sample("android_cold_restart_ready", *v)
+	}
+	previous := d.binding
+	res, e := d.describe(ctx, d.source.ID)
+	if e != nil {
+		d.fail("M6-01.cold_restart_describe", "cold restart", e)
+		return errStop
+	}
+	d.binding, d.display = res.Binding, res.Display.Epoch
+	d.check("M0-10.cold_new_boot", "cold restart", "new guest boot identity after stop/start", res.Binding.GuestBootID != previous.GuestBootID, res.Binding.GuestBootID)
+	if !d.packagePresent(ctx, d.source.ID, "M0-10.cold_package_retained", "app persistence across stop/start") {
+		return errStop
+	}
+	if d.launch(ctx, d.source.ID, "M0-10.cold_relaunch") != nil {
+		return errStop
+	}
+	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M0-10.cold_viewer", "app persistence across stop/start")
+	if !ok {
+		return errStop
+	}
+	defer v.Close()
+	// Activity RAM state must reset across a cold boundary; durable install remains.
+	if !d.establishState(ctx, v, "M0-10.cold") {
+		return errStop
+	}
+	// Fork findings are recorded; only resources left behind block the cycles,
+	// which need the capacity the fork held.
+	if d.forkID != "" || d.snapshotID != "" {
+		return errStop
+	}
+	return nil
+}
+
+func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
+	snap, e := d.API.CreateSnapshot(ctx, d.name("snapshot"), d.source.ID)
+	if e != nil {
+		d.fail("M6-03.snapshot", "snapshot", e)
+		return
+	}
+	d.r.Identity["snapshot_id"] = snap.ID
+	d.snapshotID = snap.ID
+	_, e = d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
+		s, e := d.API.Snapshot(ctx, snap.ID)
+		if e != nil {
+			return false, "", e
+		}
+		if s.State == "deleted" || s.State == "deleting" {
+			return false, s.State, errors.New("snapshot " + s.State)
+		}
+		snap = s
+		return s.State == "ready", s.State, nil
+	})
+	if !d.check("M6-03.snapshot", "snapshot", "snapshot of the stopped machine is ready with root and data disks", e == nil && snap.Manifest != nil, errText(e, snap.State)) {
+		d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
+		return
+	}
+	admitted := d.Now()
+	f, e := d.API.RestoreSnapshot(ctx, d.name("restore"), snap.ID)
+	if e != nil {
+		d.fail("M6-03.restore", "fork", e)
+		d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
+		return
+	}
+	d.track(f.Machine.OperationID)
+	d.forkID = f.Machine.ID
+	d.r.Identity["fork_machine_id"] = f.Machine.ID
+	d.check("M6-03.fork_disclosure", "fork disclosure", "restore response carries the fixed Android fork disclosure", f.Disclosure != nil && reflect.DeepEqual(*f.Disclosure, androidruntime.AndroidForkDisclosure()), fmt.Sprintf("%v", f.Disclosure != nil))
+	fm, r, _, e := d.awaitReady(ctx, "fork", f.Machine.ID, admitted)
+	if d.check("M6-03.fork_readiness", "fork", "fork reaches staged readiness 'ready'", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
+		d.r.sample("fork_restore_running", d.Now().Sub(admitted).Seconds())
+		res, e := d.describe(ctx, fm.ID)
+		if d.check("M6-03.fork_describe", "fork", "typed describe on the fork", e == nil, errText(e, "")) {
+			saved := d.binding
+			d.binding = res.Binding
+			d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
+			d.binding = saved
+			d.check("M6-03.fork_new_boot", "fork identifiers", "fork boots with its own guest boot identity", res.Binding.GuestBootID != saved.GuestBootID, res.Binding.GuestBootID)
+			d.check("M6-03.fork_container_identity_copied", "fork identifiers", "container identity copied as disclosed", res.Binding.ContainerID == saved.ContainerID, res.Binding.ContainerID)
+		}
+		fi, e := d.Observer.Identity(ctx, refOf(fm))
+		if e != nil {
+			d.fail("M6-03.fork_identity", "fork identifiers", e)
+		} else {
+			// SSH host keys are compared only when the image has them.
+			ssh := fi.SSHHostKeys != sourceIdentity.SSHHostKeys || (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "")
+			d.check("M6-03.platform_identity_reset", "fork identifiers", "OS machine-id and hostname (and SSH host keys, when present) differ from the source", fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID && fi.Hostname != sourceIdentity.Hostname && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", fi.OSMachineID != sourceIdentity.OSMachineID, fi.Hostname != sourceIdentity.Hostname, fi.SSHHostKeys != ""))
+			d.check("M6-03.android_identifiers_copied", "fork identifiers", "ANDROID_ID and ADB keys copied as disclosed", fi.AndroidID != "" && fi.AndroidID == sourceIdentity.AndroidID && fi.ADBKeys == sourceIdentity.ADBKeys, fmt.Sprintf("android_id_copied=%t adb_keys_copied=%t", fi.AndroidID == sourceIdentity.AndroidID, fi.ADBKeys == sourceIdentity.ADBKeys))
+		}
+	}
+	d.deleteFork(ctx, "fork-delete", "M6-03.fork_delete")
+	d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
+}
+
+func (d *Driver) deleteFork(ctx context.Context, label, check string) {
+	id := d.forkID
+	if e := d.API.Lifecycle(ctx, d.name(label), "delete", id); e != nil {
+		d.fail(check, "fork cleanup", e)
+		return
+	}
+	_, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
+	if d.check(check, "fork cleanup", "fork machine deleted", e == nil, errText(e, "deleted")) {
+		d.forkID = ""
+	}
+}
+
+func (d *Driver) deleteSnapshot(ctx context.Context, id, label, check string) {
+	if e := d.API.DeleteSnapshot(ctx, d.name(label), id); e != nil {
+		d.fail(check, "snapshot cleanup", e)
+		return
+	}
+	_, e := d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
+		s, e := d.API.Snapshot(ctx, id)
+		if e != nil {
+			return false, "", e
+		}
+		return s.State == "deleted", s.State, nil
+	})
+	if d.check(check, "snapshot cleanup", "snapshot deleted", e == nil, errText(e, "deleted")) {
+		d.snapshotID = ""
+	}
+}
+
+func (d *Driver) stepCycles(ctx context.Context) error {
+	defer func() { d.cycle = 0 }()
+	previous := ""
+	for i := 1; i <= d.Config.Cycles; i++ {
+		d.cycle = i
+		mark := len(d.r.Failures)
+		c := Cycle{Cycle: i}
+		e := d.runCycle(ctx, &c, previous)
+		c.Failures = append([]string(nil), d.r.Failures[mark:]...)
+		c.Passed = e == nil && len(c.Failures) == 0
+		d.r.Cycles = append(d.r.Cycles, c)
+		if !c.Passed {
+			return errStop
+		}
+		previous = c.CheckpointID
+	}
+	return nil
+}
+
+func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error {
+	before := d.binding
+	t := d.Now()
+	cp, e := d.API.CheckpointAction(ctx, d.name(fmt.Sprintf("suspend-%d", c.Cycle)), "suspend", d.source.ID)
+	if e != nil {
+		d.fail("M0-10.suspend", "checkpoint", e)
+		return errStop
+	}
+	c.CheckpointID, d.checkpoint = cp.ID, cp.ID
+	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended")
+	if e == nil {
+		_, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout)
+	}
+	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a suspend receipt", e == nil && cp.SuspendReceipt != nil, errText(e, cp.State)) {
+		return errStop
+	}
+	c.SuspendSeconds = d.Now().Sub(t).Seconds()
+	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
+	if e = d.Sleep(ctx, d.Config.SuspendDwell); e != nil {
+		return e
+	}
+	t = d.Now()
+	if cp, e = d.API.CheckpointAction(ctx, d.name(fmt.Sprintf("resume-%d", c.Cycle)), "resume", d.source.ID); e != nil {
+		d.fail("M0-10.resume", "restore", e)
+		return errStop
+	}
+	cp, e = d.waitCheckpoint(ctx, cp.ID, "running")
+	var m machines.Machine
+	if e == nil {
+		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout)
+	}
+	warm := cp.ResumeCommand != nil && cp.ResumeCommand.Version == 5 && cp.ResumeCommand.Action == "machine.resume"
+	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) reaches running", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
+		return errStop
+	}
+	d.source = m
+	c.ResumeSeconds = d.Now().Sub(t).Seconds()
+	d.r.sample("checkpoint_resume", c.ResumeSeconds)
+	verify := d.Now()
+	r, e := d.Observer.Readiness(ctx, refOf(m))
+	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot", e == nil && r.Stage == "ready" && r.GuestBootID == before.GuestBootID, errText(e, r.Stage+" "+r.GuestBootID))
+	res, e := d.describe(ctx, d.source.ID)
+	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, container and container epoch after resume", e == nil && res.Binding.GuestBootID == before.GuestBootID && res.Binding.ContainerID == before.ContainerID && res.Binding.ContainerEpoch == before.ContainerEpoch, errText(e, func() string {
+		if res == nil {
+			return ""
+		}
+		return res.Binding.GuestBootID + " " + res.Binding.ContainerEpoch
+	}())) {
+		return errStop
+	}
+	d.binding, d.display = res.Binding, res.Display.Epoch
+	d.exposure(ctx, m, "M0-10.adb_loopback_only")
+	if s, e := d.Observer.Clock(ctx, refOf(m)); e != nil {
+		d.fail("M0-10.clock", "clock", e)
+	} else {
+		guest := s.GuestUnixS * 1000
+		tol := d.Config.ClockTolerance.Milliseconds()
+		skew := guest - (s.HostBeforeUnixM+s.HostAfterUnixM)/2
+		c.ClockSkewMS = &skew
+		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), guest >= s.HostBeforeUnixM-tol && guest <= s.HostAfterUnixM+tol, fmt.Sprintf("skew %dms", skew))
+	}
+	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M0-10.display", "display")
+	if !ok {
+		return errStop
+	}
+	defer v.Close()
+	want := d.expected
+	got, f, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == want.Swipe && s.ButtonSHA256 == want.ButtonSHA256 })
+	if !d.check("M0-10.app_state", "app state", "probe RAM state (tap count, swipe "+want.Swipe+") preserved across resume", e == nil, errText(e, "swipe "+got.Swipe)) {
+		return errStop
+	}
+	d.r.sample("checkpoint_resume_to_frame", f.ReceivedAt.Sub(t).Seconds())
+	// Prove input after restore and change state for the next cycle.
+	next, x1, x2 := SwipeLeft, 540, 180
+	if want.Swipe == SwipeLeft {
+		next, x1, x2 = SwipeRight, 180, 540
+	}
+	mid := (got.SwipeTop + got.SwipeBottom) / 2
+	if e = v.Swipe(ctx, x1, mid, x2, mid); e == nil {
+		got, _, e = d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == next })
+	}
+	if !d.check("M0-10.input_after_resume", "input", "swipe after resume turns the area '"+next+"'", e == nil, errText(e, got.Swipe)) {
+		return errStop
+	}
+	d.expected = got
+	c.VerifySeconds = d.Now().Sub(verify).Seconds()
+	if previous != "" {
+		t = d.Now()
+		if _, e = d.API.Collect(ctx, d.name(fmt.Sprintf("collect-%d", c.Cycle)), previous); e != nil {
+			d.fail("M0-10.collect", "checkpoint collection", e)
+			return errStop
+		}
+		old, e := d.waitCheckpoint(ctx, previous, "retired")
+		ok := e == nil && old.CollectReceipt != nil && old.CollectReceipt.ArtifactsRemoved && old.CollectReceipt.BackingRemoved
+		if !d.check("M0-10.collect", "checkpoint collection", "previous checkpoint retired with artifacts and backing removed", ok, errText(e, old.State)) {
+			return errStop
+		}
+		c.CollectSeconds = d.Now().Sub(t).Seconds()
+		d.r.sample("checkpoint_collect", c.CollectSeconds)
+	}
+	return nil
+}
+
+// teardown deletes everything the run created through typed product paths and
+// then asks the node observer for leftovers of every operation it observed.
+func (d *Driver) teardown(ctx context.Context) {
+	mark := len(d.r.Failures)
+	d.r.Teardown["attempted"] = true
+	// An interrupted fork step leaves its fork or snapshot for teardown.
+	if d.forkID != "" {
+		if f, e := d.API.Machine(ctx, d.forkID); e != nil || f.ObservedState != "deleted" {
+			d.deleteFork(ctx, "teardown-fork-delete", "teardown.fork_delete")
+		}
+	}
+	if d.snapshotID != "" {
+		if s, e := d.API.Snapshot(ctx, d.snapshotID); e != nil || s.State != "deleted" {
+			d.deleteSnapshot(ctx, d.snapshotID, "teardown-snapshot-delete", "teardown.snapshot_delete")
+		}
+	}
+	m, e := d.API.Machine(ctx, d.source.ID)
+	if e != nil {
+		d.fail("teardown.read", "teardown", e)
+	}
+	if e == nil && m.ObservedState != "deleted" {
+		if m.ObservedState == "running" || m.DesiredState == "running" {
+			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
+				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout)
+			}
+			d.check("teardown.stop", "teardown", "machine stopped", e == nil, errText(e, m.ObservedState))
+		}
+		if e == nil && d.checkpoint != "" {
+			if _, e = d.API.CheckpointAction(ctx, d.name("teardown-checkpoint-delete"), "checkpoint-delete", m.ID); e == nil {
+				var c machines.CheckpointOperation
+				c, e = d.waitCheckpoint(ctx, d.checkpoint, "retired")
+				if e == nil && (c.CleanupReceipt == nil || !c.CleanupReceipt.ArtifactsRemoved) {
+					e = errors.New("checkpoint cleanup lacks artifact removal proof")
+				}
+			}
+			d.check("teardown.checkpoint_delete", "teardown", "retained checkpoint retired with artifacts removed", e == nil, errText(e, "retired"))
+		} else if e == nil {
+			e = d.API.Lifecycle(ctx, d.name("teardown-delete"), "delete", m.ID)
+			d.check("teardown.delete_admitted", "teardown", "delete admitted", e == nil, errText(e, "admitted"))
+		}
+		if e == nil {
+			_, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout)
+			d.check("teardown.deleted", "teardown", "machine observed deleted", e == nil, errText(e, "deleted"))
+		}
+	}
+	leaks, e := d.Observer.Leaks(ctx, d.operations)
+	if e != nil {
+		d.fail("teardown.leaks", "leak check", e)
+	} else {
+		d.check("teardown.leaks", "leak check", "no live process, work path, cgroup, namespace or host ADB listener for any run operation", leaks.Empty(), fmt.Sprintf("%+v", leaks))
+	}
+	d.r.Teardown["operations"] = d.operations
+	d.r.Teardown["passed"] = len(d.r.Failures) == mark
+}

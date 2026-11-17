@@ -1,0 +1,262 @@
+# Managed Android acceptance (M6-01, M6-02/03/05, M0-10, M0-11)
+
+`cmd/android-acceptance` runs the managed Android acceptance sequence against an
+installed control plane (CP) and one enrolled Android-capable node, through the
+same browser-facing API a user has. `scripts/lab/android_acceptance_observer.py`
+is its read-only node-side observer. This runbook is the one-command procedure for
+a later lab run. **Nothing here has run against a managed node yet**: the driver,
+observer and their unit tests are source evidence only, and the tracker keeps
+M6-01–05 and M0-10 open until a real run is reviewed.
+
+Run it in this order, each as a separate authorized run:
+
+1. `cycles: 2` — M6-01 cold readiness plus the two-cycle managed gate.
+2. `cycles: 100` — M0-10 (the report claims M0-10 only when `cycles >= 100`).
+
+## What one run does
+
+Every step uses typed product APIs. The driver never sends raw ADB, never uses the
+generic exec, file, terminal or preview routes (it only checks that they are
+refused), and never resubmits a mutation. Each mutation has a fresh run-scoped
+request name. Polls are reads that stop at a deadline. A failed read or a missed
+deadline fails the assertion. Every assertion is recorded in the report, passed or
+failed. After a failed step, the steps that depend on it are recorded as skipped;
+nothing is attempted against unknown state. Teardown always runs, unless
+`--keep-on-failure` is given.
+
+| Step | Assertions (report `id`) |
+|---|---|
+| Template discovery | `M6-01.template`, `M6-01.template_shape` (pinned Android shape), `M6-05.limitations` (`raw_adb=false`, `adb_exposure=guest_loopback_only`, x86_64 only, no Google services), `M6-03.template_disclosure` |
+| Create and cold readiness | `M6-01.create`, `M6-01.cold_readiness`: the CP reports running, then the node observer reports typed stages `agent → container → storage → android → binder → adb → display → ready`. Each stage's first-seen and completed time is recorded. |
+| Describe and first frame | `M6-01.describe`, `M6-01.binding_matches_node` (API boot/container equals the node's), `M6-02.first_frame` (complete native 720×1280 RFB frame through the gateway) |
+| APK | `M6-02.apk_upload` (file stream), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
+| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused`, `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused`, `M6-02.orientation_portrait`/`_frame` |
+| Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
+| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC, isolated runtime, no host ADB listener), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
+| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must come back in its initial state, which proves RAM state did not survive the cold boundary. The probe state is then set up again. |
+| N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume`, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
+| Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no process, persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed) |
+
+The fork happens while the source is stopped, so only one Android runtime needs
+compute at a time. This keeps the run inside the reviewed managed resource
+contract (`scripts/lab/android_managed_contract.py`). Running cycles before the
+fork would need capacity for a third runtime.
+
+Known limits of the evidence. Record these in the report; do not paper over them:
+
+- Typing: the probe has no editable field, so the run checks only that typed text
+  with no focused field is not reported as delivered. Positive literal typing is
+  covered by the managed-text browser receipt (`docs/android-managed-text.md`).
+- The Binder and display checks rely on the guest's typed staged readiness
+  (`android_observe`), which runs the product's fixed probes. There is no
+  separate Binder service call.
+- Public ADB reachability is tested only from the driver's vantage point and only
+  for the configured targets.
+- scrcpy is not exercised. The viewer is the signed native RFB policy.
+- The probe's state is activity-local: it proves RAM continuity across warm
+  resume, not durable app data. Durable state is proved by the installed package
+  surviving cold restart and fork.
+
+## Preconditions (all required; stop if any is missing)
+
+1. **Authorization and host ownership.** You have a written run scope naming the
+   node, the CP and the run window. Do not use a host reserved for another run.
+   No other acceptance run holds that node's capacity.
+2. **Installed product.** The CP and node run one reviewed composition that
+   includes typed Android actions (`android-actions-v2`), the desktop relay
+   (`EnableDesktopRelay`, TLS required), the file-stream relay, and the raw-access
+   refusal (`raw_android_access_not_offered`). Record the exact source revision and
+   binary SHA-256s. The node is enrolled, qualified with the pinned Android kernel
+   and candidate artifacts, and has `auto_qualification`, `runtime_reconciliation`,
+   `lifecycle_reconciliation`, `exec_reconciliation`, `desktop_relay` and
+   `file_stream_relay` enabled. It also supports historical checkpoint collection
+   and exec retirement.
+3. **Capacity.** Node capacity, project quota and qualification reserve equal the
+   managed contract for the chosen cycle count
+   (`python3 -c 'import android_managed_contract as c; print(c.resources(2))'` from
+   `scripts/lab`). That is a project quota of 2 machines, runtime capacity for two
+   shapes, and the free disk and available memory it prints. `admit()` refuses
+   anything smaller.
+4. **Template.** One Android template with the pinned runtime shape and an approved
+   artifact policy is registered in the project. Note its ID (`vmctl user templates`).
+5. **Identities.** An *operator* account with owner/admin/operator role in the
+   project (control-mode desktop and Android actions need it). A *foreign* account
+   that is **not** a member of that project. Each password is in its own private
+   file (mode 0600) ending with a newline. Never put a password in the config, an
+   argument or an environment variable.
+6. **Probe APK.** The pinned ordinary-launcher probe from the reviewed acceptance
+   bundle (`docs/reports/android-acceptance-bundle-feb90b5.md`), SHA-256
+   `9f7b65df0bb61c78a4a0a6891d5670e1a6d56c2565e6a870bd3d8e3170a17f2b`. It must be a
+   private file. Do not rebuild it: each build has its own signing identity.
+7. **Node observer.** The reviewed `scripts/lab/android_acceptance_observer.py`, with
+   its imports `runtime_ownership_fixture.py`, `android_persistent_acceptance.py`,
+   `android_smoke.py`, `boot_smoke.py`, `checkpoint_smoke.py`, `lab_identity.py` and
+   their dependencies, staged read-only on the node from the same revision as the
+   driver. It runs as root (it reads the 0600 helper ownership records and the
+   jailer vsock). `--workspace` is the installed helper's runtime-profile
+   `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
+   Record `sha256sum` of the staged observer script.
+8. **Vantage point.** The driver runs on a lab host that is *not* the node and can
+   reach the CP origin and the node's addresses. Configure `external_adb_targets`
+   with the node's IPv4 and IPv6 addresses on both ADB ports, for example
+   `["192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"]`.
+9. **Toolchain.** Pinned Go 1.27.3 (`GOTOOLCHAIN=local`), per `docs/development.md`.
+   The driver host needs no Docker.
+
+## Commands
+
+From the reviewed checkout, on the vantage host:
+
+```sh
+export GOTOOLCHAIN=local
+go test ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
+go build -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
+sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_observer.py
+```
+
+Create the observer wrapper. The driver runs it as `WRAPPER <verb> <args>`, with
+only `PATH` and `LC_ALL` in its environment, a 60-second limit and a 512 KiB output
+limit. It must be a private file. Its SHA-256 goes in the config, so it cannot be
+swapped during the run. Use an explicit key, because no SSH agent is passed through:
+
+```sh
+cat > /ABS/PRIVATE/android-observer <<'EOF'
+#!/bin/sh
+exec /usr/bin/ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /ABS/PRIVATE/lab-node-key \
+  LAB_NODE sudo -n /usr/bin/python3 -I /ABS/STAGED/scripts/lab/android_acceptance_observer.py \
+  --workspace /ABS/HELPER/WORKSPACE "$@"
+EOF
+chmod 0700 /ABS/PRIVATE/android-observer
+sha256sum /ABS/PRIVATE/android-observer
+```
+
+Write the config. It holds no credentials. Unknown fields are refused:
+
+```json
+{
+  "origin": "https://CP.LAB.EXAMPLE",
+  "ca_file": "/ABS/PRIVATE/cp-ca.pem",
+  "project": "PROJECT_ID",
+  "template_id": "ANDROID_TEMPLATE_ID",
+  "apk": "/ABS/PRIVATE/android-api-probe.apk",
+  "apk_sha256": "9f7b65df0bb61c78a4a0a6891d5670e1a6d56c2565e6a870bd3d8e3170a17f2b",
+  "cycles": 2,
+  "observer": "/ABS/PRIVATE/android-observer",
+  "observer_sha256": "WRAPPER_SHA256",
+  "operator_email": "OPERATOR_EMAIL",
+  "foreign_email": "FOREIGN_EMAIL",
+  "external_adb_targets": ["NODE_V4:5555", "NODE_V4:5037", "[NODE_V6]:5555", "[NODE_V6]:5037"],
+  "preview_disabled": false,
+  "readiness_timeout_seconds": 1200,
+  "suspend_dwell_seconds": 5,
+  "clock_tolerance_ms": 5000
+}
+```
+
+Set `preview_disabled` to `true` only when the CP was installed without the preview
+gateway. The previews probe then accepts 404 instead of 403; record this. Run with
+the two passwords on redirected standard input (operator first, foreign second). A
+terminal is refused:
+
+```sh
+cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
+  /ABS/PRIVATE/bin/android-acceptance \
+    --config /ABS/PRIVATE/android-acceptance-2.json \
+    --state-dir /ABS/PRIVATE/runs/android-2-state \
+    --output /ABS/PRIVATE/runs/android-2-out
+```
+
+`--state-dir` and `--output` must not already exist. Every run gets fresh client
+state and fresh evidence. For M0-10, repeat with `"cycles": 100` and new
+directories. The driver has no overall deadline. Plan the 100-cycle window from
+the per-cycle median of the 2-cycle run; do not estimate it in advance.
+
+## Expected output
+
+On success, exit status 0 and one line:
+
+```text
+run android-accept-XXXXXXXXXXXX passed=true assertions=N failures=0 cycles=2 report=/ABS/PRIVATE/runs/android-2-out/report.json
+```
+
+On failure, exit status 1, `android-acceptance: acceptance failed; see report failures`,
+and the same files. The output directory contains:
+
+- `report.json`: run identity (origin, project, template, machine/fork/snapshot
+  IDs, node, APK/observer pins, driver VCS revision), every assertion with its
+  observed value and time, staged readiness timings per phase (`cold`, `fork`,
+  `cold_restart`), per-cycle suspend/resume/verify/collect seconds and clock skew,
+  measurements, skipped steps, failures in order, and the teardown result.
+- `report.md`: the "Runtime and correctness results", staged readiness,
+  "Measurements" and "Failure analysis and cleanup" sections of
+  `docs/lab-qualification-report-template.md`, already filled. The gate decision
+  is left as **not assessed** for the reviewer.
+- `screenshots/*.png`: native frames of the probe (cold first frame, before and
+  after input). Their SHA-256s are in the report.
+
+Measurements, which fill the M0-11 Android baseline gaps when reviewed:
+`android_boot_completed` (admission → first node observation past the `android`
+stage, i.e. `sys.boot_completed`), `android_ready`, `android_api_describe`,
+`android_first_frame` (time to first frame), `android_cold_restart_ready`,
+`checkpoint_suspend`, `checkpoint_resume`, `checkpoint_resume_to_frame`,
+`checkpoint_collect`, `fork_restore_running`. Each has min/median/max. p95 is
+given only with at least 20 samples. All values come from a single run on a
+single host, and the report must say so.
+
+## Failure handling and cleanup
+
+- **Never re-run over a failed run's state.** Start a new run with new directories.
+  Do not reuse request names, and do not edit the report.
+- Teardown uses only typed product paths. It stops the source. If a checkpoint is
+  retained it uses `checkpoint-delete` (requiring a cleanup receipt with artifacts
+  removed), otherwise `delete`. It waits for `deleted` and then runs the observer's
+  `leaks` check over every operation the run saw. A failed teardown assertion means
+  something is left over. Read `report.json` → `teardown` and the failed
+  `teardown.*` observation. Clean up with `vmctl user stop|delete|checkpoint-delete
+  --project PROJECT --machine MACHINE --request NEW_NAME` as the operator, and the
+  snapshot with `vmctl user snapshot-delete`. Do not remove host paths, cgroups,
+  namespaces or processes by hand. If the leak check still reports leftovers after
+  typed cleanup, escalate through the relevant retained-cleanup runbook.
+- `--keep-on-failure` skips teardown after a failed step, so the machine stays
+  available for investigation. The report records `teardown.retained=true`. Clean up
+  with the typed commands above once the investigation is finished.
+- A failed checkpoint state (`aborted`, `resume_retryable`, `resume_recovering`,
+  `transition_*`) stops the run at once. Follow
+  `docs/runbooks/checkpoint-resume-diagnostics.md`. Do not resume by hand inside the
+  same run.
+
+## Evidence handling
+
+- The output directory holds identifiers, digests, timings and probe screenshots
+  only. It holds no passwords, cookies, CSRF tokens, desktop tickets or raw device
+  identifiers: the observer prints only SHA-256 digests of the machine-id, hostname,
+  SSH host keys, ANDROID_ID and ADB keys. Review it, then copy `report.md` into a
+  dated `docs/reports/YYYY-MM-DD-android-managed-acceptance-*.md`. Add the
+  compatibility fingerprint (exact revisions, binary/observer/APK hashes, kernel and
+  image pins, host facts) and the reviewer's gate decision. Commit
+  `report.json`/screenshots under `docs/reports/evidence/` only after review.
+- The state directory holds the client session files. The driver logs out both
+  identities at the end. Remove the state directory after the run anyway, and
+  never commit or share it.
+- Record every failed run with its report. Do not report only the last passing run
+  (template: "do not hide initial failures").
+- Tracker updates (M6-01 to M6-05, M0-10, M0-11) are made by the coordinator from
+  the reviewed report, not by the driver.
+
+## Local validation (no lab)
+
+```sh
+export GOTOOLCHAIN=local
+go test -race ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
+go test ./internal/androidruntime -run TestADBReferencesAreGuestSideOnly
+(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py)
+```
+
+The driver tests run the full sequence against fakes. `TestEveryAssertionFailsClosed`
+breaks each assertion on its own and requires that exact assertion to be recorded
+as failed, the run to fail, and teardown to run. `TestEveryAssertionHasAFailureCase`
+fails if a new assertion has no failure case. `TestHundredCyclesClaimsM010AndReportsP95`
+covers the 100-cycle report. Component tests cover the RFB client (handshake,
+geometry and pixel-format refusal, input bounds), the exposure verdict (each
+violation), the strict observer envelope, and typed-result validation. None of
+these are runtime evidence.
