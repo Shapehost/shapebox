@@ -259,6 +259,8 @@ func (s *Store) admitExec(ctx context.Context, actor, project, machine, key stri
 		if e = prepareAndroidCommand(ctx, tx, actor, android, c, &command); e != nil {
 			return empty, false, e
 		}
+	} else if e = refuseRawAndroid(c); e != nil {
+		return empty, false, e
 	}
 	encoded, e := command.Canonical()
 	if e != nil {

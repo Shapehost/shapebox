@@ -116,6 +116,46 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 		t.Fatal("viewer admitted input", e)
 	}
 	p := terminalTestPrincipal(t, db, ctx, "operator")
+	// Generic guest access would reach root, the loopback ADB server and Docker:
+	// raw ADB at the control role. It is refused for Android runtimes.
+	rawKey := "exec-v2-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + strings.Repeat("5", 32)
+	if _, _, e = s.AdmitExec(ctx, "operator", execProject, m.ID, rawKey, ExecInput{Argv: []string{"/usr/bin/adb", "-s", "127.0.0.1:5555", "shell", "id"}, TimeoutMS: 1000, MaxOutputBytes: 1024}); !errors.Is(e, ErrRawAndroidAccess) {
+		t.Fatal("generic exec admitted on Android", e)
+	}
+	if _, _, e = s.AdmitFile(ctx, "operator", execProject, m.ID, "android-raw-file", fileInput()); !errors.Is(e, ErrRawAndroidAccess) {
+		t.Fatal("guest file admitted on Android", e)
+	}
+	if _, _, e = s.CreateTerminal(ctx, p, execProject, m.ID, "android-raw-terminal", terminalTestSpec()); !errors.Is(e, ErrRawAndroidAccess) {
+		t.Fatal("terminal admitted on Android", e)
+	}
+	if _, _, e = s.CreatePreview(ctx, p, execProject, m.ID, "android-raw-preview", 5555, "route.preview.test"); !errors.Is(e, ErrRawAndroidAccess) {
+		t.Fatal("preview admitted on Android", e)
+	}
+	var rawRows int
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_execs WHERE machine_id=$1)+(SELECT count(*) FROM machine_files WHERE machine_id=$1)+(SELECT count(*) FROM terminal_sessions WHERE machine_id=$1)+(SELECT count(*) FROM preview_routes WHERE machine_id=$1)`, m.ID).Scan(&rawRows); e != nil || rawRows != 0 {
+		t.Fatal("refused raw access left durable state", rawRows, e)
+	}
+	discovery, e := s.DiscoverTemplates(ctx, "viewer", execProject)
+	if e != nil {
+		t.Fatal(e)
+	}
+	foundAndroid := false
+	for _, d := range discovery.Templates {
+		if d.ID == template.ID {
+			foundAndroid = d.Android != nil && !d.Android.Limitations.ARMTranslation && !d.Android.Limitations.GooglePlayServices && d.Android.Limitations.Rendering == "software" && len(d.Android.ForkDisclosure.Copied) > 0
+		} else if d.Android != nil {
+			t.Fatal("non-Android template carries Android block", d.ID)
+		}
+	}
+	if !foundAndroid {
+		t.Fatal("Android template discovery lacks limitations/fork block", discovery)
+	}
+	if d, e := s.ForkDisclosure(ctx, template.ID); e != nil || d == nil || d.Summary == "" {
+		t.Fatal("Android fork disclosure", d, e)
+	}
+	if d, e := s.ForkDisclosure(ctx, legacy.ID); e != nil || d != nil {
+		t.Fatal("Linux template fork disclosure", d, e)
+	}
 	key := "exec-v2-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + strings.Repeat("6", 32)
 	record, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, AndroidInput{Action: "describe"})
 	if e != nil || replayed {

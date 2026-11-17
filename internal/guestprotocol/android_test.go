@@ -1,7 +1,10 @@
 package guestprotocol
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"strings"
 	"testing"
 )
@@ -19,7 +22,7 @@ func (f *androidFake) Observe(_ context.Context, p AndroidProfile, q AndroidObse
 	return AndroidReadiness{Version: 1, Binding: q, ImageID: p.ImageID, Stage: "ready", Ready: true, Width: 720, Height: 1280}, nil
 }
 func androidFixture() (AndroidProfile, AndroidObserveRequest) {
-	p := AndroidProfile{1, "sha256:" + strings.Repeat("a", 64), "agents-cloud-android", "/dev/vda", "/dev/vdb"}
+	p := AndroidProfile{Version: 1, ImageID: "sha256:" + strings.Repeat("a", 64), Container: "agents-cloud-android", RootDevice: "/dev/vda", DataDevice: "/dev/vdb"}
 	return p, AndroidObserveRequest{1, "11111111-2222-3333-4444-555555555555", strings.Repeat("b", 32), p.SHA256(), strings.Repeat("c", 64)}
 }
 func TestAndroidBindingAndPayloadIsolation(t *testing.T) {
@@ -74,5 +77,59 @@ func TestAndroidStagesCannotClaimReadiness(t *testing.T) {
 		if r.ValidateFor(q, p) == nil {
 			t.Fatal("premature ready", stage)
 		}
+	}
+}
+
+// The guest profile loader decodes strictly; this mirrors its admission.
+func decodeAndroidProfile(raw string) (AndroidProfile, bool) {
+	var p AndroidProfile
+	d := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	d.DisallowUnknownFields()
+	return p, d.Decode(&p) == nil && p.Valid()
+}
+
+func TestAndroidProfileRefusesWritableMountsOutsideSnapshotSet(t *testing.T) {
+	base, _ := androidFixture()
+	canonical := base
+	canonical.WritableMounts = androidruntime.WritableMounts()
+	if !canonical.Valid() || canonical.SHA256() != base.SHA256() {
+		t.Fatal("explicit template mount set must equal the implicit pinned profile")
+	}
+	raw, _ := json.Marshal(base)
+	if _, ok := decodeAndroidProfile(string(raw)); !ok || bytes.Contains(raw, []byte("writable_mounts")) {
+		t.Fatal("pinned image profile changed", string(raw))
+	}
+	extra := func(m androidruntime.WritableMount) []androidruntime.WritableMount {
+		return append(androidruntime.WritableMounts(), m)
+	}
+	for name, mounts := range map[string][]androidruntime.WritableMount{
+		"third-disk":       extra(androidruntime.WritableMount{Path: "/data/extra", Disk: "scratch", Device: "/dev/vdc"}),
+		"wrong-device":     extra(androidruntime.WritableMount{Path: "/data/extra", Disk: "data", Device: "/dev/vdc"}),
+		"outside-data":     extra(androidruntime.WritableMount{Path: "/srv/android", Disk: "data", Device: "/dev/vdb"}),
+		"root-submount":    extra(androidruntime.WritableMount{Path: "/var/lib/android", Disk: "root", Device: "/dev/vda"}),
+		"escape":           extra(androidruntime.WritableMount{Path: "/data/../srv", Disk: "data", Device: "/dev/vdb"}),
+		"extra-container":  extra(androidruntime.WritableMount{Path: "/data/media", Disk: "data", Device: "/dev/vdb", ContainerPath: "/sdcard"}),
+		"missing-android":  androidruntime.WritableMounts()[:2],
+		"empty":            {},
+		"moved-android":    {androidruntime.WritableMounts()[0], androidruntime.WritableMounts()[1], {Path: "/data/other", Disk: "data", Device: "/dev/vdb", ContainerPath: "/data"}},
+		"android-not-data": {androidruntime.WritableMounts()[0], androidruntime.WritableMounts()[1], {Path: "/data/android", Disk: "data", Device: "/dev/vdb", ContainerPath: "/data/user"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := base
+			p.WritableMounts = mounts
+			if p.Valid() {
+				t.Fatal("profile with writable mounts outside the snapshot set admitted")
+			}
+			declared, _ := json.Marshal(mounts)
+			if mounts == nil {
+				declared = []byte("[]")
+			}
+			if _, ok := decodeAndroidProfile(strings.TrimSuffix(string(raw), "}") + `,"writable_mounts":` + string(declared) + "}"); ok {
+				t.Fatal("profile loader admitted declared mounts outside the snapshot set")
+			}
+		})
+	}
+	if _, ok := decodeAndroidProfile(strings.TrimSuffix(string(raw), "}") + `,"volumes":["/cache"]}`); ok {
+		t.Fatal("unknown storage declaration accepted")
 	}
 }
