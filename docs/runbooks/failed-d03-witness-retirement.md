@@ -204,3 +204,206 @@ revision in this runbook. The staged bytes must match them.
 **Open decision.** Three root-owned `/run` entries still carry the dangling
 GID 61002. The absence glue review must decide, and record, whether these
 entries fail `account_absent`. Phase 2 must not assume either answer.
+
+## Phase 2 glue scripts, 17 November 2026
+
+This section adds source only. Neither script has run on lab02, the parent or
+the endpoint. Nothing in this section counts as an observation.
+
+| Purpose | Script | Tests |
+| --- | --- | --- |
+| Lab02 absence, operator parent check, `observation.json` | `scripts/lab/observe_network_d03_absence.py` | `scripts/lab/test_observe_network_d03_absence.py` |
+| Endpoint `failed_endpoint_readonly_observation` | `scripts/lab/observe_network_d03_endpoint.py` | `scripts/lab/test_observe_network_d03_endpoint.py` |
+
+**Hashes pinned at merge.** The reviewer fills these from the merged revision.
+The staged bytes must match them.
+
+| File | Last changed in (PR #358 final head) | SHA-256 |
+| --- | --- | --- |
+| `observe_network_d03_absence.py` | `44d515939e42fca9613a450f28d3f3288ef8a170` | `0c6b97455c1a575bffb733e1a1c41352638578f80ee06e49e3b357a090d36442` |
+| `observe_network_d03_endpoint.py` | `d18301536289ff6e17ce18327e6ee524aa1671b6` | `ccb2e331f85ffee0638ae12102300e50e5232fcc47636c50f9c7f32ebd222d2a` |
+
+These are the bytes at the PR's final head. Before staging, confirm that the
+merge commit holds the same bytes:
+`git show <merge-sha>:scripts/lab/<file> | sha256sum`. If either differs, stop.
+
+Both import only modules already in the twelve-file package, so the staged
+package becomes **fourteen** files: the twelve listed in the phase 1 report plus
+these two. Its manifest must cover all fourteen.
+
+**Dangling GID decision.** The coordinator decided the open question above:
+
+- A root-owned entry that only carries the dangling GID 61002 does **not** make
+  `account_absent` false. Each one is listed in `residual_dangling_gid_paths`.
+- Any other entry owned by UID or GID 61002 makes `account_absent` false. So
+  does a root-owned setgid-61002 regular file, and so does any process with
+  61002 in its real, effective, saved, filesystem or supplementary IDs.
+
+The planner's `absence` object is strict, with exactly twelve keys. The residue
+list is therefore kept in the raw lab02 observation, whose bytes
+`observation_sha256` binds. It is not added to `absence`. The expected residue
+is `/run/netns`, `/run/agents-cloud-helper-network.lock` and
+`/run/agents-cloud-fleet-identity.lock`. Review any other listed path before
+planning.
+
+### Field mapping
+
+`observe` reads facts only. A pure `derive` function turns them into the eight
+lab02 booleans, and `observation` runs `derive` again on the retained bytes. It
+refuses if the stored result differs or if any field is false.
+
+| Field | Evidence the script reads |
+| --- | --- |
+| `controller_exited` | `/proc/4268` absent on lab02. The operator mode also checks that operator PIDs 48179 and 48189 do not exist. Any existing PID counts as present, including a reused one. A reused thread ID also counts, because `/proc/<n>` resolves it even though `/proc` does not list it |
+| `all_owned_lineages_absent` | `/proc/19789`, `/proc/4462` and `/proc/17967` absent, including as thread IDs. Every task (thread) of every process is checked. No task has UID/GID/groups 61002 or 200000–200099. No task runs a firecracker, jailer, `node-agent`, `vmctl` or `control-plane` executable. No task runs an executable under the release root, recovery `bin` or work directory. No task is in an owned cgroup. No command line names an installation path, except for the observer and its ancestors. Command lines are never retained |
+| `owned_cgroups_absent` | cgroup v2 only. None of the seven teardown-owned cgroups exists. No cgroup directory name contains `firecracker` or `jailer`. No cgroup directory is owned by UID or GID 61002 or 200000–200099, as delegation or the jailer would leave it |
+| `owned_namespaces_absent` | `/run/netns` is empty or absent, and `/sys/class/net` is exactly `enp1s0` and `lo` |
+| `services_absent` | For each of the node, helper, network and restricted CP units, `systemctl show` reports `not-found`, `inactive`, `dead`, `MainPID=0`, and no fragment or drop-in. No path under `/etc/systemd`, `/run/systemd`, `/usr/lib/systemd`, `/lib/systemd` or `/usr/local/lib/systemd` is named after a unit or its `.d` directory, or links to one |
+| `install_paths_absent` | All 13 teardown sources and `/run/agents-cloud-helper` are absent. No mount is at or under a source, that runtime directory or an anchor |
+| `account_absent` | `passwd`, `group`, `shadow` and `gshadow` exist. No `agents-cloud` or 61002 entry in `passwd`, `group`, `shadow`, `gshadow`, `subuid` or `subgid`. Only file, line number and reason are kept. NSS lookups by name and ID fail. No 61002 process. A whole-filesystem `lstat` walk finds no non-residue 61002 entry. The walk skips `/proc`, `/sys` and the contents of the four teardown anchors. Each anchor must be `root:root` 0700, or absent. Unreadable paths, or more than 256 residue entries, make the field false |
+| `forwarding_removed` | IPv4 `ip_forward`, IPv4 `all` and `default` forwarding, and IPv6 `all` forwarding are all `0`. `nft list ruleset` prints nothing. `iptables-save` and `ip6tables-save` have no `-A` rules |
+| `parent_baseline_preserved` | The operator mode repeats `lab-d03-teardown parent-compare`. It checks the hash of the post-teardown baseline file, requires a later fresh observation, and requires the containers, services and firewall to be equal |
+| `installation_plan_sha256` | Pinned `beec032c…`. Must equal the hash-verified report's `plan_sha256` |
+| `controller_qga_pid` | 4268 |
+| `observation_sha256` | SHA-256 of the exact raw lab02 observation file |
+
+Before anything else, `observe` refuses unless it shares PID 1's mount, PID,
+network, cgroup and user namespaces. It checks this again at the end, together
+with the host and boot. A private namespace would hide paths, processes or
+cgroups.
+
+`observation.json` copies `cp_acceptance` from `d03-cp-observe` and checks that
+its `observation_sha256` is the hash of `cp-observation.json`. It also checks
+that this bound snapshot is read-only and repeatable-read, and that it names
+the same cleanup and peer-deletion IDs and the same peer receipt digest. The
+snapshot must show zero unreleased reservations and exactly two deleted
+machines. Its `observed_at`
+is the earliest of four times: the lab02 observation, the operator check, the
+fresh parent observation and the CP observation. All four must be at most 300
+seconds old when it is assembled, allowing 30 seconds of future skew.
+
+The endpoint observer composes the reviewed `D03Host`/`FailedArchiveHost` read
+path: machine ID, unit and binary pins, exact running service, PID and start
+ticks, cgroup, authenticated journal at sequence 8249 or later, and journal
+lock binding. It runs the full history reader: seven pinned directories, four
+nested identities, the sequence-1045 archive, and the current directory and
+lock lineage. It also checks that no `failed-d03…` target exists. It adds two
+read-only checks:
+
+- `/proc/locks` must show exactly one holder of the bound `owner.lock`: an
+  exclusive `FLOCK` held by the service PID;
+- a second runtime and journal read must equal the first.
+
+It validates its output with the planner's own `validate_endpoint` before
+writing. The credential is read to authenticate the journal and is never output
+or digested.
+
+### Use in the phase 2 window
+
+Every output is one new 0600 file, created with `O_EXCL` in a directory owned
+by the caller with no group or other bits. Both scripts disable bytecode
+writes, so the staged package stays byte-identical to its manifest. Run every
+package script, including the collector and planner, with `python3 -B`. All inputs are owner-only, single-link
+0400/0600 files. Exit status 3 means evidence was written, or assembly was
+refused, because a field is false. Other failures print a fixed error line and
+exit 1.
+
+1. **Operator.**
+   `observe_network_d03_absence.py operator --parent-baseline <copy of labop-teardown3-parent-after-20261117.json> --parent-baseline-sha256 <its full e0ee8c13… hash> --parent-observation <fresh parent-observe output> --output <new file>`.
+   Stage the output into the lab02 working directory as 0600.
+2. **Lab02 QGA, as root.** Run `d03-cp-observe` as in phase 1. Then run
+   `observe_network_d03_absence.py observe --output <workdir>/absence-observation.json`.
+   Retain that file: its hash is `observation_sha256`.
+3. **Lab02.**
+   `observe_network_d03_absence.py observation --report <0400 report copy> --absence-observation <…> --operator-observation <…> --cp-observation <…/cp-observation.json> --cp-acceptance <…/cp-acceptance.json> --output <workdir>/observation.json`.
+   Then run the collector exactly as above.
+4. **Endpoint, as root.**
+   `observe_network_d03_endpoint.py --output <new root 0700 dir>/endpoint.json`,
+   run from the reviewed staged package.
+
+The whole-filesystem walk on lab02 has not been timed. Rehearse `observe`
+during staging verification, outside the window, to confirm it finishes well
+inside 300 seconds. That rehearsal is read-only, but its output is not
+planning evidence.
+
+### Review of PR #358 and coordinator decisions, 17 November 2026
+
+An independent review of PR #358 checked both scripts against this mapping.
+Nothing was run on lab02, the parent or the endpoint. The review confirmed
+these points:
+
+- Both scripts are read-only. They run only `systemctl show`, `nft list ruleset`,
+  `iptables-save` and `ip6tables-save`.
+- The coordinator's dangling-GID rule is implemented exactly.
+- The anchor skip excludes only the four anchors' contents.
+- Freshness, the CP hash binding and the planner schema hold.
+- On the endpoint, `/proc/locks` prints the kernel's major and minor in hex.
+  The script compares them with `os.major`/`os.minor` of `st_dev`, which is the
+  correct Linux decoding.
+
+The review fixed these fail-open gaps:
+
+- A private namespace could hide evidence, so the namespace check above was
+  added.
+- Only thread-group leaders were scanned. Every thread is now checked, because
+  credentials are per thread and a zombie leader hides the executable of its
+  live threads.
+- A reused thread ID with a pinned number was missed.
+- Any error reading `/proc/<pid>/exe` was treated as "no executable".
+- Cgroups owned by 61002 or a runtime ID were not checked, because `/sys` is
+  outside the walk.
+- A missing `passwd`, `group`, `shadow` or `gshadow` file passed.
+- Imports wrote `__pycache__` into the staged package.
+
+These residual limits remain and fail closed or need review:
+
+- The walk crosses into every mount except `/proc` and `/sys`. A FUSE or
+  network mount that root cannot read makes `account_absent` false. Listing an
+  autofs mount point would mount it. The rehearsal must show neither.
+- A mount that covers an ancestor of a source is not detected. Review the
+  rehearsal's mount table.
+- Legacy-only `iptables` rules are visible only through `iptables-legacy-save`,
+  which is not run. This matches the teardown's own firewall check.
+- On btrfs or overlay, `st_dev` can differ from the superblock device that
+  `/proc/locks` prints. The endpoint check then refuses, which is fail-closed.
+
+The coordinator decided these points for phase 2:
+
+- **(a) Staging is approved.** Copy the operator observation (step 1) into the
+  root-only lab02 working directory as a 0600 file. Create one new private
+  root-only (0700) output directory on the endpoint for step 4. It must be
+  outside the service's installation, state and transition directories. Both
+  are file writes, not installations or witness changes.
+- **(b) A rehearsal is approved.** Run `observe` read-only on lab02 once,
+  outside the window, to measure the walk. Write its output to the working
+  directory under a name that marks it as a rehearsal. It is never planning
+  evidence.
+- **(c) Strictness stays.** A reused PID or thread ID, an extra cgroup, a unit
+  link, an unexpected residue path or an unreadable path keeps a field false.
+  If that blocks the window, stop and report it. Do not loosen or edit any
+  check in the field.
+
+### Phase 2b checklist
+
+Run every step from the staged, manifest-verified package with `python3 -B`.
+Stop at the first failure. Never re-run a refused step with changed code.
+
+1. Verify that the merge commit holds the pinned bytes of both scripts. Then
+   build the fourteen-file package and write its manifest.
+2. Stage on lab02 and verify the manifest there. Stage the endpoint package in
+   its new root-only directory and verify it there.
+3. Rehearse `observe` on lab02, as in (b). Record how long the walk takes and
+   which residue paths it lists. Continue only if it takes well under 300 s.
+   The residue must be exactly the three reviewed paths. Every field must be
+   true except where a known cause is reviewed first.
+4. In the window, run steps 1 to 4 of
+   [Use in the phase 2 window](#use-in-the-phase-2-window), all within
+   300 s of each other:
+   - the operator check, then stage it as in (a);
+   - `d03-cp-observe` and `observe`;
+   - `observation`, then the collector;
+   - the endpoint observer.
+5. Run the planner within 300 s of both observation times.
+6. Archive the raw files and record every output hash. The plan keeps
+   `execution_allowed: false`. Archival still needs its separate execution
+   review and a fresh window.
