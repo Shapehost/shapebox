@@ -1,0 +1,261 @@
+# Control-plane disaster recovery: backup, fenced restore and recovery objectives
+
+This runbook covers the supported operator path for backing up a whole
+control-plane installation and restoring it into a **separate, fresh**
+installation (M7-01). The tool is `control-plane-recovery`
+(`cmd/control-plane-recovery`, library `internal/cprecovery`). It reuses the
+consistency and verification approach of the
+[retained-schema backup](retained-schema-backup.md): an exported
+`REPEATABLE READ` snapshot shared with `pg_dump`, a payload-free inventory
+(catalog definitions plus per-table row counts and SHA-256 over sorted
+canonical row JSON) and comparison of that inventory after restore instead of
+dump bytes.
+
+Status: source implementation with a [local measured drill](../reports/m7-disaster-recovery-local-drill-2026-11-17.md)
+on isolated containers. No installed lab or production restore is credited.
+Key custody (D-04) and the supported object-store/recovery-objective decision
+(D-05) remain open; this runbook states how to measure objectives, not which
+targets the product commits to.
+
+## What a complete backup consists of
+
+A control-plane backup has three parts that must be stored **separately**.
+None of them may be committed to Git or pasted into tickets or logs; every
+output the tool creates is `0600` (directories `0700`), is created
+exclusively (never overwritten), and is refused under a group/world-writable
+parent or anywhere inside a Git work tree.
+
+| Part | Command | Contents | Sensitivity |
+|---|---|---|---|
+| Metadata backup directory | `backup` | `metadata.dump` (custom-format `pg_dump` of the application schema at the snapshot), `inventory.json`, `artifacts.json`, and `manifest.json` written last | Whole metadata database: tenant metadata, password hashes, token hashes. Store on encrypted, access-controlled storage |
+| Wrapped key bundle | `export-keys` | Node enrollment CA certificate and key, execution-grant signing key, sealed with AES-256-GCM. Only a public header (key fingerprints, source origin, wrapping-key id) is readable | Ciphertext; useless without the wrapping key |
+| Wrapping key and object-store access | `generate-wrapping-key`; publication backend file and credentials | 32-byte random key; the publication destination identity and its credentials | Secret. Hold in separate custody from both of the above (D-04) |
+
+`manifest.json` records only public identities: the node CA certificate
+SHA-256 and expiry, the execution-signing public key, the exact migration
+identities (version, name, checksum) and the source `external_origin`. A
+missing `manifest.json` marks an incomplete attempt.
+
+`artifacts.json` lists every **restorable** remote publication: state
+`verified` or `released`, a verified node result, an unreleased remote charge
+and no cancellation. Each entry pins the manifest SHA-256 recorded by the
+control plane, the source disk binding and the exact backend identity
+(`backend_id` + configuration SHA-256). Publications excluded by state are
+counted, not listed. The backup **references** object-store artifacts; it does
+not copy them. Durability of the object store itself (replication, versioning,
+retention) is outside this tool and is part of D-05.
+
+Not exported, by design: dashboard TLS and preview TLS keys, the OIDC client
+secret and database credentials are installation-specific and are issued
+afresh for the target installation. The product has no snapshot/data
+encryption key today (D-05); if one is added it must join the key bundle.
+Node-local runtime state, local disk snapshots, local checkpoints and running
+VM memory are not part of a control-plane backup (see objectives below).
+
+## Backup procedure
+
+Use the release whose embedded migrations equal the installation's
+`schema_migrations`; the tool refuses any version or checksum drift. The
+PostgreSQL client tools must be at least the server's major version and live
+in a real (non-symlink) directory owned by root or the operator that is not
+group/world writable.
+
+```sh
+# Once per key-custody rotation, by the custodian:
+control-plane-recovery generate-wrapping-key --output /CUSTODY/wrapping.key
+control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
+  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle
+
+# Each metadata backup (new directory every time):
+control-plane-recovery backup --config /etc/agents-cloud/server.json \
+  --output /PROTECTED/backups/cp-YYYYMMDDTHHMMSSZ --postgres-bin /usr/lib/postgresql/16/bin
+
+# Verify integrity and full artifact readability at any time:
+control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
+  --publication-backend /CUSTODY/publication-backend.json
+```
+
+The backup runs against the live installation; writers do not have to stop.
+`pg_dump`, the artifact manifest and the inventory all read the same exported
+snapshot. Sequences are not MVCC: the tool re-reads every sequence after
+`pg_dump` and refuses the attempt if one advanced, so retry with a new output
+directory (the current schema defines no sequences).
+`verify-backup` re-reads every referenced manifest and chunk and both full
+logical disk hashes (`snapshotpublication` pinned restore into a discarding
+writer), so its cost is linear in the referenced logical bytes.
+
+## Restore procedure
+
+1. **Declare the disaster and record `t0`** (UTC) in the incident record.
+2. **Decide the identity mode** (next section). Default is `fenced`.
+3. Provision the target: a separate PostgreSQL database with the same
+   encoding and collation as the backup, a role able to create the schema, and
+   a target `server.json` with:
+   - its own `database_url_file` whose URL `search_path` selects the backed-up
+     schema name (the schema must not exist; for `public` it must be empty);
+   - a new `external_origin` (required for `fenced`);
+   - `node_ca_cert_file`, `node_ca_key_file`, `execution_signing_key_file`
+     paths that do not exist yet, under protected directories;
+   - `recovery_receipt_file`: a new path under a protected directory;
+   - fresh TLS (and, if used, OIDC/preview) material for the target.
+4. Run the restore:
+
+   ```sh
+   control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
+     --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key \
+     --target-config /etc/agents-cloud-restored/server.json \
+     --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
+     --publication-backend /CUSTODY/publication-backend.json
+   ```
+
+5. Start the control plane with the target configuration and record when it
+   reports serving (`t_serving`). Then follow the node and user steps below.
+
+The restore verifies, in order, and refuses **before touching the target** if
+any check fails:
+
+- backup directory protection and every sealed file digest; migration
+  identities equal to this release;
+- identity mode and, for takeover, the attestation;
+- target configuration: receipt and key paths new, origin separation, the
+  same set of authority keys as the backup;
+- the key bundle decrypts with the wrapping key, its authenticated header and
+  decrypted material match, the CA certificate and key form a valid issuer and
+  both keys equal the identities recorded in `manifest.json`;
+- **every referenced artifact** is present and matches its pinned manifest
+  digest, chunk digests and both full disk digests on a backend whose identity
+  equals the one recorded at publication time;
+- the target database is fresh, matches encoding/collation, and its search path
+  will select the restored schema.
+
+Then it runs `pg_restore --single-transaction --exit-on-error --no-owner
+--no-privileges`, and in one `REPEATABLE READ` transaction re-checks the
+selected schema, the exact migration rows/checksums, compares the restored
+inventory with the backup's and applies fencing. Keys are installed `0600`
+only after that commit, and the receipt is written last. If anything fails
+after `pg_restore` started, the tool applies **full node fencing** where the
+schema exists and writes an incomplete receipt; the control plane refuses to
+start with it. Retain such a target for inspection; a retry needs a fresh
+database and receipt path.
+
+## Startup gate
+
+When `recovery_receipt_file` is set, the control plane refuses to start unless
+the protected receipt is complete (all artifacts verified, fencing recorded,
+attestation present for takeover), its target origin equals the configured
+`external_origin` (and a fenced restore differs from the original origin), the
+selected schema and the leading `schema_migrations` rows match the restored
+plan before migrations run, and the loaded node CA certificate and execution
+signing public key equal the restored identities. Keep the field for the life
+of the restored installation.
+
+## Identity, fencing and nodes
+
+A restored database plus restored keys is a second copy of the original's
+authority. Two installations must never both command the same nodes.
+
+**Fenced (default)** — for drills, for standing up a replacement while the
+original's state is unknown, and whenever writes after the backup are
+possible. The restore revokes every node identity (`nodes.state='Revoked'`,
+all node certificates `retired`), revokes all browser and preview sessions,
+discards in-flight OIDC flows and expires unconsumed enrollment and
+certificate-recovery tickets. The original's nodes therefore cannot
+authenticate to the restored installation and receive no commands from it;
+the original (if alive) is unaffected and stays authoritative for them. The
+restored installation must use a different `external_origin`.
+
+To make a fenced installation primary after the original is decommissioned,
+**re-enroll** each host: confirm the original control plane is stopped and its
+database credentials revoked, then use a fresh one-use enrollment ticket from
+the restored installation (new node identity). Workloads that were running on
+the original's nodes are not adopted; treat them as ambiguous runtimes and
+follow the fencing rule in plan §13 (no relaunch elsewhere without trusted
+evidence of power-off/termination). Remote publications listed in the backup
+are restorable through the restored installation onto re-enrolled nodes.
+Local disk snapshots and local checkpoints of revoked nodes are unavailable.
+
+**Takeover** — only when trusted out-of-band evidence shows the original is
+fenced (powered off, credentials revoked or network isolated) **and** it
+accepted no writes after the backup snapshot (for example, the backup was
+taken after its control plane stopped). The operator supplies a protected
+attestation:
+
+```json
+{"version":1,"backup_manifest_sha256":"<sha256 of manifest.json>",
+ "original_external_origin":"https://cp.example",
+ "original_fenced_by":"<evidence: who, how, ticket>",
+ "original_fenced_at":"2026-11-17T12:00:00Z","no_writes_after_backup":true}
+```
+
+The tool refuses an attestation for another backup or origin, without
+evidence text, dated in the future, or with `no_writes_after_backup` false.
+Takeover keeps node identities so nodes reconnect after the endpoint/DNS is
+moved; sessions, OIDC flows and unconsumed tickets are still revoked, and the
+same origin may be served. If writes after the backup are possible, nodes may
+hold newer state than the restored metadata: use fenced mode and re-enrollment.
+
+Both installations hold the same CA and signing keys after a fenced restore.
+There is no CA or execution-key rotation feature yet; a long-lived parallel
+installation is therefore a custody risk and must not be operated beyond the
+drill or the decommissioning window (D-04). Node certificates are short-lived
+(one hour), so revoked identities also expire quickly. The restored
+installation holds no object-store credentials and its nodes are revoked, so
+it cannot delete artifacts the original still references.
+
+## Recovery objectives (stated separately)
+
+Plan §13 requires objectives for different state classes. This tool recovers
+only what the control plane owns; the table states what each class can and
+cannot achieve with it. Product targets are a D-05/D-06 decision.
+
+| State class | Recovered by this path | RPO | RTO contributors |
+|---|---|---|---|
+| Control-plane metadata (users, projects, nodes, machines, operations, publications) | Yes | Time from the last successful backup's `snapshot_at` to the failure. Worst case ≈ backup interval + backup duration | Detection and decision, target provisioning, artifact verification (linear in referenced logical bytes), `pg_restore`, verification/fencing, startup |
+| Remotely durable snapshots (verified/released publications) | Yes, if referenced by the backup and verified | Publications completed after `snapshot_at` are not referenced by the restored metadata (objects may exist but are not restorable through it) | As above plus node re-enrollment before any restore onto a host |
+| Locally suspended checkpoints and local disk snapshots | Metadata only; bytes live on the node | Not recoverable off-host. Unavailable after fenced restore (node revoked); lost with the host | — |
+| Running machines | No (RAM is never backed up) | Running state is not recoverable by a control-plane restore | Ambiguous runtimes need trusted fencing before relaunch |
+
+## Measuring RPO and RTO
+
+Record every value from tool output or a UTC clock; never estimate.
+
+- **Recovery point.** `snapshot_at` in `manifest.json` (database clock at the
+  exported snapshot) is the recovery point of that backup. The achieved RPO of
+  a recovery is `failure_time − snapshot_at` of the backup used. To observe
+  it, write a marker row after the backup (the drill inserts a project) and
+  confirm after restore that it is absent and everything older is present
+  (the inventory comparison proves the latter).
+- **Recovery time.** `RTO = t_serving − t0`, broken into: target provisioning,
+  `restore` total and its per-stage `duration_ms` (receipt `stages`), and
+  control-plane start to serving. Report detection/decision time and node
+  re-enrollment separately; the local drill does not include them.
+- Repeat at least three times and report every run, not only the best.
+- Record the commit, tool versions (`pg_dump_version` in the manifest),
+  inventory size (tables, rows, dump bytes), referenced artifact count and
+  logical MiB, and the environment.
+
+The drill harness `scripts/lab/control_plane_dr_drill.sh drill WORKDIR`
+automates this locally with owned containers only (source and target
+PostgreSQL 16 servers, SeaweedFS 4.53 S3 fixture, a runner): the source is
+seeded through the product admission/snapshot/publication flows, the CLI
+exports keys and takes the backup, a marker row is written, the source schema
+and server are destroyed, and the CLI restores into the separate target server,
+after which the real control plane is started and the startup gate is probed
+with impersonating origin, wrong execution key, tampered receipt and missing
+receipt. `... test WORKDIR` runs the integration test with negative cases.
+Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
+
+## Remaining gates
+
+- Installed lab drill on the reviewed release with a realistic metadata volume
+  and the lab object store, recorded with the measurement template above.
+- Key custody decision (D-04): who holds the wrapping key and bundle, rotation,
+  and a CA/execution-key rotation feature so a fenced parallel installation
+  can stop sharing authority.
+- Object-store durability and the product's stated objectives (D-05/D-06);
+  backup scheduling, retention and off-site copies of backup directories.
+- Restore with a non-superuser application role on a managed PostgreSQL
+  (`--no-owner` is used; the local drill used the server superuser).
+- Artifact verification cost at scale (full re-read of every referenced
+  logical byte); a sampled or parallel mode would be a separate, explicit
+  decision.
