@@ -35,10 +35,13 @@ func samePublicationBackend(a, b machines.PublicationBackend) bool {
 // before the plan is requested. The control plane holds a longer lease from
 // the hand-out, and reassigns a started collection to another node only after
 // that lease expires, so this node's run cannot overlap another collector's.
+// Deletions also stop at the same bound measured on the wall clock, which,
+// unlike context deadlines, advances while the host is suspended.
 func (c *Client) collectPublication(ctx context.Context, node string, settings publicationBackendSettings) error {
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
 	}
+	wallDeadline := collectionWallClock().Round(0).Add(machines.PublicationCollectionRunLimit)
 	ctx, cancel := context.WithTimeout(ctx, machines.PublicationCollectionRunLimit)
 	defer cancel()
 	var reply struct {
@@ -81,7 +84,7 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	if e != nil {
 		return e
 	}
-	report, e := engine.Collect(ctx, remover, collection.Plan)
+	report, e := engine.Collect(ctx, boundedCollectionRemover(remover, wallDeadline, collectionWallClock), collection.Plan)
 	if e != nil {
 		if errors.Is(e, snapshotpublication.ErrRetained) {
 			return errors.New("publication collection retained uncertain references")
@@ -103,6 +106,50 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 		return errors.New("publication collection acknowledgement mismatch")
 	}
 	return nil
+}
+
+// collectionWallClock is replaced by tests to simulate a suspended host.
+var collectionWallClock = time.Now
+
+var errCollectionRunExpired = errors.New("publication collection run exceeded its wall-clock bound")
+
+// wallClockRemover refuses every deletion once the run's wall-clock deadline
+// has passed. Context deadlines use the monotonic clock, which on Linux does
+// not advance while the host is suspended or its VM is paused. The control
+// plane's reassignment lease runs on its own clock, so a collector that resumes
+// after a long pause could otherwise keep deleting for a plan that another
+// collector has since completed, after new uploads were admitted again. A
+// request already signed before the pause is bounded by the provider's
+// request-time skew check.
+type wallClockRemover struct {
+	remover  snapshotpublication.Remover
+	deadline time.Time // wall clock only: no monotonic reading
+	now      func() time.Time
+}
+
+func (r wallClockRemover) Delete(ctx context.Context, key string) error {
+	if !r.now().Round(0).Before(r.deadline) {
+		return errCollectionRunExpired
+	}
+	return r.remover.Delete(ctx, key)
+}
+
+// wallClockListingRemover keeps the Lister capability a sweep needs.
+type wallClockListingRemover struct {
+	wallClockRemover
+	lister snapshotpublication.Lister
+}
+
+func (r wallClockListingRemover) List(ctx context.Context, prefix, startAfter string, limit int) ([]string, bool, error) {
+	return r.lister.List(ctx, prefix, startAfter, limit)
+}
+
+func boundedCollectionRemover(remover snapshotpublication.Remover, deadline time.Time, now func() time.Time) snapshotpublication.Remover {
+	bounded := wallClockRemover{remover: remover, deadline: deadline.Round(0), now: now}
+	if lister, ok := remover.(snapshotpublication.Lister); ok {
+		return wallClockListingRemover{wallClockRemover: bounded, lister: lister}
+	}
+	return bounded
 }
 
 // sweepPublicationMultipart aborts stale owned multipart uploads at a bounded

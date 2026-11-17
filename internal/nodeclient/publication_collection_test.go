@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -299,5 +300,33 @@ func TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity(t
 				t.Fatal("protector damaged", e)
 			}
 		})
+	}
+}
+
+// A collector whose host was suspended (or whose VM was paused) resumes with
+// its monotonic context deadline not yet reached. The wall-clock bound must
+// still stop every further deletion, because the control plane may already
+// have reassigned and completed the collection after its lease expired.
+func TestPublicationCollectionRemoverStopsAtWallClockDeadline(t *testing.T) {
+	inner := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{"a": nil, "b": nil}}}
+	start := time.Now()
+	clock := start
+	now := func() time.Time { return clock }
+	bounded := boundedCollectionRemover(listingCollectingBackend{inner}, start.Add(machines.PublicationCollectionRunLimit), now)
+	if _, ok := bounded.(snapshotpublication.Lister); !ok {
+		t.Fatal("bounded remover lost the listing a sweep needs")
+	}
+	if e := bounded.Delete(context.Background(), "a"); e != nil {
+		t.Fatal(e)
+	}
+	clock = start.Add(2 * time.Hour)
+	if e := bounded.Delete(context.Background(), "b"); !errors.Is(e, errCollectionRunExpired) {
+		t.Fatal("deleted after the wall-clock bound", e)
+	}
+	if len(inner.deletes) != 1 || inner.deletes[0] != "a" {
+		t.Fatal("deletes", inner.deletes)
+	}
+	if _, ok := boundedCollectionRemover(inner, start, now).(snapshotpublication.Lister); ok {
+		t.Fatal("bounded remover invented a listing capability")
 	}
 }

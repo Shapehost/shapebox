@@ -86,8 +86,9 @@ The control plane refuses the move unless all of these hold:
   verify that declaration;
 - if collection already started, its **lease** has expired. Each hand-out of a
   started collection takes a one-hour lease. A node bounds one collection run to
-  15 minutes from before it asks for the plan, so the previous collector's run has
-  ended before the lease expires. A refused move during a live lease returns
+  15 minutes from before it asks for the plan (checked on the wall clock before
+  every deletion, so a suspended host that resumes late deletes nothing more),
+  so the previous collector's run has ended before the lease expires. A refused move during a live lease returns
   `409 conflict`; retry after the lease (`collection_lease_until` in
   `publication-retention`);
 - the target node is enrolled, not revoked, in the project's pool, and is not the

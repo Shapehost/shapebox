@@ -32,7 +32,10 @@ requires a platform administrator with write membership, and is refused unless:
 **Never two concurrent collectors.** Every hand-out of a started collection
 takes `collection_lease_until = now + 1 h`. The node bounds one collection run
 to 15 minutes, measured from *before* it requests the plan, so its run ends
-before the lease. Reassignment of a started collection waits for the lease, and
+before the lease. The bound is enforced twice: by the run's context (monotonic
+clock) and, before every deletion, by the wall clock, which unlike Go's
+context deadlines keeps advancing while a host is suspended or a VM is paused.
+Reassignment of a started collection waits for the lease, and
 once it commits the previous collector gets no work and its completion is
 refused. Hand-out and reassignment both take the project quota locks, so they
 serialize; a race test confirms exactly one wins.
@@ -68,8 +71,10 @@ then:
    reads **every** protector completely before deleting anything: the control
    plane's protectors with their pins, plus every manifest found in the bucket
    that the plan did not name, decoded self-consistently (canonical v1/v2, same
-   project). An undecodable manifest retains. Keys without the chunk shape are
-   never deleted;
+   project). An undecodable manifest retains, and so does a listed manifest
+   that then reads as absent (planned or foreign, pinned or not): nothing in a
+   fenced project deletes manifests during a sweep. Keys without the chunk shape
+   are never deleted;
 4. deletes only unreferenced chunk keys, then deletes the target manifest last
    (if present) and verifies its absence.
 
