@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -340,6 +341,29 @@ func (m *PersistentManager) releasePrelaunchBorrowedLock(f *PersistentFleet) {
 
 // Called under the workspace lock immediately before the only resume claim.
 func checkpointResumeFence(dir, id string) error {
+	if _, err := os.Lstat(filepath.Join(dir, id+".ordinary-execution-intent.json")); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
+	if len(entries) > 2048 {
+		return ErrRecoveryRequired
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".ordinary-repair-intent.json") {
+			raw, e := readJournalMode(filepath.Join(dir, entry.Name()), true)
+			var intent OrdinaryResumeRecoveryRepairExecution
+			if e != nil || decode(raw, &intent) != nil || !intent.Valid() || entry.Name() != intent.Repair.RepairID+".ordinary-repair-intent.json" {
+				return ErrRecoveryRequired
+			}
+			if intent.Repair.Command.Resume.Identity.OperationID == id {
+				return ErrRecoveryRequired
+			}
+		}
+	}
+
 	if _, err := os.Lstat(filepath.Join(dir, id+".ordinary-terminal-intent.json")); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}

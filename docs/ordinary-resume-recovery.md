@@ -199,9 +199,9 @@ binds the preparation and execution; it never calls `MarkResumeRunning`, produce
 an ordinary successful resume, or releases accounting. Projection preserves all
 holds even after this terminal receipt.
 
-A request interrupted before receipt publication can obtain a new signed
-preparation/execution for the same immutable command and repair the exact retained
-intent/inventory. A committed result instead uses lookup and returns the original
+An interrupted execution now requires the explicit repair generation described
+below. The fresh signed wrapper preserves the same immutable base command and
+compares the exact retained intent/inventory. A committed result instead uses lookup and returns the original
 execution receipt, including its original preparation. Lookup rechecks exact
 metadata, inventory, payload objects and current absence; an intent alone is not
 completion. Mutation context is bounded by both signed grant and preparation
@@ -261,3 +261,124 @@ adapter; no new installed or actual systemd delivery is credited. Independent
 review of the node core at `d8f7668fa5aad87c79a900924f839c735593349c` found no blocker
 and separately reran the focused node tests. Composed revision review remains
 required before merge. Explicit repair and final cleanup/accounting remain open.
+
+
+## Explicit interrupted-execution repair
+
+Migration 55 adds immutable administrator/project-authorized repair generations
+and issued execution grants. `vmctl user checkpoint-ordinary-resume-recovery-repair`
+uses the existing authenticated profile and requires `--request`, `--project`,
+`--machine` and a protected `--input-file` containing:
+
+```json
+{
+  "recovery_operation_id": "<actual base recovery operation ID>",
+  "recovery_command_sha256": "<actual immutable recovery command hash>",
+  "prior_execution_sha256": "<actual CP-issued execution hash>",
+  "prior_repair_id": "<actual previous repair ID; omit for first repair>"
+}
+```
+
+Identifiers and hashes come from retained typed commands/preparations and the
+control-plane issued-authority ledger. The request never manufactures evidence
+of execution. Each signed repair binds a separate generated ID and monotonic
+sequence, exact base command, previous issued execution reference and a fresh
+35-second drain. Only the latest generation can obtain fresh authority. A
+currently authorized operator can take over after an earlier issuer is revoked;
+revocation still prevents new grants for that issuer. Historical receipts remain
+reportable. This path retains the existing fixed signing-key requirement.
+
+The explicit node command is:
+
+```sh
+node-agent ordinary-resume-recovery-repair-deliver \
+  --config /absolute/protected/original-node.json \
+  --repair ACTUAL_REPAIR_ID --command-sha256 ACTUAL_REPAIR_COMMAND_SHA256
+```
+
+It uses only the installed identity and repair callbacks, appending a separate
+journal generation. Normal delivery and a repeated uncertain repair both refuse
+automatic execution. Every delivery looks up the protected terminal receipt
+first, persists it before acknowledgment, and replays lost acknowledgments
+without fresh authority. For the failed lab's stopped node, use the separately
+reviewed stopped-node recovery service wrapper; the active-daemon transition
+wrapper is not that deployment procedure.
+
+The helper holds existing exclusive lifecycle locks throughout fresh source,
+process and resource proof. It durably records the exact original or repair
+execution before the terminal fence and resource mutation. All original records,
+payloads, checkpoint claims and accounting holds remain retained. Protected
+execution records also fence the original resume during the record-before-fence
+window. A missing previous delivery record is not backfilled: CP may have issued
+an execution that never reached the helper. Present records must match, and any
+protected newer/equal repair sequence refuses an older mutation. Thus protected
+generation 1, authorized-but-undelivered generation 2 and selected generation 3
+are recoverable without pretending generation 2 ran.
+
+An accepted earlier terminal receipt wins over later repair intent. Its exact
+executed generation succeeds; other pending generations become `canceled` with
+`superseded_by_terminal` and the terminal digest, retaining NULL execution results
+and immutable grants. This is disposition of unused authority, not a fabricated
+execution receipt or release of resources. Completion through the ordinary
+terminal route performs the same settlement. Bounds remain 16 CP repair
+generations/16 grants per generation and the existing protected journal limits;
+exhaustion fails closed.
+
+Focused validation passed locally:
+
+- Actual PostgreSQL multi-generation/revocation/terminal-precedence test: 106.28s,
+  including three real 35-second drains, immutable grant refusals, superseded
+  NULL-result assertions and unchanged original reservation/history snapshot.
+- Actual HTTP origin/cookie/CSRF authority tests: 0.95s. Native node mTLS transport
+  tests cover result/ack loss, uncertain refusal, explicit next-generation append,
+  untouched prior journals, prior-terminal precedence and bad authority.
+- Protected Linux tests use real filesystem/process observations with synthetic
+  signed source records: ordinary drain, five returned-error interruption points
+  (execution record, fence, inventory, drain, receipt), an undelivered middle
+  generation, late-generation refusal and original intent-before-send. Final
+  crash matrix 2.68s, multi-generation 1.48s, undelivered original 0.85s.
+- Actual Linux Unix-socket repair adapters passed; native helper tests cover the
+  signed scopes, receipt binding, generation and expiry checks. These are not
+  actual KVM execution, process-kill crash tests or installed acceptance.
+
+Commands used (with cached Go and CGO disabled):
+
+```sh
+go test -tags=integration ./internal/machines ./internal/httpapi -run '^TestOrdinary(RepairExplicitAuthorityAndTerminalReplay|ResumeRecoveryRepairHTTPAuthority)$' -count=1 -v
+go test ./internal/executiongrant ./internal/nodeclient ./internal/localhelper ./cmd/node-agent ./cmd/vmctl ./internal/httpapi ./internal/userclient -run 'Test(Ordinary|CheckpointGrant)' -count=1
+go test -c ./internal/hostruntime -o repair-hostruntime.test
+# Linux protected runner, no network, root filesystem read-only, /run private:
+# -test.run 'TestOrdinary(Repair|RecoveryProtectedDrain|RecoveryCrashRepairAndReplay)' -test.v
+```
+
+The vmctl package invocation compiled but selected no tests; durable operator
+request behavior is tested in userclient and existing protected-input handling
+remains shared. One PostgreSQL fixture attempt failed because Mac time preceded
+the database-issued request and produced an invalid synthetic preparation; the
+fixture now uses at least that issued timestamp without weakening runtime checks.
+No lab services, recovery operations, remote resources or accounting were changed.
+Disposal, complete source cleanup and installed composed recovery remain gates.
+
+Final composition at `48533b1a` preserves both disposal and repair projection
+fields, routes and scope registries. The actual PostgreSQL case passed again in
+106.67s; HTTP authority passed in 1.45s. Native composed node/helper checks and
+protected Linux recovery/repair checks passed. Two disposal projection regressions
+passed after adding the fixture-required MKNOD capability inside the isolated
+nodev tmpfs container; their first run failed only at inert device creation.
+No product device gate was weakened. Raw logs retained privately under
+`ordinary-recovery-delivery-tests-20261117`:
+
+- `repair-composed-postgres.log`: `e5e1ac20b5f047b6307c28264d8e1da76032a114d213925aa5f5241fa5815363`
+- `repair-composed-node-helper.log`: `826de939d1d0f89a0710f203ab0482562320abd5a02cebad2ef064840eca612b`
+- `repair-composed-linux.log`: `d06345ab01c6384530d83cd259adc64040b8a69f830cbe5ed0aafd6380fc57c6`
+- `repair-composed-disposal.log`: `1e401b0541888ac519e1d949de60edc1d375a62600693bd3108441fe5d8c7313`
+
+The combined Linux log includes those two initial fixture failures;
+`repair-composed-disposal.log` records their focused successful rerun.
+
+The final additive composition includes reviewed disposal delivery at `6556db3a`.
+Both node phase records, CLI/API dispatches and migration 56 are preserved.
+Focused native node/helper/HTTP/userclient/CLI/grant checks passed; vmctl compiled
+with no tests selected. Raw `repair-final-seams.log` SHA-256: `e55ddeca59b8a6037ded48c9d5be80f4daf1394fd94229b88664160fbc82bffb`.
+No functional recovery logic changed, so the three-drain PostgreSQL test was not
+repeated for these additive registrations.
