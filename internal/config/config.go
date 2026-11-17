@@ -23,14 +23,18 @@ type Config struct {
 	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
 	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
 	ExecutionSigningKeyFile  string         `json:"execution_signing_key_file,omitempty"`
-	Listen                   string         `json:"listen"`
-	ExternalOrigin           string         `json:"external_origin"`
-	DatabaseURLFile          string         `json:"database_url_file"`
-	TLSCertFile              string         `json:"tls_cert_file"`
-	TLSKeyFile               string         `json:"tls_key_file"`
-	DevLoopback              bool           `json:"dev_loopback"`
-	NodeCACertFile           string         `json:"node_ca_cert_file"`
-	NodeCAKeyFile            string         `json:"node_ca_key_file"`
+	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
+	// (base64url, unpadded) of execution signing keys replaced by a scheduled
+	// rotation. They re-verify CP-retained grant records only.
+	ExecutionRetiredPublicKeys []string `json:"execution_retired_public_keys,omitempty"`
+	Listen                     string   `json:"listen"`
+	ExternalOrigin             string   `json:"external_origin"`
+	DatabaseURLFile            string   `json:"database_url_file"`
+	TLSCertFile                string   `json:"tls_cert_file"`
+	TLSKeyFile                 string   `json:"tls_key_file"`
+	DevLoopback                bool     `json:"dev_loopback"`
+	NodeCACertFile             string   `json:"node_ca_cert_file"`
+	NodeCAKeyFile              string   `json:"node_ca_key_file"`
 }
 
 func Load(path string) (Config, error) {
@@ -71,6 +75,18 @@ func (c Config) Validate() error {
 		}
 	}
 
+	if len(c.ExecutionRetiredPublicKeys) > 0 {
+		if c.ExecutionSigningKeyFile == "" || len(c.ExecutionRetiredPublicKeys) > 4 {
+			return errors.New("retired execution keys require execution signing and at most four entries")
+		}
+		seen := map[string]bool{}
+		for _, key := range c.ExecutionRetiredPublicKeys {
+			if !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(key) || seen[key] {
+				return errors.New("retired execution keys must be distinct unpadded base64url Ed25519 public keys")
+			}
+			seen[key] = true
+		}
+	}
 	if c.ExecutionSigningKeyFile != "" && (c.DevLoopback || c.NodeCACertFile == "" || c.NodeCAKeyFile == "" || !filepath.IsAbs(c.ExecutionSigningKeyFile) || filepath.Clean(c.ExecutionSigningKeyFile) != c.ExecutionSigningKeyFile || c.ExecutionSigningKeyFile == c.NodeCAKeyFile) {
 		return errors.New("execution signing requires TLS node enrollment and a separate protected absolute key path")
 	}

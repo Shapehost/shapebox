@@ -195,7 +195,9 @@ func (s *Store) CompleteOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Ce
 			return zero, false, err
 		}
 
-		if repairBound && s.signer != nil && ordinaryCleanupIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, gRaw, input) {
+		if repairBound && s.signer != nil && s.verifyRetainedGrant(func(key string) bool {
+			return ordinaryCleanupIssuedResult(key, o.Command, qRaw, eRaw, gRaw, input)
+		}) {
 			authorized = true
 		}
 

@@ -122,7 +122,10 @@ func run() error {
 		broker = terminalrelay.New(relayCtx)
 		defer broker.Close()
 	}
-	machineStore := machines.NewStoreWithSigner(db, executionSigner)
+	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, cfg.ExecutionRetiredPublicKeys)
+	if err != nil {
+		return errors.New("invalid retired execution verification keys")
+	}
 	var handler http.Handler
 	if nodeStore != nil {
 		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machineStore)
