@@ -18,6 +18,16 @@ The refused run left only the staged binary directory and the empty plan state
 directory and lock, which `plan` reuses. The installation, helper, forwarding and
 account are unchanged. Do not reboot lab02.
 
+**Second attempt, 17:12 UTC:** a [read-only survey](../reports/retained-d03-installation-teardown-2026-11-17.md#second-attempt-1712-utc-survey-stopped-before-plan)
+found nothing that `plan` at `e4cb36cb` would refuse. The run stopped before
+building, staging or planning because the plan's `install_file_drift` would be
+`["/etc/agents-cloud-services/ticket", "/etc/systemd/system/agents-cloud-helper.service"]`.
+`serviceinstall` journals the secret ticket input without a hash, so plan
+step 4's exact expectation below cannot hold. The coordinator must either amend
+that expectation or have `installBinding` changed and reviewed before the next
+run. Lab02 is unchanged since the first attempt. Teardown, and execution-order
+step 1, are still **not done**.
+
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,
 CP holds are zero and the restricted CP is stopped. Witness retirement

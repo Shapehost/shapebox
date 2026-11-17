@@ -19,6 +19,11 @@ forwarding and account 61002 are all still in place. Teardown is therefore **not
 done, witness retirement stays blocked, and lab02 is **not** ready for
 execution-order step 2 (M3).
 
+A [second attempt at 17:12 UTC](#second-attempt-1712-utc-survey-stopped-before-plan)
+stopped before `plan` after a read-only survey: nothing would refuse, but the
+plan's `install_file_drift` would include the enrollment ticket, which the
+runbook does not allow. Nothing was staged, planned or applied.
+
 All lab actions used the established path: strict SSH to the LAN parent,
 `virsh domuuid` pinned to lab02 `cb9d447f-5fc1-4e42-9358-4db0d7925d83`, then QGA
 `guest-exec`. Nothing ran on lab01 or the witness endpoint. On the parent, only
@@ -177,3 +182,154 @@ Private operator evidence is under `agents-cloud-network-run-d03ddde7/`:
 
 The build tree and binary are under
 `agents-cloud-tools/d03-teardown-cce1e563/`.
+
+## Second attempt, 17:12 UTC: survey stopped before `plan`
+
+The second attempt was meant to use a binary rebuilt from PR #337 (merge
+`e4cb36cbb43ea9402989135ef2f5159d66e87fde`). It began with a read-only lstat
+survey of every allowlisted source and both preserved trees, to find anything the
+tool would refuse before running the one-run `plan`.
+
+**Outcome:** the survey found nothing that `plan` would refuse. It did find that
+`plan` would write a manifest whose `install_file_drift` differs from what the
+runbook allows apply to proceed with. `plan` is one-run: once a manifest exists,
+a second `plan` is refused. The run therefore **stopped before building, staging
+or planning**. No binary was built or staged, `allowlist`, `plan` and `apply` were
+not run, and lab02 is unchanged since the first attempt. Teardown is still **not**
+done, witness retirement stays blocked, and lab02 is **not** ready for
+execution-order step 2 (M3).
+
+All three survey calls were read-only QGA `guest-exec` calls on the established
+path (strict SSH to the LAN parent, `virsh domuuid` pinned to
+`cb9d447f-5fc1-4e42-9358-4db0d7925d83`). Nothing ran on lab01, the witness endpoint
+or the parent beyond the `virsh` transport. Lab02 was not rebooted.
+
+### Host state (17:12–17:14 UTC)
+
+| Check | Result |
+| --- | --- |
+| Boot, host | `d7a1d856-0f6c-4926-9782-064907e41b68` (the pinned boot), `agents-cloud-m0-02`, SMBIOS UUID matches |
+| Helper | Active/running, MainPID 19789, start ticks 2000812, exe is the recovery `bin/node-agent` |
+| Units | Network active/exited, node loaded/inactive, restricted CP `not-found`. Enablement links are both absent (optional entries). No drop-ins, shadow fragments or other links name an installation unit |
+| Stop coupling | Helper: all reverse-dependency and trigger properties are empty. Network: `RequiredBy=agents-cloud-helper.service` only |
+| Object store | PID 1011, started 07:44:39 UTC, unchanged |
+| Processes | Apart from the survey shell, the only process that matches the tool's owned-process rules (61002 or runtime UID/GID, VMM, installation or recovery executable, owned cgroup, cmdline naming an installation path, helper child) is the helper itself |
+| Forwarding and firewall | `ip_forward=1`, no nftables lines, 0 iptables and 0 ip6tables `-A` rules, no network namespaces |
+| Account | Exact `agents-cloud` 61002 nologin entry, group with no members, `/nonexistent` absent |
+| Anchors and targets | None of the 4 anchors, their `.creating` names, or any archive target exists |
+| State directory | Still only the empty `lock` from the first attempt. No manifest and no journal. The first attempt's `private/teardown-cce1e5637d68/` is still present |
+
+### Refusal survey
+
+Each tree was walked with `find`, without following links, over every entry
+including the root:
+
+| Source | Entries | Owners | Notes |
+| --- | --- | --- | --- |
+| 3 unit files | 1 each | `0:0` | Regular, 0644, single-link. Node and network unit hashes match their pins |
+| `/etc/agents-cloud-services` | 10 | `0:0` | |
+| `/opt/agents-cloud-services` | 4 | `0:0` | Release `node-agent` 22,866,439 bytes |
+| `/opt/agents-cloud-lab/service-split-…` | 365 | `0:0` | Largest file 403,556 bytes |
+| `/var/lib/agents-cloud-node` | 1 | `0:0` | Empty directory |
+| `/var/lib/agents-cloud/service-agent` | 376 | `61002:61002` | Both consumed recovery tickets are present |
+| `/var/lib/agents-cloud/service-install` | 3 | `0:0` | |
+| `/var/lib/agents-cloud/service-network` | 4 | `0:0` | Exactly the root, the boot directory, `intent.json` and `complete.json` |
+| Managed run | 1,381 | 21 `0:0`, 1,360 `0:61002` | The only symlinks are `tree/bin/{sh,mount,sleep} -> busybox`, all `0:0`. Largest files: `root.ext4` 67,108,864 bytes, `data.ext4` 33,554,432 bytes |
+| Preserved report tree | 4 | `0:0` | `result.json` hash matches its pin |
+| Preserved backup tree | 14 | `0:0` | `attempt-2/schema.dump` hash matches its pin |
+
+Across all of these trees:
+
+- **No refusal-class entry:** no other symlink, hardlinked file, special file
+  (block, char, FIFO or socket), or setuid/setgid/sticky bit.
+- **Size and ownership:** no file over the 2 GiB bound (largest 64 MiB), no
+  foreign owner under the per-entry policy, and no entry on another device.
+- **Inventory and manifest size:** the largest tree has 1,381 entries against the
+  32,768-entry bound. About 2,170 inventory records in total put the manifest
+  well below the 8 MiB record bound.
+- **Pinned files:** all ten pinned preserved files are `0:0` with no group or
+  world write bit, single-link, and their hashes match their pins.
+- **Placement:** every source shares its device and mount ID with the directory
+  that will hold its anchor. `/`, `/etc`, `/opt` and `/var/lib` sit on the root
+  mount (ID 29), and the `/var/lib/agents-cloud` entries on the data mount (ID 46).
+  Every ancestor up to `/` is a `root`-owned directory with no group or world
+  write bit.
+- **Mounts:** the only mount below `/var/lib/agents-cloud` is the object store's
+  `local-object-store`. It is not at or under any source, target or anchor, so
+  `checkMounts` does not refuse it.
+- **Predicted `orphaned_ownership_after_account_removal`:** empty. In the four
+  recorded listings, the only 61002-owned child is `service-agent`, an
+  allowlisted source. The preserved trees hold no 61002-owned entry. Two
+  ownership effects fall outside this report:
+  - The 1,360 `0:61002` managed-run entries will carry a dangling GID inside the
+    archive.
+  - The 5 `/run` entries with group 61002 from the first attempt are still there.
+
+### Stopping finding: `install_file_drift` would include the enrollment ticket
+
+The install journal (`service-install/complete.json`) has 13 file records. The
+survey compared each against the current file:
+
+- 11 are unchanged.
+- `/etc/systemd/system/agents-cloud-helper.service` drifts, as expected: it runs
+  the recovery unit until it is restored.
+- `/etc/agents-cloud-services/ticket` has **no `sha256` field**. The file is
+  present, `0:0`, 0600 and single-link.
+
+The missing hash is product behaviour. `serviceinstall` writes the enrollment
+ticket as a secret input (`inputFile{configRoot + "/ticket", …, true}` in
+`internal/serviceinstall/apply.go`), and its journal record omits the hash
+(`json:"sha256,omitempty"`). `installBinding` (`internal/d03teardown/teardown.go`)
+compares `cur != f.SHA256`. The file's real hash never equals the empty string, so
+`plan` would list the ticket as drift and print:
+
+```text
+install_file_drift: ["/etc/agents-cloud-services/ticket", "/etc/systemd/system/agents-cloud-helper.service"]
+```
+
+The runbook (plan step 4) requires `install_file_drift` to be exactly
+`["/etc/systemd/system/agents-cloud-helper.service"]` before apply. The tool's
+test fixture (`teardown_linux_test.go`, installed files list) records the ticket
+*with* a hash, so the exact-drift assertion in `TestPlanApplyCompletesAndReplays` passes without
+modelling the real journal.
+
+`apply` does not read `InstallFileDrift`, so this changes no apply behaviour; it
+is a review-gate mismatch. Running `plan` anyway would have used up the one-run
+manifest on output that the runbook says not to apply. A tool-side change would
+then also need a reviewed way past the existing manifest, which the tool
+deliberately refuses. Stopping before `plan` keeps both resolutions open.
+
+### What is needed to continue
+
+The coordinator chooses one of these:
+
+1. **Runbook-only.** Amend the expected drift to exactly
+   `["/etc/agents-cloud-services/ticket", "/etc/systemd/system/agents-cloud-helper.service"]`,
+   with the reason that `serviceinstall` journals secret inputs without a hash.
+   The tool stays at `e4cb36cb`, and the next run builds, stages, plans and applies
+   as the runbook describes.
+2. **Tool change.** Make `installBinding` treat an install record with no hash
+   for the known secret input `ConfigRoot + "/ticket"` as unhashed rather than
+   drift. It must still require the path to be present, regular and inside
+   archive-05, and every other record without a hash must still count as drift.
+   Make the test fixture write the ticket record without a hash, as the real
+   journal does, and keep the exact-drift assertion. This needs review, a new
+   merge, a rebuilt binary and a new `teardown-<rev12>` staging directory.
+
+Either way, the next run re-checks the boot ID (`d7a1d856…`) first. Do not reboot
+lab02 in the meantime.
+
+### Evidence
+
+Private operator evidence is under `agents-cloud-network-run-d03ddde7/`:
+
+- `labop-teardown2-survey-20261117-1`: full tree, placement, unit, account,
+  process and forwarding survey. Its special-file count in this call was invalid
+  because a `find -type D` predicate is unsupported; call 2 replaced it.
+- `labop-teardown2-survey-20261117-2`: special-file count, install-journal drift
+  preview, process-rule scan and stop coupling.
+- `labop-teardown2-survey-20261117-3`: listing ownership and the ticket record
+  shape.
+
+No parent observation was taken. Nothing was staged or run on lab02 beyond the
+read-only survey, and the first attempt's before/after pair still applies.
