@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -179,23 +180,27 @@ func captureFailureCPOracle(ctx context.Context, t *testing.T, conn *pgx.Conn, s
 		if values != 1 || len(value) > failureCPSectionBytes {
 			t.Fatalf("unexpected SQL result for %s: values=%d bytes=%d", entry.Name, values, len(value))
 		}
-		summary.Sections[entry.Name] = decodeFailureCPSection(t, entry.Name, entry.Fields, value)
+		section, e := decodeFailureCPSection(entry.Name, entry.Fields, value)
+		if e != nil {
+			t.Fatal(e)
+		}
+		summary.Sections[entry.Name] = section
 	}
 	summary.Complete = len(summary.Sections) == len(names) && len(summary.Errors) == 0
 	return summary
 }
 
-func decodeFailureCPSection(t *testing.T, name string, fields []string, raw []byte) failureCPSection {
-	t.Helper()
+// decodeFailureCPSection applies capture()'s per-section acceptance rules.
+func decodeFailureCPSection(name string, fields []string, raw []byte) (failureCPSection, error) {
 	var section struct {
-		Counts map[string]json.Number
+		Counts map[string]any
 		Rows   []map[string]any
 	}
 	var keys map[string]json.RawMessage
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if json.Unmarshal(raw, &keys) != nil || len(keys) != 2 || keys["counts"] == nil || keys["rows"] == nil || decoder.Decode(&section) != nil || len(section.Rows) > failureCPRowLimit {
-		t.Fatalf("section %s shape", name)
+	if json.Unmarshal(raw, &keys) != nil || len(keys) != 2 || keys["counts"] == nil || keys["rows"] == nil || decoder.Decode(&section) != nil || section.Rows == nil || len(section.Rows) > failureCPRowLimit {
+		return failureCPSection{}, fmt.Errorf("section %s shape", name)
 	}
 	expectedCounts := []string{"total"}
 	for _, field := range fields {
@@ -204,40 +209,80 @@ func decodeFailureCPSection(t *testing.T, name string, fields []string, raw []by
 		}
 	}
 	result := failureCPSection{Counts: map[string]int{}, Rows: section.Rows}
-	for key, number := range section.Counts {
+	for key, value := range section.Counts {
+		// capture() accepts only JSON integers: not numeric strings, bools or floats.
+		number, isNumber := value.(json.Number)
 		count, e := number.Int64()
-		if e != nil || count < 0 || !slices.Contains(expectedCounts, key) {
-			t.Fatalf("section %s count %s", name, key)
+		if !isNumber || e != nil || count < 0 || !slices.Contains(expectedCounts, key) {
+			return failureCPSection{}, fmt.Errorf("section %s count %s", name, key)
 		}
 		result.Counts[key] = int(count)
 	}
 	if len(result.Counts) != len(expectedCounts) {
-		t.Fatalf("section %s counts %v", name, result.Counts)
+		return failureCPSection{}, fmt.Errorf("section %s counts %v", name, result.Counts)
 	}
 	for _, row := range section.Rows {
 		if len(row) != len(fields) {
-			t.Fatalf("section %s columns", name)
+			return failureCPSection{}, fmt.Errorf("section %s columns", name)
 		}
 		for _, field := range fields {
 			value, present := row[field]
 			if !present {
-				t.Fatalf("section %s missing %s", name, field)
+				return failureCPSection{}, fmt.Errorf("section %s missing %s", name, field)
 			}
 			switch v := value.(type) {
 			case nil, bool:
 			case json.Number:
 				if _, e := v.Int64(); e != nil {
-					t.Fatalf("section %s scalar %s", name, field)
+					return failureCPSection{}, fmt.Errorf("section %s scalar %s", name, field)
 				}
 			case string:
 				if !failureCPScalar.MatchString(v) {
-					t.Fatalf("section %s scalar %s", name, field)
+					return failureCPSection{}, fmt.Errorf("section %s scalar %s", name, field)
 				}
 			default:
-				t.Fatalf("section %s scalar %s", name, field)
+				return failureCPSection{}, fmt.Errorf("section %s scalar %s", name, field)
 			}
 		}
 	}
 	result.Truncated = result.Counts["total"] > len(section.Rows)
-	return result
+	return result, nil
+}
+
+// The Go oracle must reject everything capture() rejects; json.Number alone
+// would otherwise accept numeric strings and a null rows array.
+func TestFailureCPSectionDecoderMatchesCaptureRules(t *testing.T) {
+	fields := []string{"machine_id", "compute_held"}
+	valid := `{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":"peer","compute_held":false}]}`
+	if section, e := decodeFailureCPSection("holds", fields, []byte(valid)); e != nil || section.Counts["total"] != 1 || section.Truncated {
+		t.Fatal("valid section rejected", e)
+	}
+	if section, e := decodeFailureCPSection("holds", fields, []byte(`{"counts":{"total":3,"compute_held":0},"rows":[]}`)); e != nil || !section.Truncated {
+		t.Fatal("empty truncated section rejected", e)
+	}
+	for _, raw := range []string{
+		`{"counts":{"total":"1","compute_held":0},"rows":[]}`,
+		`{"counts":{"total":true,"compute_held":0},"rows":[]}`,
+		`{"counts":{"total":1.5,"compute_held":0},"rows":[]}`,
+		`{"counts":{"total":-1,"compute_held":0},"rows":[]}`,
+		`{"counts":{"total":1},"rows":[]}`,
+		`{"counts":{"total":1,"compute_held":0,"extra":0},"rows":[]}`,
+		`{"counts":null,"rows":[]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":null}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":{}}`,
+		`{"counts":{"total":1,"compute_held":0}}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[],"extra":1}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[null]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":"peer"}]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":"peer","compute_held":false,"x":1}]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":"pe er","compute_held":false}]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":"","compute_held":false}]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":1.5,"compute_held":false}]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[{"machine_id":{},"compute_held":false}]}`,
+		`{"counts":{"total":1,"compute_held":0},"rows":[]} {}`,
+	} {
+		if _, e := decodeFailureCPSection("holds", fields, []byte(raw)); e == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
 }
