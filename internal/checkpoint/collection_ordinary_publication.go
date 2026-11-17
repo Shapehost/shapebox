@@ -34,6 +34,11 @@ func (s *Store) ValidateOrdinaryTerminalPublicationStage(ctx context.Context, id
 		return ErrInvalid
 	}
 	return s.withLocked(ctx, func(root int) error {
+		if name == names[1] {
+			if err := ordinaryReceiptStagePreflight(root, id, a); err != nil {
+				return err
+			}
+		}
 		target := id + ".ordinary-collection-intent.json"
 		if name == names[1] {
 			target = id + ".ordinary-collected.json"
@@ -48,6 +53,34 @@ func (s *Store) ValidateOrdinaryTerminalPublicationStage(ctx context.Context, id
 		}
 		return f.Close()
 	})
+}
+
+// Receipt staging is created only after the checkpoint directory removal and
+// its parent fsync. Any surviving payload name (including a replacement object)
+// therefore makes a receipt stage impossible, even if its typed bytes are valid.
+// Refuse before publishing an intent or deleting any remaining payload. With the
+// directory absent, the publisher still validates exact authority and typed
+// bytes before touching scratch, preserving a complete staged receipt's time.
+func ordinaryReceiptStagePreflight(root int, id string, a OrdinaryTerminalCollectionAuthority) error {
+	stages := OrdinaryTerminalPublicationStages(id, a)
+	if len(stages) != 2 {
+		return ErrInvalid
+	}
+	var st unix.Stat_t
+	if err := unix.Fstatat(root, stages[1], &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if err == unix.ENOENT {
+			return nil
+		}
+		return err
+	}
+	if err := unix.Fstatat(root, id, &st, unix.AT_SYMLINK_NOFOLLOW); err != unix.ENOENT {
+		return ErrRecoveryRequired
+	}
+	f, err := ordinaryPublicationFile(root, stages[1], false)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 func ordinaryPublicationFile(root int, name string, create bool) (*os.File, error) {
