@@ -19,9 +19,7 @@ func (c *Client) DeliverTransitionRecovery(ctx context.Context, phase, operation
 	if !validHex(operation, 16) || !validHex(hash, 32) {
 		return errors.New("exact transition operation and command hash required")
 	}
-	switch phase {
-	case "transition-terminal", "transition-disposal", "transition-ambiguous-disposal", "transition-predecessor-disposal":
-	default:
+	if !ValidTransitionRecoveryPhase(phase) {
 		return errors.New("invalid transition recovery phase")
 	}
 	c.checkpointMu.Lock()
@@ -62,6 +60,66 @@ func (c *Client) DeliverTransitionRecovery(ctx context.Context, phase, operation
 	}
 	var s checkpointState
 	switch phase {
+
+	case "transition-cleanup":
+		var response struct {
+			Execution hostruntime.TransitionCleanupExecution `json:"execution"`
+			Grant     executiongrant.Grant                   `json:"grant"`
+		}
+		if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-cleanup-authorize", map[string]string{"operation_id": operation, "command_sha256": hash}, &response); e != nil {
+			return e
+		}
+		x := response.Execution
+		q := x.Command
+		g := response.Grant.Payload
+		if !x.Valid() || q.OperationID != operation || q.SHA256() != hash || q.NodeID != node || g.Scope != executiongrant.CheckpointTransitionCleanupScope || g.CommandSHA256 != x.SHA256() || g.NodeID != node || g.NodeGenerationSHA256 != q.NodeGenerationSHA256 || g.OperationID != operation || x.ExpiresAt.After(g.ExpiresAt) || !time.Now().Before(x.ExpiresAt) {
+			return errors.New("invalid transition command authority")
+		}
+		s = checkpointState{Version: 1, Phase: phase, CheckpointID: q.Checkpoints[0].CheckpointID, SHA256: hash, TransitionCleanup: &transitionCleanupState{Command: &q}}
+
+	case "transition-observation":
+		var response struct {
+			Request hostruntime.TransitionOwnershipObservationRequest `json:"request"`
+			Grant   executiongrant.Grant                              `json:"grant"`
+		}
+		if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-ownership-observation-authorize", map[string]string{"challenge_id": operation, "request_sha256": hash}, &response); e != nil {
+			return e
+		}
+		q := response.Request
+		g := response.Grant.Payload
+		if !q.ValidAt(time.Now().UTC()) || q.ChallengeID != operation || q.SHA256() != hash || q.Resume.Command.Manifest.Source.NodeID != node || g.Scope != executiongrant.CheckpointTransitionOwnershipObservationScope || g.CommandSHA256 != hash || g.NodeID != node || g.NodeGenerationSHA256 != q.Resume.Command.Identity.NodeGenerationSHA256 || g.OperationID != q.Resume.Command.Identity.OperationID || q.ExpiresAt.After(g.ExpiresAt) {
+			return errors.New("invalid observation selection")
+		}
+		s = checkpointState{Version: 1, Phase: phase, CheckpointID: q.Resume.Command.Manifest.CheckpointID, SHA256: hash, TransitionObservation: &transitionObservationState{Request: &q}}
+	case "transition-collect":
+		var response struct {
+			Execution hostruntime.TransitionCollectExecution `json:"execution"`
+			Grant     executiongrant.Grant                   `json:"grant"`
+		}
+		if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-collect-authorize", map[string]string{"operation_id": operation, "command_sha256": hash}, &response); e != nil {
+			return e
+		}
+		x := response.Execution
+		q := x.Command
+		g := response.Grant.Payload
+		if !x.Valid() || q.OperationID != operation || q.SHA256() != hash || q.Resume.Command.Manifest.Source.NodeID != node || g.Scope != executiongrant.CheckpointTransitionCollectScope || g.CommandSHA256 != x.SHA256() || g.NodeID != node || g.NodeGenerationSHA256 != q.Resume.Command.Identity.NodeGenerationSHA256 || g.OperationID != operation || x.ExpiresAt.After(g.ExpiresAt) || !time.Now().Before(x.ExpiresAt) {
+			return errors.New("invalid transition command authority")
+		}
+		s = checkpointState{Version: 1, Phase: phase, CheckpointID: q.Resume.Command.Manifest.CheckpointID, SHA256: hash, TransitionCollect: &transitionCollectState{Command: &q}}
+	case "transition-ambiguous":
+		var response struct {
+			Request hostruntime.TransitionAmbiguousPreparationRequest `json:"request"`
+			Grant   executiongrant.Grant                              `json:"grant"`
+		}
+		if e = c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", map[string]string{"operation_id": operation, "command_sha256": hash}, &response); e != nil {
+			return e
+		}
+		q := response.Request
+		g := response.Grant.Payload
+		if !q.ValidAt(time.Now().UTC()) || q.Command.OperationID != operation || q.Command.SHA256() != hash || q.Command.Execution.Request.Command.Manifest.Source.NodeID != node || g.Scope != executiongrant.CheckpointTransitionAmbiguousPrepareScope || g.CommandSHA256 != q.SHA256() || g.NodeID != node || g.NodeGenerationSHA256 != q.Command.Execution.Request.Command.Identity.NodeGenerationSHA256 || g.OperationID != operation || q.ExpiresAt.After(g.ExpiresAt) {
+			return errors.New("invalid transition recovery preparation authority")
+		}
+		s = checkpointState{Version: 1, Phase: phase, CheckpointID: q.Command.Execution.Request.Command.Manifest.CheckpointID, SHA256: hash, TransitionAmbiguous: &transitionAmbiguousState{Command: q.Command}}
 	case "transition-terminal":
 		var response struct {
 			Request hostruntime.TransitionTerminalPreparationRequest `json:"request"`
@@ -126,4 +184,14 @@ func (c *Client) DeliverTransitionRecovery(ctx context.Context, phase, operation
 		return e
 	}
 	return c.flushCheckpoint(ctx, s)
+}
+
+// ValidTransitionRecoveryPhase is shared by explicit CLI and installed delivery.
+func ValidTransitionRecoveryPhase(phase string) bool {
+	switch phase {
+	case "transition-observation", "transition-collect", "transition-cleanup", "transition-ambiguous", "transition-terminal", "transition-disposal", "transition-ambiguous-disposal", "transition-predecessor-disposal":
+		return true
+	default:
+		return false
+	}
 }

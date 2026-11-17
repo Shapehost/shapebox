@@ -66,6 +66,22 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"transition-ownership-observation" {
+		h.serveTransitionOwnershipObservation(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-collect" || r.URL.Path == checkpointPrefix+"transition-collect-lookup" {
+		h.serveTransitionCollect(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-cleanup" || r.URL.Path == checkpointPrefix+"transition-cleanup-lookup" {
+		h.serveTransitionCleanup(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-ambiguous" || r.URL.Path == checkpointPrefix+"transition-ambiguous-prepare" || r.URL.Path == checkpointPrefix+"transition-ambiguous-lookup" {
+		h.serveTransitionAmbiguous(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"transition-terminal" || r.URL.Path == checkpointPrefix+"transition-terminal-prepare" || r.URL.Path == checkpointPrefix+"transition-terminal-lookup" {
 		h.serveTransitionTerminal(w, r)
 		return

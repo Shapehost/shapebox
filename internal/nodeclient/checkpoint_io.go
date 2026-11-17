@@ -38,6 +38,10 @@ func readCheckpointState(path string) ([]byte, error) {
 
 func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {
 	switch path {
+	case "/v1/nodes/checkpoints/transition-ownership-observation-authorize", "/v1/nodes/checkpoints/transition-ownership-observation-complete":
+	case "/v1/nodes/checkpoints/transition-collect-authorize", "/v1/nodes/checkpoints/transition-collect-complete":
+	case "/v1/nodes/checkpoints/transition-cleanup-authorize", "/v1/nodes/checkpoints/transition-cleanup-complete":
+	case "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-authorize", "/v1/nodes/checkpoints/transition-ambiguous-complete":
 	case "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-complete":
 	case "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete":
 	case "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-disposal-authorize", "/v1/nodes/checkpoints/transition-disposal-complete":

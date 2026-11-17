@@ -7,6 +7,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -148,5 +149,104 @@ func TestTransitionPredecessorDisposalUnixTransport(t *testing.T) {
 	calls := fake.calls
 	if _, e = DisposeTransitionPredecessorCopy(context.Background(), socket, x, sign(executiongrant.CheckpointTransitionPredecessorDisposalPrepareScope, x.SHA256(), q.ExpiresAt)); e == nil || fake.calls != calls {
 		t.Fatal("wrong scope crossed Unix helper")
+	}
+}
+
+func TestTransitionAmbiguousUnixTransport(t *testing.T) {
+	c := transitiontest.AmbiguousDisposal().Retirement.Command
+	now := time.Now().UTC()
+	q := hostruntime.TransitionAmbiguousPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	sign := func(scope, hash string, until time.Time) executiongrant.Grant {
+		g, e := signer.SignCheckpoint(scope, hash, c.Execution.Request.Command.Manifest.Source.NodeID, c.Execution.Request.Command.Identity.NodeGenerationSHA256, c.OperationID, now, until)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return g
+	}
+	fake := &transitionAmbiguousHelperFake{}
+	handler := &runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Execution.Request.Command.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}}
+	socket := fakeUnixHelper(t, handler)
+	p, e := PrepareTransitionAmbiguous(context.Background(), socket, q, sign(executiongrant.CheckpointTransitionAmbiguousPrepareScope, q.SHA256(), q.ExpiresAt))
+	if e != nil {
+		t.Fatal(e)
+	}
+	x := hostruntime.TransitionAmbiguousExecution{Command: c, Preparation: p}
+	g := sign(executiongrant.CheckpointTransitionAmbiguousScope, x.SHA256(), now.Add(25*time.Second))
+	result, e := ExecuteTransitionAmbiguous(context.Background(), socket, x, g)
+	if e != nil || !x.AcceptsResult(result) {
+		t.Fatal("execution", e)
+	}
+	if _, _, e = LookupTransitionAmbiguous(context.Background(), socket, c); e != nil {
+		t.Fatal("lookup", e)
+	}
+	calls := fake.calls
+	if _, e = ExecuteTransitionAmbiguous(context.Background(), socket, x, sign(executiongrant.CheckpointTransitionAmbiguousPrepareScope, x.SHA256(), q.ExpiresAt)); e == nil || fake.calls != calls {
+		t.Fatal("wrong scope crossed Unix helper")
+	}
+}
+
+func TestTransitionCleanupUnixTransport(t *testing.T) {
+	c := transitiontest.LargeCleanup()
+	now := time.Now().UTC()
+	x := hostruntime.TransitionCleanupExecution{Version: 1, Command: c, DeliveryID: strings.Repeat("c", 32), IssuedAt: now, ExpiresAt: now.Add(25 * time.Second)}
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	g, e := signer.SignCheckpoint(executiongrant.CheckpointTransitionCleanupScope, x.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, now, x.ExpiresAt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fake := &transitionCleanupHelperFake{}
+	h := &runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: signer.PublicKey()}}
+	socket := fakeUnixHelper(t, h)
+	result, e := CleanupTransitionCheckpoint(context.Background(), socket, x, g)
+	if e != nil || !x.AcceptsResult(result) {
+		t.Fatal("execution", e)
+	}
+	got, found, e := LookupTransitionCheckpointCleanup(context.Background(), socket, c)
+	if e != nil || !found || !got.ValidFor(c) {
+		t.Fatal("lookup", found, e)
+	}
+}
+
+func TestTransitionCollectUnixTransport(t *testing.T) {
+	c := transitiontest.LargeCollect()
+	now := time.Now().UTC()
+	x := hostruntime.TransitionCollectExecution{Version: 1, Command: c, DeliveryID: strings.Repeat("c", 32), IssuedAt: now, ExpiresAt: now.Add(25 * time.Second)}
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	g, e := signer.SignCheckpoint(executiongrant.CheckpointTransitionCollectScope, x.SHA256(), c.Resume.Command.Manifest.Source.NodeID, c.Resume.Command.Identity.NodeGenerationSHA256, c.OperationID, now, x.ExpiresAt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fake := &transitionCollectHelperFake{}
+	h := &runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Resume.Command.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}}
+	socket := fakeUnixHelper(t, h)
+	result, e := CollectTransitionCheckpoint(context.Background(), socket, x, g)
+	if e != nil || !x.AcceptsResult(result) {
+		t.Fatal("execution", e)
+	}
+	got, found, e := LookupTransitionCheckpointCollect(context.Background(), socket, c)
+	if e != nil || !found || !got.ValidFor(c) {
+		t.Fatal("lookup", found, e)
+	}
+}
+
+func TestTransitionObservationUnixTransport(t *testing.T) {
+	q := transitiontest.Observation(time.Now().UTC())
+	c := q.Resume.Command
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	g, e := signer.SignCheckpoint(executiongrant.CheckpointTransitionOwnershipObservationScope, q.SHA256(), c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, q.IssuedAt, q.ExpiresAt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fake := &transitionObservationHelperFake{signer: signer}
+	h := &runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}}
+	socket := fakeUnixHelper(t, h)
+	result, e := ObserveTransitionOwnership(context.Background(), socket, q, g)
+	if e != nil || !result.ValidForIssuer(q, signer.PublicKey()) {
+		t.Fatal("observation", e)
 	}
 }

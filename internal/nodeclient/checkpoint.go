@@ -16,6 +16,13 @@ import (
 )
 
 type CheckpointRuntime struct {
+	TransitionObservation    func(context.Context, string, hostruntime.TransitionOwnershipObservationRequest, executiongrant.Grant) (hostruntime.TransitionOwnershipObservationResult, error)
+	TransitionCollectExecute func(context.Context, string, hostruntime.TransitionCollectExecution, executiongrant.Grant) (hostruntime.TransitionCollectResult, error)
+	TransitionCollectLookup  func(context.Context, string, hostruntime.TransitionCollectCommand) (hostruntime.TransitionCollectResult, bool, error)
+
+	TransitionCleanupExecute func(context.Context, string, hostruntime.TransitionCleanupExecution, executiongrant.Grant) (hostruntime.TransitionCleanupResult, error)
+	TransitionCleanupLookup  func(context.Context, string, hostruntime.TransitionCleanupCommand) (hostruntime.TransitionCleanupResult, bool, error)
+
 	TransitionPredecessorDisposalPrepare func(context.Context, string, hostruntime.TransitionPredecessorDisposalPreparationRequest, executiongrant.Grant) (hostruntime.TransitionPredecessorDisposalPreparation, error)
 	TransitionPredecessorDisposalExecute func(context.Context, string, hostruntime.TransitionPredecessorDisposalExecution, executiongrant.Grant) (hostruntime.TransitionPredecessorDisposalResult, error)
 	TransitionPredecessorDisposalLookup  func(context.Context, string, hostruntime.TransitionPredecessorDisposalCommand) (hostruntime.TransitionPredecessorDisposalResult, bool, error)
@@ -27,6 +34,10 @@ type CheckpointRuntime struct {
 	TransitionDisposalPrepare func(context.Context, string, hostruntime.TransitionDisposalPreparationRequest, executiongrant.Grant) (hostruntime.TransitionDisposalPreparation, error)
 	TransitionDisposalExecute func(context.Context, string, hostruntime.TransitionDisposalExecution, executiongrant.Grant) (hostruntime.TransitionDisposalResult, error)
 	TransitionDisposalLookup  func(context.Context, string, hostruntime.TransitionDisposalCommand) (hostruntime.TransitionDisposalResult, bool, error)
+
+	TransitionAmbiguousPrepare func(context.Context, string, hostruntime.TransitionAmbiguousPreparationRequest, executiongrant.Grant) (hostruntime.TransitionAmbiguousPreparation, error)
+	TransitionAmbiguousExecute func(context.Context, string, hostruntime.TransitionAmbiguousExecution, executiongrant.Grant) (hostruntime.TransitionAmbiguousResult, error)
+	TransitionAmbiguousLookup  func(context.Context, string, hostruntime.TransitionAmbiguousCommand) (hostruntime.TransitionAmbiguousResult, bool, error)
 
 	TransitionTerminalPrepare func(context.Context, string, hostruntime.TransitionTerminalPreparationRequest, executiongrant.Grant) (hostruntime.TransitionTerminalPreparation, error)
 	TransitionTerminalExecute func(context.Context, string, hostruntime.TransitionTerminalExecution, executiongrant.Grant) (hostruntime.TransitionTerminalResult, error)
@@ -67,11 +78,16 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	TransitionObservation         *transitionObservationState         `json:"transition_observation,omitempty"`
+	TransitionCollect             *transitionCollectState             `json:"transition_collect,omitempty"`
+	TransitionCleanup             *transitionCleanupState             `json:"transition_cleanup,omitempty"`
 	TransitionPredecessorDisposal *transitionPredecessorDisposalState `json:"transition_predecessor_disposal,omitempty"`
 
 	TransitionAmbiguousDisposal *transitionAmbiguousDisposalState `json:"transition_ambiguous_disposal,omitempty"`
 
 	TransitionDisposal *transitionDisposalState `json:"transition_disposal,omitempty"`
+
+	TransitionAmbiguous *transitionAmbiguousState `json:"transition_ambiguous,omitempty"`
 
 	TransitionTerminal *transitionTerminalState `json:"transition_terminal,omitempty"`
 
@@ -108,6 +124,18 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "transition-observation" && s.TransitionObservation != nil && s.TransitionObservation.Result != nil {
+		return s.TransitionObservation.Result
+	}
+	if s.Phase == "transition-collect" && s.TransitionCollect != nil && s.TransitionCollect.Result != nil {
+		return s.TransitionCollect.Result
+	}
+	if s.Phase == "transition-cleanup" && s.TransitionCleanup != nil && s.TransitionCleanup.Result != nil {
+		return s.TransitionCleanup.Result
+	}
+	if s.Phase == "transition-ambiguous" && s.TransitionAmbiguous != nil && s.TransitionAmbiguous.Result != nil {
+		return s.TransitionAmbiguous.Result
+	}
 	if s.Phase == "transition-predecessor-disposal" && s.TransitionPredecessorDisposal != nil && s.TransitionPredecessorDisposal.Result != nil {
 		return s.TransitionPredecessorDisposal.Result
 	}
@@ -168,6 +196,22 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "transition-observation" && s.TransitionObservation != nil {
+		q := s.TransitionObservation.request()
+		return q.Resume.Command.Manifest.Source.NodeID, q.Resume.Command.Identity.NodeGenerationSHA256, q.ChallengeID, q.SHA256()
+	}
+	if s.Phase == "transition-collect" && s.TransitionCollect != nil {
+		q := s.TransitionCollect.command()
+		return q.Resume.Command.Manifest.Source.NodeID, q.Resume.Command.Identity.NodeGenerationSHA256, q.OperationID, q.SHA256()
+	}
+	if s.Phase == "transition-cleanup" && s.TransitionCleanup != nil {
+		q := s.TransitionCleanup.command()
+		return q.NodeID, q.NodeGenerationSHA256, q.OperationID, q.SHA256()
+	}
+	if s.Phase == "transition-ambiguous" && s.TransitionAmbiguous != nil {
+		c := s.TransitionAmbiguous.Command
+		return c.Execution.Request.Command.Manifest.Source.NodeID, c.Execution.Request.Command.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
+	}
 	if s.Phase == "transition-predecessor-disposal" && s.TransitionPredecessorDisposal != nil {
 		c := s.TransitionPredecessorDisposal.Command
 		return c.Transition.Manifest.Source.NodeID, c.Transition.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
@@ -243,6 +287,30 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "transition-observation" {
+		return s.validTransitionObservation()
+	}
+	if s.TransitionObservation != nil {
+		return false
+	}
+	if s.Phase == "transition-collect" {
+		return s.validTransitionCollect()
+	}
+	if s.TransitionCollect != nil {
+		return false
+	}
+	if s.Phase == "transition-cleanup" {
+		return s.validTransitionCleanup()
+	}
+	if s.TransitionCleanup != nil {
+		return false
+	}
+	if s.Phase == "transition-ambiguous" {
+		return s.validTransitionAmbiguous()
+	}
+	if s.TransitionAmbiguous != nil {
+		return false
+	}
 	if s.Phase == "transition-predecessor-disposal" {
 		return s.validTransitionPredecessorDisposal()
 	}
@@ -551,6 +619,18 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "transition-observation" {
+		return c.flushTransitionObservation(ctx, s)
+	}
+	if s.Phase == "transition-collect" {
+		return c.flushTransitionCollect(ctx, s)
+	}
+	if s.Phase == "transition-cleanup" {
+		return c.flushTransitionCleanup(ctx, s)
+	}
+	if s.Phase == "transition-ambiguous" {
+		return c.flushTransitionAmbiguous(ctx, s)
+	}
 	if s.Phase == "transition-predecessor-disposal" {
 		return c.flushTransitionPredecessorDisposal(ctx, s)
 	}

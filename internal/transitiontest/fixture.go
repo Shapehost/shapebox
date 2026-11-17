@@ -7,8 +7,11 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -77,8 +80,133 @@ func AmbiguousDisposal() hostruntime.TransitionAmbiguousDisposalCommand {
 	return disposal
 }
 
-func generationHash(g hostruntime.HostGeneration) string {
+func generationHash(g any) string {
 	raw, _ := json.Marshal(g)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+//go:embed collect.json
+var collectFixture []byte
+
+func Collect() (hostruntime.TransitionCollectCommand, hostruntime.TransitionCollectResult) {
+	var v struct {
+		Command hostruntime.TransitionCollectCommand `json:"command"`
+		Result  hostruntime.TransitionCollectResult  `json:"result"`
+	}
+	if json.Unmarshal(collectFixture, &v) != nil || !v.Command.Valid() || !v.Result.ValidFor(v.Command) {
+		panic("invalid collection fixture")
+	}
+	return v.Command, v.Result
+}
+func Cleanup() hostruntime.TransitionCleanupCommand {
+	c, _ := Collect()
+	resume := c.Resume.Command
+	return hostruntime.TransitionCleanupCommand{Version: 1, OperationID: strings.Repeat("e", 32), NodeGenerationSHA256: resume.Identity.NodeGenerationSHA256, MachineID: resume.Manifest.Source.MachineID, NodeID: resume.Manifest.Source.NodeID, StartOperationID: resume.Identity.OperationID, StartCommandSHA256: resume.SHA256(), DiskOwnerOperationID: resume.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: resume.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: resume.Manifest.CheckpointID, ManifestSHA256: resume.ManifestSHA256}}, Transitions: []hostruntime.TransitionCleanupEdge{{Resume: resume, Ownership: c.ExpectedOwnership}}, ResumeDisposals: c.PriorDisposals, IssuedAt: c.IssuedAt}
+}
+
+func CleanupResult(c hostruntime.TransitionCleanupCommand, at time.Time) hostruntime.TransitionCleanupResult {
+	return hostruntime.TransitionCleanupResult{Version: 1, Command: c, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: at, RuntimeStopped: true, DisksRemoved: true}, ArtifactsRemoved: true, CompletedAt: at}
+}
+func CollectResult(c hostruntime.TransitionCollectCommand, at time.Time) hostruntime.TransitionCollectResult {
+	_, r := Collect()
+	r.Command = c
+	r.Collection.Manifest = c.Resume.Command.Manifest
+	r.Collection.Ownership = c.ExpectedOwnership
+	r.Collection.Ownership.Phase = "transition_retired"
+	r.Collection.Ownership.Revision++
+	r.Collection.Ownership.PriorDisposals = c.PriorDisposals
+	r.Collection.CollectedAt = at
+	r.CompletedAt = at
+	return r
+}
+
+func Observation(at time.Time) hostruntime.TransitionOwnershipObservationRequest {
+	c, _ := Collect()
+	return hostruntime.TransitionOwnershipObservationRequest{Version: 1, ChallengeID: strings.Repeat("ab", 16), Resume: c.Resume, IssuedAt: at, ExpiresAt: at.Add(25 * time.Second)}
+}
+func ObservationResult(q hostruntime.TransitionOwnershipObservationRequest, signer *executiongrant.Signer, at time.Time) hostruntime.TransitionOwnershipObservationResult {
+	collect, _ := Collect()
+	c := q.Resume.Command
+	g, e := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, q.Resume.ExecutionSHA256, c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, c.IssuedAt, c.IssuedAt.Add(30*time.Second))
+	if e != nil {
+		panic(e)
+	}
+	return hostruntime.TransitionOwnershipObservationResult{Version: 1, Request: q, Ownership: collect.ExpectedOwnership, ExecutionGrant: g, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64), ExitProofSHA256: generationHash(*collect.ExpectedOwnership.ResumeExit), ObservedAt: at}
+}
+func LargeCleanup() hostruntime.TransitionCleanupCommand {
+	c := Cleanup()
+	for i := 0; i < 1023; i++ {
+		c.Checkpoints = append(c.Checkpoints, hostruntime.CheckpointPin{CheckpointID: fmt.Sprintf("%032x", i+100), ManifestSHA256: strings.Repeat("d", 64)})
+	}
+	sort.Slice(c.Checkpoints, func(i, j int) bool { return c.Checkpoints[i].CheckpointID < c.Checkpoints[j].CheckpointID })
+	if !c.Valid() {
+		panic("invalid large cleanup fixture")
+	}
+	return c
+}
+
+// LargeCollect has a valid 64 KiB command and a full receipt larger than 64 KiB.
+func LargeCollect() hostruntime.TransitionCollectCommand {
+	n := 12
+	q, _ := Collect()
+	c := &q.Resume.Command
+	p := &c.PriorOwnership
+	for i := 1; i < n; i++ {
+		r := p.RetiredAttempts[0]
+		r.Resume.OperationID = fmt.Sprintf("%032x", 1000+i)
+		r.Resume.AssignmentID = fmt.Sprintf("%032x", 2000+i)
+		r.Resume.MachineGeneration = c.Manifest.Source.Generation + int64(i) + 1
+		r.Resume.PreviousRetirementSHA256 = p.RetiredAttempts[i-1].SHA256()
+		p.RetiredAttempts = append(p.RetiredAttempts, r)
+	}
+	p.Revision = 1 + 2*n
+	if !p.ValidFor(c.Manifest) {
+		panic("invalid large prior ownership")
+	}
+	c.Identity.MachineGeneration = c.Manifest.Source.Generation + int64(n) + 1
+	c.Identity.PreviousRetirementSHA256 = p.RetiredAttempts[n-1].SHA256()
+	c.Evidence.ExpectedOwnershipSHA256 = checkpoint.OwnershipSHA256(*p)
+	c.Proof.PriorOwnershipSHA256 = checkpoint.OwnershipSHA256(*p)
+	c.Proof.PriorRevision = p.Revision
+	c.Proof.MachineGeneration = c.Identity.MachineGeneration
+	c.Proof.EvidenceSHA256 = c.Evidence.SHA256()
+	if !c.Valid() {
+		panic("invalid large resume command")
+	}
+	q.Resume.Runtime.CommandSHA256 = c.SHA256()
+	q.Resume.Status.CommandSHA256 = c.SHA256()
+	if !q.Resume.ValidFor(*c) {
+		panic("invalid large resume result")
+	}
+	o := &q.ExpectedOwnership
+	o.PriorOwnership = *p
+	o.Transition = c.Proof
+	o.Resume = c.ResumeIdentity()
+	o.Revision = p.Revision + 3
+	*o.Runtime = q.Resume.Runtime
+	o.ResumeExit.Runtime = q.Resume.Runtime
+	if !o.ValidFor(c.Manifest) {
+		panic("invalid large owner")
+	}
+	q.Successor.Command.Source.StartCommandSHA256 = c.SHA256()
+	q.Successor.Command.Source.Generation = c.Identity.MachineGeneration
+	q.Successor.Manifest.Source = q.Successor.Command.ManifestSource()
+	q.Successor.SourceExit = *o.ResumeExit
+	if !q.Successor.ValidFor(q.Successor.Command) {
+		panic("invalid large successor")
+	}
+	first := q.PriorDisposals[0]
+	q.PriorDisposals = nil
+	for i, r := range p.RetiredAttempts {
+		d := first
+		d.OperationID = fmt.Sprintf("%032x", 3000+i)
+		d.RetirementSHA256 = r.SHA256()
+		q.PriorDisposals = append(q.PriorDisposals, d)
+	}
+
+	if !q.Valid() {
+		panic("invalid large collect fixture")
+	}
+	return q
 }

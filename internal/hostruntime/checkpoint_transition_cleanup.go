@@ -41,6 +41,10 @@ func (c TransitionCollectCommand) SHA256() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-collect-command/v1", c)
 }
 
+// TransitionCollectResultMaxBytes bounds the full receipt, which repeats the
+// ownership lineage alongside its independently 64 KiB-bounded command.
+const TransitionCollectResultMaxBytes = TransitionCleanupMaxBytes
+
 type TransitionCollectResult struct {
 	Version          int                                    `json:"version"`
 	Command          TransitionCollectCommand               `json:"command"`
@@ -51,7 +55,7 @@ type TransitionCollectResult struct {
 }
 
 func (r TransitionCollectResult) ValidFor(c TransitionCollectCommand) bool {
-	if r.Version != 1 || !c.Valid() || r.Command.SHA256() != c.SHA256() || !r.Collection.Valid() || r.Collection.Manifest.SHA256() != c.Resume.Command.ManifestSHA256 || !r.ArtifactsRemoved || !r.BackingRemoved || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(r.Collection.CollectedAt) || r.Collection.CollectedAt.Before(c.IssuedAt) {
+	if !transitionCleanupBounded(r) || r.Version != 1 || !c.Valid() || r.Command.SHA256() != c.SHA256() || !r.Collection.Valid() || r.Collection.Manifest.SHA256() != c.Resume.Command.ManifestSHA256 || !r.ArtifactsRemoved || !r.BackingRemoved || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(r.Collection.CollectedAt) || r.Collection.CollectedAt.Before(c.IssuedAt) {
 		return false
 	}
 	o, want := r.Collection.Ownership, c.ExpectedOwnership
@@ -65,5 +69,5 @@ func (r TransitionCollectResult) SHA256() string {
 	if !r.ValidFor(r.Command) {
 		return ""
 	}
-	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-collect-result/v1", r)
+	return transitionCleanupHash("agents-cloud/checkpoint-transition-collect-result/v1", r)
 }

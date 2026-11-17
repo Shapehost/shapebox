@@ -301,7 +301,97 @@ Validation on 2026-11-17:
   read-only, network-disabled container. Runtime operations use injected
   managers; this does not claim an installed transition or a real KVM launch.
 
-Transition resume/launch delivery, ambiguous retirement delivery, ownership
-observation, successor collection, and full cleanup transport are still closed
-and remain the next composition slice. Exported Store adapters alone do not
-register those routes. Installed acceptance remains a separate gate.
+That slice kept resume and remaining lifecycle transport closed. The next
+section records the follow-on recovery composition. Installed acceptance remains
+a separate gate.
+
+## Remaining recovery lifecycle transport
+
+The next recovery slice adds four more explicit delivery phases to
+`node-agent checkpoint-transition-deliver`:
+
+| Phase | Admission | Exact delivery selection |
+| --- | --- | --- |
+| `transition-ambiguous` | Machine `checkpoint-transition-ambiguous`, with `key`, `expected_ownership`, exact expired `authority`, and protected `prepared` identity | Operation ID and typed command hash |
+| `transition-observation` | `POST /v1/projects/{project}/checkpoints/{checkpoint}/transition-ownership-observation`, empty JSON body | Challenge ID and typed request hash |
+| `transition-collect` | `POST /v1/projects/{project}/checkpoints/{checkpoint}/transition-collect`, with `key` | Operation ID and typed command hash |
+| `transition-cleanup` | Machine `checkpoint-transition-cleanup`, with `key` | Operation ID and typed command hash |
+
+Machine admission paths use the same
+`/v1/projects/{project}/machines/{machine}/` prefix as terminal recovery. The
+observation challenge is a read-only authorization with its original short
+expiry. Node delivery revalidates the current administrator, project, pool,
+assignment and node authority and signs the exact original interval; it cannot
+refresh the challenge lifetime. Once any observation for that resumed runtime
+is accepted, other pending challenges cannot be delivered. Completion retains
+the configured issuer's exact historical launch signature and issuance-ledger
+checks. A lost acknowledgement retries the saved observation, rather than
+creating a different observation timestamp.
+
+Ambiguous retirement now has a protected receipt lookup. It returns completion
+only when the exact result is referenced by committed transition ownership. A
+receipt published before the ownership commit remains pending; fresh authorized
+preparation repairs that boundary. The lookup neither invents exit proof nor
+releases quarantine debt.
+
+Collection and cleanup deliver the control plane's bounded execution DTO, not
+just its command. The helper verifies its signature, scope, node, generation,
+operation, delivery interval and exact hash before invoking the existing
+physical executor. The node persists mutation intent before delivery, performs
+protected receipt lookup first on retry, and saves the receipt before
+acknowledgement. Historical receipts recovered by lookup use the original
+command and control-plane issuance ledger; they are not relabeled as a fresh
+execution.
+
+Full cleanup supports the existing 256 KiB lineage bound. Helper envelopes and
+responses allow 512 KiB, and its completion endpoint uses the bounded transition
+JSON decoder. The node stores either the command or the receipt containing that
+command, never both; the existing 512 KiB journal limit is unchanged. Cleanup
+acknowledgement returns `operation_id`, `command_sha256`, the exact `result`, and
+`replayed`, avoiding a second copy of the command. Tests exercise a 1,024-pin
+cleanup exceeding the older 64 KiB response/body limits.
+
+Validation on 2026-11-17:
+
+- Full native helper, nodeclient, httpapi and node-agent package tests pass with
+  a short protected temporary directory.
+- Actual PostgreSQL observation delivery checks preserve the original signature
+  and expiry, reject substituted/revoked/completed/superseded challenges, retain
+  allocations during observation, and finish the existing composed physical
+  cleanup accounting test. The synthetic cleanup receipt timestamp is clamped
+  to the signed interval's lower bound to avoid assuming identical database and
+  test-process clock resolution.
+- Actual PostgreSQL HTTP tests pass for all newly registered mTLS routes and
+  the existing terminal admission/issuance/completion replay.
+- Four new Linux ARM64 root Unix-socket cases pass for ambiguous retirement,
+  observation, collection, and 1,024-pin cleanup, with injected runtime managers.
+- A separate Linux protected-filesystem test interrupts ambiguous retirement
+  after receipt publication, refuses completion lookup before ownership commit,
+  repairs the exact operation, accepts its committed receipt, and rejects a
+  different operation identity. Process/cgroup observations remain injected.
+
+Resume admission/launch delivery, integration into ordinary runtime observation
+and successor suspension, and real installed KVM transition acceptance remain
+open. None of these recovery endpoints grants launch authority.
+
+### Collection full-receipt bound correction (PR #277 review)
+
+A valid 12-retirement collection lineage produces a 49,147-byte command and a
+66,961-byte receipt. The original 64 KiB result hash helper and completion JSON
+decoder disagreed with the result validator, which could strand a successfully
+collected workload. Collection commands still have their original 64 KiB bound;
+full results now explicitly use the existing 256 KiB cleanup envelope for both
+validation and hashing, with the existing hash domain unchanged. Completion uses
+the bounded transition decoder. Existing helper/host metadata and node journal
+limits remain 512 KiB; command-or-result journal storage and the full completion
+acknowledgement fit those limits.
+
+The large fixture passes all six node delivery cases, including journal reopen
+following lost helper and completion replies (1.732s), and actual Linux Unix
+execution plus lookup (0.36s). An authenticated HTTP regression sends the large
+receipt through the real handler into PostgreSQL operation lookup (2.843s); its
+operation is deliberately absent, so this proves decoding and authority lookup,
+not successful collection. Separately, existing actual PostgreSQL collection
+issuance/completion/replay and successor allocation tests pass (6.438s). Small and
+large receipt hashes match the unchanged domain calculation; mutated ownership
+is rejected. These checks do not claim installed KVM acceptance.
