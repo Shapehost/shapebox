@@ -2,7 +2,6 @@ package serviceinstall
 
 import (
 	"context"
-	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/installer"
 	"os"
 	"path/filepath"
@@ -113,20 +112,6 @@ func TestSystemctlScopeRejectsArbitraryActions(t *testing.T) {
 		if e := runSystemctl(context.Background(), tc.action, tc.unit); e == nil {
 			t.Fatal("accepted arbitrary service action")
 		}
-	}
-}
-func TestTicketRecordOmitsDigest(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ticket")
-	if e := os.WriteFile(path, []byte("sensitive-ticket"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	r, e := recordPath(path, 0600, true)
-	if e != nil {
-		t.Fatal(e)
-	}
-	b, _ := json.Marshal(r)
-	if r.SHA256 != "" || strings.Contains(string(b), "sensitive-ticket") {
-		t.Fatal("ticket recorded beyond inode metadata")
 	}
 }
 

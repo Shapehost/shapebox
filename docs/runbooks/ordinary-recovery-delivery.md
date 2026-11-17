@@ -207,3 +207,36 @@ stopped with unchanged helper identity (1.533s). It uses the same isolated
 container limits and synthetic binary contract described above; its owned
 container was removed and absence verified. This validates wrapper arguments and
 service mechanics, not the still-separate product disposal/repair implementation.
+
+
+## Ordinary source-cleanup selectors
+
+The stopped-node wrapper also accepts these exact product CLI selectors:
+
+| Command | Required argument keys |
+| --- | --- |
+| `ordinary-resume-cleanup-deliver` | `operation`, `command_sha256` |
+| `ordinary-resume-cleanup-progress` | `operation`, `command_sha256` |
+| `ordinary-resume-cleanup-repair-deliver` | `operation`, `command_sha256`, `repair_operation` |
+
+All IDs must be actual admitted operation IDs and all hashes must match their
+typed immutable commands. The wrapper emits `--repair-operation` only for the
+explicit repair selector. It rejects missing selectors, extra admission/phase
+fields and unrecognized commands. The original installed credentials, helper
+identity, unit restoration and stopped-node checks are unchanged.
+
+Fifteen adapter tests passed. One new actual-systemd fixture method exercised all
+three cleanup selectors as UID/GID61002 with original credential/state bindings,
+verified the exact operation and repair-operation arguments and left the normal
+node stopped/helper unchanged. It passed in 1.589s on pinned local ARM64 image
+`sha256:9bd26ad900bb5e0f4dee75839e957a89ae89c2b7ab1e76050e559790e946b948`.
+The disposable privileged fixture had no network, host mounts or KVM, private
+cgroups, 1 CPU, 512 MiB and 128 PIDs; /run propagation was confined inside it.
+The owned container was removed. The synthetic stub does not execute product
+cleanup or release accounting.
+
+Private evidence:
+`stopped-delivery-systemd/cleanup-selectors-20261117/systemd.log` SHA-256
+`ea561084467c43a7d9655bb3fbd73e385b45dcec386a7dc02b3ddfbf5a058067`;
+`validation.json` records the image, exact container, exit 0 and removal.
+Product backend/CP/node composition and installed cleanup remain separate gates.
