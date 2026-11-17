@@ -131,7 +131,10 @@ lock and the manifest. It refuses unless all of the following hold:
 - `network.json` and the install journal bind this installation. Every installed
   file is inside the allowlist; content drift is recorded as `install_file_drift`.
   The expected drift is only the helper unit, which runs the recovery unit until
-  restored.
+  restored. The secret inputs `ticket` and `publication-credentials.json`
+  are journalled by the installer without a hash (as `serviceinstall` replay
+  requires); they are listed under `install_secret_inputs_unhashed` instead,
+  must be present and unhashed, and any other unhashed journal entry refuses.
 - Pinned preserved files match. Direct-child listings of `/var/lib/agents-cloud`,
   `…/runs`, `/opt/agents-cloud-lab` and `/opt` are recorded. Listed paths that
   stay owned by 61002 after account removal go into
@@ -234,6 +237,7 @@ on lab01, the parent (other than read-only observation) or the witness endpoint.
 
    Confirm that the printed allowlist matches the one above, that
    `install_file_drift` is exactly `["/etc/systemd/system/agents-cloud-helper.service"]`,
+   `install_secret_inputs_unhashed` is exactly `["/etc/agents-cloud-services/ticket"]`,
    and review `orphaned_ownership_after_account_removal`.
 
 5. Apply the reviewed manifest:
