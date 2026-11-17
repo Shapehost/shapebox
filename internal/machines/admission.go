@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
+	"time"
 )
 
 const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at,current_operation_id"
@@ -20,11 +22,41 @@ func scanMachine(row scanner, current ...bool) (Machine, error) {
 	e := row.Scan(dest...)
 	return m, e
 }
+
+// errPlacementContended reports that no node was reservable in this attempt
+// only because a node that would otherwise fit was row-locked by another
+// transaction. Every node RPC holds that identity lock for its whole
+// transaction, so treating it as no_capacity rejected creates spuriously.
+var errPlacementContended = errors.New("placement contended")
+
+// createPlacementBudget bounds whole-transaction retries of a contended
+// placement. Retrying releases every lock, so it adds no lock-order edges.
+var createPlacementBudget = 5 * time.Second
+
 func (s *Store) Create(ctx context.Context, actor, project, key, templateID string) (Machine, bool, error) {
-	var empty Machine
 	if !text(actor, 128) || !text(project, 128) || !text(key, 256) || !text(templateID, 128) {
-		return empty, false, ErrInvalid
+		return Machine{}, false, ErrInvalid
 	}
+	deadline := time.Now().Add(createPlacementBudget)
+	for attempt := 1; ; attempt++ {
+		m, replayed, e := s.createOnce(ctx, actor, project, key, templateID)
+		if !errors.Is(e, errPlacementContended) {
+			return m, replayed, e
+		}
+		if time.Now().After(deadline) {
+			return Machine{}, false, ErrNoCapacity
+		}
+		pause := time.NewTimer(time.Duration(attempt%8+1)*5*time.Millisecond + rand.N(5*time.Millisecond))
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return Machine{}, false, ctx.Err()
+		case <-pause.C:
+		}
+	}
+}
+func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID string) (Machine, bool, error) {
+	var empty Machine
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return empty, false, e
@@ -128,56 +160,84 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 	if len(candidates) > 1000 {
 		return empty, false, ErrNoCapacity
 	}
+	// fits evaluates one candidate. With locked=true it is authoritative: the
+	// caller holds the node identity and capacity row locks. With locked=false
+	// it is only a latest-committed hint used to decide whether a skipped node
+	// is worth retrying for; it never admits.
+	fits := func(candidate string, locked bool) (string, bool, error) {
+		lock := ""
+		if locked {
+			lock = " FOR UPDATE"
+		}
+		var cap Capacity
+		e := tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1`+lock, candidate).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance)
+		if errors.Is(e, sql.ErrNoRows) || (e == nil && cap.Maintenance) {
+			return "", false, nil
+		}
+		if e != nil {
+			return "", false, e
+		}
+		// Fresh view evaluation occurs after both locks, including any lock wait.
+		var generation string
+		e = tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND n.pool=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND q.receipt->'host_generation'->'artifacts'=$3::jsonb`, candidate, spec.Pool, string(manifest)).Scan(&generation)
+		if errors.Is(e, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		if e != nil {
+			return "", false, e
+		}
+		if e = qualifiedRuntimeProfile(ctx, tx, candidate, spec); errors.Is(e, ErrNoCapacity) {
+			return "", false, nil
+		} else if e != nil {
+			return "", false, e
+		}
+		if e = qualifiedNetwork(ctx, tx, candidate, spec.NetworkMode); errors.Is(e, ErrNoCapacity) {
+			return "", false, nil
+		} else if e != nil {
+			return "", false, e
+		}
+		u, e := usage(ctx, tx, "node_id", candidate)
+		if e != nil {
+			return "", false, e
+		}
+		if spec.VCPUs > cap.VCPUs-u.VCPUs || memory > cap.MemoryMiB-u.MemoryMiB || disk > cap.DiskMiB-u.DiskMiB {
+			return "", false, nil
+		}
+		return generation, true, nil
+	}
 	var node, generation string
+	var skipped []string
 	for _, candidate := range candidates {
 		var locked string
 		e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE SKIP LOCKED`, candidate).Scan(&locked)
 		if errors.Is(e, sql.ErrNoRows) {
+			skipped = append(skipped, candidate)
 			continue
 		}
 		if e != nil {
 			return empty, false, e
 		}
-		var cap Capacity
-		e = tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, candidate).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance)
-		if errors.Is(e, sql.ErrNoRows) {
-			continue
-		}
+		g, ok, e := fits(candidate, true)
 		if e != nil {
 			return empty, false, e
 		}
-		if cap.Maintenance {
-			continue
+		if ok {
+			node, generation = candidate, g
+			break
 		}
-		// Fresh view evaluation occurs after both locks, including any lock wait.
-		e = tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND n.pool=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND q.receipt->'host_generation'->'artifacts'=$3::jsonb`, candidate, spec.Pool, string(manifest)).Scan(&generation)
-		if errors.Is(e, sql.ErrNoRows) {
-			continue
-		}
-		if e != nil {
-			return empty, false, e
-		}
-		if e = qualifiedRuntimeProfile(ctx, tx, candidate, spec); errors.Is(e, ErrNoCapacity) {
-			continue
-		} else if e != nil {
-			return empty, false, e
-		}
-		if e = qualifiedNetwork(ctx, tx, candidate, spec.NetworkMode); errors.Is(e, ErrNoCapacity) {
-			continue
-		} else if e != nil {
-			return empty, false, e
-		}
-		u, e := usage(ctx, tx, "node_id", candidate)
-		if e != nil {
-			return empty, false, e
-		}
-		if spec.VCPUs > cap.VCPUs-u.VCPUs || memory > cap.MemoryMiB-u.MemoryMiB || disk > cap.DiskMiB-u.DiskMiB {
-			continue
-		}
-		node = candidate
-		break
 	}
 	if node == "" {
+		// A skipped node is not proof of exhaustion. Retry the whole
+		// transaction (dropping all locks) while any skipped node could fit.
+		for _, candidate := range skipped {
+			_, ok, e := fits(candidate, false)
+			if e != nil {
+				return empty, false, e
+			}
+			if ok {
+				return empty, false, errPlacementContended
+			}
+		}
 		return empty, false, ErrNoCapacity
 	}
 	identifiers := make([]string, 4)
