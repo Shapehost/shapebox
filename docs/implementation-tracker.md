@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 transition source composition prepared: network integration185bae48, transition toolkit209fdf2a and mainb3ae8be2 are combined at a414c471. Android routing and both transition dispatchers are preserved; native, actual PostgreSQL and bounded Linux checks passed within their recorded limits. The initial Linux timeout and fixture failures remain retained. Root final review, source PR merge and installed transition acceptance remain separate gates. [Composition provenance and validation](reports/transition-source-composition-2026-11-17.md).
+
 Current coordination: follow the [17 November execution order and full-scope gap map](runbooks/milestone-execution-order.md). Finish the original network run and independent cleanup, then M3 with persistent M1 checks, explicit typed teardown, and installed M5 transition proof from a separately reviewed candidate. Historical progress entries below preserve their original evidence boundaries and are not instructions to rerun earlier attempts.
 
 2026-11-17 read-only M3 SSH discovery: lab02 already has OpenSSH and an active socket on port22; UUID-pinned QGA captured its public host-key fingerprint and observed DHCP address. Direct sshd -t failed because /run/sshd was absent; the socket-activated service declares that runtime directory. No configuration or service changes, SSH login or forwarding acceptance. Revalidate after network cleanup. [Observations and remaining gates](reports/m3-guest-ssh-discovery-2026-11-17.md).
