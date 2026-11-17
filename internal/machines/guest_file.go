@@ -122,6 +122,9 @@ func (s *Store) AdmitFile(ctx context.Context, actor, project, machine, key stri
 	if e != nil {
 		return empty, false, e
 	}
+	if e = refuseRawAndroid(c); e != nil {
+		return empty, false, e
+	}
 	if e = execLock(ctx, tx, "guest-exec-node:"+c.NodeID); e != nil {
 		return empty, false, e
 	}

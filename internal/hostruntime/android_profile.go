@@ -24,7 +24,7 @@ func AndroidRuntimeShape() runtimeprofile.Shape {
 	return runtimeprofile.Shape{Version: 1, VCPUs: 2, MemoryMiB: 4096, OverheadMiB: 2048, DiskMiB: 12288, SnapshotMiB: 12288, PidsMax: 2048}
 }
 func AndroidGuestProfileSHA256() string {
-	return (guestprotocol.AndroidProfile{Version: 1, ImageID: androidruntime.ImageID, Container: androidruntime.Container, RootDevice: "/dev/vda", DataDevice: "/dev/vdb"}).SHA256()
+	return (guestprotocol.AndroidProfile{Version: 1, ImageID: androidruntime.ImageID, Container: androidruntime.Container, RootDevice: androidruntime.RootDevice, DataDevice: androidruntime.DataDevice}).SHA256()
 }
 func validAndroidBootProfile(p Profile) bool {
 	if p.AndroidBoot == nil {

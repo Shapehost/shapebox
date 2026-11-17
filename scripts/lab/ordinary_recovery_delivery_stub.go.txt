@@ -1,8 +1,9 @@
 // Synthetic local systemd fixture only; never a production node/helper.
 package main
-import("encoding/json";"flag";"fmt";"os";"strings";"time")
+import("encoding/json";"flag";"fmt";"os";"strings";"time";"syscall")
 func main(){
  if len(os.Args)<2 {os.Exit(90)}
+ exe,_:=os.Stat("/proc/self/exe");native:=exe.Sys().(*syscall.Stat_t)
  switch os.Args[1] {
  case "helper-recovery": for {time.Sleep(time.Second)}
  case "run": os.WriteFile("/run/ordinary-daemon-unexpected",[]byte("started"),0600);os.Exit(99)
@@ -20,10 +21,10 @@ func main(){
     if *ticket!="/var/lib/agents-cloud-node/recovery-ticket-"+strings.Repeat("a",32)+".json" {os.Exit(100)}
     b,e:=os.ReadFile(*ticket);st,se:=os.Stat(*ticket);if e!=nil||se!=nil||string(b)!="synthetic-fixture-ticket"||st.Mode().Perm()!=0600 {os.Exit(101)};read=true
    } else if *ticket!="" {os.Exit(102)}
-   json.NewEncoder(os.Stdout).Encode(map[string]any{"fixture":true,"credential_read":true,"state_binding_read":true,"uid":os.Geteuid(),"ticket_read":read});return
+   json.NewEncoder(os.Stdout).Encode(map[string]any{"fixture":true,"credential_read":true,"state_binding_read":true,"uid":os.Geteuid(),"executable_device":native.Dev,"executable_inode":native.Ino,"ticket_read":read});return
   }
   selected:=*op;if selected=="" {selected=*repair};if len(selected)!=32||len(*hash)!=64{os.Exit(95)}
-  json.NewEncoder(os.Stdout).Encode(map[string]any{"fixture":true,"credential_read":true,"state_binding_read":true,"uid":os.Geteuid(),"selector":selected,"admission":*admission,"repair_operation":*repairOp})
+  json.NewEncoder(os.Stdout).Encode(map[string]any{"fixture":true,"credential_read":true,"state_binding_read":true,"uid":os.Geteuid(),"executable_device":native.Dev,"executable_inode":native.Ino,"selector":selected,"admission":*admission,"repair_operation":*repairOp})
   if strings.HasPrefix(selected,"f"){os.Exit(17)}
  default: os.Exit(96)
  }

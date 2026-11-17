@@ -6,6 +6,8 @@ Status: bounded signed-archive/bootstrap and fresh service installation accepted
 
 A release signature authenticates bytes to an independently trusted Ed25519 public key. It does not establish that the signer is trustworthy, that the source was reviewed, that a release is current, or that its binaries are safe to execute. An unsigned checksum authenticates nothing by itself.
 
+**The signing key used so far is a disposable test key.** No artifact signed with it is a production release. Production key custody, rotation/revocation and public-key distribution remain open owner decisions (tracker D-03/D-04); this document and the SBOM/notices below do not change that.
+
 Operators obtain the publisher public key through a separate authenticated channel and pin it as an explicit PEM input. A key downloaded beside the archive cannot bootstrap its own trust. The manifest key ID identifies the selected key; it is not a trust decision. The initial qualification uses a disposable test signing key only. Production key provisioning, custody, rotation/revocation and distribution are not delivered by this slice.
 
 Do not run an unverified downloaded `vmctl` to decide whether that same download is authentic. The release provides a standalone verifier companion that must first be authenticated using the independently trusted public key and an already trusted local OpenSSL executable. The independently verified manifest binds the exact `bin/vmctl` checksum/size and applicable target/version; the standalone companion must match that authenticated entry. Only after successful independent signature and checksum verification may the downloaded verifier execute. There is no separate trust-bearing companion manifest: authenticate the release manifest before parsing its `bin/vmctl` entry, then verify the companion size/hash. Never replace this step with executing a bundled self-check.
@@ -24,7 +26,29 @@ Verification authenticates the manifest and archive before publishing extracted 
 
 For a selected version, the fixed output basenames are `agents-cloud-<vSemVer>-linux-amd64.tar.gz`, the same base plus `.manifest.json`, `.manifest.sig`, and `.vmctl`. The `.manifest.sig` is raw 64-byte signature data; `.vmctl` is byte-identical to archive entry `bin/vmctl`. The key ID is SHA-256 of the Ed25519 public key's PKIX DER representation.
 
+Each archive also contains `THIRD_PARTY_NOTICES` and one `sbom/<binary>.spdx.json` per shipped binary (see [SBOMs and third-party notices](#sboms-and-third-party-notices)). They are ordinary archive entries, so their sizes and SHA-256 digests are listed in the signed manifest `files` array and the signature covers them. Manifest `format` stays `1`: no manifest field was added, so manifests signed before this change (four `bin/*` entries only) still parse and verify exactly as before. Verifiers do not currently require the SBOM/notice entries to be present; the producer always emits them, and an operator who requires them should check the authenticated manifest for those paths.
+
 The producer accepts `--repository`, `--output`, `--version`, `--signing-key-file` and optional `--go`. It requires a new private output directory outside the checkout and clean tracked/untracked Git state before and after building. Four Linux amd64 binaries use CGO disabled, trimpath, disabled VCS embedding and an empty build ID. These inputs describe intended deterministic construction; repeated-build equality was observed for the exact final lab inputs; broader reproducibility is not claimed.
+
+## SBOMs and third-party notices
+
+Format choice: SPDX 2.3 JSON (ISO/IEC 5962). It records per-file SHA-256 hashes for the vendored browser files, is widely consumed, and can be emitted with the standard library alone; no third-party Go dependency was added.
+
+`release-build` reads the module build info embedded in each freshly built binary (`debug/buildinfo`: main module, Go version, every linked module's path, version and `h1:` sum) and writes `sbom/<binary>.spdx.json`. Each document describes the binary (SHA-256, size, source commit), the Go standard library, every linked Go module, and, only for binaries that actually link `internal/httpapi` (currently `control-plane`), the vendored xterm.js, xterm addon-fit, noVNC and its bundled pako. The vendored entries come from `internal/httpapi/vendor/manifest.json` and `novnc/provenance.json`; the build refuses if any vendored file's SHA-256 differs from its provenance record, if a file is present but unlisted, or if a recorded local patch does not match the shipped hash. For Go modules the build recomputes the module-cache directory hash and refuses if it does not equal the `h1:` sum embedded in the binary, so license text is only taken from the exact linked source. Local `replace` directives are refused.
+
+Determinism: documents are rendered from sorted inputs with fixed field order. The SPDX `created` field is the fixed epoch `1970-01-01T00:00:00Z` (like the tar mtime), not the build time, and `documentNamespace` is a non-resolvable `https://spdx.invalid/...` URI containing the binary digest. Repeated builds of the same clean source with the same module cache produced byte-identical archives, manifests and signatures in a local two-build run with a disposable key (the M7-05 worker run); this is measured for that run, not a general reproducibility claim.
+
+`THIRD_PARTY_NOTICES` lists every component, which binaries use it, its heuristically recognized SPDX license identifier, and the verbatim license/NOTICE files (identical texts are printed once with the components they cover). Sources: module-cache license files, the Go toolchain `LICENSE` from `GOROOT`, and the vendored libraries' license files. The identifiers come from a text-fingerprint recognizer (Apache-2.0, MPL-2.0, MIT, ISC, BSD-2/3-Clause, Unlicense); they are not legal conclusions and SBOM `licenseConcluded`/`licenseDeclared` stay `NOASSERTION`.
+
+**Fail closed:** the build refuses (and publishes nothing) if any linked module, the Go toolchain or any vendored library has no recognizable root license file, if module-cache content does not match its recorded hash, or if build info cannot be read. The command prints the non-secret reason, for example `github.com/x/y v1.0.0 has no recognizable license file`. An unrecognized license text must be reviewed by a person and the recognizer extended deliberately; there is no override flag.
+
+Known limits:
+
+- The agents-cloud project has no license file in the repository (D-03 lists the license decision as open), so its own license is `NOASSERTION`, and the notices say so.
+- noVNC's `LICENSE.txt` mixes MPL-2.0 (core JS, which is what is embedded) with other licenses for assets that are not shipped; it is carried verbatim. MPL-2.0 source availability for the (locally patched) `core/rfb.js` is met only by publishing the source commit named in the manifest; **where that source is published is not decided** (owner decision with the repository/release hosting choice). No source archive is produced by `release-build` yet.
+- SBOMs describe what the binaries link, not the guest images, Compose images, PostgreSQL, Firecracker or kernel artifacts; those are out of scope here.
+- SBOMs and notices are unsigned beyond the manifest: they are authenticated only as archive entries after verification, and there is no standalone detached SBOM signature or attestation format.
+- Vulnerability reporting ([SECURITY.md](../SECURITY.md)) and the [supported-versions policy](supported-versions.md) are drafts with owner-decision placeholders.
 
 ## Operator sequence
 
@@ -32,7 +56,8 @@ The producer accepts `--repository`, `--output`, `--version`, `--signing-key-fil
 2. Use trusted OpenSSL to verify the raw release signature over the exact domain-prefix/NUL/manifest bytes. Only then parse the authenticated manifest, locate `bin/vmctl`, and compare both its size and SHA-256 with the downloaded `.vmctl` companion. Stop on any mismatch, unsupported algorithm or ambiguous verification result.
 3. Run the authenticated verifier with the selected public key, expected version/target, manifest, raw signature and archive. Do not automatically fetch or trust a replacement key.
 4. Extract only into a new destination. Keep the signed manifest and verification receipt as non-secret provenance. Check explicit failures rather than assuming an existing directory is a successful replay.
-5. Use the existing fresh-only installation procedure with the verified extracted artifacts and separately provisioned protected configuration/ticket inputs. Existing installation/replay checks remain authoritative. Extraction is not installation; service health is not enrollment, runtime qualification or Ready proof.
+5. After extraction, review `THIRD_PARTY_NOTICES` and the `sbom/*.spdx.json` files against your own license and vulnerability-scanning policy; they were authenticated as signed-manifest entries together with the binaries.
+6. Use the existing fresh-only installation procedure with the verified extracted artifacts and separately provisioned protected configuration/ticket inputs. Existing installation/replay checks remain authoritative. Extraction is not installation; service health is not enrollment, runtime qualification or Ready proof.
 
 This slice does not authorize in-place upgrade, automatic downgrade, adoption of foreign units/directories, signing-key rotation, or uninstalling an existing deployment. These need explicit reviewed procedures and acceptance.
 
@@ -44,6 +69,7 @@ This slice does not authorize in-place upgrade, automatic downgrade, adoption of
 - Exercise archive path/type/duplicate/size/expansion attacks, truncation, cancellation, destination collision and source-file replacement. Prove no writes outside owned staging and no deletion of unrelated data.
 - Confirm secrets are absent from manifests, checksums, build logs, receipts and archives. Tests use disposable keys; publishing those tests is not production trust provisioning.
 - Run safe commands from extracted Linux binaries and qualify a fresh isolated service installation with explicit artifact provenance, normal cleanup and preservation of existing applications.
+- Verify that each shipped SBOM and `THIRD_PARTY_NOTICES` is a signed-manifest entry whose digest matches the extracted bytes, that SBOM/notice bytes are identical across repeated builds, and that a missing/unrecognized license or a module-cache hash mismatch refuses the build.
 - Review the exact final source and evidence before release/merge. No qualification is inferred solely from source compilation.
 
 ## Full M1-03 and project queue

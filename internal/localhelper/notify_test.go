@@ -2,13 +2,20 @@ package localhelper
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestHelperReadinessNotification(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ready.sock")
+	// Unix socket paths are limited to 104 bytes on macOS; t.TempDir() can exceed that.
+	dir, err := os.MkdirTemp("/tmp", "ac-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "ready.sock")
 	listener, err := net.ListenPacket("unixgram", path)
 	if err != nil {
 		t.Fatal(err)

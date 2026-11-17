@@ -16,6 +16,8 @@ from checkpoint_transition_handoff import protected_chain, pin_file
 
 SCOPE = 'isolated_stopped_ordinary_recovery_delivery'
 NODE_CGROUP = Path('/sys/fs/cgroup/system.slice/agents-cloud-node.service')
+EXEC_ROOT = Path('/run/lock')
+EXEC_BINARY = EXEC_ROOT / 'agents-cloud-recovery-node-agent'
 
 def current_boot():
     return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
@@ -45,6 +47,34 @@ def service_bindings():
     d.require(sum(row[0] == 'node.json' for row in out['LoadCredential']) == 1 and
               any(row[1] == '/var/lib/agents-cloud-node' for row in out['BindPaths']), 'Installed credential/state binding missing')
     return out
+
+
+def execution_parent():
+    st = EXEC_ROOT.lstat()
+    d.require(EXEC_ROOT.resolve() == EXEC_ROOT and EXEC_ROOT.is_dir() and st.st_uid == 0, 'Unsafe execution namespace parent')
+    return {'device': st.st_dev, 'inode': st.st_ino, 'mode': st.st_mode, 'uid': st.st_uid}
+
+
+def execution_bindings():
+    out = {}
+    for prop, signature in (('BindReadOnlyPaths', 'a(ssbt)'), ('TemporaryFileSystem', 'a(ss)')):
+        code, raw, _ = d.process(['/usr/bin/busctl', '--json=short', 'get-property',
+            'org.freedesktop.systemd1', '/org/freedesktop/systemd1/unit/agents_2dcloud_2dnode_2eservice',
+            'org.freedesktop.systemd1.Service', prop], None, 30)
+        d.require(code == 0 and len(raw) <= 65536, 'Effective execution namespace unavailable')
+        value = json.loads(raw)
+        d.require(set(value) == {'type', 'data'} and value['type'] == signature and type(value['data']) is list, 'Invalid execution namespace')
+        for row in value['data']:
+            d.require(type(row) is list and len(row) == (4 if prop == 'BindReadOnlyPaths' else 2) and all(type(v) is str for v in row[:2]), 'Invalid execution namespace row')
+            if prop == 'BindReadOnlyPaths':
+                d.require(type(row[2]) is bool and type(row[3]) is int, 'Invalid execution bind flags')
+        out[prop] = sorted(value['data'])
+    return out
+
+
+def private_execution_bindings(binary):
+    return {'BindReadOnlyPaths': [[binary, str(EXEC_BINARY), False, 16384]],
+            'TemporaryFileSystem': [[str(EXEC_ROOT), 'ro']]}
 
 
 def arguments(c):
@@ -122,6 +152,8 @@ class RecoveryDelivery(d.Delivery):
     def original_properties(self, s):
         super().original_properties(s)
         d.require(service_bindings() == self.receipt['bindings'], 'Original effective credentials/state changed')
+        if 'execution_bindings' in self.receipt:
+            d.require(execution_bindings() == self.receipt['execution_bindings'], 'Original execution namespace changed')
 
     def helper(self):
         super().helper()
@@ -131,6 +163,8 @@ class RecoveryDelivery(d.Delivery):
         protected_chain(d.UNIT.parent)
         protected_chain(Path(self.receipt['binary']).parent)
         super().source()
+        if 'execution_parent' in self.receipt:
+            d.require(execution_parent() == self.receipt['execution_parent'], 'Execution namespace parent changed')
         d.require(current_boot() == self.receipt['boot_id'], 'Host boot changed')
 
     def run(self, c):
@@ -139,6 +173,9 @@ class RecoveryDelivery(d.Delivery):
         closed_node(original)
         d.require(original['FragmentPath'] == str(d.UNIT) and original['DropInPaths'] == '' and original['Type'] == 'simple' and original['Restart'] == 'on-failure', 'Unsupported original node unit')
         bindings = service_bindings()
+        original_execution = execution_bindings()
+        parent = execution_parent()
+        d.require(original_execution == {'BindReadOnlyPaths': [], 'TemporaryFileSystem': []} and not os.path.lexists(EXEC_BINARY), 'Preexisting execution namespace requires inspection')
         raw = d.unit_bytes()
         d.require(d.digest(raw) == c['node_unit_sha256'], 'Original unit digest differs')
         keys = {line.strip().split('=', 1)[0] for line in raw.decode().splitlines() if '=' in line and not line.lstrip().startswith(('#', ';'))}
@@ -152,8 +189,9 @@ class RecoveryDelivery(d.Delivery):
         d.require(hs['ExecStart'].split(' ; ignore_errors=')[0] == expected_helper, 'Helper is not explicit historical recovery mode')
         d.require(effective_identity(helper['MainPID']) == (0, c['helper_gid']), 'Helper effective service identity differs')
         d.require(helper['boot_id'] == c['boot_id'], 'Host boot differs')
-        argv = [c['binary'], c['command'], '--config', d.CONFIG, *arguments(c)]
-        lines = ['[Service]', 'Type=oneshot', 'Restart=no', 'RemainAfterExit=yes', 'ExecStart=',
+        argv = [str(EXEC_BINARY), c['command'], '--config', d.CONFIG, *arguments(c)]
+        lines = ['[Service]', 'TemporaryFileSystem=' + d.quoted(str(EXEC_ROOT) + ':ro'),
+                 'BindReadOnlyPaths=' + d.quoted(c['binary'] + ':' + str(EXEC_BINARY)), 'Type=oneshot', 'Restart=no', 'RemainAfterExit=yes', 'ExecStart=',
                  'ExecStart=' + ' '.join(map(d.quoted, argv)), 'TimeoutStartSec=750s',
                  'StandardOutput=file:' + d.quoted(str(self.work / 'output.json')),
                  'StandardError=file:' + d.quoted(str(self.work / 'error.txt'))]
@@ -161,7 +199,7 @@ class RecoveryDelivery(d.Delivery):
         d.write_new(self.work / 'original-unit', raw)
         d.write_new(self.work / 'output.json', b'')
         d.write_new(self.work / 'error.txt', b'')
-        self.receipt = dict(version=1, scope=SCOPE, boot_id=c['boot_id'], command=c['command'], arguments=c['arguments'], binary=c['binary'], node_binary_sha256=c['node_binary_sha256'], node_unit_sha256=c['node_unit_sha256'], original=original, bindings=bindings, helper=helper, helper_config=c['helper_config'], override=base64.b64encode(raw_override).decode(), cli_exit=None, node_left_stopped=False)
+        self.receipt = dict(version=1, scope=SCOPE, boot_id=c['boot_id'], command=c['command'], arguments=c['arguments'], binary=c['binary'], node_binary_sha256=c['node_binary_sha256'], node_unit_sha256=c['node_unit_sha256'], original=original, bindings=bindings, execution_bindings=original_execution, execution_parent=parent, helper=helper, helper_config=c['helper_config'], override=base64.b64encode(raw_override).decode(), cli_exit=None, node_left_stopped=False)
         self.source(); self.helper()
         self.stage('override_install_intent')
         d.OVERRIDE.parent.mkdir(mode=0o700)
@@ -171,6 +209,7 @@ class RecoveryDelivery(d.Delivery):
         closed_node(s)
         d.require(s['DropInPaths'] == str(d.OVERRIDE) and s['Type'] == 'oneshot' and s['Restart'] == 'no' and all(s[k] == original[k] for k in d.BINDINGS), 'Recovery effective service bindings differ')
         d.require(service_bindings() == bindings, 'Recovery effective credentials/state changed')
+        d.require(execution_bindings() == private_execution_bindings(c['binary']), 'Recovery execution namespace differs')
         self.source(); self.helper(); self.owned_override()
         self.stage('cli_start_intent', before_start=s['ExecMainStartTimestampMonotonic'])
         d.ctl('start', '--no-block', d.NODE)

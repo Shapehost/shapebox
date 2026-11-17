@@ -2,8 +2,19 @@ import { FileStreamController } from "/file-stream-controller.js";
 
 const key = () => "exec-v2-" + Math.floor(Date.now() / 1000) + "-" + crypto.randomUUID().replaceAll("-", "");
 const LIMIT = 64 * 1024 * 1024;
+// Server-provided template statements are rendered only as text. A missing or
+// unrecognized block is shown as unqualified rather than silently omitted.
+export function androidLimitationLines(l) {
+  if (!l || l.version !== 1 || !Array.isArray(l.statements) || l.raw_adb !== false) return ["Android limitations unavailable; treat this template as unqualified."];
+  const lines = l.statements.filter(v => typeof v === "string" && v.length > 0 && v.length <= 512).slice(0, 16);
+  return lines.length ? lines : ["Android limitations unavailable; treat this template as unqualified."];
+}
+export function androidForkDisclosureText(d) {
+  if (!d || d.version !== 1 || typeof d.summary !== "string" || !d.summary || d.summary.length > 2048 || !Array.isArray(d.copied) || !Array.isArray(d.reset)) return "Fork disclosure unavailable: assume a fork copies all app data, Android identifiers and app credentials.";
+  return d.summary;
+}
 export class AndroidUI {
-  constructor({ root, api, project, machine, onDisplayChange }) {
+  constructor({ root, api, project, machine, onDisplayChange, limitations, forkDisclosure }) {
     this.onDisplayChange=onDisplayChange; this.display=null;
     this.root = root; this.api = api; this.project = project; this.machine = machine;
     this.base = `/v1/projects/${project}/machines/${machine}/android/actions`;
@@ -11,6 +22,10 @@ export class AndroidUI {
     root.replaceChildren();
     const add = (tag, text) => { const n = document.createElement(tag); n.textContent = text; root.append(n); return n; };
     add("h3", "Android applications");
+    add("h4", "Template limitations");
+    const limits = add("ul", ""); limits.setAttribute("aria-label", "Android template limitations");
+    for (const line of androidLimitationLines(limitations)) { const item = document.createElement("li"); item.textContent = line; limits.append(item); }
+    add("p", "Snapshot and fork: " + androidForkDisclosureText(forkDisclosure));
     add("p", "Upload one APK up to 64 MiB, install it, then select its package to launch. Pending or unknown operations must be checked before another action.");
     this.status = add("p", "Connect to verify this Android runtime."); this.status.setAttribute("role", "status");
     this.file = add("input", ""); this.file.type = "file"; this.file.accept = ".apk,application/vnd.android.package-archive";

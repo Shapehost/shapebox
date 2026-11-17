@@ -2,7 +2,7 @@
 
 Implementation workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
 
-**Current stage:** M0 nested-lab qualification remains in progress; bounded M1 durable operation/outbox/migration foundation is being integrated separately. Linux100-cycle checkpoint, restricted networking, storage/clock and first Android boot/ADB/software-display evidence are recorded. See the tracker for measured results and remaining gates; the complete product and dedicated-host qualification are not ready. The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
+**Current stage:** No milestone exit gate is closed. For current status, see [milestone execution order](docs/runbooks/milestone-execution-order.md) and the Implementation progress table and milestone dashboard in [the implementation tracker](docs/implementation-tracker.md). The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
 
 ## Start here
 
