@@ -13,15 +13,17 @@ lab-d03-teardown: refusing symlink /var/lib/agents-cloud/runs/managed-service-sp
 ```
 
 Because `plan` refused, `apply` was never run. Nothing on lab02 changed apart
-from the plan state directory and its empty lock. The installation, helper,
+from the new staged binary directory and the plan state directory with its empty
+lock. The installation, helper,
 forwarding and account 61002 are all still in place. Teardown is therefore **not**
 done, witness retirement stays blocked, and lab02 is **not** ready for
 execution-order step 2 (M3).
 
 All lab actions used the established path: strict SSH to the LAN parent,
 `virsh domuuid` pinned to lab02 `cb9d447f-5fc1-4e42-9358-4db0d7925d83`, then QGA
-`guest-exec`. Nothing ran on lab01, the witness endpoint or the parent, apart from
-the read-only parent observations. Lab02 was not rebooted.
+`guest-exec`. Nothing ran on lab01 or the witness endpoint. On the parent, only
+the `virsh` calls carrying the QGA commands and the read-only parent observations
+ran. Lab02 was not rebooted.
 
 ## Binary
 
@@ -136,17 +138,22 @@ original witness, failed report `8a17711d…`, consumed journal and typed receip
 
 ## What is needed to continue
 
-1. **A reviewed source change to `internal/d03teardown`.** For archive-12 only,
+1. **A reviewed source change to `internal/d03teardown`.** Merged as PR #337
+   (merge `e4cb36cbb43ea9402989135ef2f5159d66e87fde`). Its test fixture models the
+   `tree/bin` links and busybox only, not the full tree listed below. For archive-12 only,
    accept exactly `tree/bin/sh`, `tree/bin/mount` and `tree/bin/sleep` as `root:root`
    symlinks with literal target `busybox`. Record each `Target` in the inventory and
    verify it after the move. Every other symlink must still be refused, and the
    change needs a refusal test for any other symlink or target. Add a fixture test
    modeling the managed-run tree (`tree/{bin,data,dev,etc,proc,sys,init}`, plus
    `runtime/`, `root.ext4`, `data.ext4` and the pinned `firecracker`/`jailer` copies).
-2. Rebuild from the reviewed merge, record the new hash, and stage it into a new
+2. Rebuild from merge `e4cb36cb`, record the new hash, and stage it into a new
    `teardown-<rev12>` directory. Re-run `plan` on boot `d7a1d856…`; the empty state
    directory and lock from this run are expected to be reused by `plan`. Then review
    the manifest and continue with the runbook's apply and observation steps.
+   `plan` hashes every regular file and refuses any file larger than 2 GiB. This
+   run did not record the sizes of `root.ext4` and `data.ext4`, so another refusal
+   there is possible. If one happens, it needs its own reviewed change.
 3. Do not reboot lab02 in the meantime. The forwarding rollback contract and the
    tool's boot pin both require boot `d7a1d856…`.
 

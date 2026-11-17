@@ -12,10 +12,11 @@ into a root-owned 0700 anchor so its inodes and bytes are kept.
 [refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
 and nothing was applied. The binary built from `cce1e563` (`cad3d3d4…`) refuses
 the managed run's three fixture symlinks `tree/bin/{sh,mount,sleep} -> busybox`
-under archive-12. Before the next run, a reviewed source change must allow exactly
-those links. That run leaves only the empty state directory and lock, which `plan`
-reuses. The installation, helper, forwarding and account are unchanged. Do not
-reboot lab02.
+under archive-12. PR #337 (merge `e4cb36cb`) now allows exactly those links (see
+the plan checks below); the next run must use a binary rebuilt from that merge.
+The refused run left only the staged binary directory and the empty plan state
+directory and lock, which `plan` reuses. The installation, helper, forwarding and
+account are unchanged. Do not reboot lab02.
 
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,
