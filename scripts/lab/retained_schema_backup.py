@@ -121,7 +121,7 @@ class Backup:
         os.umask(0o077)
         self.output.mkdir(mode=0o700)  # Never reuse or overwrite an attempt.
         cfg = json.loads(private_read(server))
-        self.env = {'PATH': '/usr/bin:/bin', 'LANG': 'C', **connection(private_read(cfg['database_url_file']))}
+        self.env = {'PATH': '/usr/bin:/bin', 'LANG': 'C', 'PGOPTIONS': '-c standard_conforming_strings=on', **connection(private_read(cfg['database_url_file']))}
         self.tools = {}
         for name in ('psql', 'pg_dump', 'pg_restore'):
             path = Path(tools) / name
@@ -170,7 +170,7 @@ class Backup:
                             '--host=/var/run/postgresql', '--port=5432',
                             '--username=postgres', '--dbname=postgres', '--no-password'],
                            input=sql.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'PGCONNECT_TIMEOUT': '5', 'PGPASSFILE': '/dev/null', 'PGSERVICEFILE': '/dev/null'},
+                           env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'PGCONNECT_TIMEOUT': '5', 'PGPASSFILE': '/dev/null', 'PGSERVICEFILE': '/dev/null', 'PGOPTIONS': '-c standard_conforming_strings=on'},
                            timeout=timeout, check=False)
         require(p.returncode == 0 and len(p.stdout) <= LIMIT, 'local peer maintenance failed')
         return p.stdout

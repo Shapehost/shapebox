@@ -129,3 +129,13 @@ The seven-test raw log SHA-256 is
 `98e1c6650ff7f82ae89043aab4c3123aebdcd3f7e2ddf30a2d169fe1777d1ab3`.
 The final receipt-only extension also records the non-secret original role as
 `restore_owner` in intent, created identity and terminal receipt.
+
+Maintenance and application subprocesses explicitly set
+`PGOPTIONS=-c standard_conforming_strings=on`, so escaped owner literals have a
+fixed SQL interpretation regardless of database defaults. A focused actual
+PostgreSQL regression sets the synthetic maintenance DB default to `off` and
+uses a non-CREATEDB role containing a backslash: backup/restore/removal passes,
+the exact owner is retained in the receipt, and role privileges remain unchanged.
+The test passed in 0.217 seconds; owned container removed. Raw
+`backslash-fixture.log` SHA-256
+`b34dabfbc7704cfde784c6ed08f4fea1e88b5fb3fbe258723586064f6e77368d`.

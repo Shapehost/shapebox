@@ -89,15 +89,26 @@ class PostgreSQLTests(unittest.TestCase):
         real('DROP DATABASE "'+d.target+'";', 'postgres')
 
     def test_real_non_createdb_role_with_explicit_local_peer(self):
+        self.check_peer_role('fixture_app')
+
+    def test_backslash_role_with_nonstandard_database_default(self):
+        self.driver.sql('ALTER DATABASE postgres SET standard_conforming_strings=off;', 'postgres')
+        try:
+            self.check_peer_role(r'fixture\app')
+        finally:
+            self.driver.sql('ALTER DATABASE postgres RESET standard_conforming_strings;', 'postgres')
+
+    def check_peer_role(self, role):
+        quoted = '"' + role.replace('"', '""') + '"'
         # The fixture's Unix postgres connection must actually use peer auth.
         hba = Path(os.environ['PGDATA'])/'pg_hba.conf'
         hba.write_text('local all postgres peer\n'+hba.read_text())
         self.driver.sql('SELECT pg_reload_conf();', 'postgres')
-        self.driver.sql('CREATE ROLE fixture_app LOGIN NOCREATEDB NOSUPERUSER; ALTER DATABASE agents_cloud_test OWNER TO fixture_app;', 'postgres')
+        self.driver.sql('CREATE ROLE '+quoted+' LOGIN NOCREATEDB NOSUPERUSER; ALTER DATABASE agents_cloud_test OWNER TO '+quoted+';', 'postgres')
         try:
-            self.driver.sql('ALTER SCHEMA '+backup.SCHEMA+' OWNER TO fixture_app; ALTER TABLE '+backup.SCHEMA+'.items OWNER TO fixture_app;')
+            self.driver.sql('ALTER SCHEMA '+backup.SCHEMA+' OWNER TO '+quoted+'; ALTER TABLE '+backup.SCHEMA+'.items OWNER TO '+quoted+';')
             dsn = self.root/'database.url'
-            dsn.write_text(dsn.read_text().replace('postgres:fixture-only@','fixture_app:fixture-only@'))
+            dsn.write_text(dsn.read_text().replace('postgres:fixture-only@',backup.urllib.parse.quote(role, safe='')+':fixture-only@'))
             denied = backup.Backup(self.config,self.root/'without-peer',self.tools)
             with self.assertRaises(RuntimeError): denied.execute()
             self.assertEqual(json.loads((self.root/'without-peer/receipt.json').read_text())['stage'],'maintenance_preflight')
@@ -106,11 +117,13 @@ class PostgreSQLTests(unittest.TestCase):
             r = d.execute()
             self.assertTrue(r['validated']); self.assertTrue(r['restore_removed'])
             self.assertEqual(r['maintenance_mode'],'local-peer-postgres')
+            self.assertEqual(r['restore_owner'],role)
+            self.assertEqual(d.maintenance('SHOW standard_conforming_strings;').strip(),b'on')
             self.assertEqual(d.sql('SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname=current_user;').strip(),b'f')
             self.assertEqual(d.sql('SELECT count(*) FROM '+backup.SCHEMA+'.items;').strip(),b'2')
         finally:
-            self.driver.sql('REASSIGN OWNED BY fixture_app TO postgres;')
-            self.driver.sql('DROP ROLE fixture_app;', 'postgres')
+            self.driver.sql('REASSIGN OWNED BY '+quoted+' TO postgres;')
+            self.driver.sql('DROP ROLE '+quoted+';', 'postgres')
 
     def test_unsafe_parent_refused(self):
         p = self.root/'unsafe'; p.mkdir(); p.chmod(0o777)
