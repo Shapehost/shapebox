@@ -30,6 +30,9 @@ func (r DeleteReceipt) Valid() bool {
 func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash, deleteID string) (DeleteReceipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.deleteLocked(ctx, originalID, commandHash, deleteID, false)
+}
+func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, commandHash, deleteID string, workspaceLocked bool) (DeleteReceipt, error) {
 	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
 		return DeleteReceipt{}, err
 	}
@@ -52,7 +55,7 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 	if m.session != nil && m.lock == nil {
 		return empty, ErrRecoveryRequired
 	}
-	if m.session == nil {
+	if m.session == nil && !workspaceLocked {
 		lock, e := persistentLock(m.p.Workspace)
 		if e != nil {
 			return empty, e

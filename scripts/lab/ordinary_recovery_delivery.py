@@ -50,13 +50,16 @@ def service_bindings():
 def arguments(c):
     q = c['arguments']
     d.require(type(q) is dict, 'Exact recovery selectors required')
-    selector = {'ordinary-resume-recovery-deliver': 'operation',
+    selector = {'ordinary-resume-cleanup-deliver':'operation', 'ordinary-resume-cleanup-progress':'operation', 'ordinary-resume-cleanup-repair-deliver':'operation',
+                'retained-stop-reconcile': 'operation', 'retained-delete-deliver': 'operation',
+                'ordinary-resume-recovery-deliver': 'operation',
                 'ordinary-resume-recovery-repair-deliver': 'repair',
                 'ordinary-resume-disposal-deliver': 'operation',
                 'ordinary-resume-disposal-progress': 'operation',
                 'ordinary-resume-disposal-repair-deliver': 'operation'}.get(c['command'])
-    repair = c['command'] == 'ordinary-resume-disposal-repair-deliver'
-    expected = {selector, 'command_sha256'} | ({'repair_operation'} if repair else set())
+    repair = c['command'] in ('ordinary-resume-disposal-repair-deliver', 'ordinary-resume-cleanup-repair-deliver')
+    peer = c['command'] in ('retained-stop-reconcile', 'retained-delete-deliver')
+    expected = {selector, 'command_sha256'} | ({'repair_operation'} if repair else set()) | ({'admission'} if peer else set())
     d.require(selector is not None and set(q) == expected and
               type(q[selector]) is str and d.HEX.fullmatch(q[selector]) and
               type(q['command_sha256']) is str and d.SHA.fullmatch(q['command_sha256']),
@@ -65,6 +68,9 @@ def arguments(c):
     if repair:
         d.require(type(q['repair_operation']) is str and d.HEX.fullmatch(q['repair_operation']), 'Exact disposal repair operation required')
         args.extend(['--repair-operation', q['repair_operation']])
+    if peer:
+        d.require(type(q['admission']) is str and d.HEX.fullmatch(q['admission']), 'Exact peer stop/delete admission required')
+        args.extend(['--admission', q['admission']])
     return args
 
 
