@@ -183,6 +183,26 @@ class DeliveryTest(unittest.TestCase):
         q['phase'] = 'resume-retirement'
         with self.assertRaises(RuntimeError): f.arguments(self.c)
 
+    def test_ordinary_recovery_exact_arguments_and_same_unit(self):
+        q = {'operation':'b'*32, 'command_sha256':'c'*64}
+        self.c.update(command='ordinary-resume-recovery-deliver', arguments=q)
+        d = f.Delivery(self.work)
+        self.assertTrue(d.run(self.c))
+        raw = base64.b64decode(d.receipt['override']).decode()
+        self.assertIn('ordinary-resume-recovery-deliver', raw)
+        self.assertIn('--operation', raw)
+        self.assertIn('b'*32, raw)
+        self.assertIn('--command-sha256', raw)
+        self.assertNotIn('--phase', raw)
+        self.assertNotIn('LoadCredential=', raw)
+        self.assertNotIn('BindPaths=', raw)
+        self.assertTrue(d.receipt['daemon_restored'])
+        self.assertEqual(self.state['LoadCredential'], self.original['LoadCredential'])
+        self.assertEqual(f.arguments(self.c), ['--operation', 'b'*32, '--command-sha256', 'c'*64])
+        for extra in ('phase', 'repair', 'ensure_enrolled'):
+            with self.assertRaises(RuntimeError):
+                f.arguments(dict(command=self.c['command'], arguments=q | {extra:'forbidden'}))
+
     def test_selector_allowlist_refuses_arbitrary_command_flags_and_injection(self):
         for command, arguments in [('run', {}), ('checkpoint-transition-resume', {'checkpoint':'b'*32,'command_sha256':'c'*64,'force':True}), ('checkpoint-transition-deliver', {'phase':'start','operation':'b'*32,'command_sha256':'c'*64})]:
             with self.subTest(command=command), self.assertRaises(RuntimeError):

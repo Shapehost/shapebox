@@ -226,3 +226,38 @@ both were corrected before the passing run. Failed fixture runs are not credited
 
 Failed-copy disposal, predecessor/source cleanup, explicit node interrupted-intent
 repair, final composed delivery and installed recovery remain separate gates.
+
+## Selected node delivery implementation
+
+The node client now persists the exact command, preparation, execution intent and
+terminal receipt in its protected checkpoint inbox. It looks up a helper receipt
+before seeking new authority and writes that receipt before acknowledging the
+control plane. A lost acknowledgment replays the saved result without another
+helper call or grant. A retained execution intent with no matching helper receipt
+refuses another execution; a receipt for a different preparation is also refused.
+A CP-known terminal result is retained as an exact comparison input, never as
+permission to obtain a new mutation grant. Original resume and unrelated journals
+remain present; no disk hold or accounting is released by this delivery.
+
+An unexecuted preparation may be renewed: the control plane can return the same
+unexpired request with a later signed grant. The node validates that request at
+the grant's issuance time, its exact hash/bindings and expiry, rather than requiring
+the original request to have been issued during the refreshed grant interval.
+
+`ordinary-resume-recovery-deliver` opens only the existing installed node identity
+and installs only the three recovery callbacks. It does not run enrollment,
+heartbeat, normal reconciliation or launch callbacks. The existing same-unit lab
+delivery wrapper accepts this command with exactly `operation` and
+`command_sha256`; no phase, repair or additional action flag is allowed. Credential
+bindings, unit identity and wrapper locking remain the existing contract.
+
+Local validation of the composed CP/helper/node source: focused native CLI,
+nodeclient and localhelper tests passed (0.308s, 1.575s and 0.352s). Node tests use
+real mTLS HTTP transport and deterministic helper callbacks to cover eleven
+response-loss, authority, receipt-binding and replay modes, plus invalid journal
+states. These tests complement, rather than replace, the helper's protected Linux
+and Unix-socket tests above. Thirteen wrapper tests passed with a fake systemd
+adapter; no new installed or actual systemd delivery is credited. Independent
+review of the node core at `d8f7668fa5aad87c79a900924f839c735593349c` found no blocker
+and separately reran the focused node tests. Composed revision review remains
+required before merge. Explicit repair and final cleanup/accounting remain open.
