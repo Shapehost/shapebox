@@ -240,3 +240,14 @@ Private evidence:
 `ea561084467c43a7d9655bb3fbd73e385b45dcec386a7dc02b3ddfbf5a058067`;
 `validation.json` records the image, exact container, exit 0 and removal.
 Product backend/CP/node composition and installed cleanup remain separate gates.
+
+
+## Expired node certificate through the stopped unit
+
+A fresh read-only d03 lab observation on 17 November 2026 found the original node certificate expired at 10:01:09 UTC. The node ID remains `3b9ec0b588b958292a344dc3a44491f6`, and installed server/node CA files match their retained originals. This is a prerequisite observation, not renewed authentication.
+
+The wrapper admits the supported `certificate-recovery-prepare` command with empty `arguments`, and `certificate-recovery-redeem` with exactly `{"ticket_id":"<32 lowercase hex characters>"}`. Redemption maps the ID to `/var/lib/agents-cloud-node/recovery-ticket-<id>.json` inside the existing state binding. It accepts neither a token nor an arbitrary ticket path. The node CLI still checks the protected file and exact pending CSR/issuer/node identity. Place the authorized ticket in original state with configured-node ownership and mode0600; do not pass it as a systemd credential whose ownership differs from the node UID.
+
+Use the existing [certificate recovery procedure](../node-certificate-recovery.md) to issue the administrator-authorized ticket between preparation and redemption. This wrapper retains its running historical-helper requirement and preserves the original installed credentials/state, closed ordinary node, one-shot invocation and explicit uncertain-delivery recovery. It does not issue tickets, enroll nodes or restart ordinary processing. After verified redemption, retain sanitized identity/accounting proof and remove only the owned ticket through the operator procedure.
+
+Local validation: 17 adapter tests pass. An actual isolated systemd container exercised both synthetic certificate selectors as UID/GID61002, read the installed configuration/state and node-owned protected ticket, and left the original node stopped and helper unchanged (1.515s). The container had no network, host mounts or KVM; its private cgroups/run filesystem were bounded to1CPU/512MiB/128tasks. It was removed and absence verified. This proves delivery bindings only, not installed certificate recovery. Evidence: `/Users/cristian/.local/share/agents-cloud-tools/stopped-delivery-systemd/certificate-selectors-20261117/`.
