@@ -134,3 +134,22 @@ installation (`serviceinstall/reboot_recovery.go`), CLI and node transport, and 
    disposal or cleanup.
 7. **No fresh independent review of the composed revision.** The triage requires one
    before the candidate SHA is pinned.
+
+## Validation (local, Go 1.27.3)
+
+The toolchain was a native darwin/arm64 build, plus `GOOS=linux` cross-compilation.
+Docker was used only for PostgreSQL 16.15 (tmpfs) and for the bounded Linux-root runs
+(no network, tmpfs, `DAC_READ_SEARCH`). The Docker VM was arm64 with a full disk.
+
+| Check | Result |
+|---|---|
+| `gofmt`; `go build ./...` and `go vet ./...` for darwin and linux, with and without `-tags integration` | Clean |
+| `go test ./...` (darwin) | Pass. Before `79676ff7`, httpapi failed the authz-matrix and body-bound structural tests for the reboot routes. |
+| PostgreSQL `./migrations` | Pass. Includes 46→47 reservation preservation across the full 1→58 chain. |
+| PostgreSQL `./internal/machines`, reboot and exec retirement subset (+ `-race`) | Pass (6 reboot tests and the exec retirement tests) |
+| PostgreSQL `./internal/machines`, full | 12 failures: 11 ordinary resume, transition and key rotation tests, plus `TestTransitionTerminalIssuedReceiptRetainsAllHolds`. Integration `6ac6ff92` fails the same 11 with the same messages, which is consistent with the deadline fix in in-flight #346. The twelfth passed 5/5 when rerun alone, on both this branch and baseline, so it is flaky. No reboot test failed. |
+| Linux root (arm64 container): checkpoint, executiongrant, localhelper, serviceinstall, nodeclient, guestprotocol, userclient, machines, `cmd/{reboot-inventory-inspect,node-agent,vmctl}` | Pass |
+| Linux root: hostruntime `TestReboot*` (+ `-race`) | 50 pass and 1 skip (the crash subprocess helper). No data races. The fixtures need roughly 700 MB under `/root`, and smaller tmpfs runs failed with `ENOSPC`. |
+| Linux root: hostruntime, everything else | 95 failures, the identical set on baseline: no FICLONE/reflink on tmpfs and an amd64-only generation fixture. This branch adds 7 passing tests. |
+| darwin `-race`: checkpoint, executiongrant, hostruntime, httpapi, localhelper, machines, serviceinstall, userclient, `cmd/*`, migrations | Pass |
+| darwin `-race`: nodeclient | One failure: `TestOrdinaryCleanupExplicitRepairPreservesPriorIntents/skip_repair2`, after 124 s ("invalid ordinary cleanup execution receipt"). This is integration-owned ordinary cleanup code, and it passes without `-race`. It is consistent with deadline expiry under race slowdown (#346). Baseline was not rerun under `-race`. |
