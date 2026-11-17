@@ -9,9 +9,9 @@ import (
 
 func rebindConfig(slot int) NetworkConfig {
 	if slot == 1 {
-		return NetworkConfig{1, "10.252.0.6/30", "10.252.0.5", "06:00:fc:00:01:02", "02:00:00:00:01:01"}
+		return NetworkConfig{Slot: 1, GuestCIDR: "10.252.0.6/30", Gateway: "10.252.0.5", MAC: "06:00:fc:00:01:02", GatewayMAC: "02:00:00:00:01:01"}
 	}
-	return NetworkConfig{2, "10.252.0.10/30", "10.252.0.9", "06:00:fc:00:02:02", "02:00:00:00:02:01"}
+	return NetworkConfig{Slot: 2, GuestCIDR: "10.252.0.10/30", Gateway: "10.252.0.9", MAC: "06:00:fc:00:02:02", GatewayMAC: "02:00:00:00:02:01"}
 }
 func rebindFixture() NetworkRebindRequest {
 	return NetworkRebindRequest{Version: 1, ResumeOperationID: strings.Repeat("a", 32), ResumeCommandSHA256: strings.Repeat("b", 64), RuntimeID: strings.Repeat("c", 32), GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("d", 32), Generation: 1, ClaimSHA256: strings.Repeat("e", 64), SourceConfig: rebindConfig(1), TargetConfig: rebindConfig(2)}
