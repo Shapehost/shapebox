@@ -66,6 +66,9 @@ func ordinaryCleanupCompletedBound(ctx context.Context, p Profile, profile strin
 	if err != nil || ordinaryCleanupHash("agents-cloud/ordinary-cleanup-plan/v1", plan) != out.PlanSHA256 || plan.Amounts != out.Removed {
 		return out, false, ErrRecoveryRequired
 	}
+	if err = ordinaryCleanupJournalInventory(root, c, plan); err != nil {
+		return out, false, err
+	}
 	progress, err := ordinaryCleanupProgressAt(root, c)
 	if err != nil || !progress.ExecutionPresent {
 		return out, false, ErrRecoveryRequired
@@ -84,4 +87,41 @@ func ordinaryCleanupCompletedBound(ctx context.Context, p Profile, profile strin
 		return out, false, err
 	}
 	return out, true, nil
+}
+
+func ordinaryCleanupJournalInventory(root int, c OrdinaryResumeCleanupCommand, plan ordinaryCleanupPlan) error {
+	dir, err := ordinaryCleanupDirectory(root, false)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(dir), "ordinary-cleanup-inventory")
+	defer file.Close()
+	names, err := file.Readdirnames(4097)
+	if err != nil && err != io.EOF {
+		return err
+	}
+	if len(names) > 4096 {
+		return ErrRecoveryRequired
+	}
+	allowed := map[string]bool{c.OperationID + ".plan.json": true, c.OperationID + ".completed.json": true}
+	for _, ref := range plan.Shards {
+		allowed[ordinaryCleanupShardName(c, ref.Kind, ref.ID)] = true
+	}
+	for gen := 0; gen <= 16; gen++ {
+		allowed[ordinaryCleanupExecutionName(c.OperationID, gen)] = true
+	}
+	for _, name := range names {
+		base := name
+		if strings.HasPrefix(name, ".publish-") && strings.HasSuffix(name, ".tmp") {
+			base = strings.TrimSuffix(strings.TrimPrefix(name, ".publish-"), ".tmp")
+		}
+		if !allowed[base] {
+			return ErrRecoveryRequired
+		}
+		var st unix.Stat_t
+		if unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != 0 || st.Nlink != 1 || st.Size < 0 || st.Size > ordinaryCleanupJournalMaxBytes {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
 }

@@ -267,10 +267,16 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 			}
 		}
 	}
+	if err = verifyOrdinaryCleanupCollections(work, s.manager.p, e.Command, s.chain); err != nil {
+		return out, err
+	}
 	if err = verifyOrdinaryCleanupAbsent(work, s.root, e.Command, s.plan, s.shards); err != nil {
 		return out, err
 	}
 	if err = s.revalidate(work); err != nil {
+		return out, err
+	}
+	if err = boundary("before_completion_time"); err != nil {
 		return out, err
 	}
 	completed := time.Now().UTC()
@@ -345,6 +351,9 @@ func (f *PersistentFleet) LookupOrdinaryResumeCleanup(ctx context.Context, c Ord
 	plan, shards, err := ordinaryCleanupLoadPlan(root, c)
 	if err != nil || ordinaryCleanupHash("agents-cloud/ordinary-cleanup-plan/v1", plan) != out.PlanSHA256 {
 		return OrdinaryResumeCleanupResult{}, false, ErrRecoveryRequired
+	}
+	if err = ordinaryCleanupJournalInventory(root, c, plan); err != nil {
+		return OrdinaryResumeCleanupResult{}, false, err
 	}
 	var record ordinaryCleanupExecutionIntent
 	if err = ordinaryCleanupRead(root, ordinaryCleanupExecutionName(c.OperationID, out.Preparation.Repair.Generation), &record); err != nil || record.Version != 1 || !record.Execution.AcceptsResult(out) {
