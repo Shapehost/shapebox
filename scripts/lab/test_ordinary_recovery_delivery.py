@@ -130,6 +130,13 @@ class StoppedRecoveryTest(unittest.TestCase):
         self.assertNotIn(('start','--no-block',d.NODE),self.calls)
         self.assertTrue(self.override.exists())
 
+    def test_retained_peer_selectors_are_exact(self):
+        for command in ('retained-stop-reconcile', 'retained-delete-deliver'):
+            q={'operation':'a'*32,'command_sha256':'b'*64,'admission':'c'*32}
+            self.assertEqual(r.arguments({'command':command,'arguments':q}), ['--operation','a'*32,'--command-sha256','b'*64,'--admission','c'*32])
+            for bad in (dict(q,admission='../foreign'),dict(q,phase='resume'),{k:v for k,v in q.items() if k!='admission'}):
+                with self.assertRaises(RuntimeError):r.arguments({'command':command,'arguments':bad})
+
     def test_disposal_delivery_selectors_are_exact(self):
         base={'operation':'a'*32,'command_sha256':'b'*64}
         for command in ('ordinary-resume-disposal-deliver','ordinary-resume-disposal-progress'):

@@ -40,6 +40,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "checkpoint-transition-deliver" {
 		return checkpointTransitionDeliveryCommand(args[1:], os.Stdout)
 	}
+	if len(args) > 0 && (args[0] == "retained-stop-reconcile" || args[0] == "retained-delete-deliver") {
+		return retainedPeerCommand(args[0], args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "ordinary-resume-recovery-repair-deliver" {
 		return ordinaryRecoveryRepairDeliveryCommand(args[1:], os.Stdout)
 	}
