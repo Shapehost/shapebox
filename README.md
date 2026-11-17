@@ -2,7 +2,7 @@
 
 Implementation workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
 
-**Current stage:** No milestone exit gate is closed. For current status, see [milestone execution order](docs/runbooks/milestone-execution-order.md) and the Milestone dashboard in [the implementation tracker](docs/implementation-tracker.md). The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
+**Current stage:** No milestone exit gate is closed. For current status, see [milestone execution order](docs/runbooks/milestone-execution-order.md) and the Implementation progress table and milestone dashboard in [the implementation tracker](docs/implementation-tracker.md). The source plan proposes Apache-2.0 for original code; no license decision or license grant is made by this README. The working CLI name `vmctl` remains illustrative.
 
 ## Start here
 
