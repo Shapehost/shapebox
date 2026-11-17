@@ -46,6 +46,20 @@ func ordinaryCleanupParentInventory(ctx context.Context, workspace string, c Ord
 		storeNames[pin.CheckpointID+".ownership.json"] = true
 		suffixes := []string{".collection-intent.json", ".collected.json"}
 		if pin.CheckpointID == c.Disposal.Command.Recovery.Command.Resume.Manifest.CheckpointID {
+			if !complete {
+				recovery := c.Disposal.Command.Recovery
+				authority := checkpoint.OrdinaryTerminalCollectionAuthority{Version: 1, OperationID: c.OperationID, OwnershipSHA256: checkpoint.OwnershipSHA256(recovery.Command.ExpectedOwnership), RecoverySHA256: recovery.SHA256(), DisposalSHA256: c.Disposal.SHA256(), TerminalAt: c.Disposal.CompletedAt}
+				for _, stage := range checkpoint.OrdinaryTerminalPublicationStages(pin.CheckpointID, authority) {
+					if _, stageErr := os.Lstat(filepath.Join(workspace, "checkpoint-artifacts", stage)); stageErr == nil {
+						if stageErr = store.ValidateOrdinaryTerminalPublicationStage(ctx, pin.CheckpointID, authority, stage); stageErr != nil {
+							return stageErr
+						}
+						storeNames[stage] = true
+					} else if !os.IsNotExist(stageErr) {
+						return stageErr
+					}
+				}
+			}
 			suffixes = []string{".ordinary-collection-intent.json", ".ordinary-collected.json"}
 		}
 		for _, suffix := range suffixes {
