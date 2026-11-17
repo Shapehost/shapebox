@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True  # the staged package must stay byte-identical to its manifest
 import plan_network_d03_retirement as profile
 from plan_network_d03_retirement import receipt_time
 from plan_failed_network_witness_retirement import digest, hexvalue, private_input, require
@@ -79,6 +80,8 @@ VMM_EXE_PREFIXES = ('firecracker', 'jailer')
 EXE_ROOTS = (RELEASE_ROOT + '/', STAGE + '/bin/', WORK_DIR + '/')
 UNIT_TREES = ('/etc/systemd', '/run/systemd', '/usr/lib/systemd', '/lib/systemd', '/usr/local/lib/systemd')
 ACCOUNT_FILES = ('/etc/passwd', '/etc/group', '/etc/shadow', '/etc/gshadow', '/etc/subuid', '/etc/subgid')
+REQUIRED_ACCOUNT_FILES = ACCOUNT_FILES[:4]  # a missing core database is doubt, not absence
+NAMESPACES = ('mnt', 'pid', 'net', 'cgroup', 'user')
 FORWARDING = ('/proc/sys/net/ipv4/ip_forward', '/proc/sys/net/ipv4/conf/all/forwarding',
               '/proc/sys/net/ipv4/conf/default/forwarding', '/proc/sys/net/ipv6/conf/all/forwarding')
 LINKS = ['enp1s0', 'lo']
@@ -146,6 +149,13 @@ class Host:
 def text(host, value, limit=4096): return host.read(value, limit).decode().strip()
 
 
+def same_namespaces(host):
+    """The observer must see the host as PID 1 does: a private mount, PID,
+    network, cgroup or user namespace would hide paths, processes or cgroups."""
+    for ns in NAMESPACES:
+        require(host.readlink('/proc/self/ns/' + ns) == host.readlink('/proc/1/ns/' + ns))
+
+
 def identity(host):
     return dict(hostname=text(host, '/proc/sys/kernel/hostname'), vm_uuid=text(host, '/sys/class/dmi/id/product_uuid').lower(),
                 vm_boot_id=text(host, '/proc/sys/kernel/random/boot_id'))
@@ -165,15 +175,25 @@ def process_evidence(host):
         base = '/proc/' + name
         try:
             uids, gids, groups, ppid = status_fields(host.read(base + '/status'))
-            try: exe = host.readlink(base + '/exe')
-            except OSError: exe = ''
+            exes = set(); cgroups = set(); uids = set(uids); gids = set(gids + groups)
+            # Every thread: credentials are per task, and a zombie leader hides
+            # the executable that its live threads still run.
+            for task in [name] + [t for t in host.listdir(base + '/task') if t != name]:
+                prefix = base if task == name else base + '/task/' + task
+                try:
+                    if task != name:
+                        t_uids, t_gids, t_groups, _ = status_fields(host.read(prefix + '/status'))
+                        uids.update(t_uids); gids.update(t_gids + t_groups)
+                    try: exes.add(host.readlink(prefix + '/exe'))
+                    except FileNotFoundError: pass  # kernel thread, zombie or exiting task
+                    for line in host.read(prefix + '/cgroup').decode('utf-8', 'replace').splitlines():
+                        if line.startswith('0::'): cgroups.add(line[3:])
+                except (FileNotFoundError, ProcessLookupError):
+                    if task == name: raise
             cmdline = host.read(base + '/cmdline').split(b'\0')
-            cgroup = ''
-            for line in host.read(base + '/cgroup').decode('utf-8', 'replace').splitlines():
-                if line.startswith('0::'): cgroup = line[3:]
         except (FileNotFoundError, ProcessLookupError):
             continue  # exited during the scan
-        rows[int(name)] = dict(uids=uids, gids=gids + groups, ppid=ppid, exe=exe, cmdline=cmdline, cgroup=cgroup)
+        rows[int(name)] = dict(uids=sorted(uids), gids=sorted(gids), ppid=ppid, exes=sorted(exes), cmdline=cmdline, cgroups=sorted(cgroups))
     require(len(rows) > 0)
     self_pid = host.self_pid(); excluded = set(); pid = self_pid
     while pid in rows and pid > 1 and pid not in excluded:
@@ -184,17 +204,21 @@ def process_evidence(host):
         ids = row['uids'] + row['gids']
         if SERVICE_ID in ids: reasons.append('service_id')
         if any(i in RUNTIME_IDS for i in ids): reasons.append('runtime_id')
-        exe = row['exe'][:-len(' (deleted)')] if row['exe'].endswith(' (deleted)') else row['exe']
-        base = exe.rsplit('/', 1)[-1]
-        if exe and base.startswith(VMM_EXE_PREFIXES): reasons.append('vmm_executable')
-        if exe and base in OWNED_EXE_NAMES: reasons.append('owned_executable')
-        if any(exe.startswith(root) for root in EXE_ROOTS): reasons.append('installation_executable')
-        if any(under(row['cgroup'], cg) for cg in OWNED_CGROUPS): reasons.append('owned_cgroup')
+        for exe in row['exes']:
+            exe = exe[:-len(' (deleted)')] if exe.endswith(' (deleted)') else exe
+            base = exe.rsplit('/', 1)[-1]
+            if exe and base.startswith(VMM_EXE_PREFIXES): reasons.append('vmm_executable')
+            if exe and base in OWNED_EXE_NAMES: reasons.append('owned_executable')
+            if any(exe.startswith(root) for root in EXE_ROOTS): reasons.append('installation_executable')
+        if any(under(cgroup, cg) for cgroup in row['cgroups'] for cg in OWNED_CGROUPS): reasons.append('owned_cgroup')
+        reasons = sorted(set(reasons))
         joined = b'\0'.join(row['cmdline']).decode('utf-8', 'replace')
         if pid not in excluded and any(s in joined for s in OWNED_TEXT): reasons.append('installation_cmdline')
         # Command lines are never retained: they can carry operator arguments.
-        if reasons: flagged.append(dict(pid=pid, reasons=reasons, uids=row['uids'], gids=sorted(set(row['gids'])), exe=row['exe'], cgroup=row['cgroup']))
-    named = {str(p): p in rows for p in (CONTROLLER_QGA_PID, HELPER_PID) + VMM_PIDS}
+        if reasons: flagged.append(dict(pid=pid, reasons=reasons, uids=row['uids'], gids=row['gids'], exes=row['exes'], cgroups=row['cgroups']))
+    # /proc/<n> also resolves a thread ID that readdir does not list: any
+    # existing process or thread with a pinned number counts as present.
+    named = {str(p): p in rows or host.lexists('/proc/' + str(p)) for p in (CONTROLLER_QGA_PID, HELPER_PID) + VMM_PIDS}
     return dict(scanned=len(rows), named_pids_present=named, flagged=flagged[:MAX_LISTED], flagged_count=len(flagged),
                 service_id_count=sum('service_id' in row['reasons'] for row in flagged), observer_and_ancestors=sorted(excluded))
 
@@ -202,7 +226,7 @@ def process_evidence(host):
 def cgroup_evidence(host):
     require(host.lexists('/sys/fs/cgroup/cgroup.controllers'))  # unified hierarchy only
     owned = [cg for cg in OWNED_CGROUPS if host.lexists('/sys/fs/cgroup' + cg)]
-    vmm = []; stack = ['/sys/fs/cgroup']; seen = 0
+    vmm = []; owned_by_id = []; stack = ['/sys/fs/cgroup']; seen = 0
     while stack:
         directory = stack.pop()
         for name in host.listdir(directory):
@@ -212,8 +236,12 @@ def cgroup_evidence(host):
             if not stat.S_ISDIR(info.st_mode): continue
             seen += 1; require(seen <= 100000)
             if any(x in name for x in VMM_EXE_PREFIXES): vmm.append(path[len('/sys/fs/cgroup'):])
+            # /sys is outside the filesystem walk: a cgroup delegated to the
+            # service or a jailed runtime ID is an owned cgroup.
+            if any(i == SERVICE_ID or i in RUNTIME_IDS for i in (info.st_uid, info.st_gid)): owned_by_id.append(path[len('/sys/fs/cgroup'):])
             stack.append(path)
-    return dict(owned_present=owned, vmm_named=sorted(vmm)[:MAX_LISTED], vmm_named_count=len(vmm), directories=seen)
+    return dict(owned_present=owned, vmm_named=sorted(vmm)[:MAX_LISTED], vmm_named_count=len(vmm),
+                owned_by_id=sorted(owned_by_id)[:MAX_LISTED], owned_by_id_count=len(owned_by_id), directories=seen)
 
 
 def unit_evidence(host):
@@ -230,9 +258,15 @@ def unit_evidence(host):
         stack = [(tree, 0)]
         while stack:
             directory, depth = stack.pop()
-            for name in host.listdir(directory):
-                path = directory + '/' + name; info = host.lstat(path); seen += 1; require(seen <= 200000)
-                target = host.readlink(path) if stat.S_ISLNK(info.st_mode) else ''
+            try: names_here = host.listdir(directory)
+            except FileNotFoundError: continue  # removed during the scan: not present
+            for name in names_here:
+                path = directory + '/' + name
+                try:
+                    info = host.lstat(path)
+                    target = host.readlink(path) if stat.S_ISLNK(info.st_mode) else ''
+                except FileNotFoundError: continue
+                seen += 1; require(seen <= 200000)
                 if name in names or target.rsplit('/', 1)[-1] in names: found.append(path)
                 if stat.S_ISDIR(info.st_mode) and depth < 6: stack.append((path, depth + 1))
     return dict(show=show, unit_paths=sorted(found)[:MAX_LISTED], unit_paths_count=len(found))
@@ -340,11 +374,12 @@ def derive(raw):
     return dict(
         controller_exited=p['named_pids_present'][str(CONTROLLER_QGA_PID)] is False,
         all_owned_lineages_absent=not any(p['named_pids_present'][str(x)] for x in (HELPER_PID,) + VMM_PIDS) and p['flagged_count'] == 0,
-        owned_cgroups_absent=c['owned_present'] == [] and c['vmm_named_count'] == 0,
+        owned_cgroups_absent=c['owned_present'] == [] and c['vmm_named_count'] == 0 and c['owned_by_id_count'] == 0,
         owned_namespaces_absent=n['netns_entries'] == [] and n['links'] == LINKS,
         services_absent=all(s['show'][u] == NOT_FOUND for u in UNITS) and s['unit_paths_count'] == 0,
         install_paths_absent=i['present'] == [] and i['mounts'] == [],
         account_absent=(a['match_count'] == 0 and not any(a['resolves'].values()) and p['service_id_count'] == 0
+                        and all(a['files_present'][x] is True for x in REQUIRED_ACCOUNT_FILES)
                         and f['violation_count'] == 0 and f['unreadable'] == [] and anchors_closed
                         and f['residual_count'] <= MAX_LISTED),
         forwarding_removed=(all(v == '0' for v in w['sysctl'].values()) and w['nftables_lines'] == 0
@@ -353,6 +388,7 @@ def derive(raw):
 
 def observe(host, now=None):
     started = now or datetime.now(timezone.utc)
+    same_namespaces(host)
     ident = identity(host)
     require(ident == dict(hostname=HOSTNAME, vm_uuid=profile.VM, vm_boot_id=profile.BOOT))
     raw = dict(version=1, scope=SCOPE, observed_at=utc(started), **ident,
@@ -363,6 +399,7 @@ def observe(host, now=None):
                filesystem_61002=filesystem_evidence(host), forwarding=forwarding_evidence(host))
     raw['residual_dangling_gid_paths'] = [e['path'] for e in raw['filesystem_61002']['residual']]
     require(identity(host) == ident)  # same boot for the whole observation
+    same_namespaces(host)
     raw['completed_at'] = utc(datetime.now(timezone.utc) if now is None else now)
     raw['derived'] = derive(raw)
     return raw
@@ -432,6 +469,16 @@ def compose(report_raw, absence_raw, operator_raw, cp_observation_raw, cp_accept
     require(type(cp) is dict and type(cp.get('version')) is int and cp['version'] == 1 and cp.get('scope') == CP_SCOPE)
     acceptance = strict(cp_acceptance_raw)
     require(type(acceptance) is dict and set(acceptance) == CP_ACCEPTANCE and acceptance['observation_sha256'] == digest(cp_observation_raw))
+    # Defence in depth: the bound snapshot itself names the accepted chain and holds no reservation.
+    try:
+        require(cp['transaction_read_only'] == 'on' and cp['transaction_isolation'] == 'repeatable read')
+        require(cp['cleanup']['operation_id'] == acceptance['cleanup_operation_id'])
+        require(cp['peer_deletion']['operation_id'] == acceptance['peer_delete_operation_id'] and cp['peer_deletion']['receipt_sha256'] == acceptance['peer_delete_sha256'])
+        require(type(cp['unreleased_machine_reservations']) is int and cp['unreleased_machine_reservations'] == 0)
+        require(type(cp['unreleased_checkpoint_reservations']) is int and cp['unreleased_checkpoint_reservations'] == 0)
+        require(type(cp['machines']) is list and len(cp['machines']) == 2 and all(m['desired_state'] == m['observed_state'] == 'deleted' for m in cp['machines']))
+    except (KeyError, TypeError):
+        raise ValueError('CP observation is incomplete') from None
     times = [receipt_time(v)[0] for v in (raw['observed_at'], operator['observed_at'], operator['parent_observed_at'], cp['observed_at'])]
     require(all(-30 <= (now - t).total_seconds() <= 300 for t in times))
     derived = dict(raw['derived'])

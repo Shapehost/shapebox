@@ -42,11 +42,15 @@ class FakeHost(o.Host):
     def mkdir(self, value, ids=None):
         self.path(value).mkdir(parents=True, exist_ok=True)
         if ids: self.ids[value] = ids
-    def process(self, pid, uid=0, gid=0, groups='', ppid=1, exe='/usr/bin/true', cmdline=b'true\0', cgroup='/system.slice/x.service'):
+    def process(self, pid, uid=0, gid=0, groups='', ppid=1, exe='/usr/bin/true', cmdline=b'true\0', cgroup='/system.slice/x.service', threads=()):
         base = '/proc/' + str(pid)
-        self.write(base + '/status', 'Name:\tx\nPPid:\t%d\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nGroups:\t%s\n' % (ppid, uid, uid, uid, uid, gid, gid, gid, gid, groups))
-        self.write(base + '/cmdline', cmdline); self.write(base + '/cgroup', '0::' + cgroup + '\n')
-        if exe: os.symlink(exe, self.path(base + '/exe'))
+        def task(prefix, uid, gid, groups, exe, cgroup):
+            self.write(prefix + '/status', 'Name:\tx\nPPid:\t%d\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nGroups:\t%s\n' % (ppid, uid, uid, uid, uid, gid, gid, gid, gid, groups))
+            self.write(prefix + '/cgroup', '0::' + cgroup + '\n')
+            if exe: os.symlink(exe, self.path(prefix + '/exe'))
+        task(base, uid, gid, groups, exe, cgroup); self.write(base + '/cmdline', cmdline); self.mkdir(base + '/task/' + str(pid))
+        for tid, change in threads:  # non-leader threads with their own credentials, executable or cgroup
+            task(base + '/task/' + str(tid), **dict(dict(uid=uid, gid=gid, groups=groups, exe=exe, cgroup=cgroup), **change))
 
 
 def clean_host(root):
@@ -57,6 +61,9 @@ def clean_host(root):
     for path in o.FORWARDING: h.write(path, '0\n')
     for binary in ('/usr/sbin/iptables-save', '/usr/sbin/ip6tables-save'): h.write(binary, b'', 0o755)
     h.process(1, exe='/usr/lib/systemd/systemd', cgroup='/init.scope')
+    for pid in ('self', '1'):
+        h.mkdir('/proc/%s/ns' % pid)
+        for ns in o.NAMESPACES: os.symlink('%s:[40265%d]' % (ns, len(ns)), h.path('/proc/%s/ns/%s' % (pid, ns)))
     h.process(SELF, ppid=850, exe='/usr/bin/python3.12', cmdline=b'python3\0observe\0--output\0/opt/agents-cloud-lab/service-split-3577d3e36f91-x\0', cgroup='/system.slice/qemu-guest-agent.service')
     h.process(850, ppid=1, exe='/usr/bin/bash', cmdline=b'bash\0-c\0ls /etc/agents-cloud-services\0', cgroup='/system.slice/qemu-guest-agent.service')
     h.process(1011, exe='/usr/local/bin/object-store', cgroup='/system.slice/agents-cloud-local-object-store.service')
@@ -111,14 +118,21 @@ class ObserveTests(unittest.TestCase):
         def nss(key): return lambda h: h.nss.__setitem__(key, True)
         def chmod(path, mode): return lambda h: h.path(path).chmod(mode)
         cases = {
-            'controller_exited': [proc(o.CONTROLLER_QGA_PID)],
+            'controller_exited': [proc(o.CONTROLLER_QGA_PID), lambda h: h.mkdir('/proc/1/task/4268') or os.symlink('1/task/4268', h.path('/proc/4268'))],
             'all_owned_lineages_absent': [proc(o.HELPER_PID), proc(4462), proc(17967), proc(3000, uid=200005), proc(3001, gid=200099),
                                           proc(3002, exe='/usr/local/bin/firecracker'), proc(3003, exe='/srv/jailer'),
                                           proc(3004, exe='/usr/local/bin/node-agent'), proc(3005, exe='/usr/bin/vmctl'), proc(3006, exe='/x/control-plane (deleted)'),
                                           proc(3007, exe='/opt/agents-cloud-services/releases/x/helper'), proc(3008, exe=o.STAGE + '/bin/tool'),
                                           proc(3009, cgroup='/system.slice/agents-cloud-node.service'), proc(3010, cgroup='/agents-cloud-m0/vm1'),
-                                          proc(3011, cmdline=b'sh\0-c\0cat /var/lib/agents-cloud/service-network/x\0'), proc(3012, groups='4 200050')],
-            'owned_cgroups_absent': [lambda h, cg=cg: h.mkdir('/sys/fs/cgroup' + cg) for cg in o.OWNED_CGROUPS] + [lambda h: h.mkdir('/sys/fs/cgroup/firecracker/vm1')],
+                                          proc(3011, cmdline=b'sh\0-c\0cat /var/lib/agents-cloud/service-network/x\0'), proc(3012, groups='4 200050'),
+                                          # Thread-level credentials, executable and cgroup; a zombie leader with a live VMM thread.
+                                          proc(3013, threads=[(3014, dict(uid=200001))]), proc(3015, exe='', cmdline=b'', threads=[(3016, dict(exe='/usr/bin/firecracker'))]),
+                                          proc(3017, threads=[(3018, dict(cgroup='/agents-cloud-m0/vm1'))]),
+                                          # A pinned number reused as a thread ID: /proc/<n> resolves but is not listed.
+                                          lambda h: h.mkdir('/proc/1/task/' + str(o.HELPER_PID)) or os.symlink('1/task/' + str(o.HELPER_PID), h.path('/proc/' + str(o.HELPER_PID)))],
+            'owned_cgroups_absent': [lambda h, cg=cg: h.mkdir('/sys/fs/cgroup' + cg) for cg in o.OWNED_CGROUPS] + [lambda h: h.mkdir('/sys/fs/cgroup/firecracker/vm1'),
+                                     lambda h: h.mkdir('/sys/fs/cgroup/system.slice/renamed.service', (o.SERVICE_ID, o.SERVICE_ID)),
+                                     lambda h: h.mkdir('/sys/fs/cgroup/delegated/vm', (0, 200042))],
             'owned_namespaces_absent': [lambda h: h.write('/run/netns/ns1'), lambda h: h.mkdir('/sys/class/net/tap0')],
             'services_absent': [show(u, LoadState='loaded') for u in o.UNITS] + [show(o.HELPER_UNIT, ActiveState='active'), show(o.CP_UNIT, MainPID='12'),
                                 show(o.NODE_UNIT, FragmentPath='/etc/systemd/system/agents-cloud-node.service'), show(o.NETWORK_UNIT, DropInPaths='/run/x.conf'),
@@ -136,6 +150,7 @@ class ObserveTests(unittest.TestCase):
                                write('/run/agents-cloud-left.lock', ids=(o.SERVICE_ID, o.SERVICE_ID)),
                                lambda h: (h.write('/usr/local/bin/sg', b'x'), h.path('/usr/local/bin/sg').chmod(0o2755), h.ids.__setitem__('/usr/local/bin/sg', (0, o.SERVICE_ID))),
                                chmod(o.DATA_ROOT + '/.recovery-d03d', 0o755), lambda h: h.ids.__setitem__(o.ANCHORS[0], (1000, 0)),
+                               *[lambda h, f=f: os.unlink(h.path(f)) for f in o.REQUIRED_ACCOUNT_FILES],
                                lambda h: [(h.write('/run/r%03d' % i), h.ids.__setitem__('/run/r%03d' % i, (0, o.SERVICE_ID))) for i in range(o.MAX_LISTED)]],
             'forwarding_removed': [write(path, '1\n') for path in o.FORWARDING] + [cmd('/usr/sbin/nft list ruleset', 'table inet filter {\n}\n'),
                                    cmd('/usr/sbin/iptables-save', '*nat\n-A POSTROUTING -j MASQUERADE\nCOMMIT\n'), cmd('/usr/sbin/ip6tables-save', '-A FORWARD -j ACCEPT\n')],
@@ -174,6 +189,12 @@ class ObserveTests(unittest.TestCase):
                 h = clean_host(Path(d).resolve()); h.write(path, value)
                 with self.assertRaises(ValueError): o.observe(h, NOW)
 
+    def test_private_namespace_refuses_without_evidence(self):
+        for ns in o.NAMESPACES:
+            with self.subTest(ns=ns), tempfile.TemporaryDirectory() as d:
+                h = clean_host(Path(d).resolve()); link = h.path('/proc/self/ns/' + ns); os.unlink(link); os.symlink(ns + ':[1]', link)
+                with self.assertRaises(ValueError): o.observe(h, NOW)
+
     def test_partial_evidence_refuses(self):
         for change in ('cgroup_v1', 'command_failure', 'missing_proc', 'unreadable_account'):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as d:
@@ -206,6 +227,14 @@ def private(directory, name, data, mode=0o600):
     path = directory / name; path.write_bytes(data); path.chmod(mode); return path
 
 
+def rebind(i, drop=None, **changes):
+    """A changed CP snapshot with an acceptance correctly re-bound to its hash."""
+    cp = dict(json.loads(i['cp']), **changes)
+    if drop: cp.pop(drop)
+    raw = json.dumps(cp).encode()
+    return dict(i, cp=raw, acceptance=json.dumps(dict(json.loads(i['acceptance']), observation_sha256=p.digest(raw))).encode())
+
+
 class ComposeTests(unittest.TestCase):
     def inputs(self, root):
         report = json.dumps(dict(id=p.REPORT, passed=False, cleanup_verified=False, retained_for_recovery=True, plan_sha256=o.INSTALLATION_PLAN_SHA256,
@@ -215,7 +244,10 @@ class ComposeTests(unittest.TestCase):
                       firewall_sha256='2d9b4f10afab0d1e019a250450da8215df4f5342c5acdbb8aca8bf4e597713c3', firewall_normalization='iptables-save-v1', vm_uuid=o.PARENT_VM)
         baseline = json.dumps(parent).encode(); fresh = json.dumps(dict(parent, observed_at='2026-11-17T18:59:40Z')).encode()
         operator = json_bytes(o.operator_observation(baseline, p.digest(baseline), fresh, NOW, absent=lambda pid: True))
-        cp = json.dumps(dict(version=1, scope=o.CP_SCOPE, observed_at='2026-11-17T18:59:50.000001Z', transaction_read_only='on')).encode()
+        machine = dict(desired_state='deleted', observed_state='deleted', reservation_released=True, compute_released=True, checkpoints_not_retired=0)
+        cp = json.dumps(dict(version=1, scope=o.CP_SCOPE, observed_at='2026-11-17T18:59:50.000001Z', transaction_read_only='on', transaction_isolation='repeatable read',
+                             in_recovery=False, cleanup=dict(operation_id='b' * 32), peer_deletion=dict(operation_id='c' * 32, receipt_sha256='d' * 64),
+                             machines=[dict(machine, id='m1'), dict(machine, id='m2')], unreleased_machine_reservations=0, unreleased_checkpoint_reservations=0)).encode()
         acceptance = json.dumps(dict(observation_sha256=p.digest(cp), cleanup_operation_id='b' * 32, cleanup_sha256='d' * 64, peer_delete_operation_id='c' * 32,
                                      peer_delete_sha256='d' * 64, primary_deleted=True, peer_deleted=True, remaining_machine_holds=0, remaining_checkpoint_holds=0)).encode()
         return dict(report=report, absence=absence, operator=operator, cp=cp, acceptance=acceptance, baseline=baseline, fresh=fresh)
@@ -262,6 +294,12 @@ class ComposeTests(unittest.TestCase):
                 'acceptance_unbound': lambda i: self.compose(dict(i, acceptance=i['acceptance'].replace(p.digest(i['cp']).encode(), b'0' * 64))),
                 'acceptance_extra': lambda i: self.compose(dict(i, acceptance=json.dumps(dict(json.loads(i['acceptance']), dsn='x')).encode())),
                 'cp_scope': lambda i: self.compose(dict(i, cp=i['cp'].replace(o.CP_SCOPE.encode(), b'other'))),
+                # A rebound acceptance whose snapshot names another chain or still holds a reservation.
+                **{'cp_' + k: (lambda i, k=k, v=v: self.compose(rebind(i, **{k: v}))) for k, v in dict(
+                    transaction_read_only='off', transaction_isolation='read committed', cleanup=dict(operation_id='e' * 32),
+                    peer_deletion=dict(operation_id='c' * 32, receipt_sha256='e' * 64), unreleased_machine_reservations=1,
+                    unreleased_checkpoint_reservations=1, machines=[]).items()},
+                'cp_missing_machines': lambda i: self.compose(rebind(i, machines=None, drop='machines')),
                 'report': lambda i: o.compose(i['report'], i['absence'], i['operator'], i['cp'], i['acceptance'], NOW),
                 'absence_edited': lambda i: self.compose(dict(i, absence=i['absence'].replace(b'"controller_exited":true', b'"controller_exited":false'))),
                 'operator_extra': lambda i: self.compose(dict(i, operator=json.dumps(dict(json.loads(i['operator']), note='x')).encode())),
