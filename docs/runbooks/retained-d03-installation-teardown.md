@@ -101,9 +101,14 @@ lock and the manifest. It refuses unless all of the following hold:
 - There are no nftables lines, no iptables or ip6tables `-A` rules, no `ac*`
   network namespaces, and no mounts at or under any source or anchor.
 - Every required source exists. Every tree is inventoried by inode, owner, mode
-  and SHA-256. Symlinks (other than the two exact enablement links), hardlinked
-  files, special files, setuid/setgid/sticky bits, foreign owners, nested
-  filesystems and symlinked ancestors are all refused.
+  and SHA-256. Symlinks (other than the two exact enablement links and the
+  three managed-run fixture applet links `tree/bin/{mount,sh,sleep}`, which must
+  be `root:root` with the literal target `busybox` and are accepted only inside
+  the managed-run entry and its archive location), hardlinked files, special
+  files, setuid/setgid/sticky bits, foreign owners, nested filesystems and
+  symlinked ancestors are all refused. The fixture-link exception was added
+  after the first lab plan refused at `tree/bin/mount` (see the
+  [teardown report](../reports/retained-d03-installation-teardown-2026-11-17.md)).
 - No unit drop-in, shadow fragment (`/run`, `/usr/lib`, `/lib`, system.control or
   transient) or other link naming an installation unit exists.
 - No anchor, archive target or `.creating` anchor exists yet.
