@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "scope": "read-only prerequisite discovery, not SSH login or M3 acceptance",
+  "uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+  "observed_ipv4": "192.168.122.45",
+  "ssh_port": 22,
+  "proposed_cp_port_18443_listening": false,
+  "sshd_present": true,
+  "openssh_version": {
+    "exit_code": 0,
+    "stdout": "openssh-server 1:9.6p1-3ubuntu13.20\n",
+    "stderr": ""
+  },
+  "ssh_service": {
+    "exit_code": 0,
+    "stdout": "ActiveState=inactive\nSubState=dead\nFragmentPath=/usr/lib/systemd/system/ssh.service\n",
+    "stderr": ""
+  },
+  "ssh_socket": {
+    "exit_code": 0,
+    "stdout": "Listen=0.0.0.0:22 (Stream)\nListen=[::]:22 (Stream)\nTriggers=ssh.service\nActiveState=active\nSubState=listening\n",
+    "stderr": ""
+  },
+  "ssh_runtime": {
+    "exit_code": 0,
+    "stdout": "RuntimeDirectoryMode=0755\nRuntimeDirectory=sshd\nTriggeredBy=ssh.socket\n",
+    "stderr": ""
+  },
+  "host_key_fingerprint": {
+    "exit_code": 0,
+    "stdout": "256 SHA256:YQ9qCagjb5uzCx5PDgekpGD+9oTsTR9D2jPYLJDSqF4 root@agents-cloud-m0-02 (ED25519)\n",
+    "stderr": ""
+  },
+  "sshd_config_test": {
+    "exit_code": 255,
+    "stdout": "",
+    "stderr": "Missing privilege separation directory: /run/sshd\n"
+  },
+  "remote_mutations": false,
+  "forwarding_verified": false,
+  "qga_receipts": [
+    {
+      "pid": 16271,
+      "files_sha256": {
+        "payload.sh": "7a5ce5f51c80dfe708a3bbca45356739c7b981402f2d98f007c08feb79f5dbd6",
+        "qga.json": "e3b4b736a58b1fd2a704f4d999bcb35dbf9427bdaf761508f1e07468b6abd6e4",
+        "output.txt": "dae9f00a58a893a21bf1d11d557e8faceedd42c6fa88e11074af3120227095eb",
+        "stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "pid": 16364,
+      "files_sha256": {
+        "payload.sh": "11f9f6c66a36658e56d157680b80fe26876354ae619256ea9d66904881e88c96",
+        "qga.json": "be59b0a5e39e1cb1084174d66cfae4f66b2ae09820b562f5f183abfc80bcc8fb",
+        "output.txt": "674a6b3fb3b994926826a32e0dec4b83b505299ea01a8cd0c6d2bac4b3084a9a",
+        "stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ]
+}
