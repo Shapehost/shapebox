@@ -80,9 +80,10 @@ Private log SHA-256 values:
 
 ## Remaining full lifecycle
 
-Admission is deliberately private until protected preparation, terminal resource
-drain, durable execution authorization/completion transport and operator tooling
-are composed and reviewed. Terminal proof must preserve original claimed history
+CP preparation/authorization/terminal completion and authenticated operator admission
+are now implemented in the delivery source increment below. Protected helper
+execution and durable node delivery must still be composed and reviewed before
+any installed recovery attempt. Terminal proof must preserve original claimed history
 and use a distinct recovery receipt. Any compute release must follow accepted
 exact terminal/drain evidence. Failed-copy disposal and complete source/checkpoint
 cleanup require their own receipts; the earlier held checkpoint and peer holds
@@ -93,3 +94,77 @@ acceptance occurred for this source increment. Fixed service paths remain held
 until full reviewed recovery and independent cleanup, before persistent M3/M1.
 The fresh 100-cycle gate and all original M0–M7 requirements remain open as recorded
 in the [current execution index](runbooks/milestone-execution-order.md).
+
+
+## CP delivery source increment
+
+Migration 53 retains bounded immutable signed execution grants and a write-once
+terminal result. Preparation is withheld until the original fixed 35-second
+fence interval has elapsed. Administrator/project authorization is checked again
+for each fresh preparation and execution grant. Node authentication and exact
+current attempt/assignment/hold checks remain required throughout delivery.
+
+Terminal completion verifies the original request, execution and signed grant
+scope, node, generation, operation and hash, including completion inside its
+actual 30-second mutation interval. It uses the configured signer and fails
+closed if the original signer is unavailable after key replacement; key rotation
+is not proven. Reporting an already executed result and exact acknowledgment
+replay remain possible after issuer revocation, while new grants are denied.
+Only the distinct recovery operation succeeds. The original resume, checkpoint
+state fence, machine assignment and every reservation remain unchanged.
+
+`vmctl user checkpoint-ordinary-resume-recover` accepts the same authenticated
+profile options as other operator commands and requires `--request`, `--project`,
+`--machine`, and an absolute protected `--input-file`. The input contains
+`OrdinaryResumeRecoveryAdmission` comparison fields; it is not protected exit
+proof. The request key survives a lost reply and changed inputs cannot reuse it.
+The node API selects only an exact recovery operation/hash, with separate prepare,
+authorize and complete routes. Node executable delivery is a separately composed
+source dependency, not runtime acceptance.
+
+At source `8c747743`, actual PostgreSQL tests passed for admission races, the real
+35-second drain, unissued/out-of-window results, corrupt signed grant/request
+bindings, issuer revocation, lost acknowledgments, immutable delivery history,
+unchanged original holds, schema upgrade and HTTP authentication/CSRF boundaries.
+The six top-level tests had no skips: machines 39.116s, migrations 1.972s, HTTP
+1.441s. Private log: `ordinary-resume-recovery-cp/transport-pg.log`.
+Native userclient durable-key/lost-response/revocation checks passed in 0.249s;
+existing protected vmctl input checks passed in 0.247s. Commands:
+
+```sh
+go test -tags=integration ./internal/machines ./migrations ./internal/httpapi -run 'TestOrdinaryResumeRecovery|TestMigration' -count=1 -v
+go test ./internal/userclient ./cmd/vmctl -run 'OrdinaryRecovery|RetirementInput' -count=1
+```
+
+No lab operation, helper installation, physical recovery or reservation release
+is credited. Receipt-backed failed-copy disposal, preceding checkpoint cleanup,
+peer normal-stop replay and final service/account removal remain explicit work.
+
+The final request-binding refinement additionally rejects a substituted stored
+preparation command before issuing either grant. Its focused actual PostgreSQL
+rerun passed in 36.585s, including the real drain interval and substituted-row
+regression (`ordinary-resume-recovery-cp/transport-binding-final.log`).
+
+The separately developed node delivery interface, pending composition and review,
+is:
+
+```sh
+node-agent ordinary-resume-recovery-deliver --config <original-protected-node-config> --operation <admitted-operation-id> --command-sha256 <admitted-command-sha256>
+```
+
+Its intended success output identifies phase `ordinary-resume-recovery` and
+`delivery_completed: true`; this means terminal recovery acknowledgment only,
+not disposal or accounting. It preserves original resume journals, looks up the
+helper's durable receipt first, and refuses uncertain reexecution when a retained
+execution intent has no matching receipt. Even a CP-known result must match the
+protected helper receipt. This command is not credited as installed or executed.
+
+Explicit interruption repair remains a required product gate. Automatic delivery
+continues to refuse a retained execution intent without a terminal receipt, but
+that refusal is not the final recovery workflow. A separate selected-command
+repair path must obtain fresh bounded preparation/execution authority for the
+same immutable recovery command and fence, while the helper holds exclusive
+lifecycle locks and establishes fresh exact executor absence and resource proof.
+It must never issue original resume authority. Compose and test interruption
+repair end to end after the core helper/node delivery; do not substitute an
+unbounded manual-cleanup instruction or drop this gate before disposal.
