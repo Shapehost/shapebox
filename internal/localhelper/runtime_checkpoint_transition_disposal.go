@@ -52,7 +52,7 @@ func (h *runtimeHandler) serveTransitionDisposal(w http.ResponseWriter, r *http.
 		if c.Retirement.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Retirement.Command.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {

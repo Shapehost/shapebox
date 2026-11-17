@@ -183,6 +183,11 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 			return result, errors.New("foreign service or drop-ins exist")
 		}
 	}
+	// A new runtime stack must not be installed over a workspace whose
+	// suspended RAM checkpoints depend on the previous one.
+	if e = upgradePreflight(ctx, p); e != nil {
+		return result, e
+	}
 	files, e := inputs(ctx, p)
 	if e != nil {
 		return result, e

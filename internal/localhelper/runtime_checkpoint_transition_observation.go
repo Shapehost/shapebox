@@ -43,7 +43,7 @@ func (h *runtimeHandler) serveTransitionOwnershipObservation(w http.ResponseWrit
 	q := in.Request
 	c := q.Resume.Command
 	authority := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointTransitionOwnershipObservationScope, q.SHA256(), c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointTransitionOwnershipObservationScope, q.SHA256(), c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, time.Now().UTC())
 	}
 	if c.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Identity.NodeGenerationSHA256) || authority() != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
 		http.Error(w, "invalid observation authority", 403)
@@ -51,8 +51,8 @@ func (h *runtimeHandler) serveTransitionOwnershipObservation(w http.ResponseWrit
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), q.ExpiresAt)
 	defer cancel()
-	result, e := m.ObserveTransitionOwnership(ctx, q, h.trust.PublicKey)
-	if e != nil || !result.ValidForIssuer(q, h.trust.PublicKey) || authority() != nil || !q.ValidAt(time.Now().UTC()) {
+	result, e := m.ObserveTransitionOwnership(ctx, q, h.trust.verifierFor(in.Grant))
+	if e != nil || !result.ValidForIssuer(q, h.trust.verifierFor(in.Grant)) || authority() != nil || !q.ValidAt(time.Now().UTC()) {
 		http.Error(w, "observation unavailable", 409)
 		return
 	}

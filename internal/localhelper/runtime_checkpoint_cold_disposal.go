@@ -63,7 +63,7 @@ func (h *runtimeHandler) serveCheckpointColdDisposal(w http.ResponseWriter, r *h
 	}
 	// Cleanup authority deliberately does not require current launch qualification.
 	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointColdDisposalScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointColdDisposalScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	if verify() != nil {
 		http.Error(w, "invalid disposal authority", 403)

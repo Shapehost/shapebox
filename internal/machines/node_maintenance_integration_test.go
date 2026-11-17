@@ -226,3 +226,133 @@ func TestSuspendedCheckpointResumesAfterNodeCertificateRotation(t *testing.T) {
 		t.Fatal("rotated identity refused resume", e)
 	}
 }
+
+// M7-02 drain drill, drain-only cordon: draining refuses every new placement
+// but lets machines already bound to the node resume, stop and be deleted
+// there, so suspended checkpoints settle without an unsupervised uncordon.
+func TestNodeDrainModePermitsBoundResumeAndRefusesPlacement(t *testing.T) {
+	s, db, ctx, cert, suspendedMachine, template := execStoreFixture(t)
+	running := execStoreMachine(t, s, ctx, cert, template, "drain-running")
+	collectionResumeAttempt(t, s, ctx, cert, suspendedMachine, "drain-mode-suspend", nil, true)
+	toDraining := NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeDraining}
+
+	for _, actor := range []string{"operator", "viewer", "missing"} {
+		if _, e := s.SetNodeMaintenanceMode(ctx, actor, "node-a", toDraining); !errors.Is(e, ErrUnauthorized) {
+			t.Fatal("non-admin maintenance transition", actor, e)
+		}
+	}
+	for _, bad := range []NodeMaintenanceTransition{{NodeModeDraining, NodeModeActive}, {NodeModeActive, NodeModeActive}, {"", NodeModeDraining}} {
+		if _, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", bad); !errors.Is(e, ErrInvalid) {
+			t.Fatal("untyped transition", bad, e)
+		}
+	}
+	if _, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-missing", toDraining); !errors.Is(e, ErrInvalid) {
+		t.Fatal("unknown node", e)
+	}
+	if _, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", NodeMaintenanceTransition{NodeModeCordoned, NodeModeDraining}); !errors.Is(e, ErrConflict) {
+		t.Fatal("stale origin accepted", e)
+	}
+	applied, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", toDraining)
+	if e != nil || applied.Mode != NodeModeDraining || applied.Replayed || applied.Sequence < 1 || applied.ChangedAt.IsZero() {
+		t.Fatal("drain transition", applied, e)
+	}
+	if again, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", toDraining); e != nil || !again.Replayed || again.Sequence != applied.Sequence {
+		t.Fatal("exact retry", again, e)
+	}
+	if _, e = s.SetNodeMaintenanceMode(ctx, "admin", "node-a", NodeMaintenanceTransition{NodeModeActive, NodeModeCordoned}); !errors.Is(e, ErrConflict) {
+		t.Fatal("transition from a superseded mode", e)
+	}
+
+	p, e := s.NodeMaintenancePlan(ctx, "admin", "node-a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	last := p.LastMaintenanceTransition
+	if !p.Cordoned || p.MaintenanceMode != NodeModeDraining || last == nil || last.To != NodeModeDraining || last.From != NodeModeActive || last.ActorID != "admin" || last.Source != "maintenance_mode" || last.Sequence != applied.Sequence {
+		t.Fatal("draining plan", p.MaintenanceMode, last)
+	}
+	sm := planMachine(t, p, suspendedMachine.MachineID)
+	if slices.Contains(sm.Refusals, RefuseResumeWhileCordoned) || !slices.Equal(sm.Choices, []string{ChoiceResumeSameHostThenStop, ChoiceWait}) {
+		t.Fatal("draining hides same-host resume", sm)
+	}
+	if p.Upgrade.Allowed || !slices.Contains(p.Upgrade.Reasons, UpgradeNodeDraining) || slices.Contains(p.Upgrade.Reasons, UpgradeNodeNotCordoned) {
+		t.Fatal("draining upgrade preflight", p.Upgrade)
+	}
+
+	// New placement and new checkpoints stay refused.
+	if _, _, e = s.Create(ctx, "operator", execProject, "after-drain", template.ID); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("placement on draining node", e)
+	}
+	if _, _, e = s.Suspend(ctx, "operator", execProject, running.MachineID, "suspend-draining"); e == nil {
+		t.Fatal("suspend admitted on draining node")
+	}
+	// Snapshot capture passes the maintenance gate while draining (it then
+	// refuses the still-running machine on lifecycle grounds).
+	if _, _, e = s.CreateSnapshot(ctx, "operator", execProject, running.MachineID, "snapshot-draining"); !errors.Is(e, ErrConflict) {
+		t.Fatal("snapshot gate while draining", e)
+	}
+
+	// A capacity edit while draining keeps the drain and records nothing.
+	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000, Maintenance: true}); e != nil {
+		t.Fatal("capacity edit while draining", e)
+	}
+	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-a"); e != nil || p.MaintenanceMode != NodeModeDraining || p.LastMaintenanceTransition.Sequence != applied.Sequence {
+		t.Fatal("capacity edit changed drain", p.MaintenanceMode, e)
+	}
+
+	// The bound checkpoint resumes on the same host; the running machine stops.
+	r, _, e := s.Resume(ctx, "operator", execProject, suspendedMachine.MachineID, "resume-draining")
+	if e != nil || r.ResumeCommand == nil {
+		t.Fatal("same-host resume refused while draining", e)
+	}
+	if _, _, e = s.Stop(ctx, "operator", execProject, running.MachineID, "stop-draining"); e != nil {
+		t.Fatal("stop refused while draining", e)
+	}
+
+	// Full cordon withholds delivery of the admitted resume; returning to
+	// draining releases it. Neither changes the machine's binding.
+	if _, e = s.SetNodeMaintenanceMode(ctx, "admin", "node-a", NodeMaintenanceTransition{NodeModeDraining, NodeModeCordoned}); e != nil {
+		t.Fatal("cordon", e)
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, r.ID, r.ResumeCommand.SHA256()); e == nil {
+		t.Fatal("resume delivered on cordoned node")
+	}
+	if _, _, e = s.CreateSnapshot(ctx, "operator", execProject, running.MachineID, "snapshot-cordoned"); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("snapshot gate while cordoned", e)
+	}
+	if _, e = s.SetNodeMaintenanceMode(ctx, "admin", "node-a", NodeMaintenanceTransition{NodeModeCordoned, NodeModeDraining}); e != nil {
+		t.Fatal("cordoned to draining", e)
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, r.ID, r.ResumeCommand.SHA256()); e != nil {
+		t.Fatal("resume delivery refused while draining", e)
+	}
+
+	// Leaving maintenance is a capacity change with current evidence; it ends
+	// the drain and is recorded with its source.
+	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+		t.Fatal("uncordon", e)
+	}
+	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-a"); e != nil || p.MaintenanceMode != NodeModeActive || p.Cordoned || p.LastMaintenanceTransition.Source != "capacity" || p.LastMaintenanceTransition.From != NodeModeDraining {
+		t.Fatal("uncordon record", p.MaintenanceMode, p.LastMaintenanceTransition, e)
+	}
+	var history []string
+	rows, e := db.QueryContext(ctx, `SELECT from_mode||'>'||to_mode||':'||source FROM node_maintenance_transitions WHERE node_id='node-a' ORDER BY sequence`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rows.Next() {
+		var h string
+		if e = rows.Scan(&h); e != nil {
+			t.Fatal(e)
+		}
+		history = append(history, h)
+	}
+	rows.Close()
+	want := []string{"unconfigured>active:capacity", "active>draining:maintenance_mode", "draining>cordoned:maintenance_mode", "cordoned>draining:maintenance_mode", "draining>active:capacity"}
+	if !slices.Equal(history, want) {
+		t.Fatal("maintenance history", history)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET drain_only=true WHERE node_id='node-a'`); e == nil {
+		t.Fatal("drain without maintenance stored")
+	}
+}

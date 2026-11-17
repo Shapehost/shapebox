@@ -41,7 +41,7 @@ func (h *runtimeHandler) servePTY(w http.ResponseWriter, r *http.Request) {
 	}
 	c := in.Request
 	hash, err := c.SHA256()
-	if err != nil || c.Identity.NodeID != h.trust.NodeID || executiongrant.VerifyPTYFor(h.trust.PublicKey, in.Grant, hash, c.Identity.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.StartOperationID, c.Identity.SessionID, time.Now().UTC()) != nil {
+	if err != nil || c.Identity.NodeID != h.trust.NodeID || executiongrant.VerifyPTYFor(h.trust.verifierFor(in.Grant), in.Grant, hash, c.Identity.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.StartOperationID, c.Identity.SessionID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid PTY authority", 403)
 		return
 	}
@@ -57,7 +57,7 @@ func (h *runtimeHandler) servePTY(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "runtime generation changed", 409)
 		return
 	}
-	if executiongrant.VerifyPTYFor(h.trust.PublicKey, in.Grant, hash, c.Identity.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.StartOperationID, c.Identity.SessionID, time.Now().UTC()) != nil {
+	if executiongrant.VerifyPTYFor(h.trust.verifierFor(in.Grant), in.Grant, hash, c.Identity.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.StartOperationID, c.Identity.SessionID, time.Now().UTC()) != nil {
 		http.Error(w, "PTY authority expired", 403)
 		return
 	}
@@ -67,7 +67,7 @@ func (h *runtimeHandler) servePTY(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	result, err := executor.PTY(ctx, c, in.Grant, h.trust.PublicKey)
+	result, err := executor.PTY(ctx, c, in.Grant, h.trust.verifierFor(in.Grant))
 	if err != nil || result.ValidateFor(c) != nil {
 		// Request and output are private; never include backend errors in logs/HTTP.
 		http.Error(w, "PTY unavailable; operation outcome may be unknown", 409)

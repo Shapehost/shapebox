@@ -72,14 +72,15 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 		return empty, false, e
 	}
 	var diskCapacity int64
-	var maintenance bool
-	if e = tx.QueryRowContext(ctx, `SELECT disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&diskCapacity, &maintenance); e != nil {
+	var maintenance, draining bool
+	if e = tx.QueryRowContext(ctx, `SELECT disk_mib,maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&diskCapacity, &maintenance, &draining); e != nil {
 		return empty, false, e
 	}
 	if e = qualifiedResourceCapacity(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
-	if maintenance {
+	// Publication moves a bound machine's disks off a draining host.
+	if maintenance && !draining {
 		return empty, false, ErrNoCapacity
 	}
 	source, e := scanSnapshot(tx.QueryRowContext(ctx, `SELECT `+snapshotColumns+` FROM disk_snapshots WHERE id=$1 AND project_id=$2 FOR UPDATE`, snapshot, project))

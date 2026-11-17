@@ -56,7 +56,7 @@ func (h *runtimeHandler) serveRetainedPeer(w http.ResponseWriter, r *http.Reques
 		}
 		json.NewEncoder(w).Encode(status)
 	case "/v1/linux-runtime/retained-delete":
-		if !operationIDValid(in.DeleteOperationID) || executiongrant.VerifyDeleteFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.DeleteOperationID, time.Now().UTC()) != nil {
+		if !operationIDValid(in.DeleteOperationID) || executiongrant.VerifyDeleteFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.DeleteOperationID, time.Now().UTC()) != nil {
 			http.Error(w, "invalid retained deletion authority", 403)
 			return
 		}

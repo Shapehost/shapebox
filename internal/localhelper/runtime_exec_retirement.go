@@ -41,7 +41,7 @@ func (h *runtimeHandler) serveExecRetirement(w http.ResponseWriter, r *http.Requ
 	}
 	c := in.Command
 	hash, err := c.SHA256()
-	if err != nil || c.NodeID != h.trust.NodeID || executiongrant.VerifyExecRetirementFor(h.trust.PublicKey, in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.OwnerOperationID, c.RetirementID, time.Now().UTC()) != nil {
+	if err != nil || c.NodeID != h.trust.NodeID || executiongrant.VerifyExecRetirementFor(h.trust.verifierFor(in.Grant), in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.OwnerOperationID, c.RetirementID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid exec authority", 403)
 		return
 	}
@@ -57,13 +57,13 @@ func (h *runtimeHandler) serveExecRetirement(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "runtime generation changed", 409)
 		return
 	}
-	if executiongrant.VerifyExecRetirementFor(h.trust.PublicKey, in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.OwnerOperationID, c.RetirementID, time.Now().UTC()) != nil {
+	if executiongrant.VerifyExecRetirementFor(h.trust.verifierFor(in.Grant), in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.OwnerOperationID, c.RetirementID, time.Now().UTC()) != nil {
 		http.Error(w, "exec authority expired", 403)
 		return
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
-	result, err := executor.RetireExec(ctx, c, in.Grant, h.trust.PublicKey)
+	result, err := executor.RetireExec(ctx, c, in.Grant, h.trust.verifierFor(in.Grant))
 	if err != nil || result.ValidateFor(c) != nil {
 		// Command and output are private; never include backend errors in logs/HTTP.
 		http.Error(w, "exec unavailable; inspect private command receipt", 409)

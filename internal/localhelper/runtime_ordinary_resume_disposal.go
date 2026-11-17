@@ -55,7 +55,7 @@ func (h *runtimeHandler) serveOrdinaryResumeDisposal(w http.ResponseWriter, r *h
 		if operation == "" {
 			operation = c.OperationID
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {

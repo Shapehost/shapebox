@@ -43,7 +43,7 @@ func (h *runtimeHandler) serveDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := in.Command
-	if c.NodeID != h.trust.NodeID || executiongrant.VerifyDeleteFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.DeleteOperationID, time.Now().UTC()) != nil {
+	if c.NodeID != h.trust.NodeID || executiongrant.VerifyDeleteFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.DeleteOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid deletion authority", 403)
 		return
 	}

@@ -186,11 +186,13 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 		return empty, false, e
 	}
 	var capacity int64
-	var maintenance bool
-	if e = tx.QueryRowContext(ctx, `SELECT disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&capacity, &maintenance); e != nil {
+	var maintenance, draining bool
+	if e = tx.QueryRowContext(ctx, `SELECT disk_mib,maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&capacity, &maintenance, &draining); e != nil {
 		return empty, false, e
 	}
-	if maintenance {
+	// Draining lets a stopped machine's disks be captured so they can leave
+	// the host by publication; a full cordon refuses it.
+	if maintenance && !draining {
 		return empty, false, ErrNoCapacity
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))

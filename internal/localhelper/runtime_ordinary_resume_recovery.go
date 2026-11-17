@@ -52,7 +52,7 @@ func (h *runtimeHandler) serveOrdinaryResumeRecovery(w http.ResponseWriter, r *h
 		if c.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -98,7 +98,7 @@ func (h *runtimeHandler) serveOrdinaryResumeRecovery(w http.ResponseWriter, r *h
 		}
 		ctx, cancel := context.WithDeadline(r.Context(), q.ExpiresAt)
 		defer cancel()
-		result, e := manager.PrepareOrdinaryResumeRecovery(ctx, q, h.trust.PublicKey)
+		result, e := manager.PrepareOrdinaryResumeRecovery(ctx, q, h.trust.verifierFor(in.Grant))
 		if e != nil || !result.ValidFor(q.Command) || result.RequestSHA256 != q.SHA256() || !result.ExpiresAt.Equal(q.ExpiresAt) || result.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(result.ExpiresAt) || authority() != nil {
 			http.Error(w, "preparation unavailable", 409)
 			return

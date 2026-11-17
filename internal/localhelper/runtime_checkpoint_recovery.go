@@ -37,7 +37,7 @@ func (h *runtimeHandler) serveCheckpointRecovery(w http.ResponseWriter, r *http.
 		return
 	}
 	verify := func() bool {
-		return in.Probe.ValidAt(time.Now().UTC()) && !in.Grant.Payload.ExpiresAt.After(in.Probe.ExpiresAt) && in.Probe.Resume.Command.Manifest.Source.NodeID == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointRecoveryProbeScope, in.Probe.SHA256(), in.Probe.Resume.Command.Manifest.Source.NodeID, in.Probe.Resume.Command.Identity.NodeGenerationSHA256, in.Probe.Resume.Command.Identity.OperationID, time.Now().UTC()) == nil
+		return in.Probe.ValidAt(time.Now().UTC()) && !in.Grant.Payload.ExpiresAt.After(in.Probe.ExpiresAt) && in.Probe.Resume.Command.Manifest.Source.NodeID == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointRecoveryProbeScope, in.Probe.SHA256(), in.Probe.Resume.Command.Manifest.Source.NodeID, in.Probe.Resume.Command.Identity.NodeGenerationSHA256, in.Probe.Resume.Command.Identity.OperationID, time.Now().UTC()) == nil
 	}
 	if !verify() {
 		http.Error(w, "invalid recovery probe authority", 403)

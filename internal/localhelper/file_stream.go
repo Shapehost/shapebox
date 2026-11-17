@@ -73,14 +73,14 @@ func (h *runtimeHandler) serveFileStream(w http.ResponseWriter, r *http.Request)
 	if path == "discover" && q.Discovery != nil && q.Command == nil && q.Descriptor == nil && q.Operation == "" {
 		node, generation = q.Discovery.NodeID, q.Discovery.NodeGenerationSHA256
 		verify = func() error {
-			return executiongrant.VerifyFileStreamDiscovery(h.trust.PublicKey, q.Grant, *q.Discovery, time.Now().UTC())
+			return executiongrant.VerifyFileStreamDiscovery(h.trust.verifierFor(q.Grant), q.Grant, *q.Discovery, time.Now().UTC())
 		}
 	} else if q.Discovery == nil && q.Command != nil {
 		valid := path == "control" && (q.Operation == "prepare" || q.Operation == "commit" || q.Operation == "lookup" || q.Operation == "release") || (path == "open" || path == "renew") && (q.Operation == "write" || q.Operation == "read")
 		if valid {
 			node, generation = q.Command.NodeID, q.Command.NodeGenerationSHA256
 			verify = func() error {
-				return executiongrant.VerifyFileStreamFor(h.trust.PublicKey, q.Grant, fileStreamScope(q.Operation), *q.Command, q.Descriptor, time.Now().UTC())
+				return executiongrant.VerifyFileStreamFor(h.trust.verifierFor(q.Grant), q.Grant, fileStreamScope(q.Operation), *q.Command, q.Descriptor, time.Now().UTC())
 			}
 		}
 	}
@@ -115,21 +115,21 @@ func (h *runtimeHandler) serveFileStream(w http.ResponseWriter, r *http.Request)
 	defer cancel()
 	switch path {
 	case "discover":
-		result, err := executor.FileStreamDiscover(ctx, *q.Discovery, q.Grant, h.trust.PublicKey)
+		result, err := executor.FileStreamDiscover(ctx, *q.Discovery, q.Grant, h.trust.verifierFor(q.Grant))
 		if err != nil || !result.ValidFor(*q.Discovery) {
 			http.Error(w, "transfer discovery unavailable", 409)
 			return
 		}
 		writeFileStreamJSON(w, result)
 	case "control":
-		result, err := executor.FileStreamControl(ctx, q.Operation, *q.Command, q.Descriptor, q.Grant, h.trust.PublicKey)
+		result, err := executor.FileStreamControl(ctx, q.Operation, *q.Command, q.Descriptor, q.Grant, h.trust.verifierFor(q.Grant))
 		if err != nil || !result.ValidFor(*q.Command) {
 			http.Error(w, "transfer operation unavailable", 409)
 			return
 		}
 		writeFileStreamJSON(w, result)
 	case "renew":
-		if q.Descriptor == nil || executor.FileStreamRenew(ctx, q.Operation, *q.Command, *q.Descriptor, q.Grant, h.trust.PublicKey) != nil {
+		if q.Descriptor == nil || executor.FileStreamRenew(ctx, q.Operation, *q.Command, *q.Descriptor, q.Grant, h.trust.verifierFor(q.Grant)) != nil {
 			http.Error(w, "transfer renewal unavailable", 409)
 			return
 		}
@@ -140,7 +140,7 @@ func (h *runtimeHandler) serveFileStream(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "transfer upgrade unavailable", 409)
 			return
 		}
-		stream, err := executor.FileStreamOpen(ctx, q.Operation, *q.Command, *q.Descriptor, q.Grant, h.trust.PublicKey)
+		stream, err := executor.FileStreamOpen(ctx, q.Operation, *q.Command, *q.Descriptor, q.Grant, h.trust.verifierFor(q.Grant))
 		if err != nil {
 			http.Error(w, "transfer stream unavailable", 409)
 			return

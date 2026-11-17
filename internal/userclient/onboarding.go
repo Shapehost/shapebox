@@ -179,6 +179,23 @@ func (c *Client) NodeMaintenancePlan(ctx context.Context, node string) (json.Raw
 	return raw, e
 }
 
+// SetNodeMaintenanceMode applies one typed administrator maintenance
+// transition (compare-and-set from the current mode). Leaving maintenance is
+// not offered here; it needs current capacity evidence.
+func (c *Client) SetNodeMaintenanceMode(ctx context.Context, node, from, to string) (json.RawMessage, error) {
+	if !maintenanceNodeID.MatchString(node) || !maintenanceModes[from] || !maintenanceModes[to] || to == "active" || from == to {
+		return nil, errors.New("invalid node maintenance transition")
+	}
+	body, e := json.Marshal(map[string]string{"from": from, "to": to})
+	if e != nil {
+		return nil, e
+	}
+	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/maintenance-mode", "POST", body, true)
+	return raw, e
+}
+
+var maintenanceModes = map[string]bool{"active": true, "draining": true, "cordoned": true}
+
 var maintenanceNodeID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
 type EnrollmentTicket struct {
