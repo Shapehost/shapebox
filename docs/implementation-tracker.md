@@ -376,6 +376,24 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 
 Conservative dependencies above define gate order. Bounded preparation can overlap once contracts are agreed; it must not bypass an earlier gate. Source estimates with overlap: Linux MVP 6–9 weeks, internal alpha 14–20 weeks, beta 24–32 weeks. No calendar commitment is set.
 
+### Implementation progress (estimate, 17 November 2026)
+
+Percentages are a rough judgment of implemented source and bounded/scoped evidence. They are not gate progress: scoped acceptance does not satisfy an exit gate, and no milestone exit gate is closed. Authoritative status is the per-task tables and exit gates below.
+
+| Milestone | Implementation progress | Exit gate | Already working or implemented | Main remaining work |
+|---|---:|---|---|---|
+| M0: Firecracker primitives and lab | ~70% | Open | Isolated Ubuntu lab, jailed Linux boot, storage/network/checkpoint tests, pinned runtime, Android image boot evidence | Independent second host, full compatibility/baseline report, complete Linux and Android reliability gates |
+| M1: installation and enrollment | ~70% | Open | Control plane, database operations, installer, service separation, enrollment, certificates and recovery paths | Combined persistent installation/replay/restart/revocation acceptance; remaining packaging and deployment gates |
+| M2: Linux VM management | ~70% | Open | Create/start/stop/delete, reservations, isolation, templates, API/CLI/UI and operation events tested in scoped runs | Two-host scheduling, broader capacity/race/failure testing and final integrated acceptance |
+| M3: browser access and persistence | ~65% | Open | Terminal, file transfer, desktop, session controls and persistence have scoped acceptance | Complete ordinary-user workflow on one persistent installation; package installation, reconnect and broader authorization/revocation tests |
+| M4: durable snapshots and forks | ~45% | Open | Local snapshots/forks, local S3-compatible publication and reconstruction tested | Independent object storage, restore on another host with the source unavailable, remote retention/GC and interruption tests |
+| M5: suspend/resume and recovery | ~60% | Open | Checkpoint/resume, idle/wake and several failure-recovery paths tested; actual failed-resume terminal recovery verified | Sustained reliability, remaining failure matrix, installed transition tests and fenced recovery on an independent host |
+| M6: Android product support | ~25% | Open | Android boot primitives and substantial controller/APK/viewer source prepared and locally tested | Managed end-to-end Android workflow, representative apps, display/input/persistence and repeated lifecycle acceptance |
+| M7: multi-tenant beta hardening | ~10% | Open — not started | Some supporting security, recovery and release mechanisms exist from earlier milestones; no M7 task has started | Disaster recovery, power-loss/partition/outage drills, multi-day soak, security review and final release gates |
+| **Overall (simple average M0–M7)** | **~52%** | **0 of 8 closed** | Weighted by the plan's midpoint duration estimates (M7 counts most), the same figures give ~47% | Hard external prerequisites: independent second compute host (D-01), independent TLS object storage (D-05), release-trust/key custody and product/licence decisions (D-03) |
+
+Update rule: recompute the overall figure whenever a milestone estimate changes, as the arithmetic mean of the eight milestone values. Record the change in the work and evidence log with the reason.
+
 ## M0 — Prove the risky primitives
 
 Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P0-12 to complete.
@@ -479,10 +497,10 @@ Source: §§8–12, 14, 17.
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M6-01 | Integrate pinned Android template capabilities and staged Linux/container/Android/ADB/display readiness into scheduling and UI. | TODO |
-| M6-02 | Deliver scrcpy-in-desktop phone viewing, permissioned APK install/uninstall/launch, tap/swipe/type, screenshot, orientation and bounded logcat/ADB operations. | TODO |
+| M6-01 | Integrate pinned Android template capabilities and staged Linux/container/Android/ADB/display readiness into scheduling and UI. | IN_PROGRESS — composed managed controller source connects pinned configuration to installer/CP/quota/template admission and typed readiness; local contract tests only. Actual cold readiness and managed two/100-cycle acceptance remain open |
+| M6-02 | Deliver scrcpy-in-desktop phone viewing, permissioned APK install/uninstall/launch, tap/swipe/type, screenshot, orientation and bounded logcat/ADB operations. | IN_PROGRESS — APK install/list/launch/uninstall, native viewer/tap/swipe/screenshot, managed text, signed orientation and bounded logcat source prepared with native, isolated Linux and PostgreSQL tests. No scrcpy acceptance; managed Android device/browser acceptance remains open |
 | M6-03 | Verify snapshot/fork captures /data/android and every writable mount; disclose copied identifiers and app credentials separately from platform identity reset. | TODO |
-| M6-04 | Validate representative Java/Kotlin and x86_64 native APK install, UI, persistence, fork and repeated resume; profile software graphics and concurrent sessions. | TODO |
+| M6-04 | Validate representative Java/Kotlin and x86_64 native APK install, UI, persistence, fork and repeated resume; profile software graphics and concurrent sessions. | IN_PROGRESS — preparation only: single-machine API fixture and pinned launcher probe APK built into the local acceptance bundle at `feb90b5`. No representative-app runtime, persistence, fork, resume or graphics-profile result |
 | M6-05 | Verify no public ADB exposure, stronger permission for raw ADB, and clear ARM-only/Google-service limitations; promote only validated template versions. | TODO |
 
 **Exit gate:** supported sample apps pass the full workflow; unsupported scenarios have clear limitations; no ADB endpoint is publicly reachable. Container privilege remains inside the tenant microVM.
@@ -537,6 +555,7 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 
 | Date | Task / gate | Owner | State | Commit / PR | Validation and evidence | Blocker / next action |
 |---|---|---|---|---|---|---|
+| 2026-11-17 | M6-01, M6-02, M6-04 status sync; implementation-progress table | Documentation | IN_PROGRESS | Tracker-only change | Task rows aligned with the existing M6 source/local-test entries below; no new runtime evidence. Estimate table added beside the milestone dashboard with a separate exit-gate column | M6-03 and M6-05 stay TODO: no recorded work. Managed Android runtime acceptance |
 | 2026-11-06 | Planning documentation | Documentation preparation | Prepared | See documentation PR | Source plan, tracker, prerequisites and report template created; runtime untested | Assign M0 owner and satisfy start gate |
 | 2026-11-06 | M0-01 / P0-01–P0-12 assessment | Codex assessment; engineering owner unassigned | IN_PROGRESS | See assessment PR | Live LAN/staging/Colima inspection and official provider documentation; no VM boot or host mutation | Choose nested-local/cloud setup, pin artifacts and implement bounded harness |
 
