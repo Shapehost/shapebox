@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"regexp"
 	"sync"
 	"time"
@@ -18,18 +19,32 @@ var androidDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // AndroidProfile is trusted image configuration, never a qualification receipt.
 // The first profile deliberately supports only one fixed container and disk set.
+// WritableMounts is an optional explicit declaration; when present it must be
+// exactly the snapshot-covered template set, so a profile declaring any
+// writable mount outside the root/data snapshot disks is never admitted.
 type AndroidProfile struct {
-	Version    int    `json:"version"`
-	ImageID    string `json:"image_id"`
-	Container  string `json:"container"`
-	RootDevice string `json:"root_device"`
-	DataDevice string `json:"data_device"`
+	Version        int                            `json:"version"`
+	ImageID        string                         `json:"image_id"`
+	Container      string                         `json:"container"`
+	RootDevice     string                         `json:"root_device"`
+	DataDevice     string                         `json:"data_device"`
+	WritableMounts []androidruntime.WritableMount `json:"writable_mounts,omitempty"`
 }
 
 func (p AndroidProfile) Valid() bool {
-	return p.Version == 1 && len(p.ImageID) == 71 && p.ImageID[:7] == "sha256:" && androidDigest.MatchString(p.ImageID[7:]) && p.Container == "agents-cloud-android" && p.RootDevice == "/dev/vda" && p.DataDevice == "/dev/vdb"
+	if p.WritableMounts != nil && androidruntime.ValidateWritableMounts(p.WritableMounts) != nil {
+		return false
+	}
+	return p.Version == 1 && len(p.ImageID) == 71 && p.ImageID[:7] == "sha256:" && androidDigest.MatchString(p.ImageID[7:]) && p.Container == "agents-cloud-android" && p.RootDevice == androidruntime.RootDevice && p.DataDevice == androidruntime.DataDevice
 }
+
+// SHA256 binds the canonical profile. A valid explicit mount declaration is
+// the implicit template set, so it hashes identically to its absence and the
+// host's pinned guest-profile binding is unchanged.
 func (p AndroidProfile) SHA256() string {
+	if p.WritableMounts != nil && androidruntime.ValidateWritableMounts(p.WritableMounts) == nil {
+		p.WritableMounts = nil
+	}
 	b, _ := json.Marshal(p)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])

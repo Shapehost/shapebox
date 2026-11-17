@@ -51,17 +51,17 @@ type container struct {
 		NetworkMode                                                               string
 		ReadonlyRootfs                                                            bool
 		RestartPolicy                                                             struct{ Name string }
-		PortBindings                                                              map[string][]struct {
-			HostIP   string `json:"HostIp"`
-			HostPort string
-		}
-		LogConfig struct {
+		PortBindings                                                              map[string][]PortBinding
+		LogConfig                                                                 struct {
 			Type   string
 			Config map[string]string
 		}
 	}
-	NetworkSettings struct{ Networks map[string]json.RawMessage }
-	Mounts          []struct {
+	NetworkSettings struct {
+		Networks map[string]json.RawMessage
+		Ports    map[string][]PortBinding
+	}
+	Mounts []struct {
 		Type, Source, Destination, Propagation string
 		RW                                     bool
 	}
@@ -81,15 +81,15 @@ func validContainer(c container) bool {
 	if _, e := hex.DecodeString(c.ID); e != nil || strings.ToLower(c.ID) != c.ID {
 		return false
 	}
-	if len(c.ID) != 64 || c.Image != ImageID || c.Config.Image != ImageID || !reflect.DeepEqual(c.Config.Cmd, bootArgs) || !c.HostConfig.Privileged || c.HostConfig.NetworkMode != "bridge" || c.HostConfig.ReadonlyRootfs || c.HostConfig.RestartPolicy.Name != "no" || len(c.HostConfig.PortBindings) != 1 || len(c.Mounts) != 1 {
+	if len(c.ID) != 64 || c.Image != ImageID || c.Config.Image != ImageID || !reflect.DeepEqual(c.Config.Cmd, bootArgs) || !c.HostConfig.Privileged || c.HostConfig.NetworkMode != "bridge" || c.HostConfig.ReadonlyRootfs || c.HostConfig.RestartPolicy.Name != "no" || len(c.Mounts) != 1 {
 		return false
 	}
-	ports := c.HostConfig.PortBindings["5555/tcp"]
-	if len(ports) != 1 || ports[0].HostIP != "127.0.0.1" || ports[0].HostPort != "5555" {
+	// Configured and live publication must both be the single loopback ADB port.
+	if !ValidPortBindings(c.HostConfig.PortBindings) || !ValidRuntimePorts(c.NetworkSettings.Ports, c.State.Running) {
 		return false
 	}
 	m := c.Mounts[0]
-	if m.Type != "bind" || m.Source != "/data/android" || m.Destination != "/data" || m.Propagation != "rprivate" || !m.RW {
+	if m.Type != "bind" || m.Source != ContainerBind.Path || m.Destination != ContainerBind.ContainerPath || m.Propagation != "rprivate" || !m.RW {
 		return false
 	}
 	return c.HostConfig.LogConfig.Type == "local" && reflect.DeepEqual(c.HostConfig.LogConfig.Config, map[string]string{"max-size": "8m", "max-file": "2"})
@@ -177,7 +177,7 @@ func Start(ctx context.Context, r Runner) (err error) {
 	}
 	if strings.TrimSpace(string(ids)) == "" {
 		stage = "container_create"
-		argv := []string{"create", "--name", Container, "--pull", "never", "--privileged", "--network", "bridge", "--publish", "127.0.0.1:5555:5555/tcp", "--restart", "no", "--log-driver", "local", "--log-opt", "max-size=8m", "--log-opt", "max-file=2", "--mount", "type=bind,src=/data/android,dst=/data", ImageID}
+		argv := []string{"create", "--name", Container, "--pull", "never", "--privileged", "--network", "bridge", "--publish", ADBHostIP + ":" + ADBHostPort + ":" + ADBContainerPort, "--restart", "no", "--log-driver", "local", "--log-opt", "max-size=8m", "--log-opt", "max-file=2", "--mount", "type=bind,src=" + ContainerBind.Path + ",dst=" + ContainerBind.ContainerPath, ImageID}
 		argv = append(argv, bootArgs...)
 		if _, e = r.Run(ctx, "/usr/bin/docker", argv...); e != nil {
 			return ErrUnconfirmed

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"net/http"
 	"strings"
 )
@@ -71,7 +72,7 @@ func (h *Handler) snapshotRequest(w http.ResponseWriter, r *http.Request, actor 
 			if e != nil {
 				machineError(w, e)
 			} else {
-				writeJSON(w, 202, map[string]any{"machine": v, "replayed": replay})
+				h.writeRestore(w, r, v, replay)
 			}
 		}
 		return true
@@ -134,4 +135,22 @@ func (h *Handler) nodeSnapshotRequest(w http.ResponseWriter, r *http.Request) bo
 		}
 	}
 	return true
+}
+
+// writeRestore answers an admitted snapshot or publication restore (a fork).
+// Android forks carry the fork disclosure: app data, Android identifiers and
+// app credentials are copied; only platform identity is reset. If the
+// disclosure cannot be read the admitted fork is not reported as accepted; the
+// caller retries the same idempotency key and receives the replayed machine.
+func (h *Handler) writeRestore(w http.ResponseWriter, r *http.Request, m machines.Machine, replay bool) {
+	disclosure, e := h.machines.ForkDisclosure(r.Context(), m.TemplateID)
+	if e != nil {
+		machineError(w, e)
+		return
+	}
+	body := map[string]any{"machine": m, "replayed": replay}
+	if disclosure != nil {
+		body["fork_disclosure"] = disclosure
+	}
+	writeJSON(w, 202, body)
 }
