@@ -1,0 +1,454 @@
+package httpapi
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/desktoprelay"
+	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
+)
+
+// authzClass describes who may reach a browser-facing route.
+type authzClass int
+
+const (
+	// authzPublic routes are reachable without a session (login, bootstrap, OIDC).
+	authzPublic authzClass = iota
+	// authzSessionRoute routes need any valid session but no project membership.
+	authzSessionRoute
+	// authzProject routes are scoped to the {project} path segment.
+	authzProject
+	// authzAdmin routes need platform_admin and are not project scoped.
+	authzAdmin
+)
+
+// authzRoute is one entry of the browser-facing authorization matrix.
+//
+// Path placeholders: {project} {machine} {id} {op} {user} {node} {policy}.
+// Body is the JSON body sent on mutations; it is shaped so that an authorized
+// owner would pass request validation, which makes a refusal attributable to
+// authorization rather than to malformed input.
+type authzRoute struct {
+	Method string
+	Path   string
+	Class  authzClass
+	Body   string
+	// Socket is the WebSocket subprotocol for browser upgrade routes.
+	Socket string
+	// Stream marks the server-sent operation event stream.
+	Stream bool
+	// Resource names the fixture sub-resource whose real id fills {id}.
+	Resource string
+	// AdminMember routes require platform_admin AND write membership of
+	// {project}; a project owner who is not a platform admin is refused.
+	AdminMember bool
+	// PreAuthInput documents routes whose structural input validation runs
+	// before authorization; the matrix body cannot satisfy it without a full
+	// host-evidence fixture, so refusals there are input refusals.
+	PreAuthInput string
+	// ProbeMayRefuse documents why the authorized probe may legitimately be
+	// answered 403 (the fixture holds no such record and absence is 403).
+	ProbeMayRefuse string
+	// NoOwnerProbe skips the final authorized probe for routes whose success
+	// would destroy the fixture session (logout, password change).
+	NoOwnerProbe bool
+}
+
+func (r authzRoute) mutation() bool { return r.Method == "POST" || r.Method == "DELETE" }
+func (r authzRoute) name() string   { return r.Method + " " + r.Path }
+
+const (
+	authzKey   = `{"key":"authz-matrix"}`
+	authzEmpty = `{}`
+)
+
+// authzMachine prefixes a project machine sub-route.
+func authzMachine(suffix string) string { return "/v1/projects/{project}/machines/{machine}/" + suffix }
+
+// authzRoutes is the exhaustive list of browser/user routes served by
+// Handler.ServeHTTP. TestAuthzMatrixCoversEveryDispatcherRoute fails when the
+// dispatcher gains a /v1/ literal or path segment that is not represented here.
+var authzRoutes = []authzRoute{
+	// Session establishment and federation (server.go, oidc.go).
+	{Method: "POST", Path: "/v1/login", Class: authzPublic, Body: `{"email":"nobody@example.test","password":"not the password at all"}`},
+	{Method: "POST", Path: "/v1/bootstrap", Class: authzPublic, Body: `{"token":"invalid","email":"nobody@example.test","password":"not the password at all","project":"P"}`},
+	{Method: "GET", Path: "/v1/oidc/config", Class: authzPublic},
+	{Method: "POST", Path: "/v1/oidc/start", Class: authzPublic, Body: authzEmpty},
+	{Method: "GET", Path: "/v1/oidc/callback", Class: authzPublic},
+	// Session-scoped (server.go).
+	{Method: "GET", Path: "/v1/session", Class: authzSessionRoute},
+	{Method: "GET", Path: "/v1/projects", Class: authzSessionRoute},
+	{Method: "POST", Path: "/v1/account/password", Class: authzSessionRoute, Body: `{"current_password":"long matrix password","new_password":"another long matrix password"}`, NoOwnerProbe: true},
+	{Method: "POST", Path: "/v1/logout", Class: authzSessionRoute, Body: authzEmpty, NoOwnerProbe: true},
+	// Operations (server.go, operation_events.go).
+	{Method: "GET", Path: "/v1/projects/{project}/operations/{op}", Class: authzProject},
+	{Method: "GET", Path: "/v1/projects/{project}/operations/{op}/events", Class: authzProject, Stream: true},
+	// Platform administration (provisioning.go).
+	{Method: "GET", Path: "/v1/admin/users", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/admin/users", Class: authzAdmin, Body: `{"key":"11111111111111111111111111111111","spec":{"email":"matrix-created@example.test"},"password":"long matrix created password"}`},
+	{Method: "GET", Path: "/v1/admin/projects", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/admin/projects", Class: authzAdmin, Body: `{"key":"22222222222222222222222222222222","spec":{"name":"Matrix","owner_id":"{user}"}}`},
+	{Method: "GET", Path: "/v1/admin/projects/{project}/members", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}", Class: authzAdmin, Body: `{"key":"33333333333333333333333333333333","spec":{"role":"viewer"}}`},
+	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}/remove", Class: authzAdmin, Body: `{"key":"44444444444444444444444444444444","spec":{}}`},
+	// Platform administration (checkpoint_transition.go, publications.go, machines.go, artifact_policies.go, nodes.go).
+	{Method: "POST", Path: "/v1/checkpoint-transition-policies", Class: authzAdmin, PreAuthInput: "policy must satisfy hostruntime.CheckpointTransitionPolicy.Valid", Body: `{"key":"authz-matrix","pool":"lab","policy":{}}`},
+	{Method: "POST", Path: "/v1/checkpoint-transition-policies/{policy}/revoke", Class: authzAdmin, Body: authzEmpty},
+	{Method: "POST", Path: "/v1/publication-quotas/{project}", Class: authzAdmin, Body: `{"remote_mib":1,"pending_limit":1}`},
+	{Method: "POST", Path: "/v1/node-capacities/{node}", Class: authzAdmin, Body: `{"vcpus":8,"memory_mib":4096,"disk_mib":8192}`},
+	{Method: "POST", Path: "/v1/project-quotas/{project}", Class: authzAdmin, Body: `{"pool":"lab","machines":4,"vcpus":10,"memory_mib":10000,"disk_mib":10000}`},
+	{Method: "POST", Path: "/v1/machine-templates", Class: authzAdmin, Body: `{"key":"authz-matrix-template","spec":{"name":"matrix","pool":"lab","artifact_policy_id":"{policy}","vcpus":1,"memory_mib":256,"overhead_mib":512,"disk_mib":256,"snapshot_mib":512}}`},
+	{Method: "GET", Path: "/v1/node-artifact-policies", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/node-artifact-policies", Class: authzAdmin, Body: `{"pool":"lab","key":"55555555555555555555555555555555","artifacts":{"architecture":"amd64","helper":"` + hex64a + `","firecracker":"` + hex64a + `","jailer":"` + hex64a + `","kernel":"` + hex64a + `","rootfs":"` + hex64a + `","data_disk":"` + hex64a + `"}}`},
+	{Method: "POST", Path: "/v1/node-artifact-policies/{policy}/revoke", Class: authzAdmin, Body: authzEmpty},
+	{Method: "POST", Path: "/v1/node-enrollments", Class: authzAdmin, Body: `{"pool":"lab","key":"authz-matrix-enrollment","ttl_seconds":600}`},
+	{Method: "GET", Path: "/v1/nodes", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/nodes/{node}/certificate-recovery", Class: authzAdmin, Body: `{"key":"66666666666666666666666666666666","prior_fingerprint":"{fingerprint}","csr_sha256":"` + hex64a + `","ttl_seconds":300}`},
+	// Probed after certificate recovery: revocation retires the fixture node.
+	{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty},
+	// Machine admission (machines.go).
+	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
+	{Method: "GET", Path: "/v1/projects/{project}/machines", Class: authzProject},
+	{Method: "POST", Path: "/v1/projects/{project}/machines", Class: authzProject, Body: `{"key":"authz-matrix","template_id":"{template}"}`},
+	{Method: "POST", Path: authzMachine("start"), Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("stop"), Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("delete"), Class: authzProject, Body: authzKey},
+	// Checkpoint transition evidence and recovery (checkpoint_transition*.go).
+	{Method: "POST", Path: authzMachine("checkpoint-transition-prepare"), Class: authzProject, AdminMember: true, PreAuthInput: "evidence must satisfy hostruntime.CheckpointTransitionEvidence.Valid", Body: `{"key":"authz-matrix","policy_id":"` + hex32a + `","artifact_policy_id":"` + hex32a + `","evidence":{}}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-resume"), Class: authzProject, Body: `{"key":"authz-matrix","preparation_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-cleanup"), Class: authzProject, AdminMember: true, Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared ownership and authority digest must validate", Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-terminal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","kind":"dead_exit"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-repair"), Class: authzProject, AdminMember: true, Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-no-delivery"), Class: authzProject, AdminMember: true, Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-predecessor-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-collect", Class: authzProject, AdminMember: true, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-ownership-observation", Class: authzProject, AdminMember: true, Body: authzEmpty},
+	// Checkpoint lifecycle (checkpoints.go, checkpoint_*.go).
+	{Method: "POST", Path: authzMachine("suspend"), Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("resume"), Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-delete"), Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-abort"), Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: authzMachine("checkpoint-cold-recover"), Class: authzProject, ProbeMayRefuse: "an absent cold recovery answers 403 by design"},
+	{Method: "POST", Path: authzMachine("checkpoint-cold-recover"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_process_loss":true}`},
+	{Method: "POST", Path: authzMachine("checkpoint-cold-dispose"), Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-uncertain"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_target_data_loss":true}`},
+	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-contained"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_termination":true,"acknowledge_target_data_loss":true}`},
+	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`},
+	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true},
+	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared/launched ownership must validate", Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recovery-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","recovery_command_sha256":"` + hex64a + `","prior_execution_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","cleanup_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-disposal-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`},
+	{Method: "GET", Path: "/v1/projects/{project}/checkpoints/{id}", Class: authzProject},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/collect", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/cancel", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/discovery-refresh", Class: authzProject, Body: `{"discovery_sha256":"` + hex64a + `"}`},
+	// Snapshots, publications and recovery (snapshots.go, publications.go, snapshot_recovery.go).
+	{Method: "POST", Path: authzMachine("snapshots"), Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: "/v1/projects/{project}/snapshots", Class: authzProject},
+	{Method: "GET", Path: "/v1/projects/{project}/snapshots/{id}", Class: authzProject},
+	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/delete", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/restore", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/publications", Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: "/v1/projects/{project}/publications", Class: authzProject},
+	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}", Class: authzProject},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/restore", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/cancel", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: authzMachine("publication-restore-abort"), Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: "/v1/projects/{project}/snapshot-recovery", Class: authzProject},
+	// Idle policy, activity, wake and keepalive (idle.go).
+	{Method: "GET", Path: authzMachine("idle-policy"), Class: authzProject},
+	{Method: "POST", Path: authzMachine("idle-policy"), Class: authzProject, Body: `{"version":1,"idle_seconds":600,"max_runtime_seconds":0}`},
+	{Method: "POST", Path: authzMachine("activity"), Class: authzProject, Body: `{"reporter":"authz-matrix","generation":1,"sequence":1}`},
+	{Method: "POST", Path: authzMachine("wake"), Class: authzProject, Body: authzEmpty},
+	{Method: "POST", Path: authzMachine("keepalive-leases"), Class: authzProject, Body: `{"key":"authz-matrix","ttl_seconds":60}`},
+	{Method: "POST", Path: authzMachine("keepalive-leases/{id}/renew"), Class: authzProject, Body: `{"ttl_seconds":60}`, Resource: "lease"},
+	{Method: "POST", Path: authzMachine("keepalive-leases/{id}/release"), Class: authzProject, Body: authzEmpty, Resource: "lease"},
+	// Bounded guest operations (guest_exec.go, guest_file.go, android.go).
+	{Method: "POST", Path: authzMachine("exec"), Class: authzProject, Body: `{"key":"authz-matrix","argv":["/bin/true"],"env":[],"cwd":"/","timeout_ms":1000,"max_output_bytes":1024}`},
+	{Method: "GET", Path: authzMachine("exec/{id}"), Class: authzProject, Resource: "exec"},
+	{Method: "POST", Path: authzMachine("files"), Class: authzProject, Body: `{"key":"authz-matrix","action":"get","name":"matrix.txt","size":0,"timeout_ms":1000}`},
+	{Method: "GET", Path: authzMachine("files/{id}"), Class: authzProject, Resource: "file"},
+	{Method: "POST", Path: authzMachine("android/actions"), Class: authzProject, Body: `{"key":"authz-matrix","action":"describe"}`},
+	{Method: "GET", Path: authzMachine("android/actions/{id}"), Class: authzProject},
+	// Private preview (preview.go).
+	{Method: "POST", Path: authzMachine("previews"), Class: authzProject, Body: `{"key":"authz-matrix","port":8080}`},
+	{Method: "GET", Path: authzMachine("previews/{id}"), Class: authzProject, Resource: "preview"},
+	{Method: "POST", Path: authzMachine("previews/{id}/revoke"), Class: authzProject, Body: authzEmpty, Resource: "preview"},
+	{Method: "POST", Path: authzMachine("previews/{id}/bootstrap-tickets"), Class: authzProject, Body: authzEmpty, Resource: "preview"},
+	// Streamed file transfer (file_stream.go).
+	{Method: "POST", Path: authzMachine("file-transfers"), Class: authzProject, Body: `{"key":"authz-matrix","action":"get","name":"matrix.bin","size":0,"max_bytes":1024}`},
+	{Method: "GET", Path: authzMachine("file-transfers/{id}"), Class: authzProject, Resource: "transfer"},
+	{Method: "POST", Path: authzMachine("file-transfers/{id}/tickets"), Class: authzProject, Body: authzEmpty, Resource: "transfer"},
+	{Method: "POST", Path: authzMachine("file-transfers/{id}/prepare"), Class: authzProject, Body: authzEmpty, Resource: "transfer"},
+	{Method: "POST", Path: authzMachine("file-transfers/{id}/commit"), Class: authzProject, Body: authzEmpty, Resource: "transfer"},
+	{Method: "POST", Path: authzMachine("file-transfers/{id}/release"), Class: authzProject, Body: authzEmpty, Resource: "transfer"},
+	{Method: "GET", Path: authzMachine("file-transfers/{id}/stream"), Class: authzProject, Socket: filestreamrelay.BrowserProtocol, Resource: "transfer"},
+	// Desktop relay (desktop.go).
+	{Method: "POST", Path: authzMachine("desktops"), Class: authzProject, Body: `{"key":"authz-matrix","mode":"control"}`},
+	{Method: "GET", Path: authzMachine("desktops/{id}"), Class: authzProject, Resource: "desktop"},
+	{Method: "DELETE", Path: authzMachine("desktops/{id}"), Class: authzProject, Body: authzEmpty, Resource: "desktop"},
+	{Method: "POST", Path: authzMachine("desktops/{id}/tickets"), Class: authzProject, Body: authzEmpty, Resource: "desktop"},
+	{Method: "GET", Path: authzMachine("desktops/{id}/attach"), Class: authzProject, Socket: desktoprelay.BrowserProtocol, Resource: "desktop"},
+	// Terminal relay (terminal.go).
+	{Method: "POST", Path: authzMachine("terminals"), Class: authzProject, Body: `{"key":"authz-matrix","open_spec":{"rows":24,"cols":80,"idle_timeout_ms":60000,"max_lifetime_ms":3600000}}`},
+	{Method: "GET", Path: authzMachine("terminals/{id}"), Class: authzProject, Resource: "terminal"},
+	{Method: "POST", Path: authzMachine("terminals/{id}/tickets"), Class: authzProject, Body: `{"mode":"control"}`, Resource: "terminal"},
+	{Method: "GET", Path: authzMachine("terminals/{id}/attach"), Class: authzProject, Socket: terminalProtocol, Resource: "terminal"},
+}
+
+const (
+	hex32a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	hex64a = hex32a + hex32a
+)
+
+// authzNodeRedeemPaths are node routes authenticated by one-shot tokens rather
+// than by a client certificate.
+var authzNodeRedeemPaths = map[string]bool{"/v1/node-enrollments/redeem": true, "/v1/node-certificate-recoveries/redeem": true}
+
+// authzNodeSockets maps node WebSocket routes to their subprotocols.
+var authzNodeSockets = map[string]string{
+	"/v1/nodes/preview-relay":     previewrelay.ControlProtocol,
+	"/v1/nodes/preview-data":      previewrelay.DataProtocol,
+	"/v1/nodes/file-stream-relay": filestreamrelay.ControlProtocol,
+	"/v1/nodes/file-stream-data":  filestreamrelay.DataProtocol,
+	"/v1/nodes/desktop-relay":     desktoprelay.ControlProtocol,
+	"/v1/nodes/desktop-data":      desktoprelay.DataProtocol,
+	"/v1/nodes/terminal-relay":    "agents-cloud-node-terminal-v1",
+}
+
+// authzNonRouteTokens are lowercase literals compared against identifiers in
+// the dispatcher sources that are not path segments. Each must be justified.
+var authzNonRouteTokens = map[string]string{
+	"code":  "OIDC callback query parameter (oidc.go), not a path segment",
+	"error": "OIDC callback query parameter (oidc.go), not a path segment",
+	"iss":   "OIDC callback query parameter (oidc.go), not a path segment",
+	"state": "OIDC callback query parameter (oidc.go), not a path segment",
+	"write": "file stream relay attachment action (file_stream.go), not a path segment",
+}
+
+type authzSources struct {
+	paths    []string // every string literal beginning with /v1/
+	segments []string // literals compared with identifiers/indexes or switch cases
+	suffixes []string // strings.HasSuffix literals beginning with /
+}
+
+var authzToken = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// dispatcherSources parses the non-test Go sources of this package and
+// extracts every literal that can participate in path routing.
+func dispatcherSources(t *testing.T) authzSources {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, segments, suffixes := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	fset := token.NewFileSet()
+	literal := func(e ast.Expr) (string, bool) {
+		b, ok := e.(*ast.BasicLit)
+		if !ok || b.Kind != token.STRING {
+			return "", false
+		}
+		v, err := strconv.Unquote(b.Value)
+		return v, err == nil
+	}
+	operand := func(e ast.Expr) bool {
+		switch e.(type) {
+		case *ast.Ident, *ast.IndexExpr:
+			return true
+		}
+		return false
+	}
+	parsed := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed++
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.BasicLit:
+				if v, ok := literal(x); ok && strings.HasPrefix(v, "/v1/") {
+					paths[v] = true
+				}
+			case *ast.BinaryExpr:
+				if x.Op != token.EQL && x.Op != token.NEQ {
+					break
+				}
+				for _, pair := range [][2]ast.Expr{{x.X, x.Y}, {x.Y, x.X}} {
+					if v, ok := literal(pair[1]); ok && operand(pair[0]) && authzToken.MatchString(v) {
+						segments[v] = true
+					}
+				}
+			case *ast.SwitchStmt:
+				if x.Tag == nil || !operand(x.Tag) {
+					break
+				}
+				for _, stmt := range x.Body.List {
+					for _, e := range stmt.(*ast.CaseClause).List {
+						if v, ok := literal(e); ok && authzToken.MatchString(v) {
+							segments[v] = true
+						}
+					}
+				}
+			case *ast.CallExpr:
+				sel, ok := x.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "HasSuffix" || len(x.Args) != 2 {
+					break
+				}
+				if v, ok := literal(x.Args[1]); ok && strings.HasPrefix(v, "/") {
+					suffixes[v] = true
+				}
+			}
+			return true
+		})
+	}
+	if parsed < 20 {
+		t.Fatalf("parsed only %d dispatcher sources", parsed)
+	}
+	keys := func(m map[string]bool) []string {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	return authzSources{keys(paths), keys(segments), keys(suffixes)}
+}
+
+// authzIsNodePath reports whether an exact /v1/ literal is a node (mTLS or
+// redeem-token) route rather than a browser route.
+func authzIsNodePath(p string) bool {
+	return authzNodeRedeemPaths[p] || (strings.HasPrefix(p, "/v1/nodes/") && len(p) > len("/v1/nodes/") && !strings.HasSuffix(p, "/") && !strings.HasSuffix(p, "-"))
+}
+
+// authzNodePaths returns every exact node route literal found in the sources.
+func authzNodePaths(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, p := range dispatcherSources(t).paths {
+		if authzIsNodePath(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestAuthzMatrixCoversEveryDispatcherRoute(t *testing.T) {
+	src := dispatcherSources(t)
+	nodePaths := authzNodePaths(t)
+	templateSegments := map[string]bool{}
+	seen := map[string]bool{}
+	for _, r := range authzRoutes {
+		if seen[r.name()] {
+			t.Fatalf("duplicate matrix route %s", r.name())
+		}
+		seen[r.name()] = true
+		if !strings.HasPrefix(r.Path, "/v1/") {
+			t.Fatalf("matrix route outside /v1/: %s", r.name())
+		}
+		if r.mutation() != (r.Body != "") {
+			t.Fatalf("matrix route body/method mismatch: %s", r.name())
+		}
+		for _, s := range strings.Split(r.Path, "/") {
+			templateSegments[s] = true
+		}
+	}
+	for _, p := range nodePaths {
+		for _, s := range strings.Split(p, "/") {
+			templateSegments[s] = true
+		}
+	}
+	for _, p := range src.paths {
+		if authzIsNodePath(p) {
+			continue
+		}
+		covered := false
+		for _, r := range authzRoutes {
+			if r.Path == p || strings.HasPrefix(r.Path, p) {
+				covered = true
+				break
+			}
+		}
+		for _, n := range nodePaths {
+			if strings.HasPrefix(n, p) && strings.HasSuffix(p, "-") {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Errorf("dispatcher literal %q is not covered by authzRoutes; add the route to the authorization matrix", p)
+		}
+	}
+	for _, s := range src.suffixes {
+		covered := false
+		for _, r := range authzRoutes {
+			if strings.HasSuffix(r.Path, s) {
+				covered = true
+			}
+		}
+		for _, p := range nodePaths {
+			if strings.HasSuffix(p, s) {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Errorf("dispatcher suffix %q is not covered by authzRoutes", s)
+		}
+	}
+	for _, s := range src.segments {
+		if templateSegments[s] {
+			continue
+		}
+		if _, ok := authzNonRouteTokens[s]; ok {
+			continue
+		}
+		t.Errorf("dispatcher segment %q is not a segment of any authzRoutes path; add the route to the authorization matrix or justify it in authzNonRouteTokens", s)
+	}
+	// Stale allowlist entries hide future routes; keep the list exact.
+	used := map[string]bool{}
+	for _, s := range src.segments {
+		used[s] = true
+	}
+	for s := range authzNonRouteTokens {
+		if !used[s] {
+			t.Errorf("authzNonRouteTokens entry %q no longer appears in dispatcher sources", s)
+		}
+		if templateSegments[s] {
+			t.Errorf("authzNonRouteTokens entry %q is also a route segment", s)
+		}
+	}
+	for path, protocol := range authzNodeSockets {
+		if !authzIsNodePath(path) || protocol == "" {
+			t.Errorf("invalid node socket %s", path)
+		}
+	}
+	if len(authzRoutes) < 100 || len(nodePaths) < 100 {
+		t.Fatalf("matrix unexpectedly small: %d browser routes, %d node routes", len(authzRoutes), len(nodePaths))
+	}
+	t.Logf("matrix: %d browser routes, %d node routes, %d dispatcher path literals, %d segment literals", len(authzRoutes), len(nodePaths), len(src.paths), len(src.segments))
+}

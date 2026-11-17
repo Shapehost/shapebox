@@ -1,0 +1,203 @@
+# Threat model (draft)
+
+> **Status: DRAFT — requires human security review.** This document was written
+> to advance tracker task M7-03. It does not close M7-03, does not certify the
+> platform for mutually untrusted tenants, and must not be cited as a completed
+> security review. Every "mitigated" statement below is a claim about code and
+> tests at the time of writing, not an independent assurance result.
+
+Scope: the control plane (`cmd/control-plane`, `internal/httpapi`, `internal/auth`,
+`internal/machines`, `internal/enrollment`), the node agent and root helper
+(`cmd/node-agent`, `internal/localhelper`, `internal/hostruntime`), the guest agent
+(`cmd/guest-agent`, `internal/guestprotocol`), relays/gateways (`internal/*relay`,
+`internal/previewgateway`) and the snapshot object store (`internal/snapshotstore`,
+`internal/snapshotpublication`). Plan context: implementation plan §§7, 12, 13, 14
+and Milestone 7.
+
+## 1. Assets
+
+| Asset | Where it lives | Why it matters |
+|---|---|---|
+| Tenant guest state (disks, RAM checkpoints, snapshots, publications) | Node data directories, object store | Confidentiality/integrity of tenant data; RAM checkpoints hold application secrets (plan §14) |
+| Browser sessions and CSRF secrets | `auth_sessions` (hashed), browser cookie `__Host-agents-cloud` | Full project authority of a user |
+| Project membership and platform-admin flag | `project_memberships`, `auth_users.platform_admin` | Every authorization decision |
+| Node identities (mTLS client certs) and node CA key | `node_certificates`, control-plane CA key file | Node impersonation, issuance of new node identities |
+| Execution-grant signing key (Ed25519) | Control-plane `ExecutionSigningKeyFile`; public key in helper `RuntimeTrust` | Authorizes root-helper actions (start/stop/delete/exec/file/PTY/desktop/preview/checkpoint) |
+| Short-lived access tickets (terminal, desktop, file stream, preview bootstrap) | Database (hashed), browser memory | Stream attachment to a guest |
+| Object-store credentials | Protected operator config / systemd credentials on the node worker | Read/write of all published snapshots |
+| Host integrity (root helper, jailer, Firecracker, nftables) | Each node | A host compromise breaks every tenant on that host (plan §14 trust statement) |
+| Availability of control plane, nodes, login | All | Denial of service against all tenants |
+
+## 2. Actors
+
+| Actor | Capabilities assumed | Trust |
+|---|---|---|
+| Anonymous Internet client | Reaches the control-plane HTTPS listener and the preview domain | Untrusted |
+| Malicious browser origin | Causes a victim's browser to send cross-site requests/WebSockets with the victim's cookies | Untrusted |
+| Authenticated user of another project | Valid session; owner of its own project | Untrusted with respect to other projects |
+| Viewer | Read role in the project | Read-only; must not mutate |
+| Operator | Write role (`operator`) in the project | Trusted for lifecycle within the project only |
+| Project owner/admin | Write role in the project | Trusted within the project; not a platform admin |
+| Platform admin | `platform_admin` user | Trusted for cluster administration; **does not bypass project membership** (`internal/auth/README.md`, `internal/machines/store.go` `member`) |
+| Compromised node | Valid mTLS client identity for one node, root on that host | Trusted only for its own assignments; must not affect other nodes' work or the browser plane |
+| Hostile guest root | Root inside a microVM, arbitrary kernel/userland, can craft vsock and network traffic | Untrusted; must be contained to its VM and its allowed egress |
+| Object-store attacker | Read/write access to the bucket or the path to it, without control-plane keys | Untrusted |
+| Host operator / cluster administrator | Root on hosts, access to keys and storage | Trusted (plan §14: not confidential computing) |
+
+## 3. Trust boundaries and data flows
+
+```text
+Browser ──HTTPS(cookie+CSRF+exact Origin)──▶ Control plane (httpapi) ──SQL──▶ PostgreSQL
+   │                                             ▲  │
+   │ WebSocket attach (Origin+cookie+ticket)      │  └─ signs execution grants (Ed25519)
+   │                                             │
+   └─▶ Preview domain (separate registrable domain, previewgateway, preview cookie)
+                                                 │
+Node agent ──mTLS client cert (node CA)──────────┘   (commands, observations, relays)
+   │
+   └─Unix socket (SO_PEERCRED uid) + signed grant─▶ Root helper ──▶ jailer ──▶ Firecracker
+                                                                          │
+                                       host ◀──vsock (guest untrusted)───▶ Guest agent
+                                       host ◀──TAP/netns + nftables─────▶ Guest network
+Node worker ──TLS + credentials──▶ Object store (immutable objects, manifest last)
+```
+
+| ID | Boundary | Authenticator | Primary code |
+|---|---|---|---|
+| B1 | Browser → control plane HTTP API | Session cookie, CSRF (HMAC of session secret), exact Origin, `Sec-Fetch-Site`, JSON content type | `internal/httpapi/server.go` (`ServeHTTP`), `internal/auth/auth.go` |
+| B2 | Browser → control plane WebSocket/SSE | Exact Origin + cookie + per-resource authorization + one-shot ticket | `internal/httpapi/{terminal,desktop,file_stream,operation_events}.go` |
+| B3 | Control plane ↔ node | mTLS client certificate verified against node CA and current DB identity | `internal/httpapi/nodes.go` (`machineRequest`), `internal/enrollment`, `internal/nodepki` |
+| B4 | Node agent → root helper | Unix socket peer UID (`SO_PEERCRED`), root-owned socket path, signed execution grant bound to command hash/node/generation/operation, ≤ 90 s | `internal/localhelper/peer_linux.go`, `internal/executiongrant/grant.go`, `internal/localhelper/runtime.go` (`RuntimeTrust`) |
+| B5 | Root helper → jailer/Firecracker | Per-VM UID/GID, chroot, seccomp, cgroups v2, network namespace | `internal/hostruntime` (`cgroup*.go`, `network_*`), `internal/vmm/firecracker` |
+| B6 | Host ↔ guest (vsock) | None from the guest: guest is untrusted; host CID 2 only; bounded framing | `internal/guestprotocol/README.md`, `internal/hostruntime` |
+| B7 | Guest → network | nftables table per VM (ingress guard, egress allowlist, anti-spoof, IPv6 drop) | `internal/hostruntime/network_policy.go`, `network_linux.go`, `network_pool_linux.go` |
+| B8 | Browser → preview domain | Separate registrable domain, deterministic route host, one-shot bootstrap ticket, `__Host-` preview cookie, per-request grant | `internal/previeworigin/policy.go`, `internal/previewgateway/gateway.go` |
+| B9 | Node worker → object store | Credentials outside helper/DB; immutable put-if-absent with SHA-256; manifest last and read back | `internal/snapshotstore/s3.go`, `internal/snapshotpublication`, `docs/bounded-snapshot-publication-plan.md` |
+
+## 4. Threats per boundary (STRIDE) and existing mitigations
+
+Legend: **M** mitigated in code with a test reference; **P** partially mitigated or
+tested only in a narrow form; **U** unmitigated or untested (also listed in §5).
+
+### B1 Browser → HTTP API
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | Forged or stolen session token | M | 256-bit tokens, only hashes stored, 12 h absolute expiry, revocation, disabled users fail (`internal/auth/README.md`). Matrix: no cookie and a forged token on all 111 non-public routes → 401 (the three browser attach sockets answer 403 `*_denied` for a forged token) |
+| S | Node certificate used as browser identity | M | Browser routes require the cookie; matrix sends a verified node client cert with exact Origin to every browser route → 401 |
+| T | CSRF / login CSRF | M | Mutations require exact `Origin`, reject `Sec-Fetch-Site: cross-site`, require `application/json`, then `X-CSRF-Token` = HMAC(session) (`server.go` mutation gate and CSRF compare). Matrix: missing/wrong/foreign/raw-token CSRF, missing Origin, 5 hostile Origins, cross-site metadata and `text/plain` on every mutation (including `/v1/login`, `/v1/bootstrap`) |
+| T | Cross-project mutation (IDOR) | M | Store methods recheck membership in SQL (`internal/machines/store.go` `member`, `admin`). Matrix: foreign owner and non-member platform admin refused on all 87 project routes; DB digest unchanged across all refusal phases |
+| T | Viewer mutation | M | `member(..., write=true)` requires owner/admin/operator. Matrix: viewer refused with 403 on 61 of 64 project mutations; the other 3 refuse at structural input validation before authorization, byte-identically to the owner (see §5 item 12) |
+| T | Platform admin bypassing membership | M | Matrix: admin with no membership in project A refused on every project route; 20 recovery/transition routes additionally require admin **and** write membership and refuse a non-admin owner |
+| I | Existence oracle across projects | M | Matrix compares (real project/ids) vs (random ids) and (own project + foreign machine id) vs (own project + random id); answers are byte-identical for every route and both actors |
+| I | Error leakage | P | Generic error codes; however some store paths map a missing row to `503 temporarily_unavailable` (consistent, but see finding F1) |
+| D | Login/password/redeem throttling | U | One process-global token bucket (`admitLogin`, burst 10, 1/s) shared by `/v1/login`, `/v1/bootstrap`, `/v1/account/password` and node redeem: an anonymous client can starve all logins and node enrollment. Argon2 concurrency cap of 2 fails busy |
+| D | Body/stream exhaustion | P | Bodies capped (16 KiB `decode`, 1 MiB transition decode), 15 s request deadline, SSE 32 global / 2 per session, relay slot channels. No per-IP or per-user request rate limit; no load test |
+| E | New route added without authorization | M | `TestAuthzMatrixCoversEveryDispatcherRoute` parses the dispatcher sources and fails on any `/v1/` literal, compared path segment or `HasSuffix` literal not represented in the matrix |
+
+### B2 Browser WebSocket / SSE
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | Cross-site WebSocket hijacking | M | Attach requires exact Origin, rejects cross-site fetch metadata, then cookie + resource authorization before upgrade, then a one-shot ticket (`terminal.go`, `desktop.go`, `file_stream.go`). Matrix covers missing/hostile Origin and cross-site for all three attach routes |
+| T | Viewer obtaining control | P | Desktop mode enforced at the store (`internal/machines/desktop.go` `member(..., mode == control)`); terminal tickets require `mode == control`. A viewer may intentionally create **view** desktops; not exercised in the matrix |
+| I | Ticket leakage via URL/logs | M | Tickets are sent in the first WebSocket frame, not the URL; query strings rejected globally |
+| E | Stream survives permission loss | P | File-stream attachments reauthorize every 5 s (`file_stream.go` `fileStreamAttached`); desktop/terminal/preview revalidation was not reviewed in this slice; `internal/auth/README.md` states operation-event reads are statement-time snapshots without long-lived stream revocation |
+
+### B3 Control plane ↔ node (mTLS)
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | Browser credentials accepted on node routes | M | `machineRequest` rejects any `Origin` or `Cookie` header before identity checks; node sockets reject cookies/Origin and require verified chains. Matrix: 136 node route literals × 5 credential mixes |
+| S | Stolen node certificate | P | One-hour certs, ≤ 24 h validity span, DER fingerprint + serial matched to DB, revocation immediate, five-minute rotation overlap (`internal/enrollment/README.md`). No hardware binding |
+| T | Compromised node acting on another node's work | P | Store methods bind leaf certificate → node ID and operation assignment. **Not exercised by this matrix**; covered only per feature in existing integration tests |
+| R | Repudiation of node actions | P | Immutable receipts for rotation, operations journal; no tamper-evident audit log |
+| D | Node flood | U | No per-node rate limit beyond slot channels on relays |
+| E | Enrollment token replay | M | Single-use hashed tickets, CSR binding, database-time expiry (`internal/enrollment`) |
+
+### B4 Node agent → root helper
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | Unprivileged local process talks to the helper | M | Root-owned socket path, `SO_PEERCRED` exact UID check including root callers (`internal/localhelper/peer_linux.go`, `docs/local-helper-boundary.md`) |
+| T | Compromised node agent requests unauthorized root actions | M | Each mutating helper call needs an Ed25519 grant bound to scope, command SHA-256, node, node generation and operation, ≤ 90 s (`internal/executiongrant/grant.go`), verified against `RuntimeTrust.PublicKey`; root journals enforce one-shot execution |
+| T | Path traversal / symlink into host resources | P | Root-owned, symlink-free ancestors for config; descriptor-relative snapshot access (`docs/bounded-snapshot-publication-plan.md`). No dedicated adversarial path fuzzing suite |
+| E | Signer key compromise or rotation | U | Helper trusts exactly one public key; there is no key-ID list, overlap window or revocation path. Rotation is untested and requires coordinated reconfiguration of every helper |
+
+### B5 Helper → jailer/Firecracker
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| E | VMM escape amplified by host privileges | P | Jailer, per-VM UID/GID, seccomp mode 2, cgroup limits and netns are recorded as runtime evidence (`hostruntime.Evidence`). Verification runs in lab qualification, not continuously in production |
+| D | Guest exhausts host CPU/memory/disk/pids | P | cgroup `memory.max`, `cpu.max`, `pids.max`; node memory policy (`docs/node-memory-policy.md`). Disk/IO bandwidth and inode exhaustion untested under adversarial load |
+
+### B6 Host ↔ guest vsock (guest untrusted)
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | Guest claims identity/authority | M | Guest identity claims are never authoritative; host/gateway owns authorization (`internal/guestprotocol/README.md`) |
+| T/D | Malformed or oversized guest responses | P | Length-prefixed frames ≤ 64 KiB, unknown fields rejected, bounded output (16 KiB exec), connection limits. Host-side parsers are not fuzzed |
+| I | Guest reads other tenants via vsock | M (design) | Host CID 2 only; per-VM vsock device. Not adversarially tested |
+
+### B7 Guest network
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | IPv4/MAC spoofing | P | `ingress_guard` drops non-allocated source IP/MAC; lab smoke counts `ip_spoof_drops`/`mac_spoof_drops` (`internal/hostruntime/network_linux.go`) |
+| I | Access to host, metadata, RFC1918, other VMs | P | `denied4` set, `input_guard` host drop, egress allowlist (DNS to 1.1.1.1, TCP 80/443). Lab smoke checks private/metadata/gateway/port denial |
+| I/E | **Hostile-guest IPv6** | P/U | All IPv6 from the TAP is dropped at prerouting (`network_policy.go`) and `disable_ipv6` is set host-side; the lab smoke only proves one guest `ping6` to a documentation address increments `ipv6_drops`. Router advertisements, NDP/MLD, link-local to host services, ICMPv6 to the host and IPv6 egress via the pool profile are not adversarially tested |
+| D | Egress abuse, connection floods, bandwidth | U | No bandwidth or connection-count limits are enforced (plan §7 requires them) |
+
+### B8 Preview domain
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| S | Preview content reads dashboard cookies | M (design) | Separate registrable domain; preview cookie is `__Host-`; dashboard CSP `form-action` only extended to `*.preview` base when enabled |
+| T | Route confusion / host injection | M | Route host = SHA-256(project, machine, key) label; user-supplied hostnames rejected (`previeworigin.RouteHost`, `docs/private-preview-implementation.md`) |
+| I | Public DNS / wildcard certificate exposure | U | Public DNS and certificate deployment are explicitly unqualified (`docs/private-preview-implementation.md` step 5); subdomain takeover and wildcard certificate scope are not reviewed |
+
+### B9 Object store
+
+| STRIDE | Threat | Status | Mitigation / evidence |
+|---|---|---|---|
+| T | Object substitution/corruption | P | Content SHA-256 per object (`ChecksumSHA256`), put-if-absent, manifest last with read-back (`snapshotstore/s3.go`, `snapshotpublication/engine.go` `Verify`/`verifyObject`). An attacker with bucket write access and knowledge of the format is not modelled beyond digest checks; off-host acceptance is still open |
+| I | Bucket reader obtains tenant data | U | No client-side encryption of published snapshots is implemented (plan §14 requires snapshot encryption at rest or an explicit trust statement) |
+| T | Cross-project object reuse | P | Keys derive from project scope; cross-project dedup avoided. Not adversarially tested |
+| D | Deletion/rollback by bucket writer | U | Detection only at restore time; no versioning/object-lock requirement documented |
+
+## 5. Unmitigated or untested threats (explicit list)
+
+1. **Hostile-guest IPv6** beyond a single `ping6` probe: RA/NDP/MLD, link-local to host services, ICMPv6 to host, IPv6 on the pool network profile, and future dual-stack images. No production-host hostile-guest suite exists.
+2. **Hostile-guest IPv4 completeness**: ARP poisoning of the gateway, fragmented/malformed packets, DNS tunnelling via the allowed resolver, and TCP 80/443 egress to arbitrary Internet hosts (data exfiltration and abuse) are accepted or untested.
+3. **Resource exhaustion**: no per-IP/per-user API rate limit; global login bucket enables a lockout DoS; no guest bandwidth/connection limits; disk/IO/inode exhaustion untested; SSE and relay slots are global pools that a single tenant can occupy.
+4. **Execution-signer key rotation and compromise**: single trusted public key per helper, no overlap or revocation; rotation procedure absent and untested. Node CA key rotation likewise undocumented.
+5. **Preview public DNS**: wildcard DNS, certificate issuance, subdomain takeover and preview-domain cookie scoping are unqualified.
+6. **Snapshot confidentiality at rest**: no encryption of published snapshot objects; RAM checkpoints are as sensitive as disks.
+7. **Compromised node lateral movement**: cross-node authorization of node routes (node A completing node B's operation) is not enumerated by a matrix test analogous to this one.
+8. **Stream revocation latency**: SSE reads are statement-time snapshots; terminal/desktop/file/preview revalidation intervals bound but do not eliminate post-revocation access.
+9. **Replay of signed grants inside their 90 s lifetime** relies on helper journals; no adversarial replay test across helper restarts is part of this slice.
+10. **Host-side parser fuzzing** for vsock frames, relay frames and helper JSON is absent.
+11. **Audit**: no tamper-evident audit log for permission changes, exec/session creation or snapshot access (plan §14).
+12. **Routes validated before authorization**: `checkpoint-transition-prepare`, `checkpoint-transition-ambiguous`, `checkpoint-ordinary-resume-recover` and `POST /v1/checkpoint-transition-policies` reject the matrix body at structural validation, so their role checks are exercised only by the refusal of a non-admin owner and by existing feature tests, not by a fully valid body from a viewer/foreign actor.
+13. **Matrix guard limits**: the guard catches new path literals and segments; a new method on an existing path, or a route assembled from existing segments in a new combination, is not detected automatically.
+
+## 6. Findings from the authorization matrix (this change)
+
+`internal/httpapi/authz_matrix_test.go` (guard, native) and
+`internal/httpapi/authz_matrix_integration_test.go` (real PostgreSQL) cover 116
+browser routes (5 public, 4 session, 87 project, 20 platform-admin) and 136 node
+route literals; one run issues about 3,000 requests.
+
+- **No authorization bypass was found.** Every refusal phase left all tables byte-identical (whole-schema digest).
+- **F1 (low, robustness):** 51 actor/route pairs where an actor uses its *own* project with a machine or resource id from another project (or an unknown id) answer `503 temporarily_unavailable` instead of `403`. The same occurs for an owner reading an unknown checkpoint or resume-disposal id. Answers are identical for real and random ids (no existence oracle), but 503 signals a retryable server fault, can mask real outages and invites retry loops. Recommended fix: map `sql.ErrNoRows` to `ErrUnauthorized` in the affected store paths (start, suspend/resume, checkpoint and cold-recovery family, transition family, snapshot/publication restore/cancel, `GetCheckpoint`, `GetCheckpointResumeDisposal`).
+- **F2 (info):** many store methods validate input syntax before checking membership, so a non-member learns whether a body is well formed. Answers do not depend on role or existence.
+- **F3 (info):** browser attach routes answer `403 *_denied` for an invalid session (not 401); intended collapse of authentication and resource failures.
+- **F4 (design):** 20 checkpoint recovery/transition routes require platform admin **and** write membership; a project owner who is not a platform admin cannot use them.
+- **F5 (DoS):** the login/redeem token bucket is process-global (see §5 item 3).
+
+## 7. Review checklist for the human reviewer
+
+- Confirm the actor list and trust assumptions (especially "platform admin is trusted but scoped by membership").
+- Decide whether F1 should be fixed before beta and whether 503 is acceptable anywhere for authorization-adjacent lookups.
+- Prioritise §5 items 1–6 as M7-03 exit criteria; items 1, 3 and 4 need lab hosts and are outside this source-only slice.
+- Verify that the matrix guard is kept in CI-equivalent local validation for every dispatcher change.
