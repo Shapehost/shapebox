@@ -21,7 +21,7 @@ type CheckpointColdRecoveryCommand struct {
 }
 
 func (c CheckpointColdRecoveryCommand) Valid() bool {
-	if c.Version != 1 || !c.Abort.ValidFor(c.Abort.Command) || !c.ProcessLossAcknowledged || c.DiskConsistency != CheckpointColdDiskConsistency || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Abort.CompletedAt) || (c.MachineCommandSHA256 != "" && !digestPattern.MatchString(c.MachineCommandSHA256)) || !checkpointPrelaunchBounded(c) {
+	if c.Version != 1 || !c.Abort.validSelf() || !c.ProcessLossAcknowledged || c.DiskConsistency != CheckpointColdDiskConsistency || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Abort.CompletedAt) || (c.MachineCommandSHA256 != "" && !digestPattern.MatchString(c.MachineCommandSHA256)) || !checkpointPrelaunchBounded(c) {
 		return false
 	}
 	r := c.Identity
@@ -41,6 +41,13 @@ func (c CheckpointColdRecoveryCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.digest()
+}
+
+// digest is SHA256 for a command the caller has already validated. Each cold
+// result, disposal and recovery embeds this command and its abort chain;
+// re-validating it per derived digest compounded the cost per nesting level.
+func (c CheckpointColdRecoveryCommand) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-cold-recovery-command/v1", c)
 }
 func (c CheckpointColdRecoveryCommand) ColdIdentity() checkpoint.ResumeIdentity {
@@ -72,13 +79,17 @@ type CheckpointColdRecoveryResult struct {
 }
 
 func (r CheckpointColdRecoveryResult) ValidFor(c CheckpointColdRecoveryCommand) bool {
-	if !c.Valid() || r.Version != 1 || r.Command.SHA256() != c.SHA256() || !r.ProcessStateLost || !checkpointPrelaunchBounded(r) {
+	if !c.Valid() || r.Version != 1 {
+		return false
+	}
+	commandSHA := c.digest()
+	if r.Command.SHA256() != commandSHA || !r.ProcessStateLost || !checkpointPrelaunchBounded(r) {
 		return false
 	}
 	s := r.Status
 	m := c.Abort.Command.Resume.Manifest
-	if !ColdCompatibilityMatches(m.Compatibility, r.CurrentCompatibility) || !s.ValidObservation() || s.State != "running" || !s.StartedSuccessfully() || s.OperationID != c.Identity.OperationID || s.CommandSHA256 != c.SHA256() || !digestPattern.MatchString(s.ProfileSHA256) || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID == m.Source.GuestBootID || s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Resources.SHA256() || !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
+	if !ColdCompatibilityMatches(m.Compatibility, r.CurrentCompatibility) || !s.ValidObservation() || s.State != "running" || !s.StartedSuccessfully() || s.OperationID != c.Identity.OperationID || s.CommandSHA256 != commandSHA || !digestPattern.MatchString(s.ProfileSHA256) || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID == m.Source.GuestBootID || s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Resources.SHA256() || !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
 		return false
 	}
-	return checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), r.CurrentCompatibility.HostBootID)
+	return checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, commandSHA, r.CurrentCompatibility.HostBootID)
 }

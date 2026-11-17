@@ -39,7 +39,12 @@ type TransitionAmbiguousPreparation struct {
 }
 
 func (p TransitionAmbiguousPreparation) ValidFor(c TransitionAmbiguousCommand) bool {
-	return c.Valid() && p.Version == 1 && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
+	return c.Valid() && p.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor for a validated command whose digest is commandSHA.
+func (p TransitionAmbiguousPreparation) validForValid(c TransitionAmbiguousCommand, commandSHA string) bool {
+	return p.Version == 1 && p.CommandSHA256 == commandSHA && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
 }
 
 type TransitionAmbiguousExecution struct {
@@ -66,21 +71,49 @@ type TransitionAmbiguousResult struct {
 }
 
 func (r TransitionAmbiguousResult) ValidFor(c TransitionAmbiguousCommand) bool {
+	if !c.Valid() {
+		return false
+	}
+	commandSHA := c.digest()
+	return r.Command.SHA256() == commandSHA && r.validForValid(c, commandSHA)
+}
+
+// validSelf is ValidFor(r.Command). The embedded command is the bound command,
+// so it is validated once; r.Command.SHA256() == c.SHA256() holds trivially.
+func (r TransitionAmbiguousResult) validSelf() bool {
+	c := r.Command
+	return c.Valid() && r.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor without the command checks: c is valid, its digest
+// is commandSHA, and r.Command has been bound to it by the caller.
+func (r TransitionAmbiguousResult) validForValid(c TransitionAmbiguousCommand, commandSHA string) bool {
 	b := c.Execution.Request.Command.Manifest.Resources
-	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.Preparation.ValidFor(c) && r.Absence.ValidFor(c) && !r.Absence.ObservedAt.Before(r.Preparation.PreparedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Absence.ObservedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && digestPattern.MatchString(r.QuarantineSHA256) && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= b.MemoryMiB+b.DiskMiB+64 && checkpointPrelaunchBounded(r)
+	return r.Version == 1 && r.Preparation.validForValid(c, commandSHA) && r.Absence.validForValid(c, commandSHA) && !r.Absence.ObservedAt.Before(r.Preparation.PreparedAt) && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Absence.ObservedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && digestPattern.MatchString(r.QuarantineSHA256) && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= b.MemoryMiB+b.DiskMiB+64 && checkpointPrelaunchBounded(r)
 }
 func (r TransitionAmbiguousResult) SHA256() string {
-	if !r.ValidFor(r.Command) {
+	if !r.validSelf() {
 		return ""
 	}
+	return r.digest()
+}
+
+// digest is SHA256 for a result already validated against its own command.
+func (r TransitionAmbiguousResult) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-ambiguous-result/v1", r)
 }
 func (r TransitionAmbiguousResult) StoreRetirement() checkpoint.TransitionAmbiguousRetirement {
-	if !r.ValidFor(r.Command) {
+	if !r.validSelf() {
 		return checkpoint.TransitionAmbiguousRetirement{}
 	}
+	return r.storeRetirement()
+}
+
+// storeRetirement is StoreRetirement for a result already validated against its
+// own command.
+func (r TransitionAmbiguousResult) storeRetirement() checkpoint.TransitionAmbiguousRetirement {
 	pin, _ := r.Command.Prepared.SHA256()
-	return checkpoint.TransitionAmbiguousRetirement{Version: 1, ClaimSHA256: r.Command.ExpectedOwnership.ClaimSHA256(), ExecutionSHA256: r.Command.Execution.SHA256(), PreparedSHA256: pin, AbsenceSHA256: r.Absence.SHA256(), ReceiptSHA256: r.SHA256(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
+	return checkpoint.TransitionAmbiguousRetirement{Version: 1, ClaimSHA256: r.Command.ExpectedOwnership.ClaimSHA256(), ExecutionSHA256: r.Command.Execution.SHA256(), PreparedSHA256: pin, AbsenceSHA256: r.Absence.SHA256(), ReceiptSHA256: r.digest(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
 }
 func (e TransitionAmbiguousExecution) AcceptsResult(r TransitionAmbiguousResult) bool {
 	return e.Valid() && r.ValidFor(e.Command) && ((e.Preparation.ExistingResultSHA256 != "" && e.Preparation.ExistingResultSHA256 == r.SHA256()) || (e.Preparation.ExistingResultSHA256 == "" && e.Preparation == r.Preparation))

@@ -45,6 +45,11 @@ func (q CheckpointResumeRefusalProbe) SHA256() string {
 	if !q.Valid() {
 		return ""
 	}
+	return q.digest()
+}
+
+// digest is SHA256 for a probe the caller has already validated.
+func (q CheckpointResumeRefusalProbe) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-resume-refusal-probe/v1", q)
 }
 
@@ -65,6 +70,20 @@ func checkpointPrelaunchExitValid(e checkpoint.ExitProof, c ResumeCommand) bool 
 	return checkpointRuntimeMatches(e.Runtime, m.Source.StartOperationID, m.Source.StartCommandSHA256, m.Compatibility.HostBootID) && digestPattern.MatchString(e.ReceiptSHA256) && checkpointTime(e.ExitedAt) && !e.ExitedAt.Before(m.CreatedAt)
 }
 func (r CheckpointResumeRefusalResult) ValidFor(q CheckpointResumeRefusalProbe) bool {
+	if !r.classificationValid(q) || !q.Valid() {
+		return false
+	}
+	probeSHA := q.digest()
+	return r.Probe.SHA256() == probeSHA && r.validForValid(q, probeSHA)
+}
+
+// validSelf is ValidFor(r.Probe). The embedded probe is the bound probe, so it
+// is validated once; r.Probe.SHA256() == q.SHA256() holds trivially.
+func (r CheckpointResumeRefusalResult) validSelf() bool {
+	q := r.Probe
+	return r.classificationValid(q) && q.Valid() && r.validForValid(q, q.digest())
+}
+func (r CheckpointResumeRefusalResult) classificationValid(q CheckpointResumeRefusalProbe) bool {
 	current, expected := r.CurrentCompatibility, q.Resume.CurrentCompatibility
 	classificationValid := false
 	switch r.Classification {
@@ -74,7 +93,14 @@ func (r CheckpointResumeRefusalResult) ValidFor(q CheckpointResumeRefusalProbe) 
 		source := q.Resume.Manifest.Compatibility
 		classificationValid = r.Integrity != nil && r.Integrity.ValidFor(q.Resume.Manifest) && current.HostID == source.HostID && current.HostBootID == source.HostBootID && current.Architecture == source.Architecture
 	}
-	return classificationValid && q.Valid() && r.Version == 1 && r.Probe.SHA256() == q.SHA256() && r.RequestSHA256 == q.SHA256() && current.Valid() && current.HostID == expected.HostID && current.HostBootID == expected.HostBootID && current.Architecture == expected.Architecture && r.OwnershipRevision == 1 && checkpointPrelaunchExitValid(r.SourceExit, q.Resume) && checkpointTime(r.ObservedAt) && q.ValidAt(r.ObservedAt) && !r.ObservedAt.Before(r.SourceExit.ExitedAt) && checkpointPrelaunchBounded(r)
+	return classificationValid
+}
+
+// validForValid is the remainder of ValidFor for a validated probe q whose
+// digest is probeSHA; q.ValidAt(t) reduces to its time window.
+func (r CheckpointResumeRefusalResult) validForValid(q CheckpointResumeRefusalProbe, probeSHA string) bool {
+	current, expected := r.CurrentCompatibility, q.Resume.CurrentCompatibility
+	return r.Version == 1 && r.RequestSHA256 == probeSHA && current.Valid() && current.HostID == expected.HostID && current.HostBootID == expected.HostBootID && current.Architecture == expected.Architecture && r.OwnershipRevision == 1 && checkpointPrelaunchExitValid(r.SourceExit, q.Resume) && checkpointTime(r.ObservedAt) && !r.ObservedAt.Before(q.IssuedAt) && r.ObservedAt.Before(q.ExpiresAt) && !r.ObservedAt.Before(r.SourceExit.ExitedAt) && checkpointPrelaunchBounded(r)
 }
 
 // CheckpointAbortCommand is separate mutation authority. The historical refusal
@@ -90,18 +116,28 @@ type CheckpointAbortCommand struct {
 
 func (c CheckpointAbortCommand) Valid() bool {
 	s := c.Resume.Manifest.Source
-	return c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.OperationID != c.Resume.Identity.OperationID && c.OperationID != s.StartOperationID && c.OperationID != s.SuspendOperationID && c.OperationID != s.DiskOwnerOperationID && c.Resume.Valid() && c.Refusal.ValidFor(c.Refusal.Probe) && c.Refusal.Probe.Resume.SHA256() == c.Resume.SHA256() && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Refusal.ObservedAt) && checkpointPrelaunchBounded(c)
+	return c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.OperationID != c.Resume.Identity.OperationID && c.OperationID != s.StartOperationID && c.OperationID != s.SuspendOperationID && c.OperationID != s.DiskOwnerOperationID && c.Resume.Valid() && c.Refusal.validSelf() && c.Refusal.Probe.Resume.SHA256() == c.Resume.SHA256() && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Refusal.ObservedAt) && checkpointPrelaunchBounded(c)
 }
 func (c CheckpointAbortCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
-	return checkpointPrelaunchHash("agents-cloud/checkpoint-abort-command/v1", c)
+	return c.digest()
 }
 func (c CheckpointAbortCommand) FenceSHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.fenceDigest()
+}
+
+// digest and fenceDigest are SHA256 and FenceSHA256 for a command the caller
+// has already validated. Every cold recovery, disposal and containment layer
+// embeds this command; re-validating it per derived digest compounded per layer.
+func (c CheckpointAbortCommand) digest() string {
+	return checkpointPrelaunchHash("agents-cloud/checkpoint-abort-command/v1", c)
+}
+func (c CheckpointAbortCommand) fenceDigest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-abort-fence/v1", c)
 }
 
@@ -115,5 +151,21 @@ type CheckpointAbortResult struct {
 }
 
 func (r CheckpointAbortResult) ValidFor(c CheckpointAbortCommand) bool {
-	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.FenceSHA256 == c.FenceSHA256() && r.SourceExit == c.Refusal.SourceExit && r.OwnershipRevision == c.Refusal.OwnershipRevision && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && checkpointPrelaunchBounded(r)
+	if !c.Valid() {
+		return false
+	}
+	commandSHA := c.digest()
+	return r.Command.SHA256() == commandSHA && r.validForValid(c)
+}
+
+// validSelf is ValidFor(r.Command). The embedded command is the bound command,
+// so it is validated once; r.Command.SHA256() == c.SHA256() holds trivially.
+func (r CheckpointAbortResult) validSelf() bool {
+	return r.Command.Valid() && r.validForValid(r.Command)
+}
+
+// validForValid is the remainder of ValidFor for a validated command c that
+// r.Command has been bound to by the caller.
+func (r CheckpointAbortResult) validForValid(c CheckpointAbortCommand) bool {
+	return r.Version == 1 && r.FenceSHA256 == c.fenceDigest() && r.SourceExit == c.Refusal.SourceExit && r.OwnershipRevision == c.Refusal.OwnershipRevision && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && checkpointPrelaunchBounded(r)
 }
