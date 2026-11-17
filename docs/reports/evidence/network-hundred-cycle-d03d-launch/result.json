@@ -24,6 +24,16 @@
   },
   "old_archive_preserved": true,
   "old_archive_sequence": 1045,
+  "ongoing_observation": {
+    "guest_pid": 4268,
+    "guest_status": {
+      "return": {
+        "exited": false
+      }
+    },
+    "observed_at": "2026-11-17T08:17:11.073673+00:00",
+    "operator_processes": "48179 01:30 /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python /Users/cristian/.local/share/agents-cloud-network-run-d03ddde7/supervisor.py\n48189 01:30 /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python /Users/cristian/Projects/agents-cloud-worktrees/network-clock-window/scripts/lab/checkpoint_network_witness_controller.py --witness-ssh-alias agents-cloud-network-test --parent-ssh-target root@192.168.50.141 --lab-vm agents-cloud-m0-02 --lab-vm-uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83 --run-id d03ddde7a37f4c9e528131d0dde59bf1 --cycles 100 --output-directory /Users/cristian/.local/share/agents-cloud-network-run-d03ddde7/controller -- /Library/Developer/CommandLineTools/usr/bin/python3 /Users/cristian/.local/share/agents-cloud-tools/fresh02-delivery-qfis8j47/bundle/scripts/lab/checkpoint_network_two_cycle_launcher.py --parent-ssh-target root@192.168.50.141 --lab-vm agents-cloud-m0-02 --lab-vm-uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83 --bundle /opt/agents-cloud-lab/delivery-e6c21ba-20261116/bundle --candidate /var/lib/agents-cloud/linux-images/candidate-YtRcg9uJ --network-config /opt/agents-cloud-lab/network-d03ddde7-20261117/network-config.json --snapshot-initrd /opt/agents-cloud-lab/delivery-e6c21ba-20261116/bundle/artifacts/guest-initramfs-v2.cpio --source-manifest-sha256 4d1b5de25c1759c587c176bb7dba09f7612954c34aa7b8b68f3c6661dc785901 --source-commit e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7 --cycles 100 --state-directory /Users/cristian/.local/share/agents-cloud-network-run-d03ddde7/launcher\n"
+  },
   "preflight_exitcode": 0,
   "preflight_qga_pid": 4221,
   "product_source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
@@ -35,6 +45,7 @@
     "lab-preflight/output.txt": "a5c93b4f6936bfccd14a8a23243078a24820a8e9ffb2344004e0cbf31bfecaad",
     "lab-preflight/qga.json": "e4667dbad0fff03694fc8c5c0aa0ef4250080f5288efbc9531f83314d4ecf73a",
     "launcher/live-handle.json": "a5e13591b17e5d3d0114dfb676d4ca7515bb6bce6705c6ddead1746bd9bbe14b",
+    "live-observation-1.json": "748b386bb303bc0ab9c3068359771efd82ac7832a1092ad47611d9f1ffbe5f7b",
     "parent-before.json": "b41228f08b16722a3a2c9d35014e084464e51105e96aced052089778973956d5",
     "supervisor-start.json": "f910f95e2f633b61364f7b45a496dde0ee09c8b995e11a6a93b623d9698a3461",
     "witness-before.json": "c654f9d01c70c6f17caa98dd8bc329f9f021acf1b3c04ebe62d403717e04ff8c"

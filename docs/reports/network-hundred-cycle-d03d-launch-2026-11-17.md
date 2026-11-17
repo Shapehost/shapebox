@@ -21,7 +21,9 @@ was deployed. The existing minimal Linux candidate is used for this network gate
 At 2026-11-17 08:15:41 UTC, supervisor PID 48179 launched controller PID 48189.
 The guest launcher retained live QGA handle 4268 for lab02 UUID
 `cb9d447f-5fc1-4e42-9358-4db0d7925d83`. A live handle proves launch binding, not a
-terminal result. Parent-before evidence was retained for a later bounded
+terminal result. A retained observation at 08:17:11 UTC confirmed QGA4268
+not exited and both supervisor/controller PIDs alive. This is a timestamped
+ongoing observation, not a terminal receipt. Parent-before evidence was retained for a later bounded
 comparison; no after-run comparison is credited here.
 
 The [sanitized launch receipt](evidence/network-hundred-cycle-d03d-launch/result.json)
