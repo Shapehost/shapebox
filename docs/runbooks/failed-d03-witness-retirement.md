@@ -106,3 +106,22 @@ attempted, and the endpoint was not contacted. These inputs are still missing:
 
 Run retirement before execution-order step 2 reinstalls services on lab02:
 after that, the absence fields can no longer be observed fresh.
+
+## Status, 17 November 2026 18:05 UTC
+
+Phase 1 produced a [retirement plan](../reports/failed-d03-witness-retirement-plan-2026-11-17.md)
+without executing anything. Read-only pre-checks confirmed that lab02 is still
+clean on boot `d7a1d856…` with CP holds at 0. They also confirmed the endpoint
+matches every pin at sequence 8249 and that no `failed-d03…` target exists.
+
+No merged tool can produce `cp_acceptance` while the restricted CP is stopped.
+The read-only `d03-cp-observe` for that is in review in
+[PR #347](https://github.com/ccycv/agents-cloud/pull/347). Until it merges, do
+not assemble `observation.json` and do not run the collector or planner.
+
+The plan also records three preparation needs:
+- the original `result.json` is 0644, so it needs a hash-verified 0400 copy;
+- the validator `1c9e9c26…` needs a copy in a 0700 directory;
+- staging on lab02 and the endpoint needs approval.
+
+The plan lists exactly what the execution review must check.
