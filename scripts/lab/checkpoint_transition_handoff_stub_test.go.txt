@@ -1,0 +1,12 @@
+package main
+import("net";"os";"runtime";"syscall";"time")
+var revision string
+func main(){
+ runtime.LockOSThread()
+ // Initialize runtime netpoll before a thread unshares its descriptor table.
+ listener,err:=net.Listen("tcp","127.0.0.1:0");if err!=nil{os.Exit(84)};listener.Close()
+ if p:=os.Getenv("HANDOFF_THREAD_DEVICE");p!=""{done:=make(chan struct{});go func(){runtime.LockOSThread();_,_,e:=syscall.RawSyscall(syscall.SYS_UNSHARE,syscall.CLONE_FILES,0,0);if e!=0{os.Exit(81)};fd,e2:=syscall.Open(p,syscall.O_RDONLY,0);if e2!=nil{os.Exit(82)};_ = fd;close(done);for{time.Sleep(time.Hour)}}();<-done}
+ if p:=os.Getenv("NOTIFY_SOCKET");p!=""{conn,e:=net.DialUnix("unixgram",nil,&net.UnixAddr{Name:p,Net:"unixgram"});if e==nil{conn.Write([]byte("READY=1"));conn.Close()}}
+ if revision==""{os.Exit(83)}
+ for{time.Sleep(time.Hour)}
+}
