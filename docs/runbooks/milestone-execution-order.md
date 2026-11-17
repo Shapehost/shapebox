@@ -106,6 +106,13 @@ schema does not make concurrent installations safe.
    [persistent workflow preparation](m3-persistent-workflow-preparation.md) and
    [loopback origin/account preparation](m3-loopback-origin.md). Issue expiring
    enrollment credentials only when installation is ready.
+   **Status at 20:31 UTC on 17 November:**
+   [partial, stopped for tooling review](../reports/m3-lab02-step2-2026-11-17.md).
+   - Done:
+     - desktop candidate `candidate-bXdzgpYY` (root `36496d08…`, data `543a7a2d…`), built by the corrected builder with agent `57bd6854…`; it keeps the snapshot APT indexes and `hello=2.10-3build1` is absent;
+     - signed release `v0.0.0-lab+m3.f0544afa` (archive `b9dee4ec…`), verified and extracted on lab02.
+   - Not done, because they have no committed tooling: the route, the CP state and the node inputs. The proposed tool is in PR #378. Nothing is installed, no ticket was issued and lab02 was not rebooted.
+   - Step 3 has not started.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.
