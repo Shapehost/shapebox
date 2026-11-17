@@ -163,6 +163,9 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 		var rejected *userclient.APIError
 		if errors.As(e, &rejected) {
 			o.Status, o.Detail = "rejected_at_admission", fmt.Sprintf("%d %s", rejected.Status, rejected.Code)
+			// Authentication, authorization, absence and throttling say
+			// nothing about the request itself and are not refusals.
+			o.Refused = rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 401 && rejected.Status != 403 && rejected.Status != 404 && rejected.Status != 429
 			return o, nil
 		}
 		return o, e
@@ -204,6 +207,7 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 				code = *x.ExitCode
 			}
 			o.Detail = fmt.Sprintf("exit=%d timed_out=%t canceled=%t truncated=%t stderr=%q", code, x.TimedOut, x.Canceled, x.Truncated, string(bytes.TrimSpace(x.Stderr)))
+			o.Refused = (r.Status == "completed" || r.Status == "rejected") && code > 0 && !x.TimedOut && !x.Canceled && !x.Truncated
 		}
 		return o
 	}

@@ -48,11 +48,16 @@ type AndroidRequest struct {
 
 // AndroidOutcome is the terminal state of one typed Android operation. Result
 // is set only for a completed operation whose typed result validated against
-// the exact request and operation identity.
+// the exact request and operation identity. Refused is set only for a definite
+// refusal: a typed admission rejection of the request itself, or a guest-side
+// command that ran to completion within bounds and exited non-zero. Transport
+// and read failures, timeouts, unknown or expired operations and results that
+// fail validation are never refusals.
 type AndroidOutcome struct {
 	OperationID string
 	Status      string
 	Result      *androidops.Result
+	Refused     bool
 	Detail      string
 }
 

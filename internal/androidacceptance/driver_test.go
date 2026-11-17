@@ -31,6 +31,9 @@ type world struct {
 	snaps    map[string]*machines.Snapshot
 	seq      int
 	evidence map[string][]byte
+	// lastRuntime is the newest runtime (current) operation the fake CP
+	// assigned; node resources are keyed by it, as on a real node.
+	lastRuntime string
 }
 
 type fakeMachine struct {
@@ -45,6 +48,7 @@ type fakeMachine struct {
 	installed bool
 	resumes   int
 	identity  Identity
+	snapshot  string // newest checkpoint
 }
 
 type appState struct {
@@ -164,6 +168,8 @@ func (a fakeAPI) Lifecycle(_ context.Context, name, action, id string) error {
 		f.app.launched = false
 	case "start":
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
+		f.m.CurrentOperationID = a.w.id()
+		a.w.lastRuntime = f.m.CurrentOperationID
 		keep, boot := f.app, f.boot
 		a.w.newBoot(f)
 		if a.w.on("start_same_boot") {
@@ -196,11 +202,13 @@ func (a fakeAPI) CheckpointAction(_ context.Context, name, action, id string) (m
 		}
 		a.w.cps[c.ID] = c
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "suspended", "suspended", false
-		f.m.CurrentOperationID = c.ID
+		f.snapshot = c.ID
 		return *c, nil
 	case "resume":
-		c := a.w.cps[f.m.CurrentOperationID]
+		c := a.w.cps[f.snapshot]
 		c.State = "running"
+		f.m.CurrentOperationID = a.w.id()
+		a.w.lastRuntime = f.m.CurrentOperationID
 		c.ResumeCommand = &machines.Command{Version: 5, Action: "machine.resume"}
 		if a.w.hit("cold_fallback") {
 			c.ResumeCommand.Version = 4
@@ -214,9 +222,15 @@ func (a fakeAPI) CheckpointAction(_ context.Context, name, action, id string) (m
 		if a.w.hit("resume_reset_app") {
 			f.app.taps, f.app.swipe = 0, SwipeNone
 		}
+		if a.w.hit("resume_foreign_checkpoint") {
+			other := *c
+			other.ID = a.w.id()
+			a.w.cps[other.ID] = &other
+			return other, nil
+		}
 		return *c, nil
 	case "checkpoint-delete":
-		c := a.w.cps[f.m.CurrentOperationID]
+		c := a.w.cps[f.snapshot]
 		c.State = "retired"
 		c.CleanupReceipt = &hostruntime.CheckpointCleanupResult{ArtifactsRemoved: !a.w.on("cleanup_no_proof")}
 		f.m.DesiredState, f.m.ObservedState = "deleted", "deleted"
@@ -295,7 +309,7 @@ func done(r androidops.Result) (AndroidOutcome, error) {
 }
 
 func refused() (AndroidOutcome, error) {
-	return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Detail: "exit=1"}, nil
+	return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Refused: true, Detail: "exit=1"}, nil
 }
 
 func (a fakeAPI) Android(_ context.Context, id string, q AndroidRequest) (AndroidOutcome, error) {
@@ -341,8 +355,14 @@ func (a fakeAPI) Android(_ context.Context, id string, q AndroidRequest) (Androi
 		if a.w.on("text_delivered") {
 			return done(androidops.Result{Action: "text", Binding: b})
 		}
+		if a.w.on("text_transport") {
+			return AndroidOutcome{}, errors.New("API transport failed; mutation outcome may be unknown")
+		}
 		return refused()
 	case "orientation":
+		if q.DisplayEpoch != f.display && a.w.on("stale_unknown") {
+			return AndroidOutcome{OperationID: hexN(2, 32), Status: "unknown"}, nil
+		}
 		if q.DisplayEpoch != f.display && !a.w.on("stale_accepted") {
 			return refused()
 		}
@@ -518,6 +538,11 @@ func (o fakeObserver) Leaks(_ context.Context, ops []string) (Leaks, error) {
 	if o.w.on("leak") {
 		l.LiveProcesses = []string{"firecracker 123"}
 	}
+	// A work path left by the newest resumed runtime is found only when the
+	// driver asks about that runtime operation.
+	if o.w.on("leak_runtime") && slices.Contains(ops, o.w.lastRuntime) {
+		l.WorkPaths = []string{"/workspace/fleet/owner/persistent-disks/" + o.w.lastRuntime}
+	}
 	return l, nil
 }
 
@@ -639,9 +664,11 @@ var failureCases = []struct {
 	{"M6-02.apk_launch", map[string]int{"android_launch": 1}},
 	{"M6-02.logcat", map[string]int{"logcat_oversize": -1}},
 	{"M6-02.text_no_focus_refused", map[string]int{"text_delivered": -1}},
+	{"M6-02.text_no_focus_refused", map[string]int{"text_transport": -1}},
 	{"M6-02.orientation_landscape", map[string]int{"orientation_size": 1}},
 	{"M6-02.orientation_landscape_frame", map[string]int{"viewer_geometry": 2}},
 	{"M6-02.orientation_stale_epoch_refused", map[string]int{"stale_accepted": -1}},
+	{"M6-02.orientation_stale_epoch_refused", map[string]int{"stale_unknown": -1}},
 	{"M6-02.orientation_portrait", map[string]int{"orientation_size": 2}},
 	{"M6-02.orientation_portrait_frame", map[string]int{"viewer_geometry": 3}},
 	{"M6-02.viewer", map[string]int{"viewer_open": 4}},
@@ -683,6 +710,7 @@ var failureCases = []struct {
 	{"M0-10.cold.probe_visible", map[string]int{"cold_keeps_ram": -1}},
 	{"M0-10.suspend", map[string]int{"suspend_aborts": 1}},
 	{"M0-10.resume", map[string]int{"cold_fallback": 1}},
+	{"M0-10.resume", map[string]int{"resume_foreign_checkpoint": 1}},
 	{"M0-10.binder_display_ready", map[string]int{"stuck:resume": -1}},
 	{"M0-10.same_incarnation", map[string]int{"resume_new_boot": 1}},
 	{"M0-10.adb_loopback_only", map[string]int{"exposure_wildcard": 2}},
@@ -697,6 +725,7 @@ var failureCases = []struct {
 	{"teardown.delete_admitted", map[string]int{"stuck:restart": -1, "name:teardown-delete": -1}},
 	{"teardown.deleted", map[string]int{"delete_hangs": -1, "upload": 1}},
 	{"teardown.leaks", map[string]int{"leak": -1}},
+	{"teardown.leaks", map[string]int{"leak_runtime": -1}},
 }
 
 func TestEveryAssertionFailsClosed(t *testing.T) {

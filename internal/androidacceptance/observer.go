@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,13 +129,18 @@ func ExposureVerdict(x Exposure) []string {
 			bad = append(bad, "guest firewall lacks "+rule.name+" port drop")
 		}
 	}
+	// Missing evidence fails: an empty interface list or runtime network mode
+	// means the observation did not happen, not that the guest has no NIC.
+	if !slices.Contains(x.GuestInterfaces, "lo") {
+		bad = append(bad, "guest interface list lacks lo (no interface evidence)")
+	}
 	for _, name := range x.GuestInterfaces {
 		if name != "lo" && name != "docker0" && !strings.HasPrefix(name, "veth") && !strings.HasPrefix(name, "br-") {
 			bad = append(bad, "guest has external network interface "+name)
 		}
 	}
-	if x.RuntimeNetworkMode != "" && x.RuntimeNetworkMode != "isolated_no_nic" {
-		bad = append(bad, "runtime network mode is "+x.RuntimeNetworkMode)
+	if x.RuntimeNetworkMode != "isolated_no_nic" {
+		bad = append(bad, "runtime network mode is "+strconv.Quote(x.RuntimeNetworkMode)+", not isolated_no_nic")
 	}
 	if l := hostADBListeners(x.HostListeners); len(l) > 0 {
 		bad = append(bad, "node host listens on ADB port: "+strings.Join(l, ","))

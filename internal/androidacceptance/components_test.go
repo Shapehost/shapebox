@@ -171,6 +171,8 @@ func TestExposureVerdictFlagsEachViolation(t *testing.T) {
 		"DOCKER-USER v4 device":     func(x *Exposure) { x.FirewallDockerUser = "-A DOCKER-USER -j RETURN" },
 		"external network interfac": func(x *Exposure) { x.GuestInterfaces = append(x.GuestInterfaces, "eth0") },
 		"runtime network mode":      func(x *Exposure) { x.RuntimeNetworkMode = "restricted_ipv4_egress" },
+		"not isolated_no_nic":       func(x *Exposure) { x.RuntimeNetworkMode = "" },
+		"lacks lo":                  func(x *Exposure) { x.GuestInterfaces = nil },
 		"node host listens":         func(x *Exposure) { x.HostListeners += "\nLISTEN 0 1 [::]:" + dev + " [::]:*" },
 	}
 	for want, mutate := range cases {
@@ -237,16 +239,27 @@ func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, stdout), machine, q); o.Result == nil || o.Result.Packages[0] != ProbePackage {
 		t.Fatalf("valid result rejected: %+v", o)
 	}
-	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || !strings.Contains(o.Detail, "exit=1") {
-		t.Fatalf("failed command accepted: %+v", o)
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || !o.Refused || !strings.Contains(o.Detail, "exit=1") {
+		t.Fatalf("failed command accepted or not a refusal: %+v", o)
 	}
-	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &zero, stdout), machine, q); o.Result != nil {
-		t.Fatal("unknown status accepted")
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &zero, stdout), machine, q); o.Result != nil || o.Refused {
+		t.Fatal("unknown status accepted or counted as a refusal")
+	}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &one, stdout), machine, q); o.Refused {
+		t.Fatal("unknown operation counted as a refusal")
+	}
+	timedOut := record("completed", &one, nil)
+	timedOut.Result.TimedOut = true
+	if o := a.outcome(AndroidOutcome{OperationID: op}, timedOut, machine, q); o.Refused {
+		t.Fatal("timed-out command counted as a refusal")
+	}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, machines.ExecRecord{ID: op, Status: "completed"}, machine, q); o.Refused || o.Result != nil {
+		t.Fatal("result-less record counted as a refusal")
 	}
 	other := b
 	other.ContainerEpoch = strings.Repeat("0", 64)
 	foreign, _ := json.Marshal(androidops.Result{Version: 1, OperationID: op, DeviceID: machine, Action: "list", Binding: other})
-	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, foreign), machine, q); o.Result != nil || o.Status != "invalid_result" {
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, foreign), machine, q); o.Result != nil || o.Refused || o.Status != "invalid_result" {
 		t.Fatalf("stale incarnation accepted: %+v", o)
 	}
 }

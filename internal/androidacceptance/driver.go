@@ -82,6 +82,15 @@ func (d *Driver) track(ref string) {
 	}
 }
 
+// trackMachine records the machine's creation operation and its current
+// runtime operation. Node work paths, cgroups and network namespaces are keyed
+// by the runtime (current) operation, which changes on every start and resume,
+// so the teardown leak check must cover each incarnation the run observed.
+func (d *Driver) trackMachine(m machines.Machine) {
+	d.track(m.OperationID)
+	d.track(m.CurrentOperationID)
+}
+
 // wait polls probe until it reports done, its deadline passes or it errors.
 // Read errors fail closed: they are returned, never silently re-polled.
 func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func() (bool, string, error)) (string, error) {
@@ -116,7 +125,7 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 		if m, e = d.API.Machine(ctx, id); e != nil {
 			return false, "", e
 		}
-		d.track(m.OperationID)
+		d.trackMachine(m)
 		observed := m.DesiredState + "/" + m.ObservedState
 		if m.ObservedState != state && slices.Contains(terminalMachine, m.ObservedState) {
 			return false, observed, errors.New("machine reached terminal state " + m.ObservedState)
@@ -205,7 +214,7 @@ func (d *Driver) awaitReady(ctx context.Context, phase, id string, since time.Ti
 		if m, e = d.API.Machine(ctx, id); e != nil {
 			return false, "", e
 		}
-		d.track(m.OperationID)
+		d.trackMachine(m)
 		if slices.Contains(terminalMachine, m.ObservedState) {
 			return false, m.ObservedState, errors.New("machine reached terminal state " + m.ObservedState)
 		}
@@ -245,6 +254,12 @@ func (d *Driver) android(ctx context.Context, machine string, q AndroidRequest) 
 		return nil, o, fmt.Errorf("Android %s operation %s ended %s %s", q.Action, o.OperationID, o.Status, short(o.Detail))
 	}
 	return o.Result, o, nil
+}
+
+// refusedOutcome reports a definite refusal: the action was read to a terminal
+// refusal and produced no result. Errors and unknown outcomes are not refusals.
+func refusedOutcome(o AndroidOutcome, e error) bool {
+	return e == nil && o.Refused && o.Result == nil
 }
 
 func (d *Driver) describe(ctx context.Context, id string) (*androidops.Result, error) {
@@ -474,7 +489,7 @@ func (d *Driver) stepCreate(ctx context.Context) error {
 		return errStop
 	}
 	d.source, d.admitted = m, admitted
-	d.track(m.OperationID)
+	d.trackMachine(m)
 	d.r.Identity["machine_id"] = m.ID
 	m, r, t, e := d.awaitReady(ctx, "cold", m.ID, admitted)
 	if m.ID != "" {
@@ -574,9 +589,10 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 		}
 		return fmt.Sprintf("%d bytes truncated=%t", len(res.Log), res.LogTruncated)
 	}()))
-	// The probe has no editable field: typed text must not report delivery.
-	_, o, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
-	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is not reported as delivered", e != nil && o.Result == nil, errText(nil, o.Status+" "+short(o.Detail)))
+	// The probe has no editable field: typed text must be definitely refused.
+	// A transport, read or deadline failure proves nothing and fails the check.
+	o, e := d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
+	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is definitely refused (not delivered, not unknown)", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	initial := d.display
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "landscape", DisplayEpoch: initial})
 	if !d.check("M6-02.orientation_landscape", "signed orientation", "ready 1280x720 landscape with a new display epoch", e == nil && res.Display != nil && res.Display.Width == 1280 && res.Display.Height == 720 && res.Display.Epoch != initial, errText(e, fmt.Sprintf("%+v", res.Display))) {
@@ -586,8 +602,8 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	if v, _, ok := d.openViewer(ctx, d.source.ID, "landscape", 1280, 720, "M6-02.orientation_landscape_frame", "signed orientation"); ok {
 		v.Close()
 	}
-	_, o, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
-	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is refused", e != nil && o.Result == nil, o.Status+" "+short(o.Detail))
+	o, e = d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
+	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is definitely refused", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: landscape})
 	if !d.check("M6-02.orientation_portrait", "signed orientation", "ready 720x1280 portrait with a new display epoch", e == nil && res.Display != nil && res.Display.Width == 720 && res.Display.Height == 1280 && res.Display.Epoch != landscape, errText(e, fmt.Sprintf("%+v", res.Display))) {
 		return errStop
@@ -628,7 +644,8 @@ func (d *Driver) stepNegatives(ctx context.Context) error {
 	for _, kind := range []string{"exec", "files", "terminals", "previews"} {
 		rejected, e := d.API.RawAccess(ctx, d.source.ID, kind)
 		ok := e == nil && rejected != nil && rejected.Status == 403 && rejected.Code == "raw_android_access_not_offered"
-		if kind == "previews" && d.Config.PreviewDisabled && e == nil && rejected != nil && rejected.Status == 404 {
+		// Without the preview gateway the route is absent: exactly 404 not_found.
+		if kind == "previews" && d.Config.PreviewDisabled && e == nil && rejected != nil && rejected.Status == 404 && rejected.Code == "not_found" {
 			ok = true
 		}
 		observed := errText(e, "")
@@ -753,7 +770,7 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
 		return
 	}
-	d.track(f.Machine.OperationID)
+	d.trackMachine(f.Machine)
 	d.forkID = f.Machine.ID
 	d.r.Identity["fork_machine_id"] = f.Machine.ID
 	d.check("M6-03.fork_disclosure", "fork disclosure", "restore response carries the fixed Android fork disclosure", f.Disclosure != nil && reflect.DeepEqual(*f.Disclosure, androidruntime.AndroidForkDisclosure()), fmt.Sprintf("%v", f.Disclosure != nil))
@@ -776,7 +793,9 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 			// SSH host keys are compared only when the image has them.
 			ssh := fi.SSHHostKeys != sourceIdentity.SSHHostKeys || (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "")
 			d.check("M6-03.platform_identity_reset", "fork identifiers", "OS machine-id and hostname (and SSH host keys, when present) differ from the source", fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID && fi.Hostname != sourceIdentity.Hostname && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", fi.OSMachineID != sourceIdentity.OSMachineID, fi.Hostname != sourceIdentity.Hostname, fi.SSHHostKeys != ""))
-			d.check("M6-03.android_identifiers_copied", "fork identifiers", "ANDROID_ID and ADB keys copied as disclosed", fi.AndroidID != "" && fi.AndroidID == sourceIdentity.AndroidID && fi.ADBKeys == sourceIdentity.ADBKeys, fmt.Sprintf("android_id_copied=%t adb_keys_copied=%t", fi.AndroidID == sourceIdentity.AndroidID, fi.ADBKeys == sourceIdentity.ADBKeys))
+			// ADB keys may be absent on both sides; the observation says so
+			// rather than reporting absent keys as copied.
+			d.check("M6-03.android_identifiers_copied", "fork identifiers", "ANDROID_ID copied as disclosed; ADB keys equal (copied, or absent on both)", fi.AndroidID != "" && fi.AndroidID == sourceIdentity.AndroidID && fi.ADBKeys == sourceIdentity.ADBKeys, fmt.Sprintf("android_id_copied=%t adb_keys_equal=%t adb_keys_present=%t", fi.AndroidID == sourceIdentity.AndroidID, fi.ADBKeys == sourceIdentity.ADBKeys, fi.ADBKeys != ""))
 		}
 	}
 	d.deleteFork(ctx, "fork-delete", "M6-03.fork_delete")
@@ -862,8 +881,9 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error 
 	if e == nil {
 		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout)
 	}
-	warm := cp.ResumeCommand != nil && cp.ResumeCommand.Version == 5 && cp.ResumeCommand.Action == "machine.resume"
-	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) reaches running", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
+	// The resume must restore this cycle's checkpoint, not another one.
+	warm := cp.ID == c.CheckpointID && cp.ResumeCommand != nil && cp.ResumeCommand.Version == 5 && cp.ResumeCommand.Action == "machine.resume"
+	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) of this cycle's checkpoint reaches running", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
 		return errStop
 	}
 	d.source = m
