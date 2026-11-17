@@ -31,6 +31,10 @@ type Config struct {
 	DevLoopback              bool           `json:"dev_loopback"`
 	NodeCACertFile           string         `json:"node_ca_cert_file"`
 	NodeCAKeyFile            string         `json:"node_ca_key_file"`
+	// RecoveryReceiptFile marks an installation created by a control-plane
+	// restore. Startup refuses unless the protected receipt is complete and
+	// matches the database, configuration and loaded authority keys.
+	RecoveryReceiptFile string `json:"recovery_receipt_file,omitempty"`
 }
 
 func Load(path string) (Config, error) {
@@ -64,6 +68,16 @@ func (c Config) Validate() error {
 	}
 	if e := c.validatePreview(); e != nil {
 		return e
+	}
+	if c.RecoveryReceiptFile != "" {
+		if !filepath.IsAbs(c.RecoveryReceiptFile) || filepath.Clean(c.RecoveryReceiptFile) != c.RecoveryReceiptFile {
+			return errors.New("recovery_receipt_file must be a clean absolute path")
+		}
+		for _, other := range []string{c.DatabaseURLFile, c.TLSCertFile, c.TLSKeyFile, c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile} {
+			if other == c.RecoveryReceiptFile {
+				return errors.New("recovery_receipt_file must be separate from other installation files")
+			}
+		}
 	}
 	if c.PublicationBackendID != "" || c.PublicationBackendSHA256 != "" || c.PublicationBackendScope != "" {
 		if c.ExecutionSigningKeyFile == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`).MatchString(c.PublicationBackendID) || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(c.PublicationBackendSHA256) || (c.PublicationBackendScope != "local" && c.PublicationBackendScope != "independent_unqualified") {
