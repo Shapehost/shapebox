@@ -92,3 +92,11 @@ failure flag; this is not fresh process/listener absence proof. Before startup:
 This is a prerequisite checklist, not evidence that retained files, authentication,
 migrations or installed recovery have passed fresh runtime checks. The local audit
 has not contacted or modified the lab.
+
+Local validation after composition with cleanup source `ede49c4f`:
+`CGO_ENABLED=0 GOFLAGS=-buildvcs=false TMPDIR=/tmp go test ./cmd/control-plane ./internal/httpapi -run 'TestHistoricalRecovery|TestOrdinaryRepairMachineBoundaryBeforeStore|TestOrdinaryCleanup' -count=1`
+passed (0.432s and 0.342s). The composed real HTTP test covers anonymous requests,
+foreign Origin, browser credentials on machine endpoints, and creation refusal;
+canonical method/path tests and scheduler-off tests also pass. It exposed missing
+recovery-repair outer node-route registration, now fixed. Cleanup dependency's
+later `e526aa32` composition changed only unrelated CLI/tracker seams.
