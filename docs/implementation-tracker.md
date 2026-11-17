@@ -984,3 +984,12 @@ also allowlists ordinary retirement/disposal. Actual failed-source fixture,
 installed systemd qualification, helper handoff and M5 KVM proof remain open;
 retained launched/generation-changed failures such as b064 are excluded.
 [Contract and test boundary](checkpoint-transition-launch.md#current-helper-retirement-prerequisite).
+
+
+### Ordinary cleanup installation teardown adapter (2026-11-17)
+
+The service teardown verifier now selects the protected ordinary cleanup history when that journal is present. It recognizes the failed launched attempt only as recovered launch history, checks its exact fleet owner/operation/command/profile binding, and never treats it as an accepted persistent start or an unlaunched attempt. Missing, partial, foreign, and forged cleanup histories remain blocking.
+
+Local Linux validation used a read-only, network-disabled scratch container with private `/run`, 1 CPU, 768 MiB, bounded PIDs and only fixture-required filesystem capabilities. The protected backend fixture invoked the actual serviceinstall test binary while its inode-bound evidence remained present: cleanup plus composed teardown passed in 13.57s (teardown checks 7.41s). Checks covered valid recovered-launch route, changed route hash refusal, fabricated persistent-start intent refusal, foreign journal refusal, and restored valid evidence. Forty invalid journal-family cases also passed. Logs: `/Users/cristian/.local/share/agents-cloud-tools/ordinary-cleanup-service-drain-20261117/`. Initial container attempts failed the executable ownership and PID1 executor checks; corrected test packaging used root-owned executable files and an init process. No product check was relaxed.
+
+This is local consumer integration evidence, not installed lab cleanup or permission to release CP holds. Protected backend final chain/crash verification, CP/node composition review, historical service startup, actual typed cleanup, and full M0–M7 acceptance remain open.
