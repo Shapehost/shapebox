@@ -34,6 +34,9 @@ func (s *Store) PrepareOrdinaryResumeDisposal(ctx context.Context, leaf *x509.Ce
 	if err = ordinaryDisposalCurrent(ctx, tx, o, r); err != nil {
 		return q, g, err
 	}
+	if err = ordinaryDisposalInitialAvailable(ctx, tx, o.Command.OperationID); err != nil {
+		return q, g, err
+	}
 	if err = ordinaryDisposalIssuer(ctx, tx, o, r); err != nil {
 		return q, g, err
 	}
@@ -90,6 +93,9 @@ func (s *Store) AuthorizeOrdinaryResumeDisposal(ctx context.Context, leaf *x509.
 		return g, ErrConflict
 	}
 	if err = ordinaryDisposalCurrent(ctx, tx, o, r); err != nil {
+		return g, err
+	}
+	if err = ordinaryDisposalInitialAvailable(ctx, tx, o.Command.OperationID); err != nil {
 		return g, err
 	}
 	if err = ordinaryDisposalIssuer(ctx, tx, o, r); err != nil {
@@ -166,6 +172,14 @@ func (s *Store) CompleteOrdinaryResumeDisposal(ctx context.Context, leaf *x509.C
 	if input.CompletedAt.After(now.Add(5 * time.Second)) {
 		return zero, false, ErrConflict
 	}
+	repairBound := input.Preparation.Repair.IsZero()
+	if !repairBound {
+		repair, d, e := readOrdinaryDisposalRepair(ctx, tx, input.Preparation.Repair.OperationID)
+		repairBound = e == nil && d.Command.SHA256() == o.Command.SHA256() && repair.Repair == input.Preparation.Repair
+	}
+	if !repairBound {
+		return zero, false, ErrConflict
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT request,execution,grant_body FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1 AND execution_sha256=$2`, o.Command.OperationID, input.ExecutionSHA256)
 	if err != nil {
 		return zero, false, err
@@ -177,7 +191,8 @@ func (s *Store) CompleteOrdinaryResumeDisposal(ctx context.Context, leaf *x509.C
 			rows.Close()
 			return zero, false, err
 		}
-		if s.signer != nil && ordinaryDisposalIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, gRaw, input) {
+
+		if repairBound && s.signer != nil && ordinaryDisposalIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, gRaw, input) {
 			authorized = true
 		}
 
@@ -212,6 +227,9 @@ func (s *Store) CompleteOrdinaryResumeDisposal(ctx context.Context, leaf *x509.C
 	if err = observationEvent(ctx, tx, o.Command.OperationID, "operation.transitioned", revision, body); err != nil {
 		return zero, false, err
 	}
+	if err = finishOrdinaryDisposalRepairs(ctx, tx, input); err != nil {
+		return zero, false, err
+	}
 	return input, false, tx.Commit()
 }
 
@@ -243,11 +261,6 @@ func (s *Store) NextOrdinaryResumeDisposal(ctx context.Context, leaf *x509.Certi
 }
 
 func ordinaryDisposalIssuedResult(public string, c hostruntime.OrdinaryResumeDisposalCommand, qRaw, eRaw, gRaw []byte, result hostruntime.OrdinaryResumeDisposalResult) bool {
-	var q hostruntime.OrdinaryResumeDisposalPreparationRequest
-	var e hostruntime.OrdinaryResumeDisposalExecution
-	var g executiongrant.Grant
-	if json.Unmarshal(qRaw, &q) != nil || json.Unmarshal(eRaw, &e) != nil || json.Unmarshal(gRaw, &g) != nil || !q.Valid() || !q.Repair.IsZero() || q.Command.SHA256() != c.SHA256() || !e.AcceptsResult(result) || e.Command.SHA256() != c.SHA256() || e.Preparation.Repair != q.Repair || e.Preparation.RequestSHA256 != q.SHA256() || e.Preparation.PreparedAt.Before(q.IssuedAt) || e.Preparation.ExpiresAt.After(q.ExpiresAt) || !q.ValidAt(g.Payload.IssuedAt) || e.Preparation.PreparedAt.After(g.Payload.IssuedAt.Add(5*time.Second)) || g.Payload.ExpiresAt.After(e.Preparation.ExpiresAt) || result.CompletedAt.Before(g.Payload.IssuedAt) || !result.CompletedAt.Before(g.Payload.ExpiresAt) {
-		return false
-	}
-	return executiongrant.VerifyCheckpointFor(public, g, executiongrant.OrdinaryResumeDisposalScope, e.SHA256(), c.Recovery.Command.Resume.Manifest.Source.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, result.CompletedAt) == nil
+	e, g, valid := ordinaryDisposalGrantValid(public, c, qRaw, eRaw, gRaw)
+	return valid && e.AcceptsResult(result) && !result.CompletedAt.Before(g.Payload.IssuedAt) && result.CompletedAt.Before(g.Payload.ExpiresAt)
 }

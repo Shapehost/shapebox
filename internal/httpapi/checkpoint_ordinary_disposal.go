@@ -36,6 +36,41 @@ func (h *Handler) checkpointOrdinaryDisposalRequest(w http.ResponseWriter, r *ht
 func (h *Handler) nodeCheckpointOrdinaryDisposalRequest(w http.ResponseWriter, r *http.Request) bool {
 	leaf := r.TLS.PeerCertificates[0]
 	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize":
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		if r.URL.Path == "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next" {
+			v, e := h.machines.NextOrdinaryDisposalRepair(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"repair": v})
+			}
+		} else {
+			q, g, e := h.machines.PrepareOrdinaryDisposalRepair(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"request": q, "grant": g})
+			}
+		}
+	case "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize":
+		var in hostruntime.OrdinaryResumeDisposalExecution
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		g, e := h.machines.AuthorizeOrdinaryDisposalRepair(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"grant": g})
+		}
+
 	case "/v1/nodes/checkpoints/ordinary-resume-disposal-next":
 		var in struct {
 			OperationID   string `json:"operation_id"`
