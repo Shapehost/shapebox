@@ -45,7 +45,7 @@ func resumeDisposalAllocation(ctx context.Context, tx *sql.Tx, cp CheckpointOper
 	var raw []byte
 	var additional, held int64
 	id := retirement.Command.Resume.Identity.OperationID
-	e := tx.QueryRowContext(ctx, `SELECT command,additional_disk_mib FROM checkpoint_resume_attempts WHERE operation_id=$1 AND checkpoint_id=$2 AND project_id=$3 AND machine_id=$4 AND node_id=$5`, id, cp.ID, cp.ProjectID, cp.MachineID, cp.NodeID).Scan(&raw, &additional)
+	e := tx.QueryRowContext(ctx, `SELECT command,additional_disk_mib FROM checkpoint_resume_attempts WHERE operation_id=$1 AND checkpoint_id=$2 AND project_id=$3 AND machine_id=$4 AND node_id=$5 AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$1)`, id, cp.ID, cp.ProjectID, cp.MachineID, cp.NodeID).Scan(&raw, &additional)
 	if e != nil {
 		return "", 0, e
 	}

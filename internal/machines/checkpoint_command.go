@@ -10,6 +10,7 @@ import (
 func (c Command) MachineCommandPreimageSHA256() string {
 	c.CheckpointResume = nil
 	c.CheckpointColdRecovery = nil
+	c.CheckpointTransition = nil
 	return c.canonicalSHA256()
 }
 func (c Command) validCheckpointResume() bool {

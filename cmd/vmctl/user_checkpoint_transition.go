@@ -13,7 +13,11 @@ import (
 )
 
 func transitionUserCommand(s string) bool {
-	return s == "checkpoint-transition-policy-approve" || s == "checkpoint-transition-policy-revoke" || s == "checkpoint-transition-prepare"
+	switch s {
+	case "checkpoint-transition-policy-approve", "checkpoint-transition-policy-revoke", "checkpoint-transition-prepare", "checkpoint-transition-resume", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-ambiguous", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal", "checkpoint-transition-cleanup", "checkpoint-transition-collect", "checkpoint-transition-ownership-observation":
+		return true
+	}
+	return false
 }
 func userCheckpointTransitionCommand(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("user "+args[0], flag.ContinueOnError)
@@ -26,14 +30,24 @@ func userCheckpointTransitionCommand(args []string, out io.Writer) error {
 	name := f.String("request", "", "stable request name")
 	project := f.String("project", "", "project ID")
 	machine := f.String("machine", "", "machine ID")
+	checkpoint := f.String("checkpoint", "", "checkpoint ID for collection/ownership observation")
 	path := f.String("input-file", "", "protected absolute JSON input (maximum 64 KiB)")
 	policy := f.String("policy", "", "policy ID to revoke")
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid typed transition flags")
 	}
+	lifecycle := args[0] != "checkpoint-transition-policy-approve" && args[0] != "checkpoint-transition-policy-revoke" && args[0] != "checkpoint-transition-prepare"
+	observation := args[0] == "checkpoint-transition-ownership-observation"
+	checkpointTarget := observation || args[0] == "checkpoint-transition-collect"
 	revoke := args[0] == "checkpoint-transition-policy-revoke"
 	prepare := args[0] == "checkpoint-transition-prepare"
-	if revoke {
+	if lifecycle {
+		if *project == "" || *path == "" || *policy != "" || checkpointTarget && (*checkpoint == "" || *machine != "") || !checkpointTarget && (*machine == "" || *checkpoint != "") || observation && *name != "" || !observation && *name == "" {
+			return errors.New("typed transition admission requires exact project, target, protected input and stable request; ownership observation omits request")
+		}
+	} else if *checkpoint != "" {
+		return errors.New("unexpected checkpoint flag")
+	} else if revoke {
 		if *policy == "" || *name != "" || *path != "" || *project != "" || *machine != "" {
 			return errors.New("policy revoke requires only --policy")
 		}
@@ -56,7 +70,13 @@ func userCheckpointTransitionCommand(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var result json.RawMessage
-	if revoke {
+	if lifecycle {
+		target := *machine
+		if checkpointTarget {
+			target = *checkpoint
+		}
+		result, err = c.SubmitCheckpointTransition(ctx, *name, *project, target, args[0], raw)
+	} else if revoke {
 		result, err = c.RevokeCheckpointTransitionPolicy(ctx, *policy)
 	} else if prepare {
 		result, err = c.PrepareCheckpointTransition(ctx, *name, *project, *machine, raw)

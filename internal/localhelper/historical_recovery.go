@@ -15,15 +15,15 @@ func historicalHelperRoute(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case checkpointPrefix + "resume-retirement-lookup", checkpointPrefix + "resume-retirement-prepare", checkpointPrefix + "resume-retirement", checkpointPrefix + "resume-disposal-lookup", checkpointPrefix + "resume-disposal-prepare", checkpointPrefix + "resume-disposal":
+	case checkpointPrefix + "transition-resume-lookup", checkpointPrefix + "resume-retirement-lookup", checkpointPrefix + "resume-retirement-prepare", checkpointPrefix + "resume-retirement", checkpointPrefix + "resume-disposal-lookup", checkpointPrefix + "resume-disposal-prepare", checkpointPrefix + "resume-disposal":
 		return true
 	}
 	return false
 }
 
 // ServeHistoricalRecovery deliberately does not initialize ordinary helper
-// delegation or qualification. Only existing signed retirement/disposal methods
-// are reachable; their original absence, compatibility and provenance checks run.
+// delegation or qualification. Signed retirement/disposal and committed transition
+// receipt lookup are reachable; no transition preparation or launch is admitted.
 func ServeHistoricalRecovery(ctx context.Context, c Config) (resultErr error) {
 	if os.Geteuid() != 0 || c.HistoricalRecovery == nil {
 		return errors.New("root historical recovery configuration required")

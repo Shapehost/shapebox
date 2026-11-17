@@ -245,6 +245,12 @@ func (f *PersistentFleet) LookupResume(ctx context.Context, c ResumeCommand) (Re
 // checkpointRoutePending reserves compute for a route persisted before the
 // independent resume claim/intent. It is never evidence that a VM was launched.
 func checkpointRoutePending(v fleetEntry, g checkpointProjection) bool {
+	if a, ok := g.transitionAuthorizations[v.OperationID]; ok && a.Execution.Request.Command.SHA256() == v.CommandSHA256 {
+		return false
+	}
+	if c, ok := g.transitionResumes[v.OperationID]; ok && c.SHA256() == v.CommandSHA256 {
+		return false
+	}
 	if r, ok := g.aborted[v.OperationID]; ok && r.Command.Resume.SHA256() == v.CommandSHA256 {
 		return false
 	}

@@ -25,12 +25,16 @@ func transitionTestHash(v any) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
-func transitionPreparationFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, hostruntime.CheckpointTransitionPolicy, hostruntime.CheckpointTransitionEvidence, string) {
+func transitionPreparationFixture(t *testing.T, previousLegacyDisposal ...bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, hostruntime.CheckpointTransitionPolicy, hostruntime.CheckpointTransitionEvidence, string) {
 	t.Helper()
 	s, db, ctx, artifact := admissionFixture(t)
 	h := strings.Repeat("e", 64)
 	shape := runtimeprofile.Legacy()
 	envelope := hostruntime.ResourceEnvelope{Version: 1, Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 64 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20, RuntimeBudgetBytes: 3 << 30}}, HostTotalBytes: 8 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: strings.Repeat("1", 64)}
+	// Collection fixtures reserve simultaneous historical and successor captures.
+	if len(previousLegacyDisposal) > 2 && previousLegacyDisposal[2] {
+		envelope.Fleet.DiskMiB = 8192
+	}
 	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
 		envelope.Cgroups = append(envelope.Cgroups, hostruntime.ResourceCgroup{Path: path, MemoryMax: "max", MemorySwapMax: "max"})
 	}
@@ -53,7 +57,7 @@ func transitionPreparationFixture(t *testing.T) (*Store, *sql.DB, context.Contex
 	if e := s.ConfigureQuota(ctx, "admin", execProject, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
 		t.Fatal("configure project quota", e)
 	}
-	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}); e != nil {
+	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: envelope.Fleet.DiskMiB}); e != nil {
 		t.Fatal("configure bounded fleet capacity", e)
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id='node-a'`, sourceSHA, shape.SHA256()); e != nil {
@@ -107,6 +111,32 @@ func transitionPreparationFixture(t *testing.T) (*Store, *sql.DB, context.Contex
 	}
 	c = *cp.ResumeCommand
 	cp = disposalRetireAttempt(t, s, db, ctx, cert, c, "retire")
+	if len(previousLegacyDisposal) > 0 && previousLegacyDisposal[0] {
+		old, _, err := s.DisposeCheckpointResume(ctx, "admin", execProject, c.MachineID, "old-disposal", cp.ResumeRetirementReceipt.Command.OperationID)
+		if err != nil {
+			t.Fatal("old disposal", err)
+		}
+		q, _, err := s.PrepareCheckpointResumeDisposal(ctx, cert, old.OperationID, old.Command.SHA256())
+		if err != nil {
+			t.Fatal("old disposal prepare", err)
+		}
+		q.ExpiresAt = time.Now().UTC().Add(150 * time.Millisecond)
+		if len(previousLegacyDisposal) > 1 && !previousLegacyDisposal[1] {
+			q.ExpiresAt = time.Now().UTC().Add(3 * time.Second)
+		}
+		raw, _ := json.Marshal(q)
+		if _, err = db.ExecContext(ctx, `UPDATE checkpoint_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, old.OperationID, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		p := hostruntime.CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: old.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+		if _, err = s.AuthorizeCheckpointResumeDisposal(ctx, cert, hostruntime.CheckpointResumeDisposalExecution{Command: old.Command, Preparation: p}); err != nil {
+			t.Fatal("old disposal grant", err)
+		}
+		if len(previousLegacyDisposal) < 2 || previousLegacyDisposal[1] {
+			time.Sleep(time.Until(q.ExpiresAt) + time.Millisecond)
+		}
+	}
+
 	root := g
 	root.WorkspaceInode = 4
 	root.ProfileSHA256 = strings.Repeat("f", 64)

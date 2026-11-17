@@ -1,0 +1,767 @@
+{
+  "resume": {
+    "target_artifact_policy_id": "target-policy",
+    "version": 1,
+    "preparation_id": "00000000000000000000000000000000",
+    "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "machine_command_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+    "manifest": {
+      "kind": "execution",
+      "durability": "local-only",
+      "snapshot_type": "full",
+      "version": 1,
+      "checkpoint_id": "cccccccccccccccccccccccccccccccc",
+      "source": {
+        "disk_owner_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "artifact_policy_id": "policy",
+        "network_mode": "isolated_no_nic",
+        "project_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "machine_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "generation": 1,
+        "assignment_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "assignment_epoch": 1,
+        "node_id": "0123456789abcdef0123456789abcdef",
+        "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+        "start_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "start_command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "suspend_operation_id": "dddddddddddddddddddddddddddddddd",
+        "suspend_command_sha256": "4c2eb22d608f6e79346cf8963e717dc59f06dbc909406d6894e28047c68a9770",
+        "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+        "kernel_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "rootfs_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "data_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "firecracker_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "jailer_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest_boot_id": "01234567-89ab-cdef-0123-456789abcdef"
+      },
+      "compatibility": {
+        "architecture": "amd64",
+        "host_id": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+        "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+        "host_kernel": "test",
+        "cpu_fingerprint_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+        "microcode_fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "firecracker_version": "1.12",
+        "jailer_version": "1.12",
+        "device_layout_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "resources": {
+        "version": 1,
+        "vcpus": 1,
+        "memory_mib": 256,
+        "overhead_mib": 512,
+        "disk_mib": 256,
+        "snapshot_mib": 512,
+        "pids_max": 64
+      },
+      "artifacts": {
+        "root": {
+          "bytes": 67108864,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "data": {
+          "bytes": 67108864,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "memory": {
+          "bytes": 268435456,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "state": {
+          "bytes": 4096,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "created_at": "2026-11-14T12:00:01Z"
+    },
+    "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+    "identity": {
+      "previous_retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+      "operation_id": "55555555555555555555555555555555",
+      "command_sha256": "",
+      "machine_generation": 3,
+      "assignment_id": "66666666666666666666666666666666",
+      "assignment_epoch": 1,
+      "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2"
+    },
+    "prior_ownership": {
+      "retired_attempts": [
+        {
+          "version": 1,
+          "resume": {
+            "operation_id": "ffffffffffffffffffffffffffffffff",
+            "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+            "machine_generation": 2,
+            "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "assignment_epoch": 1,
+            "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+          },
+          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+          "receipt_sha256": "e11e380688f79d9e0921c6bf2c705c8117d04633644b424146fb6492d6e8d34c",
+          "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "retained_disk_mib": 64,
+          "retired_at": "2026-11-14T12:01:05Z"
+        }
+      ],
+      "version": 2,
+      "checkpoint_id": "cccccccccccccccccccccccccccccccc",
+      "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+      "revision": 3,
+      "phase": "resume_retryable",
+      "source_exit": {
+        "runtime": {
+          "operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "pid": 100,
+          "start_ticks": 123,
+          "cgroup_device": 1,
+          "cgroup_inode": 2
+        },
+        "receipt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "exited_at": "2026-11-14T12:00:02Z"
+      }
+    },
+    "proof": {
+      "version": 1,
+      "transition_id": "99999999999999999999999999999999",
+      "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+      "prior_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+      "prior_revision": 3,
+      "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+      "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+      "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
+      "evidence_sha256": "35995a8282afe116d72be9c1bc99d178b0658b0b79b2c51772348fb36a509cde",
+      "operation_id": "55555555555555555555555555555555",
+      "assignment_id": "66666666666666666666666666666666",
+      "assignment_epoch": 1,
+      "machine_generation": 3
+    },
+    "policy": {
+      "version": 1,
+      "policy_id": "11111111111111111111111111111111",
+      "contract": "same-boot-helper-cgroup-v1",
+      "source_helper_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "target_helper_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "audit_evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "allow_cgroup_recreation": true,
+      "not_before": "2026-11-14T12:01:05Z",
+      "expires_at": "2026-11-14T13:01:05Z"
+    },
+    "evidence": {
+      "version": 1,
+      "node_id": "0123456789abcdef0123456789abcdef",
+      "checkpoint_id": "cccccccccccccccccccccccccccccccc",
+      "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+      "expected_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+      "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+      "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+      "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
+      "source": {
+        "root": {
+          "resource_envelope": {
+            "version": 1,
+            "policy": {
+              "version": 1,
+              "node": {
+                "memory_max_bytes": 67108864,
+                "swap_max_bytes": 0,
+                "transfer_slots": 1
+              },
+              "host": {
+                "system_reserve_bytes": 1073741824,
+                "helper_reserve_bytes": 268435456,
+                "node_reserve_bytes": 134217728,
+                "runtime_budget_bytes": 3221225472
+              }
+            },
+            "host_total_bytes": 8589934592,
+            "fleet": {
+              "uid_base": 65536,
+              "gid_base": 65536,
+              "vcpus": 2,
+              "memory_mib": 1536,
+              "disk_mib": 3072
+            },
+            "qualification_reserve": {
+              "vcpus": 1,
+              "memory_mib": 768,
+              "disk_mib": 768
+            },
+            "node_executable_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "cgroups": [
+              {
+                "path": "/",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/persistent",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/smoke",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-node.service",
+                "memory_max": "67108864",
+                "memory_swap_max": "0"
+              }
+            ]
+          },
+          "runtime_profile": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 256,
+            "overhead_mib": 512,
+            "disk_mib": 256,
+            "snapshot_mib": 512,
+            "pids_max": 64
+          },
+          "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+          "cgroup_device": 2,
+          "cgroup_inode": 7,
+          "artifacts": {
+            "initrd": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "architecture": "amd64",
+            "helper": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "firecracker": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "jailer": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "kernel": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "rootfs": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "data_disk": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "preflight_policy_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "version": 1,
+          "boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "machine_id_hash": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "architecture": "amd64",
+          "kernel": "test",
+          "cpu_identity_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "helper_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profile_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "workspace_device": 1,
+          "workspace_inode": 2,
+          "filesystem_type": 3
+        },
+        "qualification": {
+          "resource_envelope": {
+            "version": 1,
+            "policy": {
+              "version": 1,
+              "node": {
+                "memory_max_bytes": 67108864,
+                "swap_max_bytes": 0,
+                "transfer_slots": 1
+              },
+              "host": {
+                "system_reserve_bytes": 1073741824,
+                "helper_reserve_bytes": 268435456,
+                "node_reserve_bytes": 134217728,
+                "runtime_budget_bytes": 3221225472
+              }
+            },
+            "host_total_bytes": 8589934592,
+            "fleet": {
+              "uid_base": 65536,
+              "gid_base": 65536,
+              "vcpus": 2,
+              "memory_mib": 1536,
+              "disk_mib": 3072
+            },
+            "qualification_reserve": {
+              "vcpus": 1,
+              "memory_mib": 768,
+              "disk_mib": 768
+            },
+            "node_executable_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "cgroups": [
+              {
+                "path": "/",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/persistent",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/smoke",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-node.service",
+                "memory_max": "67108864",
+                "memory_swap_max": "0"
+              }
+            ]
+          },
+          "runtime_profile": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 256,
+            "overhead_mib": 512,
+            "disk_mib": 256,
+            "snapshot_mib": 512,
+            "pids_max": 64
+          },
+          "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+          "cgroup_device": 2,
+          "cgroup_inode": 7,
+          "artifacts": {
+            "initrd": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "architecture": "amd64",
+            "helper": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "firecracker": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "jailer": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "kernel": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "rootfs": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "data_disk": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "preflight_policy_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "version": 1,
+          "boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "machine_id_hash": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "architecture": "amd64",
+          "kernel": "test",
+          "cpu_identity_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "helper_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profile_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "workspace_device": 1,
+          "workspace_inode": 8,
+          "filesystem_type": 3
+        },
+        "root_to_lane_binding_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "provenance_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "compatibility": {
+          "architecture": "amd64",
+          "host_id": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "host_kernel": "test",
+          "cpu_fingerprint_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "microcode_fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "firecracker_version": "1.12",
+          "jailer_version": "1.12",
+          "device_layout_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "target": {
+        "root": {
+          "resource_envelope": {
+            "version": 1,
+            "policy": {
+              "version": 1,
+              "node": {
+                "memory_max_bytes": 67108864,
+                "swap_max_bytes": 0,
+                "transfer_slots": 1
+              },
+              "host": {
+                "system_reserve_bytes": 1073741824,
+                "helper_reserve_bytes": 268435456,
+                "node_reserve_bytes": 134217728,
+                "runtime_budget_bytes": 3221225472
+              }
+            },
+            "host_total_bytes": 8589934592,
+            "fleet": {
+              "uid_base": 65536,
+              "gid_base": 65536,
+              "vcpus": 2,
+              "memory_mib": 1536,
+              "disk_mib": 3072
+            },
+            "qualification_reserve": {
+              "vcpus": 1,
+              "memory_mib": 768,
+              "disk_mib": 768
+            },
+            "node_executable_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "cgroups": [
+              {
+                "path": "/",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/persistent",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/smoke",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-node.service",
+                "memory_max": "67108864",
+                "memory_swap_max": "0"
+              }
+            ]
+          },
+          "runtime_profile": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 256,
+            "overhead_mib": 512,
+            "disk_mib": 256,
+            "snapshot_mib": 512,
+            "pids_max": 64
+          },
+          "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+          "cgroup_device": 2,
+          "cgroup_inode": 9,
+          "artifacts": {
+            "initrd": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "architecture": "amd64",
+            "helper": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "firecracker": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "jailer": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "kernel": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "rootfs": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "data_disk": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "preflight_policy_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "version": 1,
+          "boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "machine_id_hash": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "architecture": "amd64",
+          "kernel": "test",
+          "cpu_identity_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "helper_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "profile_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "workspace_device": 1,
+          "workspace_inode": 2,
+          "filesystem_type": 3
+        },
+        "qualification": {
+          "resource_envelope": {
+            "version": 1,
+            "policy": {
+              "version": 1,
+              "node": {
+                "memory_max_bytes": 67108864,
+                "swap_max_bytes": 0,
+                "transfer_slots": 1
+              },
+              "host": {
+                "system_reserve_bytes": 1073741824,
+                "helper_reserve_bytes": 268435456,
+                "node_reserve_bytes": 134217728,
+                "runtime_budget_bytes": 3221225472
+              }
+            },
+            "host_total_bytes": 8589934592,
+            "fleet": {
+              "uid_base": 65536,
+              "gid_base": 65536,
+              "vcpus": 2,
+              "memory_mib": 1536,
+              "disk_mib": 3072
+            },
+            "qualification_reserve": {
+              "vcpus": 1,
+              "memory_mib": 768,
+              "disk_mib": 768
+            },
+            "node_executable_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "cgroups": [
+              {
+                "path": "/",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/persistent",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/smoke",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                "memory_max": "max",
+                "memory_swap_max": "max"
+              },
+              {
+                "path": "/system.slice/agents-cloud-node.service",
+                "memory_max": "67108864",
+                "memory_swap_max": "0"
+              }
+            ]
+          },
+          "runtime_profile": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 256,
+            "overhead_mib": 512,
+            "disk_mib": 256,
+            "snapshot_mib": 512,
+            "pids_max": 64
+          },
+          "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+          "cgroup_device": 2,
+          "cgroup_inode": 9,
+          "artifacts": {
+            "initrd": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "architecture": "amd64",
+            "helper": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "firecracker": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "jailer": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "kernel": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "rootfs": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "data_disk": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "preflight_policy_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "version": 1,
+          "boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "machine_id_hash": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "architecture": "amd64",
+          "kernel": "test",
+          "cpu_identity_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "helper_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "profile_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "workspace_device": 1,
+          "workspace_inode": 8,
+          "filesystem_type": 3
+        },
+        "root_to_lane_binding_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "provenance_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "compatibility": {
+          "architecture": "amd64",
+          "host_id": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "host_kernel": "test",
+          "cpu_fingerprint_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "microcode_fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "firecracker_version": "1.12",
+          "jailer_version": "1.12",
+          "device_layout_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    "current_compatibility": {
+      "architecture": "amd64",
+      "host_id": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+      "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "host_kernel": "test",
+      "cpu_fingerprint_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+      "microcode_fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "firecracker_version": "1.12",
+      "jailer_version": "1.12",
+      "device_layout_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "issued_at": "2026-11-14T12:01:06Z"
+  },
+  "retirement": {
+    "version": 1,
+    "command": {
+      "historical_helper_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "historical_provenance_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "version": 1,
+      "operation_id": "11111111111111111111111111111111",
+      "resume": {
+        "profile_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "version": 1,
+        "manifest": {
+          "kind": "execution",
+          "durability": "local-only",
+          "snapshot_type": "full",
+          "version": 1,
+          "checkpoint_id": "cccccccccccccccccccccccccccccccc",
+          "source": {
+            "disk_owner_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifact_policy_id": "policy",
+            "network_mode": "isolated_no_nic",
+            "project_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "machine_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "generation": 1,
+            "assignment_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "assignment_epoch": 1,
+            "node_id": "0123456789abcdef0123456789abcdef",
+            "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+            "start_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "start_command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "suspend_operation_id": "dddddddddddddddddddddddddddddddd",
+            "suspend_command_sha256": "4c2eb22d608f6e79346cf8963e717dc59f06dbc909406d6894e28047c68a9770",
+            "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+            "kernel_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "rootfs_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "data_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "firecracker_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "jailer_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "guest_boot_id": "01234567-89ab-cdef-0123-456789abcdef"
+          },
+          "compatibility": {
+            "architecture": "amd64",
+            "host_id": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+            "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+            "host_kernel": "test",
+            "cpu_fingerprint_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+            "microcode_fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "firecracker_version": "1.12",
+            "jailer_version": "1.12",
+            "device_layout_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "resources": {
+            "version": 1,
+            "vcpus": 1,
+            "memory_mib": 256,
+            "overhead_mib": 512,
+            "disk_mib": 256,
+            "snapshot_mib": 512,
+            "pids_max": 64
+          },
+          "artifacts": {
+            "root": {
+              "bytes": 67108864,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "data": {
+              "bytes": 67108864,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "memory": {
+              "bytes": 268435456,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "state": {
+              "bytes": 4096,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          },
+          "created_at": "2026-11-14T12:00:01Z"
+        },
+        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+        "identity": {
+          "operation_id": "ffffffffffffffffffffffffffffffff",
+          "command_sha256": "",
+          "machine_generation": 2,
+          "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "assignment_epoch": 1,
+          "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+        },
+        "current_compatibility": {
+          "architecture": "amd64",
+          "host_id": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+          "host_kernel": "test",
+          "cpu_fingerprint_sha256": "df400b544b307ce7cbbe328f93679d22f2f4b9e6c112023b2df3347781f4aa47",
+          "microcode_fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "firecracker_version": "1.12",
+          "jailer_version": "1.12",
+          "device_layout_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "issued_at": "2026-11-14T12:00:03Z"
+      },
+      "expected_ownership": {
+        "version": 1,
+        "checkpoint_id": "cccccccccccccccccccccccccccccccc",
+        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+        "revision": 2,
+        "phase": "resume_claimed",
+        "source_exit": {
+          "runtime": {
+            "operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
+            "pid": 100,
+            "start_ticks": 123,
+            "cgroup_device": 1,
+            "cgroup_inode": 2
+          },
+          "receipt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "exited_at": "2026-11-14T12:00:02Z"
+        },
+        "resume": {
+          "operation_id": "ffffffffffffffffffffffffffffffff",
+          "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+          "machine_generation": 2,
+          "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "assignment_epoch": 1,
+          "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+        }
+      },
+      "issued_at": "2026-11-14T12:00:04Z"
+    },
+    "fence_sha256": "8f7a703e7e978567c61f0ed9e4fda7f1c2d7dc41e59d6c636fd780bfc30b95f8",
+    "preparation": {
+      "version": 1,
+      "command_sha256": "08cdb0674d2de2fd435248cbdf4f321234c4a9d6da2a1427c4d9f1c36cbbbba3",
+      "request_sha256": "f8eda3b656db0d616d6d0f74495a0d970bb1078af907e4803f2afa02c6f28de6",
+      "session_id": "22222222222222222222222222222222",
+      "inventory_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "prepared_at": "2026-11-14T12:01:04Z",
+      "expires_at": "2026-11-14T12:05:04Z"
+    },
+    "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "retained_disk_mib": 64,
+    "completed_at": "2026-11-14T12:01:05Z"
+  }
+}

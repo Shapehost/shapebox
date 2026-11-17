@@ -1,0 +1,209 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
+	f, cert, machine, policy, evidence, artifact := transitionHTTPFixtureWithDisk(t, 8192)
+	principal, e := f.service.Authenticate(f.ctx, f.token)
+	if e != nil {
+		t.Fatal(e)
+	}
+	actor := principal.User.ID
+	s := f.handler.machines
+	if e = s.ApproveCheckpointTransitionPolicy(f.ctx, actor, "lab", "policy", policy); e != nil {
+		t.Fatal(e)
+	}
+	prep, _, e := s.PrepareCheckpointTransition(f.ctx, actor, f.project, machine, "prepare", policy.PolicyID, artifact, evidence)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AcceptCheckpointTransitionPreparation(f.ctx, cert, prep.ID, evidence.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.db.ExecContext(f.ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id=$3`, evidence.TargetNodeGenerationSHA256, evidence.Target.Qualification.EffectiveRuntimeProfile().SHA256(), evidence.NodeID); e != nil {
+		t.Fatal(e)
+	}
+	f.handler.secure = true
+	f.handler.enrollment = enrollment.NewStore(f.db, nil)
+	request := func(path string, input any, want int, out any) {
+		t.Helper()
+		raw, _ := json.Marshal(input)
+		r := httptest.NewRequest("POST", f.server.URL+path, strings.NewReader(string(raw)))
+		r.Header.Set("Content-Type", "application/json")
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
+		w := httptest.NewRecorder()
+		if strings.HasPrefix(path, "/v1/projects/") {
+			r.AddCookie(&http.Cookie{Name: f.handler.cookie, Value: f.token})
+			r.Header.Set("Origin", f.server.URL)
+			r.Header.Set("X-CSRF-Token", auth.CSRF(f.token))
+			f.handler.ServeHTTP(w, r)
+		} else {
+			f.handler.ServeHTTP(w, r)
+		}
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		if out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatal("response decode")
+		}
+	}
+	var admitted struct {
+		Checkpoint machines.TransitionOperation `json:"checkpoint"`
+		Replayed   bool                         `json:"replayed"`
+	}
+	admissionPath := "/v1/projects/" + f.project + "/machines/" + machine + "/checkpoint-transition-resume"
+	input := map[string]string{"key": "launch", "preparation_id": prep.ID}
+	request(admissionPath, input, 202, &admitted)
+	request(admissionPath, input, 202, &admitted)
+	if !admitted.Replayed {
+		t.Fatal("admission replay absent")
+	}
+	c := admitted.Checkpoint.Command
+	q := *c.CheckpointTransition
+	selection := map[string]string{"checkpoint_id": admitted.Checkpoint.CheckpointID, "command_sha256": c.SHA256()}
+	if _, e = s.AuthorizeStart(f.ctx, cert, c.OperationID, c.SHA256()); e == nil {
+		t.Fatal("generic start exposed")
+	}
+	var selected struct {
+		Checkpoint machines.TransitionOperation `json:"checkpoint"`
+	}
+	request("/v1/nodes/checkpoints/transition-resume-select", selection, 200, &selected)
+	if selected.Checkpoint.Command.SHA256() != c.SHA256() {
+		t.Fatal("selection changed")
+	}
+	var prepared struct {
+		Request hostruntime.TransitionResumePreparationRequest `json:"request"`
+		Grant   executiongrant.Grant                           `json:"grant"`
+	}
+	request("/v1/nodes/checkpoints/transition-resume-prepare-authorize", selection, 200, &prepared)
+	p := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: prepared.Request.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: evidence.Source.ProvenanceSHA256, TargetProvenanceSHA256: evidence.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(evidence.Target.Root), CurrentLaneSHA256: evidence.TargetNodeGenerationSHA256, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: prepared.Request.IssuedAt, ExpiresAt: prepared.Request.ExpiresAt}
+	execution := hostruntime.TransitionResumeExecution{Version: 1, Request: prepared.Request, Preparation: p}
+	var authorized struct {
+		Grant executiongrant.Grant `json:"grant"`
+	}
+	request("/v1/nodes/checkpoints/transition-resume-authorize", execution, 200, &authorized)
+	var historical struct {
+		Grant executiongrant.Grant `json:"grant"`
+		Found bool                 `json:"found"`
+	}
+	if _, e = f.db.ExecContext(f.ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp() WHERE id=$1`, q.TargetArtifactPolicyID); e != nil {
+		t.Fatal(e)
+	}
+	request("/v1/nodes/checkpoints/transition-resume-authorization-lookup", execution, 200, &historical)
+	if !historical.Found || transitionTestHash(historical.Grant) != transitionTestHash(authorized.Grant) {
+		t.Fatal("historical issuance was changed")
+	}
+	changed := execution
+	changed.Preparation.SessionID = strings.Repeat("4", 32)
+	request("/v1/nodes/checkpoints/transition-resume-authorization-lookup", changed, 200, &historical)
+	if historical.Found {
+		t.Fatal("foreign execution acquired issuance")
+	}
+	if _, e = f.db.ExecContext(f.ctx, `UPDATE node_artifact_policies SET revoked_at=NULL WHERE id=$1`, q.TargetArtifactPolicyID); e != nil {
+		t.Fatal(e)
+	}
+	receipt, e := s.AckCommand(f.ctx, cert, c.OperationID, c.SHA256())
+	if e != nil || receipt.CommandSHA256 != c.SHA256() {
+		t.Fatal("dedicated receipt missing", e)
+	}
+	status := terminalRuntimeReport(c, "running", true).Status
+	status.ProfileSHA256 = q.ProfileSHA256
+	shape := q.Manifest.Resources
+	status.RuntimeProfile = &shape
+	status.RuntimeProfileSHA256 = shape.SHA256()
+	status.StartedAt = authorized.Grant.Payload.IssuedAt
+	status.GuestBootID = q.Manifest.Source.GuestBootID
+	status.Evidence.GuestBootID = status.GuestBootID
+	launched := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: execution.SHA256(), Command: q, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: q.CurrentCompatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: time.Now().UTC()}
+	if !launched.ValidForExecution(execution) {
+		t.Fatal("invalid launch fixture")
+	}
+	request("/v1/nodes/checkpoints/transition-resume-complete", launched, 200, &admitted)
+	request("/v1/nodes/checkpoints/transition-resume-complete", launched, 200, &admitted)
+	if !admitted.Replayed {
+		t.Fatal("completion replay missing")
+	}
+	observed := machines.RuntimeObservation{ReportKey: strings.Repeat("9", 32), OperationID: c.OperationID, CommandSHA256: c.SHA256(), ObservedAt: time.Now().UTC(), Status: status}
+	if _, _, e = s.ObserveRuntime(f.ctx, cert, observed); e != nil {
+		t.Fatal("ordinary v7 observation", e)
+	}
+	successor, _, e := s.Suspend(f.ctx, actor, f.project, machine, "successor")
+	if e != nil {
+		t.Fatal("successor suspend", e)
+	}
+	discovery := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: successor.Discovery, RequestSHA256: successor.Discovery.SHA256(), Compatibility: q.CurrentCompatibility, ProfileSHA256: status.ProfileSHA256, GuestBootID: status.GuestBootID, ObservedAt: successor.Discovery.IssuedAt}
+	successor, _, e = s.CompleteCheckpointDiscovery(f.ctx, cert, discovery)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sc := *successor.SuspendCommand
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: successor.ID, Source: sc.ManifestSource(), Compatibility: q.CurrentCompatibility, Resources: sc.Resources, CreatedAt: sc.IssuedAt, Artifacts: q.Manifest.Artifacts}
+	if _, e = s.AuthorizeSuspend(f.ctx, cert, successor.ID, sc.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	sr := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: launched.Runtime, ReceiptSHA256: strings.Repeat("f", 64), ExitedAt: time.Now().UTC()}, CompletedAt: time.Now().UTC()}
+	if _, _, e = s.CompleteSuspend(f.ctx, cert, sr); e != nil {
+		t.Fatal("successor completion", e)
+	}
+	ordinary, _, e := s.Resume(f.ctx, actor, f.project, machine, "ordinary-successor")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if ordinary.ResumeCommand.Version != 5 || ordinary.ResumeCommand.CheckpointTransition != nil || ordinary.ResumeCommand.Template.ArtifactPolicyID != q.TargetArtifactPolicyID {
+		t.Fatal("ordinary successor lineage lost")
+	}
+	if _, e = s.AuthorizeResume(f.ctx, cert, ordinary.ID, ordinary.ResumeCommand.SHA256()); e != nil {
+		t.Fatal("ordinary resume authority", e)
+	}
+	current := *ordinary.ResumeCommand
+	rc := *current.CheckpointResume
+	resumedStatus := status
+	resumedStatus.OperationID = current.OperationID
+	resumedStatus.CommandSHA256 = current.SHA256()
+	resumedStatus.ProfileSHA256 = rc.ProfileSHA256
+	resumedStatus.StartedAt = rc.IssuedAt
+	resumed := hostruntime.ResumeResult{Version: 1, Command: rc, Status: resumedStatus, Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: rc.CurrentCompatibility.HostBootID, PID: 200, StartTicks: 2, CgroupDevice: 1, CgroupInode: 4}, CompletedAt: time.Now().UTC()}
+	if _, _, e = s.CompleteResume(f.ctx, cert, resumed); e != nil {
+		t.Fatal("ordinary successor completion", e)
+	}
+	stop, _, e := s.Stop(f.ctx, actor, f.project, machine, "stop-successor")
+	if e != nil {
+		t.Fatal("ordinary successor stop", e)
+	}
+	if _, e = s.AuthorizeStop(f.ctx, cert, current.OperationID, current.SHA256()); e != nil {
+		t.Fatal("ordinary successor stop authority", e)
+	}
+	stopped := resumed.Status
+	stopped.State = "stopped"
+	stoppedAt := time.Now().UTC()
+	stopped.StoppedAt = &stoppedAt
+	stopped.Evidence.CleanupVerified = true
+	stopObservation := machines.RuntimeObservation{ReportKey: strings.Repeat("8", 32), OperationID: current.OperationID, CommandSHA256: current.SHA256(), ObservedAt: stoppedAt, Status: stopped}
+	if _, _, e = s.ObserveRuntime(f.ctx, cert, stopObservation); e != nil {
+		t.Fatal("ordinary successor stop observation", e)
+	}
+	if _, _, e = s.CompleteStop(f.ctx, cert, machines.StopResult{StopOperationID: stop.OperationID, CommandSHA256: current.SHA256(), Status: stopped}); e != nil {
+		t.Fatal("ordinary successor stop completion", e)
+	}
+	var count int
+	if e = f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM checkpoint_transition_execution_grants WHERE operation_id=$1`, c.OperationID).Scan(&count); e != nil || count != 1 {
+		t.Fatal("issuance changed during replay", count, e)
+	}
+}

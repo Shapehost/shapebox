@@ -38,6 +38,8 @@ type profiledRuntime interface {
 }
 
 type runtimeHandler struct {
+	transitionPolicy     hostruntime.PolicyObserver
+	transitionContext    func(context.Context) context.Context
 	historicalGeneration string
 	manager              persistentRuntime
 	trust                RuntimeTrust
@@ -71,6 +73,10 @@ func loadRuntimeTrust(path string) (RuntimeTrust, error) {
 func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.manager == nil {
 		http.Error(w, "persistent runtime disabled", 404)
+		return
+	}
+	if r.URL.Path == transitionEvidencePath {
+		h.serveTransitionEvidence(w, r)
 		return
 	}
 	if r.URL.Path == qualificationProvenancePath {

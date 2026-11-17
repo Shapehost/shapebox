@@ -190,6 +190,10 @@ func inspectRecoveryResources(ctx context.Context, p Profile, prepared Persisten
 	return inspectRecoveryResourcesMode(ctx, p, prepared, &launched, false)
 }
 func inspectRecoveryResourcesMode(ctx context.Context, p Profile, prepared PersistentOwnership, launched *LaunchedOwnership, containedLive bool) (r *recoveryResources, err error) {
+	return inspectRecoveryResourcesLocation(ctx, p, prepared, launched, containedLive, false)
+}
+
+func inspectRecoveryResourcesLocation(ctx context.Context, p Profile, prepared PersistentOwnership, launched *LaunchedOwnership, containedLive, ambiguousQuarantine bool) (r *recoveryResources, err error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
@@ -218,7 +222,10 @@ func inspectRecoveryResourcesMode(ctx context.Context, p Profile, prepared Persi
 			r.close()
 		}
 	}()
-	work := filepath.Join(p.Workspace, "persistent-disks", prepared.OperationID)
+	work, locationErr := transitionRecoveryWorkRoot(p, prepared, ambiguousQuarantine)
+	if locationErr != nil {
+		return r, locationErr
+	}
 	jail := filepath.Join(work, "jails", "firecracker", prepared.OperationID, "root")
 	var st unix.Stat_t
 	r.work, st, e = recoveryOpen(work, prepared.Work, true, false)

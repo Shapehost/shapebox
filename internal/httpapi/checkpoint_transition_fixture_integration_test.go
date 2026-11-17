@@ -24,6 +24,9 @@ func transitionTestHash(v any) string {
 	return hex.EncodeToString(h[:])
 }
 func transitionHTTPFixture(t *testing.T) (*eventFixture, *x509.Certificate, string, hostruntime.CheckpointTransitionPolicy, hostruntime.CheckpointTransitionEvidence, string) {
+	return transitionHTTPFixtureWithDisk(t, 3072)
+}
+func transitionHTTPFixtureWithDisk(t *testing.T, diskMiB int64) (*eventFixture, *x509.Certificate, string, hostruntime.CheckpointTransitionPolicy, hostruntime.CheckpointTransitionEvidence, string) {
 	t.Helper()
 	f := newEventFixture(t)
 	db, ctx := f.db, f.ctx
@@ -42,7 +45,7 @@ func transitionHTTPFixture(t *testing.T) (*eventFixture, *x509.Certificate, stri
 	s := machines.NewStore(db)
 	h := strings.Repeat("e", 64)
 	shape := runtimeprofile.Legacy()
-	envelope := hostruntime.ResourceEnvelope{Version: 1, Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 64 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20, RuntimeBudgetBytes: 3 << 30}}, HostTotalBytes: 8 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: strings.Repeat("1", 64)}
+	envelope := hostruntime.ResourceEnvelope{Version: 1, Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 64 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20, RuntimeBudgetBytes: 3 << 30}}, HostTotalBytes: 8 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: diskMiB}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: strings.Repeat("1", 64)}
 	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
 		envelope.Cgroups = append(envelope.Cgroups, hostruntime.ResourceCgroup{Path: path, MemoryMax: "max", MemorySwapMax: "max"})
 	}
@@ -60,7 +63,7 @@ func transitionHTTPFixture(t *testing.T) (*eventFixture, *x509.Certificate, stri
 	if e := s.ConfigureQuota(ctx, actor, f.project, machines.Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
 		t.Fatal("configure project quota", e)
 	}
-	if e := s.ConfigureCapacity(ctx, actor, "node-a", machines.Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}); e != nil {
+	if e := s.ConfigureCapacity(ctx, actor, "node-a", machines.Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: diskMiB}); e != nil {
 		t.Fatal("configure bounded fleet capacity", e)
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id='node-a'`, sourceSHA, shape.SHA256()); e != nil {

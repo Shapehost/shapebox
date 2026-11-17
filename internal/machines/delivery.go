@@ -62,7 +62,7 @@ func loadCommand(ctx context.Context, tx *sql.Tx, node, operation string) (Comma
 	return c, nil
 }
 func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, c Command) error {
-	if c.Version == 5 || c.Version == 6 {
+	if c.Version == 5 || c.Version == 6 || c.Version == 7 {
 		return ErrConflict
 	} // Dedicated checkpoint dispatch and grants only.
 	// Requester authorization precedes quota/node locks, as at admission.

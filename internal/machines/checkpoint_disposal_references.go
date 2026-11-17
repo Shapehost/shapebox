@@ -14,25 +14,42 @@ import (
 // rows or guessed filesystem absence. Node/machine locks held by the caller
 // serialize this proof with retirement and disposal admission/completion.
 func checkpointDisposalReferences(ctx context.Context, tx *sql.Tx, cp CheckpointOperation) ([]checkpoint.ResumeRetirementDisposalReference, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id WHERE r.checkpoint_id=$1 LIMIT 17`, cp.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.result FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 LIMIT 17`, cp.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type pair struct {
 		retirement hostruntime.CheckpointResumeRetirementResult
-		disposal   hostruntime.CheckpointResumeDisposalResult
+		reference  checkpoint.ResumeRetirementDisposalReference
 	}
 	var pairs []pair
 	for rows.Next() {
-		var r, d []byte
-		if err = rows.Scan(&r, &d); err != nil {
+		var r, d, typed []byte
+		if err = rows.Scan(&r, &d, &typed); err != nil {
 			return nil, err
 		}
 		var p pair
-		if json.Unmarshal(r, &p.retirement) != nil || json.Unmarshal(d, &p.disposal) != nil || !p.retirement.ValidFor(p.retirement.Command) || !p.disposal.ValidFor(p.disposal.Command) || p.disposal.Command.Retirement.SHA256() != p.retirement.SHA256() || cp.SuspendReceipt == nil || p.retirement.Command.Resume.ManifestSHA256 != cp.SuspendReceipt.Manifest.SHA256() {
+		if json.Unmarshal(r, &p.retirement) != nil || !p.retirement.ValidFor(p.retirement.Command) || cp.SuspendReceipt == nil || p.retirement.Command.Resume.ManifestSHA256 != cp.SuspendReceipt.Manifest.SHA256() {
 			return nil, ErrConflict
 		}
+		if len(d) > 0 && len(typed) > 0 {
+			return nil, ErrConflict
+		}
+		if len(typed) > 0 {
+			var disposal hostruntime.TransitionPredecessorDisposalResult
+			if json.Unmarshal(typed, &disposal) != nil || !disposal.ValidFor(disposal.Command) || disposal.Command.Retirement.SHA256() != p.retirement.SHA256() {
+				return nil, ErrConflict
+			}
+			p.reference = disposal.StoreDisposal()
+		} else {
+			var disposal hostruntime.CheckpointResumeDisposalResult
+			if json.Unmarshal(d, &disposal) != nil || !disposal.ValidFor(disposal.Command) || disposal.Command.Retirement.SHA256() != p.retirement.SHA256() {
+				return nil, ErrConflict
+			}
+			p.reference = disposal.StoreDisposal()
+		}
+
 		pairs = append(pairs, p)
 	}
 	if err = rows.Err(); err != nil {
@@ -57,7 +74,7 @@ func checkpointDisposalReferences(ctx context.Context, tx *sql.Tx, cp Checkpoint
 		if err != nil || len(owner.RetiredAttempts) != i+1 {
 			return nil, ErrConflict
 		}
-		refs[i] = p.disposal.StoreDisposal()
+		refs[i] = p.reference
 	}
 	if !checkpoint.ResumeDisposalsValidFor(cp.SuspendReceipt.Manifest, owner, refs) {
 		return nil, ErrConflict

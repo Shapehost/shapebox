@@ -38,6 +38,16 @@ func readCheckpointState(path string) ([]byte, error) {
 
 func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {
 	switch path {
+	case "/v1/nodes/checkpoints/transition-resume-authorization-lookup", "/v1/nodes/checkpoints/transition-resume-select", "/v1/nodes/checkpoints/transition-resume-prepare-authorize", "/v1/nodes/checkpoints/transition-resume-authorize", "/v1/nodes/checkpoints/transition-resume-complete":
+
+	case "/v1/nodes/checkpoints/transition-ownership-observation-authorize", "/v1/nodes/checkpoints/transition-ownership-observation-complete":
+	case "/v1/nodes/checkpoints/transition-collect-authorize", "/v1/nodes/checkpoints/transition-collect-complete":
+	case "/v1/nodes/checkpoints/transition-cleanup-authorize", "/v1/nodes/checkpoints/transition-cleanup-complete":
+	case "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-authorize", "/v1/nodes/checkpoints/transition-ambiguous-complete":
+	case "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-complete":
+	case "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete":
+	case "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-disposal-authorize", "/v1/nodes/checkpoints/transition-disposal-complete":
+	case "/v1/nodes/checkpoints/transition-terminal-prepare-authorize", "/v1/nodes/checkpoints/transition-terminal-authorize", "/v1/nodes/checkpoints/transition-terminal-complete":
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete":
 	case "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete",

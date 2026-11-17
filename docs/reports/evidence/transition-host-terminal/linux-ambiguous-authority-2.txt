@@ -1,0 +1,11 @@
+=== RUN   TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation
+=== RUN   TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/grant-signature
+=== RUN   TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/prepared
+=== RUN   TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/launched
+=== RUN   TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/cancel
+--- PASS: TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation (2.14s)
+    --- PASS: TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/grant-signature (0.55s)
+    --- PASS: TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/prepared (0.53s)
+    --- PASS: TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/launched (0.53s)
+    --- PASS: TestTransitionAmbiguousRevalidatesAuthorityBeforeMutation/cancel (0.53s)
+PASS

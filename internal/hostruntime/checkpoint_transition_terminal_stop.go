@@ -1,0 +1,123 @@
+package hostruntime
+
+import (
+	"context"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"os"
+	"path/filepath"
+	"reflect"
+	"time"
+)
+
+func transitionStoppedMatches(stopped PersistentStatus, r TransitionResumeResult) bool {
+	if !stopped.ValidObservation() || stopped.State != "stopped" || stopped.Shutdown == nil || !stopped.Shutdown.validFor(stopped) {
+		return false
+	}
+	candidate := stopped
+	candidate.State = "running"
+	candidate.StoppedAt = nil
+	candidate.Shutdown = nil
+	candidate.Evidence.CleanupVerified = false
+	return reflect.DeepEqual(candidate, r.Status)
+}
+
+func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, id, hash, stopID string) (PersistentStatus, error) {
+	var zero PersistentStatus
+	if e := ctx.Err(); e != nil {
+		return zero, e
+	}
+	g, e := readCheckpointAccountingProjection(ctx, m.p)
+	if e != nil {
+		return zero, e
+	}
+	if !operationPattern.MatchString(id) || !operationPattern.MatchString(stopID) || id == stopID || !digestPattern.MatchString(hash) {
+		return zero, ErrInvalid
+	}
+	r, ok := g.transitionResumed[id]
+	if !ok || r.Command.SHA256() != hash {
+		return zero, ErrProfileConflict
+	}
+	if prior, ok := g.stopped[id]; ok {
+		if prior.Shutdown.StopOperationID != stopID {
+			return zero, ErrProfileConflict
+		}
+		return prior, nil
+	}
+	if m.closed || m.session == nil || m.lock == nil || m.active.OperationID != id || m.active.CommandSHA256 != hash || m.active.State != "running" {
+		return zero, ErrRecoveryRequired
+	}
+	backend, ok := m.session.(shutdownBackend)
+	if !ok {
+		return zero, ErrRecoveryRequired
+	}
+	identityBackend, ok := m.session.(persistentCheckpointBackend)
+	if !ok {
+		return zero, ErrRecoveryRequired
+	}
+	identity, e := identityBackend.CheckpointRuntimeIdentity(ctx)
+	if e != nil || identity != r.Runtime {
+		return zero, ErrRecoveryRequired
+	}
+	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
+	intent := checkpointStopIntent{Version: 1, StopOperationID: stopID, Runtime: identity}
+	path := filepath.Join(dir, id+".checkpoint-stop-intent.json")
+	if raw, err := readJournalMode(path, true); err == nil {
+		var old checkpointStopIntent
+		if decode(raw, &old) != nil || old != intent {
+			return zero, ErrProfileConflict
+		}
+	} else if !os.IsNotExist(err) {
+		return zero, err
+	} else if err = writeExclusive(dir, id+".checkpoint-stop-intent.json", intent); err != nil {
+		return zero, err
+	}
+	if e = m.cancelGuestExec(); e != nil {
+		return zero, e
+	}
+	evidence := ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: id, StartCommandSHA256: hash, GuestBootID: m.active.GuestBootID}
+	if e = m.recordShutdown("intent", evidence); e != nil {
+		return zero, e
+	}
+	shutdown, e := backend.Shutdown(ctx, evidence, m.recordShutdown)
+	if e != nil {
+		return zero, e
+	}
+	if !shutdown.validFor(m.active) {
+		return zero, ErrRecoveryRequired
+	}
+	if e = m.session.Stop(); e != nil {
+		return zero, e
+	}
+	exited := time.Now().UTC()
+	proof := checkpoint.ExitProof{Runtime: identity, ExitedAt: exited}
+	proof.ReceiptSHA256 = snapshotHash(struct {
+		Manifest string
+		Runtime  checkpoint.RuntimeIdentity
+		ExitedAt time.Time
+	}{r.Command.ManifestSHA256, identity, exited})
+	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if e != nil {
+		return zero, e
+	}
+	defer store.Close()
+	if _, e = store.RecordTransitionExit(ctx, r.Command.Manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), proof); e != nil {
+		return zero, e
+	}
+	if e = writeExclusive(dir, id+".resume-exited.json", proof); e != nil {
+		return zero, e
+	}
+	status := r.Status
+	status.State = "stopped"
+	status.StoppedAt = &exited
+	status.Evidence.CleanupVerified = true
+	status.Shutdown = &shutdown
+	if !transitionStoppedMatches(status, r) {
+		return zero, ErrRecoveryRequired
+	}
+	if e = writeExclusive(dir, id+".checkpoint-stopped.json", status); e != nil {
+		return zero, e
+	}
+	m.session = nil
+	m.active = status
+	return status, nil
+}

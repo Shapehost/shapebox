@@ -123,8 +123,11 @@ func execRuntimeDesired(ctx context.Context, tx *sql.Tx, project, machine, start
 	if e != nil {
 		return empty, e
 	}
+	if e = runtimeArtifactPolicy(ctx, tx, c); e != nil {
+		return empty, e
+	}
 	var eligible bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_runtime_inventory v JOIN nodes n ON n.id=v.node_id JOIN node_inventory ni ON ni.id=n.id JOIN node_capacities cap ON cap.node_id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN machine_templates t ON t.id=v.template_id JOIN node_artifact_policies p ON p.id=t.artifact_policy_id JOIN project_quotas quota ON quota.project_id=v.project_id JOIN machine_reservations r ON r.machine_id=v.id JOIN machine_command_receipts receipt ON receipt.operation_id=v.current_operation_id AND receipt.assignment_id=v.assignment_id AND receipt.node_id=v.node_id WHERE v.id=$1 AND v.runtime_current AND ni.state='Ready' AND ni.readiness_scope='linux_microvm' AND NOT cap.maintenance AND n.reported_generation=v.node_generation_sha256 AND n.pool=t.pool AND quota.pool=t.pool AND p.revoked_at IS NULL AND p.manifest=$2::jsonb AND q.receipt->'host_generation'->'artifacts'=p.manifest AND receipt.command_sha256=$3 AND r.released_at IS NULL AND r.compute_released_at IS NULL)`, machine, string(c.Artifacts), c.SHA256()).Scan(&eligible)
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_runtime_inventory v JOIN nodes n ON n.id=v.node_id JOIN node_inventory ni ON ni.id=n.id JOIN node_capacities cap ON cap.node_id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN machine_templates t ON t.id=v.template_id JOIN node_artifact_policies p ON p.id=$4 JOIN project_quotas quota ON quota.project_id=v.project_id JOIN machine_reservations r ON r.machine_id=v.id JOIN machine_command_receipts receipt ON receipt.operation_id=v.current_operation_id AND receipt.assignment_id=v.assignment_id AND receipt.node_id=v.node_id WHERE v.id=$1 AND v.runtime_current AND ni.state='Ready' AND ni.readiness_scope='linux_microvm' AND NOT cap.maintenance AND n.reported_generation=v.node_generation_sha256 AND n.pool=t.pool AND quota.pool=t.pool AND p.revoked_at IS NULL AND p.manifest=$2::jsonb AND q.receipt->'host_generation'->'artifacts'=p.manifest AND receipt.command_sha256=$3 AND r.released_at IS NULL AND r.compute_released_at IS NULL)`, machine, string(c.Artifacts), c.SHA256(), c.Template.ArtifactPolicyID).Scan(&eligible)
 	if e != nil {
 		return empty, e
 	}

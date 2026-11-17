@@ -281,6 +281,9 @@ func commandRuntimeProfileMatches(c Command, s hostruntime.PersistentStatus) boo
 		shape := c.Template.EffectiveRuntimeProfile()
 		return s.ProfileSHA256 == c.ColdOrigin.TargetProfileSHA256 && s.RuntimeProfile != nil && *s.RuntimeProfile == shape && s.RuntimeProfileSHA256 == shape.SHA256()
 	}
+	if c.Version == 7 {
+		return c.CheckpointTransition != nil && s.ProfileSHA256 == c.CheckpointTransition.ProfileSHA256 && s.RuntimeProfile != nil && *s.RuntimeProfile == c.CheckpointTransition.Manifest.Resources && s.RuntimeProfileSHA256 == c.CheckpointTransition.Manifest.Source.RuntimeProfileSHA256
+	}
 	if c.Version == 6 {
 		return c.CheckpointColdRecovery != nil && s.RuntimeProfile != nil && *s.RuntimeProfile == c.CheckpointColdRecovery.Abort.Command.Resume.Manifest.Resources && s.RuntimeProfileSHA256 == c.CheckpointColdRecovery.Abort.Command.Resume.Manifest.Source.RuntimeProfileSHA256
 	}
