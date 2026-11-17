@@ -15,15 +15,16 @@ func historicalHelperRoute(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case checkpointPrefix + "transition-resume-lookup", checkpointPrefix + "resume-retirement-lookup", checkpointPrefix + "resume-retirement-prepare", checkpointPrefix + "resume-retirement", checkpointPrefix + "resume-disposal-lookup", checkpointPrefix + "resume-disposal-prepare", checkpointPrefix + "resume-disposal":
+	case checkpointPrefix + "ordinary-resume-recovery-prepare", checkpointPrefix + "ordinary-resume-recovery", checkpointPrefix + "ordinary-resume-recovery-lookup", checkpointPrefix + "transition-resume-lookup", checkpointPrefix + "resume-retirement-lookup", checkpointPrefix + "resume-retirement-prepare", checkpointPrefix + "resume-retirement", checkpointPrefix + "resume-disposal-lookup", checkpointPrefix + "resume-disposal-prepare", checkpointPrefix + "resume-disposal":
 		return true
 	}
 	return false
 }
 
 // ServeHistoricalRecovery deliberately does not initialize ordinary helper
-// delegation or qualification. Signed retirement/disposal and committed transition
-// receipt lookup are reachable; no transition preparation or launch is admitted.
+// delegation or qualification. Signed ordinary terminal recovery, retirement,
+// disposal and committed transition receipt lookup are reachable; no transition
+// preparation or launch is admitted.
 func ServeHistoricalRecovery(ctx context.Context, c Config) (resultErr error) {
 	if os.Geteuid() != 0 || c.HistoricalRecovery == nil {
 		return errors.New("root historical recovery configuration required")
@@ -49,8 +50,15 @@ func ServeHistoricalRecovery(ctx context.Context, c Config) (resultErr error) {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
-	if err = manager.ConfigureCheckpointResumeRetirementPolicy(*c.ResumeRetirementPolicy); err != nil {
-		return err
+	if c.ResumeRetirementPolicy != nil {
+		if err = manager.ConfigureCheckpointResumeRetirementPolicy(*c.ResumeRetirementPolicy); err != nil {
+			return err
+		}
+	}
+	if c.OrdinaryResumeRecoveryPolicy != nil {
+		if err = manager.ConfigureOrdinaryResumeRecoveryPolicy(*c.OrdinaryResumeRecoveryPolicy); err != nil {
+			return err
+		}
 	}
 	runtime := &runtimeHandler{manager: manager, trust: trust, historicalGeneration: c.HistoricalRecovery.NodeGenerationSHA256}
 	return serveWithOperations(ctx, c, nil, nil, nil, nil, nil, runtime)

@@ -89,6 +89,11 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 					return e
 				}
 				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
+				if c.OrdinaryResumeRecoveryPolicy != nil {
+					if e = manager.ConfigureOrdinaryResumeRecoveryPolicy(*c.OrdinaryResumeRecoveryPolicy); e != nil {
+						return e
+					}
+				}
 				if c.ResumeRetirementPolicy != nil {
 					if e = manager.ConfigureCheckpointResumeRetirementPolicy(*c.ResumeRetirementPolicy); e != nil {
 						return e

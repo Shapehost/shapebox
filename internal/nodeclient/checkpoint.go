@@ -16,6 +16,10 @@ import (
 )
 
 type CheckpointRuntime struct {
+	OrdinaryResumeRecoveryPrepare func(context.Context, string, hostruntime.OrdinaryResumeRecoveryPreparationRequest, executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryPreparation, error)
+	OrdinaryResumeRecoveryExecute func(context.Context, string, hostruntime.OrdinaryResumeRecoveryExecution, executiongrant.Grant) (hostruntime.OrdinaryResumeRecoveryResult, error)
+	OrdinaryResumeRecoveryLookup  func(context.Context, string, hostruntime.OrdinaryResumeRecoveryCommand) (hostruntime.OrdinaryResumeRecoveryResult, bool, error)
+
 	TransitionResumePrepare func(context.Context, string, hostruntime.TransitionResumePreparationRequest, executiongrant.Grant) (hostruntime.TransitionResumePreparation, error)
 	TransitionResumeExecute func(context.Context, string, hostruntime.TransitionExecutionAuthorization) (hostruntime.TransitionResumeResult, error)
 	TransitionResumeLookup  func(context.Context, string, hostruntime.TransitionResumeCommand) (hostruntime.TransitionResumeResult, bool, error)
@@ -82,6 +86,8 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	OrdinaryResumeRecovery *ordinaryResumeRecoveryState `json:"ordinary_resume_recovery,omitempty"`
+
 	TransitionResume *transitionResumeState `json:"transition_resume,omitempty"`
 
 	TransitionObservation         *transitionObservationState         `json:"transition_observation,omitempty"`
@@ -130,6 +136,9 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "ordinary-resume-recovery" && s.OrdinaryResumeRecovery != nil && s.OrdinaryResumeRecovery.Result != nil {
+		return s.OrdinaryResumeRecovery.Result
+	}
 	if s.Phase == "transition-resume" && s.TransitionResume != nil && s.TransitionResume.Result != nil {
 		return s.TransitionResume.Result
 	}
@@ -206,6 +215,10 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "ordinary-resume-recovery" && s.OrdinaryResumeRecovery != nil {
+		q := s.OrdinaryResumeRecovery.Command
+		return q.Resume.Manifest.Source.NodeID, q.Resume.Identity.NodeGenerationSHA256, q.OperationID, q.SHA256()
+	}
 	if s.Phase == "transition-resume" && s.TransitionResume != nil {
 		c := s.TransitionResume.Command
 		return c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256()
@@ -302,6 +315,12 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "ordinary-resume-recovery" {
+		return s.validOrdinaryResumeRecovery()
+	}
+	if s.OrdinaryResumeRecovery != nil {
+		return false
+	}
 	if s.Phase == "transition-resume" {
 		return s.validTransitionResume()
 	}
@@ -641,6 +660,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 	return s, nil
 }
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
+	if s.Phase == "ordinary-resume-recovery" {
+		return errors.New("ordinary resume recovery requires explicit selected delivery")
+	}
 	if s.Phase == "transition-observation" {
 		return c.flushTransitionObservation(ctx, s)
 	}
