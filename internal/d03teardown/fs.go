@@ -212,8 +212,10 @@ func (e *Env) inventory(logical string, policy ownerPolicy, link bool) (Inventor
 	return out, nil
 }
 
+// readNames lists a directory opened without following a final symlink, so a
+// directory swapped for a link after its Lstat is refused instead of listed.
 func readNames(dir string) ([]string, error) {
-	f, err := os.Open(dir)
+	f, err := openDirNoFollow(dir)
 	if err != nil {
 		return nil, err
 	}

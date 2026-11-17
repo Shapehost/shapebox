@@ -950,3 +950,21 @@ func TestFixtureLinkRefusals(t *testing.T) {
 		})
 	}
 }
+
+// TestReadNamesRefusesDirectoryLink proves the inventory walk never lists a
+// directory reached through a final symlink.
+func TestReadNamesRefusesDirectoryLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/real", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", dir+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readNames(dir + "/real"); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := readNames(dir + "/link"); err == nil {
+		t.Fatalf("listed %v through a directory link", names)
+	}
+}
