@@ -18,6 +18,8 @@ type CheckpointDrainedOperation struct {
 	ExitedAt      time.Time
 }
 type CheckpointDrainHistory struct {
+	// RecoveredLaunched is an explicitly recovered launched attempt without an accepted resume receipt.
+	RecoveredLaunched map[string]OrdinaryResumeRecoveryResult
 	// CheckpointResumed records terminal provenance from validated resume receipts.
 	CheckpointResumed    map[string]bool
 	Unlaunched           map[string]string

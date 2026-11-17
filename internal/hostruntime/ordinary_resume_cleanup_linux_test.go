@@ -1,0 +1,201 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"encoding/json"
+	"golang.org/x/sys/unix"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func ordinaryCleanupDiskFixture(t *testing.T) (*PersistentFleet, OrdinaryResumeCleanupCommand) {
+	t.Helper()
+	f, disposal := ordinaryDisposalDiskFixture(t, func(f *PersistentFleet, c OrdinaryResumeRecoveryCommand) {
+		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+		id := c.Resume.Manifest.Source.DiskOwnerOperationID
+		p, err := readPersistentPrepared(m.p.Workspace, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jail := filepath.Join(m.p.Workspace, "persistent-disks", id, "jails", "firecracker", id, "root")
+		p.RootSize = c.Prepared.RootSize
+		p.DataSize = c.Prepared.DataSize
+		if err = os.Truncate(filepath.Join(jail, "root.ext4"), p.RootSize); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Truncate(filepath.Join(jail, "data.ext4"), p.DataSize); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(p)
+		if err = os.WriteFile(filepath.Join(m.p.Workspace, "persistent-ownership", id+".prepared.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e := prepareOrdinaryDisposalDisk(t, f, disposal)
+	result, err := f.ExecuteOrdinaryResumeDisposal(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := f.managers[disposal.Recovery.Command.Resume.Manifest.Source.DiskOwnerOperationID]
+	g, err := readCheckpointProjection(context.Background(), m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resume := disposal.Recovery.Command.Resume
+	suspended := g.suspended[resume.Manifest.Source.SuspendOperationID]
+	entry, err := OrdinaryResumeCleanupChainEntryFor(suspended, resume, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := OrdinaryResumeCleanupCommand{Version: 1, OperationID: strings.Repeat("1f", 16), Disposal: result, HelperSHA256: disposal.HelperSHA256, IssuedAt: time.Now().UTC(), StartOperationID: resume.Manifest.Source.StartOperationID, StartCommandSHA256: resume.Manifest.Source.StartCommandSHA256, DiskOwnerOperationID: resume.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: resume.Manifest.Source.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: resume.Manifest.CheckpointID, ManifestSHA256: resume.ManifestSHA256}}, ChainSHA256: OrdinaryResumeCleanupChainSHA256([]OrdinaryResumeCleanupChainEntry{entry})}
+	if !c.Valid() {
+		t.Fatalf("cleanup fixture invalid op=%s start=%s owner=%s suspend=%s gen=%d", c.OperationID, c.StartOperationID, c.DiskOwnerOperationID, resume.Manifest.Source.SuspendOperationID, resume.Manifest.Source.Generation)
+	}
+	return f, c
+}
+func prepareOrdinaryCleanupDisk(t *testing.T, f *PersistentFleet, c OrdinaryResumeCleanupCommand, repair ...OrdinaryResumeCleanupRepair) OrdinaryResumeCleanupExecution {
+	t.Helper()
+	now := time.Now().UTC()
+	q := OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	if len(repair) > 0 {
+		q.Repair = repair[0]
+	}
+	p, err := f.PrepareOrdinaryResumeCleanup(context.Background(), q)
+	if err != nil {
+		t.Fatal("prepare cleanup", err)
+	}
+	return OrdinaryResumeCleanupExecution{Command: c, Preparation: p}
+}
+func TestOrdinaryCleanupProtectedRemoval(t *testing.T) {
+	f, c := ordinaryCleanupDiskFixture(t)
+	m := f.managers[c.DiskOwnerOperationID]
+	root, err := unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(root)
+	chain, err := ordinaryCleanupAuthority(context.Background(), root, m, c)
+	if err != nil {
+		t.Fatal("chain", err)
+	}
+	if err = ordinaryCleanupAbsent(context.Background(), m.p, c, chain); err != nil {
+		t.Fatal("absence", err)
+	}
+	plan, _, err := buildOrdinaryCleanupPlan(context.Background(), root, m.p, c, chain)
+	if err != nil {
+		t.Fatalf("plan %v totals=%+v root/data=%d/%d shards=%d", err, plan.Amounts, c.Disposal.Command.Recovery.Command.Prepared.RootSize, c.Disposal.Command.Recovery.Command.Prepared.DataSize, len(plan.Shards))
+	}
+	e := prepareOrdinaryCleanupDisk(t, f, c)
+	result, err := f.ExecuteOrdinaryResumeCleanup(context.Background(), e)
+	if err != nil || !e.AcceptsResult(result) {
+		t.Fatal("execute", err)
+	}
+	replay, found, err := f.LookupOrdinaryResumeCleanup(context.Background(), c)
+	if err != nil || !found || replay.SHA256() != result.SHA256() {
+		t.Fatal("lookup", found, err)
+	}
+	graph, err := readCheckpointProjection(context.Background(), m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, done, err := ordinaryCleanupCompleted(context.Background(), m.p, graph); err != nil || !done {
+		t.Fatal("local hold completion", err)
+	}
+	fleetPath := filepath.Join(t.TempDir(), "fleet")
+	if err = os.Mkdir(fleetPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	installedPath := filepath.Join(fleetPath, c.DiskOwnerOperationID)
+	if err = os.Rename(m.p.Workspace, installedPath); err != nil {
+		t.Fatal(err)
+	}
+	history, err := VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath)
+	if err != nil || len(history.RecoveredLaunched) != 1 || len(history.Unlaunched) != 0 || len(history.CheckpointResumed) != 0 {
+		t.Fatal("typed drain history", err)
+	}
+	if _, ok := history.Operations[c.Disposal.Command.Recovery.Command.Resume.Identity.OperationID]; ok {
+		t.Fatal("fabricated acknowledged resume")
+	}
+
+}
+
+func reopenOrdinaryCleanupFixture(t *testing.T, f *PersistentFleet, c OrdinaryResumeCleanupCommand) *PersistentFleet {
+	t.Helper()
+	m := f.managers[c.DiskOwnerOperationID]
+	if m.lock != nil {
+		if err := m.lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		m.lock = nil
+	}
+	ctx := context.Background()
+	next := &PersistentManager{ctx: ctx, p: m.p}
+	return &PersistentFleet{ctx: ctx, p: f.p, dir: f.dir, managers: map[string]*PersistentManager{c.DiskOwnerOperationID: next}, limits: FleetLimits{UIDBase: m.p.UID, GIDBase: m.p.GID}}
+}
+func TestOrdinaryCleanupFreshHelperRepair(t *testing.T) {
+	for _, point := range []string{"execution_intent_published", "plan_published", "checkpoint_collected", "capture_removed", "original_root_removed", "original_removed", "receipt_published"} {
+		t.Run(point, func(t *testing.T) {
+			f, c := ordinaryCleanupDiskFixture(t)
+			e := prepareOrdinaryCleanupDisk(t, f, c)
+			boundary := point
+			if point == "checkpoint_collected" {
+				boundary += "_" + c.Checkpoints[0].CheckpointID
+			}
+			if point == "capture_removed" {
+				boundary = "tree_removed_capture_" + c.Checkpoints[0].CheckpointID
+			}
+			if point == "original_removed" {
+				boundary = "tree_removed_original_" + c.DiskOwnerOperationID
+			}
+			if point == "original_root_removed" {
+				boundary = "after_unlink_original_" + c.DiskOwnerOperationID + "_" + filepath.Join("jails", "firecracker", c.DiskOwnerOperationID, "root", "root.ext4")
+			}
+			_, err := f.executeOrdinaryResumeCleanup(context.Background(), e, func(stage string) error {
+				if stage == boundary {
+					return ErrRecoveryRequired
+				}
+				return nil
+			})
+			if err == nil {
+				t.Fatal("interruption missing")
+			}
+			f = reopenOrdinaryCleanupFixture(t, f, c)
+			r, found, err := f.LookupOrdinaryResumeCleanup(context.Background(), c)
+			if err != nil {
+				t.Fatal("fresh lookup", err)
+			}
+			if point == "receipt_published" {
+				if !found || !e.AcceptsResult(r) {
+					t.Fatal("lost committed receipt")
+				}
+				return
+			}
+			if found {
+				t.Fatal("partial completed")
+			}
+			progress, err := f.InspectOrdinaryResumeCleanup(context.Background(), c)
+			if err != nil || progress.LastExecutionSHA256 != e.SHA256() {
+				t.Fatal("progress", err)
+			}
+			now := time.Now().UTC()
+			if _, err = f.PrepareOrdinaryResumeCleanup(context.Background(), OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}); err == nil {
+				t.Fatal("implicit retry")
+			}
+			retry := prepareOrdinaryCleanupDisk(t, f, c, OrdinaryResumeCleanupRepair{Generation: 2, OperationID: strings.Repeat("2f", 16), PriorExecutionSHA256: e.SHA256()})
+			r, err = f.ExecuteOrdinaryResumeCleanup(context.Background(), retry)
+			if err != nil || !retry.AcceptsResult(r) {
+				t.Fatal("repair", err)
+			}
+			f = reopenOrdinaryCleanupFixture(t, f, c)
+			replay, found, err := f.LookupOrdinaryResumeCleanup(context.Background(), c)
+			if err != nil || !found || replay.SHA256() != r.SHA256() {
+				t.Fatal("fresh final lookup", err)
+			}
+		})
+	}
+}
