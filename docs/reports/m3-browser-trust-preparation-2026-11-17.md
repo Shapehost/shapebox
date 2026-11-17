@@ -75,3 +75,34 @@ separate Node `ca_file` plus Chromium TLS checks against that origin before user
 sessions. The no-network local probe wrapper is not a ready-to-run M3 wrapper.
 Installation qualification, full ordinary-user workflow, typed cleanup and
 restart/rediscovery remain separate gates.
+
+
+## Loopback route proof for the same origin
+
+A subsequent local synthetic test passed native Node and UID501 Chromium against
+the same exact HTTPS loopback origin. Native Node used an explicit public CA. A
+container-only loopback TCP bridge forwarded to `host.docker.internal`, which
+reached the Mac's loopback-only TLS listener in the existing Colima environment.
+Chromium first rejected the untrusted certificate, then passed with normal TLS
+after importing only the public CA into its temporary NSS database. No wildcard
+Mac listener, public DNS or host trust change was needed.
+
+The [route receipt](evidence/m3-loopback-route/result.json) binds probe SHA256
+`a465a94fc9f7f5a237acda86bbddc2fa9d7d65b51195663e72d6e96caf74ff8b`.
+Cleanup was checked after the temporary context exited: key directory absent,
+Mac listener closed and named container absent. The first attempt could not bind
+a macOS `/var/folders` file into Colima; the successful probe used a private
+operator-tools temporary directory. Containers retained the existing UID501
+image, dropped capabilities, no-new-privileges, read-only root and bounded
+resources. Networking was enabled for this scoped host-loopback route; the
+earlier `--network none` probe remains a separate result.
+
+The [concrete origin/account plan](../runbooks/m3-loopback-origin.md) proposes
+`https://127.0.0.1:18443`, subject to port checks, with an end-to-end guest SSH
+forward and a container loopback bridge using the same port. Guest SSH is not
+currently established: inventory records QGA-only access and no installed guest
+key. Guest sshd availability, exact IP/host key and restricted forwarding account
+remain prerequisites after network cleanup. The plan includes strict key/forward
+restrictions, dedicated CP configuration and the normal API account/role flow.
+No actual guest tunnel, CP database, account/session, desktop qualification or
+M3 acceptance is credited by this synthetic route test.
