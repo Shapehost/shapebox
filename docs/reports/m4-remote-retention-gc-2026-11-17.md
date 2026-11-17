@@ -85,6 +85,14 @@ refused with plaintext endpoints. It is trust material, not destination identity
 the canonical destination digest is unchanged. The managed installer refuses a
 `ca_file` until it can stage the bundle.
 
+**Control-plane recovery.** (Added in review, after merging the CP backup/restore
+work.) A backup's required artifact set excludes publications under a live
+tombstone and counts them as `excluded_by_state.tombstoned`: the original
+installation may collect their objects after the backup, and restore admission
+is fenced for them anyway, so verifying them could fail a correct restore. A
+tombstone revoked on a restored installation is not re-verified; restore import
+still checks every digest.
+
 ## Executed checks
 
 Go 1.27.3 (`GOTOOLCHAIN=local`), darwin/arm64.
