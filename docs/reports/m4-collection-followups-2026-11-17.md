@@ -98,6 +98,7 @@ projection exposes `delete`/`delete-revoke` eligibility. See
 | PostgreSQL, race: machines `Publication\|CanceledDispatched\|SnapshotRecovery\|Observability` (89.4 s); full `./migrations`; httpapi `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (new route probed: 409 for the authorized admin) and `TestOversizedBodiesNeverReadPastBound`, httpapi `Publication\|SnapshotRecovery` | pass |
 | SeaweedFS 4.53 contract: existing shared-chunk and multipart tests, plus the new sweep test (another project's key, a sibling installation prefix and an unknown key shape survive) | pass |
 | Dashboard `node --test internal/httpapi/assets_test.mjs` (44 tests, 1 new) | pass |
+| After merging the integration branch at `803fc2a1` (M7-03 principal limits, node revocation changes): build, vet (both tag sets), unit tests of all touched packages, nodeclient `Publication\|Collection\|Multipart`, dashboard tests; PostgreSQL machines `Publication\|CanceledDispatched\|SnapshotRecovery`, httpapi `TestAuthorizationMatrixEveryBrowserAndNodeRoute\|Publication`, migrations `PublicationCollection\|Version\|Apply` | pass, except as noted below |
 
 Not run or not counted:
 
@@ -109,6 +110,11 @@ Not run or not counted:
 - One combined race run of the two httpapi integration tests reported `FAIL`
   with no failure line in the filtered output. An immediate rerun of the same
   command passed, and each test passed alone. The cause was not identified.
+- After the merge, two PostgreSQL tests failed only in fixture setup, with
+  `apply migration N: timeout: context deadline exceeded` while the shared host
+  was under load: `TestSnapshotRecovery*` (migration 53) and
+  `TestPublicationStagingFencesMachineAdmission` (migration 18). Both passed when
+  rerun: the snapshot-recovery set in a narrower run, the staging test alone.
 - The migration test that seeds v58 tombstones needs a superuser test role (it
   disables FK triggers for the seed) and skips otherwise.
 
