@@ -58,7 +58,22 @@ schema does not make concurrent installations safe.
    preceding held checkpoint/source lineage, failed copy and machine holds.
    The peer has a protected normal stopped receipt; use exact ordinary stop
    reconciliation and typed deletion after fresh resource verification, not
-   owner-loss recovery. No stop/reconciliation/delete action is credited yet.
+   owner-loss recovery. As of 16:00 UTC, recovery, disposal, source cleanup and
+   peer stop/deletion are receipt-verified, CP holds are zero and the restricted
+   CP is stopped ([report](../reports/retained-d03-peer-cleanup-2026-11-17.md)).
+   Reviewed typed installation teardown and witness retirement then remained.
+   The first teardown run at 16:52 UTC [refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
+   on three fixture symlinks in the managed run, so nothing was applied. PR #337
+   fixed that. The second attempt at 17:12 UTC stopped before `plan`: the survey
+   found no refusal, but the plan's `install_file_drift` would also list the
+   unhashed enrollment ticket, which the runbook does not allow. PR #341
+   (merge `ddb2bd5b`) changed the tool to report it separately. The third
+   attempt at 17:23 UTC [applied the teardown](../reports/retained-d03-installation-teardown-2026-11-17.md#third-attempt-1723-utc-teardown-applied-and-independently-observed)
+   with a binary rebuilt from that merge, and a separate read-only observation
+   confirmed it. The installation teardown part of step 1 is **done**. Witness
+   retirement is the only step-1 item left, and it is pending. Its absence
+   evidence must be observed fresh on lab02, so it should run before step 2
+   reinstalls the fixed service identity and paths.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the

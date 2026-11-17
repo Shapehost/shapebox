@@ -125,3 +125,25 @@ Private final log hashes:
 
 - `retained-peer-linux-final.log`: `52f7b35677e09104dfc317122b453710e4cc91343ca211a2b2123086484cd8c5`
 - `systemd-final.log`: `4121de6bb23dc774e57a0eb3edc6bce3ceaffa342e2823f6b6b0b2da45832305`
+
+## Installed execution on retained d03, 17 November 2026
+
+This section records the first installed use of the procedure above. The
+existing operator `vmctl user stop` admitted stop
+`cefba441c6f4af934eca236a37ccd697` for peer `ac4d3f74…`, bound to original
+start `5a393fc9…` and command `64b5978f…`. Running
+`retained-stop-reconcile` through the private-executable stopped-node wrapper
+exited 0. It reported the protected normal-stop receipt unchanged (original
+`stopped_at` 09:41:05.944211678 UTC, `cleanup_verified=true`, no shutdown object)
+without any stop signal. Compute was released and the disk reservation was kept.
+
+`vmctl user delete` then admitted `e5d11ca4939d0ce70a07ead7243cdf00`, and
+`retained-delete-deliver` exited 0. The `persistent_linux_delete` receipt shows
+the runtime stopped and disks removed. CP stop and delete are both `succeeded`.
+Typed deletion sets `released_at` and `compute_released_at`, leaving
+`disk_released_at` null by design. Both times the node stayed stopped.
+
+A correct operator query adds `--project` to `vmctl user operation` and reads the
+capitalized `Status` field. Two pre-check errors of that kind were refused before
+any mutation. Evidence and limits:
+[peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md).

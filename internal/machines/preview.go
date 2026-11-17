@@ -156,6 +156,9 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return empty, false, e
 	}
+	if e = refuseRawAndroid(c); e != nil {
+		return empty, false, e
+	}
 	var retained, live, machineLive int
 	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM preview_routes WHERE project_id=$1),(SELECT count(*) FROM preview_routes WHERE auth_session_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()),(SELECT count(*) FROM preview_routes WHERE machine_id=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, project, p.SessionID, machine).Scan(&retained, &live, &machineLive); e != nil {
 		return empty, false, e

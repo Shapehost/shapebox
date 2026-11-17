@@ -136,7 +136,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		if e != nil {
 			machineError(w, e)
 		} else {
-			writeJSON(w, 202, map[string]any{"machine": v, "replayed": replay})
+			h.writeRestore(w, r, v, replay)
 		}
 		return true
 	}

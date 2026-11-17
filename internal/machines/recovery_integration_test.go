@@ -1,0 +1,623 @@
+//go:build integration
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"math/big"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/cprecovery"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+// recoveryMemoryBackend is used when no local S3 fixture is configured and to
+// inject missing objects independently of the real fixture.
+type recoveryMemoryBackend struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func (b *recoveryMemoryBackend) PutIfAbsent(_ context.Context, key string, body io.Reader, size int64) error {
+	raw, err := io.ReadAll(body)
+	if err != nil || int64(len(raw)) != size {
+		return errors.New("short body")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.objects[key]; !ok {
+		b.objects[key] = raw
+	}
+	return nil
+}
+func (b *recoveryMemoryBackend) Open(_ context.Context, key string) (io.ReadCloser, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	raw, ok := b.objects[key]
+	if !ok {
+		return nil, snapshotpublication.ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(bytes.Clone(raw))), nil
+}
+
+// teeBackend writes to the configured fixture and records a private copy so
+// negative cases can remove objects without touching the fixture.
+type teeBackend struct {
+	primary snapshotpublication.Backend
+	copy    *recoveryMemoryBackend
+}
+
+func (t teeBackend) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	if err = t.copy.PutIfAbsent(ctx, key, bytes.NewReader(raw), size); err != nil {
+		return err
+	}
+	return t.primary.PutIfAbsent(ctx, key, bytes.NewReader(raw), size)
+}
+func (t teeBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	return t.primary.Open(ctx, key)
+}
+
+// recoveryDestination mirrors publicationconfig.Destination field for field so
+// the seeded backend identity equals the one the CLI derives from its file
+// (publicationconfig imports this package and cannot be imported here).
+type recoveryDestination struct {
+	Version           int    `json:"version"`
+	ID                string `json:"id"`
+	Scope             string `json:"scope"`
+	Endpoint          string `json:"endpoint"`
+	Bucket            string `json:"bucket"`
+	Prefix            string `json:"prefix"`
+	Region            string `json:"region"`
+	AllowLoopbackHTTP bool   `json:"allow_loopback_http"`
+	Contract          string `json:"contract"`
+}
+
+func recoveryBackend(t *testing.T) (snapshotpublication.Backend, *recoveryMemoryBackend, *recoveryDestination) {
+	mem := &recoveryMemoryBackend{objects: map[string][]byte{}}
+	endpoint := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT")
+	if endpoint == "" {
+		return mem, mem, nil
+	}
+	var random [8]byte
+	rand.Read(random[:])
+	d := &recoveryDestination{Version: 1, ID: "lab-store", Scope: "local", Endpoint: endpoint, Bucket: os.Getenv("AGENTS_CLOUD_TEST_S3_BUCKET"), Prefix: "dr-" + hex.EncodeToString(random[:]), Region: "us-east-1", AllowLoopbackHTTP: strings.HasPrefix(endpoint, "http://127.0.0.1"), Contract: "s3-conditional-sha256-v1"}
+	store, err := snapshotstore.New(snapshotstore.Config{Bucket: d.Bucket, Prefix: d.Prefix, Region: d.Region, Endpoint: d.Endpoint, AllowLoopbackHTTP: d.AllowLoopbackHTTP},
+		aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{AccessKeyID: os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY"), SecretAccessKey: os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_KEY")}, nil
+		}))
+	if err != nil {
+		t.Fatal("invalid S3 fixture configuration")
+	}
+	t.Cleanup(store.Close)
+	return teeBackend{store, mem}, mem, d
+}
+
+func recoveryDir(t *testing.T) string {
+	t.Helper()
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func writePrivate(t *testing.T, path string, raw []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func withSearchPath(t *testing.T, raw, database, schema string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal("database URL must be a URL")
+	}
+	if database != "" {
+		u.Path = "/" + database
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func writeServerConfig(t *testing.T, dir string, c config.Config) string {
+	t.Helper()
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "server.json")
+	writePrivate(t, p, raw)
+	return p
+}
+
+type freshTarget struct {
+	dir, configPath, dsn, database string
+	cfg                            config.Config
+}
+
+// newTarget creates a separate empty database and a target installation
+// directory whose key and receipt paths do not yet exist.
+func newTarget(t *testing.T, admin *sql.DB, adminURL, schema, origin string) freshTarget {
+	t.Helper()
+	var random [8]byte
+	rand.Read(random[:])
+	name := "ac_dr_" + hex.EncodeToString(random[:])
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name+" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8'"); err != nil {
+		if _, err = admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+			t.Fatal("target database creation failed")
+		}
+	}
+	t.Cleanup(func() {
+		c, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		admin.ExecContext(c, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	})
+	dir := recoveryDir(t)
+	keys := filepath.Join(dir, "keys")
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ft := freshTarget{dir: dir, database: name, dsn: withSearchPath(t, adminURL, name, schema)}
+	writePrivate(t, filepath.Join(dir, "database-url"), []byte(ft.dsn+"\n"))
+	ft.cfg = config.Config{Listen: "127.0.0.1:9443", ExternalOrigin: origin, DatabaseURLFile: filepath.Join(dir, "database-url"), TLSCertFile: filepath.Join(dir, "tls.crt"), TLSKeyFile: filepath.Join(dir, "tls.key"),
+		NodeCACertFile: filepath.Join(keys, "node-ca.crt"), NodeCAKeyFile: filepath.Join(keys, "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(keys, "execution.key"), RecoveryReceiptFile: filepath.Join(dir, "restore-receipt.json")}
+	ft.configPath = writeServerConfig(t, dir, ft.cfg)
+	return ft
+}
+
+func openTarget(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func schemaExists(t *testing.T, db *sql.DB, schema string) bool {
+	var exists bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$1)`, schema).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	return exists
+}
+
+type recoverySource struct {
+	dir        string
+	db         *sql.DB
+	ctx        context.Context
+	schema     string
+	cfg        config.Config
+	caCert     []byte
+	backend    snapshotpublication.Backend
+	mem        *recoveryMemoryBackend
+	pubBackend PublicationBackend
+}
+
+// seedRecoverySource builds a source installation through the product
+// admission, snapshot and publication flows with one remotely durable
+// publication, a live session and protected installation files in dir.
+func seedRecoverySource(t *testing.T, dir string) recoverySource {
+	t.Helper()
+	s, db, ctx, cert, c := snapshotFixture(t, false, true)
+	backend, mem, destination := recoveryBackend(t)
+	t.Log("artifact backend is local S3 fixture:", destination != nil)
+
+	// A real two-disk source whose digests the publication engine verifies.
+	// Sizes must equal the stopped machine's reported filesystems (128 MiB);
+	// mostly-zero extents keep the uploaded object set small.
+	root, data := make([]byte, 128<<20), make([]byte, 128<<20)
+	copy(root, bytes.Repeat([]byte("agents-cloud-root"), 1<<16))
+	copy(data[64<<20:], bytes.Repeat([]byte("data"), 1<<18))
+	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+	r, _, err := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "dr-source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: int64(len(root)), SHA256: sum(root)}, Data: hostruntime.SnapshotDisk{Bytes: int64(len(data)), SHA256: sum(data)}, CreatedAt: r.Command.IssuedAt.Add(time.Millisecond)}
+	if _, _, err = s.CompleteSnapshot(ctx, cert, hostruntime.SnapshotResult{Version: 1, OperationID: r.CreateOperationID, CommandSHA256: r.Command.SHA256(), SnapshotID: r.ID, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); err != nil {
+		t.Fatal(err)
+	}
+	pubBackend := PublicationBackend{ID: "lab-store", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
+	if destination != nil {
+		raw, _ := json.Marshal(destination)
+		pubBackend.ConfigSHA256 = sum(raw)
+		creds := filepath.Join(dir, "publication-credentials.json")
+		credRaw, _ := json.Marshal(map[string]string{"access_key_id": os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY"), "secret_access_key": os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_KEY")})
+		writePrivate(t, creds, credRaw)
+		fileRaw, _ := json.Marshal(map[string]any{"destination": destination, "credentials_file": creds})
+		writePrivate(t, filepath.Join(dir, "publication-backend.json"), fileRaw)
+	}
+	p, _, err := s.CreatePublication(ctx, "operator", "project", r.ID, "dr-publish", pubBackend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := s.NextPublication(ctx, cert, pubBackend)
+	if err != nil || command == nil {
+		t.Fatal("publication dispatch", err)
+	}
+	engine, _ := snapshotpublication.New(backend)
+	published, err := engine.Publish(ctx, p.Source, p.ID, bytes.NewReader(root), bytes.NewReader(data))
+	if err != nil {
+		t.Fatal("publish", err)
+	}
+	if _, _, err = s.CompletePublication(ctx, cert, PublicationResult{Command: *command, ManifestSHA256: published.ManifestSHA256}); err != nil {
+		t.Fatal(err)
+	}
+	// A live browser session the restored installation must not honour.
+	if _, err = db.ExecContext(ctx, `INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES('dr-session','operator',$1,now()+interval '1 hour')`, bytes.Repeat([]byte{7}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	// A live, unconsumed administrator bootstrap token must not stay usable.
+	if _, err = db.ExecContext(ctx, `INSERT INTO auth_bootstrap(singleton,token_hash,expires_at) VALUES(true,$1,now()+interval '1 hour') ON CONFLICT (singleton) DO UPDATE SET token_hash=EXCLUDED.token_hash,expires_at=EXCLUDED.expires_at,consumed_at=NULL`, bytes.Repeat([]byte{9}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	var schema string
+	if err = db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	caCert, caKey, _ := nodepki.GenerateCA()
+	signer, _ := executiongrant.GenerateKey()
+	cfg := config.Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://original.dr.test", DatabaseURLFile: filepath.Join(dir, "database-url"), TLSCertFile: filepath.Join(dir, "tls.crt"), TLSKeyFile: filepath.Join(dir, "tls.key"),
+		NodeCACertFile: filepath.Join(dir, "node-ca.crt"), NodeCAKeyFile: filepath.Join(dir, "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(dir, "execution.key")}
+	writePrivate(t, cfg.DatabaseURLFile, []byte(withSearchPath(t, os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"), "", schema)))
+	writePrivate(t, cfg.NodeCACertFile, caCert)
+	writePrivate(t, cfg.NodeCAKeyFile, caKey)
+	writePrivate(t, cfg.ExecutionSigningKeyFile, signer)
+	return recoverySource{dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
+}
+
+// TestControlPlaneDisasterRecovery takes a consistent backup with a wrapped
+// key export, then exercises refusals and fenced and takeover restores into
+// separate fresh databases.
+func TestControlPlaneDisasterRecovery(t *testing.T) {
+	pgBin, restoreURL := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN"), os.Getenv("AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL")
+	if pgBin == "" || restoreURL == "" {
+		t.Skip("PostgreSQL client tools and a separate restore server are required")
+	}
+	src := seedRecoverySource(t, recoveryDir(t))
+	db, ctx, schema, srcCfg, caCert, backend, mem, pubBackend := src.db, src.ctx, src.schema, src.cfg, src.caCert, src.backend, src.mem, src.pubBackend
+	var err error
+
+	out := recoveryDir(t)
+	manifest, err := cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: srcCfg, Output: filepath.Join(out, "backup"), PostgresBin: pgBin, Timeout: 5 * time.Minute})
+	if err != nil {
+		t.Fatal("backup", err)
+	}
+	if manifest.Artifacts.References != 1 || manifest.Inventory.Tables < 70 || manifest.Migrations.Version != migrations.Version || manifest.Keys.NodeCACertSHA256 == "" {
+		t.Fatal("backup manifest", manifest.Artifacts, manifest.Inventory, manifest.Migrations.Version)
+	}
+	t.Logf("backup stages %+v rows=%d", manifest.Stages, manifest.Inventory.Rows)
+	backupDir := filepath.Join(out, "backup")
+	if _, err = cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: srcCfg, Output: backupDir, PostgresBin: pgBin}); err == nil {
+		t.Fatal("backup directory reused")
+	}
+	keyDir := recoveryDir(t)
+	wrap, bundle := filepath.Join(keyDir, "wrapping.key"), filepath.Join(keyDir, "keys.bundle")
+	if err = cprecovery.GenerateWrappingKey(wrap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = cprecovery.ExportKeys(srcCfg, wrap, bundle); err != nil {
+		t.Fatal(err)
+	}
+	backends := map[cprecovery.BackendKey]snapshotpublication.Backend{{ID: pubBackend.ID, ConfigSHA256: pubBackend.ConfigSHA256}: backend}
+
+	adminCfg, err := pgx.ParseConfig(restoreURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := stdlib.OpenDB(*adminCfg)
+	t.Cleanup(func() { admin.Close() })
+	opts := func(target freshTarget) cprecovery.RestoreOptions {
+		return cprecovery.RestoreOptions{Backup: backupDir, KeyBundle: bundle, WrappingKey: wrap, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: cprecovery.ModeFenced, Backends: backends, Timeout: 5 * time.Minute}
+	}
+
+	t.Run("refusals leave the target untouched", func(t *testing.T) {
+		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
+		tdb := openTarget(t, target.dsn)
+		cases := map[string]func(*cprecovery.RestoreOptions){
+			"missing artifact backend": func(o *cprecovery.RestoreOptions) { o.Backends = nil },
+			"missing chunk": func(o *cprecovery.RestoreOptions) {
+				damaged := &recoveryMemoryBackend{objects: map[string][]byte{}}
+				skipped := false
+				for k, v := range mem.objects {
+					if strings.Contains(k, "/chunks/") && !skipped {
+						skipped = true
+						continue
+					}
+					damaged.objects[k] = v
+				}
+				o.Backends = map[cprecovery.BackendKey]snapshotpublication.Backend{{ID: pubBackend.ID, ConfigSHA256: pubBackend.ConfigSHA256}: damaged}
+			},
+			"keys of another installation": func(o *cprecovery.RestoreOptions) {
+				other := recoveryDir(t)
+				otherCfg := srcCfg
+				otherCfg.NodeCACertFile, otherCfg.NodeCAKeyFile, otherCfg.ExecutionSigningKeyFile = filepath.Join(other, "ca.crt"), filepath.Join(other, "ca.key"), filepath.Join(other, "exec.key")
+				cc, ck, _ := nodepki.GenerateCA()
+				sk, _ := executiongrant.GenerateKey()
+				writePrivate(t, otherCfg.NodeCACertFile, cc)
+				writePrivate(t, otherCfg.NodeCAKeyFile, ck)
+				writePrivate(t, otherCfg.ExecutionSigningKeyFile, sk)
+				o.KeyBundle = filepath.Join(other, "bundle")
+				if _, err := cprecovery.ExportKeys(otherCfg, wrap, o.KeyBundle); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"missing key bundle":        func(o *cprecovery.RestoreOptions) { o.KeyBundle = filepath.Join(keyDir, "absent") },
+			"takeover without evidence": func(o *cprecovery.RestoreOptions) { o.Mode = cprecovery.ModeTakeover },
+		}
+		for name, edit := range cases {
+			o := opts(target)
+			edit(&o)
+			if _, err := cprecovery.Restore(ctx, o); err == nil || !errors.Is(err, cprecovery.ErrRefused) {
+				t.Fatal(name, "accepted", err)
+			}
+			if schemaExists(t, tdb, schema) {
+				t.Fatal(name, "modified the target")
+			}
+			for _, p := range []string{target.cfg.RecoveryReceiptFile, target.cfg.NodeCAKeyFile} {
+				if _, err := os.Lstat(p); err == nil {
+					t.Fatal(name, "wrote target files")
+				}
+			}
+		}
+		if _, err := tdb.Exec(`CREATE SCHEMA ` + pgx.Identifier{schema}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cprecovery.Restore(ctx, opts(target)); err == nil || !strings.Contains(err.Error(), "fresh installation") {
+			t.Fatal("non-fresh target accepted", err)
+		}
+	})
+
+	t.Run("fenced restore", func(t *testing.T) {
+		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
+		receipt, err := cprecovery.Restore(ctx, opts(target))
+		if err != nil {
+			t.Fatal("restore", err)
+		}
+		t.Logf("restore stages %+v total=%dms fencing=%+v", receipt.Stages, receipt.TotalMillis, *receipt.Fencing)
+		if !receipt.Completed || receipt.Artifacts.Verified != 1 || receipt.Fencing.RevokedNodes < 1 || receipt.Fencing.RetiredCertificates < 1 || receipt.Fencing.RevokedSessions < 1 || receipt.Fencing.ExpiredBootstrap != 1 {
+			t.Fatal("receipt", receipt)
+		}
+		tdb := openTarget(t, target.dsn)
+		var active, sessions, bootstrap int
+		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),(SELECT count(*) FROM auth_bootstrap WHERE consumed_at IS NULL AND expires_at>clock_timestamp())`).Scan(&active, &sessions, &bootstrap); err != nil || active != 0 || sessions != 0 || bootstrap != 0 {
+			t.Fatal("fencing incomplete", active, sessions, bootstrap, err)
+		}
+		var srcActive int
+		if err = db.QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&srcActive); err != nil || srcActive < 1 {
+			t.Fatal("restore changed the original", err)
+		}
+		for _, p := range []string{target.cfg.NodeCAKeyFile, target.cfg.ExecutionSigningKeyFile, target.cfg.RecoveryReceiptFile} {
+			st, err := os.Stat(p)
+			if err != nil || st.Mode().Perm() != 0o600 {
+				t.Fatal("installed file not private", p, err)
+			}
+		}
+		loaded, err := cprecovery.LoadReceipt(target.cfg.RecoveryReceiptFile)
+		if err != nil || loaded.CheckConfig(target.cfg) != nil || loaded.CheckDatabase(ctx, tdb) != nil {
+			t.Fatal("startup gate refused a complete restore", err)
+		}
+		installedCA, _ := os.ReadFile(target.cfg.NodeCACertFile)
+		installedSigner, err := executiongrant.LoadSigner(target.cfg.ExecutionSigningKeyFile)
+		if err != nil || loaded.CheckKeys(installedCA, installedSigner.PublicKey()) != nil || !bytes.Equal(installedCA, caCert) {
+			t.Fatal("installed keys", err)
+		}
+		if _, err = cprecovery.Restore(ctx, opts(target)); err == nil {
+			t.Fatal("second restore into the same installation accepted")
+		}
+		impersonating := target.cfg
+		impersonating.ExternalOrigin = srcCfg.ExternalOrigin
+		if loaded.CheckConfig(impersonating) == nil {
+			t.Fatal("fenced installation may serve the original origin")
+		}
+	})
+
+	t.Run("post-restore mismatch fences and blocks startup", func(t *testing.T) {
+		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
+		tdb := openTarget(t, target.dsn)
+		// A target-side event trigger alters the restored projects table, so the
+		// restored catalog cannot match the backup inventory.
+		for _, q := range []string{`CREATE FUNCTION public.dr_drift() RETURNS event_trigger LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN FOR r IN SELECT * FROM pg_event_trigger_ddl_commands() WHERE command_tag='CREATE TABLE' AND object_identity LIKE '%.projects' LOOP EXECUTE 'ALTER TABLE '||r.object_identity||' ADD COLUMN drift integer'; END LOOP; END $$`,
+			`CREATE EVENT TRIGGER dr_drift ON ddl_command_end WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION public.dr_drift()`} {
+			if _, err := tdb.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		receipt, err := cprecovery.Restore(ctx, opts(target))
+		if err == nil || receipt.Completed || receipt.FailedStage != "verify_and_fence" || receipt.Fencing == nil || receipt.Fencing.RevokedNodes < 1 {
+			t.Fatal("mismatched restore accepted or left unfenced", err, receipt.FailedStage)
+		}
+		if _, err = cprecovery.LoadReceipt(target.cfg.RecoveryReceiptFile); err == nil {
+			t.Fatal("startup gate accepted a failed restore receipt")
+		}
+		var active int
+		if err = tdb.QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active != 0 {
+			t.Fatal("failed restore left node identities active", active, err)
+		}
+		if _, err = os.Lstat(target.cfg.NodeCAKeyFile); err == nil {
+			t.Fatal("keys installed after failed verification")
+		}
+	})
+
+	t.Run("takeover keeps node identities", func(t *testing.T) {
+		v, err := cprecovery.VerifyBackup(backupDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := newTarget(t, admin, restoreURL, schema, srcCfg.ExternalOrigin)
+		attest := filepath.Join(recoveryDir(t), "attestation.json")
+		raw, _ := json.Marshal(cprecovery.Attestation{Version: 1, BackupManifestSHA256: v.ManifestSHA256, OriginalOrigin: srcCfg.ExternalOrigin, OriginalFencedBy: "integration test: source database role closed to writers", OriginalFencedAt: time.Now().UTC(), NoWritesAfterBackup: true})
+		writePrivate(t, attest, raw)
+		o := opts(target)
+		o.Mode, o.AttestationPath = cprecovery.ModeTakeover, attest
+		receipt, err := cprecovery.Restore(ctx, o)
+		if err != nil || receipt.Fencing.RevokedNodes != 0 || receipt.Fencing.RevokedSessions < 1 || receipt.AttestationSHA256 == "" {
+			t.Fatal("takeover", err)
+		}
+		var active int
+		if err = openTarget(t, target.dsn).QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active < 1 {
+			t.Fatal("takeover revoked node identities", err)
+		}
+	})
+}
+
+func selfSignedTLS(t *testing.T, host string) ([]byte, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk, _ := x509.MarshalPKCS8PrivateKey(key)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk})
+}
+
+// TestControlPlaneDisasterRecoveryDrillSeed is the source half of the local
+// measured drill (scripts/lab/control_plane_dr_drill.sh). It seeds a source,
+// runs the real CLI to export keys and take the backup, then writes one more
+// row after the backup so the drill can observe the recovery-point loss. The
+// fixture drops the source schema on exit, which together with removal of the
+// source server is the simulated disaster. It also prepares the separate
+// target installation files the drill restores into.
+func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
+	root, cli := os.Getenv("AGENTS_DR_DRILL_DIR"), "/opt/acdr/bin/control-plane-recovery"
+	if root == "" || os.Getenv("AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL") == "" {
+		t.Skip("drill seed runs only inside the local drill")
+	}
+	mk := func(p string) string {
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	srcDir, keysDir, targetDir := mk(filepath.Join(root, "source")), mk(filepath.Join(root, "key-custody")), mk(filepath.Join(root, "target"))
+	mk(filepath.Join(targetDir, "keys"))
+	mk(filepath.Join(root, "backups"))
+	src := seedRecoverySource(t, srcDir)
+	// Object-store destination and credentials are recovery inputs held in
+	// custody with the wrapped keys, not on the (lost) source host.
+	var backendFile map[string]any
+	rawBackend, err := os.ReadFile(filepath.Join(srcDir, "publication-backend.json"))
+	if err != nil || json.Unmarshal(rawBackend, &backendFile) != nil {
+		t.Fatal("drill requires the local S3 fixture")
+	}
+	creds, err := os.ReadFile(filepath.Join(srcDir, "publication-credentials.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePrivate(t, filepath.Join(keysDir, "publication-credentials.json"), creds)
+	backendFile["credentials_file"] = filepath.Join(keysDir, "publication-credentials.json")
+	rawBackend, _ = json.Marshal(backendFile)
+	writePrivate(t, filepath.Join(keysDir, "publication-backend.json"), rawBackend)
+	tlsCert, tlsKey := selfSignedTLS(t, "original.dr.test")
+	writePrivate(t, src.cfg.TLSCertFile, tlsCert)
+	writePrivate(t, src.cfg.TLSKeyFile, tlsKey)
+	configPath := writeServerConfig(t, srcDir, src.cfg)
+	runCLI := func(args ...string) []byte {
+		cmd := exec.Command(cli, args...)
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("control-plane-recovery %s failed", args[0])
+		}
+		return out
+	}
+	timings := map[string]any{}
+	start := time.Now()
+	runCLI("generate-wrapping-key", "--output", filepath.Join(keysDir, "wrapping.key"))
+	runCLI("export-keys", "--config", configPath, "--wrapping-key", filepath.Join(keysDir, "wrapping.key"), "--output", filepath.Join(keysDir, "keys.bundle"))
+	timings["key_export_seconds"] = time.Since(start).Seconds()
+	start = time.Now()
+	var manifest cprecovery.BackupManifest
+	if err := json.Unmarshal(runCLI("backup", "--config", configPath, "--output", filepath.Join(root, "backups", "backup-1"), "--postgres-bin", os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	timings["backup_seconds"] = time.Since(start).Seconds()
+	timings["backup_completed_at"] = time.Now().UTC()
+	timings["snapshot_at"] = manifest.SnapshotAt
+	timings["backup_stages"] = manifest.Stages
+	timings["inventory"] = manifest.Inventory
+	timings["dump_bytes"] = manifest.Files["metadata.dump"].Bytes
+	start = time.Now()
+	runCLI("verify-backup", "--backup", filepath.Join(root, "backups", "backup-1"), "--publication-backend", filepath.Join(keysDir, "publication-backend.json"))
+	timings["verify_backup_seconds"] = time.Since(start).Seconds()
+
+	// One write after the backup: a recovery point objective is the data
+	// written between the snapshot and the disaster.
+	time.Sleep(2 * time.Second)
+	if _, err := src.db.ExecContext(src.ctx, `INSERT INTO projects(id,name) VALUES('dr-after-backup','written after backup')`); err != nil {
+		t.Fatal(err)
+	}
+	timings["last_source_write_at"] = time.Now().UTC()
+
+	targetCert, targetKey := selfSignedTLS(t, "restored.dr.test")
+	writePrivate(t, filepath.Join(targetDir, "tls.crt"), targetCert)
+	writePrivate(t, filepath.Join(targetDir, "tls.key"), targetKey)
+	writePrivate(t, filepath.Join(targetDir, "database-url"), []byte(withSearchPath(t, os.Getenv("AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL"), "agents_cloud_restored", src.schema)))
+	target := config.Config{Listen: "127.0.0.1:9443", ExternalOrigin: "https://restored.dr.test:9443", DatabaseURLFile: filepath.Join(targetDir, "database-url"), TLSCertFile: filepath.Join(targetDir, "tls.crt"), TLSKeyFile: filepath.Join(targetDir, "tls.key"),
+		NodeCACertFile: filepath.Join(targetDir, "keys", "node-ca.crt"), NodeCAKeyFile: filepath.Join(targetDir, "keys", "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(targetDir, "keys", "execution.key"), RecoveryReceiptFile: filepath.Join(targetDir, "restore-receipt.json")}
+	writeServerConfig(t, targetDir, target)
+	impersonating := target
+	impersonating.ExternalOrigin = src.cfg.ExternalOrigin
+	raw, _ := json.Marshal(impersonating)
+	writePrivate(t, filepath.Join(targetDir, "server-impersonating.json"), raw)
+	wrongKey, _ := executiongrant.GenerateKey()
+	writePrivate(t, filepath.Join(targetDir, "wrong-execution.key"), wrongKey)
+	wrongKeyCfg := target
+	wrongKeyCfg.ExecutionSigningKeyFile = filepath.Join(targetDir, "wrong-execution.key")
+	raw, _ = json.Marshal(wrongKeyCfg)
+	writePrivate(t, filepath.Join(targetDir, "server-wrong-key.json"), raw)
+	timings["schema"] = src.schema
+	raw, _ = json.MarshalIndent(timings, "", "  ")
+	writePrivate(t, filepath.Join(root, "seed.json"), raw)
+}

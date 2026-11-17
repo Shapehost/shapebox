@@ -69,3 +69,40 @@ of the durable phase; never rerun the executor automatically.
 A future fresh run is a separate reviewed configuration and activation action.
 The archived d03 identity must never restart. Source tests do not establish
 installed cleanup, endpoint archival, or any M0–M7 acceptance.
+
+## Prerequisite status, 17 November 2026 16:00 UTC
+
+Ordinary recovery, failed-copy disposal, full source cleanup and peer
+stop/deletion are complete, and CP holds are zero. Typed receipt inputs were
+exported to a protected lab file, `final-typed-receipts-1/receipts.json`
+(`ce4c1483…`), which holds the cleanup result `3ef946b5…` and the peer
+`DeleteReceipt` `1715d1ca…`. Installation teardown has **not** been performed:
+services, paths, account 61002 and enabled forwarding remain. The absence fields
+therefore cannot be true yet. Do not assemble `observation.json` or run the
+collector, planner or archive adapter until a reviewed teardown has completed and
+been independently observed. See the
+[peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains).
+
+## Status, 17 November 2026 16:52 UTC
+
+The first teardown run [refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
+on the managed run's fixture symlinks. Nothing was applied, so the absence fields
+are still false and retirement remains blocked. The endpoint was not contacted.
+The original witness, failed report and consumed journal are unchanged.
+
+## Status, 17 November 2026 17:27 UTC
+
+The third teardown run [applied and was independently observed](../reports/retained-d03-installation-teardown-2026-11-17.md#third-attempt-1723-utc-teardown-applied-and-independently-observed).
+Services, installation paths, account 61002 and forwarding are absent on boot
+`d7a1d856…`, and the parent comparison is equal. Retirement was **not**
+attempted, and the endpoint was not contacted. These inputs are still missing:
+
+- the fresh `cp_acceptance` and `absence` observation, assembled into
+  `observation.json`;
+- root review, and the pinned `failed-network-terminal` validator and collector;
+- a fresh endpoint observation within five minutes of the lab02 observation;
+- the separate execution review that the plan's `execution_allowed: false`
+  requires.
+
+Run retirement before execution-order step 2 reinstalls services on lab02:
+after that, the absence fields can no longer be observed fresh.
