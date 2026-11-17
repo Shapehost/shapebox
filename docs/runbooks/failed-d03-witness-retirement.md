@@ -407,3 +407,26 @@ Stop at the first failure. Never re-run a refused step with changed code.
 6. Archive the raw files and record every output hash. The plan keeps
    `execution_allowed: false`. Archival still needs its separate execution
    review and a fresh window.
+
+## Status, 17 November 2026 19:06 UTC: phase 2b complete
+
+The [phase 2b report](../reports/failed-d03-witness-retirement-phase2b-2026-11-17.md)
+covers this run. Every checklist step passed on the first attempt, with no refusals
+and no reruns.
+
+**Pins and staging.** The merge commit `f5db89f9` holds both pinned script hashes.
+`d03-cp-observe` reproduced `ed709d41…`. The fourteen-file package has manifest
+`f0534cd3…` and was verified in place on lab02 and on the endpoint.
+
+**Rehearsal.** The `observe` rehearsal walked the filesystem in 3.5 s. All fields
+were true, and the residue was exactly the three reviewed paths.
+
+**Window.** All observations were taken between 19:05:45.207 and 19:05:50.555, within
+5.4 s of each other. The planner ran at 19:05:50.758.
+
+**Plan.** The plan `48145917…` has `execution_allowed: false`. It binds terminal
+`31fb0dd0…` and endpoint `4d9497d6…`.
+
+`archive_network_d03_witness.py` has **not** been run. The next steps are the
+separate execution review, then a fresh window. Both must happen before step 2 (M3)
+reinstalls on lab02.
