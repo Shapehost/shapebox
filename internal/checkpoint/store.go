@@ -24,6 +24,18 @@ var ErrBusy = errors.New("checkpoint resource busy")
 var ErrStore = ErrRecoveryRequired
 var storeID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var storeHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var orphanTemp = regexp.MustCompile(`^\.checkpoint-(owner|collection)-[0-9a-f]{32}$`)
+
+// faultBoundary is test-only process-death injection at durable step
+// boundaries. It is nil in production and is never configured from the
+// environment or any public API; tests set it only inside a child process.
+var faultBoundary func(string)
+
+func boundaryFault(name string) {
+	if faultBoundary != nil {
+		faultBoundary(name)
+	}
+}
 
 const manifestFileName = "manifest.json"
 
@@ -115,7 +127,62 @@ func (s *Store) withLocked(ctx context.Context, fn func(int) error) error {
 		}
 	}
 	defer unix.Flock(s.fd, unix.LOCK_UN)
+	if e := sweepOrphanTemps(s.fd); e != nil {
+		return e
+	}
 	return fn(s.fd)
+}
+
+// sweepOrphanTemps removes random-named ownership/metadata temporaries left by
+// a writer that died before its rename, or after linking a metadata record but
+// before unlinking the temporary name. Every writer holds the exclusive store
+// lock for the whole write, so a temporary observed under the lock is never in
+// use. Removing an unrenamed owner temporary keeps the previous durable record;
+// removing a linked metadata temporary restores the single link that readers
+// require without changing the record's bytes. Anything else carrying these
+// names (non-regular, foreign owner, unexpected link count) fails closed.
+func sweepOrphanTemps(root int) error {
+	fd, e := unix.Openat(root, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	f := os.NewFile(uintptr(fd), "checkpoint-store-sweep")
+	var orphans []string
+	for {
+		// Stream the listing so the sweep adds no new store-size limit.
+		names, e := f.Readdirnames(256)
+		for _, name := range names {
+			if orphanTemp.MatchString(name) {
+				orphans = append(orphans, name)
+			}
+		}
+		if e != nil && e != io.EOF {
+			f.Close()
+			return e
+		}
+		if e == io.EOF || len(names) == 0 {
+			break
+		}
+	}
+	f.Close()
+	removed := false
+	for _, name := range orphans {
+		var st unix.Stat_t
+		if e = unix.Fstatat(root, name, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+			return e
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Nlink < 1 || st.Nlink > 2 {
+			return ErrRecoveryRequired
+		}
+		if e = unix.Unlinkat(root, name, 0); e != nil {
+			return e
+		}
+		removed = true
+	}
+	if removed {
+		return unix.Fsync(root)
+	}
+	return nil
 }
 func privateDirectory(fd int) error {
 	var st unix.Stat_t
@@ -367,6 +434,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 				return e
 			}
 		}
+		boundaryFault("publish-artifacts-synced")
 		fd, e := unix.Openat(dir, manifestFileName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 		if e != nil {
 			return e
@@ -390,9 +458,11 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 		if e != nil {
 			return e
 		}
+		boundaryFault("publish-manifest-synced")
 		if e = unix.Fsync(dir); e != nil {
 			return e
 		}
+		boundaryFault("publish-stage-synced")
 		if e = ctx.Err(); e != nil {
 			return e
 		}
@@ -404,10 +474,12 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 		if e = ctx.Err(); e != nil {
 			return e
 		}
+		boundaryFault("publish-provenance-durable")
 		if e = publishDirectory(root, stage, m.CheckpointID); e != nil {
 			return e
 		}
 		published = true
+		boundaryFault("publish-renamed")
 		if e = unix.Fsync(root); e != nil {
 			return e
 		}

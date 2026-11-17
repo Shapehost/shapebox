@@ -177,9 +177,11 @@ func writeOwnership(fd int, m Manifest, o Ownership) error {
 	if e = file.Sync(); e != nil {
 		return e
 	}
+	boundaryFault("owner-temp-synced")
 	if e = unix.Renameat(fd, name, fd, m.CheckpointID+".ownership.json"); e != nil {
 		return e
 	}
+	boundaryFault("owner-renamed")
 	// An error here is an ambiguous commit, never permission to launch or retry
 	// with a different successor. Reopening must recover the same durable record.
 	return unix.Fsync(fd)
