@@ -184,8 +184,31 @@ manifest content.
   [boot-behaviour review](../runbooks/failed-d03-witness-retirement.md#endpoint-boot-behaviour-after-the-archive-17-november-2026)
   found that at boot the unit fails closed in a restart loop. It recommends
   disabling the unit as a
-  [pending reviewed action](../runbooks/failed-d03-witness-retirement.md#pending-action-disable-the-endpoint-unit-not-executed).
-  Do not reboot the endpoint until that action is done.
+  [reviewed action](../runbooks/failed-d03-witness-retirement.md#pending-action-disable-the-endpoint-unit-not-executed).
+  That action has since been executed. See the status section below.
 - `archive-window-attempt-1/` and lab02 `archive-window-1/` are kept as evidence
   of attempt 1.
 - The archived d03 identity must never restart.
+
+## Status: endpoint unit disabled (17 November 2026)
+
+The reviewed follow-up action ran once at 20:22:35 UTC as a separate step. The
+[runbook status record](../runbooks/failed-d03-witness-retirement.md#status-endpoint-unit-disabled-17-november-2026)
+has the details.
+
+- **Pre-check (20:22:32, read-only): passed.** Machine ID `049e0856…`. The unit was
+  `inactive`/`dead`, `MainPID=0`, `NRestarts=0` and `enabled`, with the usual
+  `FragmentPath` and no drop-ins. The unit hashed to `6c5be204…`, with no
+  `.pending` file. The state directory was absent. `phase.json` hashed to
+  `62eeabff…`, with no `fresh/` child. There were 8 transition directories, no
+  transition process and no port 80 listener.
+- **Command:** `systemctl disable agents-cloud-network-endpoint.service` exited 0
+  and removed only the `multi-user.target.wants` symlink.
+- **Post-check (20:22:41, read-only): passed.** The unit is `disabled` and its
+  symlink is absent. It is still `inactive`/`dead`, `MainPID=0`, `NRestarts=0`.
+  The unit hash `6c5be204…` is unchanged, with no drop-ins. `phase.json` is still
+  `62eeabff…`, with no `fresh/` child. The state directory is still absent, there
+  are still 8 transition directories, and nothing listens on port 80.
+
+The endpoint can now reboot without restarting the archived d03 unit. Whether a
+future fresh unit is enabled is left to that activation's own review.
