@@ -28,6 +28,7 @@ type OrdinaryResumeRecoveryAdmission struct {
 }
 
 type OrdinaryResumeRecoveryOperation struct {
+	Result       *hostruntime.OrdinaryResumeRecoveryResult `json:"result,omitempty"`
 	CheckpointID string                                    `json:"checkpoint_id"`
 	IssuerID     string                                    `json:"-"`
 	Command      hostruntime.OrdinaryResumeRecoveryCommand `json:"command"`
@@ -35,15 +36,22 @@ type OrdinaryResumeRecoveryOperation struct {
 
 func readOrdinaryResumeRecovery(ctx context.Context, tx *sql.Tx, operation string) (OrdinaryResumeRecoveryOperation, error) {
 	var out OrdinaryResumeRecoveryOperation
-	var raw, attempt []byte
+	var raw, attempt, terminal []byte
 	var commandSHA, resumeID string
-	err := tx.QueryRowContext(ctx, `SELECT r.checkpoint_id,r.issuer_id,r.command,r.command_sha256,r.resume_operation_id,a.command FROM checkpoint_ordinary_resume_recoveries r JOIN checkpoint_resume_attempts a ON a.operation_id=r.resume_operation_id AND a.checkpoint_id=r.checkpoint_id WHERE r.operation_id=$1`, operation).Scan(&out.CheckpointID, &out.IssuerID, &raw, &commandSHA, &resumeID, &attempt)
+	err := tx.QueryRowContext(ctx, `SELECT r.checkpoint_id,r.issuer_id,r.command,r.command_sha256,r.resume_operation_id,a.command,r.result FROM checkpoint_ordinary_resume_recoveries r JOIN checkpoint_resume_attempts a ON a.operation_id=r.resume_operation_id AND a.checkpoint_id=r.checkpoint_id WHERE r.operation_id=$1`, operation).Scan(&out.CheckpointID, &out.IssuerID, &raw, &commandSHA, &resumeID, &attempt, &terminal)
 	if err != nil {
 		return out, err
 	}
 	var original Command
 	if json.Unmarshal(raw, &out.Command) != nil || json.Unmarshal(attempt, &original) != nil || !out.Command.Valid() || !original.Valid() || original.Version != 5 || original.CheckpointResume == nil || out.Command.OperationID != operation || out.Command.SHA256() != commandSHA || out.Command.Resume.Identity.OperationID != resumeID || out.Command.Resume.Manifest.CheckpointID != out.CheckpointID || !sameCheckpointJSON(out.Command.Resume, original.CheckpointResume) {
 		return out, ErrConflict
+	}
+	if len(terminal) > 0 {
+		var result hostruntime.OrdinaryResumeRecoveryResult
+		if json.Unmarshal(terminal, &result) != nil || !result.ValidFor(out.Command) {
+			return out, ErrConflict
+		}
+		out.Result = &result
 	}
 	return out, nil
 }
@@ -160,4 +168,10 @@ func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, projec
 		return zero, false, err
 	}
 	return OrdinaryResumeRecoveryOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, tx.Commit()
+}
+
+// RequestOrdinaryResumeRecovery admits only a fenced recovery operation; the
+// signed prepare/execute delivery must independently establish terminal proof.
+func (s *Store) RequestOrdinaryResumeRecovery(ctx context.Context, actor, project, machine, key string, in OrdinaryResumeRecoveryAdmission) (OrdinaryResumeRecoveryOperation, bool, error) {
+	return s.requestOrdinaryResumeRecovery(ctx, actor, project, machine, key, in)
 }

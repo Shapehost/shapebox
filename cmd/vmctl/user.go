@@ -25,6 +25,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) > 0 && (args[0] == "checkpoint-resume-dispose" || args[0] == "checkpoint-resume-disposal") {
 		return userCheckpointDisposalCommand(args, out)
 	}
+	if len(args) > 0 && args[0] == "checkpoint-ordinary-resume-recover" {
+		return userCheckpointOrdinaryRecoveryCommand(args, out)
+	}
 	if len(args) > 0 && args[0] == "checkpoint-resume-retire" {
 		return userCheckpointRetirementCommand(args, out)
 	}

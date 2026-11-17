@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -194,5 +195,119 @@ func TestOrdinaryResumeRecoveryRefusesAlreadyCompletedResume(t *testing.T) {
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_resume_recoveries`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("invented recovery authority for accepted resume", count, err)
+	}
+}
+
+func TestOrdinaryResumeRecoveryDeliveryRetainsHistoryAndRequiresIssuedGrant(t *testing.T) {
+	s, db, ctx, cert, current, _, in := ordinaryRecoveryFixture(t)
+	if _, err := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); err != nil {
+		t.Fatal(err)
+	}
+	o, _, err := s.requestOrdinaryResumeRecovery(ctx, "admin", execProject, current.MachineID, "delivery", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := ordinaryRecoverySnapshot(t, db, ctx, current.OperationID)
+	if _, _, err = s.PrepareOrdinaryResumeRecovery(ctx, cert, o.Command.OperationID, o.Command.SHA256()); !errors.Is(err, ErrConflict) {
+		t.Fatal("grant issued before fixed drain", err)
+	}
+	// Exercise the real database clock and immutable admission interval. No
+	// authority rows or protected timestamps are rewritten to skip the fence.
+	time.Sleep(time.Until(o.Command.NotBefore) + 10*time.Millisecond)
+	q, g, err := s.PrepareOrdinaryResumeRecovery(ctx, cert, o.Command.OperationID, o.Command.SHA256())
+	if err != nil || g.Payload.CommandSHA256 != q.SHA256() {
+		t.Fatal("prepare", err)
+	}
+	now := time.Now().UTC()
+	p := hostruntime.OrdinaryResumeRecoveryPreparation{Version: 1, CommandSHA256: o.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("a", 32), InventorySHA256: strings.Repeat("b", 64), SourceEvidenceSHA256: strings.Repeat("c", 64), Executor: hostruntime.OrdinaryResumeRecoveryExecutor{Version: 1, HostBootID: o.Command.Prepared.BootID, Process: hostruntime.ProcessIdentity{PID: 300, StartTicks: 3000}, Executable: hostruntime.ObjectIdentity{Device: 1, Inode: 9}, HelperSHA256: o.Command.RecoveryHelperSHA256, ObservedAt: now}, PreparedAt: now, ExpiresAt: q.ExpiresAt}
+	execution := hostruntime.OrdinaryResumeRecoveryExecution{Command: o.Command, Preparation: p}
+	result := hostruntime.OrdinaryResumeRecoveryResult{Version: 1, Command: o.Command, Preparation: p, ExecutionSHA256: execution.SHA256(), FenceSHA256: o.Command.FenceSHA256(), ProcessInventorySHA256: strings.Repeat("d", 64), ResourceInventorySHA256: strings.Repeat("e", 64), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: now}
+	if !execution.Valid() || !result.ValidFor(o.Command) {
+		t.Fatal("invalid fixture")
+	}
+	if _, _, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, result); !errors.Is(err, ErrConflict) {
+		t.Fatal("unissued execution accepted", err)
+	}
+	grant, err := s.AuthorizeOrdinaryResumeRecovery(ctx, cert, execution)
+	if err != nil {
+		t.Fatal("authorize", err)
+	}
+	if grant.Payload.ExpiresAt.Sub(grant.Payload.IssuedAt) != 30*time.Second {
+		t.Fatal("wrong mutation lifetime")
+	}
+
+	result.CompletedAt = grant.Payload.IssuedAt.Add(time.Millisecond)
+	qRaw, _ := json.Marshal(q)
+	eRaw, _ := json.Marshal(execution)
+	gRaw, _ := json.Marshal(grant)
+	if !ordinaryRecoveryIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, gRaw, result) {
+		t.Fatal("issued authority rejected")
+	}
+	for _, mutate := range []func(*executiongrant.Grant){
+		func(g *executiongrant.Grant) { g.Payload.Scope = executiongrant.OrdinaryResumeRecoveryPrepareScope },
+		func(g *executiongrant.Grant) { g.Payload.CommandSHA256 = strings.Repeat("a", 64) },
+		func(g *executiongrant.Grant) { g.Payload.OperationID = strings.Repeat("a", 32) },
+		func(g *executiongrant.Grant) { g.Signature = "invalid" },
+	} {
+		bad := grant
+		mutate(&bad)
+		raw, _ := json.Marshal(bad)
+		if ordinaryRecoveryIssuedResult(s.signer.PublicKey(), o.Command, qRaw, eRaw, raw, result) {
+			t.Fatal("corrupt issued authority accepted")
+		}
+	}
+	changedQ := q
+	changedQ.IssuedAt = changedQ.IssuedAt.Add(time.Millisecond)
+	badQ, _ := json.Marshal(changedQ)
+	if ordinaryRecoveryIssuedResult(s.signer.PublicKey(), o.Command, badQ, eRaw, gRaw, result) {
+		t.Fatal("substituted retained request accepted")
+	}
+	result.CompletedAt = grant.Payload.IssuedAt.Add(-time.Nanosecond)
+	if _, _, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, result); !errors.Is(err, ErrConflict) {
+		t.Fatal("pre-grant result accepted", err)
+	}
+	result.CompletedAt = grant.Payload.ExpiresAt
+	if _, _, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, result); !errors.Is(err, ErrConflict) {
+		t.Fatal("expired mutation result accepted", err)
+	}
+	if _, err = db.ExecContext(ctx, `DELETE FROM project_memberships WHERE project_id=$1 AND user_id='admin'`, execProject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AuthorizeOrdinaryResumeRecovery(ctx, cert, execution); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("revoked issuer granted work", err)
+	}
+	if _, _, err = s.PrepareOrdinaryResumeRecovery(ctx, cert, o.Command.OperationID, o.Command.SHA256()); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("revoked issuer prepared work", err)
+	}
+	if _, err = s.NextOrdinaryResumeRecovery(ctx, cert, o.Command.OperationID, o.Command.SHA256()); err != nil {
+		t.Fatal("revocation prevented historical receipt delivery", err)
+	}
+	result.CompletedAt = time.Now().UTC()
+	accepted, replayed, err := s.CompleteOrdinaryResumeRecovery(ctx, cert, result)
+	if err != nil || replayed || accepted.SHA256() != result.SHA256() {
+		t.Fatal("completion", err)
+	}
+	if _, replayed, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, result); err != nil || !replayed {
+		t.Fatal("lost acknowledgment replay", err)
+	}
+	changed := result
+	changed.ProcessInventorySHA256 = strings.Repeat("f", 64)
+	if _, _, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, changed); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed terminal replay", err)
+	}
+	if _, err = s.AuthorizeOrdinaryResumeRecovery(ctx, cert, execution); !errors.Is(err, ErrConflict) {
+		t.Fatal("terminal work reauthorized", err)
+	}
+	if _, _, err = s.PrepareOrdinaryResumeRecovery(ctx, cert, o.Command.OperationID, o.Command.SHA256()); !errors.Is(err, ErrConflict) {
+		t.Fatal("terminal preparation reauthorized", err)
+	}
+	if before != ordinaryRecoverySnapshot(t, db, ctx, current.OperationID) {
+		t.Fatal("terminal recovery changed original history or holds")
+	}
+	if _, err = db.ExecContext(ctx, `DELETE FROM checkpoint_ordinary_recovery_grants WHERE operation_id=$1`, o.Command.OperationID); err == nil {
+		t.Fatal("grant history deleted")
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_recoveries SET result=NULL WHERE operation_id=$1`, o.Command.OperationID); err == nil {
+		t.Fatal("terminal proof erased")
 	}
 }
