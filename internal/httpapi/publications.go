@@ -90,6 +90,41 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 			return true
 		}
 	}
+	if catalog && len(p) == 4 && p[3] == "retention" && r.Method == http.MethodGet {
+		v, e := h.machines.GetPublicationTombstone(r.Context(), actor, p[0], p[2])
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"tombstone": v})
+		}
+		return true
+	}
+	if catalog && len(p) == 4 && (p[3] == "delete" || p[3] == "delete-revoke") && r.Method == http.MethodPost {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		var v machines.PublicationTombstone
+		var replay bool
+		var e error
+		if p[3] == "delete" {
+			grace := h.publicationRetentionGrace
+			if grace == 0 {
+				grace = machines.DefaultPublicationRetentionGrace
+			}
+			v, replay, e = h.machines.TombstonePublication(r.Context(), actor, p[0], p[2], in.Key, grace)
+		} else {
+			v, replay, e = h.machines.RevokePublicationTombstone(r.Context(), actor, p[0], p[2], in.Key)
+		}
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"tombstone": v, "replayed": replay})
+		}
+		return true
+	}
 	if catalog && len(p) == 4 && p[3] == "restore" && r.Method == http.MethodPost {
 		var in struct {
 			Key string `json:"key"`
@@ -132,7 +167,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released":
+	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-complete":
 		return true
 	}
 	return false
@@ -264,6 +299,28 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			machineError(w, e)
 		} else {
 			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
+		}
+	case "/v1/nodes/publications/collection-next":
+		var in struct{}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.NextPublicationCollection(r.Context(), leaf, h.publicationBackend)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"collection": v})
+		}
+	case "/v1/nodes/publications/collection-complete":
+		var in machines.PublicationCollectionResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompletePublicationCollection(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"tombstone": v, "replayed": replay})
 		}
 	case "/v1/nodes/publications/next":
 		var in struct{}

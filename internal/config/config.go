@@ -22,15 +22,18 @@ type Config struct {
 	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
 	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
 	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
-	ExecutionSigningKeyFile  string         `json:"execution_signing_key_file,omitempty"`
-	Listen                   string         `json:"listen"`
-	ExternalOrigin           string         `json:"external_origin"`
-	DatabaseURLFile          string         `json:"database_url_file"`
-	TLSCertFile              string         `json:"tls_cert_file"`
-	TLSKeyFile               string         `json:"tls_key_file"`
-	DevLoopback              bool           `json:"dev_loopback"`
-	NodeCACertFile           string         `json:"node_ca_cert_file"`
-	NodeCAKeyFile            string         `json:"node_ca_key_file"`
+	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
+	// Zero selects the default; explicit values must stay within store bounds.
+	PublicationRetentionGraceSeconds int64  `json:"publication_retention_grace_seconds,omitempty"`
+	ExecutionSigningKeyFile          string `json:"execution_signing_key_file,omitempty"`
+	Listen                           string `json:"listen"`
+	ExternalOrigin                   string `json:"external_origin"`
+	DatabaseURLFile                  string `json:"database_url_file"`
+	TLSCertFile                      string `json:"tls_cert_file"`
+	TLSKeyFile                       string `json:"tls_key_file"`
+	DevLoopback                      bool   `json:"dev_loopback"`
+	NodeCACertFile                   string `json:"node_ca_cert_file"`
+	NodeCAKeyFile                    string `json:"node_ca_key_file"`
 }
 
 func Load(path string) (Config, error) {
@@ -69,6 +72,9 @@ func (c Config) Validate() error {
 		if c.ExecutionSigningKeyFile == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`).MatchString(c.PublicationBackendID) || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(c.PublicationBackendSHA256) || (c.PublicationBackendScope != "local" && c.PublicationBackendScope != "independent_unqualified") {
 			return errors.New("publication requires explicit backend identity and execution signing")
 		}
+	}
+	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
+		return errors.New("publication retention grace must be between one hour and one year")
 	}
 
 	if c.ExecutionSigningKeyFile != "" && (c.DevLoopback || c.NodeCACertFile == "" || c.NodeCAKeyFile == "" || !filepath.IsAbs(c.ExecutionSigningKeyFile) || filepath.Clean(c.ExecutionSigningKeyFile) != c.ExecutionSigningKeyFile || c.ExecutionSigningKeyFile == c.NodeCAKeyFile) {

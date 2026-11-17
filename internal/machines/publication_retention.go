@@ -1,0 +1,570 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+// Retention bounds are trusted control-plane policy, never tenant input.
+const (
+	MinPublicationRetentionGrace     = time.Hour
+	MaxPublicationRetentionGrace     = 365 * 24 * time.Hour
+	DefaultPublicationRetentionGrace = 7 * 24 * time.Hour
+	publicationCollectionRecheck     = time.Minute
+)
+
+// PublicationTombstone is the durable deletion record. A live tombstone fences
+// new restore admission immediately; remote objects remain, and remain charged,
+// until a fenced collection is reported after GraceUntil. RevokedAt is only
+// possible before collection starts.
+type PublicationTombstone struct {
+	PublicationID       string                       `json:"publication_id"`
+	OperationID         string                       `json:"operation_id"`
+	ProjectID           string                       `json:"project_id"`
+	NodeID              string                       `json:"node_id"`
+	RequestedBy         string                       `json:"requested_by"`
+	TombstonedAt        time.Time                    `json:"tombstoned_at"`
+	GraceUntil          time.Time                    `json:"grace_until"`
+	DeferredReason      string                       `json:"deferred_reason,omitempty"`
+	RevokedAt           *time.Time                   `json:"revoked_at,omitempty"`
+	RevokeOperationID   string                       `json:"revoke_operation_id,omitempty"`
+	CollectionStartedAt *time.Time                   `json:"collection_started_at,omitempty"`
+	CollectionAttempts  int                          `json:"collection_attempts"`
+	CollectedAt         *time.Time                   `json:"collected_at,omitempty"`
+	Collection          *PublicationCollectionResult `json:"collection,omitempty"`
+}
+
+// PublicationCollection is node work. It names objects only through publication
+// identities; the node derives keys inside its configured namespace.
+type PublicationCollection struct {
+	PublicationID        string                             `json:"publication_id"`
+	TombstoneOperationID string                             `json:"tombstone_operation_id"`
+	ProjectID            string                             `json:"project_id"`
+	NodeID               string                             `json:"node_id"`
+	Backend              PublicationBackend                 `json:"backend"`
+	Plan                 snapshotpublication.CollectionPlan `json:"plan"`
+	PlanSHA256           string                             `json:"plan_sha256"`
+}
+type PublicationCollectionResult struct {
+	PublicationID        string                               `json:"publication_id"`
+	TombstoneOperationID string                               `json:"tombstone_operation_id"`
+	PlanSHA256           string                               `json:"plan_sha256"`
+	Report               snapshotpublication.CollectionReport `json:"report"`
+}
+
+func planDigest(p snapshotpublication.CollectionPlan) string {
+	raw, _ := json.Marshal(p)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// Valid binds a collection to its own plan digest and target.
+func (c PublicationCollection) Valid() bool {
+	return commandID.MatchString(c.PublicationID) && commandID.MatchString(c.TombstoneOperationID) && text(c.ProjectID, 128) && text(c.NodeID, 128) && c.Backend.valid() && c.Plan.Valid() && c.Plan.Target.ID == c.PublicationID && c.Plan.Target.Source.ProjectID == c.ProjectID && c.PlanSHA256 == planDigest(c.Plan)
+}
+
+// ValidFor requires the report to describe a completed collection of exactly
+// this collection's target: manifest deleted last (or already absent) and its
+// absence verified by readback.
+func (r PublicationCollectionResult) ValidFor(c PublicationCollection) bool {
+	report := r.Report
+	return c.Valid() && r.PublicationID == c.PublicationID && r.TombstoneOperationID == c.TombstoneOperationID && r.PlanSHA256 == c.PlanSHA256 && report.PublicationID == c.PublicationID && report.ManifestSHA256 == c.Plan.Target.ManifestSHA256 && report.ManifestAbsenceChecked && (report.ManifestDeleted != report.ManifestAbsentBefore) && report.DeletedChunks >= 0 && report.RetainedSharedChunks >= 0 && report.DeletedChunks+report.RetainedSharedChunks == report.TargetChunks && report.TargetChunks <= 131072 && report.ProtectorsRead+report.ProtectorsAbsent <= len(c.Plan.Protectors)
+}
+
+const tombstoneColumns = `publication_id,operation_id,project_id,node_id,requested_by,tombstoned_at,grace_until,COALESCE(deferred_reason,''),revoked_at,COALESCE(revoke_operation_id,''),collection_started_at,collection_attempts,collected_at,collection`
+
+func scanTombstone(row scanner) (PublicationTombstone, error) {
+	var t PublicationTombstone
+	var raw []byte
+	e := row.Scan(&t.PublicationID, &t.OperationID, &t.ProjectID, &t.NodeID, &t.RequestedBy, &t.TombstonedAt, &t.GraceUntil, &t.DeferredReason, &t.RevokedAt, &t.RevokeOperationID, &t.CollectionStartedAt, &t.CollectionAttempts, &t.CollectedAt, &raw)
+	if e != nil {
+		return t, e
+	}
+	if raw != nil {
+		var r PublicationCollectionResult
+		if len(raw) > 65536 || json.Unmarshal(raw, &r) != nil {
+			return PublicationTombstone{}, ErrConflict
+		}
+		t.Collection = &r
+	}
+	return t, nil
+}
+
+func lockPublicationProject(ctx context.Context, tx *sql.Tx, project string) error {
+	var locked string
+	if e := tx.QueryRowContext(ctx, `SELECT project_id FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&locked); e != nil {
+		return e
+	}
+	return tx.QueryRowContext(ctx, `SELECT project_id FROM snapshot_publication_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&locked)
+}
+
+// publicationNotTombstoned fences restore ADMISSION only. Restores admitted
+// before a tombstone keep their authority; their reference defers collection.
+func publicationNotTombstoned(ctx context.Context, tx *sql.Tx, publication string) error {
+	var tombstoned bool
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, publication).Scan(&tombstoned); e != nil {
+		return e
+	}
+	if tombstoned {
+		return ErrConflict
+	}
+	return nil
+}
+
+// publicationCollectionIdle fences fresh export authority (dispatch and every
+// chunk read) while a project collection is active, so no upload can write or
+// re-verify a shared chunk that the collector has judged unreferenced.
+func publicationCollectionIdle(ctx context.Context, tx *sql.Tx, project string) error {
+	var active bool
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE project_id=$1 AND collection_started_at IS NOT NULL AND collected_at IS NULL)`, project).Scan(&active); e != nil {
+		return e
+	}
+	if active {
+		return ErrNoCapacity
+	}
+	return nil
+}
+
+func syncOperation(ctx context.Context, tx *sql.Tx, op, project, action, key string, h, raw []byte, requested any, result any) error {
+	if _, e := tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,$3,$4,$5,$6)`, op, project, action, key, h, string(raw)); e != nil {
+		return e
+	}
+	event, e := id()
+	if e != nil {
+		return e
+	}
+	payload, _ := json.Marshal(requested)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, event, op, string(payload)); e != nil {
+		return e
+	}
+	encoded, e := json.Marshal(result)
+	if e != nil {
+		return e
+	}
+	sum := sha256.Sum256(encoded)
+	return snapshotCompleteOperation(ctx, tx, op, encoded, sum[:])
+}
+
+// TombstonePublication records a durable deletion request for a verified
+// publication. It is allowed while restores are in progress; those restores
+// keep their authority and their references defer remote collection.
+func (s *Store) TombstonePublication(ctx context.Context, actor, project, publication, key string, grace time.Duration) (PublicationTombstone, bool, error) {
+	var empty PublicationTombstone
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) || grace < MinPublicationRetentionGrace || grace > MaxPublicationRetentionGrace {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.delete", key, map[string]any{"publication_id": publication, "grace_seconds": int64(grace / time.Second)})
+	if e != nil {
+		return empty, false, e
+	}
+	if old != "" {
+		t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE operation_id=$1 AND project_id=$2`, old, project))
+		if e != nil {
+			return empty, false, e
+		}
+		return t, true, tx.Commit()
+	}
+	if e = lockPublicationProject(ctx, tx, project); e != nil {
+		return empty, false, e
+	}
+	p, e := scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND project_id=$2 FOR UPDATE`, publication, project))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrUnauthorized
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if p.State != "verified" && p.State != "released" {
+		return empty, false, ErrConflict
+	}
+	var eligible bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID).Scan(&eligible); e != nil {
+		return empty, false, e
+	}
+	if !eligible {
+		return empty, false, ErrConflict
+	}
+	op, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	t := PublicationTombstone{PublicationID: p.ID, OperationID: op, ProjectID: project, NodeID: p.NodeID, RequestedBy: actor, TombstonedAt: now, GraceUntil: now.Add(grace)}
+	if e = syncOperation(ctx, tx, op, project, "snapshot.publication.delete", key, h, raw, map[string]string{"operation_id": op, "publication_id": p.ID}, t); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`, op, p.ID, project, p.NodeID, actor, t.TombstonedAt, t.GraceUntil); e != nil {
+		return empty, false, e
+	}
+	return t, false, tx.Commit()
+}
+
+// RevokePublicationTombstone cancels a deletion request during its grace
+// period. Once collection has started, objects may already be gone and the
+// tombstone is irrevocable.
+func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, publication, key string) (PublicationTombstone, bool, error) {
+	var empty PublicationTombstone
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.delete.revoke", key, map[string]string{"publication_id": publication})
+	if e != nil {
+		return empty, false, e
+	}
+	if old != "" {
+		t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE revoke_operation_id=$1 AND project_id=$2`, old, project))
+		if e != nil {
+			return empty, false, e
+		}
+		return t, true, tx.Commit()
+	}
+	if e = lockPublicationProject(ctx, tx, project); e != nil {
+		return empty, false, e
+	}
+	t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND project_id=$2 AND revoked_at IS NULL FOR UPDATE`, publication, project))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if t.CollectionStartedAt != nil {
+		return empty, false, ErrConflict
+	}
+	op, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	t.RevokedAt, t.RevokeOperationID, t.DeferredReason = &now, op, ""
+	if e = syncOperation(ctx, tx, op, project, "snapshot.publication.delete.revoke", key, h, raw, map[string]string{"operation_id": op, "publication_id": publication}, t); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET revoked_at=$2,revoke_operation_id=$3,deferred_reason=NULL WHERE operation_id=$1`, t.OperationID, now, op); e != nil {
+		return empty, false, e
+	}
+	return t, false, tx.Commit()
+}
+
+// GetPublicationTombstone returns the most recent tombstone, or nil if none.
+func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, publication string) (*PublicationTombstone, error) {
+	var empty *PublicationTombstone
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) {
+		return empty, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, e
+	}
+	defer tx.Rollback()
+	if e = member(ctx, tx, actor, project, false); e != nil {
+		return empty, e
+	}
+	var found string
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM snapshot_publications WHERE id=$1 AND project_id=$2`, publication, project).Scan(&found); errors.Is(e, sql.ErrNoRows) {
+		return empty, ErrUnauthorized
+	} else if e != nil {
+		return empty, e
+	}
+	t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND project_id=$2 ORDER BY tombstoned_at DESC,operation_id LIMIT 1`, publication, project))
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, tx.Commit()
+	}
+	if e != nil {
+		return empty, e
+	}
+	return &t, tx.Commit()
+}
+
+func publicationVersion(p SnapshotPublication) int {
+	if p.PublicationFormat == nil {
+		return 1
+	}
+	return p.PublicationFormat.Version
+}
+
+// pinnedPublicationRef pins a verified publication to its CP-recorded manifest.
+func pinnedPublicationRef(ctx context.Context, tx *sql.Tx, p SnapshotPublication) (snapshotpublication.ManifestRef, error) {
+	ref := snapshotpublication.ManifestRef{ID: p.ID, Version: publicationVersion(p), Source: p.Source}
+	if p.State != "verified" && p.State != "released" {
+		return ref, nil // e.g. canceled_dispatched: possibly partial, never pinned.
+	}
+	export, e := loadPublicationCommand(ctx, tx, p)
+	if e != nil {
+		return ref, e
+	}
+	completion, e := loadPublicationCompletion(ctx, tx, p, export, false)
+	if e != nil {
+		return ref, e
+	}
+	ref.ManifestSHA256 = completion.Decision.ManifestSHA256
+	return ref, nil
+}
+
+// collectionFence returns a deferral reason, or "" when the target may be
+// collected. Callers hold the project quota locks taken by every publication
+// admission, dispatch, cancellation, restore admission and tombstone mutation.
+func collectionFence(ctx context.Context, tx *sql.Tx, t PublicationTombstone, p SnapshotPublication) (string, error) {
+	checks := []struct {
+		reason, query string
+		args          []any
+	}{
+		{"restore_reference", `SELECT EXISTS(SELECT 1 FROM publication_restore_references WHERE publication_id=$1 AND released_at IS NULL)`, []any{t.PublicationID}},
+		{"transfer_reference", `SELECT EXISTS(SELECT 1 FROM snapshot_transfer_references WHERE publication_id=$1 AND released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_publications WHERE id=$1 AND state<>'released')`, []any{t.PublicationID}},
+		{"upload_in_flight", `SELECT EXISTS(SELECT 1 FROM snapshot_publications WHERE project_id=$1 AND ((state='pending' AND dispatch_started_at IS NOT NULL) OR state='canceling'))`, []any{t.ProjectID}},
+		{"collection_active", `SELECT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE project_id=$1 AND publication_id<>$2 AND collection_started_at IS NOT NULL AND collected_at IS NULL)`, []any{t.ProjectID, t.PublicationID}},
+		// Another destination identity may alias the same objects under a new
+		// endpoint name; collection cannot prove otherwise, so it waits.
+		{"foreign_backend", `SELECT EXISTS(SELECT 1 FROM snapshot_publications s WHERE s.project_id=$1 AND s.state IN ('pending','verified','released','canceling','canceled_dispatched') AND (s.backend_id<>$2 OR s.backend_config_sha256<>$3) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones c WHERE c.publication_id=s.id AND c.collected_at IS NOT NULL))`, []any{t.ProjectID, p.Backend.ID, p.Backend.ConfigSHA256}},
+	}
+	for _, check := range checks {
+		var blocked bool
+		if e := tx.QueryRowContext(ctx, check.query, check.args...).Scan(&blocked); e != nil {
+			return "", e
+		}
+		if blocked {
+			return check.reason, nil
+		}
+	}
+	return "", nil
+}
+
+// collectionPlan lists every other uncollected publication in the project that
+// may hold a manifest. Pinned refs must verify; unpinned refs protect if found.
+func collectionPlan(ctx context.Context, tx *sql.Tx, t PublicationTombstone, p SnapshotPublication) (PublicationCollection, error) {
+	var z PublicationCollection
+	target, e := pinnedPublicationRef(ctx, tx, p)
+	if e != nil {
+		return z, e
+	}
+	if target.ManifestSHA256 == "" {
+		return z, ErrConflict
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications s WHERE s.project_id=$1 AND s.id<>$2 AND s.state IN ('verified','released','canceled_dispatched') AND s.backend_id=$3 AND s.backend_config_sha256=$4 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones c WHERE c.publication_id=s.id AND c.collected_at IS NOT NULL) ORDER BY s.id LIMIT $5`, t.ProjectID, p.ID, p.Backend.ID, p.Backend.ConfigSHA256, snapshotpublication.MaxCollectionProtectors+1)
+	if e != nil {
+		return z, e
+	}
+	var others []SnapshotPublication
+	for rows.Next() {
+		other, e := scanPublication(rows)
+		if e != nil {
+			rows.Close()
+			return z, e
+		}
+		others = append(others, other)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return z, e
+	}
+	if len(others) > snapshotpublication.MaxCollectionProtectors {
+		return z, ErrConflict
+	}
+	plan := snapshotpublication.CollectionPlan{Target: target, Protectors: []snapshotpublication.ManifestRef{}}
+	for _, other := range others {
+		ref, e := pinnedPublicationRef(ctx, tx, other)
+		if e != nil {
+			return z, e
+		}
+		plan.Protectors = append(plan.Protectors, ref)
+	}
+	c := PublicationCollection{PublicationID: p.ID, TombstoneOperationID: t.OperationID, ProjectID: t.ProjectID, NodeID: t.NodeID, Backend: p.Backend, Plan: plan, PlanSHA256: planDigest(plan)}
+	if !c.Valid() {
+		return z, ErrConflict
+	}
+	return c, nil
+}
+
+// lockCollection takes project quota -> node identity -> publication ->
+// tombstone locks, matching the publication delivery order.
+func lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
+	var t PublicationTombstone
+	var p SnapshotPublication
+	var project string
+	e := tx.QueryRowContext(ctx, `SELECT project_id FROM snapshot_publication_tombstones WHERE publication_id=$1 AND node_id=$2 AND revoked_at IS NULL`, publication, node).Scan(&project)
+	if errors.Is(e, sql.ErrNoRows) {
+		return t, p, ErrUnauthorized
+	}
+	if e != nil {
+		return t, p, e
+	}
+	if e = lockPublicationProject(ctx, tx, project); e != nil {
+		return t, p, e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return t, p, e
+	}
+	if p, e = scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND node_id=$2 FOR UPDATE`, publication, node)); e != nil {
+		return t, p, e
+	}
+	t, e = scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND node_id=$2 AND revoked_at IS NULL FOR UPDATE`, publication, node))
+	if errors.Is(e, sql.ErrNoRows) {
+		return t, p, ErrConflict
+	}
+	return t, p, e
+}
+
+// NextPublicationCollection hands the authenticated publication node at most
+// one fenced collection. A target that is not yet collectible records its
+// deferral reason and is rechecked later; deferral never deletes or releases.
+func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend) (*PublicationCollection, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return nil, e
+	}
+	var publication string
+	e = tx.QueryRowContext(ctx, `SELECT publication_id FROM snapshot_publication_tombstones WHERE node_id=$1 AND revoked_at IS NULL AND collected_at IS NULL AND grace_until<=clock_timestamp() AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp()) ORDER BY collection_started_at NULLS LAST,next_check_at,publication_id LIMIT 1`, node).Scan(&publication)
+	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
+		if e = authenticate(ctx, tx, leaf, node); e != nil {
+			return nil, e
+		}
+		return nil, tx.Commit()
+	}
+	if e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	tx, e = s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
+	if e != nil {
+		return nil, e
+	}
+	if t.CollectedAt != nil {
+		return nil, tx.Commit()
+	}
+	reason := ""
+	if backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
+		reason = "backend_unavailable"
+	} else if reason, e = collectionFence(ctx, tx, t, p); e != nil {
+		return nil, e
+	}
+	if reason != "" {
+		if t.CollectionStartedAt != nil {
+			// Started collections are fenced against every new reference; a new
+			// one here means an invariant broke. Keep everything, fail loudly.
+			return nil, ErrConflict
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET deferred_reason=$2,next_check_at=clock_timestamp()+$3*interval '1 second' WHERE operation_id=$1`, t.OperationID, reason, int64(publicationCollectionRecheck/time.Second)); e != nil {
+			return nil, e
+		}
+		return nil, tx.Commit()
+	}
+	c, e := collectionPlan(ctx, tx, t, p)
+	if e != nil {
+		return nil, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collection_started_at=COALESCE(collection_started_at,clock_timestamp()),collection_attempts=collection_attempts+1,deferred_reason=NULL WHERE operation_id=$1`, t.OperationID); e != nil {
+		return nil, e
+	}
+	return &c, tx.Commit()
+}
+
+// CompletePublicationCollection accepts a report only for the current plan of
+// a started collection, then releases the remote charge. Exact replay returns
+// the recorded result; a different report after completion conflicts.
+func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Certificate, result PublicationCollectionResult) (PublicationTombstone, bool, error) {
+	var empty PublicationTombstone
+	if !commandID.MatchString(result.PublicationID) || !commandID.MatchString(result.TombstoneOperationID) || !commandHash.MatchString(result.PlanSHA256) {
+		return empty, false, ErrInvalid
+	}
+	raw, _ := json.Marshal(result)
+	hash := sha256.Sum256(raw)
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return empty, false, e
+	}
+	t, p, e := lockCollection(ctx, tx, leaf, node, result.PublicationID)
+	if e != nil {
+		return empty, false, e
+	}
+	if t.OperationID != result.TombstoneOperationID {
+		return empty, false, ErrConflict
+	}
+	if t.CollectedAt != nil {
+		var old []byte
+		if e = tx.QueryRowContext(ctx, `SELECT collection_sha256 FROM snapshot_publication_tombstones WHERE operation_id=$1`, t.OperationID).Scan(&old); e != nil {
+			return empty, false, e
+		}
+		if !bytes.Equal(old, hash[:]) {
+			return empty, false, ErrConflict
+		}
+		return t, true, tx.Commit()
+	}
+	if t.CollectionStartedAt == nil {
+		return empty, false, ErrConflict
+	}
+	c, e := collectionPlan(ctx, tx, t, p)
+	if e != nil {
+		return empty, false, e
+	}
+	if !result.ValidFor(c) {
+		return empty, false, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collected_at=$2,collection=$3,collection_sha256=$4 WHERE operation_id=$1`, t.OperationID, now, string(raw), hash[:]); e != nil {
+		return empty, false, e
+	}
+	update, e := tx.ExecContext(ctx, `UPDATE snapshot_publication_reservations SET remote_released_at=$2 WHERE publication_id=$1 AND remote_released_at IS NULL`, p.ID, now)
+	if e != nil {
+		return empty, false, e
+	}
+	if n, e := update.RowsAffected(); e != nil || n != 1 {
+		return empty, false, errors.Join(e, ErrConflict)
+	}
+	t.CollectedAt, t.Collection = &now, &result
+	return t, false, tx.Commit()
+}

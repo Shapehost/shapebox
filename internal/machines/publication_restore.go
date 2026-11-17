@@ -60,6 +60,9 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 	if e = publicationRestoreAvailable(ctx, tx, p); e != nil {
 		return empty, false, e
 	}
+	if e = publicationNotTombstoned(ctx, tx, p.ID); e != nil {
+		return empty, false, e
+	}
 	r, e := scanSnapshot(tx.QueryRowContext(ctx, `SELECT `+snapshotColumns+` FROM disk_snapshots WHERE id=$1 AND project_id=$2`, p.SnapshotID, project))
 	if e != nil {
 		return empty, false, e
@@ -192,6 +195,9 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 		return empty, false, e
 	}
 	if e = publicationRestoreAvailable(ctx, tx, p); e != nil {
+		return empty, false, e
+	}
+	if e = publicationNotTombstoned(ctx, tx, p.ID); e != nil {
 		return empty, false, e
 	}
 	source := hostruntime.PublicationRestoreSource{PublicationFormat: clonePublicationFormat(p.PublicationFormat), PublicationID: p.ID, PublicationManifestSHA256: completion.Decision.ManifestSHA256, BackendID: p.Backend.ID, BackendConfigSHA256: p.Backend.ConfigSHA256, BackendScope: p.Backend.Scope, Snapshot: *r.Manifest}
