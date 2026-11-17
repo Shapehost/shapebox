@@ -1,0 +1,69 @@
+{
+  "full_application_health_proven": false,
+  "lab_vm_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "local_object_store_active": true,
+  "local_object_store_explicitly_started": true,
+  "new_workload_acceptance_completed": false,
+  "observed_kernel": "6.8.0-149-generic",
+  "observed_new_boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+  "parent_after_observed_at": "2026-11-17T07:44:47.824544+00:00",
+  "parent_before_observed_at": "2026-11-17T07:43:09.599403+00:00",
+  "parent_comparison_equal": {
+    "containers": true,
+    "firewall_normalization": true,
+    "firewall_sha256": true,
+    "services": true,
+    "vm_uuid": true
+  },
+  "post_reboot_preflight": {
+    "clock_synchronized": true,
+    "disk_available_bytes": 98888265728,
+    "filesystem": "xfs",
+    "kvm_accessible": true,
+    "observed_at": "2026-11-17T07:44:39.826057164Z",
+    "reboot_required": false,
+    "status": "PreflightPassed"
+  },
+  "postgresql_active": true,
+  "previous_boot_id": "123d124c-5f90-4a2d-929c-c228b9716ad2",
+  "previous_kernel": "6.8.0-147-generic",
+  "receipt_sha256": {
+    "package-readiness/output.txt": "8c08ee6c2ded2af6c4a19b1b3d0391ebc19ae9b853524040a1565bafce56fb39",
+    "package-readiness/payload.sh": "5d370313793f4fca8c57c5d468fb3d3c513ba63e03a4883e20f308d4606805c7",
+    "package-readiness/qga.json": "ca814199c54cd0305087e298960101071eded20a094f80302f111e061d92a4e2",
+    "package-readiness/stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "parent-after-reboot.json": "f8e679dabe28694459ef23dba2a191dcef5f50059b93b056fbb7de9940ae555c",
+    "parent-before-reboot.json": "ed823c10a120f5c36e5fbe602b7168c96b69bc76d5afc92a5ab28721338abe9b",
+    "post-reboot/output.txt": "5265b95217383941f6bc3e4058449fbd0024bf3c653b6dc71d560d3d3c586784",
+    "post-reboot/payload.sh": "c18081cd6fe35343fa340d586d3297d503437254738a8b35165b3d44ed1996c7",
+    "post-reboot/qga.json": "f9d529cdc3d9dc80fe0bca428521f59fa8efb28039e876807b1063b786f7b0a5",
+    "post-reboot/stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reboot-final-readiness/output.txt": "77afc1e25a9314867f2bf115f618d3d0fb913148f62d15f24cdac58fbc69fea9",
+    "reboot-final-readiness/payload.sh": "3a58cc3548f820497a1b3dc6315ee96bacdc6a9fd10dd107b52c0f7e757c031f",
+    "reboot-final-readiness/qga.json": "114f505988aef4550d8265e9a8a4ad2b1b0891ede30609be1d79c0c28c2f3beb",
+    "reboot-final-readiness/stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reboot-readiness/output.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reboot-readiness/payload.sh": "ec96c5b29f6623af5975d780679bab8f5bf51160f22e31f2ab3aa73692d1afd5",
+    "reboot-readiness/qga.json": "77145ef70198357fceb2cfc8479b5a448d5b719e80b57cc57362980b8aebcb99",
+    "reboot-readiness/stderr.txt": "85355ee4da4a0c372921dcdf8116b05f715e74caf703f2b5b57b91e54fe5258f"
+  },
+  "stages": {
+    "package-readiness": {
+      "exitcode": 0,
+      "qga_pid": 29794
+    },
+    "post-reboot": {
+      "exitcode": 0,
+      "qga_pid": 988
+    },
+    "reboot-final-readiness": {
+      "exitcode": 0,
+      "qga_pid": 29829
+    },
+    "reboot-readiness": {
+      "exitcode": 1,
+      "qga_pid": 29783
+    }
+  },
+  "version": 1
+}
