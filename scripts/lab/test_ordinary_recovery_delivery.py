@@ -1,3 +1,4 @@
+import base64
 import copy
 import json
 import unittest
@@ -128,6 +129,29 @@ class StoppedRecoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'effective credentials/state changed'): r.RecoveryDelivery(self.work).run(self.c)
         self.assertNotIn(('start','--no-block',d.NODE),self.calls)
         self.assertTrue(self.override.exists())
+
+    def test_disposal_delivery_selectors_are_exact(self):
+        base={'operation':'a'*32,'command_sha256':'b'*64}
+        for command in ('ordinary-resume-disposal-deliver','ordinary-resume-disposal-progress'):
+            self.assertEqual(r.arguments({'command':command,'arguments':base}),['--operation','a'*32,'--command-sha256','b'*64])
+            with self.assertRaises(RuntimeError):r.arguments({'command':command,'arguments':dict(base,repair_operation='c'*32)})
+        c={'command':'ordinary-resume-disposal-repair-deliver','arguments':dict(base,repair_operation='c'*32)}
+        self.assertEqual(r.arguments(c)[-2:],['--repair-operation','c'*32])
+        for bad in ('', 'x'*32, 'c'*32+' --force', None):
+            c['arguments']['repair_operation']=bad
+            with self.assertRaises(RuntimeError):r.arguments(c)
+        with self.assertRaises(RuntimeError):r.arguments({'command':'ordinary-resume-disposal-repair-deliver','arguments':base})
+
+    def test_disposal_repair_uses_same_unit_and_leaves_stopped(self):
+        self.c.update(command='ordinary-resume-disposal-repair-deliver',arguments={'operation':'a'*32,'command_sha256':'b'*64,'repair_operation':'c'*32})
+        f=r.RecoveryDelivery(self.work)
+        self.assertTrue(f.run(self.c))
+        override=base64.b64decode(f.receipt['override']).decode()
+        self.assertIn('ordinary-resume-disposal-repair-deliver --config '+d.CONFIG,override)
+        self.assertIn('--repair-operation '+'c'*32,override)
+        self.assertTrue(f.receipt['node_left_stopped'])
+        self.assertEqual(self.state['LoadCredential'],self.original['LoadCredential'])
+        self.assertNotIn(('start',d.NODE),self.calls)
 
     def test_exact_repair_selector_and_extra_flags_refused(self):
         c=dict(command='ordinary-resume-recovery-repair-deliver',arguments={'repair':'a'*32,'command_sha256':'b'*64})
