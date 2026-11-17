@@ -920,7 +920,22 @@ func TestFixtureLinkRefusals(t *testing.T) {
 		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sh"},
 		{"non-root owner", func(f *fixture) {
 			f.chown(ManagedRun+"/tree/bin/mount", ServiceUID, ServiceGID)
-		}, "/tree/bin/mount"},
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/mount: want root:root"},
+		{"non-root group", func(f *fixture) {
+			f.chown(ManagedRun+"/tree/bin/mount", 0, ServiceGID)
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/mount: want root:root"},
+		{"absolute busybox target", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/sh"))
+			os.Symlink("/bin/busybox", f.env.path(ManagedRun+"/tree/bin/sh"))
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sh"},
+		{"busybox itself a link", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/busybox"))
+			os.Symlink("/bin/busybox", f.env.path(ManagedRun+"/tree/bin/busybox"))
+		}, "refusing symlink " + ManagedRun + "/tree/bin/busybox"},
+		{"applet name at another depth", func(f *fixture) {
+			f.dir(ManagedRun+"/tree/usr/bin", 0o755)
+			os.Symlink("busybox", f.env.path(ManagedRun+"/tree/usr/bin/sh"))
+		}, "refusing symlink " + ManagedRun + "/tree/usr/bin/sh"},
 		{"extra link in fixture tree", func(f *fixture) {
 			os.Symlink("busybox", f.env.path(ManagedRun+"/tree/bin/cat"))
 		}, "refusing symlink " + ManagedRun + "/tree/bin/cat"},
@@ -949,6 +964,83 @@ func TestFixtureLinkRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestFixtureLinksRecordedAndReverified proves the plan records each fixture
+// link's target, apply refuses a link that drifted after plan, and the
+// archived links are re-verified (never followed) after the move.
+func TestFixtureLinksRecordedAndReverified(t *testing.T) {
+	entry := func(t *testing.T, m *Manifest) Inventory {
+		for _, en := range m.Entries {
+			if en.Source == ManagedRun {
+				return en.Inventory
+			}
+		}
+		t.Fatal("managed run entry missing")
+		return nil
+	}
+	t.Run("plan records target", func(t *testing.T) {
+		f := newFixture(t)
+		_, m, err := f.env.Plan(context.Background(), BootID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv := entry(t, m)
+		for rel, target := range FixtureLinks {
+			r := inv[rel]
+			if r.Kind != "symlink" || r.Target != target || r.UID != 0 || r.GID != 0 || r.SHA256 != "" {
+				t.Fatalf("%s recorded as %+v", rel, r)
+			}
+		}
+	})
+	t.Run("relinked after plan", func(t *testing.T) {
+		f := newFixture(t)
+		sha, _, err := f.env.Plan(context.Background(), BootID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Create the replacement before the old link is freed so the new
+		// link cannot reuse its inode number.
+		p := f.env.path(ManagedRun + "/tree/bin/sleep")
+		if err = os.Symlink("busybox", p+".new"); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Rename(p+".new", p); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.env.Apply(context.Background(), sha)
+		if err == nil || !strings.Contains(err.Error(), "installation path changed since plan: "+ManagedRun) {
+			t.Fatalf("want drift refusal, got %v", err)
+		}
+		if ok, _ := exists(f.env.path(Anchors[3] + "/managed-run")); ok {
+			t.Fatal("managed run archived despite drift")
+		}
+	})
+	t.Run("archived links verified on replay", func(t *testing.T) {
+		f := newFixture(t)
+		sha, _, err := f.env.Plan(context.Background(), BootID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.env.Apply(context.Background(), sha); err != nil {
+			t.Fatal(err)
+		}
+		archived := Anchors[3] + "/managed-run/tree/bin/"
+		for rel, target := range FixtureLinks {
+			got, err := os.Readlink(f.env.path(Anchors[3] + "/managed-run/" + rel))
+			if err != nil || got != target {
+				t.Fatalf("archived %s -> %q (%v)", rel, got, err)
+			}
+		}
+		os.Remove(f.env.path(archived + "mount"))
+		if err = os.Symlink("../", f.env.path(archived+"mount")); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.env.Apply(context.Background(), sha)
+		if err == nil || !strings.Contains(err.Error(), "refusing fixture symlink "+archived+"mount") {
+			t.Fatalf("want archived link refusal, got %v", err)
+		}
+	})
 }
 
 // TestReadNamesRefusesDirectoryLink proves the inventory walk never lists a
