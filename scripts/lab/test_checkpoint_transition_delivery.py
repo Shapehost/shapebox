@@ -173,6 +173,16 @@ class DeliveryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'lifecycle hooks'): f.Delivery(self.work).run(self.c)
         self.assertFalse(self.calls)
 
+    def test_ordinary_retirement_delivery_has_separate_phase_allowlist(self):
+        q = {'phase':'resume-retirement', 'operation':'b'*32, 'command_sha256':'c'*64}
+        self.c.update(command='checkpoint-recovery-deliver', arguments=q)
+        self.assertTrue(f.Delivery(self.work).run(self.c))
+        q['phase'] = 'transition-terminal'
+        with self.assertRaises(RuntimeError): f.arguments(self.c)
+        self.c['command'] = 'checkpoint-transition-deliver'
+        q['phase'] = 'resume-retirement'
+        with self.assertRaises(RuntimeError): f.arguments(self.c)
+
     def test_selector_allowlist_refuses_arbitrary_command_flags_and_injection(self):
         for command, arguments in [('run', {}), ('checkpoint-transition-resume', {'checkpoint':'b'*32,'command_sha256':'c'*64,'force':True}), ('checkpoint-transition-deliver', {'phase':'start','operation':'b'*32,'command_sha256':'c'*64})]:
             with self.subTest(command=command), self.assertRaises(RuntimeError):

@@ -252,3 +252,90 @@ Toolkit validation on the final source revision:
 - `python3 -m unittest discover -s scripts/lab -p
   test_checkpoint_transition_delivery.py -v` passed all eleven fake-systemd tests.
 - `git diff --check` passed. No remote service actions or installed proof occurred.
+
+## Current-helper retirement prerequisite
+
+A fresh source can now opt into a separate version 2 retirement policy before its
+first qualification. The original version 1 historical policy still permits only
+the previously audited `47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29`
+helper, with its exact configured historical attestation. No arbitrary historical
+helper is adopted.
+
+The trusted helper config uses:
+
+```json
+{
+  "resume_retirement_policy": {
+    "version": 2,
+    "historical_helper_sha256": "EXACT_INSTALLED_SOURCE_BINARY_SHA256",
+    "historical_provenance_sha256": "",
+    "historical_helper_path": "/opt/agents-cloud-services/releases/EXACT_INSTALLED_SOURCE_BINARY_SHA256/node-agent",
+    "contract": "current-qualified-helper-before-start-v1"
+  }
+}
+```
+
+Version 2 requires an initialized qualification lane and resource policy, and is
+refused in historical-recovery mode. The empty configured provenance field is
+intentional: the future qualification capture does not exist at installation time.
+The retirement command must instead name its actual protected source capture
+digest. The helper independently resolves that digest through the local smoke
+journal and control-plane-signed acceptance, checks the node and source/resume
+generation, and verifies source observation ordering before checkpoint creation.
+It does not accept an environment preimage or an administrator's self-hash as
+proof of which helper wrote the resume intent.
+
+Preparation pins `/proc/self/exe` directly, without resolving and reopening its
+pathname, and requires the protected retained source artifact to have the same
+device, inode and digest. It also requires the exact existing protected
+`.resume-intent.json`, pinned source root and qualification lane, observed
+compatibility, and current full generation/resource observations. Those checks
+run again before retirement mutation. The common absence checks continue to
+reject prepared or launched runtime evidence. A copied binary with identical
+bytes is insufficient.
+
+The source acceptance may be historical: its signature is checked at its issuance
+time. Present authority comes from the fresh scoped preparation/execution grants,
+and present environment state from new observations. The source capture's expiry
+does not grant current authority; the target transition acceptance keeps its
+existing freshness requirement.
+
+Use the existing authenticated ordinary retirement admission and
+`node-agent checkpoint-recovery-deliver` path. The same-unit wrapper now permits
+that command only for `resume-retirement` or `resume-disposal`, with exact
+`operation` and `command_sha256` arguments. Transition phases remain a separate
+allowlist. The wrapper still requires actual systemd qualification before lab use.
+
+This prerequisite must finish **before** helper revision handoff. It cannot recover
+a launched attempt, a helper whose executing binary changed, or a source whose
+full root/lane generation changed after restart. In particular, the retained
+`b064` launched/resume-claimed lab failure is outside this contract; no recovery,
+resource release or path reuse for that failure is implied.
+
+Local validation uses synthetic commands/captures with real protected Linux
+files and the actual test process executable inode. It covers successful
+prepare/retire/durable lookup, copied-inode refusal, unsigned/foreign/unknown
+provenance, missing or changed writer intent, stale generation, historical-mode
+refusal, revalidation before mutation and repeated preparation after durable
+crash boundaries. Existing historical retirement repair/substitution and
+transition-preparation tests also pass. Helper transport tests verify configured
+issuer/policy/context forwarding; they do not run a full installed `Serve`.
+A private test launcher copies the test binary into the isolated `/run` tmpfs
+before executing it, because the existing retained-binary walker correctly rejects
+a bind-mounted file crossing its parent filesystem. Product constraints were not
+relaxed for the fixture.
+
+Actual fresh predecessor creation remains open. The proposed bounded fault is a
+free-space refusal on a separately owned small XFS fixture filesystem after the
+real `ClaimResume` and intent write, before backend preparation/spawn, followed by
+capacity restoration and ordinary typed retirement. Filling shared labdata,
+seeding SQL, writing helper receipts or inventing a claimed attempt is excluded.
+
+Focused validation: native helper/context/policy and host contract tests passed in
+0.262s / 0.126s. Linux current-retirement tests passed: ten binding cases in 2.29s,
+three pre-mutation revalidation cases in 1.08s, two crash/reprepare cases in 1.03s,
+and missing resource-context refusal in 0.20s. The successful path was then
+extended through actual typed disposal and passed in 0.38s. Historical retirement
+boundary tests passed in 3.18s, historical substitution/cancellation in 1.28s, and
+transition preparation in 0.45s. All twelve fake-systemd wrapper tests and
+`git diff --check` passed. No installed service or KVM acceptance occurred.

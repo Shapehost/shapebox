@@ -62,3 +62,22 @@ Private evidence is retained under
 The parent comparison SHA-256 is
 `ec86e8b958b88b968427ad20c5e6ebf33ea789396a4acca7edaaa2c64e8e4d9d`.
 Original records remain unchanged.
+
+## Later read-only peer observation
+
+At 10:05:34 UTC, QGA18625 collected the peer's exact protected history. Operation
+`5a393fc9b4f83e409cb76a8d6f4d8746` has a normal `stopped.json` record at
+09:41:05.944211678 UTC with `cleanup_verified=true` and no shutdown-evidence
+object. Its embedded VM Running observation predates the terminal status.
+Neither that embedded field nor the earlier CP Running summary overrides the
+stopped receipt. This peer is an unacknowledged normal stop, not an owner-loss
+recovery target.
+
+Source review identifies ordinary authorized-stop replay, node stopped-report
+and CP stop completion, followed by typed delete as the relevant path. Live
+resource and exact-command validation remain required before execution; no
+stop reconciliation, deletion or reservation release has been performed by this
+read-only observation. Sanitized evidence:
+`peer-recovery-metadata-1/sanitized-observation.json`, SHA-256
+`7c247ee1f480b23c8f853aeda684e7cd97c7d09fb35657837eb95ddf999876b1`,
+under the same private run directory.

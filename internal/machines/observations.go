@@ -99,6 +99,19 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if m.CurrentOperationID == c.OperationID && (m.AssignmentID != c.AssignmentID || m.AssignmentEpoch != c.Epoch || m.Generation != c.Generation || m.NodeGenerationSHA256 != c.NodeGeneration) {
 		return empty, false, ErrConflict
 	}
+	// Recovery admission holds this same machine lock while publishing its
+	// durable fence. A fresh late report must not turn the unresolved original
+	// operation into success/failure or release compute after that fence.
+	// Exact already-accepted observation replay above remains read-only.
+	if c.Version == 5 {
+		var fenced bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries WHERE resume_operation_id=$1)`, c.OperationID).Scan(&fenced); e != nil {
+			return empty, false, e
+		}
+		if fenced {
+			return empty, false, ErrConflict
+		}
+	}
 	var held bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND node_id=$2 AND released_at IS NULL)`, m.ID, node).Scan(&held); e != nil {
 		return empty, false, e

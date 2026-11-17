@@ -1,6 +1,8 @@
 # Implementation tracker
 
-2026-11-17 lab-only same-boot handoff tooling prepared: exact restart-policy suppression, frozen all-task KVM descriptor refusal and journaled recovery passed isolated real-systemd tests, including four crash boundaries. Source release and installer journal remain immutable; target qualification is still required. No lab delivery, handoff or runtime acceptance. [Operator contract and local validation](runbooks/checkpoint-transition-handoff.md).
+2026-11-17 lab-only same-boot handoff tooling prepared: exact restart-policy suppression, frozen all-task KVM descriptor refusal and journaled recovery passed isolated real-systemd tests, including six crash boundaries. Source release and installer journal remain immutable; target qualification is still required. No lab delivery, handoff or runtime acceptance. [Operator contract and local validation](runbooks/checkpoint-transition-handoff.md).
+
+2026-11-17 ordinary launched-resume recovery source: private administrator/project-authorized admission now preserves the authoritative failed attempt and all holds behind an immutable fence. Late resume completion/signing and ordinary runtime reports cannot cross that fence; actual PostgreSQL tests cover both deterministic race orderings and schema preservation. Protected terminal execution, transport and receipt-backed disposal/accounting remain open. The current execution index now follows failed-run recovery before M3 and retains the required fresh 100-cycle gate. [Contract and evidence boundaries](ordinary-resume-recovery.md).
 
 2026-11-17 checkpoint resume diagnostics: source adds sanitized stage/class events at the authorized helper failure boundary, preserving generic 409 responses, ownership inventories, launch gates and retry behavior. Focused HTTP, manager and isolated Linux regression tests pass. No deployment or new workload acceptance; the older `d03ddde7` resume-13 failure remains causally unresolved. [Diagnostic contract and retention limits](runbooks/checkpoint-resume-diagnostics.md).
 
@@ -944,3 +946,13 @@ Local source and protected-filesystem tests do not establish actual systemd/KVM
 acceptance. Helper revision handoff, complete M5 runner, final integration and
 fresh same-boot source/target installed proof remain open. See the
 [toolkit and remaining gates](checkpoint-transition-launch.md#installed-evidence-and-operator-toolkit).
+
+17 November: Current-helper source retirement prerequisite is in source validation
+on the composed integration base. Explicit v2 policy proves the executing source
+binary inode/hash, signed protected source capture, exact resume writer intent and
+fresh root/lane/resource observations before permitting ordinary never-launched
+retirement. Historical v1/47d2 behavior remains restricted. Same-unit delivery now
+also allowlists ordinary retirement/disposal. Actual failed-source fixture,
+installed systemd qualification, helper handoff and M5 KVM proof remain open;
+retained launched/generation-changed failures such as b064 are excluded.
+[Contract and test boundary](checkpoint-transition-launch.md#current-helper-retirement-prerequisite).

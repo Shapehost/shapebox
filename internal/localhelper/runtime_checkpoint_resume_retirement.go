@@ -98,7 +98,19 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 		}
 		ctx, cancel := context.WithDeadline(r.Context(), q.ExpiresAt)
 		defer cancel()
-		result, e := manager.PrepareCheckpointResumeRetirement(ctx, q)
+		var result hostruntime.CheckpointResumeRetirementPreparation
+		var e error
+		if current, ok := manager.(interface {
+			PrepareCheckpointResumeRetirementWithProvenance(context.Context, hostruntime.CheckpointResumeRetirementPreparationRequest, string, hostruntime.PolicyObserver) (hostruntime.CheckpointResumeRetirementPreparation, error)
+		}); ok && h.historicalGeneration == "" {
+			if h.transitionContext == nil || h.transitionPolicy == nil {
+				http.Error(w, "helper provenance context unavailable", 409)
+				return
+			}
+			result, e = current.PrepareCheckpointResumeRetirementWithProvenance(h.transitionContext(ctx), q, h.trust.PublicKey, h.transitionPolicy)
+		} else {
+			result, e = manager.PrepareCheckpointResumeRetirement(ctx, q)
+		}
 		if e != nil || !result.ValidFor(q.Command) || result.RequestSHA256 != q.SHA256() || !result.ExpiresAt.Equal(q.ExpiresAt) || result.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(result.ExpiresAt) || authority() != nil {
 			http.Error(w, "preparation unavailable", 409)
 			return
@@ -124,6 +136,9 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 		}
 		ctx, cancel := context.WithDeadline(r.Context(), until)
 		defer cancel()
+		if h.historicalGeneration == "" && h.transitionContext != nil {
+			ctx = h.transitionContext(ctx)
+		}
 		result, e := manager.RetireCheckpointResume(ctx, q)
 		if e != nil || !q.AcceptsResult(result) || authority() != nil {
 			http.Error(w, "retirement unavailable", 409)
