@@ -23,8 +23,13 @@ Retention is whatever the journal or container runtime keeps.
 
 ## Metrics
 
-- Control plane: the `"metrics": {"listen": "IP:PORT"}` configuration field.
-- Node agent: `"metrics_listen": "127.0.0.1:PORT"` (loopback only, `node-agent run`).
+- Control plane: the `"metrics": {"listen": "IP:PORT"}` configuration field
+  (`internal/config/metrics.go`). The address must be a literal loopback
+  `IP:PORT` unless you also set `"allow_non_loopback": true`, which asserts that
+  the address is on a protected scrape network. The port must differ from the
+  API and preview listeners.
+- Node agent: `"metrics_listen": "127.0.0.1:PORT"` (literal loopback only, used
+  by `node-agent run`; `internal/nodeclient/client.go`).
 
 Metrics are plain HTTP with no authentication. **Do not expose them publicly.**
 A non-zero `agents_cloud_metrics_series_refused_total` is a bug to report.

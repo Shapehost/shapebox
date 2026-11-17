@@ -119,11 +119,16 @@ product checks the account but does not create or delete it.
 
 ### What apply does
 
-`serviceinstall.Apply` refuses when any of these already exists:
+If `DATA/service-install` already exists, `serviceinstall.Apply` does not
+install: it replays or refuses (see [replay](#replay-and-interruption)).
+Otherwise it refuses when any of these already exists:
 `/etc/agents-cloud-services`, `/opt/agents-cloud-services`,
-`DATA/service-agent`, `DATA/service-install`, `/var/lib/agents-cloud-node`, the
-unit files, drop-ins, or the earlier inventory-agent paths
-(`existing installation path requires explicit reconciliation`). Otherwise it
+`DATA/service-agent`, `/var/lib/agents-cloud-node`,
+`/run/agents-cloud-helper`, the node or helper unit file, or the earlier
+inventory-agent paths (`existing installation path requires explicit
+reconciliation`). A loaded or enabled node or helper unit, or any drop-in, is
+refused as `foreign service or drop-ins exist`. With managed forwarding, an
+existing network unit or `DATA/service-network` is refused too. Otherwise it
 does the following:
 
 1. Writes `DATA/service-install/intent.json`.
