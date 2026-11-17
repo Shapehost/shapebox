@@ -62,6 +62,12 @@ The [2026-11-17 candidate provenance review](../reports/desktop-candidate-proven
 
 ## Then: prepare the persistent installation and exact runner inputs
 
+Use the corrected desktop builder that retains authenticated APT indexes; the
+previously staged c6c46dd7 builder deletes them and cannot support the runner's
+absent-package installation without a refresh. Preserve the frozen runtime
+package, but pin and deliver the corrected builder separately before image
+construction. See [the prerequisite correction and validation limits](../reports/desktop-apt-index-retention-2026-11-17.md).
+
 1. Select verified release/development binaries and record their provenance.
    Establish the dedicated PostgreSQL secret, TLS configuration and node issuer
    using [control-plane setup](../control-plane-local-setup.md) and
