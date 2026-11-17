@@ -11,7 +11,9 @@ retrying an older failed resume.
 ## Inputs and execution
 
 Stage the reviewed script with its existing `persistent_user_workflow.py` import
-closure. Supply a root-owned 0600 JSON file under a protected directory. Its exact
+closure. Supply a root-owned 0600 JSON file under a protected directory. Every ancestor of
+inputs, work/backup directories and installed destinations must be a root-owned
+directory without group/world write permission; sticky `/tmp` is not accepted. Its exact
 keys are `version` (1), `scope` (`isolated_m5_same_boot_binary_handoff`), `boot_id`,
 `installed_binary`, `target_binary`, `units`, `target_units`, `target_preflight`,
 `configs`, `installer_journal`, and `deadline_seconds` (30–180). Every file pin is
@@ -51,7 +53,8 @@ Unreadable, disappearing, oversized or incomplete inventories fail closed.
 Only after this barrier does it use `cgroup.kill` while frozen, observe empty,
 and stop the helper unit. This order avoids systemd stop thawing the workload
 before the absence check. It replaces the two unit files and preflight atomically,
-starts the target helper, records admission reopening intent, then starts the
+hashes the exact staged target bytes before any service start, starts the target
+helper, records admission reopening intent, then starts the
 node. Original release bytes, other pinned configurations and installer journal
 remain checked. Original/target units retain their exact restart policy bytes.
 Only the owned service pair is operated; unrelated application health is not
@@ -92,17 +95,19 @@ mounts/socket, 1 CPU, 512 MiB and 128 PIDs. It required privileged mode solely i
 that disposable fixture. The opt-in test module refuses a non-container PID1,
 pre-existing project units and an existing `/dev/kvm`.
 
-`python3 -m unittest -v test_checkpoint_transition_handoff_systemd` — 4 test
-methods passed in 6.377s. They verify target handoff and suppressed restart after
+`python3 -m unittest -v test_checkpoint_transition_handoff_systemd` — final revision: 6 test
+methods passed in 8.274s. They verify target handoff and suppressed restart after
 kill; recovery from restart suppression, freeze, partial target replacement and
 live target; refusal after admission reopening intent; and refusal of an
 alternate-path device held only in a nonleader thread after `CLONE_FILES`
 unshare. The synthetic character device used `/dev/full` identity, never real
 KVM. Source release/journal hashes and restored source PID/policies are asserted.
-A separate focused run passed both destructive-boundary crashes in 1.815s:
+The final suite includes both destructive-boundary crashes (also passed in an
+earlier focused run in 1.815s):
 `kill_intent` before the write preserves the original source PID; interruption
 after `cgroup.kill` and before `helper_empty` observes MainPID 0 and starts a new
-source PID during recovery.
+source PID during recovery. A protected leaf beneath a writable or non-root-owned
+ancestor is refused, while the same bytes under a restored safe chain pass.
 The stub source is retained as `checkpoint_transition_handoff_stub_test.go.txt`;
 build two static fixtures with `-X main.revision=source` and `target`, staged as
 `/opt/handoff-test/source` and `target` with root ownership alongside the script

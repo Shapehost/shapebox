@@ -131,6 +131,17 @@ class SystemdHandoffTests(unittest.TestCase):
         shutil.rmtree('/etc/agents-cloud-services',ignore_errors=True)
         shutil.rmtree(self.base,ignore_errors=True)
 
+    def test_untrusted_ancestor_refused(self):
+        parent=self.base/'unsafe';parent.mkdir(mode=0o700)
+        child=parent/'private';child.mkdir(mode=0o700)
+        leaf=child/'input';leaf.write_bytes(b'pinned');leaf.chmod(0o600)
+        parent.chmod(0o777)
+        with self.assertRaisesRegex(RuntimeError,'directory ancestor'):h.pin_file(pin(leaf))
+        parent.chmod(0o700);os.chown(parent,12345,12345)
+        with self.assertRaisesRegex(RuntimeError,'directory ancestor'):h.pin_file(pin(leaf))
+        os.chown(parent,0,0)
+        self.assertEqual(h.pin_file(pin(leaf)),leaf)
+
     def test_complete_and_restart_suppression(self):
         self.start_fixture();p=self.execute();self.assertEqual(p.returncode,0,p.stderr)
         receipt=json.loads((self.work/'handoff.json').read_text());self.assertTrue(receipt['completed']);self.assertTrue(receipt['no_restart_after_frozen_kill']);self.assertFalse(receipt['runtime_acceptance'])

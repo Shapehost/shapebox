@@ -25,10 +25,21 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def protected_chain(directory):
+    """No writable ancestor may substitute a pinned input or receipt directory."""
+    directory=Path(directory)
+    require(directory.is_absolute(), 'Absolute protected directory required')
+    for parent in (directory,*directory.parents):
+        st=parent.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode & 0o022,
+                'Unsafe handoff directory ancestor')
+
+
 def pin_file(pin, executable=False):
     require(type(pin) is dict and set(pin) == {'path', 'sha256'}, 'Invalid handoff pin')
     p = Path(pin['path'])
     require(p.is_absolute() and p.resolve() == p, 'Handoff path has symlink components')
+    protected_chain(p.parent)
     st = p.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid() and not st.st_mode & 0o022, 'Unsafe handoff input')
     if executable:
@@ -41,6 +52,7 @@ def pin_file(pin, executable=False):
 
 
 def load_config(path):
+    protected_chain(Path(path).parent)
     c = read_json(path)
     require(type(c) is dict and set(c) == {'version', 'scope', 'boot_id', 'installed_binary', 'target_binary', 'units', 'target_units', 'target_preflight', 'configs', 'installer_journal', 'deadline_seconds'}, 'Unexpected handoff configuration')
     require(c['version'] == 1 and c['scope'] == 'isolated_m5_same_boot_binary_handoff', 'Wrong handoff scope')
@@ -111,6 +123,7 @@ def suppressed(raw):
 class Handoff:
     """Same-boot state machine. Intents are not proof that a mutation completed."""
     def __init__(self, work):
+        protected_chain(work)
         self.work = protected(str(work), True)
         self.path = self.work / 'handoff.json'
         self.r = None
@@ -187,6 +200,7 @@ class Handoff:
     def original(self, destination):
         item=self.r['backups'][destination]
         require(item['path']==str(self.work/('source-'+str(list(self.r['backups']).index(destination)))), 'Backup path changed')
+        protected_chain(Path(item['path']).parent)
         path=protected(item['path']);require(digest(path)==item['sha256'], 'Backup changed')
         return path.read_bytes()
 
@@ -204,7 +218,7 @@ class Handoff:
         for pin in c['configs']:
             if pin['path'] not in self.r['changes']:pin_file(pin)
         for destination in self.r['changes']:
-            p=Path(destination);st=p.lstat()
+            p=Path(destination);protected_chain(p.parent);st=p.lstat()
             require(p.resolve()==p and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and not st.st_mode&0o022, 'Installed file ownership changed')
             require(p.read_bytes() in self.allowed(destination), 'Unrecognized installed file')
             pending=p.with_name('.'+p.name+'.handoff-pending')
@@ -213,6 +227,7 @@ class Handoff:
 
     def replace(self, destination, raw):
         p=Path(destination)
+        protected_chain(p.parent)
         require(raw in self.allowed(destination), 'Replacement is not a recognized unit/config form')
         require(p.read_bytes() in self.allowed(destination), 'Concurrent file change')
         pending=p.with_name('.'+p.name+'.handoff-pending')
@@ -404,9 +419,13 @@ class Handoff:
         self.record('source_verified',original_node=self.identity(node),original_helper=original_helper)
         release=Path('/opt/agents-cloud-services/releases')/c['target_binary']['sha256']/'node-agent'
         require(not release.parent.exists(),'Existing target release requires explicit review')
-        parent=release.parent.parent;require(parent.resolve()==parent and parent.stat().st_uid==0 and not parent.stat().st_mode&0o022,'Unsafe release parent')
+        parent=release.parent.parent;protected_chain(parent);require(parent.resolve()==parent and parent.stat().st_uid==0 and not parent.stat().st_mode&0o022,'Unsafe release parent')
         self.record('release_stage_intent');release.parent.mkdir(mode=0o755);sync_dir(parent)
-        write_new(release,pin_file(c['target_binary'],True).read_bytes(),0o555);os.chmod(release.parent,0o555);sync_dir(parent)
+        target_bytes=pin_file(c['target_binary'],True).read_bytes()
+        require(hashlib.sha256(target_bytes).hexdigest()==c['target_binary']['sha256'], 'Target bytes changed before staging')
+        write_new(release,target_bytes,0o555)
+        pin_file({'path':str(release),'sha256':c['target_binary']['sha256']},True)
+        os.chmod(release.parent,0o555);sync_dir(parent)
         self.record('release_staged',target_release=str(release))
         try:
             self.record('node_stop_intent');self.command('/usr/bin/systemctl','stop',UNITS[0]);self.node_closed()
@@ -416,6 +435,7 @@ class Handoff:
             for destination,pin in changes.items():self.replace(destination,pin_file(pin).read_bytes())
             self.command('/usr/bin/systemctl','daemon-reload');self.validate_retained()
             self.record('target_helper_start_intent')
+            pin_file({'path':str(release),'sha256':c['target_binary']['sha256']},True)
             self.command('/usr/bin/systemctl','start',UNITS[1]);self.helper_running(c['target_binary']['sha256'])
             self.record('target_admission_reopen_intent',admission_reopened=True)
             self.command('/usr/bin/systemctl','start',UNITS[0])
@@ -450,6 +470,7 @@ def main():
         else:
             c=load_config(args.config)
             require(work.is_absolute() and not work.exists() and work.parent.resolve()==work.parent,'New work directory required')
+            protected_chain(work.parent)
             work.mkdir(mode=0o700);sync_dir(work.parent);Handoff(work).run(c)
     finally:os.close(fd)
 
