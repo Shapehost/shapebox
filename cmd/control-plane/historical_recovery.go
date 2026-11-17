@@ -44,6 +44,33 @@ func historicalRecoveryAllowed(r *http.Request) bool {
 	if r.Method == http.MethodPost {
 		switch p {
 		case "/v1/login", "/v1/logout", "/v1/node-certificate-recoveries/redeem",
+			"/v1/nodes/commands/desired",
+			"/v1/nodes/commands/observe",
+			"/v1/nodes/commands/stopped",
+			"/v1/nodes/commands/authorize-delete",
+			"/v1/nodes/commands/deleted",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-next",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-complete",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-next",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-prepare-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-complete",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-next",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-complete",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-next",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-complete",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-next",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-prepare-authorize",
+			"/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-authorize",
 			"/v1/nodes/checkpoints/next",
 			"/v1/nodes/checkpoints/resume-retirement-prepare-authorize",
 			"/v1/nodes/checkpoints/resume-retirement-authorize",
@@ -71,7 +98,18 @@ func historicalRecoveryAllowed(r *http.Request) bool {
 		}
 		return len(parts) == 8 && parts[4] == "machines" && recoveryObjectID.MatchString(parts[5]) && parts[6] == "checkpoint-resume-disposals" && recoveryObjectID.MatchString(parts[7])
 	}
-	return r.Method == http.MethodPost && len(parts) == 7 && parts[4] == "machines" && recoveryObjectID.MatchString(parts[5]) && (parts[6] == "checkpoint-resume-retire" || parts[6] == "checkpoint-resume-dispose")
+	if r.Method != http.MethodPost || len(parts) != 7 || parts[4] != "machines" || !recoveryObjectID.MatchString(parts[5]) {
+		return false
+	}
+	switch parts[6] {
+	case "checkpoint-resume-retire", "checkpoint-resume-dispose",
+		"checkpoint-ordinary-resume-recover", "checkpoint-ordinary-resume-recovery-repair",
+		"checkpoint-ordinary-resume-dispose", "checkpoint-ordinary-resume-disposal-repair",
+		"checkpoint-ordinary-resume-cleanup", "checkpoint-ordinary-resume-cleanup-repair",
+		"stop", "delete":
+		return true
+	}
+	return false
 }
 func historicalRecoveryHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

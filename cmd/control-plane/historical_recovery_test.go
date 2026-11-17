@@ -3,6 +3,11 @@ package main
 import (
 	"context"
 	"flag"
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/httpapi"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +25,40 @@ func recoveryAllowedRoutes() []struct{ method, path string } {
 	}
 	for _, p := range []string{"/v1/login", "/v1/logout", "/v1/node-certificate-recoveries/redeem", "/v1/nodes/" + id + "/certificate-recovery", project + "/machines/" + id + "/checkpoint-resume-retire", project + "/machines/" + id + "/checkpoint-resume-dispose", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete", "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete"} {
 		routes = append(routes, struct{ method, path string }{"POST", p})
+	}
+	for _, p := range []string{
+		"/v1/nodes/commands/desired",
+		"/v1/nodes/commands/observe",
+		"/v1/nodes/commands/stopped",
+		"/v1/nodes/commands/authorize-delete",
+		"/v1/nodes/commands/deleted",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-next",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-complete",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-next",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-prepare-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-recovery-repair-complete",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-next",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-complete",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-next",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-complete",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-next",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-prepare-authorize",
+		"/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-authorize",
+	} {
+		routes = append(routes, struct{ method, path string }{"POST", p})
+	}
+	for _, action := range []string{"checkpoint-ordinary-resume-recover", "checkpoint-ordinary-resume-recovery-repair", "checkpoint-ordinary-resume-dispose", "checkpoint-ordinary-resume-disposal-repair", "checkpoint-ordinary-resume-cleanup", "checkpoint-ordinary-resume-cleanup-repair", "stop", "delete"} {
+		routes = append(routes, struct{ method, path string }{"POST", project + "/machines/" + id + "/" + action})
 	}
 	return routes
 }
@@ -69,8 +108,10 @@ func TestHistoricalRecoveryExactRouteBoundary(t *testing.T) {
 }
 func TestHistoricalRecoveryDeniesOrdinaryAndUnknownRoutes(t *testing.T) {
 	id := strings.Repeat("a", 32)
-	paths := []string{"/", "/login", "/setup", "/static/app.js", "/v1/bootstrap", "/v1/account/password", "/v1/node-enrollments", "/v1/node-enrollments/redeem", "/v1/nodes/heartbeat", "/v1/nodes/rotate", "/v1/nodes/rotate/ack", "/v1/nodes/qualification/challenge", "/v1/nodes/commands/next", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cold-next", "/v1/unknown", "/v1/projects/p/machines/" + id + "/resume", "/v1/projects/p/machines/" + id + "/stop", "/v1/projects/p/machines/" + id + "/checkpoint-delete", "/v1/projects/p/checkpoints/" + id + "/collect", "/v1/projects/p/operations/" + id + "/events", "/v1/nodes/nothex/certificate-recovery", "/v1/projects/p/machines/nothex/checkpoint-resume-retire"}
-	h := historicalRecoveryHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("forbidden route delegated") }))
+	paths := []string{"/", "/login", "/setup", "/static/app.js", "/v1/bootstrap", "/v1/account/password", "/v1/node-enrollments", "/v1/node-enrollments/redeem", "/v1/nodes/heartbeat", "/v1/nodes/rotate", "/v1/nodes/rotate/ack", "/v1/nodes/qualification/challenge", "/v1/nodes/commands/next", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/commands/authorize-stop", "/v1/nodes/commands/authorize-start", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-complete", "/v1/projects/p/machines/" + id + "/start", "/v1/unknown", "/v1/projects/p/machines/" + id + "/resume", "/v1/projects/p/machines/" + id + "/checkpoint-delete", "/v1/projects/p/checkpoints/" + id + "/collect", "/v1/projects/p/operations/" + id + "/events", "/v1/nodes/nothex/certificate-recovery", "/v1/projects/p/machines/nothex/checkpoint-resume-retire"}
+	h := historicalRecoveryHandler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Fatal("forbidden route delegated", r.Method, r.URL.Path)
+	}))
 	for _, path := range paths {
 		for _, method := range []string{"GET", "POST", "DELETE"} {
 			out := httptest.NewRecorder()
@@ -111,5 +152,52 @@ func TestHistoricalRecoveryRejectsRelaysBeforeConfigOrMigration(t *testing.T) {
 	flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
 	if e := run(); e == nil || e.Error() != "historical recovery cannot enable relays or preview" {
 		t.Fatal("mode validation was not before config/database startup", e)
+	}
+}
+
+// Exercise the real API beneath the outer mode filter: the filter must not
+// convert route permission into browser or node authority.
+func TestHistoricalRecoveryComposesRealAuthentication(t *testing.T) {
+	cfg := config.Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://127.0.0.1:8443", DatabaseURLFile: "/protected/database.url", TLSCertFile: "/protected/tls.pem", TLSKeyFile: "/protected/tls-key.pem"}
+	api, err := httpapi.NewWithMachines(auth.NewService(nil), cfg, enrollment.NewStore(nil, nil), machines.NewStore(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := historicalRecoveryHandler(api)
+	for _, route := range recoveryAllowedRoutes() {
+		if route.method != "POST" || !(strings.Contains(route.path, "ordinary-resume-") || strings.HasPrefix(route.path, "/v1/nodes/commands/") || strings.HasSuffix(route.path, "/stop") || strings.HasSuffix(route.path, "/delete")) {
+			continue
+		}
+		for _, mode := range []string{"anonymous", "foreign-origin", "browser-cookie-on-node"} {
+			if mode == "browser-cookie-on-node" && !strings.HasPrefix(route.path, "/v1/nodes/") {
+				continue
+			}
+			t.Run(route.path+"/"+mode, func(t *testing.T) {
+				r := httptest.NewRequest("POST", cfg.ExternalOrigin+route.path, strings.NewReader("{}"))
+				r.Header.Set("Content-Type", "application/json")
+				want := 401
+				if strings.HasPrefix(route.path, "/v1/projects/") {
+					r.Header.Set("Origin", cfg.ExternalOrigin)
+				}
+				if mode == "foreign-origin" {
+					r.Header.Set("Origin", "https://foreign.example")
+					want = 403
+				}
+				if mode == "browser-cookie-on-node" {
+					r.Header.Set("Cookie", "__Host-agents-cloud=irrelevant")
+					want = 403
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != want {
+					t.Fatalf("status %d want %d: %s", w.Code, want, w.Body.String())
+				}
+			})
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", cfg.ExternalOrigin+"/v1/projects/p/machines", strings.NewReader("{}")))
+	if w.Code != 403 {
+		t.Fatal("creation delegated", w.Code)
 	}
 }
