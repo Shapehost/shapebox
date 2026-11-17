@@ -8,14 +8,74 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"github.com/ccycv/agents-cloud/internal/release"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
+
+const fixtureMain = "example.test/agents"
+const fixtureLicense = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software.\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND.\n"
+const fixtureGoLicense = "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\nRedistributions of source code must retain the above copyright notice.\nRedistributions in binary form must reproduce the above copyright notice.\nNeither the name of Google LLC nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.\n"
+
+// supplyFixture provides a fake module cache, GOROOT and vendored libraries whose hashes
+// are consistent, so that SBOM/notice generation can run against the mocked toolchain.
+type supplyFixture struct {
+	cache, goroot string
+	dep           *debug.Module
+}
+
+func writeTree(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, text := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(p, []byte(text), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+func newSupplyFixture(t *testing.T, root, repo string) *supplyFixture {
+	t.Helper()
+	f := &supplyFixture{cache: filepath.Join(root, "modcache"), goroot: filepath.Join(root, "goroot")}
+	writeTree(t, f.goroot, map[string]string{"LICENSE": fixtureGoLicense})
+	dir := filepath.Join(f.cache, "example.test", "!dep@v1.0.0")
+	writeTree(t, dir, map[string]string{"LICENSE": fixtureLicense, "dep.go": "package dep\n"})
+	sum, e := dirHash1(dir, "example.test/Dep@v1.0.0/")
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.dep = &debug.Module{Path: "example.test/Dep", Version: "v1.0.0", Sum: sum}
+	vendor := filepath.Join(repo, "internal", "httpapi", "vendor")
+	files := map[string]string{"xterm.js": "xterm", "xterm.css": "css", "xterm-LICENSE": fixtureLicense, "addon-fit.js": "fit", "addon-fit-LICENSE": fixtureLicense}
+	writeTree(t, vendor, files)
+	manifest := map[string]map[string]string{}
+	for name, text := range files {
+		pkg := "@xterm/xterm"
+		if strings.HasPrefix(name, "addon") {
+			pkg = "@xterm/addon-fit"
+		}
+		manifest[name] = map[string]string{"package": pkg, "version": "1.0.0", "source": name, "sha256": sha([]byte(text))}
+	}
+	raw, _ := json.Marshal(manifest)
+	writeTree(t, vendor, map[string]string{"manifest.json": string(raw)})
+	nv := map[string]string{"LICENSE.txt": "noVNC core files are licensed under the MPL 2.0.\n" + fixtureLicense, "core/rfb.js": "rfb", "vendor/pako/LICENSE": fixtureLicense, "vendor/pako/README.md": "based on pako version 1.0.3\n"}
+	writeTree(t, filepath.Join(vendor, "novnc"), nv)
+	hashes := map[string]string{}
+	for name, text := range nv {
+		hashes[name] = sha([]byte(text))
+	}
+	prov, _ := json.Marshal(map[string]any{"project": "noVNC", "version": "9.9.9", "source": "https://example.test/novnc", "archive_sha256": strings.Repeat("c", 64), "files": hashes, "local_patches": []map[string]string{{"file": "core/rfb.js", "upstream_sha256": strings.Repeat("d", 64), "patched_sha256": hashes["core/rfb.js"], "description": "fixture patch"}}})
+	writeTree(t, filepath.Join(vendor, "novnc"), map[string]string{"provenance.json": string(prov)})
+	return f
+}
 
 func fixture(t *testing.T) (Options, runner) {
 	t.Helper()
@@ -36,6 +96,7 @@ func fixture(t *testing.T) (Options, runner) {
 	der, _ := x509.MarshalPKCS8PrivateKey(key)
 	kp := filepath.Join(root, "key")
 	os.WriteFile(kp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600)
+	sf := newSupplyFixture(t, root, repo)
 	o := Options{Repository: repo, OutputDir: filepath.Join(root, "out"), Version: "v1.2.3", SigningKeyFile: kp}
 	run := func(ctx context.Context, name string, args, env []string, dir string) ([]byte, error) {
 		if name == "git" {
@@ -52,6 +113,16 @@ func fixture(t *testing.T) (Options, runner) {
 		if args[0] == "version" {
 			return []byte("go version go1.27.3 linux/amd64\n"), nil
 		}
+		if args[0] == "env" {
+			return json.Marshal(map[string]string{"GOMODCACHE": sf.cache, "GOROOT": sf.goroot})
+		}
+		if args[0] == "list" {
+			out := "fmt\n" + fixtureMain + "/internal/x\n"
+			if args[len(args)-1] == "./cmd/control-plane" {
+				out += fixtureMain + "/internal/httpapi\n"
+			}
+			return []byte(out), nil
+		}
 		if args[0] == "build" {
 			if !strings.Contains(strings.Join(env, "\n"), "CGO_ENABLED=0") {
 				t.Fatal("missing deterministic env")
@@ -65,8 +136,17 @@ func fixture(t *testing.T) (Options, runner) {
 		t.Fatal("unexpected command")
 		return nil, nil
 	}
+	fixtureBuildInfo = func(path string) (*debug.BuildInfo, error) {
+		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/cmd/" + filepath.Base(path), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep}}, nil
+	}
+	old := readBuildInfo
+	readBuildInfo = fixtureBuildInfo
+	t.Cleanup(func() { readBuildInfo = old })
 	return o, run
 }
+
+var fixtureBuildInfo func(string) (*debug.BuildInfo, error)
+
 func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	o, run := fixture(t)
 	a, e := build(context.Background(), o, run)
@@ -100,16 +180,21 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	for _, name := range names {
+	want := []string{"THIRD_PARTY_NOTICES", "bin/control-plane", "bin/guest-agent", "bin/node-agent", "bin/vmctl", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/vmctl.spdx.json"}
+	for _, entry := range want {
 		h, e := tr.Next()
 		if e != nil {
 			t.Fatal(e)
 		}
-		if h.Name != "bin/"+name || h.Format != tar.FormatUSTAR || h.Typeflag != tar.TypeReg || h.Mode != 0755 || h.Uid != 0 || h.Gid != 0 || h.ModTime.Unix() != 0 || h.Uname != "" || h.Gname != "" || len(h.PAXRecords) != 0 {
+		mode := int64(0644)
+		if strings.HasPrefix(entry, "bin/") {
+			mode = 0755
+		}
+		if h.Name != entry || h.Format != tar.FormatUSTAR || h.Typeflag != tar.TypeReg || h.Mode != mode || h.Uid != 0 || h.Gid != 0 || h.ModTime.Unix() != 0 || h.Uname != "" || h.Gname != "" || len(h.PAXRecords) != 0 {
 			t.Fatal("archive metadata mismatch")
 		}
 		data, _ := io.ReadAll(tr)
-		if name == "vmctl" {
+		if entry == "bin/vmctl" {
 			comp, _ := os.ReadFile(a.Companion)
 			if !bytes.Equal(data, comp) {
 				t.Fatal("companion mismatch")

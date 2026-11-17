@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/releasebuild"
@@ -11,8 +12,14 @@ import (
 )
 
 func main() {
-	if run() != nil {
+	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, "release build failed; verify clean source, toolchain, protected key and new output directory")
+		// Supply-chain refusals (for example a linked module without a recognizable license
+		// file) carry a non-secret reason the operator must act on.
+		var sc *releasebuild.SupplyChainError
+		if errors.As(e, &sc) {
+			fmt.Fprintln(os.Stderr, sc.Error())
+		}
 		os.Exit(1)
 	}
 }

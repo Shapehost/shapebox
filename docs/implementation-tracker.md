@@ -372,9 +372,27 @@ Estimates assume two experienced backend/infrastructure engineers, part-time fro
 | M4: durable snapshots/forks | 2–3 weeks | M3 | IN_PROGRESS — bounded local acceptance | Root integrator + swarm | Local paired snapshots/forks and local S3 contract verified; source-unavailable second-host exit remains open |
 | M5: suspend/resume | 3–4 weeks | M4 and qualified checkpoint primitives | IN_PROGRESS | Root integrator + agents | Bounded checkpoint, recovery and idle/wake cases accepted; sustained-I/O, broader fault/old-boot and fenced independent-host gates remain open. Installed transition-launch acceptance is separate from source preparation |
 | M6: Android product support | 2–3 weeks | M5 and M0 Android qualification | IN_PROGRESS — managed controller source prepared; cold/2/100 acceptance and product operations open | Coordinator | Pending |
-| M7: multi-tenant beta | 4–6 weeks | M1–M6 | Not started | Unassigned | Pending |
+| M7: multi-tenant beta | 4–6 weeks | M1–M6 | IN_PROGRESS — bounded source preparation only (M7-03 draft threat model/authorization matrix, M7-05 SBOMs/notices) | Coordinator | Pending; no exit evidence |
 
 Conservative dependencies above define gate order. Bounded preparation can overlap once contracts are agreed; it must not bypass an earlier gate. Source estimates with overlap: Linux MVP 6–9 weeks, internal alpha 14–20 weeks, beta 24–32 weeks. No calendar commitment is set.
+
+### Implementation progress (estimate, 17 November 2026)
+
+Percentages are a rough judgment of implemented source and bounded/scoped evidence. They are not gate progress: scoped acceptance does not satisfy an exit gate, and no milestone exit gate is closed. Authoritative status is the per-task tables and exit gates below.
+
+| Milestone | Implementation progress | Exit gate | Already working or implemented | Main remaining work |
+|---|---:|---|---|---|
+| M0: Firecracker primitives and lab | ~60% | Open | Isolated Ubuntu lab, jailed Linux boot, storage/network/checkpoint tests, pinned runtime, Android image boot evidence | Independent second host, full compatibility/baseline report, complete Linux and Android reliability gates |
+| M1: installation and enrollment | ~70% | Open | Control plane, database operations, installer, service separation, enrollment, certificates and recovery paths | Combined persistent installation/replay/restart/revocation acceptance; remaining packaging and deployment gates |
+| M2: Linux VM management | ~70% | Open | Create/start/stop/delete, reservations, isolation, templates, API/CLI/UI and operation events tested in scoped runs | Two-host scheduling, broader capacity/race/failure testing and final integrated acceptance |
+| M3: browser access and persistence | ~65% | Open | Terminal, file transfer, desktop, session controls and persistence have scoped acceptance | Complete ordinary-user workflow on one persistent installation; package installation, reconnect and broader authorization/revocation tests |
+| M4: durable snapshots and forks | ~45% | Open | Local snapshots/forks, local S3-compatible publication and reconstruction tested | Independent object storage, restore on another host with the source unavailable, remote retention/GC and interruption tests |
+| M5: suspend/resume and recovery | ~60% | Open | Checkpoint/resume, idle/wake and bounded dead-resume, pre-launch refusal and cold-boot recovery paths accepted. Typed terminal recovery of the failed d03d launched resume was executed on lab02 with all holds preserved (recorded in draft PR #313); its cleanup is pending | Sustained reliability, remaining failure matrix, installed transition tests and fenced recovery on an independent host |
+| M6: Android product support | ~25% | Open | Android boot primitives and substantial controller/APK/viewer source prepared and locally tested | Managed end-to-end Android workflow, representative apps, display/input/persistence and repeated lifecycle acceptance |
+| M7: multi-tenant beta hardening | ~12% | Open | Release SBOMs, third-party notices and draft security/support policies (M7-05, PR #319); other supporting mechanisms come from earlier milestones | Disaster recovery, power-loss/partition/outage drills, multi-day soak, security review and final release gates |
+| **Overall (simple average M0–M7)** | **~51%** | **0 of 8 closed** | Weighted by the plan's midpoint duration estimates (M7 counts most), the same figures give ~47% | External prerequisites and decisions: independent second compute host (D-01); auth/RBAC, CA/key custody, TLS/DNS and preview domain (D-04); independent TLS object storage, encryption and recovery objectives (D-05); capacity/SLO and compatible pools (D-06); product name/licence (D-03); release signing-key custody; a multi-day soak window; human security and evidence review |
+
+Update rule: recompute the overall figure whenever a milestone estimate changes, as the arithmetic mean of the eight milestone values. Record the change in the work and evidence log with the reason. 17 November: M0 lowered from ~70% to ~60% after an independent audit (2 of 12 tasks done, Android 100-cycle not started, the d03d 100-cycle Linux attempt failed at resume 13).
 
 ## M0 — Prove the risky primitives
 
@@ -479,10 +497,10 @@ Source: §§8–12, 14, 17.
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M6-01 | Integrate pinned Android template capabilities and staged Linux/container/Android/ADB/display readiness into scheduling and UI. | TODO |
-| M6-02 | Deliver scrcpy-in-desktop phone viewing, permissioned APK install/uninstall/launch, tap/swipe/type, screenshot, orientation and bounded logcat/ADB operations. | TODO |
+| M6-01 | Integrate pinned Android template capabilities and staged Linux/container/Android/ADB/display readiness into scheduling and UI. | IN_PROGRESS — composed managed controller source connects pinned configuration to installer/CP/quota/template admission and typed readiness; local contract tests only. Actual cold readiness and managed two/100-cycle acceptance remain open |
+| M6-02 | Deliver scrcpy-in-desktop phone viewing, permissioned APK install/uninstall/launch, tap/swipe/type, screenshot, orientation and bounded logcat/ADB operations. | IN_PROGRESS — APK install/list/launch/uninstall, native viewer/tap/swipe/screenshot, managed text, signed orientation and bounded logcat source prepared with native, isolated Linux and PostgreSQL tests. No scrcpy acceptance; managed Android device/browser acceptance remains open |
 | M6-03 | Verify snapshot/fork captures /data/android and every writable mount; disclose copied identifiers and app credentials separately from platform identity reset. | TODO |
-| M6-04 | Validate representative Java/Kotlin and x86_64 native APK install, UI, persistence, fork and repeated resume; profile software graphics and concurrent sessions. | TODO |
+| M6-04 | Validate representative Java/Kotlin and x86_64 native APK install, UI, persistence, fork and repeated resume; profile software graphics and concurrent sessions. | IN_PROGRESS — preparation only: single-machine API fixture and pinned launcher probe APK built into the local acceptance bundle at `feb90b5`. No representative-app runtime, persistence, fork, resume or graphics-profile result |
 | M6-05 | Verify no public ADB exposure, stronger permission for raw ADB, and clear ARM-only/Google-service limitations; promote only validated template versions. | TODO |
 
 **Exit gate:** supported sample apps pass the full workflow; unsupported scenarios have clear limitations; no ADB endpoint is publicly reachable. Container privilege remains inside the tenant microVM.
@@ -495,9 +513,9 @@ Source: §§13–17.
 |---|---|---|
 | M7-01 | Restore metadata, artifacts and required encryption/identity keys into a separate installation; state and measure distinct recovery objectives. | TODO |
 | M7-02 | Test host power loss, network partition, DB/object-store outage, cert/key rotation, drain and upgrade with suspended checkpoints; require verified fencing for ambiguous runtimes. | TODO |
-| M7-03 | Review threat model; adversarially test object/stream authorization, replay/revocation, paths, resource exhaustion and hostile-guest IPv4/IPv6 isolation. | TODO |
+| M7-03 | Review threat model; adversarially test object/stream authorization, replay/revocation, paths, resource exhaustion and hostile-guest IPv4/IPv6 isolation. | IN_PROGRESS — [PR #320](https://github.com/ccycv/agents-cloud/pull/320): draft [threat model](security/threat-model.md) and exhaustive HTTP route authorization-matrix tests (unit and integration). Hostile-guest IPv4/IPv6 isolation, stream replay/revocation, path and resource-exhaustion adversarial testing and human security review remain open |
 | M7-04 | Deliver bounded metrics/logs/traces, redacted diagnostics, capacity/latency reports and a multi-day load/soak with storage pressure and snapshot concurrency. | TODO |
-| M7-05 | Complete release signatures/digests/SBOMs, upstream notices/source publication, supported-version policy, vulnerability channel and install/upgrade/recovery/operator documentation. | TODO |
+| M7-05 | Complete release signatures/digests/SBOMs, upstream notices/source publication, supported-version policy, vulnerability channel and install/upgrade/recovery/operator documentation. | IN_PROGRESS — [PR #319](https://github.com/ccycv/agents-cloud/pull/319): per-binary SPDX 2.3 SBOMs and THIRD_PARTY_NOTICES covered by the signed release manifest, with fail-closed missing-licence/tampered-cache/vendored-mismatch refusal; deterministic disposable-key builds verified locally. [SECURITY.md](../SECURITY.md) and [supported versions](supported-versions.md) are drafts with owner placeholders. Production signing-key custody, project licence (D-03), vulnerability channel, source publication and upgrade/recovery operator docs remain open |
 | M7-06 | Review all security/reliability findings and gate beta release on resolution of blockers; decide separately whether optional direct SSH gateway is needed. | TODO |
 
 **Exit gate:** multi-day soak without unexplained leaks/state loss, repeatable disaster recovery, documented supported capacity and reviewed threat model. Public production readiness requires an additional assessment of findings; beta completion alone is not authorization to deploy.
@@ -539,6 +557,9 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 |---|---|---|---|---|---|---|
 | 2026-11-06 | Planning documentation | Documentation preparation | Prepared | See documentation PR | Source plan, tracker, prerequisites and report template created; runtime untested | Assign M0 owner and satisfy start gate |
 | 2026-11-06 | M0-01 / P0-01–P0-12 assessment | Codex assessment; engineering owner unassigned | IN_PROGRESS | See assessment PR | Live LAN/staging/Colima inspection and official provider documentation; no VM boot or host mutation | Choose nested-local/cloud setup, pin artifacts and implement bounded harness |
+| 2026-11-17 | M6-01, M6-02, M6-04 status sync; implementation-progress table | Documentation | IN_PROGRESS | Tracker-only change | Task rows aligned with the existing M6 source/local-test entries below; no new runtime evidence. Estimate table added beside the milestone dashboard with a separate exit-gate column; independent audit lowered M0 from ~70% to ~60%, overall simple average ~51% | M6-03 and M6-05 stay TODO: no recorded work. Managed Android runtime acceptance |
+| 2026-11-17 | M7-05 started; M7 estimate | Coordinator | IN_PROGRESS | [PR #319](https://github.com/ccycv/agents-cloud/pull/319), [PR #318](https://github.com/ccycv/agents-cloud/pull/318) | Release SBOM/notices with local deterministic-build verification and independent review; repository hygiene (macOS socket test, vet, README status). M7 ~10%→~12%; overall simple average unchanged at ~51% (50.9) | Key custody, licence, vulnerability channel; no gate change |
+| 2026-11-17 | M7-03 started; M7 dashboard; duplicate sections | Coordinator | IN_PROGRESS | [PR #320](https://github.com/ccycv/agents-cloud/pull/320); tracker-only sync | M7-03 row and M7 dashboard aligned with merged #320 and #319 (source/test only, no runtime evidence). Removed one exact duplicate retry-boundary section and one superseded pre-review copy of the cleanup-scheduling section. Estimates unchanged (M7 ~12%, overall ~51%) | Adversarial runtime tests, human security review |
 
 ## Latest setup progress
 
@@ -832,9 +853,6 @@ remain open; no VM/quota resize has occurred.
 ### Execution-retirement admission retry boundary
 
 The pending helper-retirement fence now has a specific PostgreSQL diagnostic in migration 46. Lifecycle admission exposes a typed non-admission response only after successful rollback; the CLI preserves the same durable request and emits exit 75 with the exact JSON proof. Ordinary conflicts, malformed proofs, server errors and transport loss remain failures. Actual PostgreSQL race tests cover Suspend, Stop, Delete and warm checkpoint-delete through the recovery-probe path, zero partial operation rows, acknowledgement, and same-key successful replay. Separate tests cover diagnostic specificity, failed rollback, migration 45 data preservation, strict client parsing and stable request identities. This is local protocol validation; installed network acceptance remains pending.
-### Execution-retirement admission retry boundary
-
-The pending helper-retirement fence now has a specific PostgreSQL diagnostic in migration 46. Lifecycle admission exposes a typed non-admission response only after successful rollback; the CLI preserves the same durable request and emits exit 75 with the exact JSON proof. Ordinary conflicts, malformed proofs, server errors and transport loss remain failures. Actual PostgreSQL race tests cover Suspend, Stop, Delete and warm checkpoint-delete through the recovery-probe path, zero partial operation rows, acknowledgement, and same-key successful replay. Separate tests cover diagnostic specificity, failed rollback, migration 45 data preservation, strict client parsing and stable request identities. This is local protocol validation; installed network acceptance remains pending.
 
 2026-11-15: [Fresh network witness transition](runbooks/network-endpoint-transition.md)
 received exact `0e14601` source review and eleven isolated Linux root test passes.
@@ -854,7 +872,7 @@ The initial Docker discovery probe now permits its bounded timeout to retry insi
 
 2026-11-15: Composed managed Android controller source now connects the exclusive pinned configuration to installer/CP/quota/template admission, one-time APK upload/install/start, typed readiness, independent app RAM/durable collection, sustained two-disk checks, receipt-aware exec retirement, historical checkpoint collection and existing typed cleanup. Full reviewed Android resource requirements remain enforced. Source composition requires a new combined binary/image bundle; frozen Linux/network artifacts and prior candidates are unchanged. Actual cold readiness and managed Android two/100-cycle gates remain open; local contract tests are not runtime qualification.
 
-### Current cleanup scheduling fix — in progress
+### Current cleanup scheduling fix — reviewed (PR #161), installed acceptance pending
 
 [Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests and actual PostgreSQL tests passed, with exact source review completed in PR #161; fresh installed acceptance remains pending.
 ### Android root device identity correction
@@ -892,9 +910,6 @@ Cold run `android-persistent-1b0006d3fac5` failed its readiness deadline (1024.6
 - Installer/helper/node resource envelope, policy-bound CP capacity, one-machine project quota, real qualification and public admission are checked. Both product relays are enabled. A bounded private browser handoff requires ordinary APK and native viewer proof before successful cleanup.
 - The isolated administrator/project use the existing bootstrap API; ordinary operator, viewer and foreign owner/project now use composed administrator provisioning APIs. Browser login uses the ordinary operator. Local 31 Android, 56 network and eight installer checks plus full HTTP race tests pass; no runtime/browser acceptance is claimed. See [single API lab](android-single-api-lab.md).
 
-### Current cleanup scheduling fix — in progress
-
-[Lifecycle cleanup priority](lifecycle-cleanup-priority.md) preserves the failed `service-split-2b2e8f803323` report: 100 verified cycles, final `Peer did not delete`, `passed=false`, fixture cleanup verified, CP hold release unproven after schema teardown. The focused product change prioritizes current Stop/Delete before historical probes and recognizes exact completed typed checkpoint cleanup as superseded. It does not extend the harness timeout or claim a fresh acceptance pass. Native focused tests passed; final PostgreSQL validation and review remain pending.
 
 ### Network upload CP broker follow-up (2026-11-15)
 
