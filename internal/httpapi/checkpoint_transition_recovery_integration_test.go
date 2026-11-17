@@ -88,6 +88,14 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 	q := admittedTerminal.Checkpoint.Command
 	f.handler.secure = true
 	f.handler.enrollment = enrollment.NewStore(f.db, nil)
+
+	// Each newly exposed recovery endpoint must use the authenticated machine
+	// boundary rather than falling through to browser routes or generic dispatch.
+	for _, suffix := range []string{"ambiguous-prepare-authorize", "ambiguous-authorize", "ambiguous-complete", "cleanup-authorize", "cleanup-complete", "collect-authorize", "collect-complete", "ownership-observation-authorize", "ownership-observation-complete"} {
+		route := "/v1/nodes/checkpoints/transition-" + suffix
+		request(route, struct{}{}, 401, nil, "")
+		request(route, struct{}{}, 400, cert, "")
+	}
 	authorizePath := "/v1/nodes/checkpoints/transition-terminal-prepare-authorize"
 	selected := map[string]string{"operation_id": q.OperationID, "command_sha256": q.SHA256()}
 	request(authorizePath, selected, 401, nil, "")

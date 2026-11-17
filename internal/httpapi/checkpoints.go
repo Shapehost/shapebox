@@ -105,6 +105,14 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
+	case "/v1/nodes/checkpoints/transition-ownership-observation-authorize", "/v1/nodes/checkpoints/transition-ownership-observation-complete":
+		return true
+	case "/v1/nodes/checkpoints/transition-collect-authorize", "/v1/nodes/checkpoints/transition-collect-complete":
+		return true
+	case "/v1/nodes/checkpoints/transition-cleanup-authorize", "/v1/nodes/checkpoints/transition-cleanup-complete":
+		return true
+	case "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-authorize", "/v1/nodes/checkpoints/transition-ambiguous-complete":
+		return true
 	case "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-complete":
 		return true
 	case "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete":
@@ -146,6 +154,18 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-predecessor-disposal-") {
 		return h.nodeCheckpointTransitionPredecessorDisposalRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-ambiguous-") {
+		return h.nodeCheckpointTransitionAmbiguousRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-cleanup-") {
+		return h.nodeCheckpointTransitionCleanupRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-collect-") {
+		return h.nodeCheckpointTransitionCollectRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-ownership-observation-") {
+		return h.nodeCheckpointTransitionObservationRequest(w, r)
 	}
 	if h.checkpointTransitionAccept(w, r) {
 		return true

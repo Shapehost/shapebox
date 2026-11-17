@@ -38,9 +38,22 @@ func TestTransitionOwnershipObservationRetainsAllocations(t *testing.T) {
 		t.Fatal("launch completion", err)
 	}
 
-	observedRequest, _, err := s.requestTransitionOwnershipObservation(ctx, "admin", execProject, r.CheckpointID)
+	observedRequest, originalObservationGrant, err := s.requestTransitionOwnershipObservation(ctx, "admin", execProject, r.CheckpointID)
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	delivered, deliveryGrant, deliveryErr := s.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, observedRequest.ChallengeID, observedRequest.SHA256())
+	if deliveryErr != nil || !sameCheckpointJSON(delivered, observedRequest) || deliveryGrant.Signature != originalObservationGrant.Signature {
+		t.Fatal("exact observation delivery changed challenge or lifetime", deliveryErr)
+	}
+	if _, _, deliveryErr = s.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, observedRequest.ChallengeID, strings.Repeat("f", 64)); deliveryErr == nil {
+		t.Fatal("substituted observation selection accepted")
+	}
+
+	alternate, _, alternateErr := s.requestTransitionOwnershipObservation(ctx, "admin", execProject, r.CheckpointID)
+	if alternateErr != nil {
+		t.Fatal(alternateErr)
 	}
 	r.Result = &launched
 	owner := transitionExpectedOwner(r)
@@ -75,6 +88,9 @@ func TestTransitionOwnershipObservationRetainsAllocations(t *testing.T) {
 		if _, err = db.ExecContext(ctx, mutation); err != nil {
 			t.Fatal(err)
 		}
+		if _, _, deliveryErr = s.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, observedRequest.ChallengeID, observedRequest.SHA256()); deliveryErr == nil {
+			t.Fatal("revoked observation redelivered")
+		}
 		if _, err = s.completeTransitionOwnershipObservation(ctx, cert, result); err == nil {
 			t.Fatal("revoked observation accepted")
 		}
@@ -90,6 +106,13 @@ func TestTransitionOwnershipObservationRetainsAllocations(t *testing.T) {
 	}
 	if replay, err := s.completeTransitionOwnershipObservation(ctx, cert, result); err != nil || !replay {
 		t.Fatal("replay", err)
+	}
+	if _, _, deliveryErr = s.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, observedRequest.ChallengeID, observedRequest.SHA256()); deliveryErr == nil {
+		t.Fatal("completed observation reauthorized")
+	}
+
+	if _, _, deliveryErr = s.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, alternate.ChallengeID, alternate.SHA256()); deliveryErr == nil {
+		t.Fatal("superseded observation challenge redelivered")
 	}
 	changed := result
 	changed.PreparedSHA256 = strings.Repeat("c", 64)

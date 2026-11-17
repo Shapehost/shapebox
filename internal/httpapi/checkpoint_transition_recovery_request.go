@@ -19,7 +19,7 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 	}
 	action := parts[3]
 	switch action {
-	case "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
+	case "checkpoint-transition-cleanup", "checkpoint-transition-ambiguous", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
 	default:
 		return false
 	}
@@ -43,6 +43,29 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 		}
 	}
 	switch action {
+	case "checkpoint-transition-cleanup":
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RequestCheckpointTransitionCleanup(r.Context(), actor, parts[0], parts[2], in.Key)
+		respond(v, replay, e)
+
+	case "checkpoint-transition-ambiguous":
+		var in struct {
+			Key       string                                       `json:"key"`
+			Expected  checkpoint.TransitionOwnership               `json:"expected_ownership"`
+			Authority hostruntime.TransitionExecutionAuthorization `json:"authority"`
+			Prepared  hostruntime.PersistentOwnership              `json:"prepared"`
+		}
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RequestCheckpointTransitionAmbiguous(r.Context(), actor, parts[0], parts[2], in.Key, in.Expected, in.Authority, in.Prepared)
+		respond(v, replay, e)
+
 	case "checkpoint-transition-terminal":
 		var in struct {
 			Key            string                                  `json:"key"`
@@ -89,6 +112,54 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 		case "checkpoint-transition-predecessor-disposal":
 			v, replay, e := h.machines.RequestCheckpointTransitionPredecessorDisposal(r.Context(), actor, parts[0], parts[2], in.Key, in.TerminalID)
 			respond(v, replay, e)
+		}
+	}
+	return true
+}
+
+func (h *Handler) checkpointTransitionCheckpointRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
+	if !strings.HasPrefix(r.URL.Path, "/v1/projects/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
+	if len(parts) != 4 || parts[0] == "" || parts[1] != "checkpoints" || parts[2] == "" || (parts[3] != "transition-collect" && parts[3] != "transition-ownership-observation") {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if h.machines == nil {
+		failure(w, 404, "not_found")
+		return true
+	}
+	if r.Method != "POST" {
+		failure(w, 405, "method_not_allowed")
+		return true
+	}
+	if !transitionCanonical(w, r) {
+		return true
+	}
+	if parts[3] == "transition-collect" {
+		var in struct {
+			Key string `json:"key"`
+		}
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RequestCheckpointTransitionCollect(r.Context(), actor, parts[0], parts[2], in.Key)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"checkpoint": v, "replayed": replay})
+		}
+	} else {
+		var in struct{}
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		q, g, e := h.machines.RequestCheckpointTransitionOwnershipObservation(r.Context(), actor, parts[0], parts[2])
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"request": q, "grant": g})
 		}
 	}
 	return true

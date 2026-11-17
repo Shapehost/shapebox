@@ -61,10 +61,15 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if err != nil {
 		t.Fatal("cleanup authority", err)
 	}
+	// The receipt is synthetic; bind its timestamp to the actual signed interval
+	// instead of assuming identical host and database clock resolution.
 	finish := time.Now().UTC()
+	if finish.Before(execution.IssuedAt) {
+		finish = execution.IssuedAt
+	}
 	deletion := hostruntime.TransitionCleanupResult{Version: 1, Command: cleanup.Command, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cleanup.Command.StartOperationID, CommandSHA256: cleanup.Command.StartCommandSHA256, DeleteOperationID: cleanup.Command.OperationID, ProfileSHA256: cleanup.Command.ProfileSHA256, DeletedAt: finish, RuntimeStopped: true, DisksRemoved: true}, ArtifactsRemoved: true, CompletedAt: finish}
 	if !execution.AcceptsResult(deletion) {
-		t.Fatal("cleanup fixture")
+		t.Fatalf("cleanup fixture: execution=%v result=%v issued=%s finish=%s expires=%s", execution.Valid(), deletion.ValidFor(cleanup.Command), execution.IssuedAt.Format(time.RFC3339Nano), finish.Format(time.RFC3339Nano), execution.ExpiresAt.Format(time.RFC3339Nano))
 	}
 	missing := deletion
 	missing.Deleted.DisksRemoved = false

@@ -7,8 +7,11 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -77,8 +80,63 @@ func AmbiguousDisposal() hostruntime.TransitionAmbiguousDisposalCommand {
 	return disposal
 }
 
-func generationHash(g hostruntime.HostGeneration) string {
+func generationHash(g any) string {
 	raw, _ := json.Marshal(g)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+//go:embed collect.json
+var collectFixture []byte
+
+func Collect() (hostruntime.TransitionCollectCommand, hostruntime.TransitionCollectResult) {
+	var v struct {
+		Command hostruntime.TransitionCollectCommand `json:"command"`
+		Result  hostruntime.TransitionCollectResult  `json:"result"`
+	}
+	if json.Unmarshal(collectFixture, &v) != nil || !v.Command.Valid() || !v.Result.ValidFor(v.Command) {
+		panic("invalid collection fixture")
+	}
+	return v.Command, v.Result
+}
+func Cleanup() hostruntime.TransitionCleanupCommand {
+	c, _ := Collect()
+	resume := c.Resume.Command
+	return hostruntime.TransitionCleanupCommand{Version: 1, OperationID: strings.Repeat("e", 32), NodeGenerationSHA256: resume.Identity.NodeGenerationSHA256, MachineID: resume.Manifest.Source.MachineID, NodeID: resume.Manifest.Source.NodeID, StartOperationID: resume.Identity.OperationID, StartCommandSHA256: resume.SHA256(), DiskOwnerOperationID: resume.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: resume.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: resume.Manifest.CheckpointID, ManifestSHA256: resume.ManifestSHA256}}, Transitions: []hostruntime.TransitionCleanupEdge{{Resume: resume, Ownership: c.ExpectedOwnership}}, ResumeDisposals: c.PriorDisposals, IssuedAt: c.IssuedAt}
+}
+
+func CleanupResult(c hostruntime.TransitionCleanupCommand, at time.Time) hostruntime.TransitionCleanupResult {
+	return hostruntime.TransitionCleanupResult{Version: 1, Command: c, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: at, RuntimeStopped: true, DisksRemoved: true}, ArtifactsRemoved: true, CompletedAt: at}
+}
+func CollectResult(c hostruntime.TransitionCollectCommand, at time.Time) hostruntime.TransitionCollectResult {
+	_, r := Collect()
+	r.Command = c
+	r.Collection.CollectedAt = at
+	r.CompletedAt = at
+	return r
+}
+
+func Observation(at time.Time) hostruntime.TransitionOwnershipObservationRequest {
+	c, _ := Collect()
+	return hostruntime.TransitionOwnershipObservationRequest{Version: 1, ChallengeID: strings.Repeat("ab", 16), Resume: c.Resume, IssuedAt: at, ExpiresAt: at.Add(25 * time.Second)}
+}
+func ObservationResult(q hostruntime.TransitionOwnershipObservationRequest, signer *executiongrant.Signer, at time.Time) hostruntime.TransitionOwnershipObservationResult {
+	collect, _ := Collect()
+	c := q.Resume.Command
+	g, e := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, q.Resume.ExecutionSHA256, c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, c.IssuedAt, c.IssuedAt.Add(30*time.Second))
+	if e != nil {
+		panic(e)
+	}
+	return hostruntime.TransitionOwnershipObservationResult{Version: 1, Request: q, Ownership: collect.ExpectedOwnership, ExecutionGrant: g, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64), ExitProofSHA256: generationHash(*collect.ExpectedOwnership.ResumeExit), ObservedAt: at}
+}
+func LargeCleanup() hostruntime.TransitionCleanupCommand {
+	c := Cleanup()
+	for i := 0; i < 1023; i++ {
+		c.Checkpoints = append(c.Checkpoints, hostruntime.CheckpointPin{CheckpointID: fmt.Sprintf("%032x", i+100), ManifestSHA256: strings.Repeat("d", 64)})
+	}
+	sort.Slice(c.Checkpoints, func(i, j int) bool { return c.Checkpoints[i].CheckpointID < c.Checkpoints[j].CheckpointID })
+	if !c.Valid() {
+		panic("invalid large cleanup fixture")
+	}
+	return c
 }

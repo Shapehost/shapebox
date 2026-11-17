@@ -200,3 +200,164 @@ func (h *Handler) nodeCheckpointTransitionPredecessorDisposalRequest(w http.Resp
 	}
 	return true
 }
+
+func (h *Handler) nodeCheckpointTransitionAmbiguousRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !transitionCanonical(w, r) {
+		return true
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize":
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		q, g, e := h.machines.PrepareCheckpointTransitionAmbiguous(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"request": q, "grant": g})
+		}
+	case "/v1/nodes/checkpoints/transition-ambiguous-authorize":
+		var in hostruntime.TransitionAmbiguousExecution
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		g, e := h.machines.AuthorizeCheckpointTransitionAmbiguous(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"grant": g})
+		}
+	case "/v1/nodes/checkpoints/transition-ambiguous-complete":
+		var in hostruntime.TransitionAmbiguousResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompleteCheckpointTransitionAmbiguous(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// Routed only through the existing POST/JSON and authenticated-node boundary.
+
+func (h *Handler) nodeCheckpointTransitionCleanupRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !transitionCanonical(w, r) {
+		return true
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/transition-cleanup-authorize":
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		x, g, e := h.machines.AuthorizeCheckpointTransitionCleanup(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"execution": x, "grant": g})
+		}
+	case "/v1/nodes/checkpoints/transition-cleanup-complete":
+		var in hostruntime.TransitionCleanupResult
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompleteCheckpointTransitionCleanup(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"operation_id": v.Command.OperationID, "command_sha256": v.Command.SHA256(), "result": in, "replayed": replay})
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (h *Handler) nodeCheckpointTransitionCollectRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !transitionCanonical(w, r) {
+		return true
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/transition-collect-authorize":
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		x, g, e := h.machines.AuthorizeCheckpointTransitionCollect(r.Context(), leaf, in.OperationID, in.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"execution": x, "grant": g})
+		}
+	case "/v1/nodes/checkpoints/transition-collect-complete":
+		var in hostruntime.TransitionCollectResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CompleteCheckpointTransitionCollect(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (h *Handler) nodeCheckpointTransitionObservationRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !transitionCanonical(w, r) {
+		return true
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/transition-ownership-observation-authorize":
+		var in struct {
+			ChallengeID   string `json:"challenge_id"`
+			RequestSHA256 string `json:"request_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		q, g, e := h.machines.AuthorizeCheckpointTransitionOwnershipObservation(r.Context(), leaf, in.ChallengeID, in.RequestSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"request": q, "grant": g})
+		}
+	case "/v1/nodes/checkpoints/transition-ownership-observation-complete":
+		var in hostruntime.TransitionOwnershipObservationResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		replay, e := h.machines.CompleteCheckpointTransitionOwnershipObservation(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"challenge_id": in.Request.ChallengeID, "result_sha256": in.SHA256(), "replayed": replay})
+		}
+	default:
+		return false
+	}
+	return true
+}
