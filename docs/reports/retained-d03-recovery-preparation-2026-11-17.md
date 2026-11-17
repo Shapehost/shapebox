@@ -1,6 +1,6 @@
 # Retained d03 recovery preparation
 
-The original d03 reliability attempt remains failed after 12 completed cycles. This report records verified backup/restore, staged artifacts and actual restricted recovery service startup. Certificate preparation failed before execution because the staged executable has a root-only ancestor; the original node unit is restored and stopped. No certificate has been redeemed, and no payload or accounting hold released.
+The original d03 reliability attempt remains failed after 12 completed cycles. This report records verified backup/restore, staged artifacts and actual restricted recovery service startup. The first certificate preparation failed before execution because the staged executable has a root-only ancestor. A reviewed namespace-only delivery correction subsequently enabled preparation and redemption, preserving the node identity/trust/history with a new key. The original node unit is restored and stopped; no payload or accounting hold has been released.
 
 ## Database prerequisite
 
@@ -48,6 +48,32 @@ QGA19815 started the owned transient unit `ac-d03-recovery-cp-a0432516.service` 
 
 QGA19881 invoked the supported stopped-unit certificate preparation through the reviewed wrapper. Systemd returned203/EXEC. The wrapper preserved output/receipt evidence, removed its owned override, restored original unit properties and left the node stopped (MainPID0, failed state, no drop-ins). QGA20028 verified `restored_stopped` and empty CLI output. QGA20039 established the cause: `/opt/agents-cloud-lab` is root0700, so UID61002 cannot traverse to the otherwise root0555 executable. The journal reports permission denied before the CLI ran. No ticket was issued or certificate redeemed.
 
-Keep the failed attempt at `private/certificate-prepare-delivery` and its configuration. Do not weaken the shared lab directory permissions or rerun this delivery. A separately reviewed adapter change must expose only the pinned executable within the service namespace, retain credential/state bindings and use a fresh attempt. Helper PID19789 and restricted control plane PID19833 remain running while that correction is prepared.
+Keep the failed attempt at `private/certificate-prepare-delivery` and its configuration. Do not weaken the shared lab directory permissions or rerun this delivery. A separately reviewed adapter change must expose only the pinned executable within the service namespace, retain credential/state bindings and use a fresh attempt. At that point, helper PID19789 and restricted control plane PID19833 remained running while the correction was prepared.
 
 Fresh parent observations before/after startup matched running container identities, running service names, normalized IPv4/IPv6 firewall hash and quarantined lab01 UUID. This scoped comparison does not claim full application functional testing.
+
+## Installed certificate recovery verified
+
+PR316 was reviewed at `0e02b3a802be1d16793f39b8fdcbf86cd34aab13`, composed without runtime changes at `dff96a2fa0acefffe1dff67513f39a260e5690ba`, and normally merged as `aaea0bb3d2b5989b30bfd36dc3b20eda1dd0fab2`. The corrected wrapper privately overmounts existing `/run/lock` in the one-shot service namespace and binds only the pinned executable read-only. It preserves original credential/state bindings, checks effective namespace properties and restores the original stopped unit. Nineteen adapter tests and nine actual-systemd methods passed, including the reproduced203, UID61002 execution of the exact binary inode, interruptions and foreign-target refusal. No host mountpoint residue is left.
+
+QGA20122 staged76 unchanged, hash-verified a043 dependencies into a new root0700 directory `private/delivery-0e02b3a8`. Only the wrapper changed, SHA256 `2d7a5aaf0d78f7cb11508a6066f13ca4949a76f8330ad959264238bd3cd37e46`; QGA20136 verified it before execution. No running helper/control-plane binary or original script was replaced, and the shared lab ancestor remains root0700.
+
+QGA20153 ran fresh `certificate-prepare-delivery-2` successfully. QGA20304 verified its restored-stopped receipt and CSR digest `e94b04607cf4b3885f7b1f5725ee6b085d23ff777356fb05dc3401eb013c36ff`, bound to original node `3b9ec0b588b958292a344dc3a44491f6` and expired fingerprint `bdd911ec536173dddafb067743f60cbad1cc45a703e4cf5ccac0e709ee25919e`. The failed first attempt remains intact.
+
+QGA20318 issued a300-second administrator recovery ticket and redeemed it through `certificate-redeem-delivery-1`. Ticket material stayed in protected files and was never printed. Independent QGA20475 verified the original node ID, unchanged non-certificate identity fields/trust/history, a different private-key digest, root-CA signature and client usage, and UID/GID61002 mode0600 single-link identity storage. Replacement certificate fingerprint is `7298e1e336ec7a447cc72d40d832dbe8e9defe47de5c99dfe904180c86fea9d0`, valid13:36:13–14:37:13 UTC on2026-11-17.
+
+The ordinary node is inactive with MainPID0 and no drop-ins; the namespace target is absent on the host. Helper19789 and restricted CP19833 remain active. Certificate recovery is separate from protected source-provenance validation and selected failed-resume recovery. At this certificate-verification point no recovery admission, payload cleanup or accounting release was credited.
+
+## Selected recovery admitted
+
+Read-only QGA20497 confirmed the actual original command is version5, its nested resume exactly equals the protected retained intent, the original completion receipt is absent, and the current checkpoint still selects failed resume `b06461c93e1c8b27d5e69da2dc46b7c3`. Admission uses exported version5 command digest `711c7178b930fdf873b34190972745057fa3c4447ed648e8e06b7adb693fb097`; the nested `machine_command_sha256` is a distinct outer preimage binding. A proposed substitution of the preimage digest was rejected during review before submission; both local drafts remain preserved.
+
+Authenticated QGA20516 admitted recovery operation `2df316a3a3df59b937029ba46de2294e` for checkpoint `2e508772ddd7aca23775e6485bb725ac`, issued13:40:46.430548 UTC with the issuer's exact35-second drain boundary13:41:21.430548 UTC. QGA20533 independently matched the returned command against the stored immutable command/hash `fe73daed7b8a7d7ad052aa65e210f48ff4ce68cea1019b50edcd9bc1885bab8e`, confirmed checkpoint state `resume_recovering`, and found neither an original completion receipt nor recovery terminal result. This admission fences future original execution; it is not process-death, protected source-proof, cleanup or reservation-release evidence.
+
+## Selected recovery terminal accepted; holds preserved
+
+QGA20548 delivered only recovery operation `2df316a3a3df59b937029ba46de2294e` after its issuer-generated drain boundary. The supported node CLI completed successfully and the wrapper restored the ordinary node stopped. The helper's actual typed preparation/execution passed its protected historical source, signed acceptance, original interval, capture/smoke linkage and current executor/resource checks; no requalification or synthetic source history was used.
+
+Independent QGA20757 read the accepted CP result at13:41:40.897210968 UTC, verified recovery operation status `succeeded`, retained absence of the original resume completion, and exact equality with the completed durable node checkpoint journal. QGA20776 checked the result's executor-absence, resources-drained and payload-preserved flags. It independently verified all pre-disposal reservations remain: primary and peer each1vCPU/1536MiB/6144MiB, current checkpoint and predecessor each12480MiB.
+
+This is terminal recovery of the failed launched resume, not successful resume acceptance. Failed-copy disposal, full source/checkpoint cleanup, peer reconciliation/deletion, installation teardown and witness archival remain separate gates. No disk payload or reservation release is credited by this terminal recovery.
