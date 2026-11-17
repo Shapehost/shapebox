@@ -91,7 +91,7 @@ func (s *Store) PrepareOrdinaryResumeRecovery(ctx context.Context, leaf *x509.Ce
 	if err = tx.QueryRowContext(ctx, `SELECT preparation_request FROM checkpoint_ordinary_resume_recoveries WHERE operation_id=$1`, operation).Scan(&raw); err != nil {
 		return q, g, err
 	}
-	if len(raw) > 0 && json.Unmarshal(raw, &q) != nil {
+	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || q.Command.SHA256() != o.Command.SHA256()) {
 		return q, g, ErrConflict
 	}
 	if !q.ValidAt(now) {
@@ -145,7 +145,7 @@ func (s *Store) AuthorizeOrdinaryResumeRecovery(ctx context.Context, leaf *x509.
 	now = now.UTC()
 	var q hostruntime.OrdinaryResumeRecoveryPreparationRequest
 	p := input.Preparation
-	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
+	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || q.Command.SHA256() != o.Command.SHA256() || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
 		return g, ErrConflict
 	}
 	var count int

@@ -139,3 +139,22 @@ go test ./internal/userclient ./cmd/vmctl -run 'OrdinaryRecovery|RetirementInput
 No lab operation, helper installation, physical recovery or reservation release
 is credited. Receipt-backed failed-copy disposal, preceding checkpoint cleanup,
 peer normal-stop replay and final service/account removal remain explicit work.
+
+The final request-binding refinement additionally rejects a substituted stored
+preparation command before issuing either grant. Its focused actual PostgreSQL
+rerun passed in 36.585s, including the real drain interval and substituted-row
+regression (`ordinary-resume-recovery-cp/transport-binding-final.log`).
+
+The separately developed node delivery interface, pending composition and review,
+is:
+
+```sh
+node-agent ordinary-resume-recovery-deliver --config <original-protected-node-config> --operation <admitted-operation-id> --command-sha256 <admitted-command-sha256>
+```
+
+Its intended success output identifies phase `ordinary-resume-recovery` and
+`delivery_completed: true`; this means terminal recovery acknowledgment only,
+not disposal or accounting. It preserves original resume journals, looks up the
+helper's durable receipt first, and refuses uncertain reexecution when a retained
+execution intent has no matching receipt. Even a CP-known result must match the
+protected helper receipt. This command is not credited as installed or executed.

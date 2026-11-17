@@ -218,6 +218,20 @@ func TestOrdinaryResumeRecoveryDeliveryRetainsHistoryAndRequiresIssuedGrant(t *t
 	if err != nil || g.Payload.CommandSHA256 != q.SHA256() {
 		t.Fatal("prepare", err)
 	}
+
+	substituted := q
+	substituted.Command.OperationID = strings.Repeat("9", 32)
+	substitutedRaw, _ := json.Marshal(substituted)
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_recoveries SET preparation_request=$2 WHERE operation_id=$1`, o.Command.OperationID, string(substitutedRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.PrepareOrdinaryResumeRecovery(ctx, cert, o.Command.OperationID, o.Command.SHA256()); !errors.Is(err, ErrConflict) {
+		t.Fatal("substituted preparation signed", err)
+	}
+	originalRequest, _ := json.Marshal(q)
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_recoveries SET preparation_request=$2 WHERE operation_id=$1`, o.Command.OperationID, string(originalRequest)); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	p := hostruntime.OrdinaryResumeRecoveryPreparation{Version: 1, CommandSHA256: o.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("a", 32), InventorySHA256: strings.Repeat("b", 64), SourceEvidenceSHA256: strings.Repeat("c", 64), Executor: hostruntime.OrdinaryResumeRecoveryExecutor{Version: 1, HostBootID: o.Command.Prepared.BootID, Process: hostruntime.ProcessIdentity{PID: 300, StartTicks: 3000}, Executable: hostruntime.ObjectIdentity{Device: 1, Inode: 9}, HelperSHA256: o.Command.RecoveryHelperSHA256, ObservedAt: now}, PreparedAt: now, ExpiresAt: q.ExpiresAt}
 	execution := hostruntime.OrdinaryResumeRecoveryExecution{Command: o.Command, Preparation: p}
