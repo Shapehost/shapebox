@@ -25,8 +25,10 @@ status. Recheck the original owned handles and exact revisions before acting.
   image, persistent installation or ordinary-user workflow is accepted yet.
 - [PR #281](https://github.com/ccycv/agents-cloud/pull/281) merged as `9af151f0`
   into the separate `codex/checkpoint-transition-vertical` dependency branch;
-  [PR #282](https://github.com/ccycv/agents-cloud/pull/282) remains pending review
-  at this snapshot for the lab browser executor. Source tests and synthetic
+  [PR #282](https://github.com/ccycv/agents-cloud/pull/282) subsequently merged as
+  `8ef5bc63` into `codex/network-retention-integration` after review of the browser
+  executor's control-receipt isolation, error parsing and socket limits. This
+  records its merge after the `f30d6325` baseline named above. Source tests and synthetic
   wrapper checks do not prove installed transition launch or M3 acceptance.
   Recheck review/merge status and build provenance before delivery; a dependency
   branch merge alone does not place its code in the main integration build.
