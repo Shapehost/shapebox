@@ -1,0 +1,120 @@
+package hostruntime
+
+import "time"
+
+// OrdinaryResumeDisposalCommand consumes only the failed copy named by an
+// accepted ordinary terminal drain. It cannot retire a never-launched attempt,
+// change original claimed ownership, or remove source/checkpoint payloads.
+type OrdinaryResumeDisposalCommand struct {
+	Version      int                          `json:"version"`
+	OperationID  string                       `json:"operation_id"`
+	Recovery     OrdinaryResumeRecoveryResult `json:"recovery"`
+	HelperSHA256 string                       `json:"helper_sha256"`
+	IssuedAt     time.Time                    `json:"issued_at"`
+}
+
+func (c OrdinaryResumeDisposalCommand) Valid() bool {
+	r := c.Recovery.Command.Resume
+	return c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.Recovery.ValidFor(c.Recovery.Command) && c.OperationID != c.Recovery.Command.OperationID && c.OperationID != r.Identity.OperationID && c.OperationID != r.Manifest.Source.StartOperationID && c.OperationID != r.Manifest.Source.SuspendOperationID && c.OperationID != r.Manifest.Source.DiskOwnerOperationID && digestPattern.MatchString(c.HelperSHA256) && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Recovery.CompletedAt) && checkpointPrelaunchBounded(c)
+}
+func (c OrdinaryResumeDisposalCommand) SHA256() string {
+	if !c.Valid() {
+		return ""
+	}
+	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-command/v1", c)
+}
+func (c OrdinaryResumeDisposalCommand) CopyBudgetMiB() int64 {
+	if !c.Valid() {
+		return 0
+	}
+	r := c.Recovery.Command.Resume.Manifest.Resources
+	return r.MemoryMiB + r.DiskMiB + 64
+}
+
+type OrdinaryResumeDisposalPreparationRequest struct {
+	Version   int                           `json:"version"`
+	Command   OrdinaryResumeDisposalCommand `json:"command"`
+	IssuedAt  time.Time                     `json:"issued_at"`
+	ExpiresAt time.Time                     `json:"expires_at"`
+}
+
+func (q OrdinaryResumeDisposalPreparationRequest) Valid() bool {
+	return q.Version == 1 && q.Command.Valid() && checkpointTime(q.IssuedAt) && !q.IssuedAt.Before(q.Command.IssuedAt) && checkpointTime(q.ExpiresAt) && q.ExpiresAt.After(q.IssuedAt) && q.ExpiresAt.Sub(q.IssuedAt) <= 5*time.Minute && checkpointPrelaunchBounded(q)
+}
+func (q OrdinaryResumeDisposalPreparationRequest) ValidAt(now time.Time) bool {
+	return q.Valid() && !now.Before(q.IssuedAt) && now.Before(q.ExpiresAt)
+}
+func (q OrdinaryResumeDisposalPreparationRequest) SHA256() string {
+	if !q.Valid() {
+		return ""
+	}
+	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-preparation-request/v1", q)
+}
+
+type OrdinaryResumeDisposalPreparation struct {
+	Version          int                            `json:"version"`
+	CommandSHA256    string                         `json:"command_sha256"`
+	RequestSHA256    string                         `json:"request_sha256"`
+	SessionID        string                         `json:"session_id"`
+	InventorySHA256  string                         `json:"inventory_sha256"`
+	QuarantineSHA256 string                         `json:"quarantine_sha256"`
+	Executor         OrdinaryResumeRecoveryExecutor `json:"executor"`
+	RootBytes        int64                          `json:"root_bytes"`
+	DataBytes        int64                          `json:"data_bytes"`
+	PreparedAt       time.Time                      `json:"prepared_at"`
+	ExpiresAt        time.Time                      `json:"expires_at"`
+}
+
+func (p OrdinaryResumeDisposalPreparation) ValidFor(c OrdinaryResumeDisposalCommand) bool {
+	if !c.Valid() {
+		return false
+	}
+	historical := c.Recovery.Command.Prepared
+	e := p.Executor
+	return p.Version == 1 && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && digestPattern.MatchString(p.QuarantineSHA256) && e.Version == 1 && e.HostBootID == historical.BootID && e.Process.Valid() && e.Executable.Valid() && e.HelperSHA256 == c.HelperSHA256 && e.Process.PID != historical.Helper.PID && e.Process.PID != c.Recovery.Command.Launched.Process.PID && checkpointTime(e.ObservedAt) && !e.ObservedAt.Before(c.IssuedAt) && p.RootBytes == historical.RootSize && p.DataBytes == historical.DataSize && checkpointTime(p.PreparedAt) && !p.PreparedAt.Before(e.ObservedAt) && checkpointTime(p.ExpiresAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 5*time.Minute && checkpointPrelaunchBounded(p)
+}
+
+type OrdinaryResumeDisposalExecution struct {
+	Command     OrdinaryResumeDisposalCommand     `json:"command"`
+	Preparation OrdinaryResumeDisposalPreparation `json:"preparation"`
+}
+
+func (e OrdinaryResumeDisposalExecution) Valid() bool {
+	return e.Command.Valid() && e.Preparation.ValidFor(e.Command) && checkpointPrelaunchBounded(e)
+}
+func (e OrdinaryResumeDisposalExecution) SHA256() string {
+	if !e.Valid() {
+		return ""
+	}
+	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-execution/v1", e)
+}
+
+type OrdinaryResumeDisposalResult struct {
+	Version                    int                               `json:"version"`
+	Command                    OrdinaryResumeDisposalCommand     `json:"command"`
+	Preparation                OrdinaryResumeDisposalPreparation `json:"preparation"`
+	ExecutionSHA256            string                            `json:"execution_sha256"`
+	TerminalFenceSHA256        string                            `json:"terminal_fence_sha256"`
+	QuarantineSHA256           string                            `json:"quarantine_sha256"`
+	ObjectsRemoved             bool                              `json:"objects_removed"`
+	SourcePayloadPreserved     bool                              `json:"source_payload_preserved"`
+	CheckpointPayloadPreserved bool                              `json:"checkpoint_payload_preserved"`
+	RemovedRootBytes           int64                             `json:"removed_root_bytes"`
+	RemovedDataBytes           int64                             `json:"removed_data_bytes"`
+	ReleasedCopyDiskMiB        int64                             `json:"released_copy_disk_mib"`
+	CompletedAt                time.Time                         `json:"completed_at"`
+}
+
+func (r OrdinaryResumeDisposalResult) ValidFor(c OrdinaryResumeDisposalCommand) bool {
+	e := OrdinaryResumeDisposalExecution{Command: c, Preparation: r.Preparation}
+	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && e.Valid() && r.ExecutionSHA256 == e.SHA256() && r.TerminalFenceSHA256 == c.Recovery.FenceSHA256 && r.QuarantineSHA256 == r.Preparation.QuarantineSHA256 && r.ObjectsRemoved && r.SourcePayloadPreserved && r.CheckpointPayloadPreserved && r.RemovedRootBytes == r.Preparation.RootBytes && r.RemovedDataBytes == r.Preparation.DataBytes && r.ReleasedCopyDiskMiB == c.CopyBudgetMiB() && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
+}
+func (r OrdinaryResumeDisposalResult) SHA256() string {
+	if !r.ValidFor(r.Command) {
+		return ""
+	}
+	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-result/v1", r)
+}
+func (e OrdinaryResumeDisposalExecution) AcceptsResult(r OrdinaryResumeDisposalResult) bool {
+	return e.Valid() && r.ValidFor(e.Command) && r.Preparation == e.Preparation && r.ExecutionSHA256 == e.SHA256()
+}
