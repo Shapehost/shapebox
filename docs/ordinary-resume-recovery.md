@@ -375,3 +375,10 @@ No product device gate was weakened. Raw logs retained privately under
 
 The combined Linux log includes those two initial fixture failures;
 `repair-composed-disposal.log` records their focused successful rerun.
+
+The final additive composition includes reviewed disposal delivery at `6556db3a`.
+Both node phase records, CLI/API dispatches and migration 56 are preserved.
+Focused native node/helper/HTTP/userclient/CLI/grant checks passed; vmctl compiled
+with no tests selected. Raw `repair-final-seams.log` SHA-256: `e55ddeca59b8a6037ded48c9d5be80f4daf1394fd94229b88664160fbc82bffb`.
+No functional recovery logic changed, so the three-drain PostgreSQL test was not
+repeated for these additive registrations.
