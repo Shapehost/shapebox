@@ -1,0 +1,406 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/cprecovery"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+// expireGrace is fixture-only time travel: production grace is bounded to at
+// least one hour, and tests do not wait for it.
+func expireGrace(t *testing.T, db *sql.DB, ctx context.Context, publication string) {
+	t.Helper()
+	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET grace_until=tombstoned_at,next_check_at=tombstoned_at WHERE publication_id=$1 AND revoked_at IS NULL`, publication); e != nil {
+		t.Fatal(e)
+	}
+}
+func recheckNow(t *testing.T, db *sql.DB, ctx context.Context, publication string) {
+	t.Helper()
+	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET next_check_at=tombstoned_at WHERE publication_id=$1 AND revoked_at IS NULL`, publication); e != nil {
+		t.Fatal(e)
+	}
+}
+func deferredReason(t *testing.T, db *sql.DB, ctx context.Context, publication string) string {
+	t.Helper()
+	var reason sql.NullString
+	if e := db.QueryRowContext(ctx, `SELECT deferred_reason FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL`, publication).Scan(&reason); e != nil {
+		t.Fatal(e)
+	}
+	return reason.String
+}
+func remoteHeld(t *testing.T, db *sql.DB, ctx context.Context, publication string) bool {
+	t.Helper()
+	var held bool
+	if e := db.QueryRowContext(ctx, `SELECT remote_released_at IS NULL FROM snapshot_publication_reservations WHERE publication_id=$1`, publication).Scan(&held); e != nil {
+		t.Fatal(e)
+	}
+	return held
+}
+
+// publishReleased drives one more snapshot through admission, verification and
+// helper release on node-a with the fixture backend.
+func publishReleased(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c Command, backend PublicationBackend, name, manifest string) SnapshotPublication {
+	t.Helper()
+	snap := snapshotReady(t, s, ctx, cert, c, name)
+	p, _, e := s.CreatePublication(ctx, "operator", "project", snap.ID, name+"-publish", backend)
+	if e != nil {
+		t.Fatal(e)
+	}
+	export, e := s.NextPublication(ctx, cert, backend)
+	if e != nil || export == nil || export.PublicationID != p.ID {
+		t.Fatal("dispatch", export, e)
+	}
+	completion, _, e := s.CompletePublication(ctx, cert, PublicationResult{Command: *export, ManifestSHA256: manifest})
+	if e != nil {
+		t.Fatal(e)
+	}
+	receipt := hostruntime.ExportStatus{Version: 1, Command: *export, CommandSHA256: export.SHA256(), State: "released", Decision: &completion.Decision}
+	if _, _, e = s.CompletePublicationRelease(ctx, cert, receipt); e != nil {
+		t.Fatal(e)
+	}
+	return p
+}
+func completedReport(c PublicationCollection) PublicationCollectionResult {
+	report := snapshotpublication.CollectionReport{PublicationID: c.PublicationID, ManifestSHA256: c.Plan.Target.ManifestSHA256, TargetChunks: 3, DeletedChunks: 2, RetainedSharedChunks: 1, ProtectorsRead: len(c.Plan.Protectors), ManifestDeleted: true, ManifestAbsenceChecked: true}
+	return PublicationCollectionResult{PublicationID: c.PublicationID, TombstoneOperationID: c.TombstoneOperationID, PlanSHA256: c.PlanSHA256, Report: report}
+}
+
+func TestPublicationRetentionTombstoneGraceCollectionAndUploadFence(t *testing.T) {
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Minute); !errors.Is(e, ErrInvalid) {
+		t.Fatal("sub-hour grace accepted", e)
+	}
+	if _, _, e := s.TombstonePublication(ctx, "viewer", "project", p.ID, "delete", time.Hour); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer tombstoned", e)
+	}
+	tomb, replay, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour)
+	if e != nil || replay || tomb.PublicationID != p.ID || tomb.GraceUntil.Sub(tomb.TombstonedAt) != time.Hour || tomb.CollectionStartedAt != nil {
+		t.Fatal("tombstone", tomb, e)
+	}
+	if again, replay, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); e != nil || !replay || again.OperationID != tomb.OperationID {
+		t.Fatal("replay", e)
+	}
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", 2*time.Hour); !errors.Is(e, ErrConflict) {
+		t.Fatal("changed replay", e)
+	}
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-twice", time.Hour); !errors.Is(e, ErrConflict) {
+		t.Fatal("second live tombstone", e)
+	}
+	var status string
+	if e = db.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1`, tomb.OperationID).Scan(&status); e != nil || status != "succeeded" {
+		t.Fatal("tombstone operation", status, e)
+	}
+	if view, e := s.SnapshotRecovery(ctx, "operator", "project", backend); e != nil || len(view.Publications) != 1 || view.Publications[0].Retention != "tombstoned" || view.Publications[0].Actions["restore"].Eligible {
+		t.Fatal("recovery view does not show tombstone", view, e)
+	}
+	// A tombstone fences new restore admission at once.
+	if _, _, e = s.RestorePublication(ctx, "operator", "project", p.ID, "restore-after-delete", backend); !errors.Is(e, ErrConflict) {
+		t.Fatal("restore of tombstoned publication", e)
+	}
+	// Within grace nothing is handed out and the charge stays.
+	if c, e := s.NextPublicationCollection(ctx, cert, backend); e != nil || c != nil {
+		t.Fatal("collection during grace", c, e)
+	}
+	// Grace allows revocation; a new tombstone can follow.
+	if r, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo"); e != nil || r.RevokedAt == nil {
+		t.Fatal("revoke", e)
+	}
+	if v, e := s.GetPublicationTombstone(ctx, "viewer", "project", p.ID); e != nil || v == nil || v.RevokedAt == nil {
+		t.Fatal("retention view", v, e)
+	}
+	tomb, _, e = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-again", time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, p.ID)
+	// A control plane whose configured backend differs defers without handing out work.
+	other := backend
+	other.ConfigSHA256 = strings.Repeat("c", 64)
+	if c, e := s.NextPublicationCollection(ctx, cert, other); e != nil || c != nil || deferredReason(t, db, ctx, p.ID) != "backend_unavailable" {
+		t.Fatal("foreign backend handed out collection", c, e)
+	}
+	// Deferral is rate limited: no immediate retry without the recheck time passing.
+	if c, e := s.NextPublicationCollection(ctx, cert, backend); e != nil || c != nil {
+		t.Fatal("deferral not honored", c, e)
+	}
+	recheckNow(t, db, ctx, p.ID)
+	c, e := s.NextPublicationCollection(ctx, cert, backend)
+	if e != nil || c == nil || !c.Valid() || c.PublicationID != p.ID || c.Plan.Target.ManifestSHA256 != strings.Repeat("e", 64) || len(c.Plan.Protectors) != 0 {
+		t.Fatal("collection", c, e)
+	}
+	// Started collections are irrevocable and fence fresh upload authority in
+	// the project: admission may proceed but dispatch waits.
+	if _, _, e = s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo-late"); !errors.Is(e, ErrConflict) {
+		t.Fatal("revoked a started collection", e)
+	}
+	source := sourceMachine(t, s, ctx)
+	pendingSnap := snapshotReady(t, s, ctx, cert, source, "pending-during-gc")
+	pending, _, e := s.CreatePublication(ctx, "operator", "project", pendingSnap.ID, "pending-during-gc", backend)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if export, e := s.NextPublication(ctx, cert, backend); e != nil || export != nil {
+		t.Fatal("upload dispatched during collection", export, e)
+	}
+	// Replayed claims return the same plan.
+	if again, e := s.NextPublicationCollection(ctx, cert, backend); e != nil || again == nil || again.PlanSHA256 != c.PlanSHA256 {
+		t.Fatal("claim replay", again, e)
+	}
+	result := completedReport(*c)
+	bad := result
+	bad.PlanSHA256 = strings.Repeat("0", 64)
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, bad); !errors.Is(e, ErrConflict) {
+		t.Fatal("stale plan accepted", e)
+	}
+	bad = result
+	bad.Report.ManifestAbsenceChecked = false
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, bad); !errors.Is(e, ErrConflict) {
+		t.Fatal("unverified manifest absence accepted", e)
+	}
+	if !remoteHeld(t, db, ctx, p.ID) {
+		t.Fatal("charge released before collection")
+	}
+	done, replay, e := s.CompletePublicationCollection(ctx, cert, result)
+	if e != nil || replay || done.CollectedAt == nil || remoteHeld(t, db, ctx, p.ID) {
+		t.Fatal("completion", done, e)
+	}
+	if _, replay, e = s.CompletePublicationCollection(ctx, cert, result); e != nil || !replay {
+		t.Fatal("completion replay", e)
+	}
+	bad = result
+	bad.Report.DeletedChunks, bad.Report.RetainedSharedChunks = 3, 0
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, bad); !errors.Is(e, ErrConflict) {
+		t.Fatal("different completion accepted", e)
+	}
+	// The project fence lifts once collection is recorded.
+	if export, e := s.NextPublication(ctx, cert, backend); e != nil || export == nil || export.PublicationID != pending.ID {
+		t.Fatal("dispatch after collection", export, e)
+	}
+	if view, e := s.SnapshotRecovery(ctx, "operator", "project", backend); e != nil || view.Publications[0].Retention != "collected" || view.Publications[0].RemoteReservedMiB != 0 {
+		t.Fatal("recovery view after collection", e)
+	}
+	if _, _, e = s.RestorePublication(ctx, "operator", "project", p.ID, "restore-after-gc", backend); !errors.Is(e, ErrConflict) {
+		t.Fatal("restore after collection", e)
+	}
+	if _, _, e = s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo-collected"); !errors.Is(e, ErrConflict) {
+		t.Fatal("revoked a collected tombstone", e)
+	}
+}
+
+// sourceMachine returns the fixture source machine so tests can take further
+// snapshots on node-a; snapshotReady uses only the machine identity.
+func sourceMachine(t *testing.T, s *Store, ctx context.Context) Command {
+	t.Helper()
+	var machine string
+	if e := s.db.QueryRowContext(ctx, `SELECT id FROM machines WHERE project_id='project' AND node_id='node-a' ORDER BY created_at LIMIT 1`).Scan(&machine); e != nil {
+		t.Fatal(e)
+	}
+	return Command{MachineID: machine}
+}
+
+func TestPublicationCollectionProtectorsAndInFlightFence(t *testing.T) {
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	source := sourceMachine(t, s, ctx)
+	b := publishReleased(t, s, ctx, cert, source, backend, "protector", strings.Repeat("f", 64))
+	inflightSnap := snapshotReady(t, s, ctx, cert, source, "inflight")
+	inflight, _, e := s.CreatePublication(ctx, "operator", "project", inflightSnap.ID, "inflight", backend)
+	if e != nil {
+		t.Fatal(e)
+	}
+	export, e := s.NextPublication(ctx, cert, backend)
+	if e != nil || export == nil || export.PublicationID != inflight.ID {
+		t.Fatal("dispatch inflight", export, e)
+	}
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, p.ID)
+	// A dispatched upload may still write or verify shared chunks.
+	if c, e := s.NextPublicationCollection(ctx, cert, backend); e != nil || c != nil || deferredReason(t, db, ctx, p.ID) != "upload_in_flight" {
+		t.Fatal("collection during in-flight upload", c, e)
+	}
+	completion, _, e := s.CompletePublication(ctx, cert, PublicationResult{Command: *export, ManifestSHA256: strings.Repeat("d", 64)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Verified but not yet helper-released publications protect but do not block.
+	recheckNow(t, db, ctx, p.ID)
+	c, e := s.NextPublicationCollection(ctx, cert, backend)
+	if e != nil || c == nil {
+		t.Fatal("collection after upload verified", e)
+	}
+	pins := map[string]string{}
+	for _, ref := range c.Plan.Protectors {
+		pins[ref.ID] = ref.ManifestSHA256
+	}
+	if len(pins) != 2 || pins[b.ID] != strings.Repeat("f", 64) || pins[inflight.ID] != completion.Decision.ManifestSHA256 {
+		t.Fatal("protectors", c.Plan.Protectors)
+	}
+	// A second tombstone in the same project waits for the active collection.
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", b.ID, "delete-b", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, b.ID)
+	if again, e := s.NextPublicationCollection(ctx, cert, backend); e != nil || again == nil || again.PublicationID != p.ID {
+		t.Fatal("started collection must be resumed first", again, e)
+	}
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, completedReport(*c)); e != nil {
+		t.Fatal(e)
+	}
+	// The collected publication no longer protects; the tombstoned but not yet
+	// collected one is now the target.
+	next, e := s.NextPublicationCollection(ctx, cert, backend)
+	if e != nil || next == nil || next.PublicationID != b.ID || len(next.Plan.Protectors) != 1 || next.Plan.Protectors[0].ID != inflight.ID {
+		t.Fatal("second collection", next, e)
+	}
+}
+
+func TestPublicationDeleteRestoreRace(t *testing.T) {
+	for _, mode := range []string{"restore-first", "delete-first", "concurrent", "concurrent", "concurrent"} {
+		t.Run(mode, func(t *testing.T) {
+			s, db, ctx, sourceCert, _, p, backend := publicationRestoreFixture(t)
+			var artifacts []byte
+			if e := db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies LIMIT 1`).Scan(&artifacts); e != nil {
+				t.Fatal(e)
+			}
+			addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", string(artifacts))
+			if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); e != nil {
+				t.Fatal(e)
+			}
+			var restoreErr, deleteErr error
+			restore := func() {
+				_, _, restoreErr = s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
+			}
+			tombstone := func() {
+				_, _, deleteErr = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour)
+			}
+			switch mode {
+			case "restore-first":
+				restore()
+				tombstone()
+			case "delete-first":
+				tombstone()
+				restore()
+			default:
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() { defer wg.Done(); restore() }()
+				go func() { defer wg.Done(); tombstone() }()
+				wg.Wait()
+			}
+			if (mode == "restore-first" && restoreErr != nil) || (mode == "delete-first" && !errors.Is(restoreErr, ErrConflict)) {
+				t.Fatal("sequential outcome", mode, restoreErr)
+			}
+			t.Logf("%s: restore admitted=%v", mode, restoreErr == nil)
+			if deleteErr != nil {
+				t.Fatal("tombstone must win or defer, never fail", deleteErr)
+			}
+			if restoreErr != nil && !errors.Is(restoreErr, ErrConflict) {
+				t.Fatal("unexpected restore error", restoreErr)
+			}
+			var active int
+			if e := db.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_references WHERE publication_id=$1 AND released_at IS NULL`, p.ID).Scan(&active); e != nil {
+				t.Fatal(e)
+			}
+			if (restoreErr == nil) != (active == 1) {
+				t.Fatal("restore admission and reference disagree", restoreErr, active)
+			}
+			expireGrace(t, db, ctx, p.ID)
+			c, e := s.NextPublicationCollection(ctx, sourceCert, backend)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if active == 1 {
+				// Delete during restore is deferred: the reference blocks GC.
+				if c != nil || deferredReason(t, db, ctx, p.ID) != "restore_reference" || !remoteHeld(t, db, ctx, p.ID) {
+					t.Fatal("collection handed out while restore holds a reference", c)
+				}
+				// The admitted restore keeps import authority after the tombstone.
+				var op, target string
+				if e := db.QueryRowContext(ctx, `SELECT operation_id,node_id FROM publication_restore_references WHERE publication_id=$1`, p.ID).Scan(&op, &target); e != nil {
+					t.Fatal(e)
+				}
+				hasAuthority := func() bool {
+					tx, e := db.BeginTx(ctx, nil)
+					if e != nil {
+						t.Fatal(e)
+					}
+					defer tx.Rollback()
+					cmd, e := loadCommand(ctx, tx, target, op)
+					if e != nil {
+						t.Error(e)
+						return false
+					}
+					return publicationRestoreAuthority(ctx, tx, cmd) == nil
+				}()
+				if !hasAuthority {
+					t.Fatal("tombstone revoked an admitted restore")
+				}
+				// Fixture-only release stands in for import completion/abort.
+				if _, e = db.ExecContext(ctx, `UPDATE publication_restore_references SET released_at=clock_timestamp() WHERE publication_id=$1`, p.ID); e != nil {
+					t.Fatal(e)
+				}
+				recheckNow(t, db, ctx, p.ID)
+				if c, e = s.NextPublicationCollection(ctx, sourceCert, backend); e != nil || c == nil {
+					t.Fatal("collection after restore released", c, e)
+				}
+			} else if c == nil {
+				t.Fatal("refused restore must not defer collection")
+			}
+			// The trigger independently refuses a tombstoned restore reference.
+			if _, e = db.ExecContext(ctx, `INSERT INTO publication_restore_references(operation_id,publication_id,machine_id,node_id,project_id,issuer_user_id,staging_mib) VALUES('x',$1,'x','node-a','project','operator',40)`, p.ID); e == nil || !strings.Contains(e.Error(), "tombstoned") {
+				t.Fatal("trigger did not fence", e)
+			}
+		})
+	}
+}
+
+// A control-plane backup must not require artifacts that a live tombstone may
+// let the original installation collect after the backup: verifying them could
+// fail a correct restore. Revocation makes the publication required again.
+func TestPublicationTombstoneExcludedFromRecoveryArtifacts(t *testing.T) {
+	s, db, ctx, _, _, p, _ := publicationRestoreFixture(t)
+	artifacts := func() cprecovery.ArtifactSet {
+		t.Helper()
+		tx, e := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		var schema string
+		if e = tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); e != nil {
+			t.Fatal(e)
+		}
+		set, e := cprecovery.CollectArtifacts(ctx, tx, schema)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return set
+	}
+	if set := artifacts(); len(set.References) != 1 || set.References[0].PublicationID != p.ID || set.Excluded["tombstoned"] != 0 {
+		t.Fatal("released publication not required", set)
+	}
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	if set := artifacts(); len(set.References) != 0 || set.Excluded["tombstoned"] != 1 {
+		t.Fatal("tombstoned publication still required", set)
+	}
+	if _, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo"); e != nil {
+		t.Fatal(e)
+	}
+	if set := artifacts(); len(set.References) != 1 || set.Excluded["tombstoned"] != 0 {
+		t.Fatal("revoked tombstone still excluded", set)
+	}
+}

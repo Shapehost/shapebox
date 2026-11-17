@@ -23,7 +23,10 @@ type Config struct {
 	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
 	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
 	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
-	ExecutionSigningKeyFile  string         `json:"execution_signing_key_file,omitempty"`
+	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
+	// Zero selects the default; explicit values must stay within store bounds.
+	PublicationRetentionGraceSeconds int64  `json:"publication_retention_grace_seconds,omitempty"`
+	ExecutionSigningKeyFile          string `json:"execution_signing_key_file,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -91,6 +94,9 @@ func (c Config) Validate() error {
 		if c.ExecutionSigningKeyFile == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`).MatchString(c.PublicationBackendID) || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(c.PublicationBackendSHA256) || (c.PublicationBackendScope != "local" && c.PublicationBackendScope != "independent_unqualified") {
 			return errors.New("publication requires explicit backend identity and execution signing")
 		}
+	}
+	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
+		return errors.New("publication retention grace must be between one hour and one year")
 	}
 
 	if len(c.ExecutionRetiredPublicKeys) > 0 {

@@ -170,6 +170,9 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}", Class: authzProject},
 	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/restore", Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/cancel", Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}/retention", Class: authzProject},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete", Class: authzProject, Body: authzKey},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete-revoke", Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("publication-restore-abort"), Class: authzProject, Body: authzKey},
 	{Method: "GET", Path: "/v1/projects/{project}/snapshot-recovery", Class: authzProject},
 	// Idle policy, activity, wake and keepalive (idle.go).

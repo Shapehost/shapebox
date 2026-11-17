@@ -42,6 +42,7 @@ type Handler struct {
 	desktopDataSlots                                             chan struct{}
 	desktopControlSlots                                          chan struct{}
 	publicationBackend                                           machines.PublicationBackend
+	publicationRetentionGrace                                    time.Duration
 	terminalBroker                                               *terminalrelay.Broker
 	terminalContext                                              context.Context
 	terminalSlots                                                chan struct{}
@@ -102,6 +103,10 @@ func NewWithMachines(service *auth.Service, cfg config.Config, nodes *enrollment
 	}
 	handler.(*Handler).machines = store
 	handler.(*Handler).publicationBackend = machines.PublicationBackend{ID: cfg.PublicationBackendID, ConfigSHA256: cfg.PublicationBackendSHA256, Scope: cfg.PublicationBackendScope, Enabled: cfg.PublicationBackendID != ""}
+	handler.(*Handler).publicationRetentionGrace = machines.DefaultPublicationRetentionGrace
+	if cfg.PublicationRetentionGraceSeconds != 0 {
+		handler.(*Handler).publicationRetentionGrace = time.Duration(cfg.PublicationRetentionGraceSeconds) * time.Second
+	}
 	return handler, nil
 }
 

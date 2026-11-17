@@ -43,6 +43,11 @@ func buildPublicationPlan(c PublicationConfig) (*PublicationPlan, error) {
 	return p, nil
 }
 func validatePublicationSource(p *PublicationPlan) error {
+	// The managed installer does not yet stage a pinned CA bundle; refuse rather
+	// than emit a node configuration that points at an unstaged operator path.
+	if p.Source.CAFile != "" {
+		return errors.New("managed publication installer does not stage pinned CA bundles")
+	}
 	if !safePathText(p.Backend.Path) || !validHash(p.Backend.SHA256) || !safePathText(p.Source.CredentialsFile) || p.Source.CredentialsFile == p.Backend.Path || strings.HasPrefix(p.Source.CredentialsFile, "/run/credentials/") || strings.HasPrefix(p.Backend.Path, "/run/credentials/") {
 		return errors.New("invalid publication source binding")
 	}

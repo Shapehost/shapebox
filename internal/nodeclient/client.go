@@ -85,6 +85,7 @@ type Client struct {
 	publicationRestoreRuntime PublicationRestoreRuntime
 	publicationMu             sync.Mutex
 	publicationBackend        publicationBackendSettings
+	publicationMultipartSweep time.Time // guarded by publicationMu
 	publicationRuntime        PublicationRuntime
 	checkpointMu              sync.Mutex
 	checkpointRuntime         CheckpointRuntime

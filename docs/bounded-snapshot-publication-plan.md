@@ -38,6 +38,8 @@ Begin with a per-node single upload worker, 8 MiB chunk buffer, separately bound
 
 Deletion requires a durable tombstone, an explicit grace period, and checks for active runtime, restore and transfer references. Do not delete content-addressed objects merely because one publication is canceled; determine whether another live manifest references them. Initially a conservative bounded mark-and-sweep/reconciliation job can retain uncertain objects instead of risking deletion. Record cleanup debt and quota impact. Small chunk objects avoid multipart uploads in the first format; if multipart is introduced later, persist upload IDs and qualify abort/resume/orphan accounting separately. No automatic broad bucket cleanup.
 
+Implemented locally (source/contract evidence only): tombstones with grace and revocation, restore-admission fencing, reference-fenced and per-project serialized collection with manifest-last deletion, owned-only multipart abort, and an optional pinned CA. See the [retention/GC report](reports/m4-remote-retention-gc-2026-11-17.md); provider qualification and canceled-upload debt cleanup remain open.
+
 ## Required failure matrix
 
 - Stop the worker before intent, after chunk PUT but before ACK, after all chunks but before manifest, and after manifest publication before CP ACK. Resume exact identity without duplicate billing or false durability.

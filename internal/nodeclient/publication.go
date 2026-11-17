@@ -327,7 +327,8 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 		return e
 	}
 	if reply.Command == nil {
-		return nil
+		// Remote collection runs only when no publication work is pending here.
+		return c.collectPublication(ctx, node, settings)
 	}
 	command := *reply.Command
 	if !command.Valid() || command.NodeID != node || !publicationBackendMatches(settings.Identity, command) {

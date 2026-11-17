@@ -32,8 +32,13 @@ type ArtifactReference struct {
 }
 
 // ArtifactSet is the complete artifact manifest of one backup. Excluded
-// counts record publications that are not restorable (pending, canceled or
-// awaiting remote cleanup) so an operator can see they were deliberately left out.
+// counts record publications that are not restorable (pending, canceled,
+// awaiting remote cleanup, or "tombstoned") so an operator can see they were
+// deliberately left out. A live deletion tombstone fences restore admission and
+// its remote objects may be collected after the backup (or already be partly
+// collected), so it is never a required artifact: verifying it could fail a
+// correct restore. Revoking such a tombstone on a restored installation does
+// not re-verify it; restore import still checks every digest.
 type ArtifactSet struct {
 	Version    int                 `json:"version"`
 	References []ArtifactReference `json:"references"`
@@ -48,6 +53,12 @@ var (
 
 const maxArtifactReferences = 100000
 
+// CollectArtifacts reads the artifact manifest from one application schema in
+// the caller's (normally repeatable-read, read-only) transaction.
+func CollectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactSet, error) {
+	return collectArtifacts(ctx, tx, schema)
+}
+
 func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactSet, error) {
 	set := ArtifactSet{Version: 1, References: []ArtifactReference{}, Excluded: map[string]int{}}
 	q := func(t string) string { return pgx.Identifier{schema, t}.Sanitize() }
@@ -56,6 +67,7 @@ func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactS
  WHERE p.state IN ('verified','released') AND d.result IS NOT NULL
  AND EXISTS(SELECT 1 FROM `+q("snapshot_publication_reservations")+` r WHERE r.publication_id=p.id AND r.remote_released_at IS NULL)
  AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_cancellations")+` c WHERE c.publication_id=p.id)
+ AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_tombstones")+` t WHERE t.publication_id=p.id AND t.revoked_at IS NULL)
  ORDER BY p.id`)
 	if err != nil {
 		return set, err
@@ -84,10 +96,11 @@ func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactS
 		return set, err
 	}
 	rows.Close()
-	states, err := tx.QueryContext(ctx, `SELECT p.state,count(*) FROM `+q("snapshot_publications")+` p WHERE NOT (p.state IN ('verified','released')
+	states, err := tx.QueryContext(ctx, `SELECT CASE WHEN EXISTS(SELECT 1 FROM `+q("snapshot_publication_tombstones")+` t WHERE t.publication_id=p.id AND t.revoked_at IS NULL) THEN 'tombstoned' ELSE p.state END AS excluded,count(*) FROM `+q("snapshot_publications")+` p WHERE NOT (p.state IN ('verified','released')
  AND EXISTS(SELECT 1 FROM `+q("snapshot_publication_dispatch")+` d WHERE d.publication_id=p.id AND d.result IS NOT NULL)
  AND EXISTS(SELECT 1 FROM `+q("snapshot_publication_reservations")+` r WHERE r.publication_id=p.id AND r.remote_released_at IS NULL)
- AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_cancellations")+` c WHERE c.publication_id=p.id)) GROUP BY p.state`)
+ AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_cancellations")+` c WHERE c.publication_id=p.id)
+ AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_tombstones")+` t WHERE t.publication_id=p.id AND t.revoked_at IS NULL)) GROUP BY excluded`)
 	if err != nil {
 		return set, err
 	}
