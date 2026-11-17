@@ -92,7 +92,14 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 		if e != nil {
 			return nil, e
 		}
-		value, e := hostruntime.VerifyCollectedCheckpointHistory(ctx, owner)
+		var value hostruntime.CheckpointDrainHistory
+		if _, statErr := os.Lstat(filepath.Join(owner, "ordinary-resume-cleanups")); statErr == nil {
+			value, e = hostruntime.VerifyOrdinaryCleanedCheckpointHistory(ctx, owner)
+		} else if os.IsNotExist(statErr) {
+			value, e = hostruntime.VerifyCollectedCheckpointHistory(ctx, owner)
+		} else {
+			return nil, statErr
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -160,7 +167,7 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					return e
 				}
 				return filepath.SkipDir
-			case "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections":
+			case "ordinary-resume-cleanups", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections":
 				history, e := checkpointHistory(filepath.Dir(path))
 				if e != nil {
 					return e
@@ -265,6 +272,15 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 				hash := op.CommandSHA256
 				if !ok {
 					hash, ok = history.Unlaunched[route.OperationID]
+				}
+				if !ok {
+					if recovered, exists := history.RecoveredLaunched[route.OperationID]; exists {
+						command := recovered.Command
+						if !recovered.ValidFor(command) || command.Resume.Identity.OperationID != route.OperationID || command.Resume.Manifest.Source.DiskOwnerOperationID != route.Owner || command.Resume.ProfileSHA256 != history.ProfileSHA256 {
+							return ErrRecoveryRequired
+						}
+						hash, ok = command.Resume.SHA256(), true
+					}
 				}
 				if !ok || strings.TrimSuffix(d.Name(), ".json") != route.OperationID || history.DiskOwnerOperationID != route.Owner || hash != route.CommandSHA256 {
 					return ErrRecoveryRequired
