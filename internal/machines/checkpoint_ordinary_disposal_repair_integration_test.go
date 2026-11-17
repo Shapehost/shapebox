@@ -35,11 +35,13 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
+	// Synthetic helper observations use the issued database interval; the Mac
+	// and PostgreSQL clocks need not agree to sub-millisecond precision.
+	now := q.IssuedAt
 	p := hostruntime.OrdinaryResumeRecoveryPreparation{Version: 1, CommandSHA256: o.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("a", 32), InventorySHA256: strings.Repeat("b", 64), SourceEvidenceSHA256: strings.Repeat("c", 64), Executor: hostruntime.OrdinaryResumeRecoveryExecutor{Version: 1, HostBootID: o.Command.Prepared.BootID, Process: hostruntime.ProcessIdentity{PID: 300, StartTicks: 3000}, Executable: hostruntime.ObjectIdentity{Device: 1, Inode: 9}, HelperSHA256: o.Command.RecoveryHelperSHA256, ObservedAt: now}, PreparedAt: now, ExpiresAt: q.ExpiresAt}
 	e := hostruntime.OrdinaryResumeRecoveryExecution{Command: o.Command, Preparation: p}
 	if _, err = s.AuthorizeOrdinaryResumeRecovery(ctx, cert, e); err != nil {
-		t.Fatal(err)
+		t.Fatalf("authorize recovery: %v; command=%t request=%t preparation=%t executor=%t issued=%s notBefore=%s now=%s expires=%s", err, o.Command.Valid(), q.Valid(), p.ValidFor(o.Command), p.Executor.ValidFor(o.Command), o.Command.IssuedAt, o.Command.NotBefore, now, q.ExpiresAt)
 	}
 	result := hostruntime.OrdinaryResumeRecoveryResult{Version: 1, Command: o.Command, Preparation: p, ExecutionSHA256: e.SHA256(), FenceSHA256: o.Command.FenceSHA256(), ProcessInventorySHA256: strings.Repeat("d", 64), ResourceInventorySHA256: strings.Repeat("e", 64), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: time.Now().UTC()}
 	if _, _, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, result); err != nil {
@@ -85,7 +87,7 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, d.Command.OperationID, string(originalQ)); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().UTC()
+	at := dq.IssuedAt
 	executor := p.Executor
 	executor.ObservedAt = at
 	dp := hostruntime.OrdinaryResumeDisposalPreparation{Version: 1, CommandSHA256: d.Command.SHA256(), RequestSHA256: dq.SHA256(), SessionID: strings.Repeat("b", 32), InventorySHA256: strings.Repeat("b", 64), QuarantineSHA256: strings.Repeat("c", 64), Executor: executor, RootBytes: o.Command.Prepared.RootSize, DataBytes: o.Command.Prepared.DataSize, PreparedAt: at, ExpiresAt: dq.ExpiresAt}
@@ -130,7 +132,7 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	firstP := dp
 	firstP.Repair = firstQ.Repair
 	firstP.RequestSHA256 = firstQ.SHA256()
-	firstP.PreparedAt = time.Now().UTC()
+	firstP.PreparedAt = firstQ.IssuedAt
 	firstP.Executor.ObservedAt = firstP.PreparedAt
 	firstP.ExpiresAt = firstQ.ExpiresAt
 	firstE := hostruntime.OrdinaryResumeDisposalExecution{Command: d.Command, Preparation: firstP}
@@ -152,7 +154,7 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	}
 	dp.Repair = rq.Repair
 	dp.RequestSHA256 = rq.SHA256()
-	dp.PreparedAt = time.Now().UTC()
+	dp.PreparedAt = rq.IssuedAt
 	dp.Executor.ObservedAt = dp.PreparedAt
 	dp.ExpiresAt = rq.ExpiresAt
 	de = hostruntime.OrdinaryResumeDisposalExecution{Command: d.Command, Preparation: dp}
@@ -179,7 +181,7 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	}
 	dp.Repair = thirdQ.Repair
 	dp.RequestSHA256 = thirdQ.SHA256()
-	dp.PreparedAt = time.Now().UTC()
+	dp.PreparedAt = thirdQ.IssuedAt
 	dp.Executor.ObservedAt = dp.PreparedAt
 	dp.ExpiresAt = thirdQ.ExpiresAt
 	de = hostruntime.OrdinaryResumeDisposalExecution{Command: d.Command, Preparation: dp}
