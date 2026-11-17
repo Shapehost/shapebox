@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func ordinaryDisposalDiskFixture(t *testing.T) (*PersistentFleet, OrdinaryResumeDisposalCommand) {
+func ordinaryDisposalDiskFixture(t *testing.T, prepareSources ...func(*PersistentFleet, OrdinaryResumeRecoveryCommand)) (*PersistentFleet, OrdinaryResumeDisposalCommand) {
 	t.Helper()
 	f, c, public := ordinaryRecoveryDiskFixture(t)
 	m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
@@ -89,6 +89,9 @@ func ordinaryDisposalDiskFixture(t *testing.T) (*PersistentFleet, OrdinaryResume
 	}
 	if err = os.Chown(jail, int(m.p.UID), int(m.p.GID)); err != nil {
 		t.Fatal(err)
+	}
+	for _, prepare := range prepareSources {
+		prepare(f, c)
 	}
 	e := prepareOrdinaryDisk(t, f, c, public)
 	r, err := f.ExecuteOrdinaryResumeRecovery(context.Background(), e)

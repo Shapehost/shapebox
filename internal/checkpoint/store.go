@@ -193,6 +193,14 @@ func verifyLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, er
 	if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
 		return zero, ErrStore
 	}
+	// A durable terminal collection intent permanently closes payload readiness,
+	// including the interval before its first unlink. Ownership remains authentic.
+	for _, suffix := range []string{".ordinary-collection-intent.json", ".ordinary-collected.json"} {
+		var st unix.Stat_t
+		if err := unix.Fstatat(rootFD, id+suffix, &st, unix.AT_SYMLINK_NOFOLLOW); err != unix.ENOENT {
+			return zero, ErrRecoveryRequired
+		}
+	}
 	dir, e := openCheckpointDir(rootFD, id)
 	if e != nil {
 		return zero, e
