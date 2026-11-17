@@ -14,6 +14,11 @@ class StoppedRecoveryTest(unittest.TestCase):
         fixture.DeliveryTest.setUp(self)
         self.cgroup = self.root / 'cgroup'
         p = patch.object(r, 'NODE_CGROUP', self.cgroup); p.start(); self.addCleanup(p.stop)
+        p = patch.object(r, 'EXEC_ROOT', self.root / 'private-exec'); p.start(); self.addCleanup(p.stop)
+        r.EXEC_ROOT.mkdir()
+        p = patch.object(r, 'execution_parent', return_value={'device':1,'inode':2,'mode':0o40755,'uid':0}); p.start(); self.addCleanup(p.stop)
+        p = patch.object(r, 'EXEC_BINARY', self.root / 'private-exec' / 'node-agent'); p.start(); self.addCleanup(p.stop)
+        p = patch.object(r, 'execution_bindings', side_effect=lambda: r.private_execution_bindings(self.exe) if self.state['Type']=='oneshot' else {'BindReadOnlyPaths': [], 'TemporaryFileSystem': []}); p.start(); self.addCleanup(p.stop)
         self.activation = 'Job=\nTriggeredBy=\n'
         self.original.update(ActiveState='inactive', SubState='dead', MainPID='0')
         self.state = copy.deepcopy(self.original)
@@ -44,6 +49,22 @@ class StoppedRecoveryTest(unittest.TestCase):
         if args == ('start','--no-block',d.NODE) and self.exit_status=='0':
             self.state.update(ActiveState='active',SubState='exited')
         return result
+
+    def test_preexisting_execution_target_and_namespace_refused(self):
+        r.EXEC_BINARY.touch()
+        with self.assertRaisesRegex(RuntimeError, 'Preexisting execution namespace'): r.RecoveryDelivery(self.work).run(self.c)
+        r.EXEC_BINARY.unlink()
+        r.EXEC_BINARY.symlink_to('/missing-recovery-target')
+        with self.assertRaisesRegex(RuntimeError, 'Preexisting execution namespace'): r.RecoveryDelivery(self.work).run(self.c)
+        r.EXEC_BINARY.unlink()
+        with patch.object(r, 'execution_bindings', return_value=r.private_execution_bindings('/foreign')):
+            with self.assertRaisesRegex(RuntimeError, 'Preexisting execution namespace'): r.RecoveryDelivery(self.work).run(self.c)
+        self.assertFalse(self.calls)
+
+    def test_changed_execution_bind_refused_before_start(self):
+        with patch.object(r, 'execution_bindings', side_effect=[{'BindReadOnlyPaths': [], 'TemporaryFileSystem': []}, r.private_execution_bindings('/foreign')]):
+            with self.assertRaisesRegex(RuntimeError, 'Recovery execution namespace differs'): r.RecoveryDelivery(self.work).run(self.c)
+        self.assertNotIn(('start','--no-block',d.NODE),self.calls)
 
     def test_success_leaves_original_daemon_stopped(self):
         f = r.RecoveryDelivery(self.work)
