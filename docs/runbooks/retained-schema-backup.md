@@ -1,5 +1,10 @@
 # Retained d03d schema backup before recovery migrations
 
+For backing up and restoring a whole current installation (metadata, artifact
+references and authority keys) use the supported
+[control-plane disaster-recovery path](disaster-recovery.md), which reuses this
+tool's snapshot and inventory approach.
+
 `retained_schema_backup.py` is a narrowly scoped lab operator, not a general
 backup service. It accepts only loopback PostgreSQL port 5432, database
 `agents_cloud_test`, and original search path `node_smoke_614ebe8acf34` from the
