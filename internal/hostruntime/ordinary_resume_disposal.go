@@ -137,3 +137,23 @@ func (r OrdinaryResumeDisposalResult) SHA256() string {
 func (e OrdinaryResumeDisposalExecution) AcceptsResult(r OrdinaryResumeDisposalResult) bool {
 	return e.Valid() && r.ValidFor(e.Command) && r.Preparation == e.Preparation && r.ExecutionSHA256 == e.SHA256()
 }
+
+// OrdinaryResumeDisposalProgress reports protected journal identity only. It is
+// not executor absence, resource cleanup, readiness or execution authorization.
+type OrdinaryResumeDisposalProgress struct {
+	Version             int    `json:"version"`
+	CommandSHA256       string `json:"command_sha256"`
+	ExecutionPresent    bool   `json:"execution_present"`
+	LastExecutionSHA256 string `json:"last_execution_sha256,omitempty"`
+	RepairGeneration    int    `json:"repair_generation"`
+}
+
+func (p OrdinaryResumeDisposalProgress) ValidFor(c OrdinaryResumeDisposalCommand) bool {
+	if !c.Valid() || p.Version != 1 || p.CommandSHA256 != c.SHA256() {
+		return false
+	}
+	if !p.ExecutionPresent {
+		return p.LastExecutionSHA256 == "" && p.RepairGeneration == 0
+	}
+	return digestPattern.MatchString(p.LastExecutionSHA256) && p.RepairGeneration >= 0 && p.RepairGeneration <= 16
+}

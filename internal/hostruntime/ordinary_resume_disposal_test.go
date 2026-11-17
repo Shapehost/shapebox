@@ -100,3 +100,23 @@ func TestOrdinaryResumeDisposalRepairChangesSignedPreimage(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryResumeDisposalProgressIsOnlyJournalIdentity(t *testing.T) {
+	c, e, _ := ordinaryDisposalFixture()
+	p := OrdinaryResumeDisposalProgress{Version: 1, CommandSHA256: c.SHA256()}
+	if !p.ValidFor(c) {
+		t.Fatal("empty protected journal identity rejected")
+	}
+	p.LastExecutionSHA256 = e.SHA256()
+	if p.ValidFor(c) {
+		t.Fatal("absent record carried fabricated execution")
+	}
+	p.ExecutionPresent = true
+	if !p.ValidFor(c) {
+		t.Fatal("initial execution identity rejected")
+	}
+	p.RepairGeneration = 17
+	if p.ValidFor(c) {
+		t.Fatal("unbounded repair generation")
+	}
+}
