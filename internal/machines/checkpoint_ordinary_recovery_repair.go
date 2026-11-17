@@ -353,7 +353,10 @@ func (s *Store) ordinaryRepairAuthorizesTerminal(ctx context.Context, tx *sql.Tx
 		if err = rows.Scan(&q, &e, &g); err != nil {
 			return false, err
 		}
-		if _, ok := ordinaryRepairIssuedResult(s.signer.PublicKey(), c, q, e, g, r); ok {
+		if s.verifyRetainedGrant(func(key string) bool {
+			_, ok := ordinaryRepairIssuedResult(key, c, q, e, g, r)
+			return ok
+		}) {
 			found = true
 		}
 	}
@@ -411,8 +414,10 @@ func (s *Store) CompleteOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *
 			rows.Close()
 			return
 		}
-		result, ok := ordinaryRepairIssuedResult(s.signer.PublicKey(), o.Command, q, e, g, input.Recovery)
-		if ok && result.SHA256() == input.SHA256() {
+		if s.verifyRetainedGrant(func(key string) bool {
+			result, ok := ordinaryRepairIssuedResult(key, o.Command, q, e, g, input.Recovery)
+			return ok && result.SHA256() == input.SHA256()
+		}) {
 			authorized = true
 		}
 	}
@@ -486,9 +491,13 @@ func (s *Store) settleOrdinaryRecoveryRepairs(ctx context.Context, tx *sql.Tx, t
 				grants.Close()
 				return err
 			}
-			if v, ok := ordinaryRepairIssuedResult(s.signer.PublicKey(), terminal.Command, q, e, g, terminal); ok {
-				winner = &v
-			}
+			s.verifyRetainedGrant(func(key string) bool {
+				v, ok := ordinaryRepairIssuedResult(key, terminal.Command, q, e, g, terminal)
+				if ok {
+					winner = &v
+				}
+				return ok
+			})
 		}
 		err = grants.Err()
 		grants.Close()

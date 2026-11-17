@@ -48,6 +48,7 @@ type Handler struct {
 	eventStreams                                                 int
 	eventSessions                                                map[[32]byte]int
 	machines                                                     *machines.Store
+	readiness                                                    *readinessState
 	service                                                      *auth.Service
 	enrollment                                                   *enrollment.Store
 	origin, host, cookie                                         string
@@ -72,7 +73,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
+	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now(), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -179,6 +180,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/healthz":
 			writeJSON(w, 200, map[string]string{"status": "serving"})
 			return
+		case "/readyz":
+			h.readyz(w, r)
+			return
 		case "/", "/login", "/setup":
 			if h.previewBroker != nil && h.previewPolicy != nil {
 				// Cross-origin bootstrap needs the dashboard Origin, never its path or query.
@@ -267,7 +271,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	if h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
