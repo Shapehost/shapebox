@@ -446,13 +446,9 @@ func packagedFiles(repo, stage string) ([]release.Entry, error) {
 		if !inside(repo, source) {
 			return nil, errors.New("packaged file outside source")
 		}
-		st, e := os.Lstat(source)
-		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > maxPackagedBytes {
+		data, e := readPackaged(repo, source)
+		if e != nil {
 			return nil, errors.New("packaged file missing or invalid: " + p.Source)
-		}
-		data, e := os.ReadFile(source)
-		if e != nil || int64(len(data)) != st.Size() {
-			return nil, errors.New("packaged file unreadable: " + p.Source)
 		}
 		target := filepath.Join(stage, filepath.FromSlash(p.Path))
 		if e = os.MkdirAll(filepath.Dir(target), 0700); e != nil {
@@ -464,4 +460,29 @@ func packagedFiles(repo, stage string) ([]release.Entry, error) {
 		entries = append(entries, release.Entry{Path: p.Path, Size: int64(len(data)), SHA256: digest(data), Mode: 0644})
 	}
 	return entries, nil
+}
+
+// readPackaged reads one bounded regular packaged file. repo is already resolved, so
+// a parent directory that resolves elsewhere (a tracked directory symlink) is
+// refused, and the file itself is opened without following a final link and
+// checked on the open descriptor, so a swap after validation cannot substitute it.
+func readPackaged(repo, source string) ([]byte, error) {
+	parent, e := filepath.EvalSymlinks(filepath.Dir(source))
+	if e != nil || parent != filepath.Dir(source) || !inside(repo, parent) {
+		return nil, errors.New("packaged file parent is not a plain source directory")
+	}
+	f, e := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > maxPackagedBytes {
+		return nil, errors.New("packaged file is not a bounded regular file")
+	}
+	data, e := io.ReadAll(io.LimitReader(f, maxPackagedBytes+1))
+	if e != nil || int64(len(data)) != st.Size() {
+		return nil, errors.New("packaged file changed while reading")
+	}
+	return data, nil
 }

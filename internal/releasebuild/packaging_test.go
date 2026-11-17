@@ -6,11 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 func TestBuildRefusesMissingOrLinkedPackagedFile(t *testing.T) {
-	for _, kind := range []string{"missing", "symlink", "empty", "oversized"} {
+	for _, kind := range []string{"missing", "symlink", "linked-directory", "fifo", "empty", "oversized"} {
 		t.Run(kind, func(t *testing.T) {
 			o, run := fixture(t)
 			source := filepath.Join(o.Repository, filepath.FromSlash(packaged[0].Source))
@@ -22,6 +23,19 @@ func TestBuildRefusesMissingOrLinkedPackagedFile(t *testing.T) {
 				os.WriteFile(target, []byte("[Service]\n"), 0600)
 				os.Remove(source)
 				os.Symlink(target, source)
+			case "linked-directory":
+				// A tracked directory symlink would pass a final-component check
+				// while reading content from outside the reviewed tree.
+				outside := filepath.Join(filepath.Dir(o.Repository), "outside-systemd")
+				os.Mkdir(outside, 0700)
+				os.WriteFile(filepath.Join(outside, filepath.Base(source)), []byte("[Service]\n"), 0600)
+				os.RemoveAll(filepath.Dir(source))
+				os.Symlink(outside, filepath.Dir(source))
+			case "fifo":
+				os.Remove(source)
+				if e := syscall.Mkfifo(source, 0600); e != nil {
+					t.Skip("mkfifo unavailable")
+				}
 			case "empty":
 				os.WriteFile(source, nil, 0600)
 			case "oversized":
