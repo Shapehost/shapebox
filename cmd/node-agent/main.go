@@ -31,6 +31,9 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "checkpoint-transition-deliver" {
+		return checkpointTransitionDeliveryCommand(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "checkpoint-recovery-deliver" {
 		return checkpointRecoveryDeliveryCommand(args[1:], os.Stdout)
 	}
