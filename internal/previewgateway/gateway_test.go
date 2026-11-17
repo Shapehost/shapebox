@@ -19,6 +19,7 @@ import (
 type fakeAuthority struct {
 	check                        func() error
 	attach                       func() error
+	authorize                    func() error
 	mu                           sync.Mutex
 	consumed, attached, released int
 	host                         string
@@ -55,6 +56,11 @@ func (f *fakeAuthority) RenewPreviewAttachment(context.Context, string, string, 
 	return f.a, nil
 }
 func (f *fakeAuthority) AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error) {
+	if f.authorize != nil {
+		if e := f.authorize(); e != nil {
+			return executiongrant.Grant{}, e
+		}
+	}
 	return executiongrant.Grant{}, nil
 }
 func (f *fakeAuthority) ReleasePreviewAttachment(context.Context, string, string, string) error {
