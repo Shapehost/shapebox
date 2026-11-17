@@ -12,7 +12,7 @@ try{
  const db='/home/browser-test/.local/share/pki/nssdb';fs.mkdirSync(db,{recursive:true,mode:0o700});
  command(['-N','--empty-password','-d','sql:'+db]);command(['-A','-d','sql:'+db,'-n','m3-scoped-server-ca','-t','C,,','-i',cfg.ca_file]);
  bridge=net.createServer(local=>{
-  if(sockets.size>=128){local.destroy();return;}
+  if(sockets.size+2>128){local.destroy();return;}
   sockets.add(local);local.on('close',()=>sockets.delete(local));
   const remote=net.connect({host:'host.docker.internal',port:cfg.port});sockets.add(remote);
   remote.setTimeout(15000,()=>remote.destroy());remote.on('connect',()=>remote.setTimeout(0));

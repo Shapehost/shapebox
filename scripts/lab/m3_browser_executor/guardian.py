@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """Own exactly one named/labelled container; survive runner process-group SIGKILL."""
-import json,os,select,subprocess,sys,time
+import json,os,re,select,subprocess,sys,time
 from pathlib import Path
 fd,name,token,receipt,docker,lifecycle=sys.argv[1:];fd=int(fd)
 def run(args):return subprocess.run([docker,*args],capture_output=True,text=True,timeout=10)
+def exact_error(result, message, inspect=False):
+ allowed=('', '\n', '[]', '[]\n') if inspect else ('', '\n')
+ return result.returncode==1 and result.stdout in allowed and result.stderr in (message,message+'\n')
+def missing_container(result, inspect=False):
+ return any(exact_error(result,prefix+name,inspect) for prefix in ('Error response from daemon: No such container: ','Error: No such object: '))
+def owned_id(raw):
+ values=json.loads(raw)
+ assert len(values)==1 and values[0]['Name']=='/'+name and values[0]['Config']['Labels']['agents-cloud.m3.executor']==token
+ identity=values[0]['Id'];assert re.fullmatch('[0-9a-f]{64}',identity)
+ return identity
+
 spec=json.loads(Path(lifecycle).read_bytes())
 create_uncertain=False
 try:created=subprocess.run(spec['argv'],capture_output=True,text=True,timeout=15)
@@ -23,16 +34,18 @@ removed=False;absent=False;error=create_uncertain;stage="inspect"
 try:
  r=run(['inspect','--type','container',name])
  if r.returncode==0:
-  data=json.loads(r.stdout);assert len(data)==1 and data[0]['Name']=='/'+name and data[0]['Config']['Labels']['agents-cloud.m3.executor']==token
+  identity=owned_id(r.stdout)
   stage='remove';r=run(['rm','-f',name]);removed=r.returncode==0
   # --rm can win after inspection; only an explicit not-found result is benign.
-  assert removed or 'No such container' in r.stderr or 'is already in progress' in r.stderr
+  assert removed or missing_container(r) or exact_error(r,'Error response from daemon: removal of container '+identity+' is already in progress')
+ else:
+  assert missing_container(r,inspect=True)
  stage='verify_absence';until=time.monotonic()+5
  while True:
-  r=run(['inspect','--type','container',name]);absent=r.returncode!=0 and 'No such' in r.stderr
+  r=run(['inspect','--type','container',name]);absent=missing_container(r,inspect=True)
   if absent:break
   assert r.returncode==0
-  remaining=json.loads(r.stdout);assert len(remaining)==1 and remaining[0]['Name']=='/'+name and remaining[0]['Config']['Labels']['agents-cloud.m3.executor']==token
+  owned_id(r.stdout)
   if time.monotonic()>=until:break
   time.sleep(.1)
 except Exception:error=True

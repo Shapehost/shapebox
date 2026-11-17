@@ -17,18 +17,22 @@ from pathlib import Path
 root=Path(__file__).parent
 failure=(root/'failure').read_text()
 if sys.argv[1]=='create':sys.exit(0)
+if failure=='file_error':sys.stderr.write('No such file or directory');sys.exit(1)
+if failure=='foreign_missing':sys.stderr.write('Error response from daemon: No such container: foreign');sys.exit(1)
+if failure=='extra_output':print('unexpected output');sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
+
 if sys.argv[1]=='rm':
  (root/'rm-called').touch()
  if failure=='progress':
-  (root/'progress').write_text('0');sys.stderr.write('removal of container owned is already in progress');sys.exit(1)
+  (root/'progress').write_text('0');sys.stderr.write('Error response from daemon: removal of container '+'a'*64+' is already in progress');sys.exit(1)
  if failure=='not_found':
-  (root/'gone').touch();sys.stderr.write('No such container: owned');sys.exit(1)
+  (root/'gone').touch();sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
  sys.stderr.write('permission denied');sys.exit(1)
 if (root/'progress').exists():
  count=int((root/'progress').read_text())+1;(root/'progress').write_text(str(count))
  if count>=2:(root/'gone').touch()
-if (root/'gone').exists():sys.stderr.write('No such container: owned');sys.exit(1)
-print(json.dumps([{'Name':'/owned','Config':{'Labels':{'agents-cloud.m3.executor':'foreign' if failure=='foreign' else 'token'}}}]))
+if (root/'gone').exists():sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
+print(json.dumps([{'Id':'a'*64,'Name':'/owned','Config':{'Labels':{'agents-cloud.m3.executor':'foreign' if failure=='foreign' else 'token'}}}]))
 ''')
             tool.chmod(0o700)
             (root / 'failure').write_text(failure)
@@ -52,6 +56,13 @@ print(json.dumps([{'Name':'/owned','Config':{'Labels':{'agents-cloud.m3.executor
         self.assertTrue(removed)
         self.assertTrue(result['container_absent'])
         self.assertFalse(result['error'])
+    def test_non_container_and_foreign_absence_diagnostics_refuse(self):
+        for mode in ('file_error', 'foreign_missing', 'extra_output'):
+            with self.subTest(mode=mode):
+                result, removed = self.run_case(mode)
+                self.assertFalse(removed)
+                self.assertFalse(result['container_absent'])
+                self.assertTrue(result['error'])
     def test_unrelated_removal_error_refuses(self):
         result, _ = self.run_case('denied')
         self.assertTrue(result['error'])

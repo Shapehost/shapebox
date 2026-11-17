@@ -101,9 +101,11 @@ asserted. The guardian now explicitly handles Docker auto-removal winning betwee
 inspect and remove, while still requiring final absence. Controlled tests reject
 unrelated removal errors and foreign labels. Failure receipts are retained by
 the validation harness for future diagnosis. Final actual-container validation
-passed all seven checks; three staging and four guardian tests also passed.
+passed all seven checks; three staging and five guardian tests also passed.
 Python compilation, Node syntax checking and diff whitespace checks passed.
 Actual product sessions, guest routing, desktop artifacts and M3 acceptance
 remain separate unfinished gates.
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
+
+Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.

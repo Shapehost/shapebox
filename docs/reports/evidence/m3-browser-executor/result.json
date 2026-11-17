@@ -1,13 +1,13 @@
 {
   "adapter_source_commit": "c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6",
-  "controlled_guardian_tests": 4,
+  "controlled_guardian_tests": 5,
   "controlled_stage_tests": 3,
   "fixture_directory_removed": true,
-  "original_validation_sha256": "a61115582ac8011fc754c576f80f35ab06359157b37148b87a4278552e00c00f",
+  "original_validation_sha256": "1aa4bb30d93cb9602f66468b6ab36904414d8d4d51cf727131491ac6867ddda0",
   "pins": {
-    "entry.mjs": "1beae6d739c2f8616a2aa585c2154e260e22a9b6e5ddba21d333259a2f08b394",
+    "entry.mjs": "4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9",
     "executor.py": "88d9aa3e6bb465fef1f1d05905a42dcc12e1d556a351819d578dcb52088bcdf3",
-    "guardian.py": "58ef19f06343f0bbb135fd64875f59637b16d6db69b6f1a33755ab5234094b46",
+    "guardian.py": "a7dbb8550bfdadf5413971ad5ca4cb77bdf68ea288eb7042a1c6234c20148617",
     "persistent_workflow_browser.mjs": "78f7619e54d743fe3844726244d8cda8a2b63b7e5ca93a7161b8e4a04e44f32c",
     "snapshot_recovery_browser.mjs": "3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441"
   },
@@ -16,7 +16,7 @@
     {
       "cleanup": {
         "container_absent": true,
-        "container_name": "ac-m3-executor-b69d3ffdc4ef4286ac0c8c798020aba8",
+        "container_name": "ac-m3-executor-c11f2ed0b46145a9a3a183c31d76edd8",
         "error": false,
         "error_stage": null,
         "reason": "owner_pipe_closed",
@@ -29,7 +29,7 @@
     {
       "cleanup": {
         "container_absent": true,
-        "container_name": "ac-m3-executor-240705daece24695864fcce950d1a7f0",
+        "container_name": "ac-m3-executor-ff52fa110f774e289a7f79630d8551bb",
         "error": false,
         "error_stage": null,
         "reason": "owner_pipe_closed",
@@ -42,7 +42,7 @@
     {
       "cleanup": {
         "container_absent": true,
-        "container_name": "ac-m3-executor-67b7a33f0483420397bccda193177de0",
+        "container_name": "ac-m3-executor-4109c510e8654e5bacb90d769cb1e074",
         "error": false,
         "error_stage": null,
         "reason": "owner_pipe_closed",
@@ -55,11 +55,11 @@
     {
       "cleanup": {
         "container_absent": true,
-        "container_name": "ac-m3-executor-dbda5dafad54403caf35707718761e39",
+        "container_name": "ac-m3-executor-f168086dcd5848f29020a9b44b9fdad9",
         "error": false,
         "error_stage": null,
         "reason": "owner_pipe_closed",
-        "removed": false,
+        "removed": true,
         "version": 1
       },
       "passed": true,
@@ -68,7 +68,7 @@
     {
       "cleanup": {
         "container_absent": true,
-        "container_name": "ac-m3-executor-a40aadceea7d47c9b35cd089ad086bc3",
+        "container_name": "ac-m3-executor-7b5e5c74fc754847bab9f5217594a116",
         "error": false,
         "error_stage": null,
         "reason": "owner_pipe_closed",
