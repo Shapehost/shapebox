@@ -189,6 +189,11 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	if err != nil || grant.Payload.OperationID != third.Repair.OperationID {
 		t.Fatal("third repair grant", err)
 	}
+	// Repair intentionally permits overlapping issued authority. The protected
+	// helper serializes sessions; CP admission is not an old-grant drain.
+	if !initialGrant.Payload.ExpiresAt.After(time.Now().UTC()) || !initialExecution.Preparation.ExpiresAt.After(time.Now().UTC()) {
+		t.Fatal("fixture did not exercise still-valid earlier disposal authority")
+	}
 	dr.Preparation = dp
 	dr.ExecutionSHA256 = de.SHA256()
 	if priorWins {

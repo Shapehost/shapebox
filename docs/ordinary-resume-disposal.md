@@ -216,3 +216,30 @@ of assuming the Mac and database clocks agree below a millisecond. The isolated
 earlier-terminal case also passed before that fixture correction. Node repair
 and helper transport subsets passed in the composed tree (7.029 and 0.840
 seconds); selected node-agent/vmctl CLI checks passed (0.269 and 0.179 seconds).
+
+### Overlapping issued authority
+
+Disposal repair has no control-plane grant-drain delay. The 35-second delay in
+ordinary recovery applies to the original resume authority, not to disposal
+repairs. Repair admission prevents fresh authorization of older generations; it
+does not revoke a previously signed preparation or execution grant.
+
+The protected helper serializes all disposal generations for the original owner.
+A retained preparation holds exclusive lifecycle/workspace locks, so a newer
+repair preparation is busy until that session completes, closes or expires.
+Execution requires its exact still-live session and unchanged protected prior
+progress before it publishes a new execution intent. A closed session or newer
+durable generation cannot be replaced by a late older execution. If an earlier
+authorized execution completes first, its exact receipt takes precedence. This
+is the intended overlap contract, not an assumption that every older grant has
+expired. The PostgreSQL repair regression explicitly checks that the initial
+disposal grant and preparation are still valid when a later repair is authorized.
+
+Focused overlap evidence: actual PostgreSQL earlier-terminal precedence passed
+in 37.703 seconds while asserting the initial disposal grant and preparation
+were still valid. An isolated Linux filesystem/process test passed in 1.03
+seconds: a newer preparation is busy while the old session lives; after a durable
+old-intent interruption, explicit repair succeeds; the old execution refuses both
+before and after repair completion. Fixture setup required inert-device creation
+and an executable on the same tmpfs as its hard-linked source fixture. Earlier
+container setup failures are retained as setup failures, not product acceptance.
