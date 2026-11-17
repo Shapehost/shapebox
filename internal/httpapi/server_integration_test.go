@@ -47,6 +47,9 @@ func httpDatabase(t *testing.T) (*sql.DB, context.Context) {
 	if _, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
+	// stdlib.OpenDB copies ConnConfig shallowly, so admin shares RuntimeParams with
+	// cfg; the tagged pool gets its own copy so no admin connection carries the tag.
+	cfg = cfg.Copy()
 	cfg.RuntimeParams["search_path"] = schema
 	// Tags this pool's backends so cleanup can find connections that outlive db.Close.
 	cfg.RuntimeParams["application_name"] = schema
@@ -127,6 +130,7 @@ func TestHTTPTestSchemaDropTerminatesStragglingPoolTransactions(t *testing.T) {
 			admin.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
 		}
 	}()
+	cfg = cfg.Copy()
 	cfg.RuntimeParams["search_path"] = schema
 	cfg.RuntimeParams["application_name"] = schema
 	db := stdlib.OpenDB(*cfg)
