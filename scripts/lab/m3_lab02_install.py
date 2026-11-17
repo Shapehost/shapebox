@@ -15,7 +15,13 @@ Subcommands, in order:
                  node issuer, execution key, configuration and unit (not started)
   cp-start       bootstrap token (applies migrations), then enable --now and health
   node-prepare   service account 61002 and protected node/service-install inputs
-                 bound to an issued ticket's reserved node ID and a desktop candidate
+                 bound to an issued ticket's reserved node ID and the pinned candidate
+
+Every input is pinned here (signed release v0.0.0-lab+m3.f0544afa, candidate
+candidate-bXdzgpYY, guest agent, Firecracker and kernel); a different input needs
+a reviewed change to this file. Before each host change the tool appends an
+intent line to STATE/journal.jsonl, so an interrupted or refused run leaves an
+exact list of what it may have created for the step-4 teardown.
 """
 import argparse
 import base64
@@ -55,11 +61,14 @@ CA_DIR = Path('/var/lib/agents-cloud-m3-ca')
 STATE = Path('/var/lib/agents-cloud-m3')
 FWD_HOME = Path('/var/lib/agents-cloud-m3-forward')
 SSHD_FRAGMENT = Path('/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf')
+RUN_SSHD = Path('/run/sshd')
+ROOT_UID = 0
 INPUT = Path('/etc/agents-cloud-input')
 INPUT_BIN = Path('/opt/agents-cloud-input')
 DATA = Path('/var/lib/agents-cloud')
 RUNTIME = DATA / 'm3-desktop-runtime'
 DESKTOP_IMAGES = DATA / 'desktop-images'
+CANDIDATE = DESKTOP_IMAGES / 'candidate-bXdzgpYY'
 FIRECRACKER_DIR = Path('/opt/agents-cloud-lab/release-v1.16.0-x86_64')
 FIRECRACKER_PINS = {
     'firecracker-v1.16.0-x86_64': '9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61',
@@ -68,6 +77,30 @@ FIRECRACKER_PINS = {
 KERNEL = DATA / 'artifacts' / 'vmlinux-6.1.155'
 KERNEL_SHA = 'e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2'
 GUEST_AGENT_SHA = '57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686'
+# Signed lab release (archive b9dee4ec…, manifest 6ddb1992…), verified and
+# extracted on lab02 in step 2. File pins are the signed manifest's values.
+RELEASE_VERSION = 'v0.0.0-lab+m3.f0544afa'
+RELEASE_ARCHIVE_SHA = 'b9dee4ecb6a591c93ccdb1401a0e6ae7c9f252e2284ce1b23d600c9eb656821d'
+RELEASE_DIR = Path('/opt/agents-cloud-lab/release-m3-f0544afa-20261117/extracted')
+RELEASE_PINS = {
+    'bin/control-plane': '186efc53ebe7c140005cffb303e5535d1c6071d0532331b69809304d8e58feb6',
+    'bin/vmctl': '47ea4c99bc67740045583b36212be0552556f185c6e28a94b84c54ae11571b79',
+    'bin/node-agent': '5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318',
+    'share/systemd/agents-cloud-control-plane.service': '6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696',
+    'share/sysusers.d/agents-cloud-control-plane.conf': '648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d',
+}
+# Desktop candidate built in step 2 (unqualified).
+CANDIDATE_PINS = {
+    'root.ext4': '36496d08b92a010fbdd35a9424a28e90e9f116efc1748e594572baf8602a433a',
+    'data.ext4': '543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828',
+    'build-manifest.json': '98702a88b3c1cbf6a1b2d0fb10727ebb722a32e78595c383ff97c4352e976002',
+    'SHA256SUMS': 'fbaf97b6f2ca1979cf10831e4ee7749f10dab127be42f9b89f396e5693a0d933',
+}
+# Node services are started by service-apply but not enabled at boot; the M1
+# restart checks use explicit restarts (coordinator decision for PR #378).
+ENABLE_SERVICE = False
+# Peer addresses used to compare other users' effective sshd settings.
+SSHD_CHECK_ADDRESSES = ('127.0.0.1', '192.168.122.1')
 SMOKE_UID = 61001
 HELPER_CGROUP = '/sys/fs/cgroup/system.slice/agents-cloud-helper.service'
 HELPER_SOCKET = '/run/agents-cloud-helper/helper.sock'
@@ -80,7 +113,7 @@ MEMORY_POLICY = {'version': 1,
                  'node': {'memory_max_bytes': 256 << 20, 'swap_max_bytes': 0, 'transfer_slots': 1},
                  'host': {'system_reserve_bytes': 2 << 30, 'helper_reserve_bytes': 256 << 20,
                           'node_reserve_bytes': 256 << 20, 'runtime_budget_bytes': 6 << 30}}
-TLS_DAYS = 90
+TLS_DAYS = 90  # accepted for the lab server CA and leaf (coordinator decision)
 SHA = re.compile(r'^[0-9a-f]{64}$')
 NODE_ID = re.compile(r'^[0-9a-f]{32}$')
 CP_PATHS = (ETC, CP_BIN.parent, CP_UNIT, CA_DIR)
@@ -95,6 +128,34 @@ class Refused(Exception):
     pass
 
 
+_journal = {'command': None}
+
+
+def ensure_state():
+    """Root-only receipt/journal directory, created once and journalled as its own first line."""
+    if exists(STATE):
+        info = os.lstat(STATE)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700, 'state directory protections differ')
+        return
+    os.mkdir(STATE, 0o700)
+    os.chmod(STATE, 0o700)
+    journal('directory', STATE)
+
+
+def journal(kind, target, **detail):
+    """Append one intent line before a host change (no secret values)."""
+    if _journal['command'] is None:
+        return
+    ensure_state()
+    entry = dict(detail, time=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), command=_journal['command'], kind=kind, target=str(target))
+    fd = os.open(STATE / 'journal.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, (json.dumps(entry, sort_keys=True) + '\n').encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def require(condition, message):
     if not condition:
         raise Refused(message)
@@ -105,13 +166,17 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def run(*args, input=None, user=None, check=True, timeout=60):
+def run(*args, input=None, user=None, check=True, timeout=60, sensitive=False):
     command = list(map(str, args))
     if user:
         command = ['runuser', '-u', user, '--'] + command
     result = subprocess.run(command, input=input, capture_output=True, timeout=timeout, text=isinstance(input, str) or input is None)
     if check and result.returncode != 0:
-        raise Refused('%s failed with %d' % (command[0] if not user else command[4], result.returncode))
+        name = command[0] if not user else command[4]
+        detail = ''
+        if not sensitive and isinstance(result.stderr, str) and result.stderr.strip():
+            detail = ': ' + result.stderr.strip().splitlines()[-1][:200]
+        raise Refused('%s failed with %d%s' % (name, result.returncode, detail))
     return result
 
 
@@ -156,6 +221,7 @@ def check_host():
 
 def write(path, data, mode, uid=0, gid=0):
     """Create one new file; refuse an existing path."""
+    journal('file', path)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     fd = os.open(path, flags, mode)
     try:
@@ -168,6 +234,7 @@ def write(path, data, mode, uid=0, gid=0):
 
 
 def mkdir(path, mode, uid=0, gid=0):
+    journal('directory', path)
     os.mkdir(path, mode)
     os.chown(path, uid, gid)
     os.chmod(path, mode)
@@ -180,8 +247,8 @@ def copy_pinned(source, target, sha, mode):
 
 
 def receipt(name, value):
-    if not exists(STATE):
-        mkdir(STATE, 0o700)
+    ensure_state()
+    value = dict(value, journal=str(STATE / 'journal.jsonl'))
     path = STATE / (name + '.json')
     write(path, json.dumps(value, indent=2, sort_keys=True) + '\n', 0o400)
     out = dict(value, receipt=str(path), receipt_sha256=digest(path))
@@ -189,9 +256,16 @@ def receipt(name, value):
     return out
 
 
-def sshd_effective(user):
-    out = run('sshd', '-T', '-C', 'user=%s,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22' % user).stdout
+def sshd_effective(user, addr='127.0.0.1'):
+    out = run('sshd', '-T', '-C', 'user=%s,host=localhost,addr=%s,laddr=127.0.0.1,lport=22' % (user, addr)).stdout
     return sorted(line for line in out.splitlines() if line.strip())
+
+
+def sshd_others():
+    """Effective sshd settings of every other account, from loopback and the libvirt gateway."""
+    names = sorted({entry.pw_name for entry in pwd.getpwall()} - {FWD_USER})
+    require('root' in names, 'root account missing')
+    return {'%s@%s' % (name, addr): sshd_effective(name, addr) for name in names for addr in SSHD_CHECK_ADDRESSES}
 
 
 # ---- route account -------------------------------------------------------
@@ -238,15 +312,17 @@ def check_forward_effective(lines):
 def route_account(args):
     check_host()
     require(account(FWD_USER) is None and not any(exists(p) for p in ROUTE_PATHS), 'forwarding account or files already exist')
-    require(Path('/etc/ssh/sshd_config.d').is_dir(), 'sshd include directory missing')
+    require(SSHD_FRAGMENT.parent.is_dir(), 'sshd include directory missing')
     line = authorized_key_line(Path(args.public_key_file).read_text())
     run_dir_created = False
-    if not exists('/run/sshd'):
-        # sshd -t/-T need the privilege-separation directory that ssh.service creates on start.
-        mkdir('/run/sshd', 0o755)
+    if not exists(RUN_SSHD):
+        # sshd -t/-T need the privilege-separation directory that ssh.service creates on
+        # start. It is left in place (tmpfs, adopted by ssh.service's RuntimeDirectory).
+        mkdir(RUN_SSHD, 0o755)
         run_dir_created = True
     run('sshd', '-t')
-    before = sshd_effective('root')
+    before = sshd_others()
+    journal('account', FWD_USER, group=FWD_USER)
     run('useradd', '--system', '--user-group', '--home-dir', FWD_HOME, '--no-create-home', '--shell', '/usr/sbin/nologin', FWD_USER)
     user = account(FWD_USER)
     require(user is not None and user.pw_uid < 1000, 'forwarding account not created as a system account')
@@ -257,13 +333,17 @@ def route_account(args):
     write(SSHD_FRAGMENT, sshd_fragment(), 0o644)
     try:
         run('sshd', '-t')
-        require(sshd_effective('root') == before, 'fragment changed effective configuration for other users')
+        after = sshd_others()
+        changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
+        require(not changed, 'fragment changed effective configuration for other users: ' + ','.join(changed[:5]))
         check_forward_effective(sshd_effective(FWD_USER))
-    except Exception:
+    except BaseException:
         os.unlink(SSHD_FRAGMENT)  # owned by this invocation; the account and keys stay for review
+        journal('removed', SSHD_FRAGMENT)
         raise
     active = run('systemctl', 'is-active', 'ssh.service', check=False).stdout.strip()
     if active == 'active':
+        journal('reload', 'ssh.service')
         run('systemctl', 'reload', 'ssh.service')
     host_key = Path('/etc/ssh/ssh_host_ed25519_key.pub').read_text().split()
     return receipt('route-account', {
@@ -271,7 +351,7 @@ def route_account(args):
         'authorized_key_sha256': hashlib.sha256(line.encode()).hexdigest(),
         'fragment': str(SSHD_FRAGMENT), 'fragment_sha256': digest(SSHD_FRAGMENT),
         'run_sshd_created': run_dir_created, 'ssh_service_was': active, 'reloaded': active == 'active',
-        'other_user_effective_unchanged': True, 'host_ed25519_public_key': ' '.join(host_key[:2]),
+        'other_user_effective_unchanged': True, 'other_user_checks': len(before), 'host_ed25519_public_key': ' '.join(host_key[:2]),
         'sshd_version': run('dpkg-query', '-W', '-f', '${Version}', 'openssh-server').stdout})
 
 
@@ -298,6 +378,8 @@ def control_plane_config():
 def server_tls():
     """Distinct server CA (root-only, off the CP account) and a 127.0.0.1 leaf."""
     mkdir(CA_DIR, 0o700)
+    for name in ('ca-key.pem', 'ca.pem', 'server-key.pem', 'server.csr', 'server.pem'):
+        journal('file', CA_DIR / name, creator='openssl')
     old = os.umask(0o077)
     try:
         run('openssl', 'req', '-x509', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
@@ -322,13 +404,10 @@ def cp_prepare(args):
     check_host()
     require(not any(exists(p) for p in CP_PATHS) and account(CP_USER) is None, 'control-plane paths or account already exist')
     require(port_free(PORT), 'CP port already in use')
-    release = Path(args.release_dir)
-    pins = {'bin/control-plane': args.control_plane_sha256, 'bin/vmctl': args.vmctl_sha256,
-            'share/systemd/agents-cloud-control-plane.service': args.unit_sha256,
-            'share/sysusers.d/agents-cloud-control-plane.conf': args.sysusers_sha256}
-    for name, sha in pins.items():
-        require(SHA.match(sha) and digest(release / name) == sha, 'release file differs: ' + name)
+    release, pins = RELEASE_DIR, RELEASE_PINS
+    check_release()
     # Account: the shipped sysusers file (61003 is taken by the lab object store, so sysusers allocates).
+    journal('account', CP_USER, group=CP_USER)
     run('systemd-sysusers', release / 'share/sysusers.d/agents-cloud-control-plane.conf')
     cp = account(CP_USER)
     require(cp is not None and cp.pw_dir == '/nonexistent' and cp.pw_shell == '/usr/sbin/nologin', 'CP account differs')
@@ -343,19 +422,24 @@ def cp_prepare(args):
     role, database, password = 'ac_m3_' + secrets.token_hex(6), 'ac_m3_' + secrets.token_hex(6), secrets.token_urlsafe(32)
     existing = run('psql', '-XAtc', 'select rolname from pg_roles union all select datname from pg_database', user='postgres').stdout.split()
     require(role not in existing and database not in existing, 'random database identity collided')
+    journal('postgres-role', role)
+    journal('postgres-database', database)
     sql = ('\\set ON_ERROR_STOP on\n'
            'CREATE ROLE "%s" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD \'%s\';\n'
            'CREATE DATABASE "%s" OWNER "%s" TEMPLATE template0 ENCODING \'UTF8\';\n'
            'REVOKE ALL ON DATABASE "%s" FROM PUBLIC;\n') % (role, scram_verifier(password), database, role, database)
-    run('psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', input=sql, user='postgres')
+    run('psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', input=sql, user='postgres', sensitive=True)
     write(PRIV / 'database-url', 'postgres://%s:%s@127.0.0.1:5432/%s?sslmode=disable\n' % (role, password, database), 0o600, cp.pw_uid, cp.pw_gid)
     del password
     server_tls()
     write(PRIV / 'server.pem', (CA_DIR / 'server.pem').read_bytes(), 0o600, cp.pw_uid, cp.pw_gid)
     write(PRIV / 'server-key.pem', (CA_DIR / 'server-key.pem').read_bytes(), 0o600, cp.pw_uid, cp.pw_gid)
+    journal('removed', CA_DIR / 'server-key.pem')
     os.unlink(CA_DIR / 'server-key.pem')  # the CP copy is the only leaf key
     write(ETC / 'server-ca.pem', (CA_DIR / 'ca.pem').read_bytes(), 0o644)
+    journal('directory', PRIV / 'node-ca', creator='vmctl node-ca-init')
     run(CP_BIN / 'vmctl', 'node-ca-init', '--directory', PRIV / 'node-ca', user=CP_USER)
+    journal('file', PRIV / 'execution.key', creator='vmctl execution-key-init')
     execution = json.loads(run(CP_BIN / 'vmctl', 'execution-key-init', '--key-file', PRIV / 'execution.key', user=CP_USER).stdout)
     require(re.fullmatch(r'[A-Za-z0-9_-]{43}', execution['public_key']) and SHA.match(execution['key_id']), 'execution key output differs')
     write(ETC / 'node-ca.pem', (PRIV / 'node-ca' / 'ca.pem').read_bytes(), 0o644)
@@ -367,7 +451,8 @@ def cp_prepare(args):
         'account': {'name': CP_USER, 'uid': cp.pw_uid, 'gid': cp.pw_gid},
         'binaries': {str(CP_BIN / 'control-plane'): pins['bin/control-plane'], str(CP_BIN / 'vmctl'): pins['bin/vmctl']},
         'config': str(CP_CONFIG), 'config_sha256': digest(CP_CONFIG), 'unit': str(CP_UNIT), 'unit_sha256': digest(CP_UNIT),
-        'database': {'fresh_role_and_database': True, 'auth': 'scram-sha-256 loopback', 'plaintext_sent_to_server': False},
+        'release': {'version': RELEASE_VERSION, 'archive_sha256': RELEASE_ARCHIVE_SHA, 'dir': str(RELEASE_DIR)},
+        'database': {'role': role, 'name': database, 'fresh_role_and_database': True, 'auth': 'scram-sha-256 loopback', 'plaintext_sent_to_server': False},
         'server_ca_sha256': digest(ETC / 'server-ca.pem'), 'server_cert_sha256': digest(PRIV / 'server.pem'),
         'server_ca_private_key': str(CA_DIR / 'ca-key.pem'), 'tls_days': TLS_DAYS,
         'node_ca_sha256': digest(ETC / 'node-ca.pem'), 'execution_public_key': execution['public_key'],
@@ -394,8 +479,11 @@ def cp_start(args):
     require(not exists(PRIV / 'bootstrap.token'), 'bootstrap token already issued; use the documented renewal instead')
     require(run('systemctl', 'is-active', 'agents-cloud-control-plane.service', check=False).stdout.strip() != 'active', 'CP already running')
     require(port_free(PORT), 'CP port already in use')
+    journal('file', PRIV / 'bootstrap.token', creator='vmctl bootstrap', note='also applies migrations to the fresh database')
     run(CP_BIN / 'vmctl', 'bootstrap', '--config', CP_CONFIG, '--token-file', PRIV / 'bootstrap.token', '--ttl', args.ttl, user=CP_USER)
     run('systemctl', 'daemon-reload')
+    journal('enable', 'agents-cloud-control-plane.service', link='/etc/systemd/system/multi-user.target.wants/agents-cloud-control-plane.service')
+    journal('start', 'agents-cloud-control-plane.service')
     run('systemctl', 'enable', '--now', 'agents-cloud-control-plane.service')
     require(health(), 'CP health did not pass within 60 seconds')
     show = run('systemctl', 'show', 'agents-cloud-control-plane.service', '--property=MainPID,ActiveState,UnitFileState,User,NRestarts').stdout
@@ -408,6 +496,17 @@ def cp_start(args):
 
 # ---- node inputs ---------------------------------------------------------
 
+def move_ticket(source, target):
+    """Copy the uploaded ticket into the protected inputs, verify it, then remove the
+    upload so that only one copy exists before service-apply. Never read into output."""
+    secret = Path(source).read_bytes()
+    write(target, secret, 0o600)
+    require(Path(target).read_bytes() == secret, 'ticket copy differs')
+    del secret
+    journal('removed', source)
+    os.unlink(source)
+
+
 def node_config(reserved):
     return {'server_url': ORIGIN, 'server_ca_file': str(INPUT / 'server-ca.pem'), 'node_ca_file': str(INPUT / 'node-ca.pem'),
             'ticket_file': str(INPUT / 'ticket'), 'state_directory': str(DATA / 'service-agent'),
@@ -416,36 +515,52 @@ def node_config(reserved):
             'file_reconciliation': True, 'terminal_relay': True, 'desktop_relay': True, 'file_stream_relay': True}
 
 
-def installer_config(node_agent_sha, enable):
-    return {'enable_service': enable, 'data_dir': str(DATA),
+def installer_config(node_agent_sha):
+    return {'enable_service': ENABLE_SERVICE, 'data_dir': str(DATA),
             'artifacts': [{'kind': 'node-agent', 'path': str(INPUT_BIN / 'node-agent'), 'sha256': node_agent_sha}],
             'min_memory_bytes': 1 << 30, 'min_disk_bytes': 4 << 30, 'node_config_file': str(INPUT / 'node.json')}
 
 
-def services_config(node_agent_sha, enable):
-    return {'installer': installer_config(node_agent_sha, enable), 'helper_preflight_file': str(INPUT / 'preflight.json'),
+def services_config(node_agent_sha):
+    return {'installer': installer_config(node_agent_sha), 'helper_preflight_file': str(INPUT / 'preflight.json'),
             'smoke_profile_file': str(INPUT / 'smoke-profile.json'),
             'runtime': {'trust_file': str(INPUT / 'runtime-trust.json'), 'capacity': CAPACITY,
                         'qualification_reserve': QUALIFICATION_RESERVE},
             'resource_policy': MEMORY_POLICY, 'managed_ipv4_forwarding': True}
 
 
-def candidate_pins(candidate):
-    candidate = Path(candidate)
+def check_release():
+    require(RELEASE_DIR.is_dir() and not RELEASE_DIR.is_symlink(), 'release directory missing')
+    for name, sha in RELEASE_PINS.items():
+        path = RELEASE_DIR / name
+        require(path.is_file() and not path.is_symlink() and digest(path) == sha, 'release file differs: ' + name)
+
+
+def candidate_pins(candidate=None):
+    """Verify the pinned candidate: exact image/manifest pins and every SHA256SUMS row."""
+    candidate = Path(candidate or CANDIDATE)
     require(candidate.parent == DESKTOP_IMAGES and candidate.name.startswith('candidate-') and not candidate.is_symlink(), 'invalid candidate path')
     info = candidate.stat()
-    require(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700, 'candidate protections differ')
+    require(info.st_uid == ROOT_UID and stat.S_IMODE(info.st_mode) == 0o700, 'candidate protections differ')
+    for name in ('build-manifest.json', 'SHA256SUMS'):
+        require(digest(candidate / name) == CANDIDATE_PINS[name], 'candidate file differs: ' + name)
     manifest = json.loads((candidate / 'build-manifest.json').read_text())
     require(manifest.get('qualified') is False and manifest.get('template') == 'linux-desktop' and manifest.get('root_bytes') == 4 << 30
             and manifest.get('data_bytes') == 1 << 30, 'desktop manifest differs')
     rows = {}
     for line in (candidate / 'SHA256SUMS').read_text().splitlines():
         sha, name = line.split(maxsplit=1)
-        rows[name.lstrip('*')] = sha
+        name = name.lstrip('*')
+        relative = Path(name)
+        require(SHA.match(sha) and not relative.is_absolute() and '..' not in relative.parts and name not in rows, 'unsafe candidate checksum row')
+        rows[name] = sha
     require(rows.get('guest-agent') == GUEST_AGENT_SHA, 'candidate guest agent differs from the pinned agent')
     for name in ('root.ext4', 'data.ext4'):
-        require(SHA.match(rows.get(name, '')) and digest(candidate / name) == rows[name], 'candidate image differs: ' + name)
-    return rows['root.ext4'], rows['data.ext4'], digest(candidate / 'build-manifest.json')
+        require(rows.get(name) == CANDIDATE_PINS[name], 'candidate image pin differs: ' + name)
+    for name, sha in rows.items():
+        path = candidate / name
+        require(path.is_file() and not path.is_symlink() and digest(path) == sha, 'candidate input changed: ' + name)
+    return rows['root.ext4'], rows['data.ext4'], CANDIDATE_PINS['build-manifest.json']
 
 
 def smoke_profile(candidate, root_sha, data_sha):
@@ -479,14 +594,15 @@ def node_prepare(args):
     require(disk_budget_ok(), 'data filesystem lacks fleet plus qualification disk budget')
     ticket = Path(args.ticket_file)
     info = ticket.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size > 0, 'ticket file must be a root 0600 regular file')
-    root_sha, data_sha, manifest_sha = candidate_pins(args.candidate)
-    release = Path(args.release_dir)
-    require(SHA.match(args.node_agent_sha256) and digest(release / 'bin/node-agent') == args.node_agent_sha256, 'release node-agent differs')
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == ROOT_UID and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size > 0, 'ticket file must be a root 0600 regular file')
+    root_sha, data_sha, manifest_sha = candidate_pins()
+    check_release()
+    release, node_agent_sha = RELEASE_DIR, RELEASE_PINS['bin/node-agent']
     for name, sha in FIRECRACKER_PINS.items():
         require(digest(FIRECRACKER_DIR / name) == sha, 'Firecracker pin differs')
     require(digest(KERNEL) == KERNEL_SHA, 'kernel pin differs')
     public_key = execution_public_key()
+    journal('account', NODE_USER, uid=NODE_UID, group=NODE_USER, gid=NODE_UID)
     run('groupadd', '--system', '--gid', NODE_UID, NODE_USER)
     run('useradd', '--system', '--uid', NODE_UID, '--gid', NODE_UID, '--no-user-group', '--home-dir', '/nonexistent',
         '--no-create-home', '--shell', '/usr/sbin/nologin', NODE_USER)
@@ -494,7 +610,7 @@ def node_prepare(args):
     require(user is not None and (user.pw_uid, user.pw_gid, user.pw_dir, user.pw_shell) == (NODE_UID, NODE_UID, '/nonexistent', '/usr/sbin/nologin'), 'service account differs')
     require(not [g.gr_name for g in grp.getgrall() if NODE_USER in g.gr_mem], 'service account has supplementary groups')
     mkdir(INPUT_BIN, 0o755)
-    copy_pinned(release / 'bin/node-agent', INPUT_BIN / 'node-agent', args.node_agent_sha256, 0o755)
+    copy_pinned(release / 'bin/node-agent', INPUT_BIN / 'node-agent', node_agent_sha, 0o755)
     mkdir(RUNTIME, 0o700)
     mkdir(RUNTIME / 'workspace', 0o700)
     for name, sha in FIRECRACKER_PINS.items():
@@ -502,19 +618,19 @@ def node_prepare(args):
     mkdir(INPUT, 0o700)
     write(INPUT / 'server-ca.pem', (ETC / 'server-ca.pem').read_bytes(), 0o644)
     write(INPUT / 'node-ca.pem', (ETC / 'node-ca.pem').read_bytes(), 0o644)
-    write(INPUT / 'ticket', ticket.read_bytes(), 0o600)
+    move_ticket(ticket, INPUT / 'ticket')
     write(INPUT / 'node.json', json.dumps(node_config(args.reserved_node_id), indent=2) + '\n', 0o600)
-    write(INPUT / 'preflight.json', json.dumps(installer_config(args.node_agent_sha256, args.enable_service), indent=2) + '\n', 0o600)
+    write(INPUT / 'preflight.json', json.dumps(installer_config(node_agent_sha), indent=2) + '\n', 0o600)
     write(INPUT / 'runtime-trust.json', json.dumps({'node_id': args.reserved_node_id, 'public_key': public_key}) + '\n', 0o600)
-    write(INPUT / 'smoke-profile.json', json.dumps(smoke_profile(args.candidate, root_sha, data_sha), indent=2) + '\n', 0o600)
-    write(INPUT / 'services.json', json.dumps(services_config(args.node_agent_sha256, args.enable_service), indent=2) + '\n', 0o600)
+    write(INPUT / 'smoke-profile.json', json.dumps(smoke_profile(CANDIDATE, root_sha, data_sha), indent=2) + '\n', 0o600)
+    write(INPUT / 'services.json', json.dumps(services_config(node_agent_sha), indent=2) + '\n', 0o600)
     names = ('node.json', 'preflight.json', 'runtime-trust.json', 'smoke-profile.json', 'services.json', 'server-ca.pem', 'node-ca.pem')
     return receipt('node-prepare', {
         'account': {'name': NODE_USER, 'uid': NODE_UID, 'gid': NODE_UID}, 'reserved_node_id': args.reserved_node_id,
-        'candidate': str(args.candidate), 'candidate_manifest_sha256': manifest_sha, 'root_sha256': root_sha, 'data_sha256': data_sha,
-        'guest_agent_sha256': GUEST_AGENT_SHA, 'node_agent_sha256': args.node_agent_sha256, 'shape_sha256': SHAPE_SHA,
-        'inputs': {name: digest(INPUT / name) for name in names}, 'ticket_copied': True, 'ticket_digest_recorded': False,
-        'enable_service': args.enable_service, 'next': 'vmctl node service-plan --config %s --output %s' % (INPUT / 'services.json', INPUT / 'service-plan.json')})
+        'candidate': str(CANDIDATE), 'candidate_manifest_sha256': manifest_sha, 'root_sha256': root_sha, 'data_sha256': data_sha,
+        'guest_agent_sha256': GUEST_AGENT_SHA, 'node_agent_sha256': node_agent_sha, 'shape_sha256': SHAPE_SHA,
+        'inputs': {name: digest(INPUT / name) for name in names}, 'ticket_copied': True, 'ticket_source_removed': str(ticket),
+        'ticket_digest_recorded': False, 'enable_service': ENABLE_SERVICE, 'next': 'vmctl node service-plan --config %s --output %s' % (INPUT / 'services.json', INPUT / 'service-plan.json')})
 
 
 # ---- preflight -----------------------------------------------------------
@@ -529,6 +645,7 @@ def preflight(_args):
            'ssh': run('systemctl', 'is-active', 'ssh.socket', 'ssh.service', check=False).stdout.split(),
            'postgresql': run('systemctl', 'is-active', 'postgresql@16-main.service', check=False).stdout.strip(),
            'desktop_disk_budget_ok': disk_budget_ok(),
+           'state_present': exists(STATE),
            'mem_available_kib': int(next(l.split()[1] for l in Path('/proc/meminfo').read_text().splitlines() if l.startswith('MemAvailable:'))),
            'ip_forward': Path('/proc/sys/net/ipv4/ip_forward').read_text().strip()}
     print(json.dumps(out, sort_keys=True))
@@ -542,24 +659,27 @@ def main(argv=None):
     p = sub.add_parser('route-account')
     p.add_argument('--public-key-file', required=True)
     p.set_defaults(func=route_account)
-    p = sub.add_parser('cp-prepare')
-    for name in ('release-dir', 'control-plane-sha256', 'vmctl-sha256', 'unit-sha256', 'sysusers-sha256'):
-        p.add_argument('--' + name, required=True)
-    p.set_defaults(func=cp_prepare)
+    sub.add_parser('cp-prepare').set_defaults(func=cp_prepare)
     p = sub.add_parser('cp-start')
     p.add_argument('--ttl', default='15m', choices=('15m', '30m', '60m'))
     p.set_defaults(func=cp_start)
     p = sub.add_parser('node-prepare')
-    for name in ('reserved-node-id', 'ticket-file', 'candidate', 'release-dir', 'node-agent-sha256'):
+    for name in ('reserved-node-id', 'ticket-file'):
         p.add_argument('--' + name, required=True)
-    p.add_argument('--enable-service', action='store_true', help='enable both node units at boot (persistent installation)')
     p.set_defaults(func=node_prepare)
     args = parser.parse_args(argv)
+    _journal['command'] = None if args.command == 'preflight' else args.command
     try:
         args.func(args)
     except Refused as error:
         print(json.dumps({'refused': str(error), 'command': args.command}), file=sys.stderr)
         return 2
+    except Exception as error:  # uncertain partial state: no traceback, see the journal
+        print(json.dumps({'failed': type(error).__name__, 'detail': str(error)[:300], 'command': args.command,
+                          'journal': str(STATE / 'journal.jsonl')}), file=sys.stderr)
+        return 3
+    finally:
+        _journal['command'] = None
     return 0
 
 
