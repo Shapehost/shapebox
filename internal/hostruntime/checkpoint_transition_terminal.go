@@ -31,7 +31,7 @@ func (c TransitionTerminalCommand) Valid() bool {
 	if c.NoDelivery && c.RepairAuthorization == nil {
 		return false
 	}
-	if c.Version != 1 || !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.ResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) || !transitionOperationDistinct(c.OperationID, r, o) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(r.IssuedAt) || !checkpointPrelaunchBounded(c) {
+	if c.Version != 1 || !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.validResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) || !transitionOperationDistinct(c.OperationID, r, o) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(r.IssuedAt) || !checkpointPrelaunchBounded(c) {
 		return false
 	}
 	if a := c.RepairAuthorization; a != nil {
