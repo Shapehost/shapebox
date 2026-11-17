@@ -116,6 +116,15 @@ func KeyIDFor(publicKey string) string {
 	}
 	return keyID(public)
 }
+
+// KeyID returns the lowercase hex SHA-256 of the raw public key: the key_id that
+// every grant signed by this key carries.
+func (s *Signer) KeyID() string {
+	if s == nil || len(s.key) != ed25519.PrivateKeySize {
+		return ""
+	}
+	return keyID(s.key.Public().(ed25519.PublicKey))
+}
 func keyID(public ed25519.PublicKey) string {
 	sum := sha256.Sum256(public)
 	return hex.EncodeToString(sum[:])

@@ -73,9 +73,7 @@ func TestOperationSSEUnauthenticatedRequestsNeverHoldStreamSlots(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	f.handler.mu.Lock()
-	held := f.handler.eventStreams
-	f.handler.mu.Unlock()
+	held, _, _ := f.handler.eventPool.InUse()
 	if held != 0 {
 		t.Fatalf("%d stream slots held by unauthenticated requests", held)
 	}

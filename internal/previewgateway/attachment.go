@@ -22,6 +22,18 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, token, 
 		defer end()
 		g.store.ReleasePreviewAttachment(clean, token, host, a.Identity.AttachmentID)
 	}
+	// The project comes from the stored route, never from the request.
+	slot, scope, ok := g.slots.Acquire(a.UserID, a.Identity.Runtime.ProjectID)
+	if !ok {
+		release()
+		return nil, nil, busyError{scope}
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			slot()
+		}
+	}()
 	q := guestpreview.Open{Version: 1, Identity: a.Identity, ExpiresAt: a.ExpiresAt}
 	call, end = context.WithTimeout(ctx, 8*time.Second)
 	grant, e := g.store.AuthorizePreviewRequest(call, token, host, q.Request())
@@ -152,7 +164,9 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, token, 
 		if err == nil {
 			release()
 		} // Otherwise the bounded lease remains charged until expiry.
+		slot()
 	}
+	handedOff = true
 	return conn, finish, nil
 }
 

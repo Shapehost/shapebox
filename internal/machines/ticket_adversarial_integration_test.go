@@ -4,8 +4,10 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -15,7 +17,8 @@ import (
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 )
 
-// M7-03 adversarial ticket coverage. Existing per-feature tests prove single use,
+// M7-03 adversarial ticket coverage for terminal, desktop, file-transfer and
+// preview bootstrap tickets. Existing per-feature tests prove single use,
 // concurrent consumption and wrong-session refusal. These tests add the threats
 // that cross a boundary: a capability issued for project A replayed under a URL
 // scope of project B by a user who legitimately owns both, a capability of one
@@ -63,7 +66,17 @@ type ticketKind struct {
 	consume func(s *Store, ctx context.Context, p auth.Principal, project, machine, id, token string) error
 }
 
+// previewTicketHost models the preview gateway: a bootstrap ticket is
+// presented on the route host, a digest of (project, machine, key) like
+// previeworigin.RouteHost. A URL scope that mixes identifiers therefore maps to
+// a host no route owns, or to a foreign route's real host for its own ids.
+func previewTicketHost(project, machine, key string) string {
+	sum := sha256.Sum256([]byte(project + "\x00" + machine + "\x00" + key))
+	return hex.EncodeToString(sum[:16]) + ".preview.test"
+}
+
 func adversarialTicketKinds(nodeCert *x509.Certificate) []ticketKind {
+	previewKeys := map[string]string{}
 	return []ticketKind{
 		{
 			name: "terminal",
@@ -148,6 +161,36 @@ func adversarialTicketKinds(nodeCert *x509.Certificate) []ticketKind {
 			},
 			consume: func(s *Store, ctx context.Context, p auth.Principal, project, machine, id, token string) error {
 				_, _, e := s.ConsumeFileTransferTicket(ctx, p, project, machine, id, token)
+				return e
+			},
+		},
+		{
+			// Preview bootstrap tickets are redeemed on the separate preview
+			// origin without the dashboard cookie: the gateway presents only the
+			// token and the request host, so p is deliberately unused.
+			name: "preview",
+			issue: func(t *testing.T, s *Store, ctx context.Context, p auth.Principal, project, machine, key string) (string, string) {
+				t.Helper()
+				r, _, e := s.CreatePreview(ctx, p, project, machine, key, 8080, previewTicketHost(project, machine, key))
+				if e != nil {
+					t.Fatal(e)
+				}
+				id := r.ID
+				previewKeys[id] = key
+				if _, _, e = s.PreviewDiscovery(ctx, p, project, machine, id); e != nil {
+					t.Fatal(e)
+				}
+				if _, e = s.CompletePreviewDiscovery(ctx, nodeCert, previewResult(r.Discovery)); e != nil {
+					t.Fatal(e)
+				}
+				ticket, e := s.IssuePreviewTicket(ctx, p, project, machine, id)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return id, ticket.Token
+			},
+			consume: func(s *Store, ctx context.Context, _ auth.Principal, project, machine, id, token string) error {
+				_, e := s.ConsumePreviewTicket(ctx, token, previewTicketHost(project, machine, previewKeys[id]))
 				return e
 			},
 		},

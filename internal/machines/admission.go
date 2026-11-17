@@ -268,11 +268,30 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 	if e != nil {
 		return empty, false, e
 	}
-	result, _ := json.Marshal(m)
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operationID, string(result)); e != nil {
+	m, result, e := admissionResult(m)
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operationID, result); e != nil {
 		return empty, false, e
 	}
 	return m, false, tx.Commit()
+}
+
+// admissionResult encodes the durable idempotent response and returns the
+// value a replay decodes from it. A database scan yields time.Local while JSON
+// decoding yields UTC or a fixed offset, so returning the scanned row made a
+// first response differ from every replay of the same admission.
+func admissionResult(m Machine) (Machine, string, error) {
+	raw, e := json.Marshal(m)
+	if e != nil {
+		return Machine{}, "", e
+	}
+	var out Machine
+	if e = json.Unmarshal(raw, &out); e != nil {
+		return Machine{}, "", e
+	}
+	return out, string(raw), nil
 }
 func (s *Store) List(ctx context.Context, actor, project string) ([]Machine, error) {
 	tx, e := s.db.BeginTx(ctx, nil)

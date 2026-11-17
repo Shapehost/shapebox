@@ -1,0 +1,147 @@
+import contextlib
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import android_acceptance_observer as observer
+from android_persistent_acceptance import PROFILE, canonical
+from android_smoke import IMAGE_ID
+
+BOOT = '01234567-89ab-cdef-0123-456789abcdef'
+CONTAINER = 'c' * 64
+OP = 'a' * 32
+
+
+class FakeRuntime:
+    def __init__(self, outputs, stage='ready', agent_up=True, unconfirmed=False):
+        self.outputs, self.stage, self.agent_up, self.unconfirmed = outputs, stage, agent_up, unconfirmed
+        self.requests = []
+
+    def request(self, request):
+        self.requests.append(request)
+        if not self.agent_up:
+            raise RuntimeError('Vsock handshake rejected')
+        if request['op'] == 'ready':
+            return {'capabilities': ['android-readiness-v1', 'shutdown-v1'], 'android_boot_id': BOOT,
+                    'pty_agent_epoch': 'e' * 32, 'shutdown_boot_id': BOOT,
+                    'android_profile_sha256': hashlib.sha256(canonical(PROFILE)).hexdigest()}
+        if self.unconfirmed:
+            return {'error': 'android_observation_unconfirmed'}
+        ready = self.stage == 'ready'
+        value = {'version': 1, 'binding': request['android'], 'image_id': IMAGE_ID, 'stage': self.stage, 'ready': ready}
+        if ready:
+            value.update(width=720, height=1280)
+        return {'android': value}
+
+    def command(self, *argv, allow_failure=False, allow_timeout=False):
+        value = self.outputs.get(argv)
+        if value is None:
+            if not allow_failure:
+                raise RuntimeError('Guest command failed: ' + repr(argv))
+            return {'exit_code': 1, 'timed_out': False, 'stdout': '', 'stderr': ''}
+        return {'exit_code': 0, 'timed_out': False, 'stdout': value, 'stderr': ''}
+
+
+INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{{.Id}}', 'agents-cloud-android')
+
+
+class ObserverTests(unittest.TestCase):
+    def test_parse_requires_exact_identities(self):
+        ok = observer.parse(['--workspace', '/var/lib/ws', 'readiness', '--machine', 'm1', '--owner-operation', OP, '--current-operation', OP])
+        self.assertEqual(ok.verb, 'readiness')
+        for argv in (['--workspace', 'rel', 'clock', '--machine', 'm', '--owner-operation', OP, '--current-operation', OP],
+                     ['--workspace', '/w', 'clock', '--machine', 'm', '--owner-operation', 'x', '--current-operation', OP],
+                     ['--workspace', '/w', 'leaks', '--machine', 'm', '--operation', OP],
+                     ['--workspace', '/w', 'leaks'],
+                     ['--workspace', '/w', 'reset', '--machine', 'm', '--owner-operation', OP, '--current-operation', OP]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                observer.parse(argv)
+
+    def test_readiness_reports_typed_stage_with_product_binding_validation(self):
+        rt = FakeRuntime({INSPECT: CONTAINER + '\n'}, stage='binder')
+        self.assertEqual(observer.readiness(rt), {'stage': 'binder', 'guest_boot_id': BOOT, 'container_id': CONTAINER})
+        self.assertEqual(rt.requests[1]['android']['container_id'], CONTAINER)
+        self.assertEqual(observer.readiness(FakeRuntime({INSPECT: CONTAINER}))['stage'], 'ready')
+
+    def test_readiness_unobservable_agent_or_container_is_agent_stage(self):
+        self.assertEqual(observer.readiness(FakeRuntime({}, agent_up=False))['stage'], 'agent')
+        self.assertEqual(observer.readiness(FakeRuntime({}))['stage'], 'agent')
+        self.assertEqual(observer.readiness(FakeRuntime({INSPECT: CONTAINER}, unconfirmed=True))['stage'], 'agent')
+
+    def test_readiness_refuses_inconsistent_observation(self):
+        rt = FakeRuntime({INSPECT: CONTAINER})
+        rt.stage = 'booting'
+        with self.assertRaises(RuntimeError):
+            observer.readiness(rt)
+
+    def test_exposure_collects_raw_evidence_without_judging(self):
+        ports = {'5555/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '5555'}]}
+        outputs = {('/usr/bin/ss', '-H', '-ltn'): 'LISTEN 0 1 127.0.0.1:5555 0.0.0.0:*\n',
+                   ('/usr/bin/docker', 'inspect', '--format', '{{json .NetworkSettings.Ports}}', 'agents-cloud-android'): json.dumps(ports),
+                   ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', 'agents-cloud-android'): json.dumps(ports),
+                   ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.PublishAllPorts}}', 'agents-cloud-android'): 'false',
+                   ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.NetworkMode}}', 'agents-cloud-android'): '"bridge"',
+                   ('/usr/sbin/iptables', '-S', 'INPUT'): '-A INPUT -p tcp -m tcp --dport 5555 -j DROP\n',
+                   ('/usr/sbin/ip6tables', '-S', 'INPUT'): '-A INPUT -p tcp -m tcp --dport 5555 -j DROP\n',
+                   ('/usr/sbin/iptables', '-S', 'DOCKER-USER'): '-A DOCKER-USER -p tcp -m tcp --dport 5555 -j DROP\n',
+                   ('/usr/bin/ls', '/sys/class/net'): 'lo\ndocker0\n'}
+        with patch.object(observer, 'host_listeners', return_value='LISTEN 0 1 0.0.0.0:22 0.0.0.0:*'):
+            body = observer.exposure(FakeRuntime(outputs), {'prepared': {'network_mode': 'isolated_no_nic'}})
+        self.assertEqual(body['container_ports'], ports)
+        self.assertEqual(body['network_mode'], 'bridge')
+        self.assertIs(body['publish_all_ports'], False)
+        self.assertEqual(body['guest_interfaces'], ['docker0', 'lo'])
+        self.assertEqual(body['runtime_network_mode'], 'isolated_no_nic')
+
+    def test_identity_prints_digests_only(self):
+        outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
+                   ('/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true'): '',
+                   INSPECT: CONTAINER,
+                   ('/usr/bin/docker', 'exec', CONTAINER, '/system/bin/settings', 'get', 'secure', 'android_id'): 'abcdef\n'}
+        body = observer.identity(FakeRuntime(outputs))
+        self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(b'machine').hexdigest())
+        self.assertEqual(body['android_id_sha256'], hashlib.sha256(b'abcdef').hexdigest())
+        self.assertEqual(body['ssh_host_keys_sha256'], '')
+        self.assertEqual(body['adb_keys_sha256'], '')
+        self.assertNotIn('abcdef', json.dumps(body))
+
+    def test_clock_brackets_guest_read(self):
+        body = observer.clock(FakeRuntime({('/bin/busybox', 'date', '+%s'): '1800000000\n'}))
+        self.assertEqual(body['guest_unix_s'], 1800000000)
+        self.assertLessEqual(body['host_before_unix_ms'], body['host_after_unix_ms'])
+
+    def test_leaks_finds_owned_leftovers_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            proc, cg, ns, ws = root / 'proc', root / 'cg', root / 'ns', root / 'ws'
+            for p in (proc / '10', proc / '11', proc / 'self', cg / OP, ns, ws / 'fleet' / 'owner' / 'persistent-disks' / OP):
+                p.mkdir(parents=True)
+            (proc / '10' / 'cmdline').write_bytes(b'firecracker\0--id\0' + OP.encode())
+            (proc / '11' / 'cmdline').write_bytes(b'unrelated\0')
+            (ns / ('ac-persistent-' + OP)).touch()
+            found = observer.leaks(str(ws), [OP, 'b' * 32], proc=proc, cgroups=cg, netns=ns,
+                                   listeners='LISTEN 0 1 [::]:5037 [::]:*\nLISTEN 0 1 0.0.0.0:22 0.0.0.0:*')
+        self.assertEqual(len(found['live_processes']), 1)
+        self.assertEqual(len(found['work_paths']), 1)
+        self.assertEqual(len(found['cgroups']), 1)
+        self.assertEqual(len(found['namespaces']), 1)
+        self.assertEqual(found['host_adb_listeners'], ['[::]:5037'])
+        with tempfile.TemporaryDirectory() as empty:
+            clean = observer.leaks(empty, [OP], proc=Path(empty), cgroups=Path(empty), netns=Path(empty), listeners='')
+        self.assertFalse(any(clean.values()))
+
+    def test_main_envelope_for_leaks(self):
+        with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \
+                patch.object(observer, 'leaks', return_value={'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []}):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                observer.main(['--workspace', ws, 'leaks', '--operation', OP])
+        self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'leaks', 'operations': [OP], 'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []})
+
+
+if __name__ == '__main__':
+    unittest.main()

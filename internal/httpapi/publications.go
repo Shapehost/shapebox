@@ -125,6 +125,25 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		}
 		return true
 	}
+	if catalog && len(p) == 4 && p[3] == "collection-reassign" && r.Method == http.MethodPost {
+		// Platform administrators only (checked in the store, with write
+		// membership): move a tombstone's collection off a revoked or lost node.
+		var in struct {
+			Key         string `json:"key"`
+			ToNodeID    string `json:"to_node_id"`
+			Disposition string `json:"disposition"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.ReassignPublicationCollection(r.Context(), actor, p[0], p[2], in.Key, in.ToNodeID, in.Disposition, h.publicationBackend)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 202, map[string]any{"assignment": v, "replayed": replay})
+		}
+		return true
+	}
 	if catalog && len(p) == 4 && p[3] == "restore" && r.Method == http.MethodPost {
 		var in struct {
 			Key string `json:"key"`
@@ -301,11 +320,15 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
 		}
 	case "/v1/nodes/publications/collection-next":
-		var in struct{}
+		// Backend is the destination identity the node is configured with. It
+		// contains no endpoint or secret. Older nodes send an empty body.
+		var in struct {
+			Backend *machines.PublicationBackend `json:"backend,omitempty"`
+		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
-		v, e := h.machines.NextPublicationCollection(r.Context(), leaf, h.publicationBackend)
+		v, e := h.machines.NextPublicationCollectionFor(r.Context(), leaf, h.publicationBackend, in.Backend)
 		if e != nil {
 			machineError(w, e)
 		} else {

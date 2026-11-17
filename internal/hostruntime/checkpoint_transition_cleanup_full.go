@@ -22,7 +22,7 @@ type TransitionCleanupEdge struct {
 
 func (e TransitionCleanupEdge) Valid() bool {
 	r, o := e.Resume, e.Ownership
-	if !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.ResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) {
+	if !r.Valid() || !o.ValidFor(r.Manifest) || o.Resume != r.validResumeIdentity() || o.Transition != r.Proof || checkpoint.OwnershipSHA256(o.PriorOwnership) != checkpoint.OwnershipSHA256(r.PriorOwnership) {
 		return false
 	}
 	if o.Phase != "transition_exited" && o.Phase != "transition_quarantined" && o.Phase != "transition_ambiguous_quarantined" && o.Phase != "transition_retired" {

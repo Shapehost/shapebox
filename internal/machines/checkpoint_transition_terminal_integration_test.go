@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -37,6 +38,80 @@ func terminalTransitionFixture(t *testing.T, previousLegacyDisposal ...bool) (*S
 	}
 	return s, db, ctx, cert, admitted
 }
+
+// shortExpiry returns a test-issued expiry with the microsecond precision of
+// server-issued instants, which come from PostgreSQL clock_timestamp(). A
+// nanosecond instant would be signed into a grant but persisted truncated, so
+// exact recorded-authority checks would reject it regardless of timing.
+func shortExpiry(window time.Duration) time.Time {
+	return time.Now().UTC().Truncate(time.Microsecond).Add(window)
+}
+
+// shortLaunch is real transition launch authority whose validity window
+// closes shortly after issuance, for expiry-boundary tests.
+type shortLaunch struct {
+	s         *Store
+	db        *sql.DB
+	ctx       context.Context
+	cert      *x509.Certificate
+	r         TransitionOperation
+	execution hostruntime.TransitionResumeExecution
+	grant     executiongrant.Grant
+	authority hostruntime.TransitionExecutionAuthorization
+}
+
+// withShortLaunch issues short launch authority on a fresh transition
+// fixture, optionally checks that a live probe is refused while the window is
+// still open, and then runs body with that authority.
+//
+// Only wall-clock progress decides whether an attempt counts: authorization
+// refused after its window closed, or a live probe that returned after the
+// window closed, proves nothing about the live boundary. Such an attempt is
+// abandoned and repeated on a fresh fixture with a longer window, so loaded
+// hosts exercise the same assertions instead of failing spuriously. A live
+// probe that was accepted while the window was provably still open fails.
+func withShortLaunch(t *testing.T, live func(shortLaunch) error, liveAccepted string, body func(shortLaunch)) {
+	t.Helper()
+	for window := 150 * time.Millisecond; window <= 10*time.Second; window *= 4 {
+		s, db, ctx, cert, r := terminalTransitionFixture(t)
+		c := r.Command
+		q, _, err := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.ExpiresAt = shortExpiry(window)
+		raw, _ := json.Marshal(q)
+		if _, err = db.ExecContext(ctx, `UPDATE checkpoint_transition_attempts SET preparation_request=$2 WHERE operation_id=$1`, c.OperationID, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		ev := c.CheckpointTransition.Evidence
+		prep := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+		execution := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
+		grant, err := s.authorizeTransitionResume(ctx, cert, execution)
+		if err != nil {
+			if errors.Is(err, ErrConflict) && !time.Now().Before(q.ExpiresAt) {
+				t.Logf("%v window closed before authorization; retrying with a longer window", window)
+				continue
+			}
+			t.Fatal(err)
+		}
+		x := shortLaunch{s: s, db: db, ctx: ctx, cert: cert, r: r, execution: execution, grant: grant, authority: hostruntime.TransitionExecutionAuthorization{Version: 1, Execution: execution, Grant: grant}}
+		if live != nil {
+			err = live(x)
+			if !time.Now().Before(grant.Payload.ExpiresAt) {
+				t.Logf("%v window closed during the live probe; retrying with a longer window", window)
+				continue
+			}
+			if err == nil {
+				t.Fatal(liveAccepted)
+			}
+		}
+		body(x)
+		return
+	}
+	t.Fatal("host too slow to issue and probe short launch authority within 10s")
+}
+
 func TestTransitionTerminalIssuedReceiptRetainsAllHolds(t *testing.T) {
 	s, db, ctx, cert, admitted := terminalTransitionFixture(t)
 	expected := transitionExpectedOwner(admitted)
@@ -121,99 +196,69 @@ func TestTransitionTerminalRefusesLiveLaunchGrant(t *testing.T) {
 }
 
 func TestTransitionTerminalAcceptsAuthenticLateLaunchBeforeTerminalReceipt(t *testing.T) {
-	s, db, ctx, cert, r := terminalTransitionFixture(t)
-	c := r.Command
-	q, _, err := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A short valid preparation interval keeps this expiry-boundary test bounded.
-	q.ExpiresAt = time.Now().UTC().Add(150 * time.Millisecond)
-	raw, _ := json.Marshal(q)
-	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_transition_attempts SET preparation_request=$2 WHERE operation_id=$1`, c.OperationID, string(raw)); err != nil {
-		t.Fatal(err)
-	}
-	ev := c.CheckpointTransition.Evidence
-	prep := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
-	execution := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
-	grant, err := s.authorizeTransitionResume(ctx, cert, execution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	status := runtimeReport(c, "running", true).Status
-	status.StartedAt = grant.Payload.IssuedAt.Add(time.Microsecond)
-	status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
-	shape := c.Template.EffectiveRuntimeProfile()
-	status.RuntimeProfile = &shape
-	status.RuntimeProfileSHA256 = shape.SHA256()
-	status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
-	status.Evidence.GuestBootID = status.GuestBootID
-	result := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: execution.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: status.StartedAt.Add(time.Microsecond)}
-	time.Sleep(time.Until(grant.Payload.ExpiresAt) + time.Millisecond)
-	terminal, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "terminal", "never_launched", transitionExpectedOwner(r))
-	if err != nil {
-		t.Fatal("terminal after grant expiry", err)
-	}
-	complete, _, err := s.completeTransitionResume(ctx, cert, result)
-	if err != nil || complete.Result == nil {
-		t.Fatal("late valid launch stranded", err)
-	}
-	if _, _, err = s.prepareTransitionTerminal(ctx, cert, terminal.Command.OperationID, terminal.Command.SHA256()); err == nil {
-		t.Fatal("stale claimed-owner terminal still authorized")
-	}
-	dead, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "dead", "dead_exit", transitionExpectedOwner(complete))
-	if err != nil || !dead.Command.Valid() {
-		t.Fatal("actual running terminal unavailable", err)
-	}
+	withShortLaunch(t, nil, "", func(x shortLaunch) {
+		s, ctx, cert, r, c, execution, grant := x.s, x.ctx, x.cert, x.r, x.r.Command, x.execution, x.grant
+		ev := c.CheckpointTransition.Evidence
+		status := runtimeReport(c, "running", true).Status
+		status.StartedAt = grant.Payload.IssuedAt.Add(time.Microsecond)
+		status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
+		shape := c.Template.EffectiveRuntimeProfile()
+		status.RuntimeProfile = &shape
+		status.RuntimeProfileSHA256 = shape.SHA256()
+		status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
+		status.Evidence.GuestBootID = status.GuestBootID
+		result := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: execution.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: status.StartedAt.Add(time.Microsecond)}
+		time.Sleep(time.Until(grant.Payload.ExpiresAt) + time.Millisecond)
+		terminal, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "terminal", "never_launched", transitionExpectedOwner(r))
+		if err != nil {
+			t.Fatal("terminal after grant expiry", err)
+		}
+		complete, _, err := s.completeTransitionResume(ctx, cert, result)
+		if err != nil || complete.Result == nil {
+			t.Fatal("late valid launch stranded", err)
+		}
+		if _, _, err = s.prepareTransitionTerminal(ctx, cert, terminal.Command.OperationID, terminal.Command.SHA256()); err == nil {
+			t.Fatal("stale claimed-owner terminal still authorized")
+		}
+		dead, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "dead", "dead_exit", transitionExpectedOwner(complete))
+		if err != nil || !dead.Command.Valid() {
+			t.Fatal("actual running terminal unavailable", err)
+		}
+	})
 }
 
 func TestTransitionTerminalBindsUnacknowledgedActualLaunch(t *testing.T) {
-	s, db, ctx, cert, r := terminalTransitionFixture(t)
-	c := r.Command
-	q, _, err := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A short valid preparation interval keeps this expiry-boundary test bounded.
-	q.ExpiresAt = time.Now().UTC().Add(150 * time.Millisecond)
-	raw, _ := json.Marshal(q)
-	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_transition_attempts SET preparation_request=$2 WHERE operation_id=$1`, c.OperationID, string(raw)); err != nil {
-		t.Fatal(err)
-	}
-	ev := c.CheckpointTransition.Evidence
-	prep := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
-	execution := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
-	grant, err := s.authorizeTransitionResume(ctx, cert, execution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	status := runtimeReport(c, "running", true).Status
-	status.StartedAt = grant.Payload.IssuedAt.Add(time.Microsecond)
-	status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
-	shape := c.Template.EffectiveRuntimeProfile()
-	status.RuntimeProfile = &shape
-	status.RuntimeProfileSHA256 = shape.SHA256()
-	status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
-	status.Evidence.GuestBootID = status.GuestBootID
-	result := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: execution.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: status.StartedAt.Add(time.Microsecond)}
-	time.Sleep(time.Until(grant.Payload.ExpiresAt) + time.Millisecond)
-	identity := &hostruntime.TransitionLaunchedIdentity{Runtime: result.Runtime, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64)}
-	op, replay, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), identity)
-	if err != nil || replay || op.Command.Unacknowledged == nil {
-		t.Fatal("actual launch identity request", err)
-	}
-	_, replay, err = s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), identity)
-	if err != nil || !replay {
-		t.Fatal("exact identity replay", err)
-	}
-	changed := *identity
-	changed.LaunchedSHA256 = strings.Repeat("c", 64)
-	if _, _, err = s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), &changed); err == nil {
-		t.Fatal("idempotency changed actual launch journal")
-	}
-	if _, _, err = s.prepareTransitionTerminal(ctx, cert, op.Command.OperationID, op.Command.SHA256()); err != nil {
-		t.Fatal("unacknowledged terminal unavailable", err)
-	}
+	withShortLaunch(t, nil, "", func(x shortLaunch) {
+		s, ctx, cert, r, c, execution, grant := x.s, x.ctx, x.cert, x.r, x.r.Command, x.execution, x.grant
+		ev := c.CheckpointTransition.Evidence
+		status := runtimeReport(c, "running", true).Status
+		status.StartedAt = grant.Payload.IssuedAt.Add(time.Microsecond)
+		status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
+		shape := c.Template.EffectiveRuntimeProfile()
+		status.RuntimeProfile = &shape
+		status.RuntimeProfileSHA256 = shape.SHA256()
+		status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
+		status.Evidence.GuestBootID = status.GuestBootID
+		result := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: execution.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: status.StartedAt.Add(time.Microsecond)}
+		time.Sleep(time.Until(grant.Payload.ExpiresAt) + time.Millisecond)
+		identity := &hostruntime.TransitionLaunchedIdentity{Runtime: result.Runtime, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64)}
+		op, replay, err := s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), identity)
+		if err != nil || replay || op.Command.Unacknowledged == nil {
+			t.Fatal("actual launch identity request", err)
+		}
+		_, replay, err = s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), identity)
+		if err != nil || !replay {
+			t.Fatal("exact identity replay", err)
+		}
+		changed := *identity
+		changed.LaunchedSHA256 = strings.Repeat("c", 64)
+		if _, _, err = s.requestTransitionTerminal(ctx, "admin", execProject, c.MachineID, "unacknowledged", "dead_exit", transitionExpectedOwner(r), &changed); err == nil {
+			t.Fatal("idempotency changed actual launch journal")
+		}
+		if _, _, err = s.prepareTransitionTerminal(ctx, cert, op.Command.OperationID, op.Command.SHA256()); err != nil {
+			t.Fatal("unacknowledged terminal unavailable", err)
+		}
+	})
 }
 
 func TestTransitionTerminalRefusesUnissuedActualLaunchIdentity(t *testing.T) {

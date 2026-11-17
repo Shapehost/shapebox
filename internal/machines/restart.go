@@ -180,8 +180,11 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if e != nil {
 		return empty, false, e
 	}
-	result, _ := json.Marshal(m)
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operation, string(result)); e != nil {
+	m, result, e := admissionResult(m)
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operation, result); e != nil {
 		return empty, false, e
 	}
 	return m, false, tx.Commit()

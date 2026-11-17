@@ -22,6 +22,8 @@ type OperationEventBatch struct {
 	Events   []OperationNotification
 	Revision int64
 	Terminal bool
+	// UserID is the authenticated principal, for per-user stream shares.
+	UserID string
 }
 
 // OperationEvents reads only the operation revision domain. Runtime-observation
@@ -33,9 +35,11 @@ func (s *Service) OperationEvents(ctx context.Context, token, project, operation
 	if project == "" || len(project) > 128 || operation == "" || len(operation) > 128 || after < -1 {
 		return batch, ErrNotFound
 	}
-	if _, e := s.Authenticate(ctx, token); e != nil {
+	principal, e := s.Authenticate(ctx, token)
+	if e != nil {
 		return batch, e
 	}
+	batch.UserID = principal.User.ID
 	hash, _ := tokenHash("session", token)
 	rows, e := s.db.QueryContext(ctx, `WITH authorized AS (
  SELECT o.id,o.revision,o.status FROM operations o

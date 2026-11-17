@@ -74,6 +74,26 @@ schema does not make concurrent installations safe.
    retirement is the only step-1 item left, and it is pending. Its absence
    evidence must be observed fresh on lab02, so it should run before step 2
    reinstalls the fixed service identity and paths.
+   **Status at 19:26 UTC:** phase 2b passed, and the execution review approved
+   phase 3. The phase 3 window at 19:24 UTC
+   [stopped before the archive](../reports/failed-d03-witness-retirement-phase3-2026-11-17.md).
+   The operator driver's own transfer check failed. The evidence was not at
+   fault: every pinned tool succeeded and the hashes match. The witness is
+   **not** archived, and its service is unchanged. A new review must accept the
+   driver fix and approve restaging. Then a fresh phase 3 window can run. Step 1
+   stays **open**, and lab02 is **not** released for step 2 (M3).
+   **Status at 20:15 UTC: step 1 DONE.** Execution review 2 approved the
+   driver fix and restaging. The
+   [phase 3 retry](../reports/failed-d03-witness-retirement-phase3-retry-2026-11-17.md)
+   archived the witness: `window` exited 0, the receipt says `phase: archived`
+   (`62eeabff…`), and the read-only post-check passed. The service is stopped,
+   the state has moved into the archive, the credential is preserved and no
+   identity was generated. Lab02 stayed on boot `d7a1d856…` with nothing
+   installed. It is **released** for step 2 (M3). The original d03 run stays
+   failed and earns no acceptance. The endpoint unit is still enabled for boot,
+   and disabling it is a
+   [pending reviewed action](failed-d03-witness-retirement.md#pending-action-disable-the-endpoint-unit-not-executed).
+   It does not block M3, which does not use the endpoint.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the

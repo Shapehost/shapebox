@@ -21,7 +21,8 @@ func TestOrdinaryResumeCleanupEarlierTerminalSupersedesRepair(t *testing.T) {
 	testOrdinarySourceCleanup(t, "earlier")
 }
 func testOrdinarySourceCleanup(t *testing.T, mode string) {
-	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	s, db, _, cert, start, _ := execStoreFixture(t)
+	ctx := ordinaryDrainContext(t)
 	prior := warmCleanupCycle(t, s, ctx, cert, start, "predecessor")
 	var priorRaw []byte
 	if err := db.QueryRowContext(ctx, `SELECT resume_receipt FROM machine_checkpoints WHERE resume_operation_id=$1`, prior.OperationID).Scan(&priorRaw); err != nil {
