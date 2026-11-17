@@ -373,3 +373,25 @@ Validation on 2026-11-17:
 Resume admission/launch delivery, integration into ordinary runtime observation
 and successor suspension, and real installed KVM transition acceptance remain
 open. None of these recovery endpoints grants launch authority.
+
+### Collection full-receipt bound correction (PR #277 review)
+
+A valid 12-retirement collection lineage produces a 49,147-byte command and a
+66,961-byte receipt. The original 64 KiB result hash helper and completion JSON
+decoder disagreed with the result validator, which could strand a successfully
+collected workload. Collection commands still have their original 64 KiB bound;
+full results now explicitly use the existing 256 KiB cleanup envelope for both
+validation and hashing, with the existing hash domain unchanged. Completion uses
+the bounded transition decoder. Existing helper/host metadata and node journal
+limits remain 512 KiB; command-or-result journal storage and the full completion
+acknowledgement fit those limits.
+
+The large fixture passes all six node delivery cases, including journal reopen
+following lost helper and completion replies (1.732s), and actual Linux Unix
+execution plus lookup (0.36s). An authenticated HTTP regression sends the large
+receipt through the real handler into PostgreSQL operation lookup (2.843s); its
+operation is deliberately absent, so this proves decoding and authority lookup,
+not successful collection. Separately, existing actual PostgreSQL collection
+issuance/completion/replay and successor allocation tests pass (6.438s). Small and
+large receipt hashes match the unchanged domain calculation; mutated ownership
+is rejected. These checks do not claim installed KVM acceptance.

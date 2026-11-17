@@ -310,7 +310,7 @@ func (h *Handler) nodeCheckpointTransitionCollectRequest(w http.ResponseWriter, 
 		}
 	case "/v1/nodes/checkpoints/transition-collect-complete":
 		var in hostruntime.TransitionCollectResult
-		if !decodeFile(w, r, &in) {
+		if !decodeTransition(w, r, &in) {
 			return true
 		}
 		v, replay, e := h.machines.CompleteCheckpointTransitionCollect(r.Context(), leaf, in)

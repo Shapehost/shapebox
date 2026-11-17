@@ -731,3 +731,11 @@ cleanup accounting, node/helper transport, complete host launch/crash recovery,
 and composed Linux acceptance remain open. No transition dispatch, same-RAM
 runtime acceptance, remote cleanup, or broader M0–M7 completion is claimed.
 [Source evidence and remaining gates](checkpoint-transition-execution.md).
+
+PR #277 review correction: full transition collection receipts now validate and
+hash under the existing 256 KiB cleanup envelope while commands retain 64 KiB.
+A 12-retirement receipt exceeding 64 KiB passes real authenticated HTTP decoding,
+Linux Unix helper execution/lookup, and durable node lost-reply/reopen tests.
+PostgreSQL collection accounting/replay still passes. Exact evidence boundaries
+and timings are recorded in [transition execution](checkpoint-transition-execution.md).
+Installed launch and KVM acceptance remain open.

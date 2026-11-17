@@ -111,6 +111,11 @@ func CleanupResult(c hostruntime.TransitionCleanupCommand, at time.Time) hostrun
 func CollectResult(c hostruntime.TransitionCollectCommand, at time.Time) hostruntime.TransitionCollectResult {
 	_, r := Collect()
 	r.Command = c
+	r.Collection.Manifest = c.Resume.Command.Manifest
+	r.Collection.Ownership = c.ExpectedOwnership
+	r.Collection.Ownership.Phase = "transition_retired"
+	r.Collection.Ownership.Revision++
+	r.Collection.Ownership.PriorDisposals = c.PriorDisposals
 	r.Collection.CollectedAt = at
 	r.CompletedAt = at
 	return r
@@ -139,4 +144,69 @@ func LargeCleanup() hostruntime.TransitionCleanupCommand {
 		panic("invalid large cleanup fixture")
 	}
 	return c
+}
+
+// LargeCollect has a valid 64 KiB command and a full receipt larger than 64 KiB.
+func LargeCollect() hostruntime.TransitionCollectCommand {
+	n := 12
+	q, _ := Collect()
+	c := &q.Resume.Command
+	p := &c.PriorOwnership
+	for i := 1; i < n; i++ {
+		r := p.RetiredAttempts[0]
+		r.Resume.OperationID = fmt.Sprintf("%032x", 1000+i)
+		r.Resume.AssignmentID = fmt.Sprintf("%032x", 2000+i)
+		r.Resume.MachineGeneration = c.Manifest.Source.Generation + int64(i) + 1
+		r.Resume.PreviousRetirementSHA256 = p.RetiredAttempts[i-1].SHA256()
+		p.RetiredAttempts = append(p.RetiredAttempts, r)
+	}
+	p.Revision = 1 + 2*n
+	if !p.ValidFor(c.Manifest) {
+		panic("invalid large prior ownership")
+	}
+	c.Identity.MachineGeneration = c.Manifest.Source.Generation + int64(n) + 1
+	c.Identity.PreviousRetirementSHA256 = p.RetiredAttempts[n-1].SHA256()
+	c.Evidence.ExpectedOwnershipSHA256 = checkpoint.OwnershipSHA256(*p)
+	c.Proof.PriorOwnershipSHA256 = checkpoint.OwnershipSHA256(*p)
+	c.Proof.PriorRevision = p.Revision
+	c.Proof.MachineGeneration = c.Identity.MachineGeneration
+	c.Proof.EvidenceSHA256 = c.Evidence.SHA256()
+	if !c.Valid() {
+		panic("invalid large resume command")
+	}
+	q.Resume.Runtime.CommandSHA256 = c.SHA256()
+	q.Resume.Status.CommandSHA256 = c.SHA256()
+	if !q.Resume.ValidFor(*c) {
+		panic("invalid large resume result")
+	}
+	o := &q.ExpectedOwnership
+	o.PriorOwnership = *p
+	o.Transition = c.Proof
+	o.Resume = c.ResumeIdentity()
+	o.Revision = p.Revision + 3
+	*o.Runtime = q.Resume.Runtime
+	o.ResumeExit.Runtime = q.Resume.Runtime
+	if !o.ValidFor(c.Manifest) {
+		panic("invalid large owner")
+	}
+	q.Successor.Command.Source.StartCommandSHA256 = c.SHA256()
+	q.Successor.Command.Source.Generation = c.Identity.MachineGeneration
+	q.Successor.Manifest.Source = q.Successor.Command.ManifestSource()
+	q.Successor.SourceExit = *o.ResumeExit
+	if !q.Successor.ValidFor(q.Successor.Command) {
+		panic("invalid large successor")
+	}
+	first := q.PriorDisposals[0]
+	q.PriorDisposals = nil
+	for i, r := range p.RetiredAttempts {
+		d := first
+		d.OperationID = fmt.Sprintf("%032x", 3000+i)
+		d.RetirementSHA256 = r.SHA256()
+		q.PriorDisposals = append(q.PriorDisposals, d)
+	}
+
+	if !q.Valid() {
+		panic("invalid large collect fixture")
+	}
+	return q
 }

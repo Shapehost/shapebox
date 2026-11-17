@@ -211,7 +211,7 @@ func TestTransitionCleanupUnixTransport(t *testing.T) {
 }
 
 func TestTransitionCollectUnixTransport(t *testing.T) {
-	c, _ := transitiontest.Collect()
+	c := transitiontest.LargeCollect()
 	now := time.Now().UTC()
 	x := hostruntime.TransitionCollectExecution{Version: 1, Command: c, DeliveryID: strings.Repeat("c", 32), IssuedAt: now, ExpiresAt: now.Add(25 * time.Second)}
 	key, _ := executiongrant.GenerateKey()

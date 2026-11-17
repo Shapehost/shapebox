@@ -17,7 +17,12 @@ import (
 func TestTransitionCollectDeliveryRecovery(t *testing.T) {
 	for _, mode := range []string{"fresh", "wrong_scope", "wrong_selection", "lost_helper", "lost_completion", "historical_lookup"} {
 		t.Run(mode, func(t *testing.T) {
-			q, _ := transitiontest.Collect()
+			q := transitiontest.LargeCollect()
+			large := transitiontest.CollectResult(q, time.Now().UTC())
+			raw, _ := json.Marshal(large)
+			if len(raw) <= hostruntime.CheckpointPrelaunchMaxBytes || large.SHA256() == "" {
+				t.Fatal("missing large receipt coverage")
+			}
 			s := checkpointState{Version: 1, Phase: "transition-collect", CheckpointID: q.Resume.Command.Manifest.CheckpointID, SHA256: q.SHA256(), TransitionCollect: &transitionCollectState{Command: &q}}
 			if !s.valid() {
 				t.Fatal("invalid fixture")

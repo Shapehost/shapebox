@@ -5,12 +5,15 @@ package httpapi
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -134,5 +137,32 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 	var held bool
 	if e = f.db.QueryRowContext(f.ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_resume_attempts WHERE operation_id=$1 AND additional_disk_mib>0) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$1)`, c.Identity.OperationID).Scan(&held); e != nil || !held {
 		t.Fatal("terminal transport released debt", e)
+	}
+}
+
+// A real completion route must decode the full receipt before consulting its
+// durable authority ledger. This intentionally absent operation must reach the
+// store's not-found boundary, rather than fail JSON decoding at 64 KiB.
+func TestTransitionCollectLargeReceiptHTTPBoundary(t *testing.T) {
+	f, cert, _, _, _, _ := transitionHTTPFixture(t)
+	f.handler.secure = true
+	f.handler.enrollment = enrollment.NewStore(f.db, nil)
+	q := transitiontest.LargeCollect()
+	result := transitiontest.CollectResult(q, q.IssuedAt.Add(time.Second))
+	raw, _ := json.Marshal(result)
+	if len(raw) <= hostruntime.CheckpointPrelaunchMaxBytes || !result.ValidFor(q) || result.SHA256() == "" {
+		t.Fatal("invalid boundary fixture")
+	}
+	r := httptest.NewRequest("POST", f.server.URL+"/v1/nodes/checkpoints/transition-collect-complete", strings.NewReader(string(raw)))
+	r.Header.Set("Content-Type", "application/json")
+	r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	_, _, lookupErr := f.handler.machines.CompleteCheckpointTransitionCollect(f.ctx, cert, result)
+	if !errors.Is(lookupErr, sql.ErrNoRows) {
+		t.Fatalf("expected absent durable operation: %v", lookupErr)
+	}
+	if w.Code != 503 {
+		t.Fatalf("large receipt did not reach durable lookup: %d %s", w.Code, w.Body.String())
 	}
 }
