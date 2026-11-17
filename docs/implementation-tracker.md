@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 ordinary source-cleanup CP/node source: separately bound checkpoint, accepted-source and original-owner removal proofs drive exact remaining reservation release; already-collected allocations retain their historical receipts. Explicit signed repair, earlier-terminal precedence and compact bounded node journals are implemented and locally exercised. Protected backend composition, installed cleanup and final teardown remain open. [Contract and evidence boundaries](ordinary-resume-source-cleanup.md).
+
 2026-11-17 stopped-node source-cleanup selectors implemented: exact delivery/progress and explicit repair arguments preserve the original credential/state bindings and closed normal node. Fifteen adapter tests and an actual-systemd three-selector synthetic test pass; owned container removed. Product composition and installed cleanup remain separate gates. [Selector contract](runbooks/ordinary-recovery-delivery.md#ordinary-source-cleanup-selectors).
 
 2026-11-17 selected peer normal-stop/deletion delivery implemented: exact original assignment and CP admission IDs now reconcile a genuine retained normal stop through existing observation/completion APIs, then deliver typed deletion while normal admission stays closed. Protected same-boot/owner/UID checks, durable replay and focused native/Linux tests pass. No installed stop replay, deletion or reservation release occurred. [Scope and operator contract](runbooks/retained-peer-cleanup.md).

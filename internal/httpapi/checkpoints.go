@@ -23,6 +23,12 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recovery-repair" {
 		return h.checkpointOrdinaryRecoveryRepairRequest(w, r, actor, p[0], p[2])
 	}
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-cleanup" {
+		return h.checkpointOrdinaryCleanupRequest(w, r, actor, p[0], p[2])
+	}
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-cleanup-repair" {
+		return h.checkpointOrdinaryCleanupRepairRequest(w, r, actor, p[0], p[2])
+	}
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-disposal-repair" {
 		return h.checkpointOrdinaryDisposalRepairRequest(w, r, actor, p[0], p[2])
 	}
@@ -139,6 +145,8 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
 		return true
+	case "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-next", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-next", "/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-complete":
+		return true
 	case "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-complete":
 		return true
 	case "/v1/nodes/checkpoints/ordinary-resume-recovery-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-complete":
@@ -196,6 +204,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-") {
 		return h.nodeCheckpointOrdinaryRecoveryRepairRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-cleanup-") {
+		return h.nodeCheckpointOrdinaryCleanupRequest(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-disposal-") {
 		return h.nodeCheckpointOrdinaryDisposalRequest(w, r)
