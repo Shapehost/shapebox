@@ -1,10 +1,15 @@
 import json
+import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from failure_cp_summary import SECTIONS, capture, capture_failure
 
 SCHEMA = 'node_smoke_0123456789ab'
+# Go-only canonical PostgreSQL oracle: migrations/failure_cp_summary_integration_test.go
+# executes these exact statements, so the Go suite needs no Python interpreter.
+ORACLE = Path(__file__).parent / 'testdata/failure-cp-summary-statements.json'
 PEER = '43b5f4c693c8f8860e81e78c9da25d19'
 
 
@@ -87,6 +92,21 @@ class CaptureTests(unittest.TestCase):
         start = source.index('capture_failure(result, sql, schema, created)')
         self.assertLess(start, source.index("sql('DROP SCHEMA '"))
         self.assertLess(start, source.index('terminal_cleanup_failures = []'))
+
+    def test_canonical_postgres_oracle_matches_generated_sql(self):
+        statements = []
+        def record(statement):
+            statements.append(statement)
+            return self.sql(statement)
+        self.assertTrue(capture(record, SCHEMA)['complete'])
+        self.assertEqual(len(statements), len(SECTIONS))
+        oracle = {'schema': SCHEMA, 'sections': [
+            {'name': name, 'fields': list(fields), 'statement': statement}
+            for (name, (_, _, fields)), statement in zip(SECTIONS.items(), statements)]}
+        encoded = json.dumps(oracle, indent=1) + '\n'
+        if os.environ.get('FAILURE_CP_SUMMARY_WRITE_ORACLE') == '1':
+            ORACLE.write_text(encoded)
+        self.assertEqual(ORACLE.read_text(), encoded, 'regenerate with FAILURE_CP_SUMMARY_WRITE_ORACLE=1')
 
 
 if __name__ == '__main__':
