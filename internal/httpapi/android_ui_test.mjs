@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const source=(await readFile(new URL("./android_ui.js",import.meta.url),"utf8")).replace('import { FileStreamController } from "/file-stream-controller.js";','');
-const {AndroidUI}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {AndroidUI,androidLimitationLines,androidForkDisclosureText}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function fixture(result){const ui=Object.create(AndroidUI.prototype);Object.assign(ui,{dead:false,machine:'a'.repeat(32),pending:{key:'same-key',action:'install'},base:'/actions',status:{},api:async(path,method,body)=>{ui.calls.push({path,method,body});return path==='/actions'?{operation:{id:'b'.repeat(32)}}:result},calls:[]});return ui;}
 test('unknown result retains operation identity and never readmits',async()=>{const ui=fixture({status:'unknown'});await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'same-key');assert.match(ui.status.textContent,/unresolved/)});
 test('successful install binds exact result and reports digest',async()=>{const r={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'install',package:'com.example.app',installed_sha256:'c'.repeat(64)};const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify(r)).toString('base64')}});await ui.recover();assert.equal(ui.pending,null);assert.match(ui.status.textContent,/Installed APK SHA-256/)});
@@ -48,4 +48,31 @@ test('rotation invalidates viewer before submitting the exact old display epoch'
 });
 test('failed viewer invalidation prevents rotation admission',async()=>{
  const ui=fixture({});ui.pending=null;ui.binding={version:2};ui.display={epoch:'e'.repeat(32)};ui.onDisplayChange=async()=>{throw Error('not closed')};ui.submit=async()=>assert.fail('rotation admitted');await assert.rejects(ui.rotate('landscape'),/not closed/);
+});
+
+test('limitations render server statements as text and fail closed when absent',()=>{
+ const l={version:1,raw_adb:false,native_abis:['x86_64'],arm_translation:false,google_play_services:false,play_integrity:false,rendering:'software',display_width:720,display_height:1280,statements:['x86_64 native code only','<img src=x onerror=alert(1)>',7,'x'.repeat(513)]};
+ assert.deepEqual(androidLimitationLines(l),['x86_64 native code only','<img src=x onerror=alert(1)>']);
+ for(const bad of [undefined,null,{},{version:2,statements:['a'],raw_adb:false},{version:1,statements:['a'],raw_adb:true},{version:1,statements:[],raw_adb:false}])assert.match(androidLimitationLines(bad)[0],/unqualified/);
+});
+test('fork disclosure states copied identifiers and fails closed when absent',()=>{
+ const d={version:1,copied:['android_device_identifiers','app_credentials_and_tokens'],reset:['os_machine_id'],summary:'Copies app data, Android IDs and app credentials; only platform identity is reset.'};
+ assert.equal(androidForkDisclosureText(d),d.summary);
+ for(const bad of [undefined,{},{...d,version:2},{...d,summary:''},{...d,copied:undefined}])assert.match(androidForkDisclosureText(bad),/copies all app data, Android identifiers and app credentials/);
+});
+test('panel shows limitations and fork disclosure before any action',async()=>{
+ const nodes=[];const node=tag=>{const n={tag,children:[],attrs:{},textContent:'',append(...c){this.children.push(...c)},replaceChildren(){this.children=[]},setAttribute(k,v){this.attrs[k]=v}};nodes.push(n);return n;};
+ const saved=globalThis.document;globalThis.document={createElement:node};
+ const src=(await readFile(new URL("./android_ui.js",import.meta.url),"utf8")).replace('import { FileStreamController } from "/file-stream-controller.js";','class FileStreamController{constructor(){this.active=false}reset(){}}');
+ const mod=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
+ try{
+  const root=node('section');
+  const limitations={version:1,raw_adb:false,statements:['No Google Play services','Software rendering only']};
+  const forkDisclosure={version:1,copied:['app_credentials_and_tokens'],reset:['hostname'],summary:'Android IDs and app credentials are copied; only platform identity is reset.'};
+  new mod.AndroidUI({root,api:async()=>assert.fail('no request before connect'),project:'p',machine:'a'.repeat(32),limitations,forkDisclosure});
+  const list=root.children.find(n=>n.tag==='ul'&&n.attrs['aria-label']==='Android template limitations');
+  assert.deepEqual(list.children.map(n=>n.textContent),limitations.statements);
+  assert.ok(root.children.some(n=>n.tag==='p'&&n.textContent==='Snapshot and fork: '+forkDisclosure.summary));
+  assert.ok(nodes.every(n=>n.innerHTML===undefined));
+ }finally{globalThis.document=saved;}
 });

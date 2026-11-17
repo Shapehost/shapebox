@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/metrics"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
@@ -49,6 +50,9 @@ type Config struct {
 	NodeCAFile                string `json:"node_ca_file"`
 	TicketFile                string `json:"ticket_file"`
 	StateDirectory            string `json:"state_directory"`
+	// MetricsListen optionally enables a loopback-only, unauthenticated
+	// Prometheus listener for `run`. Non-loopback addresses are rejected.
+	MetricsListen string `json:"metrics_listen,omitempty"`
 }
 type state struct {
 	Qualification  *qualificationProgress `json:"qualification,omitempty"`
@@ -145,6 +149,11 @@ func (c Config) Validate() error {
 	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {
 		return errors.New("invalid helper socket path")
+	}
+	if c.MetricsListen != "" {
+		if err := metrics.ValidateListen(c.MetricsListen, false); err != nil {
+			return errors.New("metrics_listen must be a literal loopback host:port")
+		}
 	}
 	u, err := url.Parse(c.ServerURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {

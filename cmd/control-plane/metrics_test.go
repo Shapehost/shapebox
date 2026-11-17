@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/machines"
+)
+
+func TestRouteClassIsClosedAndIdentifierFree(t *testing.T) {
+	id := "0123456789abcdef0123456789abcdef"
+	cases := []struct {
+		method, path, upgrade, want string
+	}{
+		{"GET", "/healthz", "", "health"},
+		{"GET", "/", "", "static"},
+		{"GET", "/app.js", "", "static"},
+		{"GET", "/assets/x.css", "", "static"},
+		{"POST", "/v1/login", "", "auth"},
+		{"GET", "/v1/session", "", "auth"},
+		{"GET", "/v1/oidc/callback", "", "auth"},
+		{"POST", "/v1/account/password", "", "auth"},
+		{"POST", "/v1/nodes/heartbeat", "", "node"},
+		{"POST", "/v1/nodes/commands/next", "", "node"},
+		{"POST", "/v1/node-enrollments/redeem", "", "node"},
+		{"GET", "/v1/nodes", "", "admin"},
+		{"POST", "/v1/admin/nodes/" + id, "", "admin"},
+		{"POST", "/v1/node-capacities", "", "admin"},
+		{"POST", "/v1/machine-templates", "", "admin"},
+		{"GET", "/v1/projects", "", "project"},
+		{"GET", "/v1/projects/p/machines/" + id, "", "project"},
+		{"GET", "/v1/projects/p/operations/" + id + "/events", "", "events"},
+		{"GET", "/v1/projects/p/machines/" + id + "/terminal", "websocket", "websocket"},
+		{"GET", "/v1/nodes/terminal-relay", "WebSocket", "websocket"},
+		{"POST", "/unknown", "", "other"},
+		{"DELETE", "/v1/unknown", "", "other"},
+	}
+	allowed := map[string]bool{"other": true}
+	for _, c := range routeClasses {
+		allowed[c] = true
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(c.method, c.path, nil)
+		if c.upgrade != "" {
+			r.Header.Set("Upgrade", c.upgrade)
+		}
+		got := routeClass(r)
+		if got != c.want || !allowed[got] {
+			t.Fatalf("%s %s => %q want %q", c.method, c.path, got, c.want)
+		}
+	}
+}
+
+type fakeSource struct {
+	counts machines.ObservabilityCounts
+	err    error
+}
+
+func (f fakeSource) ObservabilitySnapshot(context.Context) (machines.ObservabilityCounts, error) {
+	return f.counts, f.err
+}
+
+func scrape(t *testing.T, m *controlPlaneMetrics) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.registry.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
+	m, err := newControlPlaneMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := scrape(t, m)
+	for _, loop := range backgroundLoops {
+		if !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="`+loop+`"} 0`) {
+			t.Fatalf("loop %s not pre-registered:\n%s", loop, out)
+		}
+	}
+	if !strings.Contains(out, `agents_cloud_build_info{component="control-plane",`) {
+		t.Fatal("build info missing")
+	}
+	m.refreshOnce(context.Background(), fakeSource{err: errors.New("dial postgres://user:SECRET@db failed")})
+	out = scrape(t, m)
+	if !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, "SECRET") {
+		t.Fatalf("failure not counted or leaked:\n%s", out)
+	}
+	if !strings.Contains(out, "agents_cloud_observability_snapshot_timestamp_seconds 0") {
+		t.Fatal("timestamp must stay zero before first success")
+	}
+	m.refreshOnce(context.Background(), fakeSource{counts: machines.ObservabilityCounts{
+		Operations:  []machines.OperationCount{{Type: "machine.create", Status: "pending", Count: 3}, {Type: "other", Status: "failed", Count: 1}},
+		Nodes:       []machines.NodeStateCount{{State: "Ready", Count: 2}, {State: "Validating", Count: 1}, {State: "Revoked", Count: 0}},
+		Allocatable: machines.Resources{VCPUs: 64, MemoryMiB: 262144, DiskMiB: 1048576}, Reserved: machines.Resources{VCPUs: 8, MemoryMiB: 6144, DiskMiB: 4096},
+		ReservedMachines: 4, MaintenanceNodes: 1, OutboxPending: 7, OutboxOldestPendingSeconds: 12.5,
+	}})
+	out = scrape(t, m)
+	for _, want := range []string{
+		`agents_cloud_operations{type="machine.create",status="pending"} 3`,
+		`agents_cloud_operations{type="other",status="failed"} 1`,
+		`agents_cloud_nodes{state="Ready"} 2`,
+		`agents_cloud_nodes{state="Revoked"} 0`,
+		`agents_cloud_capacity_allocatable{resource="memory_mib"} 262144`,
+		`agents_cloud_capacity_reserved{resource="vcpu"} 8`,
+		`agents_cloud_capacity_reserved_machines 4`,
+		`agents_cloud_nodes_maintenance 1`,
+		`agents_cloud_outbox_pending_events 7`,
+		`agents_cloud_outbox_oldest_pending_age_seconds 12.5`,
+		`agents_cloud_background_loop_duration_seconds_count{loop="metrics_snapshot"} 2`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "agents_cloud_observability_snapshot_timestamp_seconds 0\n") {
+		t.Fatal("timestamp not set after success")
+	}
+	// A later snapshot replaces, rather than accumulates, operation series.
+	m.apply(machines.ObservabilityCounts{Operations: []machines.OperationCount{{Type: "machine.stop", Status: "running", Count: 1}}}, time.Now())
+	out = scrape(t, m)
+	if strings.Contains(out, `type="machine.create"`) || !strings.Contains(out, `agents_cloud_operations{type="machine.stop",status="running"} 1`) {
+		t.Fatalf("stale operation series retained:\n%s", out)
+	}
+	var nilMetrics *controlPlaneMetrics
+	nilMetrics.observeLoop("idle_reconcile", time.Now(), true)
+}
+
+func TestControlPlaneHTTPMetricsNeverRecordPathsOrCookies(t *testing.T) {
+	m, err := newControlPlaneMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := m.http.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/session" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	secretID := "feedfacefeedfacefeedfacefeedface"
+	for _, p := range []string{"/v1/session", "/v1/projects/tenant-acme/machines/" + secretID, "/v1/nodes/heartbeat"} {
+		r := httptest.NewRequest(http.MethodGet, p, nil)
+		r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: "SESSION-TOKEN-VALUE"})
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	out := scrape(t, m)
+	for _, leaked := range []string{secretID, "tenant-acme", "SESSION-TOKEN-VALUE", "/v1/"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("leaked %q:\n%s", leaked, out)
+		}
+	}
+	for _, want := range []string{
+		`agents_cloud_http_requests_total{route_class="auth",status_class="4xx"} 1`,
+		`agents_cloud_http_requests_total{route_class="project",status_class="2xx"} 1`,
+		`agents_cloud_http_requests_total{route_class="node",status_class="2xx"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// The registry cap bounds the worst case even when every enum is exhausted.
+func TestControlPlaneSeriesWithinCap(t *testing.T) {
+	m, err := newControlPlaneMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []machines.OperationCount
+	for _, typ := range append(append([]string(nil), machines.OperationTypes...), "admin", "other") {
+		for _, st := range append(append([]string(nil), machines.OperationStatuses...), "other") {
+			ops = append(ops, machines.OperationCount{Type: typ, Status: st, Count: 1})
+		}
+	}
+	m.apply(machines.ObservabilityCounts{Operations: ops}, time.Now())
+	h := m.http.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for _, c := range []string{"/healthz", "/", "/v1/login", "/v1/nodes/x", "/v1/admin", "/v1/projects", "/v1/projects/a/operations/b/events", "/x"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, c, nil))
+	}
+	if m.registry.Refused() != 0 || m.registry.Series() > controlPlaneSeriesCap {
+		t.Fatalf("refused=%d series=%d", m.registry.Refused(), m.registry.Series())
+	}
+	var b bytes.Buffer
+	m.registry.WriteTo(&b)
+	if strings.Count(b.String(), "agents_cloud_operations{") != len(ops) {
+		t.Fatal("operation series truncated")
+	}
+}

@@ -97,13 +97,17 @@ type androidContainer struct {
 		StartedAt string
 	}
 	HostConfig struct {
-		NetworkMode  string
-		Privileged   bool
-		SecurityOpt  []string
-		PortBindings map[string][]struct {
-			HostIP   string `json:"HostIp"`
-			HostPort string
-		}
+		NetworkMode     string
+		Privileged      bool
+		PublishAllPorts bool
+		SecurityOpt     []string
+		Binds           []string
+		Tmpfs           map[string]string
+		VolumesFrom     []string
+		PortBindings    map[string][]androidruntime.PortBinding
+	}
+	NetworkSettings struct {
+		Ports map[string][]androidruntime.PortBinding
 	}
 	Mounts []struct {
 		Type, Source, Destination string
@@ -239,11 +243,15 @@ func androidStorage(c androidContainer, raw []byte, p AndroidProfile, verify fun
 	if !androidruntime.ValidSecurityOptions(c.HostConfig.Privileged, c.HostConfig.SecurityOpt) || verify == nil || verify(raw) != nil {
 		return errAndroid
 	}
-	if androidMountCoverage(raw, p) != nil || c.GraphDriver.Name != "overlay2" || len(c.Mounts) != 1 {
+	// The container's only writable mount is the data-disk bind; Docker binds,
+	// tmpfs, inherited volumes or anonymous volumes would add storage outside
+	// the snapshot-covered set (or outside persistence entirely).
+	if androidMountCoverage(raw, p) != nil || c.GraphDriver.Name != "overlay2" || len(c.Mounts) != 1 || len(c.HostConfig.Binds)+len(c.HostConfig.Tmpfs)+len(c.HostConfig.VolumesFrom) != 0 {
 		return errAndroid
 	}
 	m := c.Mounts[0]
-	if m.Type != "bind" || m.Source != "/data/android" || m.Destination != "/data" || !m.RW {
+	b := androidruntime.ContainerBind
+	if m.Type != "bind" || m.Source != b.Path || m.Destination != b.ContainerPath || !m.RW {
 		return errAndroid
 	}
 	for _, k := range []string{"UpperDir", "WorkDir", "MergedDir"} {
@@ -254,35 +262,18 @@ func androidStorage(c androidContainer, raw []byte, p AndroidProfile, verify fun
 	}
 	return nil
 }
+
+// androidLoopback refuses any ADB exposure beyond guest loopback: host
+// networking, publish-all, any configured or live Docker publication other than
+// 127.0.0.1:5555 for 5555/tcp, and any observed ADB listener (5555 or 5037) on
+// a wildcard, IPv6 or non-loopback address. ss observes listening sockets, not
+// merely Docker's requested publication.
 func androidLoopback(c androidContainer, raw []byte) bool {
-	if c.HostConfig.NetworkMode != "bridge" || len(c.HostConfig.PortBindings) != 1 {
+	if c.HostConfig.NetworkMode != "bridge" || c.HostConfig.PublishAllPorts || !androidruntime.ValidPortBindings(c.HostConfig.PortBindings) || !androidruntime.ValidRuntimePorts(c.NetworkSettings.Ports, true) {
 		return false
 	}
-	ports := c.HostConfig.PortBindings["5555/tcp"]
-	if len(ports) != 1 || ports[0].HostIP != "127.0.0.1" || ports[0].HostPort != "5555" {
-		return false
-	}
-	// ss observes listening sockets, not merely Docker's requested publication.
-	found, server := false, false
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			return false
-		}
-		addr := f[3]
-		if strings.HasSuffix(addr, ":5555") || strings.HasSuffix(addr, ":5037") {
-			if addr != "127.0.0.1:5555" && addr != "127.0.0.1:5037" {
-				return false
-			}
-			if addr == "127.0.0.1:5037" {
-				server = true
-			}
-			if addr == "127.0.0.1:5555" {
-				found = true
-			}
-		}
-	}
-	return found && server
+	device, server, ok := androidruntime.ADBListeners(raw)
+	return ok && device && server
 }
 func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q AndroidObserveRequest) (AndroidReadiness, error) {
 	r := AndroidReadiness{Version: 1, Binding: q, ImageID: p.ImageID, Stage: "container"}

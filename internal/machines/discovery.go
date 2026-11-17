@@ -81,7 +81,8 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 	}
 	for i := range out.Templates {
 		t := &out.Templates[i]
-		if t.Spec.RuntimeProfile != nil && *t.Spec.RuntimeProfile == hostruntime.AndroidRuntimeShape() {
+		if androidSpec(t.Spec) {
+			t.Android = androidTemplateInfo()
 			if e = tx.QueryRowContext(ctx, `SELECT manifest->>'kernel'=$2 FROM node_artifact_policies WHERE id=$1 AND revoked_at IS NULL`, t.Spec.ArtifactPolicyID, hostruntime.AndroidKernelSHA256).Scan(&t.AndroidActions); e != nil {
 				return out, e
 			}

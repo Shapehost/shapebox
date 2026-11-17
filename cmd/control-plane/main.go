@@ -27,6 +27,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	"github.com/ccycv/agents-cloud/internal/httpapi"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/metrics"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/internal/previewgateway"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
@@ -173,6 +174,13 @@ func run() error {
 	if *historicalRecovery {
 		handler = historicalRecoveryHandler(handler)
 	}
+	var observability *controlPlaneMetrics
+	if cfg.Metrics != nil {
+		if observability, err = newControlPlaneMetrics(); err != nil {
+			return errors.New("metrics initialization failed")
+		}
+		handler = observability.http.Wrap(handler)
+	}
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
 		server.TLSConfig.ClientCAs = nodeRoots
@@ -213,16 +221,40 @@ func run() error {
 		defer previewListener.Close()
 		defer previewServer.Close()
 	}
+	// The metrics listener is plain HTTP without authentication; configuration
+	// restricts it to loopback unless an operator explicitly opts out.
+	var metricsServer *http.Server
+	var metricsListener net.Listener
+	if observability != nil {
+		metricsListener, err = net.Listen("tcp", cfg.Metrics.Listen)
+		if err != nil {
+			return errors.New("metrics listener initialization failed")
+		}
+		defer metricsListener.Close()
+		metricsServer = metrics.NewServer(observability.registry)
+		defer metricsServer.Close()
+	}
 	defer server.Close()
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	stopMaintenance := startControlPlaneMaintenance(stopCtx, *historicalRecovery, func(ctx context.Context) { maintainExecPrivacy(ctx, machineStore) })
+	stopMaintenance := startControlPlaneMaintenance(stopCtx, *historicalRecovery, func(ctx context.Context) {
+		maintainExecPrivacy(ctx, machineStore, observability.observeLoop)
+	})
 	defer stopMaintenance()
-	done := make(chan error, 2)
+	if observability != nil {
+		// Read-only aggregate refresh also runs in historical recovery mode.
+		stopRefresh := startControlPlaneMaintenance(stopCtx, false, func(ctx context.Context) { observability.refresh(ctx, machineStore) })
+		defer stopRefresh()
+	}
+	done := make(chan error, 3)
 	serving := 1
 	if previewServer != nil {
 		serving++
 		go func() { done <- previewServer.ServeTLS(previewListener, "", "") }()
+	}
+	if metricsServer != nil {
+		serving++
+		go func() { done <- metricsServer.Serve(metricsListener) }()
 	}
 	go func() {
 		if cfg.DevLoopback {
@@ -250,6 +282,12 @@ func run() error {
 			serveErr = e
 		}
 	}
+	if metricsServer != nil {
+		if e := metricsServer.Shutdown(shutdown); e != nil {
+			metricsServer.Close()
+			serveErr = e
+		}
+	}
 	if e := server.Shutdown(shutdown); e != nil {
 		server.Close()
 		serveErr = e
@@ -267,25 +305,31 @@ func run() error {
 
 // Retrieval expiry is enforced by the store independently of this bounded
 // physical cleanup loop. Do not log database errors containing private values.
-func maintainExecPrivacy(ctx context.Context, store *machines.Store) {
+func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe func(loop string, start time.Time, failed bool)) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
+		start := time.Now()
 		batch, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, err := store.PurgeExecPrivate(batch, 256)
 		cancel()
+		observe("exec_private_purge", start, err != nil && ctx.Err() == nil)
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Private execution cleanup deferred")
 		}
+		start = time.Now()
 		fileBatch, fileCancel := context.WithTimeout(ctx, 5*time.Second)
 		_, fileErr := store.PurgeFilePrivate(fileBatch, 256)
 		fileCancel()
+		observe("file_private_purge", start, fileErr != nil && ctx.Err() == nil)
 		if fileErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Private file cleanup deferred")
 		}
+		start = time.Now()
 		idleBatch, idleCancel := context.WithTimeout(ctx, 5*time.Second)
 		idleErr := store.ReconcileIdle(idleBatch)
 		idleCancel()
+		observe("idle_reconcile", start, idleErr != nil && ctx.Err() == nil)
 		if idleErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Idle reconciliation deferred")
 		}

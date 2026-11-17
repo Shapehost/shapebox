@@ -149,6 +149,8 @@ func machineError(w http.ResponseWriter, err error) {
 		writeJSON(w, 409, map[string]any{"error": "exec_retirement_pending", "admission_status": "not_admitted", "retryable": true})
 	case errors.Is(err, machines.ErrInvalid):
 		failure(w, 400, "invalid_request")
+	case errors.Is(err, machines.ErrRawAndroidAccess):
+		failure(w, 403, "raw_android_access_not_offered")
 	case errors.Is(err, machines.ErrUnauthorized):
 		failure(w, 403, "unauthorized")
 	case errors.Is(err, machines.ErrConflict):
