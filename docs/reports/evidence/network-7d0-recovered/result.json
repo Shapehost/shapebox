@@ -45,5 +45,13 @@
     "original_vm_uuid_equal": true,
     "fresh_vm_uuid_equal": true,
     "full_application_health_not_asserted": true
+  },
+  "fresh_witness_observation": {
+    "run_id": "7d0b22c60caafaeaa90b10bfe13e5778",
+    "sequence": 1262,
+    "journal_sha256": "7c9f50c8fa84a10dc4f93059264632a75afba0da70d7ad1d36e3b97f4f7367fd",
+    "active": true,
+    "pid": 41025,
+    "authenticated": true
   }
 }

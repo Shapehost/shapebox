@@ -39,6 +39,13 @@ MainPID0. This is not a fresh full typed-cleanup collector result. The initial
 report scan checked only top-level report files and returned none; the exact
 nested report was subsequently recovered by its known report ID.
 
+A fresh read-only endpoint observation confirms the same witness run at sequence
+1262, authenticated journal SHA256
+`7c9f50c8fa84a10dc4f93059264632a75afba0da70d7ad1d36e3b97f4f7367fd`,
+and active PID41025. This proves the current consumed witness state; it does not
+supply the missing clock windows or grant acceptance. The private record is
+`witness-resume-20261117.json`.
+
 The fresh parent observation `parent-resume-20261117.json` matches
 `parent-before.json` for containers, running services, normalized firewall hash,
 and both VM UUIDs. This comparison does not establish all application health or
