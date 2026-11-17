@@ -13,6 +13,9 @@ Run it in this order, each as a separate authorized run:
 1. `cycles: 2` — M6-01 cold readiness plus the two-cycle managed gate.
 2. `cycles: 100` — M0-10 (the report claims M0-10 only when `cycles >= 100`).
 
+`cycles` is limited to 300 so one run stays inside the client's durable request
+budget (1024 request records per state directory; each cycle records three).
+
 ## What one run does
 
 Every step uses typed product APIs. The driver never sends raw ADB, never uses the
@@ -30,12 +33,12 @@ nothing is attempted against unknown state. Teardown always runs, unless
 | Create and cold readiness | `M6-01.create`, `M6-01.cold_readiness`: the CP reports running, then the node observer reports typed stages `agent → container → storage → android → binder → adb → display → ready`. Each stage's first-seen and completed time is recorded. |
 | Describe and first frame | `M6-01.describe`, `M6-01.binding_matches_node` (API boot/container equals the node's), `M6-02.first_frame` (complete native 720×1280 RFB frame through the gateway) |
 | APK | `M6-02.apk_upload` (file stream), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
-| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused`, `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused`, `M6-02.orientation_portrait`/`_frame` |
+| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
-| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC, isolated runtime, no host ADB listener), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
+| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
 | Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must come back in its initial state, which proves RAM state did not survive the cold boundary. The probe state is then set up again. |
-| N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume`, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
-| Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no process, persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed) |
+| N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
+| Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no process, persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
 
 The fork happens while the source is stopped, so only one Android runtime needs
 compute at a time. This keeps the run inside the reviewed managed resource
@@ -116,8 +119,11 @@ sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_obs
 
 Create the observer wrapper. The driver runs it as `WRAPPER <verb> <args>`, with
 only `PATH` and `LC_ALL` in its environment, a 60-second limit and a 512 KiB output
-limit. It must be a private file. Its SHA-256 goes in the config, so it cannot be
-swapped during the run. Use an explicit key, because no SSH agent is passed through:
+limit. It must be a private file. Its SHA-256 goes in the config. The driver
+verifies it once and then executes only a private copy of the verified bytes
+(`STATE_DIR/observer`, mode 0500), so swapping the configured file during the run
+has no effect. The wrapper must therefore use absolute paths and must not locate
+files relative to `$0`. Use an explicit key, because no SSH agent is passed through:
 
 ```sh
 cat > /ABS/PRIVATE/android-observer <<'EOF'
@@ -154,7 +160,8 @@ Write the config. It holds no credentials. Unknown fields are refused:
 ```
 
 Set `preview_disabled` to `true` only when the CP was installed without the preview
-gateway. The previews probe then accepts 404 instead of 403; record this. Run with
+gateway. The previews probe then accepts exactly 404 `not_found` instead of 403;
+record this. Run with
 the two passwords on redirected standard input (operator first, foreign second). A
 terminal is refused:
 
