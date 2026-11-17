@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 selected peer normal-stop/deletion delivery implemented: exact original assignment and CP admission IDs now reconcile a genuine retained normal stop through existing observation/completion APIs, then deliver typed deletion while normal admission stays closed. Protected same-boot/owner/UID checks, durable replay and focused native/Linux tests pass. No installed stop replay, deletion or reservation release occurred. [Scope and operator contract](runbooks/retained-peer-cleanup.md).
+
 - 2026-11-17: Documented the separate stopped-helper recovery startup procedure and read-only lab service/configuration pins in `docs/runbooks/ordinary-recovery-delivery.md`. QGA 19176/19190 verified unchanged boot, inactive helper/node and already-active network prerequisite; no services or payloads changed. Startup, typed cleanup and final teardown remain unverified.
 
 2026-11-17 explicit ordinary recovery repair implemented: separately authorized signed generations, immutable prior execution references, protected execution-before-mutation records, append-only node delivery and prior-terminal supersession preserve all original payloads and holds. Actual PostgreSQL three-generation/drain tests, protected Linux interruption tests and typed HTTP/client tests pass; installed recovery and final cleanup/accounting remain pending. [Repair contract and validation](ordinary-resume-recovery.md#explicit-interrupted-execution-repair).

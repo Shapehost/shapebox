@@ -127,6 +127,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveAuthorizedStop(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/retained-stopped" || r.URL.Path == "/v1/linux-runtime/retained-delete" {
+		h.serveRetainedPeer(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/linux-runtime/delete" {
 		h.serveDelete(w, r)
 		return

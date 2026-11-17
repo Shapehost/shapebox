@@ -15,6 +15,8 @@ func historicalHelperRoute(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
+	case "/v1/linux-runtime/retained-stopped", "/v1/linux-runtime/retained-delete":
+		return true
 	case checkpointPrefix + "ordinary-resume-disposal-progress", checkpointPrefix + "ordinary-resume-disposal-prepare", checkpointPrefix + "ordinary-resume-disposal", checkpointPrefix + "ordinary-resume-disposal-lookup", checkpointPrefix + "ordinary-resume-recovery-repair-prepare", checkpointPrefix + "ordinary-resume-recovery-repair", checkpointPrefix + "ordinary-resume-recovery-repair-lookup", checkpointPrefix + "ordinary-resume-recovery-prepare", checkpointPrefix + "ordinary-resume-recovery", checkpointPrefix + "ordinary-resume-recovery-lookup", checkpointPrefix + "transition-resume-lookup", checkpointPrefix + "resume-retirement-lookup", checkpointPrefix + "resume-retirement-prepare", checkpointPrefix + "resume-retirement", checkpointPrefix + "resume-disposal-lookup", checkpointPrefix + "resume-disposal-prepare", checkpointPrefix + "resume-disposal":
 		return true
 	}
