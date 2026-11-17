@@ -147,7 +147,12 @@ attestation present for takeover), its target origin equals the configured
 selected schema and the leading `schema_migrations` rows match the restored
 plan before migrations run, and the loaded node CA certificate and execution
 signing public key equal the restored identities. Keep the field for the life
-of the restored installation.
+of the restored installation. The gate is configuration-driven: the restored
+database carries no marker of its own, so a configuration without the field
+starts as an ordinary installation. Removing the field does not undo
+fencing already committed in the database, but it disables the receipt,
+origin and key checks; never remove it, and treat a target whose receipt is
+incomplete as unusable.
 
 ## Identity, fencing and nodes
 
@@ -158,8 +163,8 @@ authority. Two installations must never both command the same nodes.
 original's state is unknown, and whenever writes after the backup are
 possible. The restore revokes every node identity (`nodes.state='Revoked'`,
 all node certificates `retired`), revokes all browser and preview sessions,
-discards in-flight OIDC flows and expires unconsumed enrollment and
-certificate-recovery tickets. The original's nodes therefore cannot
+discards in-flight OIDC flows and expires unconsumed enrollment,
+certificate-recovery and administrator bootstrap tokens. The original's nodes therefore cannot
 authenticate to the restored installation and receive no commands from it;
 the original (if alive) is unaffected and stays authoritative for them. The
 restored installation must use a different `external_origin`.
