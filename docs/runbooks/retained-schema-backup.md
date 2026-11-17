@@ -76,7 +76,7 @@ session expiry 20:17:45.109143 UTC and server certificate validity through
 
 After the schema backup and reviewed historical CP startup, use the existing
 [certificate-recovery prepare, administrator ticket and redemption flow](../node-certificate-recovery.md#explicit-cli-sequence)
-in the installed node UID/credential/bind context. Preserve node identity and
+through the [stopped-unit certificate selectors](ordinary-recovery-delivery.md#expired-node-certificate-through-the-stopped-unit) in the installed node UID/credential/bind context. Preserve node identity and
 journals; do not edit keys or database sessions, enroll a new node, start ordinary
 polling or claim qualification. Node certificate recovery is separate from backup
 validation and typed resource cleanup.

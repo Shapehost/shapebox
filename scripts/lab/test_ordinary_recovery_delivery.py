@@ -171,6 +171,20 @@ class StoppedRecoveryTest(unittest.TestCase):
         self.assertEqual(self.state['LoadCredential'],self.original['LoadCredential'])
         self.assertNotIn(('start',d.NODE),self.calls)
 
+    def test_certificate_selectors_are_exact(self):
+        self.assertEqual(r.arguments({'command':'certificate-recovery-prepare','arguments':{}}), [])
+        self.assertEqual(r.arguments({'command':'certificate-recovery-redeem','arguments':{'ticket_id':'a'*32}}), ['--ticket-file','/var/lib/agents-cloud-node/recovery-ticket-'+'a'*32+'.json'])
+        for command, q in [('certificate-recovery-prepare',{'ticket_id':'a'*32}), ('certificate-recovery-redeem',{}), ('certificate-recovery-redeem',{'ticket_id':'../foreign'}), ('certificate-recovery-redeem',{'ticket_id':'a'*32,'token':'secret'}), ('certificate-recovery-redeem',{'ticket_file':'/arbitrary'})]:
+            with self.assertRaises(RuntimeError): r.arguments({'command':command,'arguments':q})
+
+    def test_certificate_prepare_uses_installed_closed_unit(self):
+        self.c.update(command='certificate-recovery-prepare',arguments={})
+        f=r.RecoveryDelivery(self.work)
+        self.assertTrue(f.run(self.c))
+        self.assertTrue(f.receipt['node_left_stopped'])
+        self.assertEqual(self.state['LoadCredential'],self.original['LoadCredential'])
+        self.assertIn('certificate-recovery-prepare --config '+d.CONFIG,base64.b64decode(f.receipt['override']).decode())
+
     def test_exact_repair_selector_and_extra_flags_refused(self):
         c=dict(command='ordinary-resume-recovery-repair-deliver',arguments={'repair':'a'*32,'command_sha256':'b'*64})
         self.assertEqual(r.arguments(c),['--repair','a'*32,'--command-sha256','b'*64])
