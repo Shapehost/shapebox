@@ -151,13 +151,16 @@ func (f *PersistentFleet) LookupSuspend(ctx context.Context, c SuspendCommand) (
 	}
 	return m.LookupSuspend(ctx, c)
 }
-func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeResult, error) {
+func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (out ResumeResult, failure error) {
+	stage := "fleet_validation"
+	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	var z ResumeResult
 	if !c.Valid() {
 		return z, ErrInvalid
 	}
 	f.mu.Lock()
 	source := c.Manifest.Source
+	stage = "fleet_source"
 	m, v, e := f.checkpointSourceLocked(source.StartOperationID, source.StartCommandSHA256, source.DiskOwnerOperationID)
 	if e != nil {
 		f.mu.Unlock()
@@ -167,14 +170,17 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 		f.mu.Unlock()
 		return z, ErrBusy
 	}
+	stage = "fleet_lookup"
 	if old, found, err := m.LookupResume(ctx, c); err != nil || found {
 		f.mu.Unlock()
 		return old, err
 	}
+	stage = "fleet_profile"
 	if c.ProfileSHA256 != profileHash(m.p) {
 		f.mu.Unlock()
 		return z, ErrProfileConflict
 	}
+	stage = "fleet_entries"
 	entries, e := f.entries()
 	if e != nil {
 		f.mu.Unlock()
@@ -189,6 +195,7 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 		f.mu.Unlock()
 		return z, ErrProfileConflict
 	}
+	stage = "fleet_capacity"
 	_, _, resources, e := f.resourceUsage(entries)
 	if e == nil {
 		// An exact preexisting route already reserves the same pending launch.
@@ -204,6 +211,7 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 		}
 	}
 	if e == nil {
+		stage = "fleet_runtime"
 		e = f.acquireRuntime()
 	}
 	if e != nil {
@@ -211,6 +219,7 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 		return z, e
 	}
 	// The immutable alias is a resource reservation before ClaimResume or launch.
+	stage = "fleet_alias"
 	if !exists {
 		e = writeExclusive(f.dir, want.OperationID+".json", want)
 	}
@@ -218,6 +227,7 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeRe
 		f.mu.Unlock()
 		return z, e
 	}
+	stage = "fleet_activity"
 	work, done, e := f.beginCheckpointLocked(ctx, v.Owner)
 	f.mu.Unlock()
 	if e != nil {

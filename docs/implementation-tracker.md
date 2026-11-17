@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 checkpoint resume diagnostics: source adds sanitized stage/class events at the authorized helper failure boundary, preserving generic 409 responses, ownership inventories, launch gates and retry behavior. Focused HTTP, manager and isolated Linux regression tests pass. No deployment or new workload acceptance; the older `d03ddde7` resume-13 failure remains causally unresolved. [Diagnostic contract and retention limits](runbooks/checkpoint-resume-diagnostics.md).
+
 Current coordination: follow the [17 November execution order and full-scope gap map](runbooks/milestone-execution-order.md). Finish the original network run and independent cleanup, then M3 with persistent M1 checks, explicit typed teardown, and installed M5 transition proof from a separately reviewed candidate. Historical progress entries below preserve their original evidence boundaries and are not instructions to rerun earlier attempts.
 
 2026-11-17 read-only M3 SSH discovery: lab02 already has OpenSSH and an active socket on port22; UUID-pinned QGA captured its public host-key fingerprint and observed DHCP address. Direct sshd -t failed because /run/sshd was absent; the socket-activated service declares that runtime directory. No configuration or service changes, SSH login or forwarding acceptance. Revalidate after network cleanup. [Observations and remaining gates](reports/m3-guest-ssh-discovery-2026-11-17.md).

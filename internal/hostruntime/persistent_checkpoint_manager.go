@@ -245,7 +245,9 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 
 // Resume consumes a checkpoint once. A durable claim without a complete receipt
 // is recovery-required, never permission to launch another VMM from old memory.
-func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (ResumeResult, error) {
+func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (out ResumeResult, failure error) {
+	stage := "manager_validation"
+	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var zero ResumeResult
@@ -258,6 +260,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if m.closed || m.ctx.Err() != nil {
 		return zero, ErrRecoveryRequired
 	}
+	stage = "manager_profile"
 	source := c.Manifest.Source
 	if source.ProfileSHA256 != profileHash(m.p) || source.KernelSHA256 != m.p.Kernel.SHA256 || source.InitrdSHA256 != profileInitrdHash(m.p) || source.RootFSSHA256 != m.p.RootFS.SHA256 || source.DataDiskSHA256 != m.p.DataDisk.SHA256 || source.FirecrackerSHA256 != m.p.Firecracker.SHA256 || source.JailerSHA256 != m.p.Jailer.SHA256 {
 		return zero, ErrProfileConflict
@@ -265,11 +268,13 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if c.ProfileSHA256 != profileHash(m.p) || c.Manifest.Resources != m.p.RuntimeShape() {
 		return zero, ErrProfileConflict
 	}
+	stage = "manager_open"
 	if m.lock == nil {
 		if err := m.checkpointOpenLocked(ctx); err != nil {
 			return zero, err
 		}
 	}
+	stage = "manager_receipt"
 	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
 	if err != nil {
 		return zero, err
@@ -284,6 +289,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	} else if !os.IsNotExist(err) {
 		return zero, err
 	}
+	stage = "manager_source"
 	if m.active.State != "suspended" || m.active.OperationID != c.Manifest.Source.StartOperationID {
 		return zero, ErrBusy
 	}
@@ -294,6 +300,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	}
 	// Canceled attempts retain their generation and checkpoint. This slice
 	// deliberately permits no replacement warm attempt after a durable fence.
+	stage = "manager_projection"
 	graph, err := readCheckpointProjection(ctx, m.p)
 	if err != nil {
 		return zero, err
@@ -301,6 +308,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if len(graph.aborts) != 0 {
 		return zero, ErrRecoveryRequired
 	}
+	stage = "manager_compatibility"
 	current, err := CurrentCheckpointCompatibility(ctx, m.p)
 	if err != nil {
 		return zero, err
@@ -308,6 +316,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if current != c.CurrentCompatibility {
 		return zero, ErrProfileConflict
 	}
+	stage = "manager_store"
 	artifactRoot := filepath.Join(m.p.Workspace, "checkpoint-artifacts")
 	store, err := checkpoint.Open(artifactRoot)
 	if err != nil {
@@ -315,6 +324,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	}
 	defer store.Close()
 	// The source receipt and the independent ownership record must agree.
+	stage = "manager_ownership"
 	owner, err := store.Ownership(ctx, c.Manifest.CheckpointID, c.ManifestSHA256)
 	if err != nil {
 		return zero, err
@@ -329,9 +339,11 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	}
 	// A durable preclaim abort fences this exact operation permanently, even
 	// when an old signed resume grant is replayed after cancellation.
+	stage = "manager_fence"
 	if err = checkpointResumeFence(dir, c.Identity.OperationID); err != nil {
 		return zero, err
 	}
+	stage = "manager_claim"
 	_, fresh, err := store.ClaimResume(ctx, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), current)
 	if err != nil {
 		return zero, err
@@ -339,6 +351,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if !fresh {
 		return zero, ErrRecoveryRequired
 	}
+	stage = "manager_intent"
 	if err = writeExclusive(dir, c.Identity.OperationID+".resume-intent.json", c); err != nil {
 		return zero, err
 	}
@@ -346,6 +359,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	stop := context.AfterFunc(m.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: c.Identity.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: profileHash(m.p), NetworkMode: c.Manifest.Source.NetworkMode, RuntimeProfile: cloneRuntimeProfile(&c.Manifest.Resources), RuntimeProfileSHA256: c.Manifest.Resources.SHA256(), State: "resuming", StartedAt: time.Now().UTC()}
+	stage = "backend_start"
 	session, err := startCheckpointPersistentSession(work, m.p, c.Identity.OperationID, c.SHA256(), c.Manifest, artifactRoot)
 	if session != nil {
 		m.session = session
@@ -354,14 +368,17 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	if err != nil {
 		return zero, err
 	}
+	stage = "backend_contract"
 	b, ok := session.(persistentCheckpointBackend)
 	if !ok {
 		return zero, ErrRecoveryRequired
 	}
+	stage = "manager_inspect"
 	evidence, err := session.Inspect(work)
 	if err != nil {
 		return zero, err
 	}
+	stage = "runtime_identity"
 	identity, err := b.CheckpointRuntimeIdentity(work)
 	if err != nil {
 		return zero, err
@@ -370,12 +387,15 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (Resume
 	status.Evidence = evidence
 	status.GuestBootID = evidence.GuestBootID
 	result := ResumeResult{Version: 1, Command: c, Status: status, Runtime: identity, CompletedAt: time.Now().UTC()}
+	stage = "result_validation"
 	if err = result.ValidateFor(c); err != nil {
 		return zero, err
 	}
+	stage = "ownership_running"
 	if _, err = store.RecordResumeRunning(work, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), identity); err != nil {
 		return zero, err
 	}
+	stage = "resume_receipt"
 	if err = writeExclusive(dir, name, result); err != nil {
 		return zero, err
 	}

@@ -116,6 +116,12 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
 }
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
+	stage := "runtime_cgroup"
+	defer func() {
+		if restore != nil {
+			err = checkpointResumeFailure(stage, err)
+		}
+	}()
 	s := &persistentSession{p: p, id: id, pidfd: -1, jailfd: -1, serial: &serialBound{}, namespace: "ac-persistent-" + id, cg: filepath.Join(persistentCgroup, id)}
 	s.ns = "/run/netns/" + s.namespace
 	s.work = filepath.Join(p.Workspace, "persistent-disks", id)
@@ -131,6 +137,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, errors.New("persistent cgroup delegation missing")
 		}
 	}
+	stage = "runtime_workspace"
 	parent := filepath.Dir(s.work)
 	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
 		return nil, e
@@ -157,6 +164,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 	defer func() {
 		if err != nil {
+			if restore != nil {
+				err = checkpointResumeFailure(stage, err)
+			}
 			// Once protected preparation may exist, preserve the original
 			// cgroup/network/backing pins for separately authorized terminal
 			// recovery. Only the owned child is stopped and reaped here.
@@ -175,6 +185,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			}
 		}
 	}()
+	stage = "runtime_artifacts"
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
 	for _, item := range []struct {
 		a    Artifact
@@ -212,6 +223,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
+	stage = "runtime_network"
 	if e = fixedCommand(ctx, "netns", "add", s.namespace); e != nil {
 		return nil, e
 	}
@@ -245,6 +257,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
+	stage = "runtime_preparation"
 	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
@@ -265,6 +278,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 
+	stage = "runtime_spawn"
 	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn)
 	cgFile.Close()
 	if e != nil {
@@ -282,6 +296,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
+	stage = "runtime_api"
 	ready, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	for {
@@ -292,9 +307,11 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
+	stage = "runtime_launch_receipt"
 	if e = s.recordLaunchedOwnership(); e != nil {
 		return nil, e
 	}
+	stage = "snapshot_load"
 	if restore != nil {
 		verify := s.checkpointPaused
 		var overrides []firecracker.NetworkOverride
@@ -340,6 +357,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 
 	}
+	stage = "guest_ready"
 	guestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	var checkpointReady guestprotocol.Response
@@ -356,6 +374,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
+	stage = "clock_sync"
 	if restore != nil {
 		clockCtx, clockCancel := context.WithTimeout(ctx, 3*time.Second)
 		e = checkpointSyncClock(clockCtx, func(c context.Context, q guestprotocol.Request) (guestprotocol.Response, error) {
@@ -366,6 +385,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, fmt.Errorf("checkpoint guest clock synchronization: %w", e)
 		}
 	}
+	stage = "guest_identity"
 	boot, e := guestExec(ctx, s.vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})
 	if e != nil {
 		return nil, e
@@ -376,16 +396,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if restore != nil && s.evidence.GuestBootID != restore.Source.GuestBootID {
 		return nil, ErrRecoveryRequired
 	}
+	stage = "network_rebind"
 	if restore != nil && restore.Network != nil {
 		if e = s.activateCheckpointNetwork(ctx, checkpointReady, *restore); e != nil {
 			return nil, e
 		}
 	}
+	stage = "block_probe"
 	out, e := guestExec(ctx, s.vsock, "persistent-block", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {f=1} END {exit !f}' /proc/mounts; printf '%s\n' "$1" > /data/persistent-probe; /bin/busybox sync; /bin/busybox cat /data/persistent-probe`, "probe", id})
 	if e != nil || string(out) != id+"\n" {
 		return nil, errors.New("persistent block probe failed")
 	}
 	s.evidence.BlockProbeVerified = true
+	stage = "network_probe"
 	if s.network != nil {
 		s.evidence.Network, e = s.network.Probe(ctx, s.vsock)
 		if e != nil || !persistentNetworkPassed(s.evidence.Network) {
@@ -393,9 +416,14 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			if s.evidence.Network != nil {
 				stage = s.evidence.Network.FailedStage
 			}
-			return nil, errors.Join(fmt.Errorf("persistent network qualification failed at %s", stage), e)
+			failure := errors.Join(fmt.Errorf("persistent network qualification failed at %s", stage), e)
+			if restore != nil {
+				failure = &CheckpointResumeFailure{Stage: "network_probe", Probe: stage, Err: failure}
+			}
+			return nil, failure
 		}
 	}
+	stage = "runtime_inspect"
 	if _, e = s.Inspect(ctx); e != nil {
 		return nil, e
 	}
