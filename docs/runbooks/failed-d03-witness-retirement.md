@@ -430,3 +430,140 @@ were true, and the residue was exactly the three reviewed paths.
 `archive_network_d03_witness.py` has **not** been run. The next steps are the
 separate execution review, then a fresh window. Both must happen before step 2 (M3)
 reinstalls on lab02.
+
+## Execution review, 17 November 2026
+
+**Decision: APPROVE**, under the phase 3 conditions below. This approval is for the
+evidence and procedure only. The phase 2b plan `48145917…` keeps
+`execution_allowed: false`, and its evidence is now stale. It cannot be used for
+the archive. Nothing has been archived, and the witness service is unchanged.
+
+**Signed off:** independent execution-review agent (Claude Opus 5.5),
+17 November 2026. The reviewer did not access lab02, the LAN parent or the
+endpoint. It worked only from the repository and from read-only, hash-checked
+copies in the operator's private run directory
+(`labop-witness-2b-window-20261117-1/` and
+`agents-cloud-tools/witness-d03-phase2b-20261117/`).
+
+### What the review verified
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | Tool bytes | **Pass.** The local observer copy and both local rebuilds hash to `ed709d41…`. Local reproductions of the validator from `a0432516`, and the recovery `bin/` copy, hash to `1c9e9c26…`. The manifest hashes to `f0534cd3…` and has 14 lines. The local package passes 14 of 14, and every line equals `git show f5db89f9:scripts/lab/<file>`. The two glue-script lines are `0c6b9745…` and `ccb2e331…`, and the other twelve equal the phase 1 tables. Inside the window, the lab02 payload re-checked the observer and validator hashes and the manifest before and after the run. The endpoint payload re-checked its manifest against an inline copy of the same 14 lines. `terminal.json` records `validator_sha256` `1c9e9c26…` |
+| 2 | CP snapshot | **Pass.** `cp-observation.json` hashes to `5dca2340…`. It records `transaction_read_only` `on`, isolation `repeatable read` and `in_recovery` false. The cleanup and peer deletion are both `succeeded` and completed. A test run in `golang:1.27.3` called the PR #347 package's own `evaluate` on the stored rows and the typed receipts (`2f2060bd…`). It recomputed `OrdinaryResumeCleanupResult.SHA256()` as `d8c153a4…`, and the stored `DeleteReceipt` as valid, with digest `8d2cf52e…` equal to the stored `receipt_sha256`. The recomputed acceptance equals `cp-acceptance.json` (`57bec6ad…`) byte for byte. Both machines are `deleted`/`deleted`, with reservation and compute released and no active checkpoints. Unreleased machine and checkpoint reservations are both 0. `cp_acceptance` is identical in `cp-acceptance.json`, `observation.json` and `terminal.json` |
+| 3 | Absence | **Pass.** `absence-observation.json` hashes to `b4d68ef7…`. Its structure follows the [field mapping](#field-mapping), and `derive` recomputes all eight booleans as `true`, equal to the stored `derived`. The residue is exactly `/run/agents-cloud-fleet-identity.lock`, `/run/agents-cloud-helper-network.lock` and `/run/netns`, all `root`-owned with GID 61002. The scan has 0 violations, nothing unreadable and four `root:root` 0700 anchors. Install paths and mounts are both empty. The rehearsal (`3a5e9f32…`) gives the same result |
+| 3a | `/var/lib/agents-cloud` mount | **Accepted as baseline.** The [fresh-m0-02 bring-up report](../reports/fresh-m0-lab-02-2026-11-16.md) records it as the new XFS data disk, filesystem `4e860713…`, persisted across a reboot on 16 November. The private `lab-data-boundary-inspect` output from 16 November shows `/dev/vdb` XFS at that path. The d03 run launched on 17 November at 08:15:41 UTC. The mount is not one of the 13 teardown sources or `/run/agents-cloud-helper`. It is an ancestor of four sources and one anchor, never under them, so `install_paths.mounts` is correctly empty. The sources were checked absent on the mounted filesystem itself |
+| 4 | Operator | **Pass.** `operator-observation.json` (`6d415e92…`) binds parent observation `7c4f824b…` to baseline `e0ee8c13…`. That baseline is the `labop-teardown3-parent-after` file. `parent_baseline_preserved` is true, and PIDs 48179 and 48189 are absent. The parent collector `parent-observe.py` hashes to `9c2fc155af9505bcb91546200cb736b6ca376c8e9ff384cdeff73478238e26a1` and is unchanged since the teardown used it |
+| 5 | Endpoint | **Pass.** `endpoint.json` (`4d9497d6…`) shows machine `049e0856…`, unit `6c5be204…` and binary `a1a5ae8e…`. It shows run `d03ddde7…` at sequence 8249, `journal_authenticated` and `lock_binding_verified` both true, state entries `owner.lock` and `state.json`, and service PID 45134 with start ticks 15902706 |
+| 6 | Plan | **Pass.** `plan.json` (`48145917…`) has `execution_allowed: false` and `requires_separate_execution_review: true`. It binds terminal `31fb0dd0…` and endpoint `4d9497d6…`, and its embedded endpoint equals `endpoint.json`. Measured from the parent observation, the other observations came at +0.17 s (operator), +1.30 s (CP), +1.74 s (absence) and +5.35 s (endpoint). The plan was created at +5.55 s |
+| 7 | Deviations | **Both accepted.** See below |
+| 8 | Secrets | **Pass.** PR #360 and the shared records contain no DSN, credential bytes or digest, ticket, journal MAC or manifest content. No local raw output matches a DSN, password or key pattern. `endpoint.json` holds only the credential *path* and a whole-file journal hash. Neither is shared in Git |
+
+The review also replayed the operator-side and lab-side assembly offline, using
+the recorded inputs and timestamps. It ran on Python 3.9.6, 3.11.15 and 3.12.3
+(the hosts' version). Each version reproduced `operator-observation.json`,
+`observation.json` and `plan.json` byte for byte. Each also accepted
+`terminal.json` with the planner's `validate_terminal`.
+
+**Deviation (a), typed receipts made before the window: accepted.** The CP
+observer bound `receipts_sha256` `2f2060bd…`, the bytes it read. Inside the
+window, the collector re-ran validator `1c9e9c26…` on the unchanged receipts.
+It recorded `receipt_input_sha256` `ce4c1483…`, and its `typed_receipts` equals
+`typed-receipts.json` exactly. `evaluate` recomputes every digest from the CP
+rows, not from that file. So the timing could not change any bound value.
+
+**Deviation (b), operator steps on Python 3.11.15: accepted.** The three outputs
+are byte-identical on 3.9.6, 3.11.15 and 3.12.3. So the interpreter version
+could not change any bound value.
+
+### Phase 3 conditions
+
+Phase 3 is the archive window. Before it starts, and before execution-order
+step 2 (M3) begins on lab02, all of the following must hold:
+
+1. **Unchanged tools, checked in place.** On lab02, the workdir package passes
+   `sha256sum -c --strict` against manifest `f0534cd3…`. `d03-cp-observe` hashes
+   to `ed709d41…`, the validator copy to `1c9e9c26…` and the report copy to
+   `8a17711d…`. On the endpoint, the staged package passes the same 14-line
+   manifest. Neither package contains `__pycache__`. On the operator machine,
+   `parent-observe.py` hashes to `9c2fc155…`.
+2. **Unchanged hosts.** Lab02 is on boot `d7a1d856-0f6c-4926-9782-064907e41b68`,
+   with nothing installed and M3 not started. The endpoint has machine ID
+   `049e085666244635bd3195e5bf230590`, its service is active with `NRestarts=0`,
+   and PID 45134 has start ticks 15902706. It has exactly the seven pinned
+   transition directories and no `failed-d03ddde7a37f4c9e528131d0dde59bf1`
+   target. The receipts file still hashes to `ce4c1483…`. If
+   `typed-receipts.json` is reused, it must still hash to `2f2060bd…`.
+3. **Approved staging.** These writes are approved; each is an exclusive create:
+   - lab02: one new root 0700 output directory in the workdir;
+   - endpoint: one new root 0700 directory,
+     `/opt/agents-cloud-witness-d03-f5db89f9088d/archive-window/`, holding:
+     - a root 0400 single-link copy of the report, re-verified as `8a17711d…`;
+     - the fresh `terminal.json` (root 0400, single-link, hash re-verified
+       against the lab02 output);
+     - the fresh `endpoint.json`.
+
+   The report copy may be staged before the window. Never overwrite or reuse
+   the phase 2b outputs.
+4. **Fresh observations.** Rerun the phase 2b window sequence with the same
+   pinned bytes and `python3 -B`:
+   1. the parent observation and the `operator` check, then stage the operator
+      file as 0600;
+   2. `d03-cp-observe`, then `observe`, then `observation`, then the collector;
+   3. transfer the terminal file to the endpoint;
+   4. the endpoint observer, with `--output` in `archive-window/`;
+   5. the planner, run for the record.
+
+   Each must succeed. The plan must again say `execution_allowed: false` and bind
+   the fresh terminal and endpoint hashes. The new parent, operator, CP, absence
+   and endpoint observation times must all fall within 300 s of the archive
+   start. Start the archive no later than **270 s** after the earliest of them,
+   which is the terminal's `observed_at`.
+5. **Archive command.** Run exactly this, as root on the endpoint:
+
+   ```sh
+   D=/opt/agents-cloud-witness-d03-f5db89f9088d
+   python3 -B $D/pkg/archive_network_d03_witness.py \
+     --report $D/archive-window/result.json \
+     --terminal-evidence $D/archive-window/terminal.json \
+     --endpoint-observation $D/archive-window/endpoint.json \
+     --expected-machine-id 049e085666244635bd3195e5bf230590 \
+     --expected-unit-sha256 6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9
+   ```
+
+   Run it once. Record its full stdout, which is the durable archive receipt.
+
+**Stop conditions before the archive.** Stop and change nothing if any of these
+happens:
+
+- any step exits non-zero, prints `accepted: false`, `assembled: false` or
+  `observed: false`, or reports any `false` field;
+- the residue is not exactly the three reviewed paths, or the scan finds any
+  violation or unreadable path;
+- any hash or manifest check fails, or `__pycache__` appears;
+- the boot ID or the endpoint PID or start ticks differ;
+- the endpoint sequence is below 8249, or it changes between the observation and
+  the archive. The archive itself also checks that the journal hash and sequence
+  are unchanged;
+- an eighth transition directory or a `failed-d03…` target appears;
+- the parent comparison is not preserved, or an operator PID exists;
+- 270 s pass before the archive starts.
+
+A stop caused only by timing can be retried in a new window with the same
+bytes. Record the refusal first. Any other stop needs a new review. Never edit
+code, and never loosen a check in the field.
+
+**Stop conditions during and after the archive.** If the archive exits non-zero
+or is interrupted, do not rerun it. Do not start the service, restore the state
+or generate an identity. Read the durable phase under
+`/var/lib/agents-cloud-endpoint-transitions/failed-d03ddde7a37f4c9e528131d0dde59bf1/`
+read-only, and stop for review.
+
+**On success.** Record these in a phase 3 report:
+
+- the archive receipt;
+- every fresh input and output hash;
+- a read-only post-check: the service is stopped, the state directory has moved
+  into the archive, the credential is preserved and no new identity exists.
+
+M3 may start only after that report.

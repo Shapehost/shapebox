@@ -162,7 +162,9 @@ endpoint observation, at 19:05:50.555.
 - All observation times fall within **5.4 s** of each other, against a 300 s limit.
 - The planner ran 5.6 s after the earliest observation and 0.2 s after the
   endpoint observation.
-- Host clocks agreed to well under a second, so future skew was not a factor.
+- Every remote step started after the operator dispatched it, so the host clocks
+  were consistent with the window's order. No observation came near the 30 s
+  future-skew allowance.
 - Before and after the window, lab02 boot was `d7a1d856…` and both staged packages
   matched their manifests with no bytecode written.
 - CP observer, collector and validator stderr were empty.
@@ -235,10 +237,10 @@ and that a second runtime and journal read was identical.
 | `rehearsal-absence-observation-1.json` | Lab02 workdir (0600). **Not evidence** | `3a5e9f3257abf338e4f21f7fbc1f296759110172c1a489cb7328d71f55c15a8b` |
 | `typed-receipts.json` | Lab02 workdir (0600) | `2f2060bd6c60d8c4db9809e6c4956a6265feb277c9cd8a58b497105eb9d71562` |
 
-**Archive.** The raw files stay in place in the protected lab02 working directory
+**Retention.** The raw files stay in place in the protected lab02 working directory
 and the endpoint `out-window/`.
 
-Hash-verified 0400 copies of every lab02 output listed above are archived in the
+Hash-verified 0400 copies of every lab02 output listed above are kept in the
 operator's private run directory, under `labop-witness-2b-window-20261117-1/lab02-raw/`.
 The planning inputs and plan sit next to them in that window directory.
 
@@ -308,15 +310,26 @@ rerun.
    - the endpoint still has PID 45134, sequence 8249 or later, and no `failed-d03…`
      target.
 
-   Then, as root on the endpoint, run
-   `--expected-machine-id 049e085666244635bd3195e5bf230590 --expected-unit-sha256 6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9`
-   from the staged package. Today's evidence will be stale by then and cannot be
-   reused.
+   Then, as root on the endpoint, run `archive_network_d03_witness.py` from the
+   staged package with the report copy and the fresh terminal and endpoint inputs, plus
+   `--expected-machine-id 049e085666244635bd3195e5bf230590 --expected-unit-sha256 6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9`.
+   Today's evidence will be stale by then and cannot be reused. The
+   [execution review](../runbooks/failed-d03-witness-retirement.md#execution-review-17-november-2026)
+   gives the exact command and stop conditions.
 8. **No secrets.** Confirm that no credential bytes or digest, DSN, ticket, journal
    MAC or manifest content appears in any shared record.
 
+## Execution review
+
+The independent execution review **approved** proceeding to phase 3 under fixed
+conditions. It verified all eight items above from hash-checked local copies and the
+repository, and it accepted both deviations. Its sign-off, the phase 3 conditions
+and the exact archive command are in the
+[runbook](../runbooks/failed-d03-witness-retirement.md#execution-review-17-november-2026).
+This report's plan still says `execution_allowed: false`, and nothing has been archived.
+
 ## Blockers
 
-None for this phase. Archival is gated only on the separate execution review and a
-fresh window. Retirement must still finish before execution-order step 2 (M3)
+None for this phase. The execution review has approved. Archival is now gated only
+on a fresh window that meets its conditions. Retirement must still finish before execution-order step 2 (M3)
 reinstalls services on lab02.
