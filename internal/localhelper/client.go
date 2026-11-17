@@ -91,6 +91,17 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	if path == checkpointPrefix+"cleanup" || path == checkpointPrefix+"cleanup-lookup" {
 		limit = 262144
 	}
+	// Transition receipts retain full immutable source and recovery history.
+	switch path {
+	case checkpointPrefix + "transition-resume", checkpointPrefix + "transition-resume-prepare", checkpointPrefix + "transition-resume-lookup", checkpointPrefix + "transition-ownership-observation", checkpointPrefix + "transition-ambiguous", checkpointPrefix + "transition-ambiguous-prepare", checkpointPrefix + "transition-ambiguous-lookup", checkpointPrefix + "transition-terminal", checkpointPrefix + "transition-terminal-lookup", checkpointPrefix + "transition-terminal-prepare", checkpointPrefix + "transition-disposal", checkpointPrefix + "transition-disposal-lookup", checkpointPrefix + "transition-disposal-prepare", checkpointPrefix + "transition-ambiguous-disposal", checkpointPrefix + "transition-ambiguous-disposal-lookup", checkpointPrefix + "transition-ambiguous-disposal-prepare", checkpointPrefix + "transition-predecessor-disposal", checkpointPrefix + "transition-predecessor-disposal-lookup", checkpointPrefix + "transition-predecessor-disposal-prepare":
+		limit = 128 << 10
+	}
+	if path == checkpointPrefix+"transition-cleanup" || path == checkpointPrefix+"transition-cleanup-lookup" {
+		limit = 512 << 10
+	}
+	if path == checkpointPrefix+"transition-collect" || path == checkpointPrefix+"transition-collect-lookup" {
+		limit = 512 << 10
+	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err != nil || len(b) > limit {
 		return errors.New("helper response exceeds bound or was interrupted")

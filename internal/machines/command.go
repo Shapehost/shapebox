@@ -12,6 +12,7 @@ import (
 )
 
 type Command struct {
+	CheckpointTransition   *hostruntime.TransitionResumeCommand       `json:"checkpoint_transition,omitempty"`
 	ColdOrigin             *hostruntime.CheckpointColdOrigin          `json:"cold_origin,omitempty"`
 	CheckpointColdRecovery *hostruntime.CheckpointColdRecoveryCommand `json:"checkpoint_cold_recovery,omitempty"`
 	CheckpointResume       *hostruntime.ResumeCommand                 `json:"checkpoint_resume,omitempty"`
@@ -43,6 +44,12 @@ var commandID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var commandHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (c Command) Valid() bool {
+	if c.Version == 7 {
+		return c.validCheckpointTransition()
+	}
+	if c.CheckpointTransition != nil {
+		return false
+	}
 	if c.ColdOrigin != nil && (!c.ColdOrigin.Valid() || (c.Version != 2 && c.Version != 5) || c.DiskOwnerOperationID != c.ColdOrigin.ColdOperationID || c.Generation <= c.ColdOrigin.ColdGeneration) {
 		return false
 	}
@@ -74,6 +81,12 @@ func (c Command) Valid() bool {
 
 // SHA256 canonicalizes JSON object keys, including the nested artifact manifest.
 func (c Command) SHA256() string {
+	if c.Version == 7 {
+		if !c.Valid() {
+			return ""
+		}
+		return c.CheckpointTransition.SHA256()
+	}
 	if c.Version == 6 {
 		if !c.Valid() {
 			return ""

@@ -29,7 +29,7 @@ func warmTarget(c ResumeCommand, epoch string) guestfilestream.Runtime {
 // validateWarmGraph uses only protected durable ownership metadata. It does not
 // establish artifact readiness or authorize any transfer data operation.
 func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, owner string) error {
-	if w.Validate() != nil || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed)+len(g.resumeRetired) || len(g.resumeRetirements) != len(g.resumeRetired) || len(g.suspends) != len(g.resumed) || len(g.stops) != 0 || len(g.stopped) != 0 || len(g.recovered) != 0 {
+	if w.Validate() != nil || !g.present || len(g.suspends) != len(g.suspended) || len(g.resumes) != len(g.resumed)+len(g.resumeRetired) || len(g.resumeRetirements) != len(g.resumeRetired) || len(g.suspends) != len(g.resumed)+len(g.transitionResumed) || len(g.transitionResumes) != len(g.transitionResumed) || len(g.stops) != 0 || len(g.stopped) != 0 || len(g.recovered) != 0 {
 		return ErrRecoveryRequired
 	}
 	edges := map[string]guestfilestream.WarmCleanupHop{}
@@ -37,6 +37,26 @@ func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, ow
 	sourceExits := map[string]checkpoint.ExitProof{}
 	accounted := map[string]bool{}
 	for id, r := range g.suspended {
+		if o, typed := g.transitionOwners[id]; typed {
+			hop, err := transitionWarmHop(w, g, r, o, owner)
+			if err != nil {
+				return err
+			}
+			if _, exists := edges[hop.Source.StartOperationID]; exists || targets[hop.Target.StartOperationID] || accounted[o.Resume.OperationID] {
+				return ErrRecoveryRequired
+			}
+			accounted[o.Resume.OperationID] = true
+			for _, prior := range o.PriorOwnership.RetiredAttempts {
+				if accounted[prior.Resume.OperationID] {
+					return ErrRecoveryRequired
+				}
+				accounted[prior.Resume.OperationID] = true
+			}
+			sourceExits[hop.Source.StartOperationID] = r.SourceExit
+			edges[hop.Source.StartOperationID] = hop
+			targets[hop.Target.StartOperationID] = true
+			continue
+		}
 		o := g.owners[id]
 		if r.Manifest.Source.DiskOwnerOperationID != owner || o.SourceExit == nil || *o.SourceExit != r.SourceExit || o.Resume == nil || o.Runtime == nil {
 			return ErrRecoveryRequired
@@ -81,7 +101,7 @@ func validateWarmGraph(w guestfilestream.WarmCleanup, g checkpointProjection, ow
 		edges[hop.Source.StartOperationID] = hop
 		targets[hop.Target.StartOperationID] = true
 	}
-	if len(accounted) != len(g.resumes) {
+	if len(accounted) != len(g.resumes)+len(g.transitionResumes) {
 		return ErrRecoveryRequired
 	}
 	// Every retained edge must belong to this single warm lineage, including any
@@ -169,7 +189,7 @@ func (m *PersistentManager) fileStreamWarmCleanup(ctx context.Context, op string
 			return zero, ErrBusy
 		}
 	}
-	graph, e := readCheckpointProjection(ctx, m.p)
+	graph, e := readCheckpointAccountingProjection(ctx, m.p)
 	if e != nil {
 		return zero, e
 	}
@@ -190,7 +210,7 @@ func (m *PersistentManager) fileStreamWarmCleanup(ctx context.Context, op string
 		return zero, ErrInvalid
 	}
 	actual, e := runtimeBackend.CheckpointRuntimeIdentity(ctx)
-	if e != nil || actual != graph.resumed[w.Target.StartOperationID].Runtime {
+	if e != nil || !warmRuntimeMatches(graph, w.Target.StartOperationID, actual) {
 		return zero, ErrRecoveryRequired
 	}
 	return exchangeWarmCleanup(ctx, m.ctx, backend, op, w, g, public)
@@ -230,4 +250,53 @@ func exchangeWarmCleanup(ctx, managerContext context.Context, backend fileStream
 		return zero, ErrInvalid
 	}
 	return *response.Status, nil
+}
+
+func transitionWarmHop(w guestfilestream.WarmCleanup, g checkpointProjection, s SuspendResult, o checkpoint.TransitionOwnership, owner string) (guestfilestream.WarmCleanupHop, error) {
+	var zero guestfilestream.WarmCleanupHop
+	if w.Version != 2 || s.Manifest.Source.DiskOwnerOperationID != owner || !o.ValidFor(s.Manifest) || o.Runtime == nil || o.PriorOwnership.SourceExit == nil || *o.PriorOwnership.SourceExit != s.SourceExit {
+		return zero, ErrRecoveryRequired
+	}
+	r, ok := g.transitionResumed[o.Resume.OperationID]
+	if !ok || !r.ValidFor(r.Command) || r.Command.ResumeIdentity() != o.Resume || r.Runtime != *o.Runtime || r.Command.ManifestSHA256 != s.Manifest.SHA256() || g.transitionResumes[o.Resume.OperationID].SHA256() != r.Command.SHA256() {
+		return zero, ErrRecoveryRequired
+	}
+	for _, prior := range o.PriorOwnership.RetiredAttempts {
+		id := prior.Resume.OperationID
+		result, ok := g.resumeRetired[id]
+		intent, hasIntent := g.resumeRetirements[id]
+		resume, hasResume := g.resumes[id]
+		if !ok || !hasIntent || !hasResume || !result.ValidFor(intent) || result.StoreRetirement() != prior || resume.SHA256() != result.Command.Resume.SHA256() || result.Command.Resume.ManifestSHA256 != s.Manifest.SHA256() {
+			return zero, ErrRecoveryRequired
+		}
+		if _, launched := g.resumed[id]; launched {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	if o.Resume.OperationID == w.Target.StartOperationID {
+		if o.Phase != "transition_running" || o.ResumeExit != nil {
+			return zero, ErrRecoveryRequired
+		}
+	} else {
+		proof, ok := g.exited[o.Resume.OperationID]
+		if !ok || o.Phase != "transition_exited" || o.ResumeExit == nil || proof != *o.ResumeExit {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	target := warmSource(s.Manifest.Source, w.Command.AgentEpoch)
+	target.MachineGeneration = o.Resume.MachineGeneration
+	target.AssignmentID = o.Resume.AssignmentID
+	target.AssignmentEpoch = o.Resume.AssignmentEpoch
+	target.StartOperationID = o.Resume.OperationID
+	target.StartCommandSHA256 = o.Resume.CommandSHA256
+	target.NodeGenerationSHA256 = o.Resume.NodeGenerationSHA256
+	return guestfilestream.WarmCleanupHop{Transition: &guestfilestream.WarmTransition{Manifest: s.Manifest, Ownership: o}, RetiredAttempts: o.PriorOwnership.RetiredAttempts, Source: warmSource(s.Manifest.Source, w.Command.AgentEpoch), Target: target, CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256()}, nil
+}
+
+func warmRuntimeMatches(g checkpointProjection, id string, actual checkpoint.RuntimeIdentity) bool {
+	if r, typed := g.transitionResumed[id]; typed {
+		return r.ValidFor(r.Command) && r.Command.Identity.OperationID == id && r.Runtime == actual
+	}
+	r, ok := g.resumed[id]
+	return ok && r.ValidFor(r.Command) && r.Command.Identity.OperationID == id && r.Runtime == actual
 }

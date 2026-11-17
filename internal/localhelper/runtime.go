@@ -38,6 +38,8 @@ type profiledRuntime interface {
 }
 
 type runtimeHandler struct {
+	transitionPolicy     hostruntime.PolicyObserver
+	transitionContext    func(context.Context) context.Context
 	historicalGeneration string
 	manager              persistentRuntime
 	trust                RuntimeTrust

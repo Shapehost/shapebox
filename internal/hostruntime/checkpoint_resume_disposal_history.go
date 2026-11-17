@@ -56,11 +56,18 @@ func verifyResumeDisposalHistory(workspace string, r CheckpointResumeDisposalRes
 func checkpointOwnerDisposalRefs(g checkpointProjection, o checkpoint.Ownership) ([]checkpoint.ResumeRetirementDisposalReference, bool) {
 	refs := make([]checkpoint.ResumeRetirementDisposalReference, 0, len(o.RetiredAttempts))
 	for _, retired := range o.RetiredAttempts {
-		result, ok := g.resumeDisposed[retired.Resume.OperationID]
-		if !ok || result.Command.Retirement.StoreRetirement() != retired {
+		result, legacy := g.resumeDisposed[retired.Resume.OperationID]
+		typed, current := g.transitionPredecessorDisposed[retired.Resume.OperationID]
+		if legacy && current {
 			return nil, false
 		}
-		refs = append(refs, result.StoreDisposal())
+		if legacy && result.Command.Retirement.StoreRetirement() == retired {
+			refs = append(refs, result.StoreDisposal())
+		} else if current && typed.Command.Retirement.StoreRetirement() == retired {
+			refs = append(refs, typed.StoreDisposal())
+		} else {
+			return nil, false
+		}
 	}
 	return refs, true
 }

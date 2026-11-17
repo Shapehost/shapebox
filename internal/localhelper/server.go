@@ -109,14 +109,14 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 					fence = manager.FenceQualification
 				}
 				generation = fleetProfileGeneration(generation)
-				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
+				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation, transitionPolicy: policy, transitionContext: func(ctx context.Context) context.Context { return resourceContext(ctx, c) }}
 			} else {
 				manager, e := hostruntime.NewPersistentManager(ctx, profile)
 				if e != nil {
 					return e
 				}
 				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
-				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation}
+				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation, transitionPolicy: policy, transitionContext: func(ctx context.Context) context.Context { return resourceContext(ctx, c) }}
 			}
 		}
 		if smoke == nil {

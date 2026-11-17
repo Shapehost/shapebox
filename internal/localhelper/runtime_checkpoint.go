@@ -66,6 +66,42 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"transition-resume" || r.URL.Path == checkpointPrefix+"transition-resume-prepare" || r.URL.Path == checkpointPrefix+"transition-resume-lookup" {
+		h.serveTransitionResume(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-ownership-observation" {
+		h.serveTransitionOwnershipObservation(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-collect" || r.URL.Path == checkpointPrefix+"transition-collect-lookup" {
+		h.serveTransitionCollect(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-cleanup" || r.URL.Path == checkpointPrefix+"transition-cleanup-lookup" {
+		h.serveTransitionCleanup(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-ambiguous" || r.URL.Path == checkpointPrefix+"transition-ambiguous-prepare" || r.URL.Path == checkpointPrefix+"transition-ambiguous-lookup" {
+		h.serveTransitionAmbiguous(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-terminal" || r.URL.Path == checkpointPrefix+"transition-terminal-prepare" || r.URL.Path == checkpointPrefix+"transition-terminal-lookup" {
+		h.serveTransitionTerminal(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-disposal" || r.URL.Path == checkpointPrefix+"transition-disposal-prepare" || r.URL.Path == checkpointPrefix+"transition-disposal-lookup" {
+		h.serveTransitionDisposal(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-ambiguous-disposal" || r.URL.Path == checkpointPrefix+"transition-ambiguous-disposal-prepare" || r.URL.Path == checkpointPrefix+"transition-ambiguous-disposal-lookup" {
+		h.serveTransitionAmbiguousDisposal(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-predecessor-disposal" || r.URL.Path == checkpointPrefix+"transition-predecessor-disposal-prepare" || r.URL.Path == checkpointPrefix+"transition-predecessor-disposal-lookup" {
+		h.serveTransitionPredecessorDisposal(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"resume-disposal" || r.URL.Path == checkpointPrefix+"resume-disposal-prepare" || r.URL.Path == checkpointPrefix+"resume-disposal-lookup" {
 		h.serveCheckpointResumeDisposal(w, r)
 		return

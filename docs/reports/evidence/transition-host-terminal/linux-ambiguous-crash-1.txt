@@ -1,0 +1,25 @@
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/quarantine/fence_published
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/quarantine/plan_published
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/quarantine/quarantine_renamed
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/quarantine/receipt_published
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/quarantine/ownership_committed
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/disposal/intent_published
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/disposal/resources_absent
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/disposal/drain_published
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/disposal/after_unlink_jails/firecracker/55555555555555555555555555555555/root/checkpoint-memory.bin
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/disposal/objects_absent
+=== RUN   TestTransitionAmbiguousSubprocessCrashReplay/disposal/receipt_published
+--- PASS: TestTransitionAmbiguousSubprocessCrashReplay (40.95s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/quarantine/fence_published (2.93s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/quarantine/plan_published (3.02s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/quarantine/quarantine_renamed (3.03s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/quarantine/receipt_published (3.20s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/quarantine/ownership_committed (3.57s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/disposal/intent_published (5.46s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/disposal/resources_absent (5.35s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/disposal/drain_published (4.47s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/disposal/after_unlink_jails/firecracker/55555555555555555555555555555555/root/checkpoint-memory.bin (3.15s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/disposal/objects_absent (3.11s)
+    --- PASS: TestTransitionAmbiguousSubprocessCrashReplay/disposal/receipt_published (3.66s)
+PASS
