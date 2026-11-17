@@ -20,7 +20,7 @@ func recoveryAllowedRoutes() []struct{ method, path string } {
 	id := strings.Repeat("a", 32)
 	project := "/v1/projects/project_1"
 	routes := []struct{ method, path string }{}
-	for _, p := range []string{"/healthz", "/v1/session", "/v1/projects", "/v1/nodes", project + "/machines", project + "/checkpoints/" + id, project + "/operations/" + id, project + "/machines/" + id + "/checkpoint-resume-disposals/" + id} {
+	for _, p := range []string{"/healthz", "/readyz", "/v1/session", "/v1/projects", "/v1/nodes", project + "/machines", project + "/checkpoints/" + id, project + "/operations/" + id, project + "/machines/" + id + "/checkpoint-resume-disposals/" + id} {
 		routes = append(routes, struct{ method, path string }{"GET", p})
 	}
 	for _, p := range []string{"/v1/login", "/v1/logout", "/v1/node-certificate-recoveries/redeem", "/v1/nodes/" + id + "/certificate-recovery", project + "/machines/" + id + "/checkpoint-resume-retire", project + "/machines/" + id + "/checkpoint-resume-dispose", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete", "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete"} {

@@ -48,6 +48,7 @@ type Handler struct {
 	eventStreams                                                 int
 	eventSessions                                                map[[32]byte]int
 	machines                                                     *machines.Store
+	readiness                                                    *readinessState
 	service                                                      *auth.Service
 	enrollment                                                   *enrollment.Store
 	origin, host, cookie                                         string
@@ -72,7 +73,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now()}
+	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", tokens: 10, last: time.Now(), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -178,6 +179,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/healthz":
 			writeJSON(w, 200, map[string]string{"status": "serving"})
+			return
+		case "/readyz":
+			h.readyz(w, r)
 			return
 		case "/", "/login", "/setup":
 			if h.previewBroker != nil && h.previewPolicy != nil {
