@@ -125,6 +125,24 @@ func TestOrdinaryCleanupDrainFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, family := range []string{"persistent-disks", "checkpoint-artifacts", "checkpoint-captures", "ordinary-resume-quarantine"} {
+		t.Run("foreign-sibling-"+family, func(t *testing.T) {
+			foreign := filepath.Join(workspace, family, strings.Repeat("0", 32))
+			if _, err := os.Lstat(foreign); !os.IsNotExist(err) {
+				t.Fatal("foreign fixture already exists", err)
+			}
+			if err := os.MkdirAll(foreign, 0700); err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(foreign)
+			if err := os.WriteFile(filepath.Join(foreign, "payload"), []byte("retained unrelated payload"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := drainedWorkspace(context.Background(), root); err == nil {
+				t.Fatal("foreign retained sibling accepted", family)
+			}
+		})
+	}
 	foreign := filepath.Join(workspace, "ordinary-resume-cleanups", "foreign.json")
 	if err := os.WriteFile(foreign, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
