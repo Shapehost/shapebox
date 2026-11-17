@@ -19,7 +19,7 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 	}
 	action := parts[3]
 	switch action {
-	case "checkpoint-transition-cleanup", "checkpoint-transition-ambiguous", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
+	case "checkpoint-transition-resume", "checkpoint-transition-cleanup", "checkpoint-transition-ambiguous", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
 	default:
 		return false
 	}
@@ -43,6 +43,16 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 		}
 	}
 	switch action {
+	case "checkpoint-transition-resume":
+		var in struct {
+			Key           string `json:"key"`
+			PreparationID string `json:"preparation_id"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.AdmitCheckpointTransition(r.Context(), actor, parts[0], parts[2], in.Key, in.PreparationID)
+		respond(v, replay, e)
 	case "checkpoint-transition-cleanup":
 		var in struct {
 			Key string `json:"key"`

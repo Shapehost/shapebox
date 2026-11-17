@@ -739,3 +739,13 @@ Linux Unix helper execution/lookup, and durable node lost-reply/reopen tests.
 PostgreSQL collection accounting/replay still passes. Exact evidence boundaries
 and timings are recorded in [transition execution](checkpoint-transition-execution.md).
 Installed launch and KVM acceptance remain open.
+
+Transition launch/lifecycle source increment: explicit installed delivery now
+connects typed CP admission/issuance to helper-owned preparation and actual launch
+executor, exact committed receipt lookup, durable v7 assignment incorporation,
+and ordinary runtime observation/successor lifecycle. Generic v7 start stays
+closed. Lost issuance replies preserve the exact original grant interval;
+uncertain helper launch never triggers a second spawn. Native and PostgreSQL
+protocol validation passes; installed KVM transition acceptance and integration
+into the main integration branch remain pending. See the
+[launch protocol and lab prerequisites](checkpoint-transition-launch.md).

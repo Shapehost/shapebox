@@ -31,6 +31,9 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "checkpoint-transition-resume" {
+		return checkpointTransitionLaunchCommand(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "checkpoint-transition-deliver" {
 		return checkpointTransitionDeliveryCommand(args[1:], os.Stdout)
 	}
@@ -119,6 +122,7 @@ func run(args []string) error {
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
+		TransitionResumePrepare: localhelper.PrepareTransitionResume, TransitionResumeExecute: localhelper.ExecuteTransitionResume, TransitionResumeLookup: localhelper.LookupTransitionResume,
 		ResumeDisposalPrepare: localhelper.PrepareCheckpointResumeDisposal, ResumeDisposalExecute: localhelper.DisposeCheckpointResume, ResumeDisposalLookup: localhelper.LookupCheckpointResumeDisposal,
 		ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement,
 		Collect: func(ctx context.Context, path string, c hostruntime.CheckpointCollectCommand, g executiongrant.Grant) (hostruntime.CheckpointCollectResult, error) {

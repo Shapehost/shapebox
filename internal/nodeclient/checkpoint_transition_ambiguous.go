@@ -59,7 +59,7 @@ func (c *Client) flushTransitionAmbiguous(ctx context.Context, s checkpointState
 		return errors.New("invalid transition recovery journal")
 	}
 	if s.Completed {
-		return nil
+		return c.retireTransitionLaunchJournal(s.TransitionAmbiguous.Command.Execution.Request.Command)
 	}
 	c.mu.Lock()
 	runtime, socket, node := c.checkpointRuntime, c.cfg.HelperSocket, c.state.NodeID
@@ -169,5 +169,8 @@ func (c *Client) flushTransitionAmbiguous(ctx context.Context, s checkpointState
 	}
 	// Preserve unrelated journals. Explicit transition delivery acknowledges only this exact command.
 	s.Completed = true
-	return save()
+	if err := save(); err != nil {
+		return err
+	}
+	return c.retireTransitionLaunchJournal(q.Execution.Request.Command)
 }
