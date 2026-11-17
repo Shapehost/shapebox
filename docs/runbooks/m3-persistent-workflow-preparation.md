@@ -8,7 +8,7 @@ denial; the full [workflow runbook](linux-user-workflow.md) remains authoritativ
 
 | Required input | Current evidence and next action |
 | --- | --- |
-| Persistent installation | The current Linux network runner uses a disposable service-split installation. Complete its network gates and cleanup first. Plan a distinct persistent installation with dedicated database/state/trust and unused service identity; never repurpose an uncertain smoke installation or retained lab01 installation. |
+| Persistent installation | The current Linux network runner uses a disposable service-split installation. Complete its network gates and cleanup first. Plan a distinct persistent installation with dedicated database/state/trust and the fixed, available service identity; never repurpose an uncertain smoke installation or retained lab01 installation. |
 | Desktop artifacts | Lab02's `candidate-YtRcg9uJ` is the minimal Linux candidate, not a desktop image. Locate retained desktop candidates read-only before building. Historical successful image `candidate-PLvTL2ch` is a discovery lead, not evidence that its embedded guest agent matches the next selected release. |
 | Capacity and storage | Observe the selected node's available CPU, RAM, data mount and free space. Desktop example shape is 2 vCPU, 2048 MiB RAM +512 MiB overhead, 6144 MiB disk and 6144 MiB snapshot budget; qualification and system headroom are additional. Do not infer persistent capacity from a successful disposable run. |
 | HTTPS and browser trust | Choose an explicit isolated origin and routing. CLI/Node preflight require a private mode0600 CA file; Chromium must independently trust the origin. A private CA with explicit routing is possible, but must be configured and verified. No HTTP fallback or certificate-ignore option is accepted. No public domain is assumed. |
@@ -65,7 +65,8 @@ builder's cache support must not be assumed to exist in this desktop builder.
    using [control-plane setup](../control-plane-local-setup.md) and
    [node enrollment](../node-enrollment-setup.md). Keep the node CA private key off
    nodes. Retain installation configuration; do not seed machine or member rows.
-2. Provision unused service UID/GID, protected service/profile inputs, selected
+2. Provision the required `agents-cloud` UID/GID61002 (non-login, `/nonexistent`
+   home, no supplementary groups), protected service/profile inputs, selected
    storage/network resources and a short-lived ticket. Run `vmctl node service-plan
    --config /ABS/services.json --output /ABS/service-plan.json`, review its exact
    target, then `vmctl node service-apply --plan /ABS/service-plan.json` following
@@ -97,3 +98,79 @@ Delete and browser closure; complete milestone evidence still requires separate
 typed host resource/reservation/network cleanup and control-plane/node restart
 rediscovery. No host, domain, capacity, credential or artifact availability is
 asserted by this source review, and no remote actions were performed.
+
+## Runtime configuration handoff after network cleanup
+
+The service installer has fixed units, configuration and bind paths. “Distinct”
+means a reviewed fresh installation after the prior installation's proven cleanup;
+it does not mean running a second helper beside it with an invented UID. Refuse
+foreign or uncertain `/etc/agents-cloud-services`, `/opt/agents-cloud-services`,
+`/var/lib/agents-cloud-node`, service units and installation journals. Preserve
+uncertain evidence and use the existing recovery procedure before proceeding.
+
+Prepare these inputs in a new protected staging directory; paths below are
+placeholders, not a preapproved lab02 configuration:
+
+1. The TLS control-plane configuration also needs `node_ca_cert_file`,
+   `node_ca_key_file` and `execution_signing_key_file`. The latter is a distinct
+   protected Ed25519 PKCS8 PEM private key; do not reuse the TLS or node issuer key.
+   Keep it on the control-plane side. Start the persistent process with the three
+   relay flags above. Establish/reuse the intended administrator session through
+   ordinary bootstrap/login; do not run a second bootstrap against an existing
+   installation to manufacture users.
+2. Issue the node ticket only when the staged installation is ready:
+
+   ```sh
+   vmctl user enrollment-ticket --pool lab --request persistent-desktop-enroll-v1 \
+     --output /ABS/PRIVATE/new-node-ticket --ttl-seconds 600
+   ```
+
+   Supply the existing administrator connection/profile flags as documented in
+   the workflow runbook. Retain the receipt's `reserved_node_id`; the secret is
+   written only to the protected output. A replay preserves the reservation but
+   does not return the secret again.
+3. Bind that reservation in both `node.json`'s `expected_node_id` and the runtime
+   trust document's `node_id`. The trust document's `public_key` is the signing
+   key's 32-byte public key encoded as canonical unpadded base64url. It is not the
+   PEM text, DER wrapper or a hash. Follow [runtime installation](../runtime-installation.md).
+   In addition to the normal server/trust/ticket/state paths, use these node
+   settings for this workflow:
+
+   ```json
+   {
+     "helper_socket": "/run/agents-cloud-helper/helper.sock",
+     "auto_qualification": true,
+     "runtime_reconciliation": true,
+     "lifecycle_reconciliation": true,
+     "exec_reconciliation": true,
+     "file_reconciliation": true,
+     "terminal_relay": true,
+     "desktop_relay": true,
+     "file_stream_relay": true
+   }
+   ```
+
+   This is an overlay, not a standalone configuration. Service apply rewrites
+   protected credential paths and binds persistent node state; do not start a
+   separate enrollment process against that state.
+4. Extend the service-install configuration with `smoke_profile_file` and
+   `runtime.trust_file`, plus `runtime.capacity` fields `uid_base`, `gid_base`,
+   `vcpus`, `memory_mib`, `disk_mib`. Allocate unused guest identity ranges; these
+   are distinct from service UID61002. Because automatic qualification is enabled,
+   also supply `runtime.qualification_reserve` with `vcpus`, `memory_mib` and
+   `disk_mib`. Use the verified desktop profile and actual host budgets. Include
+   the [explicit node memory policy](../node-memory-policy.md); its runtime byte
+   budget must cover fleet plus qualification memory. Do not copy the minimal
+   Linux fixture's smaller capacity or the policy document's example unchanged.
+5. Run the plan/apply commands above, then replay the **same completed plan** to
+   verify installation and limits without reenrollment. Confirm the expected node
+   identity, qualification and policy alignment through normal APIs before user
+   Create. `enable_service:false` still starts both services; select boot
+   enablement explicitly for the persistent installation. Neither flag substitutes
+   for the separate restart/rediscovery acceptance gate.
+
+Useful preparation can proceed in parallel with the network gate: review the
+chosen desktop image provenance, build the protected input manifest without
+issuing the expiring ticket, and qualify local Node/Playwright/Chromium trust.
+Actual lab installation, enrollment and user workload wait for network cleanup.
+No new runtime source defect or completed installation is asserted here.

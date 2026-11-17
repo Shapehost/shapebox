@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 M3 runtime handoff: preparation now explicitly binds the reserved node ID, CP execution signing key, desktop runtime/profile, reconciliation/relay flags and qualification budgets. The service identity is fixed UID/GID61002; a distinct installation requires prior owned cleanup, not parallel fixed-path services. Source-local documentation only; installation and acceptance remain pending. [Configuration handoff](runbooks/m3-persistent-workflow-preparation.md#runtime-configuration-handoff-after-network-cleanup).
+
 2026-11-17 M3 preparation map: source review identifies the persistent installation, desktop artifact, ordinary-user role and trusted browser prerequisites for the existing combined workflow. Retained desktop discovery is read-only; the minimal lab02 candidate is not desktop qualification. No new runtime acceptance or source defect is claimed. [Next scoped steps](runbooks/m3-persistent-workflow-preparation.md).
 
 2026-11-17 recovered 7d0 run: retained launcher and guest report show two cycles passed with cleanup; original external-controller result is missing, and retained clock windows end before the held gate. Recovery validation refuses external acceptance. Fresh same-boot process/service observation and five-field parent comparison pass within their stated scope. No rerun or full network acceptance credited. [Recovered evidence and limits](reports/network-7d0-recovered-2026-11-17.md).
