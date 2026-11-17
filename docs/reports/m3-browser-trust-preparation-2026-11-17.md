@@ -141,3 +141,13 @@ directory. It has not been delivered or runtime-qualified, and no functional
 tests are credited by this preparation. It is a development build, not a signed
 published release. Actual operator/CP configuration, guest forwarding prerequisites,
 new desktop image qualification and ordinary-user workflow remain open.
+
+The staged delivery layout contains `bundle/bin`, `bundle/artifacts`, the source
+and two provenance files: 4,265 files totaling 163,142,128 bytes. Its inventory
+SHA256 is `0a995e2a077355e8ab4a0ad60f2ff939e0035bd6632fd929637d6ce47191caf2`;
+the 80,472,597-byte archive SHA256 is
+`b964c816805ba25d8f9d31772602c9c3e6c9c5a1f972895167205290b91a0e83`.
+Future guest runtime paths must use the extracted `bundle/bin` layout. Native
+operator vmctl remains separate in `operator-bin`. This is staged packaging
+evidence only; the original build-report hash is unchanged and delivery remains
+pending.

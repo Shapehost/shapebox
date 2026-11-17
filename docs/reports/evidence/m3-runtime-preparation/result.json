@@ -78,10 +78,20 @@
     "usage_probe_exit": 1,
     "usage_probe_expected": true
   },
+  "package_report_sha256": "654c9015268d46045ad3544edbb1409a1fbd29a1d326e651da03c2f69eede76f",
   "runtime_qualified": false,
   "source_commit": "c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6",
   "source_file_count": 4254,
   "source_manifest_sha256": "f436f398c8c2919d9e6da8d8198db9a83e732b4afd0d63d3f948260bb08b788b",
   "source_unchanged_after_build": true,
+  "staged_package": {
+    "archive_bytes": 80472597,
+    "archive_sha256": "b964c816805ba25d8f9d31772602c9c3e6c9c5a1f972895167205290b91a0e83",
+    "bytes": 163142128,
+    "delivered": false,
+    "files": 4265,
+    "inventory_sha256": "0a995e2a077355e8ab4a0ad60f2ff939e0035bd6632fd929637d6ce47191caf2",
+    "runtime_qualified": false
+  },
   "toolchain": "go version go1.27.3 darwin/arm64"
 }
