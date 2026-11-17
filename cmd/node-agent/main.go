@@ -43,6 +43,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "ordinary-resume-recovery-repair-deliver" {
 		return ordinaryRecoveryRepairDeliveryCommand(args[1:], os.Stdout)
 	}
+	if len(args) > 0 && (args[0] == "ordinary-resume-cleanup-deliver" || args[0] == "ordinary-resume-cleanup-progress" || args[0] == "ordinary-resume-cleanup-repair-deliver") {
+		return ordinaryResumeCleanupCommand(args[0], args[1:], os.Stdout)
+	}
 	if len(args) > 0 && (args[0] == "ordinary-resume-disposal-deliver" || args[0] == "ordinary-resume-disposal-repair-deliver" || args[0] == "ordinary-resume-disposal-progress") {
 		return ordinaryResumeDisposalCommand(args[0], args[1:], os.Stdout)
 	}
