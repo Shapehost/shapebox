@@ -106,7 +106,7 @@ func run(args []string, out io.Writer) error {
 		for _, e := range m.Entries {
 			rows = append(rows, row{e.Source, e.Target, e.Present, len(e.Inventory)})
 		}
-		return d03teardown.WriteJSON(out, map[string]any{"manifest": d03teardown.StateDir + "/manifest.json", "manifest_sha256": sha, "entries": rows, "install_file_drift": m.InstallFileDrift, "orphaned_ownership_after_account_removal": m.OrphanedOwnership, "applied": false})
+		return d03teardown.WriteJSON(out, map[string]any{"manifest": d03teardown.StateDir + "/manifest.json", "manifest_sha256": sha, "entries": rows, "install_file_drift": m.InstallFileDrift, "install_secret_inputs_unhashed": m.InstallSecretInputs, "orphaned_ownership_after_account_removal": m.OrphanedOwnership, "applied": false})
 	}
 	if err = only("manifest-sha256"); err != nil {
 		return err
