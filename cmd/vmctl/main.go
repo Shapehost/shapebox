@@ -48,6 +48,12 @@ func run(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "node-ca-init" {
 		return nodeCA(args[1:], out)
 	}
+	if len(args) > 0 && args[0] == "execution-key-init" {
+		return executionKeyInit(args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "execution-key-public" {
+		return executionKeyPublic(args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "bootstrap" {
 		return fmt.Errorf("usage: vmctl bootstrap --config FILE --token-file FILE [--ttl 15m]")
 	}

@@ -77,6 +77,19 @@ test('Ready host text limits the claim to Linux microVM checks',async()=>{
  assert.match(text(a.get('nodes')),/Ready — Linux microVM checks passed/);
 });
 
+test('host inventory follows the page cursor and stops on a non-advancing cursor',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ const node=id=>({id,pool:'lab',state:'Validating',sequence:0,capabilities:{},last_heartbeat:null,certificate_expires_at:'2030-01-01'});
+ a.responses.push(ok({nodes:[node('a1'),node('a2')],next_after:'a2'}),ok({nodes:[node('b1')]}));
+ await a.run('refreshNodes()');
+ assert.deepEqual(a.calls.map(c=>c.path).filter(p=>p.startsWith('/v1/nodes')),['/v1/nodes?limit=500','/v1/nodes?limit=500&after=a2']);
+ assert.equal(a.get('nodes').children.length,3);
+ const b=app();await settle();b.run('admin=true');
+ b.responses.push(ok({nodes:[node('a1')],next_after:'a1'}),ok({nodes:[node('a1')],next_after:'a1'}));
+ await b.run('refreshNodes()');
+ assert.equal(b.calls.filter(c=>c.path.startsWith('/v1/nodes')).length,2);
+});
+
 const template={id:'t1',spec:{name:'Linux',vcpus:1,memory_mib:128,network_mode:'restricted_ipv4_egress',overhead_mib:64,disk_mib:256}};
 const machine={id:'m1',template_id:'t1',generation:2,desired_state:'running',observed_state:'stopped',runtime_current:false};
 async function machineApp(manage=true){const a=app();await settle();a.responses.push(ok({templates:[template],can_manage:manage}),ok({machines:[machine]}));await a.run("selectProject('p1')");return a;}

@@ -122,6 +122,7 @@ placeholders, not a preapproved lab02 configuration:
 1. The TLS control-plane configuration also needs `node_ca_cert_file`,
    `node_ca_key_file` and `execution_signing_key_file`. The latter is a distinct
    protected Ed25519 PKCS8 PEM private key; do not reuse the TLS or node issuer key.
+   Create it with `vmctl execution-key-init --key-file ABS_PATH` ([install](../operator/install.md#execution-signing-key)).
    Keep it on the control-plane side. Start the persistent process with the three
    relay flags above. Establish/reuse the intended administrator session through
    ordinary bootstrap/login; do not run a second bootstrap against an existing

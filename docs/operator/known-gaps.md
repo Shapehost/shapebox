@@ -14,7 +14,6 @@ record.
 | Production release signing key custody, distribution, rotation and revocation (owner decision, D-03/D-04). Only a disposable test key has signed anything. | [signed release archives](../signed-release-archives.md), [SECURITY.md](../../SECURITY.md) |
 | No source publication process. `release-build` produces no source archive. Where the source commit is published is undecided. That location matters for the MPL-2.0 obligation on the locally patched noVNC `core/rfb.js`. | [SBOM known limits](../signed-release-archives.md#sboms-and-third-party-notices) |
 | No project licence (owner decision, D-03). The SBOM records the project licence as `NOASSERTION`. | [supported versions](../supported-versions.md) |
-| `control-plane-recovery` is not in the release archive. The archive ships only `control-plane`, `guest-agent`, `node-agent` and `vmctl`. | `internal/releasebuild/build.go` (`names`) |
 | No container image publication or signing. Compose is development-only, with native ARM64 evidence only. | [Compose](../control-plane-compose.md) |
 | Release verification has no freshness or anti-rollback check. | [signed release archives](../signed-release-archives.md) |
 | SBOMs do not cover guest images, Firecracker, kernels or PostgreSQL. There is no detached SBOM signature or attestation. | [SBOM known limits](../signed-release-archives.md#sboms-and-third-party-notices) |
@@ -30,12 +29,10 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| No product command generates the control-plane execution signing key, or derives its unpadded base64url public key for a node's runtime trust document. Only the development Compose initializer generates one. | `internal/devcompose/init.go` is the only caller of `executiongrant.GenerateKey` |
-| No shipped control-plane service unit. The operator writes their own service definition. | [linux-user-workflow](../runbooks/linux-user-workflow.md) |
-| The `agents-cloud` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. | `internal/serviceinstall/account.go` |
-| Enrollment tickets cannot be cancelled. A ticket whose issuance reply was lost stays live until it expires. | [node enrollment](../node-enrollment-setup.md) |
+| The shipped control-plane unit (`share/systemd/agents-cloud-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
+| The node `agents-cloud` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `agents-cloud-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
+| Expired-certificate recovery tickets cannot be cancelled (enrollment tickets can). They expire after at most 600 seconds. | `internal/enrollment/certificate_recovery.go` |
 | Fresh persistent-install workflow qualification is pending, and native amd64 runtime is unqualified. | [linux-user-workflow](../runbooks/linux-user-workflow.md), tracker M1-03 |
-| Node inventory listing fails above 1,000 nodes (no pagination). | `internal/enrollment/store.go` |
 
 ## Upgrade and maintenance
 
@@ -47,7 +44,7 @@ record.
 | RAM checkpoints cannot survive a reboot or a host stack change. Old-boot checkpoint recovery and BMC fencing are absent. | [checkpoint ownership](../checkpoint-ownership.md), [resilience drills](../runbooks/resilience-drills.md) |
 | The drain, upgrade and other M7-02 resilience drills are specified but have not run on an installed node. | [resilience drills](../runbooks/resilience-drills.md) |
 | No control-plane upgrade or rollback procedure. Migrations are forward-only and an older binary refuses a newer schema. Recovery means restoring into a fresh installation. | `migrations/migrate.go` |
-| Node revocation is API- and dashboard-only (no `vmctl` subcommand), with no un-revoke. | `internal/httpapi`, `cmd/vmctl/user_onboarding.go` |
+| Node revocation has no un-revoke. A revoked host must re-enroll with a new ticket and a new identity. | `internal/enrollment/store.go` (`Revoke`) |
 
 ## Trust and keys
 
@@ -85,3 +82,17 @@ record.
 | No multi-day soak has run. | [soak](../runbooks/soak.md) |
 | No backup scheduling, retention or off-site copies, and no installed DR drill. Node-side state is not backed up. | [disaster recovery](../runbooks/disaster-recovery.md#remaining-gates) |
 | No high availability for the control plane. | [Compose](../control-plane-compose.md) |
+
+## Closed since the first draft
+
+These entries were removed from the tables above. Each one is a source change
+with unit and PostgreSQL tests, not installed-host evidence.
+
+| Former gap | Now |
+| --- | --- |
+| `control-plane-recovery` was not in the release archive. | The archive ships it with its own SBOM and notices coverage ([install](install.md#1-verify-the-signed-release)). |
+| No product command generated the execution signing key or derived its public key. | `vmctl execution-key-init` and `vmctl execution-key-public` ([install](install.md#execution-signing-key)). |
+| No shipped control-plane service unit. | `share/systemd/agents-cloud-control-plane.service` and an optional `share/sysusers.d` account file ([install](install.md#control-plane-service-unit)). |
+| Enrollment tickets could not be cancelled. | `vmctl user enrollment-ticket-cancel`, `POST /v1/node-enrollments/{id}/cancel` ([nodes](nodes.md#cancelling-a-ticket)). |
+| Node inventory failed above 1,000 nodes. | Cursor pagination: `GET /v1/nodes?limit=N&after=ID`, and `vmctl user nodes` follows it ([nodes](nodes.md#inventory)). |
+| Node revocation had no `vmctl` subcommand. | `vmctl user node-revoke --node ID --confirm ID` ([nodes](nodes.md#revocation)). |

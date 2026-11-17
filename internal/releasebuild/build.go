@@ -27,7 +27,23 @@ import (
 
 const GoVersion = "go1.27.3"
 
-var names = []string{"control-plane", "guest-agent", "node-agent", "vmctl"}
+// names lists every shipped binary, in archive order. control-plane-recovery is the
+// operator backup/restore tool for a whole control-plane installation.
+var names = []string{"control-plane", "control-plane-recovery", "guest-agent", "node-agent", "vmctl"}
+
+// packagedFile is a reviewed, tracked non-executable file shipped verbatim in the
+// archive. Source paths are relative to the clean repository root.
+type packagedFile struct{ Source, Path string }
+
+// packaged lists the reviewed service definitions shipped beside the binaries. They are
+// ordinary signed-manifest entries; installing them is an explicit operator step.
+var packaged = []packagedFile{
+	{"packaging/systemd/agents-cloud-control-plane.service", "share/systemd/agents-cloud-control-plane.service"},
+	{"packaging/sysusers.d/agents-cloud-control-plane.conf", "share/sysusers.d/agents-cloud-control-plane.conf"},
+}
+
+// maxPackagedBytes bounds one packaged text file.
+const maxPackagedBytes = 64 << 10
 
 type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary string }
 type Result struct{ Archive, Manifest, Signature, Companion string }
@@ -208,7 +224,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e = os.Mkdir(filepath.Join(stage, "bin"), 0700); e != nil {
 		return fail("private build directory unavailable")
 	}
-	entries := make([]release.Entry, 0, len(names)+len(names)+1)
+	entries := make([]release.Entry, 0, len(names)+len(names)+1+len(packaged))
 	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(stage, "bin", name)
@@ -242,6 +258,11 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 		return Result{}, e
 	}
 	entries = append(entries, supply...)
+	shipped, e := packagedFiles(repo, stage)
+	if e != nil {
+		return Result{}, e
+	}
+	entries = append(entries, shipped...)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	after, e := cleanHead(ctx, run, repo)
 	if e != nil || after != head {
@@ -413,4 +434,55 @@ func supplyChainFiles(ctx context.Context, run runner, goBinary string, env []st
 		entries = append(entries, release.Entry{Path: path, Size: int64(len(data)), SHA256: digest(data), Mode: 0644})
 	}
 	return entries, nil
+}
+
+// packagedFiles copies the reviewed packaging files from the clean source tree into the
+// staging tree. Each source must be a bounded regular file (never a link) inside the
+// repository; the clean-tree checks before and after the build bind it to HEAD.
+func packagedFiles(repo, stage string) ([]release.Entry, error) {
+	entries := make([]release.Entry, 0, len(packaged))
+	for _, p := range packaged {
+		source := filepath.Join(repo, filepath.FromSlash(p.Source))
+		if !inside(repo, source) {
+			return nil, errors.New("packaged file outside source")
+		}
+		data, e := readPackaged(repo, source)
+		if e != nil {
+			return nil, errors.New("packaged file missing or invalid: " + p.Source)
+		}
+		target := filepath.Join(stage, filepath.FromSlash(p.Path))
+		if e = os.MkdirAll(filepath.Dir(target), 0700); e != nil {
+			return nil, errors.New("staging directory unavailable")
+		}
+		if e = exclusive(target, data, 0600); e != nil {
+			return nil, errors.New("packaged file could not be staged")
+		}
+		entries = append(entries, release.Entry{Path: p.Path, Size: int64(len(data)), SHA256: digest(data), Mode: 0644})
+	}
+	return entries, nil
+}
+
+// readPackaged reads one bounded regular packaged file. repo is already resolved, so
+// a parent directory that resolves elsewhere (a tracked directory symlink) is
+// refused, and the file itself is opened without following a final link and
+// checked on the open descriptor, so a swap after validation cannot substitute it.
+func readPackaged(repo, source string) ([]byte, error) {
+	parent, e := filepath.EvalSymlinks(filepath.Dir(source))
+	if e != nil || parent != filepath.Dir(source) || !inside(repo, parent) {
+		return nil, errors.New("packaged file parent is not a plain source directory")
+	}
+	f, e := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > maxPackagedBytes {
+		return nil, errors.New("packaged file is not a bounded regular file")
+	}
+	data, e := io.ReadAll(io.LimitReader(f, maxPackagedBytes+1))
+	if e != nil || int64(len(data)) != st.Size() {
+		return nil, errors.New("packaged file changed while reading")
+	}
+	return data, nil
 }

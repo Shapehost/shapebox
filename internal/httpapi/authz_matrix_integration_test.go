@@ -193,10 +193,17 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	desktopBroker := desktoprelay.New(relayCtx)
 	t.Cleanup(func() { stopRelays(); terminalBroker.Close() })
 	cfg := config.Config{Listen: "127.0.0.1:443", ExternalOrigin: authzOrigin, DatabaseURLFile: "/test/database-url", TLSCertFile: "/test/tls.crt", TLSKeyFile: "/test/tls.key", ExecutionSigningKeyFile: "/test/execution-signing.key", NodeCACertFile: "/test/node-ca.crt", NodeCAKeyFile: "/test/node-ca.key", PublicationBackendID: "matrix", PublicationBackendSHA256: strings.Repeat("b", 64), PublicationBackendScope: "local"}
-	handler, e := NewWithTerminalRelay(svc, cfg, enrollment.NewStore(db, issuer), store, terminalBroker, relayCtx)
+	nodes := enrollment.NewStore(db, issuer)
+	handler, e := NewWithTerminalRelay(svc, cfg, nodes, store, terminalBroker, relayCtx)
 	if e != nil {
 		t.Fatal(e)
 	}
+	// An unredeemed enrollment ticket for the administrator cancellation route.
+	ticket, e := nodes.Issue(ctx, f.admin.id, "lab", "authz-matrix-ticket", 10*time.Minute)
+	if e != nil {
+		t.Fatal("ticket", e)
+	}
+	f.resources["ticket"] = ticket.ID
 	policy, e := previeworigin.New(authzOrigin, authzPreviewBase)
 	if e != nil {
 		t.Fatal(e)

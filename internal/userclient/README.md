@@ -90,7 +90,11 @@ recovery rather than silently releasing capacity.
 
 Operator onboarding commands (`nodes`, `artifact-policies`, `enrollment-ticket`,
 `artifact-policy-register`, `node-capacity-set`, `project-quota-set`, and
-`template-register`) use existing authenticated administrator endpoints. See
+`template-register`) use existing authenticated administrator endpoints.
+`nodes` follows the `GET /v1/nodes?limit=&after=` cursor in pages of 100 and
+prints the combined `{"nodes":[…]}`; `--limit`/`--after` read one page.
+`node-revoke` and `enrollment-ticket-cancel` call the server-idempotent revoke
+and cancel endpoints and keep no local request record. See
 [the persistent Linux runbook](../../docs/runbooks/linux-user-workflow.md).
 Their private request records retain exact normalized specifications and stable
 registration keys; every retry reaches current server authorization rather than
