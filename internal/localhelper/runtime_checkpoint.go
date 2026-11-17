@@ -66,6 +66,22 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"transition-terminal" || r.URL.Path == checkpointPrefix+"transition-terminal-prepare" || r.URL.Path == checkpointPrefix+"transition-terminal-lookup" {
+		h.serveTransitionTerminal(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-disposal" || r.URL.Path == checkpointPrefix+"transition-disposal-prepare" || r.URL.Path == checkpointPrefix+"transition-disposal-lookup" {
+		h.serveTransitionDisposal(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-ambiguous-disposal" || r.URL.Path == checkpointPrefix+"transition-ambiguous-disposal-prepare" || r.URL.Path == checkpointPrefix+"transition-ambiguous-disposal-lookup" {
+		h.serveTransitionAmbiguousDisposal(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"transition-predecessor-disposal" || r.URL.Path == checkpointPrefix+"transition-predecessor-disposal-prepare" || r.URL.Path == checkpointPrefix+"transition-predecessor-disposal-lookup" {
+		h.serveTransitionPredecessorDisposal(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"resume-disposal" || r.URL.Path == checkpointPrefix+"resume-disposal-prepare" || r.URL.Path == checkpointPrefix+"resume-disposal-lookup" {
 		h.serveCheckpointResumeDisposal(w, r)
 		return

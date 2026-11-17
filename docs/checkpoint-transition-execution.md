@@ -228,3 +228,80 @@ runtime or full transition readiness is claimed. The container used a private
 FOWNER capabilities for owned filesystem fixtures. Earlier setup attempts using
 the image entrypoint/default user, no CHOWN, and world-writable `/tmp` refused or
 skipped and are not credited as passed runtime tests.
+
+## Explicit transition recovery transport
+
+The recovery transport now composes the existing control-plane ledger, installed
+node identity, and root-helper protocol for four phases:
+
+| Phase | Recovery operation |
+| --- | --- |
+| `transition-terminal` | Exact terminal retirement, repair, or no-delivery cancellation |
+| `transition-disposal` | Physically dispose an accepted never-launched transition copy |
+| `transition-ambiguous-disposal` | Drain and dispose an accepted ambiguous transition copy |
+| `transition-predecessor-disposal` | Physically dispose the original generation's retired copy |
+
+An administrator admits one operation with `POST
+/v1/projects/{project}/machines/{machine}/checkpoint-transition-terminal`,
+`checkpoint-transition-repair`, `checkpoint-transition-no-delivery`, or the
+corresponding `checkpoint-transition-*-disposal` endpoint. Standard terminal
+admission requires `key`, `kind`, and `expected_ownership`, with the optional
+`unacknowledged` actual launch identity. Repair and no-delivery require `key`,
+`expected_ownership`, and the exact original `authority`. Disposal requires
+`key` and `terminal_operation_id`. All existing project, administrator, pool,
+assignment, issuance-expiry, exact ledger, and accounting predicates remain in
+the Store transaction. A request body is never execution authority.
+
+The response contains `checkpoint.command.operation_id` and the full immutable
+command. Use the command's typed `SHA256()` value to select delivery explicitly:
+
+```sh
+node-agent checkpoint-transition-deliver \
+  --config /path/to/protected/original-node.json \
+  --phase transition-terminal \
+  --operation <exact-admitted-operation-id> \
+  --command-sha256 <exact-typed-command-hash>
+```
+
+This command opens the existing installed node identity and helper socket in
+recovery mode. It neither enrolls nor heartbeats, launches normal workers, nor
+reconciles another operation. It fetches only the selected operation through
+mTLS and rejects a different operation, command, node, or target generation.
+The node writes the command and preparation request before contacting the
+helper, execution intent before mutation, and the returned receipt before
+control-plane acknowledgement. A lost helper reply is recovered through the
+exact protected receipt lookup; a lost acknowledgement replays the saved
+receipt. Expired preparations require a new bounded session without clearing
+uncertain prior intent. Journals for unrelated work are preserved.
+
+Helper preparation, execution, and lookup use typed
+`/v1/linux-runtime/checkpoint/transition-<phase>` routes with `-prepare` and
+`-lookup` suffixes. Fresh signatures bind the configured issuer, node, target
+generation, operation, scope, and exact DTO hash. Preparation extends the
+response deadline only to its signed expiry; execution is bounded by both the
+execution grant and retained preparation. Historical lookup checks the exact
+command/node/generation and returns only a validated protected receipt. Helper
+wire envelopes are bounded at 128 KiB; node journals retain the existing 512 KiB
+bound. No source manifest or historical generation is rewritten.
+
+Validation on 2026-11-17:
+
+- Full native `internal/nodeclient`, `internal/httpapi`, and `cmd/node-agent`
+  package tests pass. Full `internal/localhelper` tests pass with a short
+  protected `TMPDIR`; the first macOS run exceeded the Unix socket path limit
+  in the existing readiness-notification test.
+- All four families exercise wrong preparation/execution scopes, wrong
+  hashes/nodes/generations, expired authority, invalid receipts, fresh delivery,
+  expired sessions, lost helper replies, and lost completion acknowledgements.
+- Actual local PostgreSQL `TestTransitionRecoveryHTTPAuthorityAndReplay`
+  passes: administrator admission, mTLS refusal, immutable grant replay, exact
+  completion replay, substituted-receipt refusal, and retained physical debt.
+- Linux ARM64 root tests pass all four `TestTransition*UnixTransport` cases
+  through actual Unix sockets and configured issuer signatures in a bounded
+  read-only, network-disabled container. Runtime operations use injected
+  managers; this does not claim an installed transition or a real KVM launch.
+
+Transition resume/launch delivery, ambiguous retirement delivery, ownership
+observation, successor collection, and full cleanup transport are still closed
+and remain the next composition slice. Exported Store adapters alone do not
+register those routes. Installed acceptance remains a separate gate.

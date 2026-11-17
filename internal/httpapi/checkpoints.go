@@ -105,6 +105,14 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 }
 func isNodeCheckpointRoute(path string) bool {
 	switch path {
+	case "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", "/v1/nodes/checkpoints/transition-predecessor-disposal-complete":
+		return true
+	case "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete":
+		return true
+	case "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-disposal-authorize", "/v1/nodes/checkpoints/transition-disposal-complete":
+		return true
+	case "/v1/nodes/checkpoints/transition-terminal-prepare-authorize", "/v1/nodes/checkpoints/transition-terminal-authorize", "/v1/nodes/checkpoints/transition-terminal-complete":
+		return true
 	case transitionAcceptPath:
 		return true
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
@@ -126,6 +134,18 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	if h.machines == nil {
 		failure(w, 404, "not_found")
 		return true
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-terminal-") {
+		return h.nodeCheckpointTransitionTerminalRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-disposal-") {
+		return h.nodeCheckpointTransitionDisposalRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-ambiguous-disposal-") {
+		return h.nodeCheckpointTransitionAmbiguousDisposalRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/transition-predecessor-disposal-") {
+		return h.nodeCheckpointTransitionPredecessorDisposalRequest(w, r)
 	}
 	if h.checkpointTransitionAccept(w, r) {
 		return true
