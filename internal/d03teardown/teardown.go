@@ -753,10 +753,10 @@ func (e *Env) installBinding(m *Manifest) error {
 		return errors.New("install journal is not bound to this installation")
 	}
 	m.InstallPlanSHA256 = done.PlanDigest
-	current := map[string]string{}
+	current := map[string]Record{}
 	for _, en := range m.Entries {
 		for rel, rec := range en.Inventory {
-			current[filepath.Join(en.Source, rel)] = rec.SHA256
+			current[filepath.Join(en.Source, rel)] = rec
 		}
 	}
 	for _, f := range done.Files {
@@ -778,7 +778,7 @@ func (e *Env) installBinding(m *Manifest) error {
 			if f.SHA256 != "" {
 				return fmt.Errorf("secret input unexpectedly hashed in install journal: %s", f.Path)
 			}
-			if _, ok := current[f.Path]; !ok {
+			if cur, ok := current[f.Path]; !ok || cur.Kind != "file" {
 				return fmt.Errorf("secret input missing from installation: %s", f.Path)
 			}
 			m.InstallSecretInputs = append(m.InstallSecretInputs, f.Path)
@@ -787,7 +787,7 @@ func (e *Env) installBinding(m *Manifest) error {
 		if !hexPin.MatchString(f.SHA256) {
 			return fmt.Errorf("installed file has no recorded sha256: %s", f.Path)
 		}
-		if cur, ok := current[f.Path]; !ok || cur != f.SHA256 {
+		if cur, ok := current[f.Path]; !ok || cur.Kind != "file" || cur.SHA256 != f.SHA256 {
 			m.InstallFileDrift = append(m.InstallFileDrift, f.Path)
 		}
 	}

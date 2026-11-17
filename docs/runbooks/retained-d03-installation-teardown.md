@@ -134,7 +134,8 @@ lock and the manifest. It refuses unless all of the following hold:
   restored. The secret inputs `ticket` and `publication-credentials.json`
   are journalled by the installer without a hash (as `serviceinstall` replay
   requires); they are listed under `install_secret_inputs_unhashed` instead,
-  must be present and unhashed, and any other unhashed journal entry refuses.
+  must be present regular files with no journal hash, and any other unhashed
+  journal entry refuses. `plan` prints both lists.
 - Pinned preserved files match. Direct-child listings of `/var/lib/agents-cloud`,
   `…/runs`, `/opt/agents-cloud-lab` and `/opt` are recorded. Listed paths that
   stay owned by 61002 after account removal go into

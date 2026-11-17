@@ -1104,6 +1104,12 @@ func TestInstallJournalSecretInputs(t *testing.T) {
 			})
 		}, "secret input unexpectedly hashed"},
 		{"ticket missing", func(f *fixture) { os.Remove(f.env.path(ConfigRoot + "/ticket")) }, "secret input missing"},
+		{"ticket replaced by a directory", func(f *fixture) {
+			os.Remove(f.env.path(ConfigRoot + "/ticket"))
+			if err := os.Mkdir(f.env.path(ConfigRoot+"/ticket"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, "secret input missing from installation: " + ConfigRoot + "/ticket"},
 		{"other file unhashed", func(f *fixture) {
 			rewrite(f, func(fs []map[string]any) []map[string]any {
 				for _, x := range fs {
