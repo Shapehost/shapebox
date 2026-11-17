@@ -120,6 +120,22 @@ The S3 contract test is opt-in (`-tags integration` plus
 loopback only). Each run uses a random prefix, cleans it, and verifies the prefix
 is empty. A skipped run is not storage acceptance.
 
+**Independent review rerun (Go 1.27.3 linux/arm64 container, PostgreSQL 16.15 on
+tmpfs, SeaweedFS 4.53 on tmpfs; after merging the integration branch at
+`2a27a737`).** `go vet ./...` and integration-tagged vet pass. Race tests pass for
+snapshotpublication, snapshotstore (incl. both SeaweedFS contract tests),
+publicationconfig, config, serviceinstall, cprecovery, cmd/control-plane,
+`nodeclient -run 'Publication|Collection|Multipart'`, and PostgreSQL
+`machines -run 'Publication|Observability'`. PostgreSQL
+`machines -run 'Snapshot|Restore|Recovery'` passed except
+`TestOrdinaryResumeRecoveryDeliveryRetainsHistoryAndRequiresIssuedGrant`
+(context deadline under load; passes alone). Full PostgreSQL `httpapi` passed except
+an intermittent `DROP SCHEMA` cleanup deadlock against still-running test-server
+queries on `auth_sessions`/`machine_incarnations` (desktop/terminal gateway
+tests; pass on rerun; no migration-58 relation involved). Migration upgrade-history
+failures are the same nine as on the base branch. The full `nodeclient` race suite
+was not run (compiler OOM on the shared host).
+
 ## Remaining gates
 
 - **M4-02**: restore to a second qualified host with the source unavailable.
