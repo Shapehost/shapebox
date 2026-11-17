@@ -85,6 +85,19 @@ func TestOutputGuardsRefuseUnsafeLocations(t *testing.T) {
 	if err := createPrivateFile(filepath.Join(repo, "nested", "keys"), []byte("x")); err == nil || !strings.Contains(err.Error(), "Git") {
 		t.Fatal("output inside Git work tree accepted", err)
 	}
+	// A symlinked ancestor must not hide an enclosing Git work tree.
+	if err := os.Mkdir(filepath.Join(repo, "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(repo, "deep"), filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, "deep", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := createPrivateFile(filepath.Join(dir, "alias", "sub", "keys"), []byte("x")); err == nil || !strings.Contains(err.Error(), "Git") {
+		t.Fatal("output inside Git work tree through symlinked ancestor accepted", err)
+	}
 	out := filepath.Join(dir, "out")
 	if err := createPrivateFile(out, []byte("x")); err != nil {
 		t.Fatal(err)

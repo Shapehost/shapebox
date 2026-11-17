@@ -58,6 +58,20 @@ func guardOutputParent(path string) error {
 			return errors.New("output must not be inside a Git work tree")
 		}
 		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	// A symlinked ancestor can place the parent inside a Git work tree that
+	// the lexical walk above never visits; check the resolved ancestry too.
+	real, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return errors.New("output ancestry unavailable")
+	}
+	for dir := real; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return errors.New("output must not be inside a Git work tree")
+		}
+		if dir == filepath.Dir(dir) {
 			return nil
 		}
 	}
