@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,7 @@ func TestTerminalSocketRejectsBoundaryBeforeUpgrade(t *testing.T) {
 	defer cancel()
 	broker := terminalrelay.New(ctx)
 	defer broker.Close()
-	h := &Handler{origin: "https://control.example", host: "control.example", cookie: "session", terminalBroker: broker, terminalContext: ctx, terminalSlots: make(chan struct{}, 64)}
+	h := &Handler{origin: "https://control.example", host: "control.example", cookie: "session", terminalBroker: broker, terminalContext: ctx, terminalSlots: streamlimit.New(terminalStreamCapacity, streamlimit.DefaultShares())}
 	for _, tc := range []struct {
 		name, path, origin, protocol string
 		status                       int

@@ -92,6 +92,12 @@ func previewLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 		if e != nil {
 			return empty, e
 		}
+		// Every live preview operation (read, discovery, bootstrap ticket
+		// issuance and redemption, attach, check and renewal) re-checks the
+		// Android gate; only revocation (fresh == false) stays available.
+		if e = rawAndroidGate(c); e != nil {
+			return empty, e
+		}
 		if previewRuntime(project, c) != r.Discovery.Runtime {
 			return empty, ErrConflict
 		}
@@ -156,7 +162,7 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return empty, false, e
 	}
-	if e = refuseRawAndroid(c); e != nil {
+	if e = rawAndroidGate(c); e != nil {
 		return empty, false, e
 	}
 	var retained, live, machineLive int

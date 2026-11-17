@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"encoding/pem"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -139,7 +140,7 @@ func TestIdleBrowserFixture(t *testing.T) {
 	h := handler.(*Handler)
 	h.terminalBroker = broker
 	h.terminalContext = ctx
-	h.terminalSlots = make(chan struct{}, 64)
+	h.terminalSlots = streamlimit.New(terminalStreamCapacity, streamlimit.DefaultShares())
 	server.Config.Handler = h
 	server.StartTLS()
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})

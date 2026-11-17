@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
@@ -27,7 +28,7 @@ func TestPreviewHTTPOriginSessionCSRFAndNodeBoundary(t *testing.T) {
 	defer cancel()
 	f.handler.previewBroker = previewrelay.New(ctx)
 	f.handler.previewContext = ctx
-	f.handler.previewManagementSlots = make(chan struct{}, 16)
+	f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
 	policy, _ := previeworigin.New("https://console.control.test", "https://apps.preview.test")
 	f.handler.previewPolicy = &policy
 	f.handler.machines = machines.NewStore(f.db)
@@ -295,7 +296,7 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	f.handler.previewBroker = broker
 	f.handler.previewContext = ctx
 	f.handler.previewPolicy = &policy
-	f.handler.previewManagementSlots = make(chan struct{}, 16)
+	f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
 	var der []byte
 	if e = f.db.QueryRowContext(ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
 		t.Fatal(e)

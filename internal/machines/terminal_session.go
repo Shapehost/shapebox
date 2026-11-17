@@ -96,6 +96,15 @@ func terminalLoadAuthorized(ctx context.Context, tx *sql.Tx, p auth.Principal, p
 	if e != nil {
 		return empty, e
 	}
+	// Live terminal operations (discovery, ticket issuance, attach, dispatch,
+	// renewal) re-check the Android gate, so sessions created before the
+	// creation gate existed cannot be reattached. Reads and close
+	// (allowClosed) stay available so such a session can still be ended.
+	if !allowClosed {
+		if e = rawAndroidGate(current); e != nil {
+			return empty, e
+		}
+	}
 	r, e := scanTerminal(tx.QueryRowContext(ctx, `SELECT `+terminalColumns+` FROM terminal_sessions WHERE id=$1 AND project_id=$2 AND machine_id=$3 FOR UPDATE`, identifier, project, machine))
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, ErrUnauthorized
@@ -169,7 +178,7 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 	if e != nil {
 		return empty, false, e
 	}
-	if e = refuseRawAndroid(current); e != nil {
+	if e = rawAndroidGate(current); e != nil {
 		return empty, false, e
 	}
 	var total, live, authLive int

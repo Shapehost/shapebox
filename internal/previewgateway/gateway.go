@@ -12,6 +12,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -39,15 +40,25 @@ type Gateway struct {
 	policy previeworigin.Policy
 	store  authority
 	broker *previewrelay.Broker
-	slots  chan struct{}
+	// slots bounds proxied preview streams globally, per user and per project.
+	// It is taken only after AttachPreview authenticated the preview session.
+	slots *streamlimit.Pool
 }
 
-func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker) (*Gateway, error) {
-	if ctx == nil || p.BaseOrigin() == "" || s == nil || b == nil {
+// PreviewStreamCapacity is the gateway's global proxied-stream bound.
+const PreviewStreamCapacity = 32
+
+func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker, shares streamlimit.Shares) (*Gateway, error) {
+	if ctx == nil || p.BaseOrigin() == "" || s == nil || b == nil || shares.Validate() != nil {
 		return nil, errUnavailable
 	}
-	return &Gateway{ctx, p, s, b, make(chan struct{}, 32)}, nil
+	return &Gateway{ctx, p, s, b, streamlimit.New(PreviewStreamCapacity, shares)}, nil
 }
+
+// busyError is a typed pool refusal, answered with 429 and the refusing scope.
+type busyError struct{ scope streamlimit.Scope }
+
+func (e busyError) Error() string { return "preview capacity: " + string(e.scope) }
 func security(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -66,13 +77,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid preview host", 421)
 		return
 	}
-	select {
-	case g.slots <- struct{}{}:
-		defer func() { <-g.slots }()
-	default:
-		http.Error(w, "preview busy", 503)
-		return
-	}
+	// No slot is taken before authentication: forged cookies and bootstrap
+	// tickets cost one bounded database lookup each and never occupy the pool.
 	if r.URL.Path == BootstrapPath {
 		g.bootstrap(w, r, host)
 		return
@@ -124,6 +130,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(g.ctx, cancel)
 	defer stop()
 	stream, finish, err := g.attach(ctx, cancel, token, host)
+	var busy busyError
+	if errors.As(err, &busy) {
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprintf(w, `{"error":"preview_capacity","scope":%q}`+"\n", busy.scope)
+		return
+	}
 	if err != nil {
 		http.Error(w, "preview unavailable", 409)
 		return

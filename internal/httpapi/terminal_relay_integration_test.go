@@ -15,6 +15,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/coder/websocket"
 	"math/big"
@@ -136,7 +137,7 @@ func terminalRunningFixture(t *testing.T) (*eventFixture, string, *terminalrelay
 	t.Cleanup(func() { cancel(); b.Close() })
 	f.handler.terminalBroker = b
 	f.handler.terminalContext = ctx
-	f.handler.terminalSlots = make(chan struct{}, 64)
+	f.handler.terminalSlots = streamlimit.New(terminalStreamCapacity, streamlimit.DefaultShares())
 	return f, m.ID, b
 }
 func terminalPOST(t *testing.T, f *eventFixture, path, token, body string, want int, out any) {

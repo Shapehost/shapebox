@@ -6,6 +6,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"testing"
 )
 
@@ -13,7 +14,7 @@ func TestIdlePreviewEntryPreservesExplicitSuspension(t *testing.T) {
 	f, machine, _ := terminalRunningFixture(t)
 	f.handler.previewBroker = previewrelay.New(f.ctx)
 	f.handler.previewContext = f.ctx
-	f.handler.previewManagementSlots = make(chan struct{}, 16)
+	f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
 	policy, e := previeworigin.New("https://console.control.test", "https://apps.preview.test")
 	if e != nil {
 		t.Fatal(e)
@@ -54,7 +55,7 @@ func TestIdlePreviewForeignProjectOwnerDeniedWithoutMutation(t *testing.T) {
 	f, machine, _ := terminalRunningFixture(t)
 	f.handler.previewBroker = previewrelay.New(f.ctx)
 	f.handler.previewContext = f.ctx
-	f.handler.previewManagementSlots = make(chan struct{}, 16)
+	f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
 	policy, err := previeworigin.New("https://console.control.test", "https://apps.preview.test")
 	if err != nil {
 		t.Fatal(err)

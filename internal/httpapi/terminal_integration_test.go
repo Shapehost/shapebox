@@ -6,6 +6,7 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"io"
 	"net/http"
@@ -21,7 +22,7 @@ func TestTerminalHTTPUsesSessionAndCSRFBoundary(t *testing.T) {
 	defer broker.Close()
 	f.handler.terminalBroker = broker
 	f.handler.terminalContext = ctx
-	f.handler.terminalSlots = make(chan struct{}, 64)
+	f.handler.terminalSlots = streamlimit.New(terminalStreamCapacity, streamlimit.DefaultShares())
 	f.handler.machines = machines.NewStoreWithSigner(f.db, nil)
 	path := f.server.URL + "/v1/projects/" + f.project + "/machines/" + strings.Repeat("a", 32) + "/terminals"
 	for _, tc := range []struct {

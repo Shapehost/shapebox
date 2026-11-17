@@ -7,15 +7,20 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 type fakeAuthority struct {
 	check                        func() error
+	attach                       func() error
+	authorize                    func() error
+	mu                           sync.Mutex
 	consumed, attached, released int
 	host                         string
 	a                            machines.PreviewAttachment
@@ -29,7 +34,14 @@ func (f *fakeAuthority) ConsumePreviewTicket(_ context.Context, token, host stri
 	return machines.PreviewSession{Token: "secret-cookie", ExpectedHost: host, ExpiresAt: time.Now().Add(time.Minute)}, nil
 }
 func (f *fakeAuthority) AttachPreview(context.Context, string, string) (machines.PreviewAttachment, error) {
+	f.mu.Lock()
 	f.attached++
+	f.mu.Unlock()
+	if f.attach != nil {
+		if e := f.attach(); e != nil {
+			return machines.PreviewAttachment{}, e
+		}
+	}
 	return f.a, nil
 }
 func (f *fakeAuthority) CheckPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error) {
@@ -44,6 +56,11 @@ func (f *fakeAuthority) RenewPreviewAttachment(context.Context, string, string, 
 	return f.a, nil
 }
 func (f *fakeAuthority) AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error) {
+	if f.authorize != nil {
+		if e := f.authorize(); e != nil {
+			return executiongrant.Grant{}, e
+		}
+	}
 	return executiongrant.Grant{}, nil
 }
 func (f *fakeAuthority) ReleasePreviewAttachment(context.Context, string, string, string) error {
@@ -58,7 +75,7 @@ func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	f := &fakeAuthority{}
-	return &Gateway{ctx: context.Background(), policy: p, store: f, slots: make(chan struct{}, 32)}, f, host
+	return &Gateway{ctx: context.Background(), policy: p, store: f, slots: streamlimit.New(PreviewStreamCapacity, streamlimit.DefaultShares())}, f, host
 }
 func TestBootstrapStrictCookieLandingNoURLSecret(t *testing.T) {
 	g, f, host := testGateway(t)
