@@ -70,15 +70,35 @@ historical terminal/disposal receipts to test cleanup rather than requalifying
 those earlier operations. Installed recovery, final accounting and teardown need
 the separately reviewed composed delivery and service-inspection paths.
 
-## Publication interruption limit
+## Publication interruption coverage
 
-The checkpoint store retains its existing immutable metadata publisher, which
-writes a random `.checkpoint-collection-*` staging file and then links the final
-name. Process death inside this publication window can leave an unrecognized
-staging file or a two-link published inode. Parent inventory and metadata readers
-refuse such state; the ordinary repair path neither ignores nor deletes it.
-The tested subprocess boundaries occur after complete intent/receipt publication
-or after a payload unlink. They do not establish recovery from arbitrary
-instruction-level process death or power loss inside store publication. Typed
-staging recovery and storage durability qualification remain an open M7 task;
-retain the state and accounting holds if this refusal occurs.
+Ordinary claimed-owner terminal collection now uses deterministic stage names
+bound to the checkpoint, record kind and complete terminal authority. Protected
+single-link regular stages are checked against the exact reconstructed typed
+record. Incomplete unpublished bytes can be rewritten only within that authority;
+a complete staged receipt retains its timestamp. File fsync followed by atomic
+no-replace rename and directory fsync publishes history without a two-link window.
+Published records are never overwritten. Receipt staging is possible only after
+checkpoint-directory removal and parent fsync. Any receipt stage alongside a
+surviving checkpoint name is rejected before intent publication or payload
+deletion, including empty, malformed, linked and otherwise valid staged receipts.
+With the directory absent, exact complete receipt staging still preserves its
+original timestamp and partial staging remains constrained to the same authority.
+Explicit cleanup repair recognizes only
+the current authority's two stages before execution and refuses all stage files
+at final completion. Unknown authority stages, malformed typed fields, symlinks,
+hardlinks and nonregular objects remain untouched and refuse progress.
+
+Actual child-process exits are tested after stage creation, partial write, full
+write, file fsync, rename and directory fsync for both ordinary intent and receipt.
+Fresh-store replay preserves claimed ownership and published history. A composed
+protected helper fixture exercises explicit repair of an exact stage and refusal
+of a foreign stage. These are local filesystem/process tests, not power-loss or
+installed KVM qualification.
+
+Existing random `.checkpoint-collection-*` leftovers are not adopted. Generic
+accepted-predecessor and transition collection still use their existing publisher;
+interruption inside those staging/link windows remains fail-closed and may require
+separate typed recovery. No generic temporary-file deletion is added. Arbitrary
+storage corruption, hardware power-loss durability and full M7 acceptance remain
+open; retain state and accounting holds on any unsupported refusal.
