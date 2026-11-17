@@ -66,6 +66,19 @@ func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
 		{"enrollment-ticket", "--request", "x", "--pool", "lab", "--output", "/tmp/x", "--spec-stdin"},
 		{"node-capacity-set", "--request", "x", "--project", "wrong", "--spec-stdin"},
 		{"template-register", "--password", "secret"},
+		{"nodes", "--after", "abc"},
+		{"nodes", "--limit", "1001"},
+		{"nodes", "--limit", "-1"},
+		{"artifact-policies", "--limit", "5"},
+		{"node-maintenance-plan", "--node", "n1", "--after", "abc"},
+		{"node-revoke", "--node", "0123456789abcdef0123456789abcdef"},
+		{"node-revoke", "--node", "0123456789abcdef0123456789abcdef", "--confirm", "0123456789abcdef0123456789abcdee"},
+		{"node-revoke", "--confirm", ""},
+		{"node-revoke", "--node", "n1", "--confirm", "n1", "--reason", "withdrawn"},
+		{"enrollment-ticket-cancel", "--ticket", "0123456789abcdef0123456789abcdef"},
+		{"enrollment-ticket-cancel", "--reason", "withdrawn"},
+		{"enrollment-ticket-cancel", "--ticket", "t", "--reason", "withdrawn", "--node", "n1"},
+		{"enrollment-ticket-cancel", "--ticket", "t", "--reason", "withdrawn", "extra"},
 	} {
 		var output bytes.Buffer
 		e := userCommandInput(args, strings.NewReader(""), &output)

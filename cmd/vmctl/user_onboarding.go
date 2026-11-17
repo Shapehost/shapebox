@@ -37,8 +37,16 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 	ttl := f.Int("ttl-seconds", 600, "enrollment lifetime 60..3600 seconds")
 	output := f.String("output", "", "new protected enrollment ticket path")
 	stdin := f.Bool("spec-stdin", false, "read bounded typed JSON specification from standard input")
+	limit := f.Int("limit", 0, "nodes: read one page of 1..1000 nodes instead of the whole inventory")
+	after := f.String("after", "", "nodes: page cursor (the previous page's next_after)")
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid operator command flags")
+	}
+	if action != "nodes" && (*limit != 0 || *after != "") {
+		return errors.New("--limit and --after apply only to nodes")
+	}
+	if action == "nodes" && (*limit < 0 || *limit > 1000 || *after != "" && *limit == 0) {
+		return errors.New("nodes accepts --limit 1..1000 and --after only with --limit")
 	}
 	read := action == "nodes" || action == "artifact-policies"
 	plan := action == "node-maintenance-plan"
@@ -62,7 +70,12 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 	if action != "node-capacity-set" && !plan && *node != "" || action != "project-quota-set" && *project != "" {
 		return errors.New("target flag does not match command")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	timeout := 30 * time.Second
+	if action == "nodes" && *limit == 0 {
+		// The whole inventory is read page by page.
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var spec []byte
 	if *stdin {
@@ -88,6 +101,8 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 	var result json.RawMessage
 	if plan {
 		result, e = c.NodeMaintenancePlan(ctx, *node)
+	} else if action == "nodes" && *limit != 0 {
+		result, e = c.NodesPage(ctx, *after, *limit)
 	} else if read {
 		result, e = c.OperatorInventory(ctx, action)
 	} else {

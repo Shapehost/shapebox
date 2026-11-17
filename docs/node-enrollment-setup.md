@@ -47,9 +47,9 @@ Provision the public trust files through a trusted path before enrollment. `serv
 
 The agent creates its own key/CSR, verifies pinned trust, and persists identity/sequence. Same-CSR redemption retry returns the exact issued certificate and node while active/unexpired; another CSR conflicts. Ticket expiry does not erase an already-consumed matching receipt, but certificate expiry/revocation disables replay. The issuer assigns the node identity instead of trusting requested CSR SANs.
 
-Administrators read `GET /v1/nodes` and revoke with `POST /v1/nodes/{id}/revoke` under the same Origin/CSRF boundary. Heartbeats require mTLS and current database certificate identity; revocation rejects subsequent updates. Capabilities are bounded untrusted observations and cannot self-promote Ready. Inventory currently fails beyond 1,000 records pending pagination.
+Administrators read `GET /v1/nodes` and revoke with `POST /v1/nodes/{id}/revoke` under the same Origin/CSRF boundary. Heartbeats require mTLS and current database certificate identity; revocation rejects subsequent updates. Capabilities are bounded untrusted observations and cannot self-promote Ready. `GET /v1/nodes` without a query returns at most 1,000 records and is unavailable above that; `GET /v1/nodes?limit=N&after=ID` pages any inventory size ([operator nodes](operator/nodes.md#inventory)). An unredeemed ticket can be cancelled with `POST /v1/node-enrollments/{id}/cancel` ([cancelling a ticket](operator/nodes.md#cancelling-a-ticket)).
 
-Certificates last one hour; rotation is available in the subsequent increment described below. Do not use this as an unattended production enrollment installation. Installer, smoke-qualified Ready, broader recovery, ticket cancellation, audit and node-command execution remain next work; no change to existing applications or infrastructure is authorized by these examples.
+Certificates last one hour; rotation is available in the subsequent increment described below. Do not use this as an unattended production enrollment installation. Installer, smoke-qualified Ready, broader recovery and node-command execution remain next work; no change to existing applications or infrastructure is authorized by these examples.
 
 ## Certificate rotation
 

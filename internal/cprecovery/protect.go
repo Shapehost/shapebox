@@ -77,6 +77,14 @@ func guardOutputParent(path string) error {
 	}
 }
 
+// CreatePrivateFile applies the same protected, exclusive output rule to other
+// operator commands that create new secret material (for example the execution
+// signing key): a clean absolute path, a parent that is not a symlink, not
+// group/world writable and owned by the operator or root, no Git work tree in
+// the lexical or resolved ancestry, O_EXCL|O_NOFOLLOW 0600 creation and fsync of
+// the file and its directory. It never replaces an existing path.
+func CreatePrivateFile(path string, data []byte) error { return createPrivateFile(path, data) }
+
 // createPrivateFile exclusively creates a 0600 file, writes data, fsyncs the
 // file and its directory. It never replaces an existing path.
 func createPrivateFile(path string, data []byte) error {
