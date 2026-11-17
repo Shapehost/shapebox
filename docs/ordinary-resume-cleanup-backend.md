@@ -78,7 +78,13 @@ single-link regular stages are checked against the exact reconstructed typed
 record. Incomplete unpublished bytes can be rewritten only within that authority;
 a complete staged receipt retains its timestamp. File fsync followed by atomic
 no-replace rename and directory fsync publishes history without a two-link window.
-Published records are never overwritten. Explicit cleanup repair recognizes only
+Published records are never overwritten. Receipt staging is possible only after
+checkpoint-directory removal and parent fsync. Any receipt stage alongside a
+surviving checkpoint name is rejected before intent publication or payload
+deletion, including empty, malformed, linked and otherwise valid staged receipts.
+With the directory absent, exact complete receipt staging still preserves its
+original timestamp and partial staging remains constrained to the same authority.
+Explicit cleanup repair recognizes only
 the current authority's two stages before execution and refuses all stage files
 at final completion. Unknown authority stages, malformed typed fields, symlinks,
 hardlinks and nonregular objects remain untouched and refuse progress.

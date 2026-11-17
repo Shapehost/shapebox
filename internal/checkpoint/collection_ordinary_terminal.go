@@ -120,6 +120,9 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if e := ordinaryPublicationNames(root, id, authority); e != nil {
 			return e
 		}
+		if e := ordinaryReceiptStagePreflight(root, id, authority); e != nil {
+			return e
+		}
 		if r, ok, e := readOrdinaryTerminalCollectionLocked(root, id, pin); e != nil {
 			return e
 		} else if ok {
