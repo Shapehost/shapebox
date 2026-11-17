@@ -184,6 +184,9 @@ func (s *Store) ReadCollectionMetadata(ctx context.Context, id, pin string) (Col
 	return r, ok, e
 }
 func collectionOwnershipMetadata(root int, id, pin string) (Manifest, Ownership, bool, error) {
+	if m, o, found, err := ordinaryTerminalOwnershipMetadata(root, id, pin); err != nil || found {
+		return m, o, found, err
+	}
 	r, ok, e := readCollectionLocked(root, id, pin)
 	if e != nil {
 		return Manifest{}, Ownership{}, false, e
