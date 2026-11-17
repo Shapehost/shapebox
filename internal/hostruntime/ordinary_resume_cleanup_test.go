@@ -111,6 +111,15 @@ func TestOrdinaryResumeCleanupTypedChainHash(t *testing.T) {
 	if _, err = OrdinaryResumeCleanupChainEntryFor(collect.Target, collect.Resume.Command, &bad, &result); err == nil {
 		t.Fatal("different accepted runtime")
 	}
+	populated := make([]OrdinaryResumeCleanupChainEntry, 1024)
+	for i := range populated {
+		populated[i] = entry
+		populated[i].CheckpointID = fmt.Sprintf("%032x", i+1)
+	}
+	encoded, _ := json.Marshal(populated)
+	if hash := OrdinaryResumeCleanupChainSHA256(populated); hash == "" || len(encoded) > OrdinaryResumeCleanupMaxBytes {
+		t.Fatal("maximum populated chain exceeds dedicated hash envelope", len(encoded))
+	}
 	if OrdinaryResumeCleanupChainSHA256([]OrdinaryResumeCleanupChainEntry{entry, entry}) != "" {
 		t.Fatal("duplicate checkpoint")
 	}
