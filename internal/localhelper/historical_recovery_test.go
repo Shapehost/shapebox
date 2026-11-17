@@ -13,7 +13,7 @@ import (
 )
 
 func TestHistoricalHelperExactRoutes(t *testing.T) {
-	for _, action := range []string{"resume-retirement-lookup", "resume-retirement-prepare", "resume-retirement", "resume-disposal-lookup", "resume-disposal-prepare", "resume-disposal"} {
+	for _, action := range []string{"transition-resume-lookup", "resume-retirement-lookup", "resume-retirement-prepare", "resume-retirement", "resume-disposal-lookup", "resume-disposal-prepare", "resume-disposal"} {
 		path := checkpointPrefix + action
 		if !historicalHelperRoute(httptest.NewRequest("POST", path, nil)) {
 			t.Fatal(path)
@@ -32,7 +32,7 @@ func TestHistoricalHelperExactRoutes(t *testing.T) {
 			t.Fatal("encoded alias")
 		}
 	}
-	for _, path := range []string{"/v1/probe", "/v1/generation", "/v1/smoke", "/v1/operator/runtime-recover", "/v1/linux-runtime/start", checkpointPrefix + "resume", checkpointPrefix + "cleanup", checkpointPrefix + "collect", checkpointPrefix + "cold-resume"} {
+	for _, path := range []string{"/v1/probe", "/v1/generation", "/v1/smoke", "/v1/operator/runtime-recover", "/v1/linux-runtime/start", checkpointPrefix + "transition-resume", checkpointPrefix + "transition-resume-prepare", checkpointPrefix + "resume", checkpointPrefix + "cleanup", checkpointPrefix + "collect", checkpointPrefix + "cold-resume"} {
 		if historicalHelperRoute(httptest.NewRequest("POST", path, nil)) {
 			t.Fatal("ordinary route", path)
 		}

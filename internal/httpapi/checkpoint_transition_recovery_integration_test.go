@@ -94,7 +94,7 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 
 	// Each newly exposed recovery endpoint must use the authenticated machine
 	// boundary rather than falling through to browser routes or generic dispatch.
-	for _, suffix := range []string{"ambiguous-prepare-authorize", "ambiguous-authorize", "ambiguous-complete", "cleanup-authorize", "cleanup-complete", "collect-authorize", "collect-complete", "ownership-observation-authorize", "ownership-observation-complete"} {
+	for _, suffix := range []string{"resume-select", "resume-prepare-authorize", "resume-authorize", "resume-authorization-lookup", "resume-complete", "ambiguous-prepare-authorize", "ambiguous-authorize", "ambiguous-complete", "cleanup-authorize", "cleanup-complete", "collect-authorize", "collect-complete", "ownership-observation-authorize", "ownership-observation-complete"} {
 		route := "/v1/nodes/checkpoints/transition-" + suffix
 		request(route, struct{}{}, 401, nil, "")
 		request(route, struct{}{}, 400, cert, "")

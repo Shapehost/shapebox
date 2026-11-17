@@ -395,3 +395,24 @@ not successful collection. Separately, existing actual PostgreSQL collection
 issuance/completion/replay and successor allocation tests pass (6.438s). Small and
 large receipt hashes match the unchanged domain calculation; mutated ownership
 is rejected. These checks do not claim installed KVM acceptance.
+
+### Explicit launch and ordinary lifecycle composition
+
+The next source increment adds typed admission and installed launch delivery,
+helper-owned policy/resource context, exact committed launch lookup, and a durable
+v7 ordinary command inbox. It keeps generic start closed. Execution issuance is
+preceded by an immutable node journal; exact historical grant lookup preserves
+its original interval after a lost reply. Helper intent retries use receipt lookup
+only and cannot spawn again. Fresh helper inspection supplies ordinary runtime
+observations; a successor capture continues through ordinary resume and stop.
+
+The [launch protocol and installed prerequisites](checkpoint-transition-launch.md)
+describe the command, crash boundaries and remaining real KVM proof. Native node
+crash tests cover lost authorization, expired authority, lost inbox acknowledgement,
+lost helper reply, missing helper receipt, lost completion, wrong scope and wrong
+selection. Actual PostgreSQL HTTP tests cover launch admission and completion
+replay, exact issuance retrieval after policy revocation, generic-start denial,
+ordinary observation, successor suspension/resume and stop. A test fixture's
+original 3 GiB disk envelope correctly refused the successor reservation; the
+full-lifecycle fixture declares an 8 GiB disk envelope from its initial provenance
+and qualification, without bypassing the admission check.

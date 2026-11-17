@@ -16,6 +16,10 @@ import (
 )
 
 type CheckpointRuntime struct {
+	TransitionResumePrepare func(context.Context, string, hostruntime.TransitionResumePreparationRequest, executiongrant.Grant) (hostruntime.TransitionResumePreparation, error)
+	TransitionResumeExecute func(context.Context, string, hostruntime.TransitionExecutionAuthorization) (hostruntime.TransitionResumeResult, error)
+	TransitionResumeLookup  func(context.Context, string, hostruntime.TransitionResumeCommand) (hostruntime.TransitionResumeResult, bool, error)
+
 	TransitionObservation    func(context.Context, string, hostruntime.TransitionOwnershipObservationRequest, executiongrant.Grant) (hostruntime.TransitionOwnershipObservationResult, error)
 	TransitionCollectExecute func(context.Context, string, hostruntime.TransitionCollectExecution, executiongrant.Grant) (hostruntime.TransitionCollectResult, error)
 	TransitionCollectLookup  func(context.Context, string, hostruntime.TransitionCollectCommand) (hostruntime.TransitionCollectResult, bool, error)
@@ -78,6 +82,8 @@ func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
 }
 
 type checkpointState struct {
+	TransitionResume *transitionResumeState `json:"transition_resume,omitempty"`
+
 	TransitionObservation         *transitionObservationState         `json:"transition_observation,omitempty"`
 	TransitionCollect             *transitionCollectState             `json:"transition_collect,omitempty"`
 	TransitionCleanup             *transitionCleanupState             `json:"transition_cleanup,omitempty"`
@@ -124,6 +130,10 @@ type checkpointState struct {
 }
 
 func (s checkpointState) result() any {
+	if s.Phase == "transition-resume" && s.TransitionResume != nil && s.TransitionResume.Result != nil {
+		return s.TransitionResume.Result
+	}
+
 	if s.Phase == "transition-observation" && s.TransitionObservation != nil && s.TransitionObservation.Result != nil {
 		return s.TransitionObservation.Result
 	}
@@ -196,6 +206,11 @@ func (s checkpointState) result() any {
 	return nil
 }
 func (s checkpointState) binding() (node, generation, op, hash string) {
+	if s.Phase == "transition-resume" && s.TransitionResume != nil {
+		c := s.TransitionResume.Command
+		return c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256()
+	}
+
 	if s.Phase == "transition-observation" && s.TransitionObservation != nil {
 		q := s.TransitionObservation.request()
 		return q.Resume.Command.Manifest.Source.NodeID, q.Resume.Command.Identity.NodeGenerationSHA256, q.ChallengeID, q.SHA256()
@@ -287,6 +302,13 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	return
 }
 func (s checkpointState) valid() bool {
+	if s.Phase == "transition-resume" {
+		return s.validTransitionResume()
+	}
+	if s.TransitionResume != nil {
+		return false
+	}
+
 	if s.Phase == "transition-observation" {
 		return s.validTransitionObservation()
 	}
@@ -621,6 +643,9 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (resultErr error) {
 	if s.Phase == "transition-observation" {
 		return c.flushTransitionObservation(ctx, s)
+	}
+	if s.Phase == "transition-resume" {
+		return c.flushTransitionResume(ctx, s)
 	}
 	if s.Phase == "transition-collect" {
 		return c.flushTransitionCollect(ctx, s)

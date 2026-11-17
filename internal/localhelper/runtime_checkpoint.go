@@ -66,6 +66,10 @@ func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongra
 }
 
 func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == checkpointPrefix+"transition-resume" || r.URL.Path == checkpointPrefix+"transition-resume-prepare" || r.URL.Path == checkpointPrefix+"transition-resume-lookup" {
+		h.serveTransitionResume(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"transition-ownership-observation" {
 		h.serveTransitionOwnershipObservation(w, r)
 		return

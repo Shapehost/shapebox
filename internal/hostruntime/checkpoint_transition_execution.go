@@ -67,7 +67,7 @@ func (r TransitionResumeResult) ValidFor(c TransitionResumeCommand) bool {
 	if !c.Valid() || !digestPattern.MatchString(r.ExecutionSHA256) || r.Version != 1 || r.Command.SHA256() != c.SHA256() || !s.ValidObservation() || s.State != "running" || !s.StartedSuccessfully() || s.OperationID != c.Identity.OperationID || s.CommandSHA256 != c.SHA256() || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID != m.Source.GuestBootID || s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Source.RuntimeProfileSHA256 || s.ProfileSHA256 != c.ProfileSHA256 || !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
 		return false
 	}
-	return transitionNetworkResumeValid(c, s.Evidence) && checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
+	return checkpointPrelaunchBounded(r) && transitionNetworkResumeValid(c, s.Evidence) && checkpointRuntimeMatches(r.Runtime, c.Identity.OperationID, c.SHA256(), c.CurrentCompatibility.HostBootID)
 }
 func (r TransitionResumeResult) SHA256() string {
 	if !r.ValidFor(r.Command) {
