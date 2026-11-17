@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/cprecovery"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 )
@@ -362,5 +363,44 @@ func TestPublicationDeleteRestoreRace(t *testing.T) {
 				t.Fatal("trigger did not fence", e)
 			}
 		})
+	}
+}
+
+// A control-plane backup must not require artifacts that a live tombstone may
+// let the original installation collect after the backup: verifying them could
+// fail a correct restore. Revocation makes the publication required again.
+func TestPublicationTombstoneExcludedFromRecoveryArtifacts(t *testing.T) {
+	s, db, ctx, _, _, p, _ := publicationRestoreFixture(t)
+	artifacts := func() cprecovery.ArtifactSet {
+		t.Helper()
+		tx, e := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		var schema string
+		if e = tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); e != nil {
+			t.Fatal(e)
+		}
+		set, e := cprecovery.CollectArtifacts(ctx, tx, schema)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return set
+	}
+	if set := artifacts(); len(set.References) != 1 || set.References[0].PublicationID != p.ID || set.Excluded["tombstoned"] != 0 {
+		t.Fatal("released publication not required", set)
+	}
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	if set := artifacts(); len(set.References) != 0 || set.Excluded["tombstoned"] != 1 {
+		t.Fatal("tombstoned publication still required", set)
+	}
+	if _, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo"); e != nil {
+		t.Fatal(e)
+	}
+	if set := artifacts(); len(set.References) != 1 || set.Excluded["tombstoned"] != 0 {
+		t.Fatal("revoked tombstone still excluded", set)
 	}
 }
