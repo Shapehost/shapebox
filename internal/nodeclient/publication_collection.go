@@ -30,14 +30,25 @@ func samePublicationBackend(a, b machines.PublicationBackend) bool {
 // is deleted last, so a lost completion reply is resolved by replaying the SAME
 // plan. No node journal is needed and no local source is touched. Callers hold
 // publicationMu.
+//
+// The run is bounded by machines.PublicationCollectionRunLimit, measured from
+// before the plan is requested. The control plane holds a longer lease from
+// the hand-out, and reassigns a started collection to another node only after
+// that lease expires, so this node's run cannot overlap another collector's.
 func (c *Client) collectPublication(ctx context.Context, node string, settings publicationBackendSettings) error {
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, machines.PublicationCollectionRunLimit)
+	defer cancel()
 	var reply struct {
 		Collection *machines.PublicationCollection `json:"collection"`
 	}
-	if e := c.publicationPost(ctx, "collection-next", struct{}{}, &reply); e != nil {
+	identity := settings.Identity
+	request := struct {
+		Backend *machines.PublicationBackend `json:"backend"`
+	}{&identity}
+	if e := c.publicationPost(ctx, "collection-next", request, &reply); e != nil {
 		return e
 	}
 	if reply.Collection == nil {
@@ -62,6 +73,9 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	remover, ok := backend.(snapshotpublication.Remover)
 	if !ok {
 		return errors.New("publication backend cannot delete; collection retained")
+	}
+	if _, ok = backend.(snapshotpublication.Lister); collection.Plan.Sweep && !ok {
+		return errors.New("publication backend cannot list; canceled upload debt retained")
 	}
 	engine, e := snapshotpublication.New(backend)
 	if e != nil {

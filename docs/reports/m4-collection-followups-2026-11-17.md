@@ -1,0 +1,129 @@
+# M4 publication collection follow-ups — 17 November 2026
+
+Status: **local source and contract evidence only.** Everything below ran on one
+macOS workstation against disposable containers (Go 1.27.3, PostgreSQL 16.15 and
+SeaweedFS 4.53, all on tmpfs). No lab VM, LAN parent, Hetzner host or cloud
+account was used. This builds on [PR #345](m4-remote-retention-gc-2026-11-17.md)
+and closes three of its listed follow-ups at source level. It does not close
+M4-02 (second-host restore with the source unavailable) or provider-dependent
+M4-04 qualification.
+
+## Collection when the source node is lost
+
+Migration 59 separates the publication's **source** node (`node_id`, unchanged)
+from the tombstone's **collector** (`collector_node_id`). Only the collector can
+fetch (`collection-next`) or complete (`collection-complete`) the collection.
+Upgrade assigns every existing tombstone to its source node.
+
+`POST /v1/projects/{p}/publications/{id}/collection-reassign`
+(`ReassignPublicationCollection`) moves the collector. It is idempotent and
+records a synchronously succeeded `snapshot.publication.collection.reassign`
+operation plus a row in `snapshot_publication_collection_assignments`. It
+requires a platform administrator with write membership, and is refused unless:
+
+- the tombstone is live and uncollected;
+- `source_revoked`: the current collector is revoked; or
+  `source_declared_lost`: an explicit, recorded administrator declaration;
+- a started collection's lease has expired;
+- the target is enrolled, not revoked, in the project's pool, holds a
+  certificate, and is not the current collector;
+- the control plane's configured destination identity matches the publication's.
+
+**Never two concurrent collectors.** Every hand-out of a started collection
+takes `collection_lease_until = now + 1 h`. The node bounds one collection run
+to 15 minutes, measured from *before* it requests the plan, so its run ends
+before the lease. Reassignment of a started collection waits for the lease, and
+once it commits the previous collector gets no work and its completion is
+refused. Hand-out and reassignment both take the project quota locks, so they
+serialize; a race test confirms exactly one wins.
+
+**Destination identity.** The control plane does not know which nodes hold which
+credentials. Nodes now report their configured destination identity (ID,
+configuration digest, scope; no endpoint or secret) in `collection-next`. A
+reported identity that differs gets no work. A reassigned collector that reports
+none gets no work. Older nodes that send `{}` keep working as source collectors.
+
+**Fences and charge release are unchanged.** The plan is built from the same
+reference fences and pins, so a reassigned collector receives the identical plan
+digest. The remote reservation is released once, by the accepted completion.
+One fence changes: an unreleased source **export reference** (publication
+`verified`, never `released`) is waived only when collection was reassigned away
+from a **revoked** source node. A revoked node cannot authenticate to get export
+authority or report again. A declaration of loss alone keeps the wait.
+
+## Dispatched-canceled remote debt
+
+A publication in `canceled_dispatched` can now be tombstoned (after its node
+drained and released the cancellation; `canceling` is refused). Its collection
+plan is a **sweep** (`CollectionPlan.Sweep`, omitted from JSON when false so
+existing plan digests are unchanged). The target is never pinned, because the
+upload may or may not have written a manifest. `snapshotpublication.Engine`
+then:
+
+1. reads the target manifest if present;
+2. lists every manifest under `projects/<p>/publications/`. Any unexpected key
+   shape, more than 2,048 manifests, or a listed-then-missing *pinned* protector
+   retains everything;
+3. lists `projects/<p>/chunks/` in windows of 65,536 keys. For each window it
+   reads **every** protector completely before deleting anything: the control
+   plane's protectors with their pins, plus every manifest found in the bucket
+   that the plan did not name, decoded self-consistently (canonical v1/v2, same
+   project). An undecodable manifest retains. Keys without the chunk shape are
+   never deleted;
+4. deletes only unreferenced chunk keys, then deletes the target manifest last
+   (if present) and verifies its absence.
+
+Honoring unnamed manifests protects publications the control plane does not know
+about, for example after restoring an older control-plane backup. Sweeps run
+under the same project collection fence as any other collection. The S3 adapter
+gains `List` (ListObjectsV2), restricted to those two project-scoped prefixes,
+checking every returned key against the prefix and cursor, with the listing
+response bounded like multipart listings.
+
+## Operator surfaces
+
+`vmctl user publication-delete | publication-delete-revoke | publication-retention
+| publication-collection-reassign`. The dashboard's recovery list gains **Delete**
+(with its own confirmation) and **Undo delete** per publication. The recovery
+projection exposes `delete`/`delete-revoke` eligibility. See
+[operator publications](../operator/publications.md).
+
+## Executed checks
+
+| Check | Result |
+| --- | --- |
+| `go build` of `internal/...`, `cmd/...`, `migrations/...`; `go vet` and `go vet -tags integration` of the touched packages; `gofmt` | pass |
+| `go test -race` snapshotpublication, snapshotstore, userclient, cmd/vmctl, migrations, httpapi (unit), machines (unit); `nodeclient -run 'Publication\|Collection\|Multipart'` | pass |
+| PostgreSQL, non-race: machines `PublicationCollection\|CanceledDispatched\|PublicationRetention\|PublicationDeleteRestore\|PublicationTombstone` (incl. 5 new tests); full `./migrations` (incl. the new upgrade test); httpapi `Authz\|Publication\|Recovery\|Snapshot` | pass |
+| PostgreSQL, race: machines `Publication\|CanceledDispatched\|SnapshotRecovery\|Observability` (89.4 s); full `./migrations`; httpapi `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (new route probed: 409 for the authorized admin) and `TestOversizedBodiesNeverReadPastBound`, httpapi `Publication\|SnapshotRecovery` | pass |
+| SeaweedFS 4.53 contract: existing shared-chunk and multipart tests, plus the new sweep test (another project's key, a sibling installation prefix and an unknown key shape survive) | pass |
+| Dashboard `node --test internal/httpapi/assets_test.mjs` (44 tests, 1 new) | pass |
+
+Not run or not counted:
+
+- The full nodeclient suite and the full machines/httpapi PostgreSQL suites were
+  not run. The Docker VM had about 0.7 GB disk and 0.5–1.3 GB memory free while
+  other agents' containers ran.
+- A race-enabled httpapi integration run with a broad `-run` filter was killed by
+  the VM's OOM killer at 50 s; no test had failed.
+- One combined race run of the two httpapi integration tests reported `FAIL`
+  with no failure line in the filtered output. An immediate rerun of the same
+  command passed, and each test passed alone. The cause was not identified.
+- The migration test that seeds v58 tombstones needs a superuser test role (it
+  disables FK triggers for the seed) and skips otherwise.
+
+Defects found during the work: (1) a hand-out racing a reassignment returned
+`403` to the losing node instead of "no work"; fixed and covered by the race
+test. (2) The first form of migration 59 used two `UPDATE`s on the tombstone
+table. The second re-fired FK checks on rows the first had touched in the same
+transaction. This only surfaced with the hand-seeded upgrade fixture. It is now
+one `UPDATE`.
+
+## Remaining gates
+
+- **M4-02**: second-host restore with the source unavailable, on installed hosts.
+- **M4-04 (provider)**: sweep, list and delete behaviour on the qualified P0-11
+  provider (listing consistency, versioning, object lock, real CA).
+- Live lab acceptance of reassignment and sweep collection on installed nodes.
+- No CP record of which nodes hold destination credentials. No product
+  "node lost" state; `source_declared_lost` is an administrator assertion.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -179,6 +180,123 @@ func TestPublicationCollectionWorkerRejectsForeignBinding(t *testing.T) {
 			}
 			if e := c.ReconcilePublications(context.Background()); e == nil || !strings.Contains(e.Error(), "binding mismatch") {
 				t.Fatal("foreign collection accepted", e)
+			}
+		})
+	}
+}
+
+// listingCollectingBackend also lists, as the S3 adapter does; sweeps need it.
+type listingCollectingBackend struct{ *collectingTestBackend }
+
+func (b listingCollectingBackend) List(_ context.Context, prefix, after string, limit int) ([]string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var keys []string
+	for key := range b.objects {
+		if strings.HasPrefix(key, prefix) && key > after {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) > limit {
+		return keys[:limit], true, nil
+	}
+	return keys, false, nil
+}
+
+func TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity(t *testing.T) {
+	for _, lister := range []bool{true, false} {
+		t.Run(map[bool]string{true: "lister", false: "no-lister"}[lister], func(t *testing.T) {
+			inner := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}}
+			var backend snapshotpublication.Backend = inner
+			if lister {
+				backend = listingCollectingBackend{inner}
+			}
+			engine, _ := snapshotpublication.New(inner)
+			shared := []byte("shared")
+			sb := collectionSource(strings.Repeat("2", 32), shared, []byte("only-b"))
+			idB, idC := strings.Repeat("b", 32), strings.Repeat("c", 32)
+			pb, e := engine.Publish(context.Background(), sb, idB, bytes.NewReader(shared), bytes.NewReader([]byte("only-b")))
+			if e != nil {
+				t.Fatal(e)
+			}
+			// The canceled upload C wrote one unique chunk and the shared one, but
+			// no manifest.
+			partial := []byte("only-c-partial")
+			uniqueKey := "projects/project/chunks/raw/" + publicationHash(partial)
+			inner.mu.Lock()
+			inner.objects[uniqueKey] = partial
+			inner.mu.Unlock()
+			sc := collectionSource(strings.Repeat("3", 32), shared, partial)
+			identity := machines.PublicationBackend{ID: "test-store", ConfigSHA256: strings.Repeat("1", 64), Scope: "local", Enabled: true}
+			plan := snapshotpublication.CollectionPlan{Target: snapshotpublication.ManifestRef{ID: idC, Version: 1, Source: sc}, Protectors: []snapshotpublication.ManifestRef{{ID: idB, Version: 1, Source: sb, ManifestSHA256: pb.ManifestSHA256}}, Sweep: true}
+			raw, _ := json.Marshal(plan)
+			collection := machines.PublicationCollection{PublicationID: idC, TombstoneOperationID: strings.Repeat("d", 32), ProjectID: "project", NodeID: commandTestNode, Backend: identity, Plan: plan, PlanSHA256: publicationHash(raw)}
+			if !collection.Valid() {
+				t.Fatal("fixture collection invalid")
+			}
+			var completed atomic.Int32
+			var reported atomic.Bool
+			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/nodes/publications/cancellation-next":
+					json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+				case "/v1/nodes/publications/next":
+					json.NewEncoder(w).Encode(map[string]any{"command": nil})
+				case "/v1/nodes/publications/collection-next":
+					var in struct {
+						Backend *machines.PublicationBackend `json:"backend"`
+					}
+					d := json.NewDecoder(r.Body)
+					d.DisallowUnknownFields()
+					if d.Decode(&in) != nil || in.Backend == nil || in.Backend.ID != identity.ID || in.Backend.ConfigSHA256 != identity.ConfigSHA256 || in.Backend.Scope != identity.Scope {
+						t.Error("node did not report its destination identity")
+					} else {
+						reported.Store(true)
+					}
+					json.NewEncoder(w).Encode(map[string]any{"collection": collection})
+				case "/v1/nodes/publications/collection-complete":
+					var in machines.PublicationCollectionResult
+					if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) || !in.Report.Sweep || !in.Report.ManifestAbsentBefore || in.Report.DeletedChunks != 1 {
+						t.Errorf("invalid sweep result %+v", in.Report)
+						http.Error(w, "bad", 400)
+						return
+					}
+					completed.Add(1)
+					now := time.Now().UTC()
+					json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: idC, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": false})
+				default:
+					t.Error("unexpected path", r.URL.Path)
+					http.Error(w, "missing", 404)
+				}
+			}))
+			c := open()
+			defer c.Close()
+			c.mu.Lock()
+			c.cfg.PublicationReconciliation = true
+			c.mu.Unlock()
+			if e = c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) { return backend, func() {}, nil }); e != nil {
+				t.Fatal(e)
+			}
+			e = c.ReconcilePublications(context.Background())
+			inner.mu.Lock()
+			_, uniqueLeft := inner.objects[uniqueKey]
+			deletes := append([]string(nil), inner.deletes...)
+			inner.mu.Unlock()
+			if !reported.Load() {
+				t.Fatal("identity not reported")
+			}
+			if !lister {
+				if e == nil || !strings.Contains(e.Error(), "cannot list") || len(deletes) != 0 || !uniqueLeft || completed.Load() != 0 {
+					t.Fatal("sweep without listing", e, deletes)
+				}
+				return
+			}
+			if e != nil || completed.Load() != 1 || uniqueLeft || len(deletes) != 1 || deletes[0] != uniqueKey {
+				t.Fatal("sweep", e, deletes)
+			}
+			if _, e = engine.Verify(context.Background(), sb, idB); e != nil {
+				t.Fatal("protector damaged", e)
 			}
 		})
 	}

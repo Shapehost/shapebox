@@ -1,0 +1,125 @@
+# Snapshot publications: deletion, retention and collection
+
+Status: DRAFT. This page describes behaviour in source on
+`codex/network-retention-integration`. It is local source and contract
+evidence only ([M4 retention report](../reports/m4-remote-retention-gc-2026-11-17.md),
+[collection follow-ups report](../reports/m4-collection-followups-2026-11-17.md)).
+No independent object-storage provider has been qualified, so nothing here is
+an off-host durability or retention guarantee.
+
+## Delete a publication
+
+A project member with write access (owner, admin or operator) can delete a
+publication. Deletion records a **tombstone**; it does not remove objects at once.
+
+```sh
+vmctl user publication-delete --project <project> --publication <id> --request <name>
+vmctl user publication-retention --project <project> --publication <id>
+vmctl user publication-delete-revoke --project <project> --publication <id> --request <name>
+```
+
+`--request` names a locally persisted request. Reuse the same name to retry
+after a lost reply; the control plane replays the recorded result. A name
+already bound to other inputs is refused.
+
+In the desktop dashboard, the project's snapshot-recovery list shows **Delete**
+and **Undo delete** on each publication when they are eligible. Delete asks for
+confirmation first.
+
+What happens:
+
+- New restores of the publication are refused at once. Restores admitted before
+  the tombstone keep their authority, and their reference defers collection.
+- Remote objects are kept, and the project's remote reservation stays charged,
+  for the grace period. The grace period is control-plane policy
+  (`publication_retention_grace_seconds`, default 7 days, 1 hour to 1 year);
+  tenants cannot choose it.
+- During grace, `publication-delete-revoke` (or **Undo delete**) cancels the
+  deletion. Once collection starts, the tombstone cannot be revoked.
+- After grace, the collector node collects the publication under the fences
+  described in the [retention report](../reports/m4-remote-retention-gc-2026-11-17.md#product-behavior).
+  The remote reservation is released exactly once, when the collector reports a
+  verified collection.
+
+`publication-retention` returns the latest tombstone, including
+`collector_node_id`, `deferred_reason` (why collection is waiting), and
+`collection_started_at` / `collected_at`.
+
+### Which publications can be deleted
+
+- A verified publication (`verified`, or `released` after its source export
+  was released) with a held remote reservation.
+- A publication **canceled after dispatch** (`canceled_dispatched`). Its upload
+  may have written chunks, and possibly its manifest, so its remote charge is
+  held as debt. Deleting it makes that debt collectable. Because the chunk keys
+  it wrote are unknown, its collection is a **sweep**: the collector lists the
+  project's chunk keys and deletes only keys that no manifest in the project
+  references. That includes manifests the control plane does not know about, for
+  example after restoring an older control-plane backup. Any manifest it cannot
+  read or decode stops the sweep before deletion. The node's storage adapter must
+  support listing (the S3 adapter does). A sweep holds the same project fence as
+  any collection, so new uploads in the project wait until it completes.
+
+A `canceling` publication cannot be deleted until its node has drained and
+released the cancellation.
+
+## Collection when the collector node is lost
+
+Collection runs on one assigned **collector** node. Initially that is the node
+that uploaded the publication, because it holds the destination credentials. If
+that node is gone, a platform administrator who also has write membership of the
+project can move collection to another node:
+
+```sh
+vmctl user publication-collection-reassign --project <project> --publication <id> \
+  --to-node <node> --source-disposition source_revoked|source_declared_lost --request <name>
+```
+
+The API is `POST /v1/projects/{project}/publications/{id}/collection-reassign`
+with `{"key","to_node_id","disposition"}`.
+
+The control plane refuses the move unless all of these hold:
+
+- the tombstone is live and not yet collected;
+- `source_revoked`: the current collector is revoked. `source_declared_lost`
+  records your explicit declaration that it is lost; the control plane cannot
+  verify that declaration;
+- if collection already started, its **lease** has expired. Each hand-out of a
+  started collection takes a one-hour lease. A node bounds one collection run to
+  15 minutes from before it asks for the plan, so the previous collector's run has
+  ended before the lease expires. A refused move during a live lease returns
+  `409 conflict`; retry after the lease (`collection_lease_until` in
+  `publication-retention`);
+- the target node is enrolled, not revoked, in the project's pool, and is not the
+  current collector;
+- this control plane is configured with the publication's destination identity.
+
+After the move, the previous collector can no longer fetch or complete the
+collection. The new collector must report the same destination identity (backend
+ID, configuration digest and scope) when it asks for work; otherwise it gets
+none and nothing is recorded. Configure the target node's publication backend
+file for the same destination before you reassign. The plan, its reference
+fences, and the single remote-charge release are the same as for the original
+collector. Each move is recorded in `snapshot_publication_collection_assignments`
+with its operator and disposition.
+
+One case differs by disposition. If the source node never released its export
+reference (the publication is `verified`, not `released`), collection waits with
+`deferred_reason=transfer_reference`. That wait is waived only when the source
+node is **revoked**: a revoked node cannot authenticate to obtain export authority
+or report again. A `source_declared_lost` move alone keeps waiting. Revoke the
+node (`POST /v1/nodes/{id}/revoke`, see [nodes](nodes.md#revocation)) if it will
+not return.
+
+## Limits
+
+- Source and contract evidence only (PostgreSQL 16 and SeaweedFS 4.53 in local
+  containers). Delete/list consistency, versioning and object lock on the
+  qualified provider are untested.
+- A sweep handles at most 1,048,576 chunk keys and 2,048 manifests per project;
+  above that it keeps everything and the debt stays charged.
+- The control plane does not record which nodes hold which destination
+  credentials. The target node's report at hand-out is the only check.
+- `source_declared_lost` trusts the administrator. A node that is alive but
+  declared lost cannot collect once the move commits, but it is not otherwise
+  fenced.
