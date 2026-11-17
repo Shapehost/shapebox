@@ -38,6 +38,7 @@ func readCheckpointState(path string) ([]byte, error) {
 
 func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {
 	switch path {
+	case "/v1/nodes/checkpoints/ordinary-resume-recovery-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-complete":
 	case "/v1/nodes/checkpoints/transition-resume-authorization-lookup", "/v1/nodes/checkpoints/transition-resume-select", "/v1/nodes/checkpoints/transition-resume-prepare-authorize", "/v1/nodes/checkpoints/transition-resume-authorize", "/v1/nodes/checkpoints/transition-resume-complete":
 
 	case "/v1/nodes/checkpoints/transition-ownership-observation-authorize", "/v1/nodes/checkpoints/transition-ownership-observation-complete":
