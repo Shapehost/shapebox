@@ -1,6 +1,6 @@
 # Supported versions policy (draft)
 
-Status: DRAFT for owner review (tracker M7-05). This document records the version pins that the repository and its lab qualification reports already use, so they can be adopted as the supported matrix. It does not declare any release production-supported, and it does not commit to a support window. Items marked OPEN DECISION need the owner.
+Status: DRAFT for owner review (tracker M7-05). This document records the version pins that the repository and its lab qualification reports already use, as a starting point for a supported matrix. These pins were exercised only in nested lab VMs on a single parent machine; this is not the two-host compatibility matrix required by D-02 and M0-11, which remains open. It does not declare any release production-supported, and it does not commit to a support window. Items marked OPEN DECISION need the owner.
 
 ## Version pins recorded in the repository
 
