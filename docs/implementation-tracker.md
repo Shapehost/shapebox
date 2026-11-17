@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 separate 100-cycle run RUNNING at launch: new witness d03ddde7 was independently authenticated at sequence 0 after preserving the completed two-cycle archive at sequence 1045. Preflight QGA 4221 passed; supervisor 48179/controller 48189 and guest QGA 4268 were launched with requested 100. No 100-cycle acceptance, terminal cleanup or after-run parent comparison yet. [Launch receipt and scope](reports/network-hundred-cycle-d03d-launch-2026-11-17.md).
+
 2026-11-17 actual two-cycle external network acceptance passed: attempt 2 on unchanged, initially unconsumed witness 4b534e90 completed requested/observed 2 cycles; report 37c0ed4b60fc passed with cleanup. Original controller acceptance and independent artifact/typed cleanup validation passed; fresh QGA 4145 cleanup observation passed and four parent operational fields matched. Held sequence 308/18 samples, last acknowledged 835 and final sampled 1045 remain distinct. Earlier preflight failure preserved; separate 100-cycle acceptance remains open. [Acceptance and evidence boundaries](reports/network-two-cycle-4b53-2026-11-17.md).
 
 2026-11-17 local M3 browser preparation: matching Playwright/Chromium and isolated NSS trust passed unknown-CA rejection, trusted-CA acceptance and wrong-host rejection in bounded no-network containers. UID501 variant also passed synthetic protected-input ownership. Actual lab origin, sessions and M3 workflow remain untested. [Evidence and integration gates](reports/m3-browser-trust-preparation-2026-11-17.md).

@@ -1,0 +1,68 @@
+{
+  "acceptance_completed": false,
+  "controller_process": {
+    "pid": 48189,
+    "started_at": "2026-11-17T08:15:41.079393+00:00",
+    "supervisor_pid": 48179
+  },
+  "controller_source": {
+    "sha256": {
+      "checkpoint_network_clock_window.py": "0c2aa9169fb24d8478c7e0ee4328533bdd0b5ec03cbf0b2cdb0bbd2b03c38d64",
+      "checkpoint_network_cycle_count.py": "7b66ed25ab012e7118a972d5eb25d7ea992dab9b157322f489d3fb44c7a9c1fc",
+      "checkpoint_network_qga_reader.py": "fc8e23c66ca0d7e8d69d5b47c0492c85c22304b2b2b90404d4c0679c8c66d09c",
+      "checkpoint_network_terminal.py": "3965bc4b3a0c3876c197fc940e0e6ad27cfc9a129bddb47fb5e7080c3e797914",
+      "checkpoint_network_witness_controller.py": "160ddf32e2c6585fa9b2e82004e418ea2ee0aa67fe82983d4b7f2bc0b9ae2c68",
+      "checkpoint_network_witness_observer.py": "ce5e631d3b9c92e275fd5b15c7dcede1b1dba8f74d2a9079f7aead16f2ddbb90"
+    },
+    "source_commit": "b370b024de60a74a3e1349b437193566f75a1862"
+  },
+  "launcher_live_handle": {
+    "launch_time": 1794903343.647275,
+    "pid": 4268,
+    "uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+    "vm": "agents-cloud-m0-02"
+  },
+  "old_archive_preserved": true,
+  "old_archive_sequence": 1045,
+  "ongoing_observation": {
+    "guest_pid": 4268,
+    "guest_status": {
+      "return": {
+        "exited": false
+      }
+    },
+    "observed_at": "2026-11-17T08:17:11.073673+00:00",
+    "observed_operator_pids": [
+      48179,
+      48189
+    ]
+  },
+  "preflight_exitcode": 0,
+  "preflight_qga_pid": 4221,
+  "product_source_commit": "e6c21ba5b3dc8139210c2a9a03e19c7c4cc0c6e7",
+  "product_source_manifest_sha256": "4d1b5de25c1759c587c176bb7dba09f7612954c34aa7b8b68f3c6661dc785901",
+  "receipt_sha256": {
+    "command.json": "c579094956ce2e5791740e3b2e58cc36d9f263f1e38e6b6fb216549aeabeb45b",
+    "controller-process.json": "9433f94697bca865154998e91be1a0eabeafde8b65c6ab62af8f42ae3d1c2ff3",
+    "controller-source.json": "e355245010421295eb525b820bc9a88b83636a6012bb3c1b2feefbd66a570517",
+    "lab-preflight/output.txt": "a5c93b4f6936bfccd14a8a23243078a24820a8e9ffb2344004e0cbf31bfecaad",
+    "lab-preflight/qga.json": "e4667dbad0fff03694fc8c5c0aa0ef4250080f5288efbc9531f83314d4ecf73a",
+    "launcher/live-handle.json": "a5e13591b17e5d3d0114dfb676d4ca7515bb6bce6705c6ddead1746bd9bbe14b",
+    "live-observation-1.json": "748b386bb303bc0ab9c3068359771efd82ac7832a1092ad47611d9f1ffbe5f7b",
+    "parent-before.json": "b41228f08b16722a3a2c9d35014e084464e51105e96aced052089778973956d5",
+    "supervisor-start.json": "f910f95e2f633b61364f7b45a496dde0ee09c8b995e11a6a93b623d9698a3461",
+    "witness-before.json": "c654f9d01c70c6f17caa98dd8bc329f9f021acf1b3c04ebe62d403717e04ff8c"
+  },
+  "requested_cycles": 100,
+  "rotation_verification_sha256": "342a7610c2bcf8b6bcfbef8cc5dae05657b378e4a7a00a12465891fca4a69fd3",
+  "run_id": "d03ddde7a37f4c9e528131d0dde59bf1",
+  "status_at_launch": "RUNNING",
+  "supervisor_start": {
+    "boot_session": "81AA5F6A-33F7-4730-BEE2-C78723DFEE1E",
+    "command_sha256": "c579094956ce2e5791740e3b2e58cc36d9f263f1e38e6b6fb216549aeabeb45b",
+    "pid": 48179,
+    "started_at": "2026-11-17T08:15:41.073633+00:00"
+  },
+  "version": 1,
+  "witness_sequence_before_launch": 0
+}
